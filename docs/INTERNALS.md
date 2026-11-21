@@ -697,7 +697,8 @@ place (below).
 MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-235) and his File City back room (row
 251, `BMBR1`, id 236), built by `tools/gen_market.py` into `mods/preloaded/packages/dw.newmaps.market` (feature
 `market`, plugin `dw.newmaps.market`, `conflicts = ["dw.1_5/dw15"]` until its 1.5 edition exists). So far the proof
-screen (plan `2026-11-21-black-market.md`, Task 1), the service spike on it (Task 2) and the route (Task 3) exist.
+screen (plan `2026-11-21-black-market.md`, Task 1), the service spike on it (Task 2), the route (Task 3) and its
+painted art (Task 4) exist.
 
 - **Row sections in the DG table's tail.** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
   on 1.5), so they live in `SCRIPT_OFFSET_TABLE` entries 256-511, from MAPHEAD offset `SECTION_BASE` 0x65A8 (GAME.md 4.1).
@@ -736,6 +737,41 @@ screen (plan `2026-11-21-black-market.md`, Task 1), the service spike on it (Tas
   since the strip is three cells away. [run 2026-11-21, ports 7102-7110: market `walk`, `saves`, `off` and `walk
   --wide` (every edge NCC 1.000 on all five) PASS; then market `spike`, factory `walk` and `saves`, glade `run1` and
   `run2` PASS.]
+- **Painted art** (Task 4). `tools/paint_market.py` paints each screen into `art/newmaps/market_<n>.png` (+ `.json`:
+  seeds, models, prompts, texture, grade, ground IoU, trace share) with the factory's recipe (3.4), importing its passes
+  and steps: Qwen-Image-Edit renders the guide, Z-Image repaints it from step 4 of 8, the factory's concrete texture is
+  laid on the painted floor, and the Lab statistics are pulled half way to the stock interiors'. Three things differ.
+  - *Denser circuitry.* Task 3's floors had two or three short bundles each; File City's paving is covered with
+    traces. `gen_market.circuit` now adds up to 30 bundles a screen at random (a fixed seed per screen): 1-4 lines,
+    straight, an L or an S, the pads often staggered, each a cell clear of the walls and props on floor the scene's own
+    collision leaves walkable, and 150 clear of every other floor trace. A pad is three crossed squares: the engine's
+    cylinders have no caps and a flat ellipsoid's hit is float32 noise, so Task 3's pads never showed in the guide.
+  - *The traces keep the painter's strokes and are toned to the plaza's cream.* The texture step blurs what it covers,
+    and a trace is 3-5 px wide, so the texture is not laid on the traces as painted (lighter than the 15 px median of the
+    paving round them, on scene ground). The painter drew them a greener gold (Lab about 186 119 155); their a and b move
+    to the plaza's (TWNB06's traces, 190 127 147, measured as the interiors' numbers were).
+  - *Prompts* (the brief's two looks, then what the guide's colours are): the floor is grey stone paving with pale
+    cream printed-circuit traces inlaid flush, parallel bundles, rounded corners, round pads; the walls carry circuit
+    board panels and cables. "A lit doorway", the factory's words, came out blown to white on all four BMHD1 seeds and
+    cut strip 112, so a doorway is told to carry the same paving at the room's own light.
+- **Art checks** in `gen_market.built`, the factory's: the art is the paint frame's size, its ground IoU at least 0.75,
+  the collision fitted to it with the racks and the counter cut into foreground sprites, then every record, spawn and
+  partner spot is floor, every strip target is its strip, strip 110 loses no cell and strip 112 keeps every row and
+  three cells of its first, everything is reachable and BMHD4 keeps its arena. Plus one: `MIN_TRACE`, at least 3% of
+  the scene's floor-trace pixels must classify as `trace`, so a painting that washed the circuitry out fails. The
+  classifier's 9 px erosion left the thin trace no training pixels at all (0% even on the flat guide), so `E.classify`
+  takes a per-label erosion and the trace's is 3 px (82-99% on the flat guide). The wall traces are labelled `wall`
+  for the classifier and the IoU (`scene_labels`): only the floor's are ground. The factory's two grate corrections are
+  not used: label 1 is the trace here, and holding the scene's label near it would make the trace check pass by fiat.
+  The floor traces are judged on the scene's own collision, not the art's. Without art a screen uses its flat guide.
+- **The picks** (seeds 1-4 per screen, qwen = z; `paint_market.SEEDS`): BMHD1 2:2, BMHD2 1:1, BMHD3 3:3, BMHD4 3:3,
+  BMBR1 3:3; ground IoU 0.933, 0.901, 0.919, 0.927, 0.927; trace share 64.2%, 74.3%, 67.0%, 86.5%, 65.7%. Of the other
+  candidates, BMHD2 2:2 and 3:3 and BMHD3 1:1 and 2:2 lost strip 112's cells to a bright doorway, and BMHD4 1:1, 2:2
+  and 4:4 put invented props in the arena; BMBR1's four all passed, and 3:3 shows shelves of goods rather than racks.
+  Re-running the painter with `SEEDS` reproduced all five candidates bit for bit. [run 2026-11-21: market `walk` PASS
+  (port 7401; now also each screen's foreground sprites as map objects and their texels in VRAM) and `walk --wide`
+  PASS (7403; every edge NCC 1.000, 0% left out). `walk --wide` needs cv2, so it runs on the ComfyUI venv's Python:
+  on the retcomm one it stopped at the first edge (7402).]
 - **The proof screen**, row 250 `BMHD4`: since Task 3 the route's boss chamber (above); before it, the factory's hall
   (`gen_factory.hall(None)`) as a flat guide, flags 0xC8, Gear Savanna's arrival card and FACT01's music as stand-ins,
   reached by a debug warp.

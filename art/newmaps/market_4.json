@@ -1,0 +1,63 @@
+{
+ "screen": 4,
+ "name": "BMHD4",
+ "seeds": {
+  "qwen": 3,
+  "z": 3
+ },
+ "models": {
+  "qwen": "qwen-image-edit-2511-Q4_K_S.gguf",
+  "lora": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+  "z_image": "z_image_turbo_int8_convrot.safetensors"
+ },
+ "passes": {
+  "qwen": {
+   "size": [
+    1152,
+    960
+   ],
+   "steps": 4,
+   "prompt": "This is a rough colour blockout of a video game screen seen from above at an angle. Render it as a finished, detailed 3D scene: pre-rendered 1999 PlayStation field-map CG, thugs' hideout in a derelict server vault, printed circuit board traces inlaid in the stone floor, pale traces in parallel bundles with rounded corners and round solder pads, circuit board panels on the walls, cables coming out of the floor, loot crates, dim lamps, no people. The light grey floor with dark seams is worn grey stone paving; the thin pale cream lines on it are printed circuit board traces inlaid flush in the stone, in parallel bundles with rounded corners, each ending in a round solder pad: keep every trace and pad exactly where it is, matte pale cream (not gold, not glowing) and clearly visible, like the circuit paving of a town square. The dark slate blocks are server racks with small status lights; the orange-brown boxes are loot crates; the dark blocks along the sides and the back are the walls, with circuit board panels (the dark plates with pale traces) and cables on them; the near-black is darkness beyond the walls. The open floor stays open and flat, with nothing added on it. Keep the outline, size and position of every shape exactly; only replace the flat colours with detailed realistic materials. No characters, no text."
+  },
+  "z": {
+   "size": [
+    1152,
+    960
+   ],
+   "start_step": 4,
+   "steps": 8,
+   "prompt": "Photorealistic pre-rendered 1999 PlayStation field-map CG, thugs' hideout in a derelict server vault, printed circuit board traces inlaid in the stone floor, pale traces in parallel bundles with rounded corners and round solder pads, circuit board panels on the walls, cables coming out of the floor, loot crates, dim lamps, no people, seen from a high fixed camera. Grey stone paving inlaid with pale cream printed circuit board traces: thin parallel lines in bundles turning at rounded right angles, each ending in a round solder pad, matte pale cream like old inlaid stone, not gold, not glowing, flush with the stone, all over the floor. Old server racks, loot crates, dark walls with circuit board panels and cables. Dim lamps, dusty air, muted greys, fine film grain. Same layout and shapes as the input picture."
+  },
+  "textures": {
+   "concrete": {
+    "seed": 4,
+    "prompt": "Top-down photograph of a concrete floor texture filling the whole frame: worn grey industrial concrete with fine grit, hairline cracks and faint scuffs, flat even light, no shadows, no objects, uniform pattern, seamless tileable texture.",
+    "label": "floor",
+    "texel": 1.5,
+    "detail": 0.6
+   }
+  }
+ },
+ "grade": {
+  "strength": 0.5,
+  "lab_mean": [
+   74.9,
+   124.9,
+   135.8
+  ],
+  "lab_std": [
+   65.4,
+   14.4,
+   14.7
+  ]
+ },
+ "trace_tone": {
+  "lab": [
+   190.0,
+   127.0,
+   147.0
+  ]
+ },
+ "ground_iou": 0.927,
+ "trace_share": 0.865
+}

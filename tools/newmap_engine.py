@@ -408,11 +408,11 @@ def labels(scr, prims, frame=None):
 
 
 # ---- painted art -----------------------------------------------------------
-def classify(scr, rgb, lab_map):
+def classify(scr, rgb, lab_map, erode=None):
     """What the painting shows per pixel, as scr.labels: one Gaussian per material over colour,
     blurred colour and local contrast, fitted on the painting itself where the scene's label
-    is unambiguous (eroded masks). Cast shadows on grass read as foliage: harmless, as that
-    only blocks more of the ground beside a bush."""
+    is unambiguous (eroded masks, 9 px; `erode` {label: px} for thin materials). Cast shadows on
+    grass read as foliage: harmless, as that only blocks more of the ground beside a bush."""
     import cv2
     lab = cv2.cvtColor(rgb.astype(np.uint8), cv2.COLOR_RGB2LAB).astype(np.float32)
     lum = lab[..., 0]
@@ -422,7 +422,8 @@ def classify(scr, rgb, lab_map):
     X = F.reshape(-1, F.shape[-1])
     ll = np.full((len(X), len(scr.labels)), -np.inf, np.float32)
     for c in range(len(scr.labels)):
-        m = cv2.erode((lab_map == c).astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+        k = (erode or {}).get(c, 9)
+        m = cv2.erode((lab_map == c).astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool)
         if m.sum() < 200:
             continue
         x = F[m]

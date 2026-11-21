@@ -18,7 +18,7 @@ disc_sha256 = "06084490ea0db34099b31495ccba4ec18fb0ff25c7683c508e9d2db93d4495f4"
 [[feature]]
 id = "market"
 name = "Black Market"
-description = "MetalEtemon's hideout and his back room. Work in progress: the screens are not painted and nobody fights yet. Find the hideout at the dead end of Great Canyon's bottom area, past the heap of cut stone blocks at the foot of the cliff; the back room is through the door in the Secret Item Shop's left wall. Needs the exact disc image listed in DISC.md."
+description = "MetalEtemon's hideout and his back room. Work in progress: nobody fights yet. Find the hideout at the dead end of Great Canyon's bottom area, past the heap of cut stone blocks at the foot of the cliff; the back room is through the door in the Secret Item Shop's left wall. Needs the exact disc image listed in DISC.md."
 group = "New maps"
 default_enabled = false
 conflicts = ["dw.1_5/dw15"]
@@ -35,117 +35,117 @@ feature = "market"
 target = "disc_user"
 offset = 306552832
 file = "assets/bmhd1.map"
-sha256 = "48b1e5d19fc15d4e5e8e27cd88b70a47bd354cc84124ce6c6404043b926fa58b"
+sha256 = "b4db7835377f367a93c2da8bdbb3a1802e7f30cf5cea4a38c1554478329b7c0a"
 
-# BMHD1.TFS at MMM.DAT sector 1022 (LBA 149690)
+# BMHD1.TFS at MMM.DAT sector 1053 (LBA 149721)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 306565120
+offset = 306628608
 file = "assets/bmhd1.tfs"
-sha256 = "f1895042ed38a1755ceb17b2a97a0ad562e29fe00fa09701b69fdf4c6880f08e"
+sha256 = "22ea56dd77e8cc9d91c70daa9bedea686b7528ce1550e2e69eb2eb0cd5ac560e"
 
-# BMHD2.MAP at MMM.DAT sector 1215 (LBA 149883)
+# BMHD2.MAP at MMM.DAT sector 1246 (LBA 149914)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 306960384
+offset = 307023872
 file = "assets/bmhd2.map"
-sha256 = "24ea599a2260e1e11f487e55bc68dc094cd3a84e8d71779e8f9e2a1f05c25b11"
+sha256 = "02d00a7cb9cfe435625c0bb00e48bdb043467bea83706a0cbe39090ae352b6bf"
 
-# BMHD2.TFS at MMM.DAT sector 1221 (LBA 149889)
+# BMHD2.TFS at MMM.DAT sector 1296 (LBA 149964)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 306972672
+offset = 307126272
 file = "assets/bmhd2.tfs"
-sha256 = "91b2987230f94e5826df0d58634cc2a692aaaa3d4f3c0079aaf90a2ad28452a7"
+sha256 = "cdcc8850764bdb07aa8c24c6c9516becc263efbf12b19539dddac4af024b8a13"
 
-# BMHD3.MAP at MMM.DAT sector 1414 (LBA 150082)
+# BMHD3.MAP at MMM.DAT sector 1489 (LBA 150157)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 307367936
+offset = 307521536
 file = "assets/bmhd3.map"
-sha256 = "05d54a92c6d3edeab65fdb247d79bdd73362ce7a779d563888dc42c3bc2bca9f"
+sha256 = "37d8bad75d231e70d040211455511690f5667c4d579d239d00048b5f4470580b"
 
-# BMHD3.TFS at MMM.DAT sector 1420 (LBA 150088)
+# BMHD3.TFS at MMM.DAT sector 1516 (LBA 150184)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 307380224
+offset = 307576832
 file = "assets/bmhd3.tfs"
-sha256 = "4462fc401bbc4b093834ee284622eac0c054dad5c49e8e1a6f68cf6e95abedec"
+sha256 = "cbc69cd59d3d6629787d395451b3aa19a82437377c4738d636c76ef4f1892911"
 
-# BMHD4.MAP at MMM.DAT sector 1613 (LBA 150281)
+# BMHD4.MAP at MMM.DAT sector 1709 (LBA 150377)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 307775488
+offset = 307972096
 file = "assets/bmhd4.map"
-sha256 = "ff9930f1661cce6a46c07f70fa1930fa940849e3c60390a522993430029f674d"
+sha256 = "fc69fb801f3a89e7d548c6826f0de9dfe1079f4efd0ae04b31c89eee681a0ff1"
 
-# BMHD4.TFS at MMM.DAT sector 1619 (LBA 150287)
+# BMHD4.TFS at MMM.DAT sector 1736 (LBA 150404)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 307787776
+offset = 308027392
 file = "assets/bmhd4.tfs"
-sha256 = "17a7dfdf64cb8991d6fa05e0a82b993f97d4967bbc694e50231b61a352127f82"
+sha256 = "de4eb2f056333b25fcede0a9d5be7a93360eb22dd0b5548b4c193d80619ea311"
 
-# BMBR1.MAP at MMM.DAT sector 1812 (LBA 150480)
+# BMBR1.MAP at MMM.DAT sector 1929 (LBA 150597)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 308183040
+offset = 308422656
 file = "assets/bmbr1.map"
-sha256 = "cc6ea68cd21a88caa75d856abdb7ed843a49d11d9f75a2b9ad80a2387db168d5"
+sha256 = "81acdb7e4ac81a6edcf26c81e3b11486e3a6033deb35caad11c3457ec2a2b72f"
 
-# BMBR1.TFS at MMM.DAT sector 1818 (LBA 150486)
+# BMBR1.TFS at MMM.DAT sector 1983 (LBA 150651)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 308195328
+offset = 308533248
 file = "assets/bmbr1.tfs"
-sha256 = "512c0b27ce0cf4b79a5fd0897eb5acd182c202072c19d7e0640d013ef1655328"
+sha256 = "84a10f07d6226465af3579d9c9282d8103f089da5ce5b719451b939ab1759656"
 
-# BMHD1.DG at MMM.DAT sector 2011 (LBA 150679)
+# BMHD1.DG at MMM.DAT sector 2176 (LBA 150844)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 308590592
+offset = 308928512
 file = "assets/bmhd1.dg"
 sha256 = "7bffcf628af464edcf0d3bb4370ff7b92513eade368a4cfe8dc637e412d1837a"
 
-# BMHD2.DG at MMM.DAT sector 2012 (LBA 150680)
+# BMHD2.DG at MMM.DAT sector 2177 (LBA 150845)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 308592640
+offset = 308930560
 file = "assets/bmhd2.dg"
 sha256 = "7bffcf628af464edcf0d3bb4370ff7b92513eade368a4cfe8dc637e412d1837a"
 
-# BMHD3.DG at MMM.DAT sector 2013 (LBA 150681)
+# BMHD3.DG at MMM.DAT sector 2178 (LBA 150846)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 308594688
+offset = 308932608
 file = "assets/bmhd3.dg"
 sha256 = "7bffcf628af464edcf0d3bb4370ff7b92513eade368a4cfe8dc637e412d1837a"
 
-# BMHD4.DG at MMM.DAT sector 2014 (LBA 150682)
+# BMHD4.DG at MMM.DAT sector 2179 (LBA 150847)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 308596736
+offset = 308934656
 file = "assets/bmhd4.dg"
 sha256 = "938c2595db1f2dd365e864b90405566284a04060e15378ef4764d9b5bde8cf87"
 
-# BMBR1.DG at MMM.DAT sector 2016 (LBA 150684)
+# BMBR1.DG at MMM.DAT sector 2181 (LBA 150849)
 [[overlay]]
 feature = "market"
 target = "disc_user"
-offset = 308600832
+offset = 308938752
 file = "assets/bmbr1.dg"
 sha256 = "7bffcf628af464edcf0d3bb4370ff7b92513eade368a4cfe8dc637e412d1837a"
 
@@ -155,7 +155,7 @@ feature = "market"
 target = "main_exe"
 address = 0x8012A214
 expected = "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
-replace = "42 4d 48 44 31 00 00 00 00 00 00 00 c6 00 00 18"
+replace = "42 4d 48 44 31 00 00 00 00 00 01 00 c6 00 00 18"
 
 # MAP_ENTRIES[245] = BMHD2
 [[patch]]
@@ -163,7 +163,7 @@ feature = "market"
 target = "main_exe"
 address = 0x8012A224
 expected = "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
-replace = "42 4d 48 44 32 00 00 00 00 00 00 00 c6 00 00 18"
+replace = "42 4d 48 44 32 00 00 00 00 00 02 00 c6 00 00 18"
 
 # MAP_ENTRIES[246] = BMHD3
 [[patch]]
@@ -171,7 +171,7 @@ feature = "market"
 target = "main_exe"
 address = 0x8012A234
 expected = "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
-replace = "42 4d 48 44 33 00 00 00 00 00 00 00 c6 00 00 18"
+replace = "42 4d 48 44 33 00 00 00 00 00 01 00 c6 00 00 18"
 
 # MAP_ENTRIES[250] = BMHD4
 [[patch]]
@@ -179,7 +179,7 @@ feature = "market"
 target = "main_exe"
 address = 0x8012A274
 expected = "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
-replace = "42 4d 48 44 34 00 00 00 00 00 00 00 c6 00 00 18"
+replace = "42 4d 48 44 34 00 00 00 00 00 01 00 c6 00 00 18"
 
 # MAP_ENTRIES[251] = BMBR1
 [[patch]]
@@ -187,7 +187,7 @@ feature = "market"
 target = "main_exe"
 address = 0x8012A284
 expected = "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
-replace = "42 4d 42 52 31 00 00 00 00 00 00 00 cc 00 00 31"
+replace = "42 4d 42 52 31 00 00 00 00 00 02 00 cc 00 00 31"
 
 # MAPHEAD sections in SCRIPT_OFFSET_TABLE entries 256+ (DG.SCN 0x400, MAPHEAD offset 0x65a8)
 [[patch]]

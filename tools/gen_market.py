@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build the Black Market: MetalEtemon's hideout (rows 244-246, 250) and his File City back room (row 251).
 
-Five screens (docs/superpowers/plans/2026-11-21-black-market.md, Tasks 1-3), flat guides so far (Task 4 paints them):
+Five screens (docs/superpowers/plans/2026-11-21-black-market.md, Tasks 1-4), each from its painted art (ART, by
+tools/paint_market.py; the factory's art checks, plus MIN_TRACE) or, without it, its flat guide:
 the hideout dug into a derelict server vault, BMHD1..BMHD3 and the boss chamber BMHD4 walked in a line, entered past a
 rock fall on Great Canyon's dead end (HOST); and the back room BMBR1, through a door in the Secret Item Shop's left wall
 (TOWN). Every screen is the factory's hall on the glade's camera (gen_factory.py): you enter at the bottom (-z), the
@@ -9,8 +10,9 @@ way on is at the top (+z), and the warp slots follow the factory's convention (s
 back; slot 1 the host's spawn a save resumes on, no cell 111; slot 2 the back arrival, cell 112 on). BMHD4 has no slot
 2 and the back room's only way is back to TOWN. Circuitry is in every scene as `trace` boxes (a ground label), after the
 traces inlaid in File City's plaza paving: bundles of thin parallel traces with rounded right-angle bends and round
-pads, on the floor and on darker plates on the walls, so the guide carries the motif for the painter. Row 250 holds MetalEtemon and the cast of one rung of CAST_LADDER (Task 1's
-heap proof); the other casts are Task 5's. The rows' MAPHEAD sections:
+pads, on the floor (circuit() covers the open floor with them, as the plaza's paving is) and on darker plates on the
+walls, so the guide carries the motif for the painter. Row 250 holds MetalEtemon and the cast of one rung of
+CAST_LADDER (Task 1's heap proof); the other casts are Task 5's. The rows' MAPHEAD sections:
 
 The five row sections do not fit the MAPHEAD tail, so they go in the unread tail of SCRIPT_OFFSET_TABLE. Boot reads
 MAPHEAD.SCN into its 0x61A8 B buffer at 0x801B1D30 and DG.SCN's first 0x2000 B into the table right after it, at
@@ -31,6 +33,7 @@ collision_overlay.png (a failing screen's overlay goes to failed_<name>.png). --
 the manifest, the assets and both .inc files with what is committed.
 """
 import argparse
+import dataclasses
 import functools
 import hashlib
 import json
@@ -136,17 +139,21 @@ GROUND = (0, 1)
 MATS = dict(trace=1, rack=2, wall=3, crate=4, counter=5)
 FLAT = dict(trace=(196, 186, 150), rack=(70, 76, 84), wall=(84, 80, 76), crate=(132, 104, 64), counter=(110, 84, 60))
 FG_MATS = ("rack", "counter")
+ART = os.path.join(ROOT, "art", "newmaps", "market_%d.png")    # tools/paint_market.py; screen i is %d = i + 1
+MIN_TRACE = 0.03                      # of the floor's trace pixels the art must show as trace: a painting that washed
+TRACE_ERODE = {1: 3}                  # out the circuitry fails; classify fits the 3-5 px trace on a 3 px erosion
 TRACE_W, TRACE_GAP, PAD_R = 30, 90, 40   # a trace's width, a bundle's pitch, a round pad's radius
 BEND_R = 150                          # the bundle's middle line bends on this radius; the others share its centre
 
 
-def trace(plane, pts, n=3):
+def trace(plane, pts, n=3, stagger=0):
     """A bundle of n parallel thin traces through the corners `pts` (right-angle turns), after File City's plaza
     paving (TWNB01-24: pale traces in grey stone, parallel bundles, rounded right-angle turns, round pads at the ends).
     plane: "floor" (x, z), "back" (x, y on the back wall's face) or "left"/"right" (z, y on a side wall's face). Each
     leg is a box raised 2 off its surface (label `trace`, a ground label); each bend is a quarter arc of small squares,
-    the lines' arcs concentric; each end is a round pad: a disc on the floor, a flat ellipsoid on a wall. A wall bundle
-    lies on a darker plate (label `wall`, group `panel`), the board it is printed on."""
+    the lines' arcs concentric; each end is a round pad, three crossed squares (the engine's cylinders have no caps, and
+    a flat ellipsoid's hit is float32 noise). A wall bundle lies on a darker plate (label `wall`, group `panel`), the
+    board it is printed on. With `stagger`, line k of the bundle ends k * stagger short, so the pads step back."""
     def piece(a, b, wa, wb):
         if plane == "floor":
             return F.box(a, b, wa, wb, 2, "trace")
@@ -155,11 +162,7 @@ def trace(plane, pts, n=3):
         return F.box(F.HX - 1 if plane == "right" else -F.HX + 1, a, 2, wa, wb, "trace", y0=b - wb / 2)
 
     def pad(a, b):
-        if plane == "floor":
-            return F.cyl(a, b, PAD_R, 2, "trace")
-        if plane == "back":
-            return F.ell(a, b, F.ZB - 1, PAD_R, PAD_R, 1, "trace")
-        return F.ell(F.HX - 1 if plane == "right" else -F.HX + 1, b, a, 1, PAD_R, PAD_R, "trace")
+        return [piece(a, b, *wh) for wh in np.array(((2, 1.2), (1.2, 2), (1.7, 1.7))) * PAD_R]
     legs = list(zip(pts, pts[1:]))
     assert all(a0 == a1 or b0 == b1 for (a0, b0), (a1, b1) in legs), "a trace turns at right angles"
     assert all(abs(a1 - a0) + abs(b1 - b0) >= 2 * BEND_R for (a0, b0), (a1, b1) in legs[1:-1]), "a leg holds two bends"
@@ -179,9 +182,9 @@ def trace(plane, pts, n=3):
             out += [piece(*(c + r * (-v * np.cos(th) + u * np.sin(th))), TRACE_W, TRACE_W)
                     for th in np.linspace(0, np.pi / 2, steps + 1)]
             at = c + u * r
-        end = np.array(pts[-1], float) + d * left[-1]
+        end = np.array(pts[-1], float) + d * left[-1] - unit[-1] * k * stagger
         out.append(piece(*(at + end) / 2, abs(end[0] - at[0]) + TRACE_W, abs(end[1] - at[1]) + TRACE_W))
-        out += [pad(*(np.array(pts[0], float) + d * left[0])), pad(*end)]
+        out += pad(*(np.array(pts[0], float) + d * left[0])) + pad(*end)
     if plane != "floor":                            # the plate behind the bundle, its bounds plus a margin
         a, b = np.array(pts, float).T
         m = (n - 1) / 2 * TRACE_GAP + 2 * PAD_R
@@ -300,13 +303,56 @@ def back_room():
     return p, None, [(-1200, -1200), (1300, -800), (0, -2600)]
 
 
-SCENES = (vault_entrance, rack_hall, loot_store, boss_chamber, back_room)
+CIRCUIT = 30                          # bundles circuit() adds per screen: the plaza's paving is covered with traces
+
+
+def circuit(prims, door, seed, count=CIRCUIT):
+    """Floor bundles laid at random (a fixed seed per screen) over the open floor, so it is covered with traces as File
+    City's plaza paving is: 1-4 lines, straight, one bend or two (an S), the pads often staggered. Each lies, a cell to
+    spare, on floor the scene's own collision leaves walkable, and 150 clear of every other floor trace."""
+    scr = dataclasses.replace(F.SCREENS[0], floor=F.floor_fn(door), strips={})
+    x, z = E.cell_grid()
+    free = E.collision(scr, [q for q in prims if not decoration(q)])[0] == 0
+    near = lambda cx, cz, rx, rz, grow: (np.abs(x - cx) <= rx + grow) & (np.abs(z - cz) <= rz + grow)
+    for cx, cz, rx, rz in floor_traces(prims):
+        free &= ~near(cx, cz, rx, rz, 150)
+    rng, out = np.random.default_rng(seed), []
+    for _ in range(20000):
+        if len(out) == count:
+            break
+        n, stagger = int(rng.choice((1, 2, 3, 3, 4))), int(rng.choice((0, 60)))
+        lens = 50 * rng.integers(8, 26, size=int(rng.choice((1, 2, 2, 3, 3))))   # one leg, an L or an S
+        d0 = np.array(((1, 0), (-1, 0), (0, 1), (0, -1))[rng.integers(4)])
+        d1 = d0[::-1] * rng.choice((-1, 1))
+        pts = [50 * np.array((rng.integers(-70, 71), rng.integers(-80, 31)))]
+        for k, length in enumerate(lens):
+            pts.append(pts[-1] + (d0, d1)[k % 2] * length)
+        w = (n - 1) / 2 * TRACE_GAP + PAD_R
+        rects = [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, abs(b[0] - a[0]) / 2 + w, abs(b[1] - a[1]) / 2 + w)
+                 for a, b in zip(pts, pts[1:])]
+        if all(free[near(*r, 50)].all() and near(*r, 50).any() for r in rects):
+            for r in rects:
+                free &= ~near(*r, 150)
+            out += trace("floor", [tuple(int(v) for v in q) for q in pts], n, stagger)
+    return out
+
+
+RAW_SCENES = (vault_entrance, rack_hall, loot_store, boss_chamber, back_room)
+
+
+@functools.lru_cache(None)
+def scene(i):
+    """RAW_SCENES[i] with circuit()'s bundles over its open floor."""
+    p, door, walk_at = RAW_SCENES[i]()
+    return p + circuit(p, door, seed=i + 1), door, walk_at
+
+
+SCENES = tuple(functools.partial(scene, i) for i in range(len(RAW_SCENES)))
 
 
 def floor_traces(prims):
     """The floor's traces and pads, as footprints (x, z, half width, half depth)."""
-    return [(q["c"][0], q["c"][2], q["r"][0], q["r"][2]) if q["kind"] == "box" else (q["c"][0], q["c"][1], q["r"], q["r"])
-            for q in prims if q["mat"] == "trace" and (q["kind"] == "box" and q["c"][1] == -1 or q["kind"] == "cyl")]
+    return [(q["c"][0], q["c"][2], q["r"][0], q["r"][2]) for q in prims if q["mat"] == "trace" and q["c"][1] == -1]
 
 
 def warps(i):
@@ -347,11 +393,18 @@ def strip_targets(i):
     return {110: (F.ENTRY_X, F.BACK_STRIP_Z - 150), **({112: (int(door[0]), F.ZB + 50)} if door else {})}
 
 
-def check_screen(i, scr, grid):
+def check_screen(i, scr, grid, flat=None):
     """Every record and walk spot, spawn (and the partner beside it) and strip target is walkable, the arrivals stay two
     cells off the strips, every strip and spawn 2 is reachable from spawn 0, the cells under a floor trace are walkable
-    (the motif lies on the floor, not under a prop), and BMHD4 has an open arena out of the boss's reach of spawn 0."""
+    (the motif lies on the floor, not under a prop), and BMHD4 has an open arena out of the boss's reach of spawn 0.
+    With art (`flat`: the flat guide's grid) strip 110 loses no cell and strip 112 keeps every row and three cells of
+    its first, as the factory's; the traces are judged on the scene's own collision."""
     prims, door, walk_at = SCENES[i]()
+    if flat is not None:
+        assert ((flat == 110) <= (grid == 110)).all(), "%s: the art blocks cells of strip 110" % NAMES[i]
+        rows = sorted({r for r, _ in zip(*np.nonzero(flat == 112))})
+        assert not rows or all((grid[r] == 112).any() for r in rows) and (grid[rows[-1]] == 112).sum() >= 3, \
+            "%s: strip 112 must keep every row and 3 cells of its first" % NAMES[i]
     for rec in scr.records:
         x, _, z = struct.unpack_from("<3h", rec, 4)
         assert grid[F.cell(x, z)] == 0, "%s: the record at (%d, %d) must stand on floor" % (NAMES[i], x, z)
@@ -373,7 +426,8 @@ def check_screen(i, scr, grid):
     for cx, cz, rx, rz in floor_traces(prims):
         for x in np.arange(cx - rx, cx + rx + 1, 50):
             for z in np.arange(cz - rz, cz + rz + 1, 50):
-                assert grid[F.cell(x, z)] != 0x80, "%s: the floor trace at (%d, %d) lies on a wall cell" % (NAMES[i], x, z)
+                assert (grid if flat is None else flat)[F.cell(x, z)] != 0x80, \
+                    "%s: the floor trace at (%d, %d) lies on a wall cell" % (NAMES[i], x, z)
     if i == PROOF:
         r, c = F.cell(*BOSS_AT)
         assert (grid[r - 6:r + 7, c - 6:c + 7] == 0).all() and \
@@ -385,25 +439,66 @@ def check_screen(i, scr, grid):
             "%s: the %d at (%d, %d) is within its range + 300 of spawn 0" % (NAMES[i], w[0], w[2], w[4])
 
 
+def scene_labels(i, frame=None):
+    """The scene's label per pixel, with the wall traces as `wall`: only the floor's traces are ground, and only they
+    teach the classifier what a trace looks like."""
+    prims = SCENES[i]()[0]
+    return E.labels(SCREENS[i], [dict(q, mat="wall") if q["mat"] == "trace" and q["c"][1] != -1 else q for q in prims],
+                    frame)
+
+
+def painted_map(i, rgb):
+    """What painted art (backdrop crop) shows per pixel (E.classify, the thin trace fitted on a 3 px erosion), the IoU of
+    its ground with the scene's, and the share of the scene's floor-trace pixels it shows as trace."""
+    lab_map = scene_labels(i)
+    painted = E.classify(SCREENS[i], rgb, lab_map, TRACE_ERODE)
+    gl, pg = np.isin(lab_map, GROUND), np.isin(painted, GROUND)
+    return painted, (gl & pg).sum() / (gl | pg).sum(), (painted[lab_map == 1] == 1).mean()
+
+
 @functools.lru_cache(None)
 def built(i, rung=PROOF_RUNG):
-    """Screen i's grid, MAP and TFS, and the backdrop's idx and day palette (flat guide, no sprites). Traces and
-    their plates are decoration on a surface: they are in the guide and the labels, never in the collision."""
+    """Screen i's grid, MAP and TFS, the backdrop's idx and day palette, its foreground sprites (rects; n8 their texture
+    pages, MAP_ENTRIES' TIM count), and the art's ground IoU and trace share (None when flat). From its painted art when
+    there is one (as the factory's: the collision fitted to the art, racks and the counter cut into foreground
+    sprites), else from the flat guide. Traces and their plates are decoration on a surface: they are in the guide and
+    the labels, never in the collision."""
     scr, prims = make_screen(i, rung), SCENES[i]()[0]
-    grid, _ = E.collision(scr, [q for q in prims if not decoration(q)])
-    idx, day = E.quantise(E.guide(scr, prims))
+    solid = [q for q in prims if not decoration(q)]
+    painted = fg = iou = share = flat = None
+    if os.path.exists(ART % (i + 1)):
+        art = Image.open(ART % (i + 1)).convert("RGB")
+        assert art.size == (scr.pbw, scr.pbh), "%s must be %dx%d (the paint frame)" % (ART % (i + 1), scr.pbw, scr.pbh)
+        rgb = np.asarray(art, np.float32)[scr.crop:scr.crop + scr.bh]
+        painted, iou, share = painted_map(i, rgb)
+        assert iou >= F.MIN_GROUND_IOU, "%s does not match the scene (ground IoU %.3f < %.2f): repaint it" \
+            % (ART % (i + 1), iou, F.MIN_GROUND_IOU)
+        assert share >= MIN_TRACE, "%s washed out the circuitry (%.1f%% of the floor's trace pixels read as trace, " \
+            "under %d%%): repaint it" % (ART % (i + 1), 100 * share, 100 * MIN_TRACE)
+        fg = E.foreground_pixels(scr, prims, painted)
+        flat = E.collision(scr, solid)[0]
+    else:
+        rgb = E.guide(scr, prims)
+    grid, order = E.collision(scr, solid, painted, fg)
+    idx, day = E.quantise(rgb, painted)
     assert not (day[idx] == 0).any()
+    rects, pages = E.build_sprites(scr, fg, order, idx, prims) if fg is not None else ([], [])
+    if rects:                                        # cells the finished sprites would draw wrong
+        grid[E.order_errors(scr, grid, fg, order, rects)] = 0x80
     try:
-        check_screen(i, scr, grid)
+        check_screen(i, scr, grid, flat)
     except AssertionError:                           # show what failed
         path = os.path.join(ROOT, "build-debug", "newmap", "market", "failed_%s.png" % scr.name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         Image.fromarray(F.overlay(scr, grid, F.pal(day)[idx])).save(path)
         print("collision overlay of the failed screen: %s" % path)
         raise
-    mapb, tfsb = E.build_map(scr, grid), E.build_tfs(scr, idx, [day])
+    tims = [E.build_tim(pg, k, day) for k, pg in enumerate(pages)]
+    mapb = E.build_map(scr, grid, tims, E.build_objects(rects) if rects else b"")
+    tfsb = E.build_tfs(scr, idx, [day])
     assert len(mapb) <= MAX_FILE and len(tfsb) <= MAX_FILE
-    return dict(scr=scr, grid=grid, idx=idx, day=day, map=mapb, tfs=tfsb)
+    return dict(scr=scr, grid=grid, idx=idx, day=day, map=mapb, tfs=tfsb, rects=rects, n8=len(tims), iou=iou,
+                share=share)
 
 
 def selection(entries, offsets, cancel):
@@ -665,9 +760,9 @@ def main():
            'resolver = "declarative"', 'save_compatibility = "isolated"', "",
            "[[target]]", 'game_id = "SLUS-01032"', 'disc_sha256 = "%s"' % disc_sha, "",
            "[[feature]]", 'id = "%s"' % FEATURE, 'name = "Black Market"',
-           'description = "MetalEtemon\'s hideout and his back room. Work in progress: the screens are not painted and '
-           'nobody fights yet. Find the hideout at the dead end of Great Canyon\'s bottom area, past the heap of cut '
-           'stone blocks at the foot of the cliff; the back room is through the door in the Secret Item Shop\'s left wall. Needs the '
+           'description = "MetalEtemon\'s hideout and his back room. Work in progress: nobody fights yet. Find the '
+           'hideout at the dead end of Great Canyon\'s bottom area, past the heap of cut stone blocks at the foot of the '
+           'cliff; the back room is through the door in the Secret Item Shop\'s left wall. Needs the '
            'exact disc image listed in DISC.md."',
            'group = "New maps"', "default_enabled = false", 'conflicts = ["dw.1_5/dw15"]', "",
            "# dw_newmaps.c: serves the screens' file names (dw_market_files.inc) to the game's file lookup and their",
@@ -679,7 +774,8 @@ def main():
                 'sha256 = "%s"' % hashlib.sha256(blob).hexdigest(), ""]
     patches = []
     for i, row in enumerate(ROWS):
-        entry = NAMES[i].encode().ljust(10, b"\0") + bytes([0, 0, 0xC0 | BGM[i == ROOM][3], 0, 0, LOADING[i == ROOM]])
+        entry = NAMES[i].encode().ljust(10, b"\0") + bytes([built(i, rung)["n8"], 0, 0xC0 | BGM[i == ROOM][3], 0, 0,
+                                                             LOADING[i == ROOM]])
         patches.append(("MAP_ENTRIES[%d] = %s" % (row, NAMES[i]), patch("main_exe", F.MAP_ENTRIES + row * 16, bytes(16), entry)))
     patches.append(("MAPHEAD sections in SCRIPT_OFFSET_TABLE entries 256+ (DG.SCN 0x%x, MAPHEAD offset 0x%x)"
                     % (SECTION_BASE - TABLE_AT, SECTION_BASE),
@@ -737,10 +833,11 @@ def main():
             row=ROWS[i], name=name, spawn=[[int(v) for v in w[:3, k]] if w[4, k] >= 0 else None for k in range(3)],
             strip_back=strip_targets(i)[110], strip_fwd=strip_targets(i).get(112),
             walk=[deep_floor(b["grid"], t) for t in SCENES[i]()[2]], camera=camera,
-            backdrop=os.path.join(d, "backdrop_day.png")))
-        print("%s: walkable cells %d, strips %s, colours %d, MAP %d B, TFS %d B" % (
-            name, (b["grid"] == 0).sum(), {v: int((b["grid"] == v).sum()) for v in b["scr"].strips},
-            len(np.unique(b["idx"])), len(b["map"]), len(b["tfs"])))
+            backdrop=os.path.join(d, "backdrop_day.png"), **({"fg": dict(count=len(b["rects"]))} if b["rects"] else {})))
+        print("%s: %s, walkable cells %d, strips %s, colours %d, foreground sprites %d (%d pages), MAP %d B, TFS %d B" % (
+            name, "flat guide" if b["iou"] is None else "painted, ground IoU %.3f, trace %.1f%%" % (b["iou"], 100 * b["share"]),
+            (b["grid"] == 0).sum(), {v: int((b["grid"] == v).sum()) for v in b["scr"].strips},
+            len(np.unique(b["idx"])), len(b["rects"]), b["n8"], len(b["map"]), len(b["tfs"])))
     with open(os.path.join(out_dir, "spec.json"), "w") as fh:
         json.dump(spec, fh, indent=1)
     print("wrote %s, dw_market_files.inc, dw_market_scripts.inc and %s" % (pkg, os.path.join(out_dir, "spec.json")))

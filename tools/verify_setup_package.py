@@ -236,33 +236,33 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmbr1.dg":
         "7bffcf628af464edcf0d3bb4370ff7b92513eade368a4cfe8dc637e412d1837a",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmbr1.map":
-        "cc6ea68cd21a88caa75d856abdb7ed843a49d11d9f75a2b9ad80a2387db168d5",
+        "81acdb7e4ac81a6edcf26c81e3b11486e3a6033deb35caad11c3457ec2a2b72f",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmbr1.tfs":
-        "512c0b27ce0cf4b79a5fd0897eb5acd182c202072c19d7e0640d013ef1655328",
+        "84a10f07d6226465af3579d9c9282d8103f089da5ce5b719451b939ab1759656",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd1.dg":
         "7bffcf628af464edcf0d3bb4370ff7b92513eade368a4cfe8dc637e412d1837a",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd1.map":
-        "48b1e5d19fc15d4e5e8e27cd88b70a47bd354cc84124ce6c6404043b926fa58b",
+        "b4db7835377f367a93c2da8bdbb3a1802e7f30cf5cea4a38c1554478329b7c0a",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd1.tfs":
-        "f1895042ed38a1755ceb17b2a97a0ad562e29fe00fa09701b69fdf4c6880f08e",
+        "22ea56dd77e8cc9d91c70daa9bedea686b7528ce1550e2e69eb2eb0cd5ac560e",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd2.dg":
         "7bffcf628af464edcf0d3bb4370ff7b92513eade368a4cfe8dc637e412d1837a",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd2.map":
-        "24ea599a2260e1e11f487e55bc68dc094cd3a84e8d71779e8f9e2a1f05c25b11",
+        "02d00a7cb9cfe435625c0bb00e48bdb043467bea83706a0cbe39090ae352b6bf",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd2.tfs":
-        "91b2987230f94e5826df0d58634cc2a692aaaa3d4f3c0079aaf90a2ad28452a7",
+        "cdcc8850764bdb07aa8c24c6c9516becc263efbf12b19539dddac4af024b8a13",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd3.dg":
         "7bffcf628af464edcf0d3bb4370ff7b92513eade368a4cfe8dc637e412d1837a",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd3.map":
-        "05d54a92c6d3edeab65fdb247d79bdd73362ce7a779d563888dc42c3bc2bca9f",
+        "37d8bad75d231e70d040211455511690f5667c4d579d239d00048b5f4470580b",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd3.tfs":
-        "4462fc401bbc4b093834ee284622eac0c054dad5c49e8e1a6f68cf6e95abedec",
+        "cbc69cd59d3d6629787d395451b3aa19a82437377c4738d636c76ef4f1892911",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd4.dg":
         "938c2595db1f2dd365e864b90405566284a04060e15378ef4764d9b5bde8cf87",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd4.map":
-        "ff9930f1661cce6a46c07f70fa1930fa940849e3c60390a522993430029f674d",
+        "fc69fb801f3a89e7d548c6826f0de9dfe1079f4efd0ae04b31c89eee681a0ff1",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd4.tfs":
-        "17a7dfdf64cb8991d6fa05e0a82b993f97d4967bbc694e50231b61a352127f82",
+        "de4eb2f056333b25fcede0a9d5be7a93360eb22dd0b5548b4c193d80619ea311",
 }
 
 
