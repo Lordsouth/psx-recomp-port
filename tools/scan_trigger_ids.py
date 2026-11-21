@@ -470,6 +470,31 @@ def decodes_as_code(data, start, end, off):
     return not probe.errors
 
 
+def scan(data, path=""):
+    """Decode every script blob of a DG.SCN or MAPHEAD.SCN image: (refs, bytes covered, bytes in all, errors, blobs,
+    sections). gen_market.py uses the refs' ids too."""
+    refs, covered, total, errors, nsec = [], 0, 0, [], 0
+    blobs = blob_list(path, data)
+    for name, start, end, sections, tblen in blobs:
+        nsec += len(sections)
+        dec = Decoder(data, start, end, name)
+        dec.mark_header(tblen)
+        far = []
+        for sid, off in sections:
+            if sid == DATA_SECTION_DGET and not decodes_as_code(
+                    data, start, end, off):
+                # only the cup-requirement scripts put a species byte list
+                # here; everywhere else section 0x0B is ordinary code
+                dec.read_dget_list(off, sid)
+            else:
+                dec.trace(off, sid, far)
+        refs.extend(dec.refs)
+        total += end - start
+        covered += len(dec.covered)
+        errors += ["%s %s: %s" % (short(path), name, e) for e in dec.errors]
+    return refs, covered, total, errors, len(blobs), nsec
+
+
 def main(argv):
     raw_only = False
     args = []
@@ -517,30 +542,13 @@ def main(argv):
             raw_hits[tid].extend((path, o) for o in offs)
         if raw_only:
             continue
-        blobs = blob_list(path, data)
-        print("  %d script blob(s)" % len(blobs))
-        nsec = 0
-        before_err = len(all_errors)
-        for name, start, end, sections, tblen in blobs:
-            nsec += len(sections)
-            dec = Decoder(data, start, end, name)
-            dec.mark_header(tblen)
-            far = []
-            for sid, off in sections:
-                if sid == DATA_SECTION_DGET and not decodes_as_code(
-                        data, start, end, off):
-                    # only the cup-requirement scripts put a species byte list
-                    # here; everywhere else section 0x0B is ordinary code
-                    dec.read_dget_list(off, sid)
-                else:
-                    dec.trace(off, sid, far)
-            all_refs.extend(dec.refs)
-            total_bytes += end - start
-            covered_bytes += len(dec.covered)
-            for e in dec.errors:
-                all_errors.append("%s %s: %s" % (short(path), name, e))
-        print("  %d sections, decode errors: %d"
-              % (nsec, len(all_errors) - before_err))
+        refs, covered, total, errors, nblobs, nsec = scan(data, path)
+        print("  %d script blob(s)" % nblobs)
+        all_refs.extend(refs)
+        total_bytes += total
+        covered_bytes += covered
+        all_errors += errors
+        print("  %d sections, decode errors: %d" % (nsec, len(errors)))
 
     if raw_only:
         print()

@@ -31,8 +31,12 @@
                short_by_one: bits one short, then one item short: refused naming it, purse and bag unchanged.
                cancel_takes_nothing: Triangle at the yes/no box, on page 2 and at the confirm box, No way and Walk
                  away: each takes nothing and evolves nothing.
-               refusals: an Ultimate and a Sukamon get their lines and no box; nothing changes. A poked pick the
-                 partner may not buy (a Fresh, request 3) is dropped by the hook.
+               refusals: an Ultimate and a Sukamon get their lines and no box; nothing changes. A pick the partner may
+                 not buy (a Fresh) poked at the confirm box is refused before payment (request 4), and poked with
+                 request 3 is dropped by the hook.
+               pending_paid: a paid request still waiting (pstat 92 = 3 with a pick, game time stopped so the hook
+                 holds): his talk says so and ends, sends no request 1 and shows no box; his script's end restarts game
+                 time and the pick evolves.
                sukamon_backup: pstat 5, the backups and the virus bar poisoned first; bought Sukamon from the Rookie,
                  the backups are the Rookie and its stats, the bar 0; cured as partner.c:1154 does (target pstat 5,
                  partner state 13), it is that Rookie with EVL_scaleBaseStats' stats from those backups.
@@ -52,8 +56,8 @@
     largest_targets       the largest-MMD species of each level 2..5 the setup sells (build/tables/species.csv),
                           each started as natural evolution starts one (dw_market.c drops a pick the partner may not
                           buy): each scene completes and every model stays loaded; logs the heap.
-    --roster also ticks the Expanded Roster. --dw15 runs on Digimon World 1.5 (cards in dw15/): the staged manifest is
-    then a scratch edition, so only the assets are compared with the package.
+    --roster also ticks the Expanded Roster. --dw15 runs on Digimon World 1.5 (cards in dw15/), where market-15 runs
+    in the market's place (and roster-15 for --roster). --with-factory ticks the Abandoned Factory too.
 
     The route (Task 3), on a fresh sandbox card:
     walk   warp to the hideout's host (GCAN07) and walk through the rock fall. On each of BMHD1..BMHD4: the row is
@@ -105,18 +109,23 @@ MAPHEAD_SCRIPT_PTR, SCRIPT_OFFSET_PTR = 0x80134FAC, 0x80134FB0   # the buffers b
 TABLE_GAP = 0x61A8                                               # MAPHEAD's buffer: the table follows it
 SPIKE = ("market", "spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets")
 ROUTE = ("walk", "saves", "off", "fights", "boss", "measure", "item_ultimates")
-CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "sukamon_backup")
+CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "pending_paid", "sukamon_backup")
+GAMETIME_RUNNING = 0x80134E20               # i8 IS_GAMETIME_RUNNING: 0 holds dw_market.c's hook (stopGameTime)
+ROSTER15_GATE = (0x801F0D44, 0x1020000D)    # roster-15's setDigimonRaised word, live (dw_market.c ROSTER15_*)
 SEQ_FONT, SEQ_TRACK, PREDEFINED = 0x80134D96, 0x80134D98, 0x80134E84   # CURRENT_SEQ_FONT, _TRACK (i16); IS_PREDEFINED_BATTLE
 MAP_SCRIPT_BUFFER = 0x801B9ED8              # the screen's DG script, 0x4000 B (docs/GAME.md 4.1)
 TEXT_LINES = (0x801BE174, 0x540)            # TEXTBOX_LINES_BUFFER: the boxes' rows, 64 B each
-GAINS = {"stock": 0x8012B2D0, "roster": ARENA + OFF_EVO_GAINS, "dw15": 0x8008BA20}   # EVOLUTION_STATS_GAINS, 14 B each
+GAINS = {"stock": 0x8012B2D0, "roster": ARENA + OFF_EVO_GAINS, "dw15": 0x8008BA20,     # EVOLUTION_STATS_GAINS, 14 B
+         "dw15_roster": 0x8008BA20}
 ROSTER_LUI = 0x800E2610                     # dw_roster.c's detect gate: 0x9F00 once its relocation is live
 BASE, PARA = 0x801557E0, 0x80138460         # PARTNER_ENTITY's Stats.base (off def speed brain, +0x10 hp, +0x12 mp); PARA
 EVOITEM, PARTNER_STATE, TAMER_STATE = 0x80134E52, 0x80134C5B, 0x80134C91
 TAMER_LEVEL, SYNC_BIT = TAMER + 0x38, 0x80134E30   # TAMER_ENTITY.tamerLevel; SOME_SCRIPT_SYNC_BIT
 EVL_SITE, EVL_STOCK, EVL_FIXED = next(w for i, _n, _d, w in BUGFIXES if i == "evo-item-fix")[0][1:4]
 EVL_BRANCH = 0x10430002                     # beq v0,v1,+2 just before the site: EVL_REL.BIN is resident (verify_bugfixes.py)
-EVO_PATHS = {"stock": (0x8012B66C, 62), "roster": (ARENA + OFF_EVO_PATHS, 180)}   # EVOLUTION_PATHS, 11 B, [type - 1]
+EVO_PATHS = {"stock": (0x8012B66C, 62, 11, 5, "<6b"), "roster": (ARENA + OFF_EVO_PATHS, 180, 11, 5, "<6b"),
+             "dw15": (0x8008CF20, 179, 24, 10, "<7h"), "dw15_roster": (0x8008CF20, 179, 24, 10, "<7h")}
+# EVOLUTION_PATHS: base, rows, row bytes, the targets' offset and format, read [type - 1] (1.5: docs/INTERNALS.md 4.4)
 ITEM_PARA = 0x801269DC                      # 32 B per item, name first
 VIRUS, SUKA_BACKUP = PARA + 0x1E, PARA + 0x76   # PARTNER_PARA.virusBar; sukaBackupHP, MP, Off, Def, Speed, Brain
 FILLER = 10                                 # a bag item no price names: a purchase leaves it be
@@ -139,8 +148,11 @@ class Spike:
         self.a, self.g, self.f, self.check, self.shot, self.spec, self.heap, self.vec = a, g, f, check, shot, spec, heap, vec
         self.assets = assets
         self.boss = spec["cast"][0]
-        self.setup = "dw15" if a.dw15 else "roster" if self.u16(ROSTER_LUI) == 0x9F00 else "stock"
-        check(self.setup == ("dw15" if a.dw15 else "roster" if a.roster else "stock"),
+        if a.dw15:
+            self.setup = "dw15_roster" if struct.unpack("<I", g.d.read(ROSTER15_GATE[0], 4))[0] == ROSTER15_GATE[1] else "dw15"
+        else:
+            self.setup = "roster" if self.u16(ROSTER_LUI) == 0x9F00 else "stock"
+        check(self.setup == ("dw15" if a.dw15 else "stock" if not a.roster else "roster") + ("_roster" if a.dw15 and a.roster else ""),
               "the running setup is %s (gains table %#x)" % (self.setup, GAINS[self.setup]))
 
     # ---- memory
@@ -464,10 +476,11 @@ class Spike:
                    % (level + 1, len(got), len(pages), got, want))
         self.check(all(len(q) == 3 for q in pages[:-1]) and len(pages[-1]) == (n % 3 or 3) and page == pages[0],
                    "page_wrap: full pages, then %d on the last; More past it shows page 1 %s" % (len(pages[-1]), page))
-        base, nrows = EVO_PATHS[self.setup]
+        base, nrows, size, at, fmt = EVO_PATHS[self.setup]
         lv = lambda t: self.level(t) if 0 < t < 180 else 0
-        natural = sorted({t for s_ in range(1, nrows + 1) if lv(s_) == level
-                          for t in struct.unpack("<6b", self.g.d.read(base + (s_ - 1) * 11 + 5, 6)) if lv(t) == level + 1})
+        natural = sorted({t for s_ in range(1, nrows + 1) if lv(s_) == level and s_ in self.lst(level)
+                          for t in struct.unpack(fmt, self.g.d.read(base + (s_ - 1) * size + at, struct.calcsize(fmt)))
+                          if lv(t) == level + 1})
         self.check(set(natural) <= set(got), "lists: every natural target at level %d from the live EVOLUTION_PATHS is "
                    "sold: %s (missing %s)" % (level + 1, natural, sorted(set(natural) - set(got))))
         target = self.pick_at(len(pages) - 1, len(pages[-1]) - 1)
@@ -547,6 +560,22 @@ class Spike:
                        "refusals, %s (%d): open answered %d, a box shown %s, he says %r" % (what, target, self.pstat(93),
                                                                                          box, line))
             self.unchanged("refusals, " + what, before)
+        self.g.savestate("load", 1)                       # a pick it may not buy, poked at the confirm box: refused unpaid
+        self.g.settle()
+        self.g.advance(60)
+        level = self.level(self.cur())
+        self.stock_up(level)
+        before = self.state()
+        self.to_picker(level)
+        self.pick_at(0, 0)
+        self.check(self.until(self.box(lines["do_it"])), "refusals, a pick poked at the confirm box: the confirm box")
+        self.set_pstat(self.spec["pick_pstat"], self.lst(1)[0])
+        self.choose(0)
+        self.over()
+        self.check(self.said(lines.get("none", "?")) and self.pstat(93) == 1,
+                   "refusals, a pick of %d poked at the confirm box: refused (check answered %d), he says %r"
+                   % (self.lst(1)[0], self.pstat(93), lines.get("none")))
+        self.unchanged("refusals, a pick poked at the confirm box", before)
         self.g.savestate("load", 1)                       # a pick the partner may not buy (a Fresh, poked): dropped
         self.g.settle()
         self.g.advance(60)
@@ -558,6 +587,27 @@ class Spike:
                    "refusals, a poked pick of %d from the Rookie %d: the hook clears request 3 (now %d), EVOLUTION_TARGET %d"
                    % (self.lst(1)[0], self.cur(), self.pstat(self.spec["req_pstat"]), self.g.evolution_target))
         self.unchanged("refusals, a poked pick", before)
+
+    def pending_paid(self):
+        """A paid request still waiting for the hook (game time stopped, as stopGameTime leaves it, holds it): his talk
+        must not overwrite it, so no request 1 (pstat 93 keeps a marker) and no box. His script's end restarts game time
+        (script_interp.c:634-641), and the pick evolves."""
+        pick = self.lst(self.level(self.cur()) + 1)[0]
+        self.g.d.write_bytes(b"\x00", GAMETIME_RUNNING)
+        self.set_pstat(self.spec["pick_pstat"], pick)
+        self.set_pstat(self.spec["req_pstat"], 3)
+        self.set_pstat(93, 0x55)
+        self.g.advance(30)
+        before = self.state()
+        self.check(self.pstat(self.spec["req_pstat"]) == 3 and self.cur() == before["cur"],
+                   "pending_paid: with game time stopped the hook holds request 3 (92 = %d)" % self.pstat(self.spec["req_pstat"]))
+        self.talk()
+        box = self.until(lambda: True)
+        self.check(not box and self.said(self.spec["lines"].get("busy", "?")) and self.pstat(93) == 0x55
+                   and self.purse() == before["purse"] and self.counts() == before["bag"],
+                   "pending_paid: he says %r and ends (a box shown %s), no request 1 sent (pstat 93 %#x, marker 0x55), "
+                   "purse and bag as before" % (self.spec["lines"].get("busy"), box, self.pstat(93)))
+        self.evolved(pick)
 
     def sukamon_backup(self):
         rookie, pre = self.cur(), self.stats()
@@ -1107,7 +1157,8 @@ def main():
     ap.add_argument("--case", choices=CASES, action="append", help="market: these cases only")
     ap.add_argument("--species", type=int, default=64, help="item_ultimates: 64, 65 or 63")
     ap.add_argument("--roster", action="store_true", help="the Expanded Roster ticked too")
-    ap.add_argument("--dw15", action="store_true", help="on Digimon World 1.5 (a scratch edition staged)")
+    ap.add_argument("--dw15", action="store_true", help="on Digimon World 1.5 (market-15 runs)")
+    ap.add_argument("--with-factory", action="store_true", help="the Abandoned Factory ticked too")
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
     ap.add_argument("--port", type=int, default=4460)
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
@@ -1118,7 +1169,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     src = os.path.join(root, "mods", "preloaded", "packages", PACKAGE, "1.0.0")
     pkg = os.path.join(a.build, "mods", "bundled", PACKAGE, "1.0.0")
-    tags = "".join(" --" + t for t in ("roster", "dw15", "wide") if getattr(a, t))
+    tags = "".join(" --" + t.replace("_", "-") for t in ("roster", "dw15", "wide", "with_factory") if getattr(a, t))
     fails = []
 
     def check(cond, msg):
@@ -1133,8 +1184,7 @@ def main():
 
     try:
         check(os.path.exists(os.path.join(pkg, "manifest.toml")), "the market package is staged in %s" % pkg)
-        staged = (["manifest.toml"] if not a.dw15 else []) + \
-            [os.path.join("assets", n) for n in os.listdir(os.path.join(src, "assets"))]
+        staged = ["manifest.toml"] + [os.path.join("assets", n) for n in os.listdir(os.path.join(src, "assets"))]
         stale = [n for n in staged if not os.path.exists(os.path.join(pkg, n))
                  or open(os.path.join(src, n), "rb").read() != open(os.path.join(pkg, n), "rb").read()]
         check(not stale, "the staged package is what gen_market.py wrote (stale: %s)" % stale)
@@ -1161,6 +1211,7 @@ def main():
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write("format_version = 2\n" + ("" if a.mode == "off" else PKG(PACKAGE, FEATURE))
                  + (PKG("dw.vanilla.roster", "roster") if a.roster else "") + (PKG("dw.1_5", "dw15") if a.dw15 else "")
+                 + (PKG("dw.newmaps.factory", "factory") if a.with_factory else "")
                  + (PKG("dw.vanilla.qol", "evo-item-fix").replace("enabled = true", "enabled = false") if evofix_off else "")
                  + (PKG("dw.vanilla.qol", "save-anywhere") if a.mode in ("saves", "item_ultimates") else "")
                  + (PKG("psx.enhancement.widescreen", "widescreen") + '[feature.values]\naspect = "21:9"\n' if a.wide else ""))

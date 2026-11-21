@@ -155,7 +155,10 @@ A screen is a `MAP_ENTRIES` row, a MAPHEAD section, a DG script, a `.MAP` and a 
 the stock disc. Taken: 239 by the Hidden Glade, 240-243 by the Abandoned Factory (`AFAC1`..`AFAC4`, flags 0xC8, Gear
 Savanna's loadingName 30), 244-246 and 250 by the Black Market's hideout (`BMHD1`..`BMHD4`, flags 0xC6: Ogre
 Fortress's sound bank 6, and Great Canyon Bot. Area's loadingName 24) and 251 by its back room (`BMBR1`, flags 0xCC:
-the Secret Item Shop's bank 12 and loadingName 49). Free for later maps: 252.
+the Secret Item Shop's bank 12 and loadingName 49). Free for later maps: 252. On 1.5 rows 244-246, 250 and 251 are
+empty too (`MAP_ENTRIES` zeros, the stock filler in MAPHEAD), their names are in neither 1.5's file table (0x801F1000)
+nor its ISO directory, GCAN07 and ROOM07 keep their rows and loadingNames, and GCAN07's script writes no pstat 0xFA
+[1.5 image, asserted by `gen_newmap_dw15.py --package market`, 2026-11-21].
 
 The Black Market's hideout entrance is warp slot 2 of row 42 (`GCAN07`, Great Canyon's bottom area), cells 112 at
 columns 76-77 (stock floor, then stock wall), rows 47-52; it comes back to spawn (2350, -150) facing west, and the hideout's
@@ -1294,9 +1297,12 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
     | Rookie to Champion | 50,000 | 5 med.recovery (1), 3 MP Floppy (4) |
     | Champion to Ultimate | 250,000 | one of each stat chip (23-28) |
 
+    1.5 names all nine price items as stock does (asserted on the 1.5 image by `gen_newmap_dw15.py --package market`).
+
   - **Refusals**, each a line and no box: an Ultimate ("Thats top shelf already."), a Sukamon ("Not touching that.
-    No."), and a stage with nothing to sell ("Nothing for ya. Scram.": no stock setup reaches it, but 1.5 gets it until its
-    deny list exists, plan Task 7).
+    No."), and a stage with nothing to sell ("Nothing for ya. Scram.": no setup reaches it). The same line refuses, unpaid,
+    a pick that is no longer one the partner may buy when Do it is pressed (request 4). A talk started while a paid
+    evolution still waits to start (pstat 92 = 3) says "Patience. Already on it." and ends.
   - **The picker**: 3 names and More a box, under no speaker (4.5); a short last page shows 2 or 1 names and More, and
     More on the last page shows page 1. Then a box naming the pick, Do it or Walk away. Triangle at any box, No way
     and Walk away take nothing. Do it checks the bits, then each item, and on the first shortfall names it ("Bits
@@ -1310,7 +1316,12 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
     evoTimer 150 with the first one's requirements met, it evolved sideways into Vegiemon (25), a Champion. Gigadramon
     and MetalEtemon, started as natural evolution starts one with the roster off, fought, saved and continued as
     themselves [run 2026-11-21: `verify_market.py item_ultimates`, ports 7632, 7633, 7634]. Joke forms (Numemon 11, Sukamon 39,
-    Nanimon 53, Vademon 28) are sold.
+    Nanimon 53, Vademon 28) are sold. **On 1.5** every id is in bounds (its partner tables hold 384 types) and the deny
+    list is 1.5's own (`partner_lists15`): the same tests on 1.5's data, a gains row in 1.5's table (ids 1-65; with
+    roster-15 also the roster's 51), and a raised flag that is no trigger of 1.5's scripts. 1.5's `setDigimonRaised` sets
+    0x262 + species for 63-179 (INTERNALS 4.4), and 0x2A1-0x2A3 are treasure chests in 1.5's scripts, so plain 1.5 does
+    not sell Panjyamon, Gigadramon or MetalEtemon; with roster-15 (0x296 + species) it does. Veemon (114) has no gains
+    row on 1.5 and is not sold.
 
     | Stage | Roster off: species, pages | Roster on: species, pages |
     |---|---|---|
@@ -1318,6 +1329,9 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
     | In-Training to Rookie | 9, 3 | 30, 10 |
     | Rookie to Champion | 29, 10 (last 2) | 53, 18 (last 2) |
     | Champion to Ultimate | 17, 6 (last 2) | 22, 8 (last 1) |
+
+    On 1.5: 4, 4, 9, 29 and 15 species per level (the Ultimates 5 full pages); with roster-15 4, 4, 30, 53 and 21
+    (7 pages, all full).
 
   - **Sukamon's backup**: a bought Sukamon gets the virus-bar path's backups (pstat 5 the species it was bought from,
     `sukaBackup*` its stats, virusBar 0). Poisoned first (pstat 5 = 13, backups 4321 ..., virusBar 15), Agumon (800,

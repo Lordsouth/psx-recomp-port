@@ -56,7 +56,9 @@ def is_finisher(tech):
 
 
 class Disc:
-    """The user's image: files by name, and the EXE by RAM address."""
+    """The user's image: files by name, and the EXE by RAM address. The table addresses are class attributes, so a
+    subclass can read a disc that moved them (gen_market.py's Disc15)."""
+    species_at, files_at, ot_at, ot_max = SPECIES, SPECIES_FILES, ORIGINAL_TYPES, 0xB0
 
     def __init__(self, path):
         self.f = open(path, "rb")
@@ -74,12 +76,12 @@ class Disc:
 
     def str_at(self, table, i):
         p = struct.unpack("<I", self.ex(table + i * 4, 4))[0]
-        return cstr(self.exe[p - 0x80090000:p - 0x80090000 + 64]) if 0x80090000 <= p < 0x80200000 else ""
+        return cstr(self.ex(p, 64)) if 0x80090000 <= p < 0x80200000 else ""
 
     def species(self, i):
-        b = self.ex(SPECIES + i * 52, 52)
+        b = self.ex(self.species_at + i * 52, 52)
         bones, radius, height = struct.unpack_from("<ihh", b, 20)
-        return dict(id=i, name=cstr(b[:20]), code=self.str_at(SPECIES_FILES, i), bones=bones, radius=radius,
+        return dict(id=i, name=cstr(b[:20]), code=self.str_at(self.files_at, i), bones=bones, radius=radius,
                     height=height, type=b[28], level=b[29], special=list(b[30:33]), drop=b[33],
                     drop_item=cstr(self.ex(ITEMS + b[33] * 32, 20)), chance=b[34], moves=list(b[35:51]))
 
@@ -90,10 +92,10 @@ class Disc:
                     special=b[9], status=b[10], acc=b[11], statusChance=b[12], flags=b[13])
 
     def original_type(self, species):
-        """getOriginalType (src/main/effect_common.c:320-334): -1 above 0xB0, the species itself for a -1 row."""
-        if not 0 <= species <= 0xB0:
+        """getOriginalType (src/main/effect_common.c:320-334): -1 above ot_max, the species itself for a -1 row."""
+        if not 0 <= species <= self.ot_max:
             return -1
-        t = struct.unpack("<h", self.ex(ORIGINAL_TYPES + 2 * species, 2))[0]
+        t = struct.unpack("<h", self.ex(self.ot_at + 2 * species, 2))[0]
         return species if t < 0 else t
 
     def efe_lists(self, move):

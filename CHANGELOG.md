@@ -9,6 +9,21 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ---
 
+## Unreleased
+
+**New map: the Black Market, on both discs.** Tick it under **Mods → New maps**. At
+the dead end of Great Canyon's bottom area, past the heap of cut stone blocks at the
+foot of the cliff, MetalEtemon's thugs guard his hideout: four screens dug into an
+old server vault. Beat him and he pays a one-time haul, then moves to a back room
+behind the door in the Secret Item Shop's left wall. There he sells your partner an
+evolution to any Digimon of the next stage you can raise, for bits and items, with
+the full stat gains of a natural evolution. On Digimon World 1.5 it switches to a 1.5
+edition by itself, which sells from 1.5's own tables. On 1.5 without the Expanded
+Roster he does not sell Panjyamon, Gigadramon or MetalEtemon: 1.5 records those as
+raised on treasure-chest flags, so buying one would mark a chest as opened.
+
+---
+
 ## 0.7.0
 
 **New: Smooth 60 FPS.** Tick it under **Mods → Video**. The game runs and draws

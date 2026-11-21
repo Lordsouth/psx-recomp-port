@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""New maps on Digimon World 1.5: the 1.5 editions glade-15 (dw.newmaps/glade) and factory-15 (dw.newmaps.factory).
+"""New maps on Digimon World 1.5: the 1.5 editions glade-15 (dw.newmaps/glade), factory-15 (dw.newmaps.factory) and
+market-15 (dw.newmaps.market).
 
 WHY THIS EXISTS. 1.5 leaves everything the new maps need free -- map rows
 239-243, MGEN17's sectors, MMM.DAT's unused area, the host
@@ -19,6 +20,12 @@ screens' warp slots -- but it moves things they write:
     by gen_factory.py, since a guardian's IF jumps to an offset from
     MAPHEAD's start.
 
+The market writes no MAPHEAD tail: its row sections sit in SCRIPT_OFFSET_TABLE's
+unread tail, a patch at DG.SCN + 0x400, which moves to the same offset in 1.5's
+own DG.SCN (LBA 162388), guarded with what 1.5 holds there. market_checks holds
+1.5 to everything the market assumes of the stock disc, and dw_market.c's code
+and data to the stock bytes (read from the stock image, sha-checked too).
+
 The factory also swaps one asset: afac4_15.dg is AFAC4's script with item
 127 named as 1.5 names it (gen_factory.py builds it). Everything else is the
 feature's own write, copied, with its guard checked against 1.5. The edition
@@ -27,10 +34,10 @@ dw.1_5/dw15 gates it: while 1.5 is on, ticking the map runs this instead
 (psxrecomp/docs/MOD_PACKAGES.md, "Feature editions").
 
 The block replaces everything after MARKER in the package's manifest;
-gen_newmap.py and gen_factory.py keep it when they rewrite the part above.
+gen_newmap.py, gen_factory.py and gen_market.py keep it when they rewrite the part above.
 
-  py -3.12 tools/gen_newmap_dw15.py [--package glade|factory]            # write
-  py -3.12 tools/gen_newmap_dw15.py [--package glade|factory] --check    # verify only
+  py -3.12 tools/gen_newmap_dw15.py [--package glade|factory|market]            # write
+  py -3.12 tools/gen_newmap_dw15.py [--package glade|factory|market] --check    # verify only
 """
 import argparse
 import hashlib
@@ -42,7 +49,7 @@ import tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
-from check_dw15_compat import RAM_BASE, RELOCATED, Disc, Exe, sha256  # noqa: E402
+from check_dw15_compat import RAM_BASE, RELOCATED, Disc, Exe, function_starts, sha256  # noqa: E402
 
 PKGS = os.path.join(ROOT, "mods", "preloaded", "packages")
 DW15_MANIFEST = os.path.join(PKGS, "dw.1_5", "1.0.0", "manifest.toml")
@@ -53,6 +60,7 @@ STOCK_FTE = 0x801214A8              # MGEN17.MAP, then .TFS, 12 bytes each (gen_
 MH_TABLE = 0x466                    # MAPHEAD's row pointer table ends here; sections follow
 MH_BUFFER = 0x61A8                  # MAPHEAD_SCRIPT_BUFFER size (docs/GAME.md 4.1)
 DG_SLOT_STOCK = bytes.fromhex("0800fe000800fffffe00")
+DG_TABLE = 0x2000                   # SCRIPT_OFFSET_TABLE: DG.SCN's first 0x2000 B (docs/GAME.md 4.1)
 
 
 def factory_sections(base):
@@ -61,7 +69,7 @@ def factory_sections(base):
     return b"".join(b for _, b in mh_sections(base))
 
 
-def factory_checks(disc, exe):
+def factory_checks(disc, exe, van):
     """1.5's DG.SCN table ends before the ids getScript serves, and the reward's items are what the paid line names."""
     from gen_factory import DW15_REWARD_NAME, ITEM_PARA, REWARD, REWARD_NAMES, SCRIPTS
     problems = []
@@ -76,7 +84,7 @@ def factory_checks(disc, exe):
     return problems
 
 
-def glade_checks(disc, exe):
+def glade_checks(disc, exe, van):
     """The boss's haul is what the glade's paid boxes name: 1.5's table calls every id in it what the stock disc does (the
     boxes are built from the stock disc's names, and the glade's script is the same bytes on both editions)."""
     import newmap_engine as E
@@ -88,9 +96,106 @@ def glade_checks(disc, exe):
     return ["1.5 names a haul item differently from the stock disc: the paid box %s is not in glade.dg" % (bad[0],)] if bad else []
 
 
+def market_checks(disc, exe, van):
+    """Everything the market assumes of the stock disc, on 1.5: its five rows empty (MAP_ENTRIES zeros, the stock filler
+    in MAPHEAD), its names in neither 1.5's file table nor its ISO directory, its MMM.DAT sectors zero, the hosts (GCAN07,
+    ROOM07) and their arrival cards where they were, 1.5's DG.SCN table ending before the ids the hook serves with no
+    entry from 227 up a real offset (the sections live in entries 256+), the price items named as on stock, and GCAN07's
+    script never writing pstat 0xFA (dw_market.c clears a stale 0xFA on that row: no fight of 1.5's own there to
+    disturb). Then dw_market.c against the stock image: the functions it hooks or calls (and readPStat/writePStat, the
+    pstats' only way in) the same bytes but the level lui/addiu, which names 1.5's DIGIMON_DATA; and every global it
+    reads still referenced where stock references it (a moved global retargets every lui/addiu or gp access)."""
+    import re
+    import gen_factory as F
+    import gen_market as M
+    problems = []
+    ram = lambda e, a, n: bytes(e.ram[a - RAM_BASE:a - RAM_BASE + n])
+    word = lambda e, a: struct.unpack("<I", ram(e, a, 4))[0]
+    cstr = lambda e, a: ram(e, a, 32).split(b"\0")[0].decode("ascii", "replace")
+    mh = disc.file("/SCN/MAPHEAD.SCN")
+    ptr, p = {}, 2
+    while struct.unpack_from("<H", mh, p)[0] != 0xFFFF:
+        ptr[struct.unpack_from("<H", mh, p)[0]] = struct.unpack_from("<H", mh, p + 2)[0]
+        p += 4
+    if van.files["/SCN/MAPHEAD.SCN"][0] != disc.files["/SCN/MAPHEAD.SCN"][0]:
+        problems.append("1.5 moved MAPHEAD.SCN: the row pointers would land elsewhere")
+    for row in M.ROWS:
+        if any(ram(exe, F.MAP_ENTRIES + 16 * row, 16)) or mh[ptr[row]:ptr[row] + 4] != F.STOCK_FILLER:
+            problems.append("row %d is not empty on 1.5 (MAP_ENTRIES zeros, the stock filler in MAPHEAD)" % row)
+    names, k = set(), 0
+    while struct.unpack("<2I", ram(exe, 0x801F1000 + 12 * k, 8)) != (0, 0):     # 1.5's file table (docs/INTERNALS.md 4.4)
+        names.add(cstr(exe, word(exe, 0x801F1008 + 12 * k)).split("\\")[-1])
+        k += 1
+    disc_names = {os.path.basename(n) for n in disc.files}
+    if "MGEN17.MAP" not in names or len(names) < 800:
+        problems.append("1.5's file table at 0x801F1000 was not read")
+    taken = ["%s.%s" % (n, x) for n in M.NAMES for x in ("MAP", "TFS", "DG") if "%s.%s" % (n, x) in names | disc_names]
+    if taken:
+        problems.append("on the 1.5 disc already: %s" % taken)
+    pkg = os.path.dirname(SPECS["market"]["manifest"])
+    for o in tomllib.loads(open(SPECS["market"]["manifest"], encoding="utf-8").read())["overlay"]:
+        n = os.path.getsize(os.path.join(pkg, o["file"]))
+        if any(disc.user(o["offset"], -(-n // 2048) * 2048)):
+            problems.append("MMM.DAT under %s is not zero on 1.5" % o["file"])
+    for who, card in zip((M.HOST, M.TOWN), M.LOADING):
+        e = ram(exe, F.MAP_ENTRIES + 16 * who["row"], 16)
+        if e.split(b"\0")[0].decode() != who["file"] or e[15] != card:
+            problems.append("row %d is not %s with arrival card %d on 1.5" % (who["row"], who["file"], card))
+    dg = disc.file("/SCN/DG.SCN")
+    t = struct.unpack_from("<512I", dg)
+    if t[226] != len(dg) or min(M.SCRIPTS) <= 226 or [k for k in range(M.FIRST_UNREAD_ID, 512) if 0 < t[k] <= len(dg)]:
+        problems.append("1.5's DG.SCN table: table[226] is not its size, or an entry from 227 up is a real offset")
+    item = lambda i: cstr(exe, F.ITEM_PARA + 32 * i)
+    want = list(M.ITEM_NAMES) + [(23 + i, n) for i, (_, n) in enumerate(F.REWARD_NAMES[1:])]
+    bad = [(i, item(i), n) for i, n in want if item(i) != n]
+    if bad:
+        problems.append("price items named otherwise on 1.5: %s" % bad)
+    host = struct.unpack_from("<H", mh, ptr[M.HOST["row"]] + 2)[0]
+    if b"\x1e\x00\xfa" in dg[t[host]:t[host + 1]]:
+        problems.append("GCAN07's script (%d) writes pstat 0xFA on 1.5" % host)
+    # dw_market.c: the code it hooks and calls, and every address it reads
+    src = open(os.path.join(ROOT, "dw_market.c"), encoding="utf-8").read()
+    d = {n: int(v, 16) for n, v in re.findall(r"#define (\w+) +(0x[0-9A-F]+)u", src)}
+    vexe = Exe(van.file("/SLUS_010.32"))
+    starts = function_starts()
+    lui = d["LEVEL_LUI"]
+    for f in (d["TICK_CONDITIONS"], d["TAMER_SET_STATE"], d["PARTNER_SET_STATE"], 0x801062E0, 0x80106474):  # + read/writePStat
+        end = next(x for x in starts if x > f)
+        diff = [a for a in range(f, end, 4) if word(vexe, a) != word(exe, a)]
+        if diff and (diff != [lui, lui + 4] or not f <= lui < end):
+            problems.append("1.5 changed 0x%08X at %s" % (f, ["0x%08X" % a for a in diff[:4]]))
+    level = lambda e: ((word(e, lui) & 0xFFFF) << 16) + struct.unpack("<h", ram(e, lui + 4, 2))[0]
+    if (level(vexe), level(exe)) != (d["STOCK_LEVEL_BASE"], d["DW15_LEVEL_BASE"]):
+        problems.append("the level lui/addiu reads 0x%08X / 0x%08X" % (level(vexe), level(exe)))
+    if word(exe, d["ROSTER_LUI"]) & 0xFFFF == 0x9F00:
+        problems.append("1.5's word at ROSTER_LUI reads as the stock roster's gate")
+    code = {"TICK_CONDITIONS", "TAMER_SET_STATE", "PARTNER_SET_STATE", "LEVEL_LUI", "STOCK_LEVEL_BASE", "DW15_LEVEL_BASE",
+            "ROSTER_LUI", "ROSTER15_GATE", "ROSTER15_LIVE", "PSTATS"}   # above, gen_market.py (roster-15), read/writePStat
+    gp, mem = 0x8013BB2C, (0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B, 0x09)   # $gp (dw_decomp main.yaml)
+    text = [(x, word(vexe, x)) for x in range(vexe.t_addr, vexe.end, 4)]
+    for name, a in sorted(d.items()):
+        if name in code or a < 0x80000000:             # not an address (DD_STRIDE, DD_LEVEL)
+            continue
+        hi, lo = (a + 0x8000) >> 16, a & 0xFFFF
+        sites = [(x,) for x, w in text if w >> 26 in mem and w >> 21 & 31 == 28 and -0x8000 <= a - gp < 0x8000
+                 and w & 0xFFFF == (a - gp) & 0xFFFF]                               # gp-relative
+        for x, w in text:
+            if w >> 26 == 0x0F and w & 0xFFFF == hi:                                  # lui r, hi(a) ...
+                r = w >> 16 & 31
+                y = next((y for y in range(x + 4, x + 40, 4) if word(vexe, y) >> 26 in mem
+                          and word(vexe, y) >> 21 & 31 == r and word(vexe, y) & 0xFFFF == lo), None)   # ... lo(a)(r)
+                if y:
+                    sites.append((x, y))
+        same = sum(all(word(vexe, x) == word(exe, x) for x in s) for s in sites)
+        if not sites or 10 * (len(sites) - same) > len(sites):
+            problems.append("dw_market.c's %s (0x%08X): %d of %d stock references unchanged on 1.5" % (name, a, same, len(sites)))
+    return problems
+
+
 # Per package: its manifest, the feature and its edition, the edition's plugin, the asset swaps, the DG slot whose
 # overlay becomes a DG.SCN patch (glade), whose section the MAPHEAD tail follows (None: 1.5's own), how a moved
-# section is rebuilt (None: its bytes hold no offsets), and package-specific checks.
+# section is rebuilt (None: its bytes hold no offsets), whether it has a MAPHEAD tail section at all (mh, default True),
+# and package-specific checks.
 SPECS = {
     "glade": dict(
         manifest=os.path.join(PKGS, "dw.newmaps", "1.0.0", "manifest.toml"), feature="glade", edition="glade-15",
@@ -106,6 +211,13 @@ SPECS = {
         description="The Abandoned Factory on Digimon World 1.5: the same four screens and fights, its MAPHEAD sections "
                     "after Hidden Glade's, and the boss's reward named as 1.5 names it. It runs by itself in place of "
                     "Abandoned Factory while 1.5 is on."),
+    "market": dict(
+        manifest=os.path.join(PKGS, "dw.newmaps.market", "1.0.0", "manifest.toml"), feature="market",
+        edition="market-15", name="Black Market (1.5)", plugin="dw.newmaps.market", swaps={}, dg_slot=None,
+        mh_after=None, sections=None, mh=False, checks=market_checks,
+        description="The Black Market on Digimon World 1.5: the same five screens, fights and service, its row "
+                    "sections in 1.5's own DG.SCN, and what he sells read from 1.5's tables. It runs by itself in place "
+                    "of Black Market while 1.5 is on."),
 }
 
 
@@ -120,7 +232,7 @@ def mh_tail(m, feature, mh_base):
     return (hits[0]["offset"] - mh_base, bytes.fromhex(hits[0]["replace"].replace(" ", ""))) if len(hits) == 1 else None
 
 
-def build(disc, exe, head, pkg):
+def build(disc, exe, head, pkg, van):
     spec = SPECS[pkg]
     m = tomllib.loads(head)
     feature, edition = spec["feature"], spec["edition"]
@@ -136,12 +248,14 @@ def build(disc, exe, head, pkg):
     used = max(i for i, b in enumerate(mh) if b) + 1
 
     # MAPHEAD: the section moves from B to B', after 1.5's own sections or after another edition's.
-    tail = mh_tail(m, feature, mh_base)
+    tail = mh_tail(m, feature, mh_base) if spec.get("mh", True) else (None, b"")
     if tail is None:
         problems.append("no %s MAPHEAD section in %s" % (feature, spec["manifest"]))
         return problems, ""
     B, sec = tail
-    if spec["mh_after"] is None:
+    if B is None:                                    # no tail section (the market's sit in DG.SCN's table)
+        new_b = new_sec = after = None
+    elif spec["mh_after"] is None:
         new_b, after = used, "after 1.5's MAPHEAD sections (they end at %#x)" % used
     else:
         other, other_ed = spec["mh_after"]
@@ -154,8 +268,9 @@ def build(disc, exe, head, pkg):
         new_b, after = o_hi, "after %s's MAPHEAD section (it ends at %#x)" % (other_ed, o_hi)
         if new_b < used:                             # right after the other edition's: only 1.5's can overlap
             problems.append("%s's MAPHEAD sections at %#x overlap 1.5's (to %#x)" % (edition, new_b, used))
-    new_b += new_b & 1                               # sections are halfword-aligned
-    if new_b + len(sec) > MH_BUFFER:
+    if B is not None:
+        new_b += new_b & 1                           # sections are halfword-aligned
+    if B is not None and new_b + len(sec) > MH_BUFFER:
         problems.append("no room for %s's MAPHEAD sections (%#x + %d > %#x)" % (edition, new_b, len(sec), MH_BUFFER))
     if spec["sections"]:                             # rebuilt at B': prove the rebuild matches the stock write first
         if spec["sections"](B) != sec:
@@ -164,7 +279,7 @@ def build(disc, exe, head, pkg):
     else:
         new_sec = sec
     if spec["checks"]:
-        problems += spec["checks"](disc, exe)
+        problems += spec["checks"](disc, exe, van)
 
     out = [MARKER,
            "# Do not hand-edit below: regenerate so every guard stays byte-exact against 1.5.",
@@ -220,10 +335,12 @@ def build(disc, exe, head, pkg):
             old = bytes(exe.ram[addr - RAM_BASE:addr - RAM_BASE + len(exp)])
             body = 'target = "main_exe"\naddress = 0x%08X' % addr
         else:
-            off = p["offset"]
-            if off == mh_base + B:                   # the section(s), moved to B'
+            off, stock_dg = p["offset"], van.files["/SCN/DG.SCN"][0] * 2048
+            if B is not None and off == mh_base + B:     # the section(s), moved to B'
                 off, rep, exp, why = mh_base + new_b, new_sec, bytes(len(new_sec)), after
-            elif mh_base <= off < mh_base + MH_TABLE and len(rep) == 2 \
+            elif stock_dg <= off < stock_dg + DG_TABLE:   # SCRIPT_OFFSET_TABLE: the same offset in 1.5's DG.SCN
+                off, why = dg_lba * 2048 + off - stock_dg, "1.5's DG.SCN (LBA %d), the same table offset" % dg_lba
+            elif B is not None and mh_base <= off < mh_base + MH_TABLE and len(rep) == 2 \
                     and B <= struct.unpack("<H", rep)[0] < B + len(sec):
                 rep = struct.pack("<H", struct.unpack("<H", rep)[0] + new_b - B)
                 why = "row %d's section pointer" % struct.unpack_from("<H", mh, off - mh_base - 2)[0]
@@ -243,6 +360,7 @@ def main():
     ap.add_argument("--package", choices=sorted(SPECS), default="glade")
     ap.add_argument("--patched", default=os.path.normpath(os.path.join(
         ROOT, "..", "dw15-release", "patched", "digimon_world_1_5_test1.bin")))
+    ap.add_argument("--vanilla", default=os.path.join(ROOT, "disc", "Digimon World (USA).bin"))
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     manifest = SPECS[a.package]["manifest"]
@@ -252,9 +370,13 @@ def main():
     if not os.path.exists(a.patched) or sha256(a.patched) != want:
         print("missing or wrong 1.5 image (want sha256 %s): %s" % (want, a.patched))
         return 2
+    src = tomllib.loads(open(DW15_MANIFEST, encoding="utf-8").read())["disc_delta"][0]["source_sha256"]
+    if not os.path.exists(a.vanilla) or sha256(a.vanilla) != src:
+        print("missing or wrong stock image (want sha256 %s): %s" % (src, a.vanilla))
+        return 2
     disc = Disc(a.patched)
     exe = Exe(disc.file("/SLUS_010.32"), RELOCATED)
-    problems, block = build(disc, exe, head, a.package)
+    problems, block = build(disc, exe, head, a.package, Disc(a.vanilla))
     for p in problems:
         print("error: " + p)
     if problems:

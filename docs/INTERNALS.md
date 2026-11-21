@@ -696,9 +696,9 @@ place (below).
 
 MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-235) and his File City back room (row
 251, `BMBR1`, id 236), built by `tools/gen_market.py` into `mods/preloaded/packages/dw.newmaps.market` (feature
-`market`, plugin `dw.newmaps.market`, `conflicts = ["dw.1_5/dw15"]` until its 1.5 edition exists). So far the proof
-screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), the route (Task 3), its painted art
-(Task 4), the fights, haul and recruit (Task 5) and the full service (Task 6) exist; the 1.5 edition is Task 7.
+`market`, plugin `dw.newmaps.market`; on 1.5 its edition `market-15` runs in its place, below). Built in plan
+`2026-11-21-black-market.md`: the proof screen (Task 1), the service spike (Task 2), the route (Task 3), its painted art
+(Task 4), the fights, haul and recruit (Task 5), the full service (Task 6) and the 1.5 edition (Task 7).
 
 - **Row sections in the DG table's tail.** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
   on 1.5), so they live in `SCRIPT_OFFSET_TABLE` entries 256-511, from MAPHEAD offset `SECTION_BASE` 0x65A8 (GAME.md 4.1).
@@ -831,7 +831,12 @@ screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), 
 - **The service hand-over** (`dw_market.c`, plugin `dw.newmaps.market`, Tasks 2 and 6). The script and the plugin talk through
   unsaved pstats (the plan's table: 92 request, 93 result, 94 stage, 95.. the page, 98 the pick), so a reset clears a
   half-done request and nothing needs savestate care: even the page cursor is found again from pstat 95.
-  - Requests 1 (open) and 2 (next page) are answered at VBlank; the script polls with `67 00 01 00` and an IF on 92.
+  - Requests 1 (open), 2 (next page) and 4 (check the pick) are answered at VBlank; the script polls with `67 00 01 00`
+    and an IF on 92. Request 4 (Task 7) runs after Do it and before anything is taken: 93 = 0 if pstat 98 is in
+    `next_level_list(level + 1)` for the partner now, else 1 and the script refuses ("Nothing for ya. Scram.") unpaid.
+    The talk also starts with an IF on 92 == 3: a paid request still waiting for the hook (one of its guards holds it,
+    game time stopped, say) gets "Patience. Already on it." and the end, so request 1 never overwrites it. The hook's
+    own re-check stays and counts a dropped pick as `market.paid_pick_dropped` (`mod_counters`).
   - Request 3 (evolve) is answered by an entry hook on `tickConditions` (0x800A8F38, in `game.toml`'s
     `mod_function_entry_funcs`, so `generated/` had to be regenerated). It acts only once the script is over
     (`IS_SCRIPT_PAUSED` 1), with partner state 1 and tamer state 0, and does what natural evolution does: clears
@@ -855,8 +860,12 @@ screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), 
     Gigadramon and MetalEtemon are Ultimates, which read no `EVO_PATHS_DATA` row, and ran as partners with the roster off
     (`item_ultimates`); Panjyamon is a Champion (level 4 in `DIGIMON_DATA`), and its row would be index 62, one past the
     table, whose bytes read as targets 25, 85, -128, 105, -62: aged to evoTimer 150 with Vegiemon's requirements met, a
-    stock Panjyamon evolved sideways into Vegiemon (25), a Champion. So it is sold only with the roster on. Nothing is sold on
-    1.5 until its deny list exists (Task 7): the plugin compares the level lui/addiu with stock's 0x8012CED1.
+    stock Panjyamon evolved sideways into Vegiemon (25), a Champion. So it is sold only with the roster on. The level
+    lui/addiu tells the editions apart (0x8012CED1 stock, 0x801F431D on 1.5; anything else sells nothing). On 1.5 the
+    bound is `MARKET_DW15_BOUND`, every id (1.5's partner tables hold 384 types, 4.4), and the deny list is
+    `k_market_deny_dw15`, or `k_market_deny_dw15_roster` while roster-15 is live: the word at 0x801F0D44, in 1.5's
+    `setDigimonRaised`, reads 0x1020000D only after roster-15's rewrite (`gen_roster_dw15.SET_NEW[1]`; plain 1.5 holds
+    0x1020000A). The stock roster's 0x9F00 gate reads 0x3C028009 on 1.5, so it never fires there.
   - **The deny list** (`gen_market.partner_lists`, from the disc): a species of level 1-5 with an anim its MMD lacks, a
     move slot on none of its move's EFE species lists, or no gains row (stock's 66 rows, the roster's species and 114).
     The roster's view is its own: 114 is 115's record and `MOVE_FIXES` apply. "On none" rather than the roster
@@ -864,6 +873,20 @@ screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), 
     would hold against 15 stock partners (Seadramon, Numemon, Sukamon, Nanimon and others). The generator asserts no
     roster species is denied and every stock natural target is sold. The result is ids 115 and up (56 ids, all for want
     of a gains row), which only the roster's bound could reach.
+  - **The 1.5 deny lists** (`gen_market.partner_lists15`, from the 1.5 image, sha-checked; `Disc15` reads it through
+    `dw_tables.Disc` with the tables 1.5 moved, each asserted from 1.5's own code: `DIGIMON_DATA` 0x801F4300 from the
+    level lui/addiu, the MMD names 0x80120FD4 from `loadMMD`, `ORIGINAL_TYPES` 0x801225A0 with bound 0x17F from
+    `getOriginalType`). The same `can_run` test on 1.5's records, MMDs and EFE lists (1.5 changed four moves' EFE
+    scripts and one move each of Numemon, Geremon and 135), plus: a gains row in 1.5's `EVO_GAINS` (0x8008BA20; it
+    holds ids 1-65, and with roster-15 the roster's 51 too), and a raised flag that is not a trigger 1.5's scripts use.
+    1.5's `setDigimonRaised` banks 63-179 at 0x262 + species, so Panjyamon, Gigadramon and MetalEtemon would set
+    0x2A1-0x2A3, treasure chests in 1.5's scripts (`scan_trigger_ids.scan` over 1.5's DG.SCN and MAPHEAD.SCN); roster-15
+    moves 63-113 to 0x296 + species, clear of them. Ids below 63 keep the stock band 0x200 + species, which scripts test
+    by design (script 159 tests Drimogemon's), so it is not held against them. Plain 1.5 sells 9 Rookies, 29 Champions
+    and 15 Ultimates (stock's lists less 64 and 65), and with roster-15 30, 53 and 21 (the roster's, less Machinedramon,
+    whose slot is Veemon). Veemon (114) has no gains row on 1.5 and is not sold. The generator asserts no roster species
+    is denied with roster-15 and every target 1.5's natural evolution reaches from a species sold (1.5's `EVO_PATHS`,
+    24 B rows, seven i16 at +10) is sold.
   - The script (`gen_market.service_talk`, a small label assembler `asm`) shows `PAGE` names (3; `MARKET_PAGE` in the
     plugin, asserted equal) and "More" under owner 0xFF: a box holds 4 entries without a speaker (GAME.md 4.5). A short
     page takes a 2- or 1-name box, chosen by IFs on pstats 96 and 97 == 0xFF, so `07` never names an empty entry. A pick
@@ -1524,7 +1547,7 @@ during the BIOS load that byte is part of the block copied to `0x801F0204`.
 
 **Conflicts.** `tools/check_dw15_compat.py` (§7.5) compares every guarded
 write, every `game.toml` hook and the ranges the widescreen plugins depend on
-against the 1.5 disc. Eight features cannot run on it as they are. Six of them have
+against the 1.5 disc. Nine features cannot run on it as they are. Seven of them have
 1.5 editions that run in their place by themselves; the other two, Battle End Freeze Fix
 and Evolution Item Fix, are built into `dw15` and give way by themselves:
 
@@ -1536,6 +1559,7 @@ and Evolution Item Fix, are built into `dw15` and give way by themselves:
 | `dw.vanilla.evolution/native-evolution` | 1.5 changed `getFreshEvolutionTarget`, the replaced function: its first instruction jumps to 1.5's own chooser at `0x801F9940`. Not a conflict: `dw15-native-evolution`, which writes nothing and hooks nothing, runs in its place, so 1.5's chooser runs. The engine changes no behaviour yet, so nothing is lost |
 | `dw.newmaps/glade` | 1.5 moved the file table, DG.SCN and the MAPHEAD tail it writes. Not a conflict: `glade-15` runs in its place (§3.2) |
 | `dw.newmaps.factory/factory` | 1.5 fills the MAPHEAD tail it writes, and item 127, which its paid line names, is "Glimpup Gem" there. Not a conflict: `factory-15` runs in its place (§3.4) |
+| `dw.newmaps.market/market` | 1.5 moved DG.SCN, whose table tail holds its row sections, and its delta owns the MAPHEAD sectors of the five row pointers; the service also reads `DIGIMON_DATA`, which 1.5 moved, and sells from 1.5's own tables. Not a conflict: `market-15` runs in its place (§3.5) |
 | `dw.vanilla.qol/end-box-fix` | 1.5's delta owns its `BTL_REL.BIN` sectors, though not these bytes. The `dw15` feature makes the same writes itself. This one is default-on, so it gives way without being unticked (`MOD_PACKAGES.md`, Feature conflicts) |
 | `dw.vanilla.qol/evo-item-fix` | The same for its one `EVL_REL.BIN` write: 1.5 owns the sector and keeps the instruction, and `dw15` makes the write itself |
 

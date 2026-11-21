@@ -112,20 +112,23 @@ HOOK_OWNER = {
     # createSavegameChecksum: an entry hook per map package, for the save remap (dw_newmaps.c k_maps), and the
     # roster's (dw_roster_saves.c: a roster partner is saved as its stock stand-in)
     0x80112D34: ("dw.newmaps/glade", "dw.newmaps/glade-15", "dw.newmaps.factory/factory",
-                 "dw.newmaps.factory/factory-15", "dw.newmaps.market/market", ROSTER, ROSTER15),  # createSavegameChecksum (entry)
+                 "dw.newmaps.factory/factory-15", "dw.newmaps.market/market", "dw.newmaps.market/market-15", ROSTER,
+                 ROSTER15),  # createSavegameChecksum (entry)
     0x80112D84: (ROSTER, ROSTER15),  # dw_roster_saves.c loadSavegame: the true roster partner back from the card
     0x800EB980: (ROSTER, ROSTER15),  # dw_roster_saves.c MemCardSync (exit): roster registrations back after the write
     0x8011341C: (ROSTER, ROSTER15),  # dw_roster_saves.c countRegisteredDigimon: roster registrations back in Versus
     # lookupFileTable: a filter hook serving the new map names in dw_newmaps_files.inc (gen_factory.py) and
     # dw_market_files.inc (gen_market.py)
     0x800A31F8: ("dw.newmaps.factory/factory", "dw.newmaps.factory/factory-15",
-                 "dw.newmaps.market/market"),  # dw_newmaps.c  lookupFileTable (filter)
+                 "dw.newmaps.market/market", "dw.newmaps.market/market-15"),  # dw_newmaps.c  lookupFileTable (filter)
     # getScript: a filter hook serving the factory's and the glade's script ids in dw_newmaps_scripts.inc (gen_factory.py),
     # and the roster's filter rebuilding the cup lists of scripts 213/102 in the buffer (dw_roster.c, roster_cups.py)
     0x80106218: ("dw.newmaps/glade", "dw.newmaps/glade-15", "dw.newmaps.factory/factory",
-                 "dw.newmaps.factory/factory-15", "dw.newmaps.market/market", "dw.vanilla.roster/roster",
+                 "dw.newmaps.factory/factory-15", "dw.newmaps.market/market", "dw.newmaps.market/market-15",
+                 "dw.vanilla.roster/roster",
                  "dw.vanilla.roster/roster-15"),  # dw_newmaps.c, dw_roster.c  getScript (filter)
-    0x800A8F38: "dw.newmaps.market/market",  # dw_market.c  tickConditions (entry): starts a bought evolution
+    0x800A8F38: ("dw.newmaps.market/market", "dw.newmaps.market/market-15"),  # dw_market.c  tickConditions (entry):
+                                                                              # starts a bought evolution
     # Smooth 60 FPS (dw_smooth60.c): entry hooks and filters only
     0x80091CA8: "dw.smooth60/smooth60",  # VSync (pass point)
     0x800A315C: "dw.smooth60/smooth60",  # renderObjects (pre-render snapshot)
