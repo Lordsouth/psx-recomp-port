@@ -188,8 +188,13 @@ class Spike:
         o = struct.unpack("<4h", self.g.d.read(BASE, 8))
         return list(struct.unpack("<2h", self.g.d.read(BASE + 0x10, 4))) + list(o)
 
+    def evl_row(self, t):
+        """The gains row EVL_applyEvolution reads for target t. 1.5 sends it through 0x801F9B00: targets 66-179 read row
+        3 (Agumon's), so roster-15's own rows there go unread, whatever starts the evolution."""
+        return 3 if self.setup.startswith("dw15") and 66 <= t < 180 else t
+
     def gains(self, t):
-        return struct.unpack("<7h", self.g.d.read(GAINS[self.setup] + 14 * t, 14))
+        return struct.unpack("<7h", self.g.d.read(GAINS[self.setup] + 14 * self.evl_row(t), 14))
 
     def formula(self, before, gains, cur=None):
         """EVL_applyEvolution's stats (src/evl/evl.c:1352-1398, 1495-1514): a target of level < 3, one of 0x0B, 0x27,
@@ -430,8 +435,8 @@ class Spike:
         g = before["gains"]
         want = self.formula(before["stats"], g, before.get("cur"))
         got = self.stats()
-        self.check(g[6] == target and got == want, "the stats follow EVL_applyEvolution's formula against gains[%d] %s: "
-                   "%s -> %s (want %s)" % (target, list(g), before["stats"], got, want))
+        self.check(g[6] == self.evl_row(target) and got == want, "the stats follow EVL_applyEvolution's formula against "
+                   "gains[%d] %s: %s -> %s (want %s)" % (self.evl_row(target), list(g), before["stats"], got, want))
         self.check(self.u8(EVOITEM) == 0, "HAS_USED_EVOITEM reads 0")
 
     # ---- cases

@@ -179,7 +179,8 @@ and ROOM02 (the Item Keeper) is warp slot 3 of TWNA02-13 and TEND01-02 but not o
 grey door stands behind its counter's end, beyond the walkable floor (columns 43-55, rows 49-57), so no wall-then-floor
 strip reaches it [disc, warp tables and `ROOM02.MAP`'s grid, 2026-11-21]. Jijimon's house, the one interior open from
 the start, is three rows (205, 206, 218) that 1.5 changes. Both hosts' MAP files are the same
-bytes on 1.5 [disc, both images, 2026-11-21]. That the tamer walks through both [run 2026-11-21: `verify_market.py walk`].
+bytes on 1.5 [disc, both images, 2026-11-21]. That the tamer walks through both [run 2026-11-21: `verify_market.py walk`;
+on 1.5 `walk --dw15`, port 7726].
 
 The factory's entrance is warp slot 1 of row 78 (`GIAS09`, Gear Savanna's dead end with the signs), cells 111 at
 columns 53-54 (stock floor, then stock wall), rows 30-35; it comes back to spawn (50, 1750) facing west, and the
@@ -461,7 +462,8 @@ script runs into `SCRIPT_STATE` [inferred].
 - Id 0 means MAPHEAD, already in RAM (`:653`). Its block at 0x800 is a redundant copy; 0x2000..0x6FFF is never read.
 - 1..198 are all bound by MAPHEAD rows (stock decode). 199..221 are library scripts, reached only by file jumps (`14`, `17`).
 - table[222] = 0xC4800, the file's end, sets script 221's read size: never change it. table[223..511] is stale ASCII and zeros: a guard must expect it.
-- **table[256..511] holds row sections.** Boot reads MAPHEAD into its 0x61A8 B buffer and DG.SCN's first 0x2000 B into `SCRIPT_OFFSET_TABLE` right after it (`MAPHEAD_SCRIPT_PTR` 0x801B1D30, `SCRIPT_OFFSET_PTR` 0x801B7ED8 live, on stock and on 1.5), and `getScriptSection` follows a u16 offset with no bound, so MAPHEAD offset 0x61A8 + 4k is entry k. Only `getScript` reads the table, for ids up to 222 (226 on 1.5), and no entry from 227 up is an offset into DG.SCN on either disc, so entries 256-511 (DG.SCN 0x400-0x7FF, MAPHEAD offsets 0x65A8-0x81A7) are free. The Black Market keeps its row sections there: one guarded patch of DG.SCN at 0x400 (1.5's own DG.SCN at 0x400 on 1.5) and a MAPHEAD row pointer per row (`tools/gen_market.py`). Row 250's section ran from there and loaded its cast [run 2026-11-21: `verify_market.py proof`, stock and 1.5].
+- **table[256..511] holds row sections.** Boot reads MAPHEAD into its 0x61A8 B buffer and DG.SCN's first 0x2000 B into `SCRIPT_OFFSET_TABLE` right after it (`MAPHEAD_SCRIPT_PTR` 0x801B1D30, `SCRIPT_OFFSET_PTR` 0x801B7ED8 live, on stock and on 1.5), and `getScriptSection` follows a u16 offset with no bound, so MAPHEAD offset 0x61A8 + 4k is entry k. Only `getScript` reads the table, for ids up to 222 (226 on 1.5), and no entry from 227 up is an offset into DG.SCN on either disc, so entries 256-511 (DG.SCN 0x400-0x7FF, MAPHEAD offsets 0x65A8-0x81A7) are free. The Black Market keeps its row sections there: one guarded patch of DG.SCN at 0x400 (1.5's own DG.SCN at 0x400 on 1.5) and a MAPHEAD row pointer per row (`tools/gen_market.py`). Row 250's section ran from there and loaded its cast [run 2026-11-21: `verify_market.py proof`, stock and 1.5; with
+the generated `market-15`, every market screen on 1.5: `walk --dw15`, `boss --dw15`, ports 7726, 7731].
 - 223..226 are free on stock: no package writes the table. Digimon World 1.5 owns 222-225 (its `table[222..226]`, 0xC5800..0xCD000, the last its file's size).
 - 227..230 are the Abandoned Factory's screens, never in the table: `dw_newmaps.c`'s `getScript` hook serves them from MMM.DAT sectors 1011-1014 (`dw_newmaps_scripts.inc`, `tools/gen_factory.py`). 231 is the Hidden Glade's boss script, sector 1015 (`tools/gen_newmap.py`). 232..236 are the Black Market's (`dw_market_scripts.inc`, `tools/gen_market.py`), from sector 1016; 235 (row 250) ran [run 2026-11-21]. Later maps start at 237. Each ran on arrival [run 2026-11-13: `verify_factory.py walk`, `fights`, `boss`].
 
@@ -1321,7 +1323,10 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
     roster-15 also the roster's 51), and a raised flag that is no trigger of 1.5's scripts. 1.5's `setDigimonRaised` sets
     0x262 + species for 63-179 (INTERNALS 4.4), and 0x2A1-0x2A3 are treasure chests in 1.5's scripts, so plain 1.5 does
     not sell Panjyamon, Gigadramon or MetalEtemon; with roster-15 (0x296 + species) it does. Veemon (114) has no gains
-    row on 1.5 and is not sold.
+    row on 1.5 and is not sold. 1.5's `EVL_applyEvolution` jumps to 0x801F9B00 for the gains index, which reads row 3 (Agumon's)
+    for every target 66-179, so with roster-15 a roster species gets Agumon's gains, bought or not: started from the
+    harness as natural evolution starts one, 113 to 110 to 70 came out exactly as row 3's formula, the same as the
+    purchase [run 2026-11-21: port 7741 (scratch), `market --dw15 --roster` 7722 and 7740].
 
     | Stage | Roster off: species, pages | Roster on: species, pages |
     |---|---|---|
@@ -1345,7 +1350,10 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
   `EVOLUTION_PATHS`) in it; bits one short and an item one short refused, nothing taken; Triangle at the yes/no box,
   on page 2 and at the confirm box, No way and Walk away took nothing; the refusals; the backup; a poked pick the
   partner may not buy (a Fresh, request 3) dropped by the hook (port 7651); the stages again with exactly the price
-  items in the bag, every stack emptied, and each short last page's box showing only its names and More (7660).]
+  items in the bag, every stack emptied, and each short last page's box showing only its names and More (7660). On 1.5
+  (`market-15`) every case again, each list equal to 1.5's (`market --dw15` 7711 and 7719; with roster-15 7740), the
+  Sukamon backup with 1.5's Veemon; a pick poked at the confirm box refused unpaid and a pending paid request left
+  alone on stock (7720), roster (7721) and 1.5.]
 
 ### 8.10 Training
 

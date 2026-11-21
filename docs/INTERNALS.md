@@ -895,7 +895,9 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     so trigger 49, which blocks Triangle, cannot trap the player. The price items' names come through `09` from pstats
     80-85, which the stage's branch sets. BMBR1's script is 5,878 B, three sectors.
   - **Tests** (`verify_market.py`): `market` runs the cases `stages`, `short_by_one`, `cancel_takes_nothing`,
-    `refusals` and `sukamon_backup`, each from a savestate taken on arrival in the back room (GAME.md 8.9 says what
+    `refusals` (with, since Task 7, a pick poked at the confirm box: refused by request 4, nothing taken), `pending_paid`
+    (Task 7: 92 = 3 with game time stopped; the talk sends no request 1 and shows no box, then the pick evolves) and
+    `sukamon_backup`, each from a savestate taken on arrival in the back room (GAME.md 8.9 says what
     each checks); `item_ultimates --species N` starts N as natural evolution starts one with the roster off, fights on
     BMHD2, saves and continues on a second launch. The Task 2 cases (`spike`, `ultimate_tamer_level`, `aged_champion`,
     `evofix_off`) buy through the service talk now, and `largest_targets` starts its targets from the harness, since
@@ -904,7 +906,30 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     `aged_champion` 7641 (still 0 frames with the guards), `evofix_off` 7652, `boss` 7643, `walk` 7644, `saves` 7645;
     the poked-pick check and the virus bar: RED 7650 with the re-check and the bar write compiled out, GREEN 7651;
     `stages` again paying exactly the price items (every stack emptied) 7660; `ultimate_tamer_level` 7661;
-    `largest_targets` 7662 and `--roster` 7663 (heap 93,296 B after each scene).]
+    `largest_targets` 7662 and `--roster` 7663 (heap 93,296 B after each scene). Task 7: RED 7701 on the old build (the
+    poked pick was paid for and dropped, the pending request overwritten by request 1 and the offer shown), GREEN in
+    `market` 7720 and `--roster` 7721; `walk` 7723; `item_ultimates --species 61` 7724 PASS (MegaSeadramon fought,
+    saved and continued as itself; 62 is level 0, WereGarurumon with no model, so it is in no list).]
+- **On 1.5: `market-15`** (`tools/gen_newmap_dw15.py --package market`, below a marker in the manifest, which
+  `gen_market.py` keeps when it rewrites the part above; hidden, `edition_of` the market, `[[requirement]]` on `dw15`,
+  plugin `dw.newmaps.market`). Every write is copied with its guard read from the sha-checked 1.5 image. Nothing moves in
+  MAPHEAD (the market has no tail section; `build`'s `mh = False`): the five row pointers are copied (1.5 holds the same
+  filler pointers), and the section block goes to the same table offset in 1.5's own DG.SCN (LBA 162388, + 0x400), whose
+  bytes there equal stock's. `market_checks` asserts on 1.5: the five rows empty with the stock filler, the names in
+  neither 1.5's file table (0x801F1000) nor its ISO directory, MMM.DAT zero under every overlay, GCAN07 and ROOM07 with
+  their loadingNames, `table[226]` = DG.SCN's size with no entry from 227 up a real offset, the nine price items named as
+  on stock, GCAN07's script (read from 1.5's MAPHEAD) writing no 0xFA; and against the stock image (sha-checked too):
+  `tickConditions`, `tamerSetState`, `partnerSetState`, `readPStat` and `writePStat` byte-identical but for the level
+  lui/addiu, which must read 0x8012CED1 / 0x801F431D, the word at `ROSTER_LUI` not the stock roster's gate, and each
+  global `dw_market.c` reads still referenced where stock references it (its lui/lo pairs and `$gp` accesses, gp
+  0x8013BB2C: at most a tenth changed; `PARTNER_TYPE` keeps 125 of 126). `check_dw15_compat.py` reports the market as
+  `edition` and `market-15` as `ok (1.5)` (33 guards). On 1.5 + roster-15, 1.5's own `EVL_applyEvolution` reads gains row
+  3 (Agumon's) for every target 66-179 (its hook at 0x801F9B00), so roster-15's gains rows there are never read, by a
+  bought evolution or a natural one; `verify_market.py` judges the formula against the row EVL reads.
+  [run 2026-11-21: `market --dw15` 7711 (all cases but `pending_paid`, then rerun alone 7719), `market --dw15
+  --roster` 7740, `walk --dw15` 7726, `--wide` 7727, `saves --dw15` 7728, `off --dw15` 7729, `fights --dw15` 7730,
+  `boss --dw15` 7731, `walk --dw15 --with-factory` 7732 (`factory-15` and `market-15` both activated), and Task 2's
+  `spike`, `ultimate_tamer_level`, `aged_champion`, `evofix_off`, `largest_targets` on 1.5, 7733-7737, all PASS.]
 - **The heap ladder** (Task 1's `CAST_LADDER` and `verify_market.py proof --rung N`, both gone since Task 5, when `boss`
   took over the table-tail checks: the two buffers 0x61A8 apart, the sections at 0x65A8, row 250's pointer). Rung 1, MetalEtemon + Goburimon + Fugamon (estimate
   236,008 B): the game died loading the warp, seen as a connection reset (port 6802); the heap as the cause is
