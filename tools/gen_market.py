@@ -72,10 +72,11 @@ HOST = dict(file="GCAN07", row=42, warp=2,          # the free MapWarps slot the
             cells=((77, 76), range(47, 53)),        # (wall column, floor column), rows
             spawn=(2350, 0, -150, 0x400),           # coming back: x, y, z, rotation (0x400 faces west, away)
             save_exit=0)                            # the stock exit a card names instead (k_maps in dw_newmaps.c)
-# The back room's door: the Secret Item Shop (ROOM07, one row, unchanged by 1.5), a cellar whose shadowed left wall
-# shows a wooden door jamb. Stock wall at column 43, floor at 44, rows 42-47; the return spawn faces east.
+# The back room's door: the Secret Item Shop (ROOM07, one row, unchanged by 1.5), a cellar whose near-black left wall
+# reads as a wooden door jamb. Stock wall at column 43, floor at 44, rows 42-47; the return spawn faces east.
 # The shop itself opens once Devimon, Numemon, Mamemon or Mojyamon is recruited (ROOM06's arrival walls the stairs
-# down until trigger 206, 211, 213 or 252 is set): every one-row File City interior opens with the town's growth.
+# down until trigger 206, 211, 213 or 252 is set); the other one-row interiors open with the town's growth too, and
+# ROOM02's door is beyond its walkable floor (docs/GAME.md 3.1).
 TOWN = dict(file="ROOM07", row=217, warp=1, cells=((43, 44), range(42, 48)), spawn=(-250, 0, 350, 0xC00), save_exit=0)
 CONTACT_MARGIN = 100                  # a host record's reach: its radius + the tamer's 100 + this, from spawn and partner
 # Music and sound bank (MAPHEAD's pstat 0xF5 and 5D font, the row flags' low 5 bits; asserted in main): the hideout
@@ -630,8 +631,8 @@ def main():
            "[[target]]", 'game_id = "SLUS-01032"', 'disc_sha256 = "%s"' % disc_sha, "",
            "[[feature]]", 'id = "%s"' % FEATURE, 'name = "Black Market"',
            'description = "MetalEtemon\'s hideout and his back room. Work in progress: the screens are not painted and '
-           'nobody fights yet. Find the hideout at the dead end of Great Canyon\'s bottom area, past the rock fall '
-           'against the east cliff; the back room is through the door in the Secret Item Shop\'s left wall. Needs the '
+           'nobody fights yet. Find the hideout at the dead end of Great Canyon\'s bottom area, past the heap of cut '
+           'stone blocks at the foot of the cliff; the back room is through the door in the Secret Item Shop\'s left wall. Needs the '
            'exact disc image listed in DISC.md."',
            'group = "New maps"', "default_enabled = false", 'conflicts = ["dw.1_5/dw15"]', "",
            "# dw_newmaps.c: serves the screens' file names (dw_market_files.inc) to the game's file lookup and their",

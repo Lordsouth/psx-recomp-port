@@ -165,13 +165,17 @@ Two stock records (102 by day, 68 by night, autotalk 1, followMode 2, range 700)
 372), 574 units from that spawn: closer than 3.7's range + 300, but followMode 2 only turns to face, so `gen_market.py`
 asserts that every stock record's home and walk waypoints stay farther than its radius + 200 from the spawn and the
 partner's spot instead [disc, 2026-11-21]. The back room's door is warp slot 1 of row 217 (`ROOM07`, the Secret Item
-Shop, one row, the same bytes on 1.5), cells 111 at columns 43-44 (stock wall, then stock floor), rows 42-47, under the
-wooden door jamb that shows in the cellar's shadowed left wall; it comes back to spawn (-250, 350) facing east, and a
-save names stock exit 0 (the stairs' spawn: interiors leave by script, so that exit has no target). Every one-row File
-City interior opens with the town's growth: ROOM07 is reached from ROOM06 (the Item Shop) only once Devimon, Numemon,
-Mamemon or Mojyamon is recruited, since ROOM06's arrival section walls the way down (`SET_RECT_IMPASSABLE 0 35 45 2 16`)
-until trigger 206, 211, 213 or 252 is set [disc, `tools/dis_script.py 176 0xfe`, 2026-11-21]. Jijimon's house, the
-one interior open from the start, is three rows (205, 206, 218) that 1.5 changes. Both hosts' MAP files are the same
+Shop, one row, the same bytes on 1.5), cells 111 at columns 43-44 (stock wall, then stock floor), rows 42-47, under
+what reads as a wooden door jamb in the cellar's near-black left wall (one board, seen brightened; a reading, not a
+measurement); it comes back to spawn (-250, 350) facing east, and a save names stock exit 0 (the stairs' spawn:
+interiors leave by script, so that exit has no target). ROOM07 is reached from ROOM06 (the Item Shop) only once
+Devimon, Numemon, Mamemon or Mojyamon is recruited, since ROOM06's arrival section walls the way down
+(`SET_RECT_IMPASSABLE 0 35 45 2 16`) until trigger 206, 211, 213 or 252 is set [disc, `tools/dis_script.py 176 0xfe`,
+2026-11-21]. The other one-row interiors open with the town's growth too: ROOM06's door cell 54 is only on TWNB10-17,
+and ROOM02 (the Item Keeper) is warp slot 3 of TWNA02-13 and TEND01-02 but not of TWNA01, the starting town. ROOM02's
+grey door stands behind its counter's end, beyond the walkable floor (columns 43-55, rows 49-57), so no wall-then-floor
+strip reaches it [disc, warp tables and `ROOM02.MAP`'s grid, 2026-11-21]. Jijimon's house, the one interior open from
+the start, is three rows (205, 206, 218) that 1.5 changes. Both hosts' MAP files are the same
 bytes on 1.5 [disc, both images, 2026-11-21]. That the tamer walks through both [run 2026-11-21: `verify_market.py walk`].
 
 The factory's entrance is warp slot 1 of row 78 (`GIAS09`, Gear Savanna's dead end with the signs), cells 111 at
