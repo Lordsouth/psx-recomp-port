@@ -111,9 +111,11 @@ PRICES = {1: (2000, ()), 2: (10000, ((SMALL_HP, 3),)), 3: (50000, ((MEDIUM_HP, 5
 # set: dw_market.c clears it there (HOST_ROW; main asserts GCAN07's script never writes 0xFA). Row 250 is Task 1's rung
 # (docs/GAME.md 3.11): MetalEtemon and a Fugamon pair, run in game with 38,296 B of heap free (PROOF_HEAP); every
 # other screen keeps to the factory's HEAP_BUDGET. MetalEtemon's fight is predefined too, with him alone, so the pair
-# cannot roll to join (src/main/btl.c:262-339), and it plays battle track 0, the one stock's scripted boss fights play
-# (TUNN02's Ogremon gang, script 26; WaruMonzaemon on OMOC08, 145; CHKA01's last fights, 63). An open fight would give
-# his type 0x41 track 1, the ordinary one: ENEMY_MUSIC_MAPPING covers types 0x43..0x6F only (:360-377).
+# cannot roll to join (src/main/btl.c:262-339), and it plays battle track 0, stock's scripted-fight track: all 36 DG
+# scripts that write pstat 0xFA = 1 get it, the boss fights among them (TUNN02's Ogremon gang, script 26; WaruMonzaemon
+# on OMOC08, 145; CHKA01's last fights, 63) but also small ones (GCAN05's Agumon, MAYO00's Dokunemon). An open fight
+# would give his type 0x41 track 1, the ordinary one: ENEMY_MUSIC_MAPPING covers types 0x43..0x6F only (:360-377).
+# Another track would need an entry hook on playMusic or loadBattleData, as dw_market.c hooks tickConditions: not built.
 # How hard, from tools/fight_sim.py --market against the average Ultimate with 3 x 5000 heals (2000 fights; the glade
 # boss 80.8 %): a goon 100 %, MetalEtemon 50.3 %.
 RECRUIT_TRIGGER = 631                 # MetalEtemon beaten and his haul paid: recruited (docs/GAME.md 4.8)

@@ -806,14 +806,17 @@ screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), 
   - *MetalEtemon's fight* is kept predefined (0xFA = 1, 0xFB his id, 0xFC/0xFD empty), fleeable (trigger 1 clear), him
     alone. Not predefined, the Fugamon beside him would roll to join (`src/main/btl.c:262-339`), and the music would be
     no better: an open fight plays `ENEMY_MUSIC_MAPPING[type - 0x43]` only for types 0x43..0x6F, and his is 0x41, so it
-    would get track 1, the ordinary battle tune (`:360-377`). A predefined fight plays battle font 0x21 track 0, the
-    track stock's scripted boss fights get (TUNN02's Ogremon gang, script 26; WaruMonzaemon on OMOC08, 145; CHKA01's
-    last fights, 63; all `SET_PSTAT 250 1`). So no music hook. The goons' fights play the same track, as the factory's
-    do. Numbers: HP 9000, MP 20000, Off 700, Def 600, Speed 480, Brains 400, 9,999 bits; Megaton Punch, Buster Dive,
+    would get track 1, the ordinary battle tune (`:360-377`). A predefined fight plays battle font 0x21 track 0,
+    stock's scripted-fight track: all 36 DG scripts with `SET_PSTAT 250 1` get it, the boss fights among them (TUNN02's
+    Ogremon gang, script 26; WaruMonzaemon on OMOC08, 145; CHKA01's last fights, 63) and small ones too (GCAN05's
+    Agumon, MAYO00's Dokunemon). The goons' fights play it as well, as the factory's do. A distinct track would take an
+    entry hook on `playMusic` or `loadBattleData` (as `tickConditions` is hooked), scoped to his fight: not built. Numbers: HP 9000, MP 20000, Off 700, Def 600, Speed 480, Brains 400, 9,999 bits; Megaton Punch, Buster Dive,
     Thunder Justice, finisher 92 in slot 3. `fight_sim --market`: 50.3 % against the average Ultimate with 3 x 5000
     heals (glade boss 80.8 %), each goon 100 %. One unpoked fight (`measure`, the default 5500/5000/600/600/450/450
     MetalGreymon, 3 heals) was lost in 101 s with him on 5,273 HP: the partner's MP ran dry at about 60 s while his,
-    20,000, still held 12,980 [run 2026-11-21, port 7508]. So the game is harder than the sim's 50 %.
+    20,000, still held 12,980 (port 7508). A trained 7000/6500/750/750/600/450 with 3 heals lost too, him on 1,982
+    (7514; the sim gives that cell 100 %); a maxed 9999/9999/999/999/999/450 with none won in 70 s on 4,587 HP (7515)
+    [run 2026-11-21, one run each; GAME.md 7.18]. The sim is kind here as it is to the glade's and factory's bosses.
   - *The haul* is the glade's `E.haul_tail` (now with an `owner`, so every box is his): `HAUL_ITEMS` (`PRICES[3]`'s
     items: 5 med.recovery, 3 MP Floppy) and 100,000 bits, refused whole for a full bag, stack or purse (scratch count in
     pstat 91), then trigger 631. His exit lines name no item and no stock place.

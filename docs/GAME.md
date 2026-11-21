@@ -1154,6 +1154,8 @@ The Abandoned Factory's tiers, measured the same way (`tools/verify_factory.py m
 
 Single runs are too few to rank the three. All lost on a cell where the sim gives 62-81 %, as the glade's four runs above did, so the sim is kind to every tier, which the runs here cannot size per tier: the guardian was left on 63 % of its HP, the boss on 44 % and the glade boss on 31 %, out of the order the sim gives [inferred].
 
+The Black Market's MetalEtemon (`tools/verify_market.py measure --stats ...`), one run each [run 2026-11-21]: 5500/5000/600/600/450/450 with 3 x 5000 lost in 101 s, him left on 5273 of 9000 HP, the partner's MP dry at about 60 s (sim 50.3 %); 7000/6500/750/750/600/450 with 3 x 5000 lost in 177 s, him on 1982 (sim 100 %); 9999/9999/999/999/999/450 with none won in 70 s on 4587 HP (sim 100 %). Brains 450 keeps medal 7 away (the maxed run with Brains 999 stopped at tamer state 20 twice).
+
 ---
 
 ## 8. The partner
