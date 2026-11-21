@@ -658,6 +658,18 @@ returns 0 (`src/main/model.c:3374-3398`). **Slot 4 overlaps `SBOY.TIM`'s pixels 
 (`src/main/main.c:3532-3540`, values from the EXE), with HKAB.MMD at 95,960 and the largest model a stock row section loads at 86,248 (one scene in script 51 loads 88,448); which limit fails first is unknown. Load in the row section: a second
 `LOAD_DIGIMON` in a talk is reported to hang [Horizon], but stock loads two in one section after text boxes (scripts 43, 123, section 0x33), so no cause is known.
 
+### 5.6 How File City shows a recruit
+A recruit appears in town because the screen's MAPHEAD section loads it behind its recruit flag. Row 205 (ROOM10) reads
+`SET_SCRIPT 165 205`, `LOAD_DIGIMON 117`, `SET_DIGIMON 117 0 0`, then `IF trigger 220 set` around `LOAD_DIGIMON 142`,
+`SET_DIGIMON 142 1 0` (Angemon, 0xC8 + 20), then `LOAD_DIGIMON 30` [disc, `tools/dis_script.py --maphead 205`, 2026-11-21].
+The NPC's place and talk section come from its map record (5.2) as for any NPC.
+
+**Outdoor File City has no free record.** TWNA02-13 (rows 168-179) and TWNB01-24 (rows 180-203) each hold 8 records, the
+limit (5.1); TWNA01 (row 204) holds 7. The town is those 37 rows, states of the same screens, so anything added to an outdoor
+screen is added once per row. Interiors are one row each with room to spare: ROOM13 holds 1 record, ROOM04, ROOM12, ROOM14
+and ROOM20 hold 2, ROOM02, ROOM10 and ROOM19 hold 3 [disc, `tools/dw_tables.py`, `records.csv`, 2026-11-21]. Whether a
+record or a species can be added to a stock interior has not been tried.
+
 ## 6. How to author a fight
 The worked example is the glade's fight: `BOSS` and `boss_script` in `tools/gen_newmap.py`. The map row must already exist.
 
