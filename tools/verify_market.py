@@ -653,13 +653,13 @@ class Route:
         print("MUSIC in the boss fight: font %#x track %d, predefined %d" % (h(SEQ_FONT), h(SEQ_TRACK),
                                                                             g.d.read(PREDEFINED, 1)[0]), flush=True)
         self.check((h(SEQ_FONT), h(SEQ_TRACK)) == (0x21, 0) and g.d.read(PREDEFINED, 1)[0] == 1,
-                   "the boss fight is predefined and plays battle font 0x21 track 0 (stock's scripted boss fights)")
+                   "the boss fight is predefined and plays battle font 0x21 track 0 (stock's scripted-fight track)")
         self.back_at(3, "MetalEtemon")
         self.leave(scs[2]["strip_fwd"], sc["row"], "BMHD3, back to BMHD4")
         self.settled_on(sc["row"])
         self.check(bool(haul["items"]), "spec.json names the haul: %s" % haul)
         items = {t for t, _ in haul["items"]}
-        fillers = [(t, 1) for t in range(128) if t not in items][:size - 1]
+        fillers = [(t, 1) for t in range(128) if t not in items][:size - len(items) + 1]
         counts = lambda b: {t: n for t, n in zip(b[:30], b[30:60]) if t != 0xFF}
 
         def win(bag, paid):
@@ -671,9 +671,10 @@ class Route:
             f.win_group([r["slot"]], paid, sc["row"])
             return before, f.bag()
 
-        before, after = win(fillers, r["bits"])             # one free slot: his battle bits only
-        self.check(after == before and not f.trigger(haul["trigger"]), "haul_bag_full: with one free slot the win "
-                   "leaves the bag as it was (%s) and trigger %d clear" % ("same" if after == before else counts(after),
+        before, after = win(fillers, r["bits"])             # a slot short: the last give fails, his battle bits only
+        self.check(after == before and not f.trigger(haul["trigger"]), "haul_bag_full: %d free slots for %d kinds, the win "
+                   "leaves the bag as it was (%s) and trigger %d clear" % (size - len(fillers), len(items),
+                                                                          "same" if after == before else counts(after),
                                                                           haul["trigger"]))
         self.leave(sc["strip_back"], scs[2]["row"], "BMHD4, the strip back")
         self.settled_on(scs[2]["row"])
@@ -682,7 +683,7 @@ class Route:
         n = f.npc(r["slot"])
         self.check(bool(n) and n["on_map"] == 1 and n["type"] == r["species"], "haul_bag_full: MetalEtemon is back on "
                    "row %d after walking out and in (%s)" % (sc["row"], n))
-        before, after = win(fillers[:size - len(items)], r["bits"] + haul["bits"])
+        before, after = win(fillers[:-1], r["bits"] + haul["bits"])
         want = dict(counts(before))
         for t, k in haul["items"]:
             want[t] = want.get(t, 0) + k

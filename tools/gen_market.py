@@ -120,7 +120,8 @@ PRICES = {1: (2000, ()), 2: (10000, ((SMALL_HP, 3),)), 3: (50000, ((MEDIUM_HP, 5
 # boss 80.8 %): a goon 100 %, MetalEtemon 50.3 %.
 RECRUIT_TRIGGER = 631                 # MetalEtemon beaten and his haul paid: recruited (docs/GAME.md 4.8)
 HAUL_BITS = 100000
-HAUL_ITEMS = PRICES[3][1]             # the Rookie-to-Champion price's items, once
+HAUL_ITEMS = PRICES[3][1] + tuple((chip, 5) for chip in range(23, 29))   # the Rookie-to-Champion price's items and
+                                      # 5 of each stat chip (the glade's 30), once: 8 kinds, so 8 free slots at most
 HAUL_SCRATCH = 91                     # unsaved and free (docs/GAME.md 4.7): E.haul_tail counts the kinds the bag lacks
 PROOF_HEAP = 177574                   # row 250's estimate, MetalEtemon + 2 Fugamon (GAME.md 3.11)
 GOON = (F.GUARDROMON[0], (35, 35, 30, 0))     # a Guardromon's numbers; each goon's own moves:

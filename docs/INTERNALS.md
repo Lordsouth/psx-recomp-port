@@ -818,14 +818,15 @@ screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), 
     (7514; the sim gives that cell 100 %); a maxed 9999/9999/999/999/999/450 with none won in 70 s on 4,587 HP (7515)
     [run 2026-11-21, one run each; GAME.md 7.18]. The sim is kind here as it is to the glade's and factory's bosses.
   - *The haul* is the glade's `E.haul_tail` (now with an `owner`, so every box is his): `HAUL_ITEMS` (`PRICES[3]`'s
-    items: 5 med.recovery, 3 MP Floppy) and 100,000 bits, refused whole for a full bag, stack or purse (scratch count in
+    items, 5 med.recovery and 3 MP Floppy, plus 5 of each stat chip, items 23-28: eight kinds, so at most 8 free bag
+    slots, which a player can always clear) and 100,000 bits, refused whole for a full bag, stack or purse (scratch count in
     pstat 91), then trigger 631. His exit lines name no item and no stock place.
   - *The recruit.* Row 250's section places MetalEtemon inside `IF trigger 631 clear`; the back room's places its hint
     goon (a Goburimon) inside `IF 631 clear` and MetalEtemon inside `IF 631 set`. The goon does not stay once he comes:
     with him it would be about 185 KB, more than `largest_targets` ran with. Back-room MetalEtemon's talk is the spike
     talk until Task 6's service replaces it, so `verify_market.py`'s spike modes run there with 631 poked.
   - `proof` mode is retired into `boss`, which checks the table tail first; the box_size path (pstat 99) is gone.
-  [run 2026-11-21: market `fights` (7504) and `boss` (7505) PASS; in the boss fight battle font 0x21, track 0,
+  [run 2026-11-21: market `fights` (7504) and `boss` (7505; with the chips added, 7516) PASS; in the boss fight battle font 0x21, track 0,
   `IS_PREDEFINED_BATTLE` 1, enemies exactly his slot; a flee from BMHD4 left 0xFA 0 on BMHD3.]
 - **The service hand-over** (`dw_market.c`, plugin `dw.newmaps.market`, Task 2). The script and the plugin talk through
   unsaved pstats (the plan's table: 92 request, 93 result, 94 stage, 95.. the page, 98 the pick), so a reset clears a
