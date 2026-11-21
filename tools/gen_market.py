@@ -23,14 +23,16 @@ the getScript hook serves 227 and up, so entries 256-511 (DG.SCN bytes 0x400-0x7
 read. The sections are one guarded DG.SCN patch at file offset 0x400, plus a MAPHEAD row pointer per row.
 
 Files and scripts go in MMM.DAT from sector 1016 (the glade's script is 1015), served by dw_newmaps.c's two hooks from
-dw_market_files.inc and dw_market_scripts.inc, which this script writes. No game data goes into the package.
+dw_market_files.inc and dw_market_scripts.inc, which this script writes, as it writes dw_market.inc, the species
+ids dw_market.c sells by (partner_lists). No game data goes into the package.
 
-    py -3.12 tools/gen_market.py [--bin disc.bin] [--build build-debug] [--check]
+    py -3.12 tools/gen_market.py [--bin disc.bin] [--build build-debug] [--check] [--print-lists]
 
 It writes the package mods/preloaded/packages/dw.newmaps.market/1.0.0/ (then update MOD_PAYLOADS in
-verify_setup_package.py), both .inc files, and build-debug/newmap/market/: spec.json, which verify_market.py reads, and
+verify_setup_package.py), the three .inc files, and build-debug/newmap/market/: spec.json, which verify_market.py reads, and
 per screen backdrop_day.png and collision_overlay.png (a failing screen's overlay goes to failed_<name>.png). --check
-builds in memory and compares the manifest, the assets and both .inc files with what is committed.
+builds in memory and compares the manifest, the assets and the .inc files with what is committed. --print-lists prints
+what he sells per setup and level.
 """
 import argparse
 import dataclasses
@@ -89,12 +91,37 @@ BGM = ((45, 1, 8, 6), (217, 0, 28, 12))     # (row, pstat 0xF5, font, sound bank
 LOADING = (24, 49)                    # the arrival card: GCAN07's and ROOM07's loadingName (asserted)
 
 # The service's hand-over to dw_market.c (plan, Global Constraints): unsaved pstats.
-REQ_PSTAT, RESULT_PSTAT, NAME_PSTAT, PICK_PSTAT = 92, 93, 95, 98   # request (1 open, 2 next page, 3 evolve); open's
-                                                                     # result (0 can buy); the page's ids; the pick
-PAGE = 2                              # names per box: 4 entries at most (box_size, no speaker), less "More" and
-                                      # "Never mind" (docs/GAME.md 4.5); dw_market.c's MARKET_PAGE agrees (asserted)
+REQ_PSTAT, RESULT_PSTAT, STAGE_PSTAT, NAME_PSTAT, PICK_PSTAT = 92, 93, 94, 95, 98   # request (1 open, 2 next page, 3
+                                      # evolve); open's result (0 can buy); the stage; the page's ids; the pick
+ITEM_PSTAT = 80                       # 80..85: the stage's price items, for the 09 name code (unsaved, free: GAME.md 4.7)
+PAGE = 3                              # names per box: 4 entries at most under no speaker (docs/GAME.md 4.5), less "More";
+                                      # Triangle cancels (trigger 49 clear), and the yes/no and confirm boxes have a No.
+                                      # dw_market.c's MARKET_PAGE agrees (asserted)
 N_SPECIES = 0xB4                      # a pick's switch covers every id loadMMD takes (species below 0xB4)
+# The partner-table bound with the Expanded Roster off: the type-indexed tables a partner reads cover types 1..62
+# (EVO_PATHS_DATA's 62 rows are read [type - 1] at levels 2-4, EVO_REQ_DATA's 63 [type]; RAISE and gains 66,
+# ITEM_TAKE 67 [type - 1], the training anims 68; docs/INTERNALS.md 4.1). EVO_CHART_BOXES (61) is read by the chart's
+# cursor, not by the partner's type. With the roster live every table holds N_SPECIES rows.
+STOCK_BOUND = 63
+ALLOW = (64, 65)                      # past STOCK_BOUND with the roster off: Gigadramon and MetalEtemon, Ultimates, read
+                                      # no EVO_PATHS row, and ran as partners (verify_market.py item_ultimates). Panjyamon
+                                      # (63) is a Champion: its row is one past EVO_PATHS_DATA's end, and aged to evoTimer
+                                      # 150 it evolved sideways into Vegiemon (25), so it is out
 LINE = "Psst. You. Yeah you."
+OFFER_LINES = ("Want it bigger? I got it.", "Any next stage you like.", "Jijimon dont need to know.")
+PRICE_HEAD = "Bits up front. Items too."
+DEAL = ("Deal.", "No way.")
+REFUSE_ULT = ("Thats top shelf already.", "Nothing higher to sell ya.")
+REFUSE_SUKA = ("Not touching that. No.", "Get it cleaned up first.")
+REFUSE_NONE = ("Nothing for ya. Scram.",)
+PICK_LINES = ("Pick one. Any one.",)
+MORE = "More"
+CONFIRM = ("So you want", "Last chance to walk.")    # the pick's name (07 98) on the row between
+DO_IT = ("Do it.", "Walk away.")
+PAID_LINES = ("No refunds. Ever.", "Hold still. This tickles.")
+BROKE_LINES = ("Bits short. No credit.", "Come back loaded.")
+SHORT_LINES = ("Youre short on", "No items no deal.")  # the item's name (09 pp) on the row between
+NEVER_LINES = ("Your loss. Beat it.",)
 
 # The prices (plan Task 6 sells them): stage -> (bits, ((item, amount), ...)). Item ids in ITEM_PARA, asserted by name
 # on the disc in main (ITEM_NAMES; 23-28 are the six stat chips, gen_factory.REWARD_NAMES): small and medium HP
@@ -562,45 +589,105 @@ def built(i):
                 share=share, lit=lit)
 
 
-def selection(entries, offsets, cancel):
-    """SET_SELECTION (docs/GAME.md 4.5): `10 n`, n offsets, `1A 00`, one row per entry (bytes, or text for dialog_text),
-    the end code, `12 00`, then the cancel code Triangle lands on."""
-    return (bytes([0x10, len(entries)]) + b"".join(struct.pack("<H", o) for o in offsets) + b"\x1a\x00"
-            + E.dialog_text(entries) + b"\x0d\x00\x00\x00\x12\x00" + cancel)
+class L(str):
+    """A label in asm's parts: this place."""
 
 
-def if_pstat(pstat, cmp, value, to):
-    """IF pstat `cmp` value (0 ==, 1 !=): jump to `to` when true (docs/GAME.md 4.5)."""
-    return b"\x19\x00" + bytes([0x08 | cmp, 0, pstat, value]) + b"\x10\x00" + struct.pack("<H", to) + b"\x19\x00"
+class R(str):
+    """A u16 offset of that label in asm's parts."""
 
 
-def spike_talk(at, owner):
-    """MetalEtemon's spike talk (plan Task 2), for a section at offset `at`: his line, request 1 to dw_market.c (pstat 92
-    = 1, then a frame's wait while 92 is not 0), then a box of PAGE names (`07` codes from pstats 95..) and "Never mind",
-    under no speaker (owner 0xFF: the name row would take a box row). A pick copies its pstat into 98 through a `18`
-    switch on that pstat, the switches sharing one setter per species id, then sets 92 = 3 and ends: dw_market.c
-    starts the evolution once the script is over. "Never mind" and Triangle end, and so does any open result but 0
-    (pstat 93: an Ultimate, a Sukamon, nothing at the next level; Task 6 gives each its line) and an empty entry (0xFF
-    takes the switch's last entry, which ends), so nothing evolves without a species. Since Task 5 it is MetalEtemon's
-    talk in the back room, until Task 6's service replaces it."""
-    say = E.say(owner, [LINE, "Pick one. Any one."])
-    req = at + len(say)
-    loop = req + 4
-    sel = loop + 4 + 2 * len(if_pstat(0, 0, 0, 0)) + 2
-    rows = [bytes([7, NAME_PSTAT + k]) for k in range(PAGE)] + ["Never mind"]
-    end = sel + len(selection(rows, [0] * len(rows), b""))       # the cancel code: FE 00
-    sw = [end + 2 + k * (4 + 2 * (N_SPECIES + 1)) for k in range(PAGE)]   # an entry per id, then 0xFF and up: end
-    setter = lambda sp: sw[-1] + 4 + 2 * (N_SPECIES + 1) + 8 * sp
-    tail = setter(N_SPECIES)
-    s = (say + bytes([0x1E, 0, REQ_PSTAT, 1]) + b"\x67\x00\x01\x00"
-         + if_pstat(REQ_PSTAT, 1, 0, loop) + if_pstat(RESULT_PSTAT, 1, 0, end) + bytes([0x1B, 0xFF])
-         + selection(rows, sw + [end], b"\xfe\x00")
-         + b"".join(bytes([0x18, NAME_PSTAT + k]) + struct.pack("<H%dH" % (N_SPECIES + 1), N_SPECIES + 1,
-                                                                *map(setter, range(N_SPECIES)), end) for k in range(PAGE))
-         + b"".join(bytes([0x1E, 0, PICK_PSTAT, sp, 0x16, 0]) + struct.pack("<H", tail) for sp in range(N_SPECIES))
-         + bytes([0x1E, 0, REQ_PSTAT, 3, 0xFE, 0]))
-    assert len(s) == tail + 6 - at and s[end - at:end - at + 2] == b"\xfe\x00" and s[sw[0] - at] == 0x18
-    return s
+def asm(at, parts):
+    """The bytes of `parts` (bytes, L marks, R u16 offsets) placed at offset `at`, and the labels' offsets."""
+    pos, labels = at, {}
+    for q in parts:
+        if isinstance(q, L):
+            assert q not in labels, q
+            labels[q] = pos
+        pos += 2 if isinstance(q, R) else 0 if isinstance(q, L) else len(q)
+    return b"".join(struct.pack("<H", labels[q]) if isinstance(q, R) else b"" if isinstance(q, L) else q
+                    for q in parts), labels
+
+
+def jump(to):
+    return [b"\x16\x00", R(to)]
+
+
+def if_eq(pstat, value, to):
+    """IF pstat == value: jump to `to` (docs/GAME.md 4.5)."""
+    return [b"\x19\x00" + bytes([0x08, 0, pstat, value]) + b"\x10\x00", R(to), b"\x19\x00"]
+
+
+def switch(pstat, to):
+    """`18`: by pstat into `to`; past the end takes the last."""
+    return [bytes([0x18, pstat]) + struct.pack("<H", len(to))] + [R(t) for t in to]
+
+
+def choice(rows, to, cancel):
+    """SET_SELECTION (docs/GAME.md 4.5): one row per entry, confirm jumps to its label; Triangle lands on the cancel
+    code, a jump to `cancel`."""
+    return ([bytes([0x10, len(rows)])] + [R(t) for t in to]
+            + [b"\x1a\x00" + E.dialog_text(rows) + b"\x0d\x00\x00\x00\x12\x00"] + jump(cancel))
+
+
+def request(n, loop):
+    """Pstat 92 = n to dw_market.c, then a frame's wait while it is not 0 (it answers at VBlank)."""
+    return [bytes([0x1E, 0, REQ_PSTAT, n]), L(loop), b"\x67\x00\x01\x00",
+            b"\x19\x00" + bytes([0x09, 0, REQ_PSTAT, 0]) + b"\x10\x00", R(loop), b"\x19\x00"]
+
+
+def price_rows(bits, items):
+    """The price as rows: the head, the bits as a number, then each item as its count and its name (09 from pstat
+    ITEM_PSTAT + k, which the stage's branch sets), so the names come from the disc."""
+    return [PRICE_HEAD, "%d bits." % bits] + [E.dialog_text(["%d x " % n]) + bytes([9, ITEM_PSTAT + k])
+                                              for k, (_, n) in enumerate(items)]
+
+
+def service_talk(at, owner):
+    """MetalEtemon's talk in the back room (plan Task 6), for a section at offset `at`. His line, then request 1 to
+    dw_market.c, and a switch on its result: an Ultimate, a Sukamon and an empty next level each get a refusal and end.
+    Else a switch on the stage names its price (PRICES: rows of 3 a page, the items through 09 codes), then Deal or No
+    way. Deal opens the picker under no speaker: the page's names (07 from pstats 95..97) and More, 3, 2 or 1 names as
+    pstats 96 and 97 hold 0xFF, so an empty entry is never shown; More asks request 2 and shows the next page. A name
+    copies its pstat into 98 through a switch per slot (one shared setter per species id; 0xFF and up go to the end).
+    A box naming the pick (07 98), then Do it or Walk away. Do it checks the purse (money < bits) and each item (count <
+    amount) in turn, and the first failure names what is missing and ends with nothing taken; else it takes the bits
+    (2B) and each item (29), sets 92 = 3 and ends: dw_market.c starts the evolution once the script is over. No way,
+    Walk away and Triangle at any box end with nothing taken."""
+    end = [b"\xfe\x00"]
+    say = lambda lines: [E.say(owner, list(lines))]
+    p = say([LINE]) + request(1, "open") + switch(RESULT_PSTAT, ["offer", "ult", "suka", "none"])
+    p += [L("ult")] + say(REFUSE_ULT) + end + [L("suka")] + say(REFUSE_SUKA) + end + [L("none")] + say(REFUSE_NONE) + end
+    p += [L("offer")] + switch(STAGE_PSTAT, ["none"] + ["stage%d" % st for st in PRICES])
+    for st, (bits, items) in PRICES.items():
+        rows = price_rows(bits, items)
+        p += [L("stage%d" % st)] + [bytes([0x1E, 0, ITEM_PSTAT + k, item]) for k, (item, _) in enumerate(items)]
+        p += say(OFFER_LINES) + sum((say(rows[i:i + 3]) for i in range(0, len(rows), 3)), []) + jump("deal")
+    p += [L("deal")] + choice(DEAL, ["picker", "never"], "never")
+    names = [bytes([7, NAME_PSTAT + k]) for k in range(PAGE)]
+    p += [L("picker")] + say(PICK_LINES)
+    p += [L("page"), bytes([0x1B, 0xFF])] + if_eq(NAME_PSTAT + 1, 0xFF, "page1") + if_eq(NAME_PSTAT + 2, 0xFF, "page2")
+    for n in (3, 2, 1):
+        p += ([L("page%d" % n)] if n < 3 else []) + choice(names[:n] + [MORE], ["slot%d" % k for k in range(n)] + ["more"],
+                                                           "never")
+    p += [L("more")] + request(2, "next") + jump("page")
+    for k in range(PAGE):
+        p += [L("slot%d" % k)] + switch(NAME_PSTAT + k, ["set%d" % sp for sp in range(N_SPECIES)] + ["never"])
+    for sp in range(N_SPECIES):
+        p += [L("set%d" % sp), bytes([0x1E, 0, PICK_PSTAT, sp])] + jump("confirm")
+    p += [L("confirm")] + say([CONFIRM[0], bytes([7, PICK_PSTAT]), CONFIRM[1]]) + choice(DO_IT, ["pay", "never"], "never")
+    p += [L("pay")] + switch(STAGE_PSTAT, ["never"] + ["pay%d" % st for st in PRICES])
+    for st, (bits, items) in PRICES.items():
+        p += [L("pay%d" % st), b"\x19\x00\x25\x00\x00\x05" + struct.pack("<i", bits) + b"\x10\x00", R("broke"), b"\x19\x00"]
+        for k, (item, n) in enumerate(items):
+            p += [b"\x19\x00" + bytes([0x24, 0, item, 5]) + struct.pack("<H", n) + b"\x10\x00", R("short%d" % k), b"\x19\x00"]
+        p += [b"\x2b\x00" + struct.pack("<i", bits)] + [bytes([0x29, 0, item, n]) for item, n in items]
+        p += [bytes([0x1E, 0, REQ_PSTAT, 3])] + say(PAID_LINES) + end
+    p += [L("broke")] + say(BROKE_LINES) + end
+    for k in range(max(len(items) for _, items in PRICES.values())):
+        p += [L("short%d" % k)] + say([SHORT_LINES[0], bytes([9, ITEM_PSTAT + k]), SHORT_LINES[1]]) + end
+    p += [L("never")] + say(NEVER_LINES) + end
+    return asm(at, p)[0]
 
 
 def boss_talk(rec, at):
@@ -619,7 +706,7 @@ def boss_talk(rec, at):
 def dg_script(i):
     """Screen i's DG script: the section table, the arrival section (0xFE: it clears 0xFA, which a fled predefined fight
     leaves set) and a talk section per record. A goon's is its fight (gen_factory.talk_section) and MetalEtemon's on
-    BMHD4 his fight and haul (boss_talk); in the back room the goon gives his hint and MetalEtemon the spike talk."""
+    BMHD4 his fight and haul (boss_talk); in the back room the goon gives his hint and MetalEtemon sells (service_talk)."""
     row, recs = ROWS[i], CAST[ROWS[i]]
     head = 2 + 4 * (1 + len(recs)) + 2
     table, body = struct.pack("<HH", 0xFE, head), F.ARRIVAL
@@ -627,7 +714,7 @@ def dg_script(i):
         at = head + len(body)
         table += struct.pack("<HH", r.script_id, at)
         if i == ROOM:
-            body += spike_talk(at, r.script_id) if r.role == "boss" else E.say(r.script_id, HINT) + b"\xfe\x00"
+            body += service_talk(at, r.script_id) if r.role == "boss" else E.say(r.script_id, HINT) + b"\xfe\x00"
         elif r.role == "boss":
             body += boss_talk(r, at)
         else:
@@ -680,12 +767,54 @@ def layout():
     return out
 
 
+# ---- what he sells ------------------------------------------------------------
+GAINS_TABLE = 0x8012B2D0              # EVOLUTION_STATS_GAINS, 66 rows of 14 B on stock, .targetDigimon at +12
+EVO_PATHS = 0x8012B66C                # EVOLUTION_PATHS, 62 rows of 11 B read [type - 1], .to[6] at +5
+
+
+def partner_lists(disc):
+    """What dw_market.c sells, from the disc: (deny, {"stock": {level: [ids]}, "roster": {...}}). The deny list holds
+    every species of a level 1-5 the game cannot run as a partner in any setup, the roster generator's partner checks:
+    an anim its MMD lacks (missing_anims), a move slot on none of its move's EFE species lists (Disc.efe_lists also
+    returns junk lists, for moves 36, 51 and 52 among others, so "on every list" would refuse stock partners such as
+    Seadramon and Sukamon), or no gains row (stock's 66 rows, the roster's species and 114). The roster's view is its
+    own: 114 is 115's record, MOVE_FIXES applied. A list is the species of that level in id order, below the setup's
+    bound (STOCK_BOUND plus ALLOW with the roster off, every id with it on), not denied."""
+    import gen_roster_mod as R
+    roster = {sp["type"] for sp in R.NEW_SPECIES} | {114}
+    rows = {t for t in range(66) if struct.unpack("<h", disc.ex(GAINS_TABLE + 14 * t + 12, 2))[0] == t} | roster
+    rec = lambda t: 115 if t == 114 else t
+    efe = functools.lru_cache(None)(disc.efe_lists)
+    level, deny = {}, []
+    for t in range(1, N_SPECIES):
+        sp = disc.species_row(rec(t))
+        if sp["level"] not in (1, 2, 3, 4, 5):
+            continue
+        level[t], moves, ot = sp["level"], list(sp["moves"]), disc.original_type(rec(t))
+        if t in R.MOVE_FIXES:
+            slot, old, new = R.MOVE_FIXES[t]
+            assert moves[slot] == old
+            moves[slot] = new
+        if sp["missing_anims"] or t not in rows or any(m != 0xFF and not any(ot in l for l in efe(m)) for m in moves):
+            deny.append(t)
+    assert not roster & set(deny), "roster species denied: %s" % sorted(roster & set(deny))
+    on = {"stock": lambda t: t < STOCK_BOUND or t in ALLOW, "roster": lambda t: True}
+    lists = {k: {lv: [t for t in sorted(level) if level[t] == lv and ok(t) and t not in deny] for lv in range(1, 6)}
+             for k, ok in on.items()}
+    assert all(t >= STOCK_BOUND and level.get(t) == 5 for t in ALLOW), "ALLOW holds stock-unbounded Ultimates only"
+    for s in [t for t in level if t < 63 and level[t] < 5]:   # what stock natural evolution reaches is sold, either way
+        for t in struct.unpack("<6b", disc.ex(EVO_PATHS + (s - 1) * 11 + 5, 6)):
+            assert t < 0 or all(t in lists[k][level[t]] for k in lists), "natural target %d is not sold" % t
+    return deny, lists
+
+
 # ---- package -----------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=os.path.join(ROOT, "disc", "Digimon World (USA).bin"))
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--check", action="store_true", help="build in memory and compare with the committed package")
+    ap.add_argument("--print-lists", action="store_true", help="print what he sells per setup and level, and exit")
     a = ap.parse_args()
 
     f = open(a.bin, "rb")
@@ -709,8 +838,11 @@ def main():
         for ext in ("MAP", "TFS", "DG"):
             assert "%s.%s" % (n, ext) not in table and "%s.%s" % (n, ext) not in files, "%s.%s is on the disc" % (n, ext)
     lay = layout()
-    page = re.search(r"#define MARKET_PAGE (\d+)", open(os.path.join(ROOT, "dw_market.c"), encoding="utf-8").read())
+    c_src = open(os.path.join(ROOT, "dw_market.c"), encoding="utf-8").read()
+    page = re.search(r"#define MARKET_PAGE (\d+)", c_src)
     assert page and int(page.group(1)) == PAGE, "dw_market.c's MARKET_PAGE must equal PAGE (%d)" % PAGE
+    detect = re.search(r"#define ROSTER_DETECT_LUI_VADDR (0x[0-9A-F]+)u", open(os.path.join(ROOT, "dw_roster_data.inc")).read())
+    assert detect and "#define ROSTER_LUI        %su" % detect.group(1) in c_src, "dw_market.c's ROSTER_LUI is dw_roster's gate"
     assert files["MMM.DAT"] == (F.MMM_LBA, F.MMM_SECTORS * 2048)
     for s in range(FIRST_SECTOR, lay[-1][1] + sectors(lay[-1][2])):
         assert not any(sector(f, F.MMM_LBA + s)), "MMM.DAT sector %d is not zero" % s
@@ -748,6 +880,13 @@ def main():
     # each side of the recruit apart: the factory's budget, or for row 250 before it Task 1's rung, run in game
     from dw_tables import Disc
     disc = Disc(a.bin)
+    deny, lists = partner_lists(disc)
+    if a.print_lists:
+        for setup, by_level in lists.items():
+            for lv, ids in by_level.items():
+                print("%s level %d (%d, %d pages): %s" % (setup, lv, len(ids), -(-len(ids) // PAGE), ids))
+        print("deny: %s" % deny)
+        return 0
     F.check_cast(disc, CAST, budget=None)
     heaps = {}
     for row in ROWS:
@@ -844,8 +983,8 @@ def main():
            'resolver = "declarative"', 'save_compatibility = "isolated"', "",
            "[[target]]", 'game_id = "SLUS-01032"', 'disc_sha256 = "%s"' % disc_sha, "",
            "[[feature]]", 'id = "%s"' % FEATURE, 'name = "Black Market"',
-           'description = "MetalEtemon\'s hideout and his back room. Work in progress: his service is not sold yet. Find the '
-           'hideout at the dead end of Great Canyon\'s bottom area, past the heap of cut stone blocks at the foot of the '
+           'description = "MetalEtemon\'s hideout and his back room, where he sells your partner a forced evolution to any '
+           'Digimon of the next stage, for bits and items. Find the hideout at the dead end of Great Canyon\'s bottom area, past the heap of cut stone blocks at the foot of the '
            'cliff; the back room is through the door in the Secret Item Shop\'s left wall. Needs the '
            'exact disc image listed in DISC.md."',
            'group = "New maps"', "default_enabled = false", 'conflicts = ["dw.1_5/dw15"]', "",
@@ -873,8 +1012,13 @@ def main():
     inc = "".join('{"%s", %d, %d},\n' % (name, F.MMM_LBA + s, len(blob)) for name, s, blob in lay if not name.endswith(".DG"))
     scripts_inc = "".join("{%d, %d, %d},\n" % (SCRIPTS[NAMES.index(name[:-3])], F.MMM_LBA + s, sectors(blob) * 2048)
                           for name, s, blob in lay if name.endswith(".DG"))
+    market_inc = ("/* What MetalEtemon sells (dw_market.c). Generated by tools/gen_market.py from the player's disc: species ids"
+                  " only. */\n#define MARKET_STOCK_BOUND %d  /* the partner tables' bound with the roster off */\n"
+                  "static const uint8_t k_market_allow[] = {%s};  /* past it, roster off: ran as partners */\n"
+                  "static const uint8_t k_market_deny_stock[] = {%s};  /* no gains row, missing anims or a move off "
+                  "every EFE list */\n" % (STOCK_BOUND, ", ".join(map(str, ALLOW)), ", ".join(map(str, deny))))
     paths = {os.path.join(pkg, "manifest.toml"): manifest, os.path.join(ROOT, "dw_market_files.inc"): inc,
-             os.path.join(ROOT, "dw_market_scripts.inc"): scripts_inc}
+             os.path.join(ROOT, "dw_market_scripts.inc"): scripts_inc, os.path.join(ROOT, "dw_market.inc"): market_inc}
     if a.check:
         bad = [n for n, blob in assets.items() if not os.path.exists(os.path.join(pkg, "assets", n))
                or open(os.path.join(pkg, "assets", n), "rb").read() != blob]
@@ -883,7 +1027,7 @@ def main():
         if bad:
             print("DIFFERS: %s" % ", ".join(bad))
             return 1
-        print("market package and both .inc files identical to the committed ones")
+        print("market package and the three .inc files identical to the committed ones")
         return 0
     os.makedirs(os.path.join(pkg, "assets"), exist_ok=True)
     for n in os.listdir(os.path.join(pkg, "assets")):
@@ -906,6 +1050,9 @@ def main():
     spec = dict(row=ROWS[PROOF], name=NAMES[PROOF], heap_estimate=heaps[ROWS[PROOF], False],
                 section_base=SECTION_BASE, sections=sections.hex(), section_at=placed[PROOF][0],
                 page=PAGE, req_pstat=REQ_PSTAT, name_pstat=NAME_PSTAT, pick_pstat=PICK_PSTAT, camera=camera,
+                lists=lists, deny=deny, prices={st: [bits, [list(x) for x in items]] for st, (bits, items) in PRICES.items()},
+                lines=dict(deal=DEAL, more=MORE, do_it=DO_IT, ult=REFUSE_ULT[0], suka=REFUSE_SUKA[0], paid=PAID_LINES[0],
+                           broke=BROKE_LINES[0], short=SHORT_LINES[0], never=NEVER_LINES[0], head=PRICE_HEAD),
                 spawn=list(F.SPAWN0), cast=[rec(ROWS[PROOF], r) for r in CAST[ROWS[PROOF]]],
                 haul=dict(trigger=RECRUIT_TRIGGER, items=[list(x) for x in HAUL_ITEMS], bits=HAUL_BITS, exit=EXIT_PAGES[0][0]),
                 host=host(HOST), town=host(TOWN), screens=[])

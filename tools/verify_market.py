@@ -17,22 +17,41 @@
     measure  a real fight against MetalEtemon (docs/GAME.md 7.18): the partner evolved and set to --stats, nothing poked
            but --heal. Prints MEASURE lines and judges nothing.
 
-    The service spike (Task 2; dw_market.c answers it). Since Task 5 it runs in the back room (row 251), MetalEtemon
-    recruited (trigger 631 set), whose talk is the spike talk:
-    spike                 the partner (the card's Rookie) talks to him: a choice box shows the first page of next-level
-                          names (pstats 95.., read back from the text buffer against DIGIMON_DATA; a screenshot too);
-                          picking the first ends the talk and the evolution plays: the partner becomes it, with the stats
-                          of EVL_applyEvolution's formula against EVOLUTION_STATS_GAINS[target], HAS_USED_EVOITEM 0, and
-                          control back on the row with MetalEtemon's model loaded.
+    The service (Tasks 2 and 6; dw_market.c answers his talk), in the back room (row 251), MetalEtemon recruited
+    (trigger 631 set). A purchase: the purse and bag hold the stage's price (PRICES) and a little more; his talk names
+    the price (rows read back from the text buffer), Deal opens the picker (pstats 95.. against the setup's list from
+    gen_market.py, the names and More read back against DIGIMON_DATA), a name, then Do it.
+    market     each case from the same start (a savestate taken on arrival), --case picks one:
+               stages: a Fresh partner (started as natural evolution starts one) buys each stage in turn, paying the
+                 exact price and taking the last entry of the last page; every page is read (lists: they are the
+                 setup's list, and hold every natural target at that level from the live EVOLUTION_PATHS; page_wrap:
+                 full pages then a short last one, More past it shows page 1 again). The partner becomes it, the purse
+                 and bag drop by exactly the price, the stats follow EVL_applyEvolution (scaled for In-Training and the
+                 special forms), and the Ultimate brings Tamer level +1 and lifetime +96.
+               short_by_one: bits one short, then one item short: refused naming it, purse and bag unchanged.
+               cancel_takes_nothing: Triangle at the yes/no box, on page 2 and at the confirm box, No way and Walk
+                 away: each takes nothing and evolves nothing.
+               refusals: an Ultimate and a Sukamon get their lines and no box; nothing changes. A poked pick the
+                 partner may not buy (a Fresh, request 3) is dropped by the hook.
+               sukamon_backup: pstat 5, the backups and the virus bar poisoned first; bought Sukamon from the Rookie,
+                 the backups are the Rookie and its stats, the bar 0; cured as partner.c:1154 does (target pstat 5,
+                 partner state 13), it is that Rookie with EVL_scaleBaseStats' stats from those backups.
+    item_ultimates  (stock, roster off, save-anywhere) --species 64, 65 or 63 started as natural evolution starts one,
+               a Champion aged to evoTimer 150, then a fight on BMHD2, a save, and Continue on a second launch: the
+               partner is that species, idle, and walks.
+    The Task 2 cases below buy through the same talk:
+    spike                 the card's Rookie buys the first entry: the stats of EVL_applyEvolution's formula against
+                          EVOLUTION_STATS_GAINS[target], HAS_USED_EVOITEM 0, control back on the row with MetalEtemon's
+                          model loaded.
     ultimate_tamer_level  spike, then the Champion buys an Ultimate: Tamer level +1 exactly (chance 100), lifetime +96 h.
     aged_champion         spike, then the Champion at evoTimer 150 failing every natural requirement buys an Ultimate:
                           the bought species starts (partner state 13) within 10 frames of the script ending.
     evofix_off            HAS_USED_EVOITEM set as an evolution item leaves it, then the purchase: it gets its gains; then
                           an evolution started as natural evolution starts it gets its gains too. evo-item-fix is unticked
                           (stock and --roster; on --dw15 it does not exist, dw15 makes its own write).
-    largest_targets       the largest-MMD species of each level 2..5 (build/tables/species.csv, ids below the stock
-                          bound) bought in turn through the hand-over (pstat 98, 92 = 3): each scene completes and every
-                          model stays loaded; logs the heap.
+    largest_targets       the largest-MMD species of each level 2..5 the setup sells (build/tables/species.csv),
+                          each started as natural evolution starts one (dw_market.c drops a pick the partner may not
+                          buy): each scene completes and every model stays loaded; logs the heap.
     --roster also ticks the Expanded Roster. --dw15 runs on Digimon World 1.5 (cards in dw15/): the staged manifest is
     then a scratch edition, so only the assets are compared with the package.
 
@@ -53,6 +72,8 @@
     cmake --build build-debug --target psx-runtime      (stages the bundled package)
     py -3.12 -I tools/verify_market.py fights|boss --seed <card dir> [--port N] [--wide]
     py -3.12 -I tools/verify_market.py measure --seed <card dir> [--stats ...] [--heal N]
+    py -3.12 -I tools/verify_market.py market --seed <card dir> [--case C] [--port N] [--roster]
+    py -3.12 -I tools/verify_market.py item_ultimates --seed <card dir> --species 64|65|63 [--port N]
     py -3.12 -I tools/verify_market.py spike --seed <card dir> [--port N] [--roster] [--dw15]
     py -3.12 -I tools/verify_market.py walk|saves|off --seed <card dir> [--port N] [--wide]
 
@@ -75,15 +96,16 @@ from dwgame import BOX_STATES, Dead, Game, Wedge  # noqa: E402
 from field_drive import (Field, IS_SCRIPT_PAUSED, PARTNER, PSTAT_BASE, ACTIVE_INSTRUCTION, TAMER, UP, RIGHT, DOWN,  # noqa: E402
                          LEFT, PREVIOUS_SCREEN, PARTNER_LIVES, MONEY)
 from gen_qol_mods import BUGFIXES  # noqa: E402  Evolution Item Fix's write, to read back
-from gen_roster_mod import ARENA, OFF_EVO_GAINS  # noqa: E402
+from gen_roster_mod import ARENA, OFF_EVO_GAINS, OFF_EVO_PATHS  # noqa: E402
 
 PACKAGE, FEATURE = "dw.newmaps.market", "market"
 PKG = lambda pid, fid: '\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n[[feature]]\npackage_id = "%s"\nid = "%s"\nenabled = true\n' \
     % (pid, pid, fid)
 MAPHEAD_SCRIPT_PTR, SCRIPT_OFFSET_PTR = 0x80134FAC, 0x80134FB0   # the buffers boot read MAPHEAD and DG's table into
 TABLE_GAP = 0x61A8                                               # MAPHEAD's buffer: the table follows it
-SPIKE = ("spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets")
-ROUTE = ("walk", "saves", "off", "fights", "boss", "measure")
+SPIKE = ("market", "spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets")
+ROUTE = ("walk", "saves", "off", "fights", "boss", "measure", "item_ultimates")
+CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "sukamon_backup")
 SEQ_FONT, SEQ_TRACK, PREDEFINED = 0x80134D96, 0x80134D98, 0x80134E84   # CURRENT_SEQ_FONT, _TRACK (i16); IS_PREDEFINED_BATTLE
 MAP_SCRIPT_BUFFER = 0x801B9ED8              # the screen's DG script, 0x4000 B (docs/GAME.md 4.1)
 TEXT_LINES = (0x801BE174, 0x540)            # TEXTBOX_LINES_BUFFER: the boxes' rows, 64 B each
@@ -94,7 +116,10 @@ EVOITEM, PARTNER_STATE, TAMER_STATE = 0x80134E52, 0x80134C5B, 0x80134C91
 TAMER_LEVEL, SYNC_BIT = TAMER + 0x38, 0x80134E30   # TAMER_ENTITY.tamerLevel; SOME_SCRIPT_SYNC_BIT
 EVL_SITE, EVL_STOCK, EVL_FIXED = next(w for i, _n, _d, w in BUGFIXES if i == "evo-item-fix")[0][1:4]
 EVL_BRANCH = 0x10430002                     # beq v0,v1,+2 just before the site: EVL_REL.BIN is resident (verify_bugfixes.py)
-STOCK_BOUND = 61                            # dw_market.c's stock rule: ids below the shortest partner table
+EVO_PATHS = {"stock": (0x8012B66C, 62), "roster": (ARENA + OFF_EVO_PATHS, 180)}   # EVOLUTION_PATHS, 11 B, [type - 1]
+ITEM_PARA = 0x801269DC                      # 32 B per item, name first
+VIRUS, SUKA_BACKUP = PARA + 0x1E, PARA + 0x76   # PARTNER_PARA.virusBar; sukaBackupHP, MP, Off, Def, Speed, Brain
+FILLER = 10                                 # a bag item no price names: a purchase leaves it be
 SPECIES_CSV = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "tables", "species.csv")
 
 
@@ -154,38 +179,161 @@ class Spike:
     def gains(self, t):
         return struct.unpack("<7h", self.g.d.read(GAINS[self.setup] + 14 * t, 14))
 
-    @staticmethod
-    def formula(before, gains):
-        """EVL_applyEvolution's gains (src/evl/evl.c:1362-1398): stat >= gain adds gain/10, else (gain + stat)/2 (C
-        division: the sums are positive here), then EVL_clampBaseStats (HP, MP 9999, the rest 999)."""
-        out = [s + int(g / 10) if s >= g else int((g + s) / 2) for s, g in zip(before, gains[:6])]
+    def formula(self, before, gains, cur=None):
+        """EVL_applyEvolution's stats (src/evl/evl.c:1352-1398, 1495-1514): a target of level < 3, one of 0x0B, 0x27,
+        0x35, 6, or a Sukamon evolving is scaled (EVL_scaleBaseStats: stat * brains / 10; out of Sukamon, from its
+        backups); else stat >= gain adds gain/10, else (gain + stat)/2 (C division: the sums are positive here). Then
+        EVL_clampBaseStats (HP, MP 9999, the rest 999)."""
+        target = gains[6]
+        if cur == 0x27:
+            b = list(struct.unpack("<6h", self.g.d.read(SUKA_BACKUP, 12)))
+            out = [k + int((s - int(k / 2)) / 2) for s, k in zip(before, b)]
+        elif target in (0x0B, 0x27, 0x35, 6) or self.level(target) < 3:
+            pct = struct.unpack("<b", struct.pack("<h", gains[5])[:1])[0]
+            out = [int(s * pct / 10) for s in before]
+        else:
+            out = [s + int(g / 10) if s >= g else int((g + s) / 2) for s, g in zip(before, gains[:6])]
         return [min(v, 9999 if i < 2 else 999) for i, v in enumerate(out)]
 
-    def next_level(self, level):
-        """dw_market.c's stock rule: DIGIMON_DATA level == `level`, ids 1 .. STOCK_BOUND-1, not the partner."""
-        return [s for s in range(1, STOCK_BOUND) if s != self.cur() and self.level(s) == level]
+    def lst(self, level):
+        """What the setup sells at `level` (gen_market.py's lists, from the disc)."""
+        return self.spec["lists"][self.setup][str(level)]
 
-    # ---- driving
-    def at_box(self, timeout=30):
-        """Through any text box (1A) until a choice box (10) is the active op. False on timeout."""
-        g, end = self.g, time.time() + timeout
-        while time.time() < end:
-            op = self.u8(ACTIVE_INSTRUCTION)
-            if op == 0x10 and self.f.i32(IS_SCRIPT_PAUSED) != 1:
-                g.advance(40)                             # the rows are typed out first
-                return True
-            if op == 0x1A:
-                g.route("4:cross,20:none")
-            else:
-                time.sleep(0.2)
-        return False
+    def item_name(self, i):
+        return self.g.d.read(ITEM_PARA + 32 * i, 20).split(b"\0")[0]
 
-    def open_box(self):
+    def purse(self):
+        return self.f.i32(MONEY)
+
+    def counts(self):
+        b = self.f.bag()
+        return {t: n for t, n in zip(b[:30], b[30:60]) if t != 0xFF}
+
+    def stock_up(self, stage, bits=0, short=None):
+        """Purse = the stage's bits + `bits`; bag = each price item one over (item `short` one under) and a FILLER."""
+        price, items = self.spec["prices"][str(stage)]
+        self.g.d.write_bytes(struct.pack("<i", price + bits), MONEY)
+        self.f.set_bag([(t, n + (-1 if t == short else 1)) for t, n in items] + [(FILLER, 1)])
+        return self.purse(), self.counts()
+
+    def force(self, target):
+        """Evolve into `target` as tickConditions' tail starts a natural evolution (verify_bugfixes.py evoitem): a
+        setup for a case, not a purchase."""
+        self.g.set("script_sync_bit", 1)
+        self.g.set("evolution_target", target)
+        self.g.set_atomic(("tamer_state", 6), ("tamer_substate", 0))
+        self.g.set_atomic(("partner_state", 13), ("partner_sub_state", 0))
+        self.evolved(target)
+
+    # ---- driving his talk
+    def talk(self):
+        """Up to him and confirm, the text buffer cleared first so every row read comes from this talk."""
+        self.g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+        self.seen = set()
         x, z = self.boss["at"]
         self.f.open_talk(self.vec, (x, 0, z), (x, z - 700))
-        ok = self.at_box()
-        self.check(ok, "the choice box opens: request 1 answered (pstat 92 = %d, active op %#x)"
-                   % (self.pstat(self.spec["req_pstat"]), self.u8(ACTIVE_INSTRUCTION)))
+
+    def snap(self):
+        buf = self.g.d.read(*TEXT_LINES)
+        self.seen |= {buf[i:i + 64].rstrip(b"\0") for i in range(0, len(buf), 64)} - {b""}
+
+    def said(self, text):
+        """A row of this talk began with `text` (str: dialog text; bytes: as stored, a 07/09 name)."""
+        t = wide(text) if isinstance(text, str) else text
+        return any(r.startswith(t) for r in self.seen)
+
+    def until(self, want, timeout=40):
+        """Through his text boxes (each row kept in `seen`) until a choice box whose rows satisfy want(), or the
+        script's end (returns False)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            self.snap()
+            if self.f.i32(IS_SCRIPT_PAUSED) == 1:
+                return False
+            op = self.u8(ACTIVE_INSTRUCTION)
+            if op == 0x10 and want():
+                self.g.advance(10)
+                self.snap()
+                return True
+            if op == 0x1A:
+                self.g.route("4:cross,20:none")
+            else:
+                time.sleep(0.1)
+        return False
+
+    def box(self, texts):
+        """want() for a choice box showing `texts` (str or stored bytes) on consecutive rows."""
+        return lambda: self.rows([wide(t) if isinstance(t, str) else t for t in texts]) is not None
+
+    def choose(self, k, wait=True):
+        """Entry k of the open box, the text buffer cleared so the next box is read fresh."""
+        self.g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+        if k:
+            self.g.route(",".join(["4:down,16:none"] * k))
+        self.g.route("4:cross,20:none", wait=wait)
+
+    def page(self):
+        """The picker's page: the species in pstats 95.. up to the first 0xFF."""
+        ids = [self.pstat(self.spec["name_pstat"] + i) for i in range(self.spec["page"])]
+        return ids[:ids.index(0xFF)] if 0xFF in ids else ids
+
+    def at_page(self):
+        """Wait for the picker, check its rows: the page's names, then More. Returns the page."""
+        lines = self.spec["lines"]
+        ok = self.until(lambda: self.rows([self.name(t) for t in self.page()] + [wide(lines["more"])]) is not None)
+        page = self.page()
+        self.check(ok and page, "the picker shows %s then More (pstats 95-97 %s)"
+                   % ([self.name(t).decode() for t in page], [self.pstat(self.spec["name_pstat"] + i) for i in range(3)]))
+        return page
+
+    def to_picker(self, stage):
+        """Talk, the price named (bits and each item's name read back), Deal: the picker's first page."""
+        lines, (bits, items) = self.spec["lines"], self.spec["prices"][str(stage)]
+        self.talk()
+        ok = self.until(self.box(lines["deal"]))
+        self.check(ok and self.pstat(93) == 0 and self.pstat(94) == stage, "the yes/no box after the price: open answered "
+                   "%d, stage %d (want %d)" % (self.pstat(93), self.pstat(94), stage))
+        self.check(self.said(lines["head"]) and self.said("%d bits." % bits)
+                   and all(self.said(wide("%d x " % n) + self.item_name(t)) for t, n in items),
+                   "he names the price: %d bits and %s" % (bits, [(self.item_name(t).decode(), n) for t, n in items]))
+        self.choose(0)
+        return self.at_page()
+
+    def pick_at(self, page_no, k):
+        """From page 1, More `page_no` times, then entry k. Returns the species picked."""
+        for _ in range(page_no):
+            self.choose(len(self.page()))
+            self.at_page()
+        t = self.page()[k]
+        self.choose(k)
+        return t
+
+    def confirm(self, target, k=0, wait=True):
+        """The confirm box names the pick (07 98); entry k (0 Do it, 1 Walk away)."""
+        lines = self.spec["lines"]
+        ok = self.until(self.box(lines["do_it"]))
+        self.check(ok and self.pstat(self.spec["pick_pstat"]) == target and self.said(self.name(target)),
+                   "the confirm box names %s (pstat 98 %d)" % (self.name(target).decode(), self.pstat(self.spec["pick_pstat"])))
+        self.choose(k, wait)
+
+    def over(self):
+        """Through to the end of his talk, then a second for anything that would start."""
+        self.until(lambda: False)
+        self.g.advance(60)
+        return self.f.i32(IS_SCRIPT_PAUSED) == 1
+
+    def unchanged(self, what, before):
+        """Nothing taken, nothing evolved: purse, bag, partner and its stats as `before`, request 0."""
+        self.check(self.over() and self.purse() == before["purse"] and self.counts() == before["bag"]
+                   and self.cur() == before["cur"] and self.stats() == before["stats"] and self.g.partner_state == 1
+                   and self.pstat(self.spec["req_pstat"]) == 0,
+                   "%s: purse %d (was %d), bag %s, partner %d (was %d, state %d), request %d" % (
+                       what, self.purse(), before["purse"], "same" if self.counts() == before["bag"] else self.counts(),
+                       self.cur(), before["cur"], self.g.partner_state, self.pstat(self.spec["req_pstat"])))
+
+    def state(self):
+        return dict(purse=self.purse(), bag=self.counts(), cur=self.cur(), stats=self.stats(),
+                    tamer=struct.unpack("<b", self.g.d.read(TAMER_LEVEL, 1))[0], life=self.i16(PARA + 0x48))
 
     def rows(self, texts):
         """The first index of `texts` as consecutive 64 B rows of the text buffer, or None."""
@@ -195,34 +343,20 @@ class Spike:
                 return r
         return None
 
-    def pick(self, k):
-        """Entry k of the open box: k downs, then confirm without waiting, so the frame the script ends is seen."""
-        if k:
-            self.g.route(",".join(["4:down,16:none"] * k))
-        self.g.route("4:cross,20:none", wait=False)
-
     def buy(self, k=0, before_confirm=None, timed=False, evl=None):
-        """Talk, check the box's page against DIGIMON_DATA, pick entry k; then the evolution. Returns its target."""
-        spec, cur = self.spec, self.cur()
+        """Stocked with the exact price: talk, Deal, entry k of page 1, Do it; then the evolution. Returns its target."""
+        cur = self.cur()
         level = self.level(cur)
-        self.open_box()
-        page = [self.pstat(spec["name_pstat"] + i) for i in range(spec["page"])]
-        want = (self.next_level(level + 1) + [0xFF] * spec["page"])[:spec["page"]]
-        self.check(self.pstat(93) == 0 and self.pstat(94) == level and page == want,
-                   "the box offers the first page at level %d: pstats 93 %d, 94 %d, page %s (want %s)"
-                   % (level + 1, self.pstat(93), self.pstat(94), page, want))
-        names = [self.name(s) for s in page]
-        at = self.rows(names + [wide("Never mind")])
-        self.check(at is not None, "the box's rows read %s and Never mind (text buffer row %s)"
-                   % ([n.decode("ascii", "replace") for n in names], at))
-        print("BOX names %s, rows from %s, screenshot %s" % ([n.decode() for n in names], at, self.shot("box_%d" % level)),
-              flush=True)
-        target = page[k]
+        self.stock_up(level)
+        page = self.to_picker(level)
+        self.check(page == self.lst(level + 1)[:self.spec["page"]], "the first page at level %d is %s (want %s); "
+                   "screenshot %s" % (level + 1, page, self.lst(level + 1)[:self.spec["page"]], self.shot("box_%d" % level)))
+        target = self.pick_at(0, k)
         before = dict(stats=self.stats(), gains=self.gains(target), tamer=struct.unpack("<b", self.g.d.read(TAMER_LEVEL, 1))[0],
                       life=self.i16(PARA + 0x48), cur=cur)
         if before_confirm:
             before_confirm()
-        self.pick(k)
+        self.confirm(target, 0, wait=False)
         self.evolved(target, timed, evl)
         return target, before
 
@@ -232,6 +366,7 @@ class Spike:
         ending. `evl`, a list, gets Evolution Item Fix's EVL_REL.BIN word whenever the overlay is resident."""
         g, f, check = self.g, self.f, self.check
         t0, ended, started = time.time(), None, None
+        pressed = 0
         while time.time() < t0 + 30 and started is None:
             fr = g.d.frame()
             snap = g.d.read(PARTNER_STATE, IS_SCRIPT_PAUSED + 4 - PARTNER_STATE)   # one read: both from the same frame
@@ -239,6 +374,11 @@ class Spike:
                 ended = fr
             if snap[0] == 13:
                 started = fr
+            elif ended is None and self.u8(ACTIVE_INSTRUCTION) == 0x1A and time.time() > pressed + 0.5:
+                if hasattr(self, "seen"):                 # his last words after a purchase wait for a press
+                    self.snap()
+                g.route("4:cross,4:none", wait=False)
+                pressed = time.time()
         print("EVOLVE target %d: script ended at frame %s, partner state 13 at %s; EVOLUTION_TARGET %d, HAS_USED_EVOITEM %d, "
               "SOME_SCRIPT_SYNC_BIT %d" % (target, ended, started, g.evolution_target, self.u8(EVOITEM),
                                            self.f.i32(SYNC_BIT)), flush=True)
@@ -273,7 +413,7 @@ class Spike:
 
     def gains_arrived(self, target, before):
         g = before["gains"]
-        want = self.formula(before["stats"], g)
+        want = self.formula(before["stats"], g, before.get("cur"))
         got = self.stats()
         self.check(g[6] == target and got == want, "the stats follow EVL_applyEvolution's formula against gains[%d] %s: "
                    "%s -> %s (want %s)" % (target, list(g), before["stats"], got, want))
@@ -282,6 +422,164 @@ class Spike:
     # ---- cases
     def run(self):
         getattr(self, self.a.mode)()
+
+    def market(self):
+        """Each case from the arrival's savestate (slot 1): the same card, the same start."""
+        self.g.savestate("save", 1)
+        for case in self.a.case or CASES:
+            print("CASE %s" % case, flush=True)
+            self.g.savestate("load", 1)
+            self.g.settle()
+            self.f.wait_for(lambda: self.f.i32(IS_SCRIPT_PAUSED) == 1, 20)
+            self.g.advance(60)
+            try:
+                getattr(self, case)()
+            except Stop:                                  # the next case starts from the savestate all the same
+                pass
+
+    def stages(self):
+        self.force(self.lst(1)[0])
+        for level in (1, 2, 3, 4):
+            self.buy_last(level)
+
+    def buy_last(self, level):
+        """Every page read (lists, page_wrap), then the last entry of the last page, at the exact price."""
+        want, (bits, items) = self.lst(level + 1), self.spec["prices"][str(level)]
+        purse, bag = self.stock_up(level)
+        pages = [self.to_picker(level)]
+        while True:
+            self.choose(len(pages[-1]))                   # More
+            page = self.at_page()
+            if page == pages[0] or len(pages) > 30:
+                break
+            pages.append(page)
+        got, n = sum(pages, []), len(want)
+        print("PAGES level %d, %d: %s" % (level + 1, len(pages), pages), flush=True)
+        self.check(got == want, "lists: level %d's pages hold the setup's list (%d species, %d pages): %s (want %s)"
+                   % (level + 1, len(got), len(pages), got, want))
+        self.check(all(len(q) == 3 for q in pages[:-1]) and len(pages[-1]) == (n % 3 or 3) and page == pages[0],
+                   "page_wrap: full pages, then %d on the last; More past it shows page 1 %s" % (len(pages[-1]), page))
+        base, nrows = EVO_PATHS[self.setup]
+        lv = lambda t: self.level(t) if 0 < t < 180 else 0
+        natural = sorted({t for s_ in range(1, nrows + 1) if lv(s_) == level
+                          for t in struct.unpack("<6b", self.g.d.read(base + (s_ - 1) * 11 + 5, 6)) if lv(t) == level + 1})
+        self.check(set(natural) <= set(got), "lists: every natural target at level %d from the live EVOLUTION_PATHS is "
+                   "sold: %s (missing %s)" % (level + 1, natural, sorted(set(natural) - set(got))))
+        target = self.pick_at(len(pages) - 1, len(pages[-1]) - 1)
+        self.check(target == want[-1], "the last entry of the last page is %d (want %d)" % (target, want[-1]))
+        before = self.state()
+        before.update(gains=self.gains(target))
+        self.confirm(target, 0, wait=False)
+        self.evolved(target)
+        self.check(self.said(self.spec["lines"]["paid"]), "he says %r" % self.spec["lines"]["paid"])
+        after = self.state()
+        left = {t: n - k for t, n in bag.items() for k in [dict(items).get(t, 0)]}
+        self.check(after["purse"] == purse - bits and after["bag"] == {t: n for t, n in left.items() if n},
+                   "paid exactly: purse %d -> %d (price %d), bag %s -> %s" % (purse, after["purse"], bits, bag, after["bag"]))
+        self.gains_arrived(target, before)
+        if level == 4:
+            self.check(after["tamer"] - before["tamer"] == 1 and after["life"] - before["life"] == 96,
+                       "Tamer level %d -> %d (+1), lifetime %d -> %d (+96)" % (before["tamer"], after["tamer"],
+                                                                             before["life"], after["life"]))
+
+    def short_by_one(self):
+        lines, (bits, items) = self.spec["lines"], self.spec["prices"]["3"]
+        self.check(self.level(self.cur()) == 3, "the card's partner %d is a Rookie" % self.cur())
+        for what, kw, line in (("bits one short", dict(bits=-1), lines["broke"]),
+                               ("item %d one short" % items[-1][0], dict(short=items[-1][0]), self.item_name(items[-1][0]))):
+            self.stock_up(3, **kw)
+            before = self.state()
+            self.to_picker(3)
+            target = self.pick_at(0, 0)
+            self.confirm(target, 0)
+            self.over()
+            self.check(self.said(line) and (kw.get("bits") or self.said(lines["short"])),
+                       "short_by_one, %s: he names it (%r)" % (what, line))
+            self.unchanged("short_by_one, " + what, before)
+
+    def cancel_takes_nothing(self):
+        lines = self.spec["lines"]
+        tri = lambda: self.g.route("4:triangle,20:none")
+        for what in ("Triangle at the yes/no box", "No way", "Triangle on page 2", "Triangle at the confirm box",
+                     "Walk away"):
+            self.stock_up(3)
+            before = self.state()
+            self.talk()
+            self.check(self.until(self.box(lines["deal"])), "%s: the yes/no box" % what)
+            if what == "Triangle at the yes/no box":
+                tri()
+            elif what == "No way":
+                self.choose(1)
+            else:
+                self.choose(0)
+                page = self.at_page()
+                if what == "Triangle on page 2":
+                    self.choose(len(page))
+                    self.at_page()
+                    self.shot("page2")
+                    tri()
+                else:
+                    self.pick_at(0, 0)
+                    self.check(self.until(self.box(lines["do_it"])), "%s: the confirm box" % what)
+                    tri() if what.startswith("Triangle") else self.choose(1)
+            self.unchanged("cancel_takes_nothing, " + what, before)
+            self.check(self.said(lines["never"]), "cancel_takes_nothing, %s: he says %r" % (what, lines["never"]))
+
+    def refusals(self):
+        lines = self.spec["lines"]
+        for what, target, result, line in (("an Ultimate", self.lst(5)[0], 1, lines["ult"]),
+                                           ("a Sukamon", 0x27, 2, lines["suka"])):
+            self.g.savestate("load", 1)
+            self.g.settle()
+            self.g.advance(60)
+            self.force(target)
+            before = self.state()
+            self.stock_up(4)
+            before.update(purse=self.purse(), bag=self.counts())
+            self.talk()
+            box = self.until(lambda: True)
+            self.check(not box and self.pstat(93) == result and self.said(line),
+                       "refusals, %s (%d): open answered %d, a box shown %s, he says %r" % (what, target, self.pstat(93),
+                                                                                         box, line))
+            self.unchanged("refusals, " + what, before)
+        self.g.savestate("load", 1)                       # a pick the partner may not buy (a Fresh, poked): dropped
+        self.g.settle()
+        self.g.advance(60)
+        before = self.state()
+        self.set_pstat(self.spec["pick_pstat"], self.lst(1)[0])
+        self.set_pstat(self.spec["req_pstat"], 3)
+        self.g.advance(120)
+        self.check(self.pstat(self.spec["req_pstat"]) == 0 and self.g.evolution_target == -1,
+                   "refusals, a poked pick of %d from the Rookie %d: the hook clears request 3 (now %d), EVOLUTION_TARGET %d"
+                   % (self.lst(1)[0], self.cur(), self.pstat(self.spec["req_pstat"]), self.g.evolution_target))
+        self.unchanged("refusals, a poked pick", before)
+
+    def sukamon_backup(self):
+        rookie, pre = self.cur(), self.stats()
+        self.check(self.level(rookie) == 3 and 0x27 in self.lst(4), "the card's Rookie %d, and Sukamon is sold" % rookie)
+        self.set_pstat(5, 0x0D)                           # a stale backup: another species, other stats, a high bar
+        self.g.d.write_bytes(struct.pack("<6h", 4321, 4321, 432, 432, 432, 432), SUKA_BACKUP)
+        self.poke16(VIRUS, 15)
+        purse, bag = self.stock_up(3)
+        self.to_picker(3)
+        i = self.lst(4).index(0x27)
+        target = self.pick_at(i // 3, i % 3)
+        self.confirm(target, 0, wait=False)
+        self.evolved(0x27)
+        backup = list(struct.unpack("<6h", self.g.d.read(SUKA_BACKUP, 12)))
+        self.check(self.pstat(5) == rookie and backup == pre and self.i16(VIRUS) == 0,
+                   "sukamon_backup: pstat 5 %d (want %d), backups %s (want %s), virus bar %d (want 0)"
+                   % (self.pstat(5), rookie, backup, pre, self.i16(VIRUS)))
+        suka = self.stats()
+        want = self.formula(suka, self.gains(rookie), cur=0x27)
+        self.g.set("script_sync_bit", 1)                  # partner.c:1153-1157: EVOLUTION_TARGET = pstat 5, state 13
+        self.g.set("evolution_target", self.pstat(5))
+        self.g.set_atomic(("tamer_state", 6), ("tamer_substate", 0))
+        self.g.set_atomic(("partner_state", 13), ("partner_sub_state", 0))
+        self.evolved(rookie)
+        self.check(self.cur() == rookie and self.stats() == want,
+                   "sukamon_backup: cured, the partner is %d again with %s (want %s; before the purchase %s)"
+                   % (self.cur(), self.stats(), want, pre))
 
     def spike(self):
         self.check(self.level(self.cur()) <= 4, "the partner %d can buy (level %d)" % (self.cur(), self.level(self.cur())))
@@ -343,7 +641,7 @@ class Spike:
                    % (EVL_SITE, sorted({"%08X" % w for w in evl}), "%08X" % want, "on (1.5)" if self.a.dw15 else "off"))
         self.gains_arrived(target, before)
         # then an evolution started the way natural evolution starts it (tickConditions' tail), into an Ultimate
-        nxt = self.next_level(self.level(self.cur()) + 1)[0]
+        nxt = self.lst(self.level(self.cur()) + 1)[0]
         before = dict(stats=self.stats(), gains=self.gains(nxt))
         for field, value in (("script_sync_bit", 1), ("evolution_target", nxt)):
             self.g.set(field, value)
@@ -356,12 +654,9 @@ class Spike:
         rows = list(csv.DictReader(open(SPECIES_CSV)))
         mmd = {int(r["id"]): int(r["mmd_bytes"]) for r in rows}
         for level in (2, 3, 4, 5):
-            ids = [s for s in range(1, STOCK_BOUND) if self.level(s) == level]
-            t = max(ids, key=lambda s: mmd[s])
+            t = max(self.lst(level), key=lambda s: mmd[s])
             print("LARGEST level %d: %d (%s, %d B of MMD)" % (level, t, self.name(t).decode(), mmd[t]), flush=True)
-            self.set_pstat(self.spec["pick_pstat"], t)
-            self.set_pstat(self.spec["req_pstat"], 3)
-            self.evolved(t)
+            self.force(t)
 
 
 class Route:
@@ -474,7 +769,7 @@ class Route:
         self.arrived(self.town["row"], self.town["spawn"], "out at the door on %s" % self.town["file"])
         self.shot("town")
 
-    def save(self, what, who):
+    def save(self, what, who, hour=12):
         """Save Anywhere here; the card must name `who`'s row, save exit and return spawn, and no market row."""
         def judge(s0, main_state, at):
             market = any(s0[i] in self.rows for i in (0x49A, 0x49B)) or \
@@ -484,7 +779,7 @@ class Route:
                        % (what, s0[0x49A], s0[0x49C], s0[0x49B], s0[0x49D]))
             self.check(tuple(at) == tuple(who["spawn"][:3]), "%s: card position %s is %s's return spawn"
                        % (what, tuple(at), who["file"]))
-        self.f.save_here(self.card_dir, self.out, judge)
+        self.f.save_here(self.card_dir, self.out, judge, hour=hour)
 
     def saves(self):
         g, f, scs = self.g, self.f, self.screens
@@ -707,6 +1002,82 @@ class Route:
                    % [m["species"] for m in self.placed(4)])
         self.shot("recruited_bmbr1")
 
+    def item_ultimates(self):
+        """Stock, roster off: --species started as natural evolution starts one (a Champion then aged to evoTimer 150
+        with every requirement of its first EVOLUTION_PATHS target met, to see what it picks), a fight with BMHD2's
+        first pair, a save there, then Continue on a second launch: the partner is that species, idle, and walks."""
+        g, f, t, check = self.g, self.f, self.a.species, self.check
+        lv = lambda sp: g.d.read(f.species + sp * 52 + 29, 1)[0]
+
+        def settle_evolution(what):
+            end = time.time() + 120
+            while time.time() < end and not (g.partner_state == 1 and g.tamer_state == 0
+                                             and f.i32(IS_SCRIPT_PAUSED) == 1 and g.evolution_target == -1):
+                if g.tamer_state in BOX_STATES:            # the Tamer level award
+                    g.route("4:cross,30:none")
+                time.sleep(0.3)
+            print("PARTNER %s: species %d (level %d), partner state %d, tamer state %d, EVOLUTION_TARGET %d" % (
+                what, f.i32(PARTNER), lv(f.i32(PARTNER)), g.partner_state, g.tamer_state, g.evolution_target), flush=True)
+        check(g.d.read(ROSTER_LUI, 2) != b"\x00\x9f", "the Expanded Roster is off")
+        g.set("script_sync_bit", 1)
+        g.set("evolution_target", t)
+        g.set_atomic(("tamer_state", 6), ("tamer_substate", 0))
+        g.set_atomic(("partner_state", 13), ("partner_sub_state", 0))
+        settle_evolution("started as %d" % t)
+        check(f.i32(PARTNER) == t and g.partner_state == 1, "the partner is %d" % t)
+        if lv(t) == 4:                                     # a Champion: its natural branch reads EVOLUTION_PATHS[t - 1]
+            row = struct.unpack("<11b", g.d.read(EVO_PATHS["stock"][0] + (t - 1) * 11, 11))
+            first = next(c for c in row[5:] if c != -1)
+            req = struct.unpack("<13hBB", g.d.read(0x8012ABEC + 28 * first, 28))   # EVO_REQ_DATA[first]
+            g.d.write_bytes(struct.pack("<4h", 999, 999, 999, 999), BASE)
+            g.d.write_bytes(struct.pack("<2h", 9999, 9999), BASE + 0x10)
+            g.d.write_bytes(struct.pack("<h", req[8]), PARA + 0x42)               # weight
+            g.d.write_bytes(struct.pack("<h", 0 if req[14] & 0x10 else max(req[7], 0)), PARA + 0x52)   # care mistakes
+            g.d.write_bytes(struct.pack("<h", 150), PARA + 0x56)
+            print("AGED %d at evoTimer 150: its EVOLUTION_PATHS row (index %d, the table has 62) reads %s; first target "
+                  "%d's requirements met" % (t, t - 1, list(row), first), flush=True)
+            g.advance(900)
+            settle_evolution("after evoTimer 150")
+            now = f.i32(PARTNER)
+            check(now == t, "a %d at evoTimer 150 stays itself (now %d, level %d)" % (t, now, lv(now)))
+        sc = self.screens[1]
+        g.warp(sc["row"], 0)
+        self.settled_on(sc["row"])
+        self.vec.update(f.calibrate())
+        pair = [r for r in self.placed(1) if r["role"] == "regular" and r["group"] == 1]
+        self.talk(1, pair[0])
+        f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), sc["row"])
+        self.settled_on(sc["row"])
+        check(f.i32(PARTNER) == t, "after the fight the partner is %d (%d)" % (t, f.i32(PARTNER)))
+        wake = struct.unpack("<h", g.d.read(PARA + 8, 2))[0]     # PARTNER_PARA.wakeupHour: noon can be its bedtime
+        self.save("saved on %s with %d" % (sc["name"], t), self.host, hour=(wake + 1) % 24)
+        name = "ultimate_%d" % t
+        f.keep_card(name, self.cards, self.out)
+        g.shutdown()
+        shutil.rmtree(self.cards, ignore_errors=True)
+        shutil.copytree(os.path.join(self.out, "cards_" + name), self.cards)
+        g = self.g = Game.launch(exe=os.path.join(self.a.build, "Digimon_World_Recompiled.exe"), port=self.a.port + 1,
+                                 memcard_dir=self.cards, extra_args=["--headless-opengl"],
+                                 log_path=os.path.join(self.out, "%s_continue.log" % self.a.mode))
+        try:
+            self.shot = lambda n: g.artifact_shot(os.path.join(self.out, "%s_%s.png" % (self.a.mode, n)))
+            f = self.f = Field(g, check, self.shot)
+            f.enter()
+            g.settle(timeout_frames=1800)
+            self.settled_on(self.host["row"])
+            vec = self.short_calibrate()
+            p = self.pos()
+            f.walk(min(vec, key=lambda d: vec[d][0]), 1.0)     # west, away from the rock fall
+            q = self.pos()
+            f0 = g.d.frame()
+            time.sleep(2)
+            self.shot("continue_%d" % t)
+            check(f.i32(PARTNER) == t and g.partner_state in (1, 11) and f.screen() == self.host["row"] and q != p
+                  and g.d.frame() > f0 + 60, "Continue: the partner is %d (%d, state %d: 1 normal, 11 idle) on map %d, the tamer walks "
+                  "(%s -> %s), the game runs" % (t, f.i32(PARTNER), g.partner_state, f.screen(), p, q))
+        finally:
+            g.shutdown()
+
     def measure(self):
         sc = self.screens[3]
         r = next(m for m in sc["cast"] if m["role"] == "boss")
@@ -727,6 +1098,8 @@ def main():
     ap.add_argument("--wide", action="store_true", help="walk: at 21:9, with each screen's edges checked")
     ap.add_argument("--stats", default="5500,5000,600,600,450,450", help="measure: partner HP, MP, off, def, speed, brains")
     ap.add_argument("--heal", type=int, default=3, help="measure: stand-in for N recovery items, +5000 HP each below 2500")
+    ap.add_argument("--case", choices=CASES, action="append", help="market: these cases only")
+    ap.add_argument("--species", type=int, default=64, help="item_ultimates: 64, 65 or 63")
     ap.add_argument("--roster", action="store_true", help="the Expanded Roster ticked too")
     ap.add_argument("--dw15", action="store_true", help="on Digimon World 1.5 (a scratch edition staged)")
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
@@ -783,7 +1156,7 @@ def main():
         fh.write("format_version = 2\n" + ("" if a.mode == "off" else PKG(PACKAGE, FEATURE))
                  + (PKG("dw.vanilla.roster", "roster") if a.roster else "") + (PKG("dw.1_5", "dw15") if a.dw15 else "")
                  + (PKG("dw.vanilla.qol", "evo-item-fix").replace("enabled = true", "enabled = false") if evofix_off else "")
-                 + (PKG("dw.vanilla.qol", "save-anywhere") if a.mode == "saves" else "")
+                 + (PKG("dw.vanilla.qol", "save-anywhere") if a.mode in ("saves", "item_ultimates") else "")
                  + (PKG("psx.enhancement.widescreen", "widescreen") + '[feature.values]\naspect = "21:9"\n' if a.wide else ""))
 
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port,

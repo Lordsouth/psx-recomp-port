@@ -580,15 +580,15 @@ class Field:
         self.shot("lost")
         g.advance(120)
 
-    def save_here(self, card_dir, out, judge, pile=None):
+    def save_here(self, card_dir, out, judge, pile=None, hour=12):
         """Save Anywhere from the field menu, then read slot 1 of <card_dir>/card1.mcd and hand it to
         judge(s0, main_state, (px, py, pz)), which makes the map's own checks on the saved block.
         `pile`: 4 bytes written into the poop table's last slot first (a pile dropped on the map).
         The position is kept in <out>/saved_pos.json."""
         g, check, i32 = self.g, self.check, self.i32
         # A run takes a varying amount of game time and can reach the partner's sleepy hour, which hides Save
-        # Anywhere. Noon first: the game re-checks the hour against its sleepy..wake window and clears the flag.
-        g.d.write_bytes(struct.pack("<hh", 12, 0), HOUR)
+        # Anywhere. `hour` (noon) first: the game re-checks the hour against its sleepy..wake window and clears the flag.
+        g.d.write_bytes(struct.pack("<hh", hour, 0), HOUR)
         self.wait_for(lambda: not g.para_condition & 1, 5)
         check((g.para_condition & 1) == 0, "partner not sleepy, so Save Anywhere is offered")
         if pile:

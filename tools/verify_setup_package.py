@@ -234,7 +234,7 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac4.tfs":
         "d5cb786079d4524e408b97a28d15c90507137681be24c276e06e6452bd93a64e",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmbr1.dg":
-        "b22bf2c95509ec53fa7a4a08e68af05d1316d8a98aa62f3b39e4e865dd6b9bbf",
+        "f33150102abb4e967b6d424285b14ea47f908f1fd0dcddca2ece5d08577cd126",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmbr1.map":
         "3b3f0ceec8c163c9d5c645a328a6a9e245c159b7a00164d76927f616f3f9e462",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmbr1.tfs":

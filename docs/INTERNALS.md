@@ -692,13 +692,13 @@ place (below).
   new maps on together: `walk --dw15 --with-glade` and `verify_newmap.py run1 --map glade --dw15 --with-factory` PASS.
   After them, on stock: `walk`, `fights` and `boss` PASS (ports 6641-6643), the new confirm and paid-line checks included.
 
-### 3.5 The Black Market (screens, fights and service spike, verified in game, 2026-11-21)
+### 3.5 The Black Market (screens, fights and service, verified in game, 2026-11-21)
 
 MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-235) and his File City back room (row
 251, `BMBR1`, id 236), built by `tools/gen_market.py` into `mods/preloaded/packages/dw.newmaps.market` (feature
 `market`, plugin `dw.newmaps.market`, `conflicts = ["dw.1_5/dw15"]` until its 1.5 edition exists). So far the proof
 screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), the route (Task 3), its painted art
-(Task 4) and the fights, haul and recruit (Task 5) exist.
+(Task 4), the fights, haul and recruit (Task 5) and the full service (Task 6) exist; the 1.5 edition is Task 7.
 
 - **Row sections in the DG table's tail.** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
   on 1.5), so they live in `SCRIPT_OFFSET_TABLE` entries 256-511, from MAPHEAD offset `SECTION_BASE` 0x65A8 (GAME.md 4.1).
@@ -709,7 +709,7 @@ screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), 
 - **Files and scripts** in MMM.DAT from sector 1016, sector-aligned: the MAP/TFS pairs, then the scripts. `dw_newmaps.c`
   serves them from `dw_market_files.inc` and `dw_market_scripts.inc`, included after the factory's tables, and lists
   the plugin in `DW_FILE_PLUGINS` and the `getScript` registrations. Order from sector 1016: BMHD1..BMHD4 and BMBR1's
-  MAP/TFS pairs (sectors 1016-2175), then their scripts as ids 232-236 (2176-2181; BMBR1's spike talk takes two).
+  MAP/TFS pairs (sectors 1016-2175), then their scripts as ids 232-236 (2176-2182; BMBR1's service talk takes three).
 - **The route** (Task 3). Five flat guides, each the factory's hall (`gen_factory.hall`, its pipes relabelled `wall`)
   on the glade's camera and a 6x4 grid: BMHD1 a vault entrance (racks down the left wall, loot crates, doorway back
   right), BMHD2 a rack hall (doorway back left), BMHD3 a loot store (doorway straight ahead), BMHD4 the boss chamber
@@ -823,31 +823,63 @@ screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), 
     pstat 91), then trigger 631. His exit lines name no item and no stock place.
   - *The recruit.* Row 250's section places MetalEtemon inside `IF trigger 631 clear`; the back room's places its hint
     goon (a Goburimon) inside `IF 631 clear` and MetalEtemon inside `IF 631 set`. The goon does not stay once he comes:
-    with him it would be about 185 KB, more than `largest_targets` ran with. Back-room MetalEtemon's talk is the spike
-    talk until Task 6's service replaces it, so `verify_market.py`'s spike modes run there with 631 poked.
+    with him it would be about 185 KB, more than `largest_targets` ran with. Back-room MetalEtemon's talk is the
+    service (Task 6, below); `verify_market.py`'s service modes run there with 631 poked.
   - `proof` mode is retired into `boss`, which checks the table tail first; the box_size path (pstat 99) is gone.
   [run 2026-11-21: market `fights` (7504) and `boss` (7505; with the chips added, 7516) PASS; in the boss fight battle font 0x21, track 0,
   `IS_PREDEFINED_BATTLE` 1, enemies exactly his slot; a flee from BMHD4 left 0xFA 0 on BMHD3.]
-- **The service hand-over** (`dw_market.c`, plugin `dw.newmaps.market`, Task 2). The script and the plugin talk through
+- **The service hand-over** (`dw_market.c`, plugin `dw.newmaps.market`, Tasks 2 and 6). The script and the plugin talk through
   unsaved pstats (the plan's table: 92 request, 93 result, 94 stage, 95.. the page, 98 the pick), so a reset clears a
   half-done request and nothing needs savestate care: even the page cursor is found again from pstat 95.
   - Requests 1 (open) and 2 (next page) are answered at VBlank; the script polls with `67 00 01 00` and an IF on 92.
   - Request 3 (evolve) is answered by an entry hook on `tickConditions` (0x800A8F38, in `game.toml`'s
     `mod_function_entry_funcs`, so `generated/` had to be regenerated). It acts only once the script is over
     (`IS_SCRIPT_PAUSED` 1), with partner state 1 and tamer state 0, and does what natural evolution does: clears
-    `HAS_USED_EVOITEM`, writes Sukamon's backups for target 0x27, writes `EVOLUTION_TARGET`, calls `tamerSetState(6)` and
-    `partnerSetState(13)` through `psx_mod_call_guest` (return address: the hook's own `$ra`), clears 92. The function's
-    natural branch and tail then see partner state 13 and leave the target alone. A pick of 0 or ≥ 0xB4 is dropped.
+    `HAS_USED_EVOITEM`, writes Sukamon's backups for target 0x27 (pstat 5, `sukaBackup*` and virusBar 0, as
+    `partner_impl.c:2128-2143` does), writes `EVOLUTION_TARGET`, calls `tamerSetState(6)` and `partnerSetState(13)`
+    through `psx_mod_call_guest` (return address: the hook's own `$ra`). The function's natural branch and tail then see
+    partner state 13 and leave the target alone. Since Task 6 it also keeps `tickConditions`' own guards (`GAME_STATE`
+    0, `IS_GAMETIME_RUNNING`, `FADE_PROTECTION` not 1; `partner_impl.c:2072-2074`), clears 92 first and evolves only if
+    the pick is in `next_level_list(level + 1)` for the partner it sees then, so a stale or poked pick is dropped.
   - 1.5 changes only two words of `tickConditions`, the lui/addiu of `&DIGIMON_DATA[0].level` (0x800A9150), so it runs
     interpreted there and the entry hook still fires; `tamerSetState` and `partnerSetState` are identical. The plugin
     reads `DIGIMON_DATA` from that same lui/addiu (0x8012CEB4 stock, 0x801F4300 on 1.5).
-  - `next_level_list` is the stock rule for now: level + 1, ids 1-60 (`EVOCHART_ICONS`, the shortest stock partner table,
-    has 61 rows), not the partner's own species. Task 6 adds the roster's bound and the deny list.
-  - The script shows `PAGE` names (2; `MARKET_PAGE` in the plugin, asserted equal by the generator) and "Never mind" under
-    owner 0xFF: a box holds 4 entries without a speaker and 3 with one (GAME.md 4.5), and Task 6 adds "More". A pick
-    copies its pstat into 98 through a `18` switch per slot, the switches sharing one `1E 00 62 id` setter per id 0-179.
-    The talk ends without a box when open answers anything but 0 (Task 6 adds each refusal's line), and an empty entry
-    (0xFF) takes each switch's 181st entry, which ends, so no species-less pick reaches the plugin.
+  - `next_level_list(level, out, max)`: the species with `DIGIMON_DATA` level == level, in id order, below the running
+    setup's bound and not in the deny list (`dw_market.inc`, generated: ids only). The bound is `MARKET_STOCK_BOUND` 63
+    plus `k_market_allow` (64, 65) with the roster off, and every id below 0xB4 once its relocation is live, detected as
+    `dw_roster.c` does (the low half of the word at `ROSTER_DETECT_LUI_VADDR` 0x800E2610 reads 0x9F00; the generator
+    asserts the address). Why 63 and not Task 2's 61: a partner's type indexes `EVO_PATHS_DATA` (62 rows, [type - 1], read
+    at levels 2-4) and `EVO_REQ_DATA` (63, [type]); RAISE and gains have 66, ITEM_TAKE 67, the training anims 68, and
+    `EVO_CHART_BOXES` (the 61-row table 4.1 calls `EVOCHART_ICONS`) is read by the chart's cursor, not by the partner's
+    type. So types 1-62 are covered; Task 2's 1-60 left out MegaSeadramon (61), which stock Seadramon reaches naturally.
+    Gigadramon and MetalEtemon are Ultimates, which read no `EVO_PATHS_DATA` row, and ran as partners with the roster off
+    (`item_ultimates`); Panjyamon is a Champion (level 4 in `DIGIMON_DATA`), and its row would be index 62, one past the
+    table, whose bytes read as targets 25, 85, -128, 105, -62: aged to evoTimer 150 with Vegiemon's requirements met, a
+    stock Panjyamon evolved sideways into Vegiemon (25), a Champion. So it is sold only with the roster on. Nothing is sold on
+    1.5 until its deny list exists (Task 7): the plugin compares the level lui/addiu with stock's 0x8012CED1.
+  - **The deny list** (`gen_market.partner_lists`, from the disc): a species of level 1-5 with an anim its MMD lacks, a
+    move slot on none of its move's EFE species lists, or no gains row (stock's 66 rows, the roster's species and 114).
+    The roster's view is its own: 114 is 115's record and `MOVE_FIXES` apply. "On none" rather than the roster
+    generator's "on every list": `Disc.efe_lists` also returns junk lists for moves 36, 51 and 52, which the strict rule
+    would hold against 15 stock partners (Seadramon, Numemon, Sukamon, Nanimon and others). The generator asserts no
+    roster species is denied and every stock natural target is sold. The result is ids 115 and up (56 ids, all for want
+    of a gains row), which only the roster's bound could reach.
+  - The script (`gen_market.service_talk`, a small label assembler `asm`) shows `PAGE` names (3; `MARKET_PAGE` in the
+    plugin, asserted equal) and "More" under owner 0xFF: a box holds 4 entries without a speaker (GAME.md 4.5). A short
+    page takes a 2- or 1-name box, chosen by IFs on pstats 96 and 97 == 0xFF, so `07` never names an empty entry. A pick
+    copies its pstat into 98 through a `18` switch per slot sharing one setter per id 0-179 (0xFF and up end). Triangle
+    cancels any box (its cancel code jumps to his "Your loss" and the end); the yes/no and confirm boxes also have a No,
+    so trigger 49, which blocks Triangle, cannot trap the player. The price items' names come through `09` from pstats
+    80-85, which the stage's branch sets. BMBR1's script is 5,878 B, three sectors.
+  - **Tests** (`verify_market.py`): `market` runs the cases `stages`, `short_by_one`, `cancel_takes_nothing`,
+    `refusals` and `sukamon_backup`, each from a savestate taken on arrival in the back room (GAME.md 8.9 says what
+    each checks); `item_ultimates --species N` starts N as natural evolution starts one with the roster off, fights on
+    BMHD2, saves and continues on a second launch. The Task 2 cases (`spike`, `ultimate_tamer_level`, `aged_champion`,
+    `evofix_off`) buy through the service talk now, and `largest_targets` starts its targets from the harness, since
+    the hook drops a pick the partner may not buy. [run 2026-11-21: `market` stock 7613 and `--roster` 7620 PASS;
+    `item_ultimates` 64 (7632) and 65 (7633) PASS, 63 (7634) evolved sideways into Vegiemon; `spike` 7640,
+    `aged_champion` 7641 (still 0 frames with the guards), `evofix_off` 7652, `boss` 7643, `walk` 7644, `saves` 7645;
+    the poked-pick check and the virus bar: RED 7650 with the re-check and the bar write compiled out, GREEN 7651.]
 - **The heap ladder** (Task 1's `CAST_LADDER` and `verify_market.py proof --rung N`, both gone since Task 5, when `boss`
   took over the table-tail checks: the two buffers 0x61A8 apart, the sections at 0x65A8, row 250's pointer). Rung 1, MetalEtemon + Goburimon + Fugamon (estimate
   236,008 B): the game died loading the warp, seen as a connection reset (port 6802); the heap as the cause is

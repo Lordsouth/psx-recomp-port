@@ -528,7 +528,7 @@ the chosen offset, and Triangle jumps to the end of the text plus 2 bytes unless
   takes row 0 for the name (`cursorOffsetY` 13, `:1043-1047`). So a box draws 4 entries under owner 0xFF and 3 under a named
   speaker. A 5th or 6th entry is not drawn, yet the cursor still moves to it and confirm takes it: boxes of 3-6 entries each
   returned their last index under both owners, and the screenshots show rows 1-4 (no speaker) or the name and rows 1-3
-  [run 2026-11-21: `verify_market.py box_size`]. Stock agrees: of its 338 selections (DG scripts 0-221, decoded) 203 have 2 entries, 132 have 3 and 3 have 4, all three of those in script 209 under owner 0xFF.
+  [run 2026-11-21: `verify_market.py box_size`]. Stock agrees: it has 327 distinct selections (338 counted once per section that reaches one), 194 with 2 entries, 130 with 3 and 3 with 4, all three of those in script 209 under owner 0xFF [stock decode 2026-11-21: `dis_script.disassemble` over every section of DG scripts 0-221].
 - **`07` works inside a selection.** The rows go through the same `showTextbox` as `1A`, so `07 pp` prints the name of the
   species in pstat pp from `DIGIMON_DATA` (`:1124-1133`; 1.5 reads its own moved table), and the cursor width counts its
   glyphs. `07 5F`, `07 60` rows showed Greymon and Devimon, read back from `TEXTBOX_LINES_BUFFER` (0x801BE174) [run
@@ -552,6 +552,8 @@ camera, warp. 0x5A-0x5F sound. 0x64-0x7E routines, battle, delay, movement, spaw
 | 5D, 66, 67 | SET_BGM, START_BATTLE, DELAY | 1, 1, 3 | font; u8; `_`, u16 frames |
 | 64, 49 | CALL_ROUTINE, CALL_DIGIMON_ROUTINE | 1 | Two number spaces (`src/main/script_interp.c:423-520,1661-1681`) |
 
+**The purse and bag tests, as a price check uses them** (the Black Market's `service_talk`, `tools/gen_market.py`). `19 00 25 00 00 05 <s32 price> 10 00 <to> 19 00` jumps when money < price, and `19 00 24 00 <item> 05 <u16 n> 10 00 <to> 19 00` when the bag holds fewer than n of that item: the compare is the operand byte's low 3 bits (`scriptCompareValue`), money is compared unsigned and an item count is the amount in the first slot holding it (`getItemCount`, `src/main/item.c:2549-2560`; `scriptCompareMoney`, `scriptCompareItemCount`, `src/main/script_value.c:342-386`). Checking every one before taking any, then `2B 00 <s32>` and `29 00 item n`, makes the payment all or nothing [run 2026-11-21: `verify_market.py market`, `short_by_one` and `stages`].
+
 Softlocks: a turn of exactly 2048 never finishes, so `4A` on that slot hangs (`src/main/overworld.c:1484-1546`); `ENTITY_MOVE_TO` to a
 target ahead on the positive side by less than its duration never finishes, as the delta truncates to 0 (`src/main/tamer.c:1134-1175`).
 
@@ -566,7 +568,7 @@ target ahead on the positive side by less than its duration never finishes, as t
 | 1..6 | Prosperity, tournament day, id, Digimon, Sukamon backup (`include/dw/pstat.h:261-266`), show map name on warp (`src/main/script_interp.c:860-877`) |
 | 7..15, 20 | **Free and saved.** Horizon's list agrees |
 | 16..19, 21..44 | Scripts; 0x1C..0x1F also rise daily (`src/main/script_common.c:1425-1431`) |
-| 45..99 | **Free, not saved.** Raw byte scans here are false hits. Also 104, 114, 115, 118, 124..199, 201..242. 90 is the Hidden Glade script's scratch count (`SCRATCH_PSTAT` in `tools/gen_newmap.py`), 91 the Black Market haul's (`HAUL_SCRATCH` in `tools/gen_market.py`), 92..98 its service's hand-over to `dw_market.c` (`docs/INTERNALS.md` 3.5) |
+| 45..99 | **Free, not saved.** Raw byte scans here are false hits. Also 104, 114, 115, 118, 124..199, 201..242. 90 is the Hidden Glade script's scratch count (`SCRATCH_PSTAT` in `tools/gen_newmap.py`), 91 the Black Market haul's (`HAUL_SCRATCH` in `tools/gen_market.py`), 92..98 its service's hand-over to `dw_market.c` (`docs/INTERNALS.md` 3.5) and 80..85 the price items its talk names (`ITEM_PSTAT`) |
 | 0xC8; 0xF3, 0xF4, 0xF6..0xF9 | Item stacks lost on the last defeat (`src/main/script_common.c:1350-1351`); routine outputs, other C use |
 | 0xF5 | Music mode, set before `5D`: 0 day and night variants, 1 fixed, 2..10 forced pairs (`src/main/script_interp.c:1584-1637`) |
 | 0xFA; 0xFB..0xFD; 0xFE; 0xFF | Predefined battle; its fighters as script ids, 0xFF none, which `START_BATTLE` turns into entity ids in place before the battle reads them (`src/main/script_interp.c:1902-1911`, `src/main/btl.c:232-241`); routine argument; last outcome: 0xFF lost, 0 fled, 1 won (`src/main/script_interp.c:1918`) |
@@ -1280,6 +1282,54 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
 - Mean ties keep the earlier slot (`bestScore < statTotal`): with Agumon shaped for Greymon, Centarumon also qualified at the same mean 100 and Greymon, slot 0, was chosen [run, `tools/verify_evoguide.py`]. A qualifier whose six stat fields are all -1 would divide by a zero count; the choosers emit a bare `div` with no `break` (`0x800E2E68`, `0x800E31BC`), so the R3000 leaves -1 as its mean [inferred; no stock row is like that]. `hasDigimonRaised` is `isTriggerSet((type + 0x200) & 0xFFFF)`, which returns exactly 0 or 1 (`sltu`, `0x80106468`), so the raised rule's `== 1` tests are sound [code].
 - Evolution items set `HAS_USED_EVOITEM` (`0x80134E52`, `src/main/item.c:2211`), and only boot clears it (:427). While set, natural evolutions skip gains, tamer levels and the +96 (`src/evl/evl.c:1362`, `:1415`, `:1497`). A stock item below 0x7D must target exactly level+1 or it returns without evolving (`src/main/item.c:2205-2208`). `tools/dwtest.py item` runs only items 0x7D-0x7F end to end, with the port's roster mod unblocking them and clearing the flag (`docs/INTERNALS.md`, "`HAS_USED_EVOITEM` had to be fixed too") [run].
 - **A bought evolution gets the full natural gains** (the Black Market, `dw_market.c`, `docs/INTERNALS.md` 3.5). Started the way `tickConditions` starts one, from its entry once the talk script is over (`HAS_USED_EVOITEM` cleared, `EVOLUTION_TARGET` written, `tamerSetState(6)`, `partnerSetState(13)`), `EVL_applyEvolution` takes its normal branch: stock Agumon (HP, MP, Off, Def, Speed, Brains 800, 600, 80, 60, 70, 70) bought Greymon (gains 2000, 1500, 200 x4) and came out 1400, 1050, 140, 130, 135, 135, exactly the formula; that Greymon bought MetalGreymon (gains 5000, 5000, 500 x4) and came out 3200, 3025, 320, 315, 317, 317, with Tamer level 0 to 1 and lifetime 360 to 456 h (+96). The evolution starts in the same frame the script ends, so the natural branch never gets a turn: a Greymon at evoTimer 150 that qualified for nothing bought MetalGreymon with no other pick in between. With `HAS_USED_EVOITEM` set as an item leaves it and Evolution Item Fix off, the purchase still got its gains and so did the next evolution [run 2026-11-21: `verify_market.py spike`, `ultimate_tamer_level`, `aged_champion`, `evofix_off`, `largest_targets`, on stock, stock with the Expanded Roster (its gains table in the arena) and 1.5 (gains at 0x8008BA20; its Veemon, 700, 700, 70, 80, 60, 70, came out of Greymon 1350, 1100, 135, 140, 130, 135), every stat equal to the formula; on 1.5 the fix is its own write and cannot be turned off]. `SOME_SCRIPT_SYNC_BIT` read 1 at every start, so the scene's end gave control back.
+- **MetalEtemon's service** (the Black Market's back room, row 251, once trigger 631 is set; `service_talk` in
+  `tools/gen_market.py`, `dw_market.c`, `docs/INTERNALS.md` 3.5). Talking to him sells the partner one evolution to
+  any species of the next level the setup can run as a partner.
+  - **Prices**, flat per stage (`PRICES`; items by id, their names shown through `09` from the disc):
+
+    | Stage | Bits | Items |
+    |---|---|---|
+    | Fresh to In-Training | 2,000 | none |
+    | In-Training to Rookie | 10,000 | 3 sm.recovery (item 0) |
+    | Rookie to Champion | 50,000 | 5 med.recovery (1), 3 MP Floppy (4) |
+    | Champion to Ultimate | 250,000 | one of each stat chip (23-28) |
+
+  - **Refusals**, each a line and no box: an Ultimate ("Thats top shelf already."), a Sukamon ("Not touching that.
+    No."), and a stage with nothing to sell ("Nothing for ya. Scram.", which no setup reaches).
+  - **The picker**: 3 names and More a box, under no speaker (4.5); a short last page shows 2 or 1 names and More, and
+    More on the last page shows page 1. Then a box naming the pick, Do it or Walk away. Triangle at any box, No way
+    and Walk away take nothing. Do it checks the bits, then each item, and on the first shortfall names it ("Bits
+    short. No credit." or "Youre short on" and the item) and takes nothing; else it takes them all and the evolution
+    plays once the talk ends, with the full natural gains (above).
+  - **What he sells**, in id order: the species of that level below the setup's partner-table bound and not on the
+    deny list (no gains row, an anim its model lacks, or a move on none of its EFE lists; `gen_market.py
+    --print-lists`). With the Expanded Roster off that is types 1-62 plus Gigadramon (64) and MetalEtemon (65);
+    Panjyamon (63) is a Champion in `DIGIMON_DATA`, not an Ultimate, and is sold only with the roster on, because with
+    it off its `EVOLUTION_PATHS` row is read one past the table's 62 rows (targets 25, 85, -128, 105, -62): aged to
+    evoTimer 150 with the first one's requirements met, it evolved sideways into Vegiemon (25), a Champion. Gigadramon
+    and MetalEtemon, started as natural evolution starts one with the roster off, fought, saved and continued as
+    themselves [run 2026-11-21: `verify_market.py item_ultimates`, ports 7632, 7633, 7634]. Joke forms (Numemon 11, Sukamon 39,
+    Nanimon 53, Vademon 28) are sold.
+
+    | Stage | Roster off: species, pages | Roster on: species, pages |
+    |---|---|---|
+    | Fresh to In-Training | 4, 2 (3 + 1) | 4, 2 (3 + 1) |
+    | In-Training to Rookie | 9, 3 | 30, 10 |
+    | Rookie to Champion | 29, 10 (last 2) | 53, 18 (last 2) |
+    | Champion to Ultimate | 17, 6 (last 2) | 22, 8 (last 1) |
+
+  - **Sukamon's backup**: a bought Sukamon gets the virus-bar path's backups (pstat 5 the species it was bought from,
+    `sukaBackup*` its stats, virusBar 0). Poisoned first (pstat 5 = 13, backups 4321 ..., virusBar 15), Agumon (800,
+    600, 80, 60, 70, 70) bought Sukamon and the backups read Agumon and those stats, the bar 0; cured as `partner.c:1154`
+    does (target pstat 5, partner state 13) it came back as Agumon with exactly 800, 600, 80, 60, 70, 70: the way in
+    halves the stats (gains[39].brains is 5) and `EVL_scaleBaseStats`' Sukamon branch gives backup + (stat - backup / 2)
+    / 2, which is the backup.
+  [run 2026-11-21: `verify_market.py market`, stock port 7613; `--roster` port 7620: each stage bought at the exact
+  price (the purse and bag dropped by exactly it, the gains equal the formula, the Ultimate gave Tamer level +1 and
+  +96 h), every page read and equal to the generator's list, every natural target at that level (from the live
+  `EVOLUTION_PATHS`) in it; bits one short and an item one short refused, nothing taken; Triangle at the yes/no box,
+  on page 2 and at the confirm box, No way and Walk away took nothing; the refusals; the backup; a poked pick the
+  partner may not buy (a Fresh, request 3) dropped by the hook (port 7651).]
 
 ### 8.10 Training
 
