@@ -221,6 +221,14 @@ The hideout runs 244 → 245 → 246 → 250; 250 has no slot 2. The back room h
   - **Hideout:** a thug hideout dug into a derelict server vault: racks, cable runs, crates of loot, dim lamps. Screens 1-3 have open floor for goon pairs, and screen 4 has an open arena for MetalEtemon (radius 130) farther than his range + 300 from spawn 0.
   - **Back room:** a cramped black market, with a counter, shelves of dubious goods and a curtain.
   - **Circuitry in every scene:** inlaid trace boxes on the floor and walls (thin, raised 2 units, label `trace`, a ground label), laid out in the 90°/45° runs of a circuit board, so the guide carries the motif and the painter keeps it.
+  - **Match the stock maps' circuitry: literal circuit-board traces.** All 236 stock backdrops were looked at on 2026-11-21. The original game draws real printed-circuit patterns into its maps:
+    - **File City's plaza** (TWNB01-24): pale cream traces inlaid in grey stone paving. They run straight, turn with rounded 90° corners, run in parallel bundles and end in round pads. They are matte, with grass in the cracks. This is the closest model for our floors.
+    - **Ice Sanctuary** (ICSA02-05): circuit boards with traces and chips seen through ice floors and walls.
+    - **Mt. Infinity / Back Dimension** (MGEN11-16, 98, 99): blocks and floors covered in green glowing circuit mazes. This is the only place it glows.
+
+    Also around the world, as supporting detail: cables and pipes coming out of ground and rock (GIAS09, STIC01, TUNN03_2), and pipes and cables on interior walls (YAKA15-18).
+
+    So the floor `trace` runs are inlaid traces in the File City style: parallel bundles, rounded corners, round pads. Put trace panels on the walls too, and a few cables and pipes coming out of floor and walls.
   - Labels: `floor`, `trace` (ground), `rack`, `wall`, `crate`, `counter`; `fg_mats = ("rack", "counter")`.
 - [ ] **Step 4: Implement** the scenes, warps, host writes, `k_maps[]` and every factory-style assert:
   - every spawn is floor;
@@ -251,11 +259,12 @@ The hideout runs 244 → 245 → 246 → 250; 250 has no slot 2. The back room h
 
   Add one more: on each screen the classifier labels ≥ 3 % of scene `trace` cells as `trace`, so a painting that washed out the circuitry fails loudly. With no art the flat guide is used.
 - [ ] **Step 2: Paint.** Prompts:
-  - hideout: "pre-rendered 1999 PlayStation field-map CG, thugs' hideout in a derelict server vault, glowing circuit-board traces in the floor and walls, cable runs, loot crates, dim lamps, no people";
-  - back room: the same style, "a shady back-room black market behind a curtain, counter and shelves of odd goods, circuit-board traces in the floor and walls".
+  - hideout: "pre-rendered 1999 PlayStation field-map CG, thugs' hideout in a derelict server vault, printed circuit board traces inlaid in the stone floor, pale traces in parallel bundles with rounded corners and round solder pads, circuit board panels on the walls, cables coming out of the floor, loot crates, dim lamps, no people";
+  - back room: the same style, "a shady back-room black market behind a curtain, counter and shelves of odd goods, printed circuit board traces inlaid in the floor with round solder pads, circuit board panels on the walls".
+  - Before painting, open the stock backdrops named in Task 3's circuitry note and compare against them, File City's plaza above all. Dump them with `gen_hd_backdrops.parse_map`/`stitch`/`palette_rgb` into `build-debug/`, never the repo. The traces must read like theirs: real circuit-board patterns, clearly visible on the floor.
 
   Grade toward the stock interiors' Lab numbers, as the factory does. Use fixed seeds per screen, and sweep seeds 1-4. Pick by the checks and a look at each one. Commit the PNG and JSON.
-- [ ] **Step 3: Regenerate and retest.** `walk` and `walk --wide` pass on the painted screens. Look at the five `backdrop_day.png` previews and an in-game screenshot of each screen: circuitry visible on every screen, no stock-map look. These are MEASURE evidence. `--check` passes.
+- [ ] **Step 3: Regenerate and retest.** `walk` and `walk --wide` pass on the painted screens. Look at the five `backdrop_day.png` previews and an in-game screenshot of each screen: circuitry visible on every screen and in the stock maps' style (put one stock render beside each in a side-by-side sheet), no recreated stock map. These are MEASURE evidence. `--check` passes.
 - [ ] **Step 4: Commit:** "Black Market: painted art with circuitry for the five screens".
 
 ### Task 5: The goons, MetalEtemon's fight, the haul and the recruit
