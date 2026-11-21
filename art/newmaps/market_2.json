@@ -59,5 +59,7 @@
   ]
  },
  "ground_iou": 0.901,
- "trace_share": 0.743
+ "trace_share": 0.743,
+ "trace_lit": 0.416,
+ "numpy": "2.4.4"
 }

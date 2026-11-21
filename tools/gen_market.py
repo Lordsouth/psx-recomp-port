@@ -140,8 +140,15 @@ MATS = dict(trace=1, rack=2, wall=3, crate=4, counter=5)
 FLAT = dict(trace=(196, 186, 150), rack=(70, 76, 84), wall=(84, 80, 76), crate=(132, 104, 64), counter=(110, 84, 60))
 FG_MATS = ("rack", "counter")
 ART = os.path.join(ROOT, "art", "newmaps", "market_%d.png")    # tools/paint_market.py; screen i is %d = i + 1
-MIN_TRACE = 0.03                      # of the floor's trace pixels the art must show as trace: a painting that washed
-TRACE_ERODE = {1: 3}                  # out the circuitry fails; classify fits the 3-5 px trace on a 3 px erosion
+MIN_TRACE = 0.03                      # of the floor's trace pixels the art must show as trace (the plan's floor) ...
+MIN_LIT, TRACE_LIFT = 0.15, 20        # ... and show as trace standing TRACE_LIFT (L) over the 15 px median of the
+TRACE_ERODE = {1: 3}                  # paving round it. classify fits its trace on the painting's own pixels at the
+                                      # scene's traces, so it reads a faded smear as trace too (BMHD1: 41.7%); the lift
+                                      # does not (smears 3.6-8.6%, picks 31.3-54.5%). The trace erosion: 3-5 px traces
+# circuit()'s output per screen (sha256 of its prims' centres and radii, rounded, first 16 hex digits), pinned because
+# the committed art is painted over it and numpy's Generator stream is not promised stable across versions (laid with
+# numpy 2.4.4)
+CIRCUIT_SHA = ("14e2959035ded026", "9d2947de35652aa0", "1dd3f22d74ab572f", "152b5332693f0192", "615e6e7d4498dcd6")
 TRACE_W, TRACE_GAP, PAD_R = 30, 90, 40   # a trace's width, a bundle's pitch, a round pad's radius
 BEND_R = 150                          # the bundle's middle line bends on this radius; the others share its centre
 
@@ -344,7 +351,12 @@ RAW_SCENES = (vault_entrance, rack_hall, loot_store, boss_chamber, back_room)
 def scene(i):
     """RAW_SCENES[i] with circuit()'s bundles over its open floor."""
     p, door, walk_at = RAW_SCENES[i]()
-    return p + circuit(p, door, seed=i + 1), door, walk_at
+    c = circuit(p, door, seed=i + 1)
+    sha = hashlib.sha256(np.array([list(q["c"]) + list(q["r"]) for q in c], np.float64).round(3).tobytes()).hexdigest()
+    assert sha[:16] == CIRCUIT_SHA[i], "%s: circuit() laid different traces (%s): numpy's random stream changed " \
+        "(numpy %s; the art was laid with 2.4.4). Repaint the art (tools/paint_market.py) or pin the layout" \
+        % (NAMES[i], sha[:16], np.__version__)
+    return p + c, door, walk_at
 
 
 SCENES = tuple(functools.partial(scene, i) for i in range(len(RAW_SCENES)))
@@ -449,11 +461,16 @@ def scene_labels(i, frame=None):
 
 def painted_map(i, rgb):
     """What painted art (backdrop crop) shows per pixel (E.classify, the thin trace fitted on a 3 px erosion), the IoU of
-    its ground with the scene's, and the share of the scene's floor-trace pixels it shows as trace."""
+    its ground with the scene's, the share of the scene's floor-trace pixels it shows as trace, and the share it shows
+    as trace standing TRACE_LIFT over the paving round it (the contrast a washed-out painting loses)."""
+    import cv2
     lab_map = scene_labels(i)
     painted = E.classify(SCREENS[i], rgb, lab_map, TRACE_ERODE)
     gl, pg = np.isin(lab_map, GROUND), np.isin(painted, GROUND)
-    return painted, (gl & pg).sum() / (gl | pg).sum(), (painted[lab_map == 1] == 1).mean()
+    L = cv2.cvtColor(np.clip(rgb, 0, 255).astype(np.uint8), cv2.COLOR_RGB2LAB)[..., 0]
+    lit = L.astype(np.float32) - cv2.medianBlur(L, 15) >= TRACE_LIFT
+    t = lab_map == 1
+    return painted, (gl & pg).sum() / (gl | pg).sum(), (painted[t] == 1).mean(), ((painted == 1) & lit)[t].mean()
 
 
 @functools.lru_cache(None)
@@ -465,16 +482,18 @@ def built(i, rung=PROOF_RUNG):
     the labels, never in the collision."""
     scr, prims = make_screen(i, rung), SCENES[i]()[0]
     solid = [q for q in prims if not decoration(q)]
-    painted = fg = iou = share = flat = None
+    painted = fg = iou = share = lit = flat = None
     if os.path.exists(ART % (i + 1)):
         art = Image.open(ART % (i + 1)).convert("RGB")
         assert art.size == (scr.pbw, scr.pbh), "%s must be %dx%d (the paint frame)" % (ART % (i + 1), scr.pbw, scr.pbh)
         rgb = np.asarray(art, np.float32)[scr.crop:scr.crop + scr.bh]
-        painted, iou, share = painted_map(i, rgb)
+        painted, iou, share, lit = painted_map(i, rgb)
         assert iou >= F.MIN_GROUND_IOU, "%s does not match the scene (ground IoU %.3f < %.2f): repaint it" \
             % (ART % (i + 1), iou, F.MIN_GROUND_IOU)
         assert share >= MIN_TRACE, "%s washed out the circuitry (%.1f%% of the floor's trace pixels read as trace, " \
             "under %d%%): repaint it" % (ART % (i + 1), 100 * share, 100 * MIN_TRACE)
+        assert lit >= MIN_LIT, "%s washed out the circuitry (%.1f%% of the floor's trace pixels read as trace standing " \
+            "%d over the paving, under %d%%): repaint it" % (ART % (i + 1), 100 * lit, TRACE_LIFT, 100 * MIN_LIT)
         fg = E.foreground_pixels(scr, prims, painted)
         flat = E.collision(scr, solid)[0]
     else:
@@ -498,7 +517,7 @@ def built(i, rung=PROOF_RUNG):
     tfsb = E.build_tfs(scr, idx, [day])
     assert len(mapb) <= MAX_FILE and len(tfsb) <= MAX_FILE
     return dict(scr=scr, grid=grid, idx=idx, day=day, map=mapb, tfs=tfsb, rects=rects, n8=len(tims), iou=iou,
-                share=share)
+                share=share, lit=lit)
 
 
 def selection(entries, offsets, cancel):
@@ -835,7 +854,8 @@ def main():
             walk=[deep_floor(b["grid"], t) for t in SCENES[i]()[2]], camera=camera,
             backdrop=os.path.join(d, "backdrop_day.png"), **({"fg": dict(count=len(b["rects"]))} if b["rects"] else {})))
         print("%s: %s, walkable cells %d, strips %s, colours %d, foreground sprites %d (%d pages), MAP %d B, TFS %d B" % (
-            name, "flat guide" if b["iou"] is None else "painted, ground IoU %.3f, trace %.1f%%" % (b["iou"], 100 * b["share"]),
+            name, "flat guide" if b["iou"] is None else "painted, ground IoU %.3f, trace %.1f%% (lit %.1f%%)" % (
+                b["iou"], 100 * b["share"], 100 * b["lit"]),
             (b["grid"] == 0).sum(), {v: int((b["grid"] == v).sum()) for v in b["scr"].strips},
             len(np.unique(b["idx"])), len(b["rects"]), b["n8"], len(b["map"]), len(b["tfs"])))
     with open(os.path.join(out_dir, "spec.json"), "w") as fh:

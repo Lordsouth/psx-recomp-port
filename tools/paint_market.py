@@ -111,10 +111,10 @@ def painted_traces(rgb, lab_map):
 
 
 def checks(n, rgb):
-    """gen_market's ground IoU and trace share on the backdrop crop of paint-frame art."""
+    """gen_market's ground IoU, trace share and lit trace share on the backdrop crop of paint-frame art."""
     scr = M.SCREENS[n - 1]
-    _, iou, share = M.painted_map(n - 1, rgb[scr.crop:scr.crop + scr.bh].astype(np.float32))
-    return float(iou), float(share)
+    _, iou, share, lit = M.painted_map(n - 1, rgb[scr.crop:scr.crop + scr.bh].astype(np.float32))
+    return float(iou), float(share), float(lit)
 
 
 def main():
@@ -143,11 +143,11 @@ def main():
         for q, zs in pairs:
             seeds = dict(qwen=q, z=zs)
             rgb = paint(comfy, work, prev, guide_name, lab_map, n, seeds, cache)
-            iou, share = checks(n, rgb)
+            iou, share, lit = checks(n, rgb)
             out = os.path.join(work, "cand_q%d_z%d.png" % (q, zs)) if a.sweep else M.ART % n
             os.makedirs(os.path.dirname(out), exist_ok=True)
             Image.fromarray(rgb).save(out)
-            print("%s: ground IoU %.3f, trace %.1f%%" % (out, iou, 100 * share), flush=True)
+            print("%s: ground IoU %.3f, trace %.1f%%, lit %.1f%%" % (out, iou, 100 * share, 100 * lit), flush=True)
             if a.sweep:
                 continue
             q_prompt, z_prompt = prompts(n)
@@ -161,7 +161,8 @@ def main():
                                                                 detail=PF.DETAIL["concrete"]))),
                         grade=dict(strength=PF.GRADE, lab_mean=PF.INTERIOR_LAB[0].tolist(),
                                    lab_std=PF.INTERIOR_LAB[1].tolist()),
-                        trace_tone=dict(lab=TRACE_LAB.tolist()), ground_iou=round(iou, 3), trace_share=round(share, 3))
+                        trace_tone=dict(lab=TRACE_LAB.tolist()), ground_iou=round(iou, 3), trace_share=round(share, 3),
+                        trace_lit=round(lit, 3), numpy=np.__version__)
             with open(os.path.splitext(out)[0] + ".json", "w", newline="\n") as fh:
                 json.dump(meta, fh, indent=1)
     return 0

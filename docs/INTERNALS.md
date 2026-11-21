@@ -757,13 +757,19 @@ painted art (Task 4) exist.
 - **Art checks** in `gen_market.built`, the factory's: the art is the paint frame's size, its ground IoU at least 0.75,
   the collision fitted to it with the racks and the counter cut into foreground sprites, then every record, spawn and
   partner spot is floor, every strip target is its strip, strip 110 loses no cell and strip 112 keeps every row and
-  three cells of its first, everything is reachable and BMHD4 keeps its arena. Plus one: `MIN_TRACE`, at least 3% of
-  the scene's floor-trace pixels must classify as `trace`, so a painting that washed the circuitry out fails. The
+  three cells of its first, everything is reachable and BMHD4 keeps its arena. Plus two: `MIN_TRACE`, at least 3% of
+  the scene's floor-trace pixels must classify as `trace` (the plan's floor), and `MIN_LIT`, at least 15% must
+  classify as `trace` and stand `TRACE_LIFT` (L 20) over the 15 px median of the paving round them. The classifier is
+  fitted on the painting's own pixels at the scene's traces, so alone it reads a faded smear as trace (BMHD1 41.7%);
+  the lift does not: smeared art reads 3.6-8.6% lit on the five screens and fails, the picks 31.3-54.5% and pass. The
   classifier's 9 px erosion left the thin trace no training pixels at all (0% even on the flat guide), so `E.classify`
   takes a per-label erosion and the trace's is 3 px (82-99% on the flat guide). The wall traces are labelled `wall`
   for the classifier and the IoU (`scene_labels`): only the floor's are ground. The factory's two grate corrections are
   not used: label 1 is the trace here, and holding the scene's label near it would make the trace check pass by fiat.
   The floor traces are judged on the scene's own collision, not the art's. Without art a screen uses its flat guide.
+  The art is painted over `circuit()`'s random layout, and numpy's Generator stream is not promised stable across
+  versions, so `scene` asserts each screen's layout hash (`CIRCUIT_SHA`, laid with numpy 2.4.4, which each art JSON
+  records): a changed stream fails loudly, asking for a repaint or a pinned layout.
 - **The picks** (seeds 1-4 per screen, qwen = z; `paint_market.SEEDS`): BMHD1 2:2, BMHD2 1:1, BMHD3 3:3, BMHD4 3:3,
   BMBR1 3:3; ground IoU 0.933, 0.901, 0.919, 0.927, 0.927; trace share 64.2%, 74.3%, 67.0%, 86.5%, 65.7%. BMHD1 was
   swept under three prompt versions (the last: trace share 53.2, 64.2, 57.6, 62.8% for 1:1-4:4). Of the other
@@ -772,8 +778,8 @@ painted art (Task 4) exist.
   4:4 failed "needs an open arena" (painted props in it, [inferred]); BMBR1's four all passed, and 3:3 shows shelves of
   goods rather than racks. Trace coverage of the floor (pixels 20 over the 15 px median of the paving round them) is
   11.5-14.8% on the five backdrops against 11.2% on TWNB06's open paving, but the plaza's lines are thinner and more
-  numerous. With the traces inpainted away, BMHD1's and BMHD4's art read 0.0% trace and fail `MIN_TRACE`; smeared
-  only (a 15 px median, faint cream bands left) BMHD1 still read 41.7%, so the check catches circuitry gone, not faded.
+  numerous. With the traces inpainted away, BMHD1's and BMHD4's art read 0.0% trace and fail both checks; smeared
+  (a 15 px median over them, faint cream bands left), all five fail `MIN_LIT` (lit share 3.6-8.6%).
   Re-running the painter with `SEEDS` reproduced all five candidates bit for bit. [run 2026-11-21: market `walk` PASS
   (port 7401; now also each screen's foreground sprites as map objects and their texels in VRAM) and `walk --wide`
   PASS (7403; every edge NCC 1.000, 0% left out). `walk --wide` needs cv2, so it runs on the ComfyUI venv's Python:
