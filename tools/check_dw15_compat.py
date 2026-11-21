@@ -112,7 +112,7 @@ HOOK_OWNER = {
     # createSavegameChecksum: an entry hook per map package, for the save remap (dw_newmaps.c k_maps), and the
     # roster's (dw_roster_saves.c: a roster partner is saved as its stock stand-in)
     0x80112D34: ("dw.newmaps/glade", "dw.newmaps/glade-15", "dw.newmaps.factory/factory",
-                 "dw.newmaps.factory/factory-15", ROSTER, ROSTER15),  # createSavegameChecksum (entry)
+                 "dw.newmaps.factory/factory-15", "dw.newmaps.market/market", ROSTER, ROSTER15),  # createSavegameChecksum (entry)
     0x80112D84: (ROSTER, ROSTER15),  # dw_roster_saves.c loadSavegame: the true roster partner back from the card
     0x800EB980: (ROSTER, ROSTER15),  # dw_roster_saves.c MemCardSync (exit): roster registrations back after the write
     0x8011341C: (ROSTER, ROSTER15),  # dw_roster_saves.c countRegisteredDigimon: roster registrations back in Versus

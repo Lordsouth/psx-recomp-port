@@ -39,6 +39,9 @@ typedef struct { const char* plugin; uint8_t first_row, last_row, host_row, host
 static const DwMap k_maps[] = {
     {"dw.newmaps",         239, 239,  2, 4, 0},
     {"dw.newmaps.factory", 240, 243, 78, 1, 0},
+    {"dw.newmaps.market",  244, 246, 42, 2, 0},     /* the hideout, behind GCAN07's rock fall */
+    {"dw.newmaps.market",  250, 250, 42, 2, 0},     /* its boss chamber */
+    {"dw.newmaps.market",  251, 251, 217, 1, 0},    /* the back room, through ROOM07's door */
 };
 
 #define SCREEN      (S0 + 0x49A)    /* currentScreen */
@@ -107,6 +110,11 @@ static void remap(const DwMap* m, struct CPUState* cpu) {
 /* A hook takes no argument and a plugin id holds one hook per address, so each map has its own entry. */
 static void dw_newmaps_pre_checksum(struct CPUState* cpu, uint32_t address) { (void)address; remap(&k_maps[0], cpu); }
 static void dw_newmaps_factory_pre_checksum(struct CPUState* cpu, uint32_t address) { (void)address; remap(&k_maps[1], cpu); }
+static void dw_newmaps_market_pre_checksum(struct CPUState* cpu, uint32_t address) {
+    (void)address;
+    for (uint32_t i = 2; i < 5; i++)                    /* the market's three entries; remap acts only on its own rows */
+        remap(&k_maps[i], cpu);
+}
 
 /* lookupFileTable(FileLookup* a0, char* a1): answer for the names dw_newmaps_files.inc lists,
  * and decline every other name so the stock body runs. FileLookup is { CdlLOC pos; u32 size }.
@@ -182,4 +190,5 @@ PSX_MOD_CONSTRUCTOR(dw_newmaps_register) {
     psx_mod_register_function_filter_plugin("dw.newmaps", DW_GET_SCRIPT, dw_newmaps_get_script);   /* the glade's id 231 */
     psx_mod_register_function_entry_plugin(k_maps[0].plugin, DW_CHECKSUM, dw_newmaps_pre_checksum);
     psx_mod_register_function_entry_plugin(k_maps[1].plugin, DW_CHECKSUM, dw_newmaps_factory_pre_checksum);
+    psx_mod_register_function_entry_plugin(k_maps[2].plugin, DW_CHECKSUM, dw_newmaps_market_pre_checksum);
 }

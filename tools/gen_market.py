@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """Build the Black Market: MetalEtemon's hideout (rows 244-246, 250) and his File City back room (row 251).
 
-Proof mode only, for now (docs/superpowers/plans/2026-11-21-black-market.md, Task 1): row 250, BMHD4, the boss
-chamber, as a flat guide (the factory's hall, its camera and grid) with MetalEtemon and the cast of one rung of
-CAST_LADDER, reached by a debug warp (no entrance yet). It answers whether his model, the largest any map has loaded,
-fits the heap beside goons, and proves where the rows' MAPHEAD sections live:
+Five screens (docs/superpowers/plans/2026-11-21-black-market.md, Tasks 1-3), flat guides so far (Task 4 paints them):
+the hideout dug into a derelict server vault, BMHD1..BMHD3 and the boss chamber BMHD4 walked in a line, entered past a
+rock fall on Great Canyon's dead end (HOST); and the back room BMBR1, through a door in the Secret Item Shop's left wall
+(TOWN). Every screen is the factory's hall on the glade's camera (gen_factory.py): you enter at the bottom (-z), the
+way on is at the top (+z), and the warp slots follow the factory's convention (slot 0 the forward arrival, cell 110
+back; slot 1 the host's spawn a save resumes on, no cell 111; slot 2 the back arrival, cell 112 on). BMHD4 has no slot
+2 and the back room's only way is back to TOWN. Circuitry is in every scene as `trace` boxes (a ground label): bundles
+of thin parallel traces with right-angle turns and round pads, on the floor and the walls, as File City's plaza has them
+inlaid in its paving, so the guide carries the motif for the painter. Row 250 holds MetalEtemon and the cast of one rung of CAST_LADDER (Task 1's
+heap proof); the other casts are Task 5's. The rows' MAPHEAD sections:
 
 The five row sections do not fit the MAPHEAD tail, so they go in the unread tail of SCRIPT_OFFSET_TABLE. Boot reads
 MAPHEAD.SCN into its 0x61A8 B buffer at 0x801B1D30 and DG.SCN's first 0x2000 B into the table right after it, at
@@ -20,10 +26,12 @@ dw_market_files.inc and dw_market_scripts.inc, which this script writes. No game
 
 --proof builds rung RUNG of CAST_LADDER (default PROOF_RUNG, the one the ladder decided). It writes the package
 mods/preloaded/packages/dw.newmaps.market/1.0.0/ (then update MOD_PAYLOADS in verify_setup_package.py), both .inc files,
-and build-debug/newmap/market/spec.json, which verify_market.py reads. --check builds in memory and compares the
-manifest, the assets and both .inc files with what is committed.
+and build-debug/newmap/market/: spec.json, which verify_market.py reads, and per screen backdrop_day.png and
+collision_overlay.png (a failing screen's overlay goes to failed_<name>.png). --check builds in memory and compares
+the manifest, the assets and both .inc files with what is committed.
 """
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -33,12 +41,13 @@ import sys
 import tomllib
 
 import numpy as np
+from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extract_disc_file import parse_record, read_extent, sector, walk  # noqa: E402
 import gen_factory as F  # noqa: E402
 import newmap_engine as E  # noqa: E402
-from newmap_engine import MAX_FILE, Screen, sectors  # noqa: E402
+from newmap_engine import MAX_FILE, Screen, deep_floor, sectors  # noqa: E402
 
 ROOT = F.ROOT
 PACKAGE, FEATURE = "dw.newmaps.market", "market"
@@ -51,6 +60,28 @@ SECTION_BASE = TABLE_AT + 4 * 256     # 0x65A8: table entry 256, DG.SCN byte 0x4
 TABLE_END = TABLE_AT + 0x2000         # entry 512: the table's end
 FIRST_UNREAD_ID = 227                 # getScript asks the table for ids up to 222 (stock), 226 (1.5); the hook the rest
 PROOF = 3                             # the proof screen: row 250, BMHD4
+ROOM = 4                              # the back room: row 251, BMBR1
+
+# The hideout's entrance (docs/GAME.md 3.1). Great Canyon's bottom area (GCAN07) is a dead end, and at its east side a
+# rock fall of cut blocks and boulders is heaped against the cliff: the strip runs along its foot, stock wall at column
+# 77 (the wall test runs a radius ahead, so the floor column alone would never fire), stock floor at 76, rows 47-52.
+# The return spawn faces west, away from it. Records 1 and 4 (species 102 and 68, autotalk 1, followMode 2, range 700)
+# walk between (1131, 96) and (2112, 372), 574 units from the spawn: inside GAME.md 3.7's range + 300, but mode 2 only
+# turns and its patrol runs west, so main asserts the contact reach instead (radius + tamer + CONTACT_MARGIN).
+HOST = dict(file="GCAN07", row=42, warp=2,          # the free MapWarps slot the new exit takes
+            cells=((77, 76), range(47, 53)),        # (wall column, floor column), rows
+            spawn=(2350, 0, -150, 0x400),           # coming back: x, y, z, rotation (0x400 faces west, away)
+            save_exit=0)                            # the stock exit a card names instead (k_maps in dw_newmaps.c)
+# The back room's door: the Secret Item Shop (ROOM07, one row, unchanged by 1.5), a cellar whose shadowed left wall
+# shows a wooden door jamb. Stock wall at column 43, floor at 44, rows 42-47; the return spawn faces east.
+# The shop itself opens once Devimon, Numemon, Mamemon or Mojyamon is recruited (ROOM06's arrival walls the stairs
+# down until trigger 206, 211, 213 or 252 is set): every one-row File City interior opens with the town's growth.
+TOWN = dict(file="ROOM07", row=217, warp=1, cells=((43, 44), range(42, 48)), spawn=(-250, 0, 350, 0xC00), save_exit=0)
+CONTACT_MARGIN = 100                  # a host record's reach: its radius + the tamer's 100 + this, from spawn and partner
+# Music and sound bank (MAPHEAD's pstat 0xF5 and 5D font, the row flags' low 5 bits; asserted in main): the hideout
+# plays Ogre Fortress (OGRE00, row 45, Great Canyon's dungeon), the back room the Secret Item Shop's own.
+BGM = ((45, 1, 8, 6), (217, 0, 28, 12))     # (row, pstat 0xF5, font, sound bank): hideout, back room
+LOADING = (24, 49)                    # the arrival card: GCAN07's and ROOM07's loadingName (asserted)
 
 # The proof screen's cast, richest first (plan Task 1). Each rung is MetalEtemon (65) and the goons beside him:
 # Goburimon (80), Fugamon (89), or the small Goburimon (125, no battle anims) as a stand-in.
@@ -97,39 +128,246 @@ def cast(rung):
     return out
 
 
-# ---- the proof screen ----------------------------------------------------------
-def warps():
-    """Slot 0: the arrival (no cell leads back yet); slot 1: where a save will resume, the factory host's gate (no cell
-    is 111). Both name Gear Savanna's GIAS09 as a stand-in until Task 3 picks the hideout's host."""
+# ---- the five scenes ------------------------------------------------------------
+LABELS = ("floor", "trace", "rack", "wall", "crate", "counter")
+GROUND = (0, 1)
+MATS = dict(trace=1, rack=2, wall=3, crate=4, counter=5)
+FLAT = dict(trace=(196, 186, 150), rack=(70, 76, 84), wall=(84, 80, 76), crate=(132, 104, 64), counter=(110, 84, 60))
+FG_MATS = ("rack", "counter")
+TRACE_W, TRACE_GAP, PAD_R = 30, 90, 40   # a trace's width, a bundle's pitch, a round pad's radius
+
+
+def trace(plane, pts, n=3):
+    """A bundle of n parallel thin traces through the corners `pts` (right angles only), ending in pads: the circuit
+    board inlaid in File City's plaza paving (TWNB01-24: pale traces in grey stone, parallel bundles, right-angle turns,
+    round pads at the ends). plane: "floor" (x, z), "back" (x, y on the back wall's face) or "left"/"right" (z, y on a
+    side wall's face). Boxes raised 2 off their surface, label `trace` (a ground label); a pad is a disc on the floor
+    and a square on a wall, where only boxes fit."""
+    def piece(a, b, wa, wb):
+        if plane == "floor":
+            return F.box(a, b, wa, wb, 2, "trace")
+        if plane == "back":
+            return F.box(a, F.ZB - 1, wa, 2, wb, "trace", y0=b - wb / 2)
+        return F.box(F.HX - 1 if plane == "right" else -F.HX + 1, a, 2, wa, wb, "trace", y0=b - wb / 2)
+
+    def pad(a, b):
+        return F.cyl(a, b, PAD_R, 2, "trace") if plane == "floor" else piece(a, b, 2 * PAD_R, 2 * PAD_R)
+    legs = list(zip(pts, pts[1:]))
+    assert all(a0 == a1 or b0 == b1 for (a0, b0), (a1, b1) in legs), "a trace turns at right angles"
+    left = [(-np.sign(b1 - b0), np.sign(a1 - a0)) for (a0, b0), (a1, b1) in legs]   # each leg's left normal
+    out = []
+    for k in range(n):
+        d = (k - (n - 1) / 2) * TRACE_GAP
+        line = [(a + d * sum(v[0] for v in near), b + d * sum(v[1] for v in near))      # a corner moves along both legs'
+                for (a, b), near in zip(pts, [left[:1]] + [left[j - 1:j + 1] for j in range(1, len(legs))] + [left[-1:]])]
+        out += [piece((a0 + a1) / 2, (b0 + b1) / 2, abs(a1 - a0) + TRACE_W, abs(b1 - b0) + TRACE_W)
+                for (a0, b0), (a1, b1) in zip(line, line[1:])]
+        out += [pad(*line[0]), pad(*line[-1])]
+    return out
+
+
+def vault(door):
+    """The factory's hall (side walls, back wall with the doorway `door` or solid), its two pipe runs high on the back
+    wall as cable runs, low conduit boxes out of the floor along both side walls and pipe stubs out of the back wall
+    away from the doorway, all on cells the walls already block."""
+    p = [dict(q, mat="rack", group="rack") if q["mat"] == "pipe" else q for q in F.hall(door)]
+    p += [F.box(s * (F.HX - 40), z, 80, 500, 90, "rack", tone=0.3) for s in (-1, 1) for z in (-2600, -300)]
+    p += [F.box(x, F.ZB - 40, 120, 80, 120, "rack", y0=260, tone=0.6) for x in (-3000, 3000)
+          if door is None or abs(x - door[0]) > door[1] + 600]
+    return p
+
+
+def rack(x, z, w, d, h=1100, tone=0.5):
+    """A server rack (or a shelf, in the back room): drawn over characters behind it."""
+    return F.box(x, z, w, d, h, "rack", tone=tone)
+
+
+def crate(x, z, s, h=None, y0=0.0, tone=0.5):
+    return F.box(x, z, s, s, h or s, "crate", y0=y0, tone=tone)
+
+
+def lamp(x):
+    """A dim lamp on the back wall's face, out of reach (no collision: its bottom is far above a character's head, and
+    only wall is behind it, so nothing can be walked behind it)."""
+    return F.ell(x, 950, F.ZB - 50, 90, 45, 50, "rack", 0.8)
+
+
+# Each scene: props (traces included), the doorway (x, half width) or None, three walk spots.
+def vault_entrance():
+    """BMHD1: racks along the left wall, loot crates by the right, open floor for goon pairs, the way on back right."""
+    door = (1200, 450)
+    p = vault(door) + [rack(-3150, z, 700, 600, tone=t) for z, t in ((-2200, 0.3), (-1300, 0.6), (-400, 0.4), (500, 0.7))]
+    p += [crate(2500, -2900, 420), crate(2950, -2900, 380, 300, tone=0.7), crate(2650, -2500, 360, tone=0.3),
+          crate(2600, -2900, 340, y0=420, tone=0.8), lamp(-2600), lamp(2600)]
+    p += trace("floor", [(-2300, -3400), (-2300, -2000), (-300, -2000)])
+    p += trace("floor", [(800, -3400), (800, -2400), (1800, -2400)])
+    p += trace("floor", [(-1600, 400), (-200, 400), (-200, 1200)])
+    p += trace("back", [(-3300, 350), (-1700, 350), (-1700, 750), (300, 750)]) + trace("back", [(1900, 450), (3300, 450)])
+    p += trace("right", [(-500, 350), (600, 350), (600, 750), (1300, 750)])
+    return p, door, [(-1200, -1800), (1300, -600), (400, -2700)]
+
+
+def rack_hall():
+    """BMHD2: racks along the right wall and an island of them at the back, crates front left, the way on back left."""
+    door = (-1200, 450)
+    p = vault(door) + [rack(3150, z, 700, 600, tone=t) for z, t in ((-2000, 0.4), (-1100, 0.7), (-200, 0.3), (700, 0.6))]
+    p += [rack(800, 500, 1600, 500, 1000, 0.5), crate(-2700, -2900, 420, tone=0.4), crate(-2250, -2950, 380, 300, tone=0.7),
+          crate(-2600, -2500, 340, tone=0.2), lamp(-2600), lamp(200)]
+    p += trace("floor", [(-2600, -1800), (-1000, -1800), (-1000, -200)])
+    p += trace("floor", [(400, -3400), (400, -2200), (2000, -2200)])
+    p += trace("floor", [(-200, -600), (-200, 200), (-600, 200), (-600, 1000)])
+    p += trace("back", [(-500, 400), (400, 400), (400, 800), (3300, 800)]) + trace("back", [(-3300, 600), (-2100, 600)])
+    p += trace("left", [(-1800, 400), (-600, 400), (-600, 800), (1200, 800)])
+    return p, door, [(-1500, -1500), (1500, -1600), (-300, -2700)]
+
+
+def loot_store():
+    """BMHD3: stacked loot on both sides, racks in the back corners, the way on straight ahead."""
+    door = (0, 450)
+    p = vault(door) + [rack(-2700, 900, 1200, 700, tone=0.4), rack(2700, 900, 1200, 700, 1000, 0.6)]
+    p += [crate(-2700, -1600, 440, tone=0.3), crate(-2250, -1600, 400, tone=0.6), crate(-2500, -1600, 360, y0=440, tone=0.8),
+          crate(2600, -1900, 420, tone=0.5), crate(2650, -1450, 380, 320, tone=0.2), crate(2900, -2600, 400, tone=0.7),
+          lamp(-1100), lamp(1100)]
+    p += trace("floor", [(-1800, -3400), (-1800, -2200), (-500, -2200)])
+    p += trace("floor", [(1800, -3200), (1200, -3200), (1200, -500), (1600, -500)])
+    p += trace("floor", [(-1200, 200), (-200, 200), (-200, 1200)])
+    p += trace("back", [(-1800, 400), (-700, 400), (-700, 800)]) + trace("back", [(700, 800), (700, 400), (1800, 400)])
+    p += trace("left", [(-2200, 300), (-1000, 300), (-1000, 700), (0, 700)])
+    p += trace("right", [(-2400, 500), (-800, 500), (-800, 900), (100, 900)])
+    return p, door, [(-1400, -800), (1400, -500), (0, -2500)]
+
+
+def boss_chamber():
+    """BMHD4: MetalEtemon's vault: great racks in the back corners, loot in the front ones, an open arena round
+    BOSS_AT framed by a bundle of traces, no way on."""
+    p = vault(None) + [rack(-2700, 900, 1400, 1000, 1200, 0.3), rack(2700, 900, 1400, 1000, 1100, 0.55)]
+    p += [crate(-2800, -2900, 440, tone=0.4), crate(-2350, -2950, 380, 320, tone=0.7), crate(2800, -2900, 420, tone=0.5),
+          crate(2800, -2900, 360, y0=420, tone=0.8), lamp(-1200), lamp(1200)]
+    p += trace("floor", [(-900, 1200), (-900, -300), (900, -300), (900, 1200)])
+    p += trace("floor", [(0, -3400), (0, -2200), (-1600, -2200)])
+    p += trace("back", [(-1900, 400), (-800, 400), (-800, 800), (800, 800), (800, 400), (1900, 400)])
+    p += trace("left", [(-2400, 400), (-1000, 400), (-1000, 800), (100, 800)])
+    p += trace("right", [(-2400, 400), (-1000, 400), (-1000, 800), (100, 800)])
+    return p, None, [(-2000, -2000), (2000, -1800), (0, -2600)]
+
+
+def back_room():
+    """BMBR1: a cramped black market: shelves of dubious goods down both walls, a counter at the back left, a curtain
+    hung at the back right, crates by the door; the middle left open for him to stand and a partner to evolve."""
+    p = vault(None) + [rack(s * 3150, z, 700, 600, 1200, t) for s in (-1, 1)
+                       for z, t in ((-2300, 0.3), (-1400, 0.6), (-500, 0.4), (400, 0.7))]
+    p += [F.box(-1400, 700, 2600, 400, 450, "counter", tone=0.5), F.box(1900, F.ZB - 60, 1600, 120, 1300, "wall", tone=0.9),
+          crate(-2400, -3000, 400, tone=0.5), crate(2400, -3100, 380, 320, tone=0.3), lamp(-2600), lamp(400)]
+    p += trace("floor", [(-1800, -3400), (-1800, -2000), (400, -2000), (400, -400)])
+    p += trace("floor", [(1600, -3200), (1600, -2400)])
+    p += trace("back", [(-3300, 650), (-2400, 650), (-2400, 1050), (-500, 1050)])
+    return p, None, [(-1200, -1200), (1300, -800), (0, -2600)]
+
+
+SCENES = (vault_entrance, rack_hall, loot_store, boss_chamber, back_room)
+
+
+def floor_traces(prims):
+    """The floor's traces and pads, as footprints (x, z, half width, half depth)."""
+    return [(q["c"][0], q["c"][2], q["r"][0], q["r"][2]) if q["kind"] == "box" else (q["c"][0], q["c"][1], q["r"], q["r"])
+            for q in prims if q["mat"] == "trace" and (q["c"][1] == -1 if q["kind"] == "box" else q["y0"] == -2)]
+
+
+def warps(i):
+    """The factory's convention (INTERNALS 3.4): slot 0 the forward arrival (cell 110 back: the host's new slot for
+    BMHD1 and the back room, else the previous screen's slot 2), slot 1 where a save resumes (the host's return spawn;
+    no cell is 111), slot 2 the back arrival (cell 112 on to the next screen's slot 0) where there is a doorway."""
     w = np.zeros((6, 10), np.int16)
     w[4:, :] = -1
-    w[:, 0] = F.SPAWN0 + (0x800, F.HOST["row"], F.HOST["save_exit"])
-    w[:, 1] = F.HOST["spawn"] + (F.HOST["row"], F.HOST["save_exit"])
+    who = TOWN if i == ROOM else HOST
+    back = (who["row"], who["warp"]) if i in (0, ROOM) else (ROWS[i - 1], 2)
+    w[:, 0] = F.SPAWN0 + (0x800,) + back
+    w[:, 1] = who["spawn"] + (who["row"], who["save_exit"])     # dw_newmaps.c reads this
+    door = SCENES[i]()[1]
+    if door:
+        w[:, 2] = (door[0], 0, F.SPAWN2_Z, 0, ROWS[i + 1], 0)
     return w
 
 
-def screen(recs):
-    return Screen(name=NAMES[PROOF].lower(), row=ROWS[PROOF], vp=F.VP, vr=F.VR, h=F.H_PROJ, grid=F.GRID, paint=F.PAINT,
-                  lights=F.LIGHTS, labels=F.LABELS, ground=F.GROUND, mats=F.MATS, flat=F.FLAT, fg_mats=("machine", "pipe"),
-                  painted_props=(), floor=F.floor_fn(None), strips={}, warps=warps(), regions=F.REGIONS,
+def make_screen(i, rung=PROOF_RUNG):
+    door = SCENES[i]()[1]
+    strips = {110: F.strip_back}
+    if door is not None:
+        strips[112] = lambda x, z, door=door: F.in_door(x, z, door) & (z > F.ZB)
+    recs = cast(rung) if i == PROOF else []
+    return Screen(name=NAMES[i].lower(), row=ROWS[i], vp=F.VP, vr=F.VR, h=F.H_PROJ, grid=F.GRID, paint=F.PAINT,
+                  lights=F.LIGHTS, labels=LABELS, ground=GROUND, mats=MATS, flat=FLAT, fg_mats=FG_MATS, painted_props=(),
+                  floor=F.floor_fn(door), strips=strips, warps=warps(i), regions=(-1,) * 8 if i == ROOM else F.REGIONS,
                   records=[struct.pack("<%dh" % len(r.words), *r.words) for r in recs],
-                  albedo=F.albedo_fn([], None), floor_label=F.floor_label_fn([], None), sun=F.SUN)
+                  albedo=F.albedo_fn([], door), floor_label=F.floor_label_fn([], door), sun=F.SUN)
 
 
-def built(rung):
-    """The proof screen's grid, MAP and TFS (flat guide, no sprites). Every record, its walk and the spawn stand on floor."""
-    recs = cast(rung)
-    scr, prims = screen(recs), F.hall(None)
-    grid, _ = E.collision(scr, prims)
+SCREENS = [make_screen(i) for i in range(len(ROWS))]
+
+
+def strip_targets(i):
+    """{strip value: (x, z)} the walk test steps onto: the back strip's middle, the doorway's first row."""
+    door = SCENES[i]()[1]
+    return {110: (F.ENTRY_X, F.BACK_STRIP_Z - 150), **({112: (int(door[0]), F.ZB + 50)} if door else {})}
+
+
+def check_screen(i, scr, grid):
+    """Every record and walk spot, spawn (and the partner beside it) and strip target is walkable, the arrivals stay two
+    cells off the strips, every strip and spawn 2 is reachable from spawn 0, the cells under a floor trace are walkable
+    (the motif lies on the floor, not under a prop), and BMHD4 has an open arena out of the boss's reach of spawn 0."""
+    prims, door, walk_at = SCENES[i]()
+    for rec in scr.records:
+        x, _, z = struct.unpack_from("<3h", rec, 4)
+        assert grid[F.cell(x, z)] == 0, "%s: the record at (%d, %d) must stand on floor" % (NAMES[i], x, z)
+    for value, (x, z) in strip_targets(i).items():
+        assert grid[F.cell(x, z)] == value, "%s: strip %d's target (%d, %d) must be on the strip" % (NAMES[i], value, x, z)
+    spots = [(F.SPAWN0[0], F.SPAWN0[2], 0x800)] + ([(door[0], F.SPAWN2_Z, 0)] if door else [])
+    for x, z, rot in spots:
+        r, c = F.cell(x, z)
+        assert grid[r, c] == 0 and grid[F.cell(*F.partner_at(x, z, rot))] == 0, \
+            "%s: the spawn at (%d, %d) and the partner's spot must be floor" % (NAMES[i], x, z)
+        near = grid[max(r - 2, 0):r + 3, max(c - 2, 0):c + 3]
+        assert not ((near >= 110) & (near < 120)).any(), "%s: an arrival must stay 2 cells off the exit strips" % NAMES[i]
+    seen = F.reach(grid, F.cell(F.SPAWN0[0], F.SPAWN0[2]))
+    for value in scr.strips:
+        cells = set(zip(*np.nonzero(grid == value)))
+        assert cells and cells <= seen, "%s: strip %d must be reachable floor" % (NAMES[i], value)
+    for x, z in [s[:2] for s in spots] + walk_at:
+        assert F.cell(x, z) in seen, "%s: (%d, %d) must be reachable from spawn 0" % (NAMES[i], x, z)
+    for cx, cz, rx, rz in floor_traces(prims):
+        for x in np.arange(cx - rx, cx + rx + 1, 50):
+            for z in np.arange(cz - rz, cz + rz + 1, 50):
+                assert grid[F.cell(x, z)] != 0x80, "%s: the floor trace at (%d, %d) lies on a wall cell" % (NAMES[i], x, z)
+    if i == PROOF:
+        r, c = F.cell(*BOSS_AT)
+        assert (grid[r - 6:r + 7, c - 6:c + 7] == 0).all() and \
+            np.hypot(BOSS_AT[0] - F.SPAWN0[0], BOSS_AT[1] - F.SPAWN0[2]) > F.RANGE["boss"] + 300, \
+            "BMHD4 needs an open arena out of the boss's reach of spawn 0"
+    for rec in scr.records:                          # nothing that fights within reach of the arrival (docs/GAME.md 6)
+        w = struct.unpack_from("<9h", rec)           # species, followMode (1: a worker, never fights), x, y, z, .., range
+        assert w[1] == 1 or np.hypot(w[2] - F.SPAWN0[0], w[4] - F.SPAWN0[2]) > w[8] + 300, \
+            "%s: the %d at (%d, %d) is within its range + 300 of spawn 0" % (NAMES[i], w[0], w[2], w[4])
+
+
+@functools.lru_cache(None)
+def built(i, rung=PROOF_RUNG):
+    """Screen i's grid, MAP and TFS, and the backdrop's idx and day palette (flat guide, no sprites). Traces are
+    decoration on a surface: they are in the guide and the labels, never in the collision."""
+    scr, prims = make_screen(i, rung), SCENES[i]()[0]
+    grid, _ = E.collision(scr, [q for q in prims if q["mat"] != "trace"])
     idx, day = E.quantise(E.guide(scr, prims))
-    for x, z in [(r.xyz[0], r.xyz[2]) for r in recs] + [(r.words[42], r.words[44]) for r in recs if r.role == "worker"] \
-            + [(F.SPAWN0[0], F.SPAWN0[2]), F.partner_at(F.SPAWN0[0], F.SPAWN0[2], 0x800)]:
-        assert grid[F.cell(x, z)] == 0, "BMHD4: (%d, %d) must be floor" % (x, z)
-    for r in recs:                            # nothing that fights within reach of the arrival (docs/GAME.md 6)
-        assert r.role == "worker" or np.hypot(r.xyz[0] - F.SPAWN0[0], r.xyz[2] - F.SPAWN0[2]) > r.words[8] + 300
+    assert not (day[idx] == 0).any()
+    try:
+        check_screen(i, scr, grid)
+    except AssertionError:                           # show what failed
+        path = os.path.join(ROOT, "build-debug", "newmap", "market", "failed_%s.png" % scr.name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        Image.fromarray(F.overlay(scr, grid, F.pal(day)[idx])).save(path)
+        print("collision overlay of the failed screen: %s" % path)
+        raise
     mapb, tfsb = E.build_map(scr, grid), E.build_tfs(scr, idx, [day])
     assert len(mapb) <= MAX_FILE and len(tfsb) <= MAX_FILE
-    return dict(recs=recs, scr=scr, map=mapb, tfs=tfsb)
+    return dict(scr=scr, grid=grid, idx=idx, day=day, map=mapb, tfs=tfsb)
 
 
 def selection(entries, offsets, cancel):
@@ -193,9 +431,13 @@ def box_test(at, owner):
     return out + b"\xfe\x00"
 
 
-def dg_script(rung):
-    """BMHD4's DG script: the arrival clears 0xFA (a fled predefined fight leaves it set) and MetalEtemon's talk section,
-    the service spike (spike_talk). His fight is Task 5's."""
+def dg_script(i, rung=PROOF_RUNG):
+    """Screen i's DG script: the arrival section clears 0xFA (a fled predefined fight leaves it set). BMHD4 adds
+    MetalEtemon's talk section, the service spike (spike_talk); the fights and the other talks are Task 5's."""
+    if i != PROOF:
+        s = struct.pack("<HHH", 8, 0xFE, 8) + b"\xff\xff" + F.ARRIVAL
+        assert len(s) <= 0x4000
+        return s
     boss = cast(rung)[0]
     head = 2 + 4 * 2 + 2
     body = F.ARRIVAL
@@ -206,35 +448,33 @@ def dg_script(rung):
     return s
 
 
-def row_sections(rung):
-    """{row: its MAPHEAD section}: bind the script, pstat 0xF5 = F.BGM_PSTAT and FACT01's music (stand-in), load each
-    species, place each record (autotalk 0 for the boss, 2 for the rest). Proof mode: row 250 only. No section jumps, so the
-    bytes do not depend on where they land."""
-    recs = cast(rung)
-    s = (bytes([0xFB, 0]) + struct.pack("<HH", SCRIPTS[PROOF], ROWS[PROOF]) + bytes([0x1E, 0, 0xF5, F.BGM_PSTAT, 0x5D, F.BGM])
-         + b"".join(bytes([0x46, sp]) for sp in dict.fromkeys(r.species for r in recs))
-         + b"".join(bytes([0x47, r.species, r.slot, 0 if r.role == "boss" else 2]) for r in recs) + b"\xfe\x00")
-    return {ROWS[PROOF]: s}
+def section(i, at, rung=PROOF_RUNG):
+    """Row i's MAPHEAD section at MAPHEAD offset `at`: bind the script, pstat 0xF5 and the music (BGM), load each
+    species, place each record (autotalk 0 for the boss, 2 for the rest). No jumps yet, so `at` changes nothing; a
+    jumping section (Task 5's IFs) must build its targets from it, as gen_factory.section does."""
+    recs = cast(rung) if i == PROOF else []
+    _, pstat, font, _ = BGM[i == ROOM]
+    return (bytes([0xFB, 0]) + struct.pack("<HH", SCRIPTS[i], ROWS[i]) + bytes([0x1E, 0, 0xF5, pstat, 0x5D, font])
+            + b"".join(bytes([0x46, sp]) for sp in dict.fromkeys(r.species for r in recs))
+            + b"".join(bytes([0x47, r.species, r.slot, 0 if r.role == "boss" else 2]) for r in recs) + b"\xfe\x00")
 
 
 def mh_sections(base, rung=PROOF_RUNG):
-    """The row sections back to back from MAPHEAD offset `base` (SECTION_BASE: table entry 256)."""
-    return b"".join(row_sections(rung).values())
-
-
-def section_offsets(base, rung=PROOF_RUNG):
-    """{row: MAPHEAD offset of its section}, as mh_sections lays them out."""
-    out = {}
-    for row, s in row_sections(rung).items():
-        out[row] = base
-        base += len(s)
+    """The five row sections back to back from MAPHEAD offset `base` (SECTION_BASE: table entry 256): [(offset, bytes)]
+    in ROWS order."""
+    out = []
+    for i in range(len(ROWS)):
+        out.append((base, section(i, base, rung)))
+        base += len(out[-1][1])
     return out
 
 
-def layout(rung):
-    """[(name, MMM.DAT sector, bytes)] from FIRST_SECTOR, sector-aligned: the MAP/TFS pairs, then the scripts."""
-    b, out, at = built(rung), [], FIRST_SECTOR
-    for name, blob in (("BMHD4.MAP", b["map"]), ("BMHD4.TFS", b["tfs"]), ("BMHD4.DG", dg_script(rung))):
+def layout(rung=PROOF_RUNG):
+    """[(name, MMM.DAT sector, bytes)] from FIRST_SECTOR, sector-aligned: the five MAP/TFS pairs, then the five scripts."""
+    out, at = [], FIRST_SECTOR
+    blobs = [("%s.%s" % (n, ext), built(i, rung)[ext.lower()]) for i, n in enumerate(NAMES) for ext in ("MAP", "TFS")]
+    blobs += [("%s.DG" % n, dg_script(i, rung)) for i, n in enumerate(NAMES)]
+    for name, blob in blobs:
         out.append((name, at, blob))
         at += sectors(blob)
     assert at <= F.MMM_SECTORS
@@ -288,22 +528,35 @@ def main():
         assert not any(exe[ram(F.MAP_ENTRIES + row * 16):][:16]), "MAP_ENTRIES row %d is not stock zeros" % row
         o = struct.unpack_from("<H", mh, ptr[row] + 2)[0]
         assert mh[o:o + 4] == F.STOCK_FILLER, "row %d's MAPHEAD section is not the stock filler" % row
-    assert exe[ram(F.MAP_ENTRIES + F.LOADING_ROW * 16) + 15] == F.LOADING_NAME, "Gear Savanna's loadingName moved"
-    o = struct.unpack_from("<H", mh, ptr[F.BGM_ROW] + 2)[0]
-    assert mh[o + 6:o + 12] == bytes([0x1E, 0, 0xF5, F.BGM_PSTAT, 0x5D, F.BGM]), "row %d's music moved" % F.BGM_ROW
+    # music, sound bank and arrival card: each one value, read from the stock rows they come from
+    from dis_script import disassemble
+    for row, pstat, font, bank in BGM:
+        ops = disassemble(mh, struct.unpack_from("<H", mh, ptr[row] + 2)[0])
+        want = ["SET_PSTAT 245 %d" % pstat, "SET_BGM %d" % font]
+        assert [l.split(" ", 1)[1] for l in ops if " SET_BGM " in l or " SET_PSTAT 245 " in l] == want, \
+            "row %d's section must set pstat 0xF5 and the music once each: %s" % (row, want)
+        assert exe[ram(F.MAP_ENTRIES + row * 16) + 12] & 0x1F == bank, "row %d's sound bank is not %d" % (row, bank)
+    for who, name in zip((HOST, TOWN), LOADING):
+        assert exe[ram(F.MAP_ENTRIES + who["row"] * 16) + 15] == name, "%s's loadingName moved" % who["file"]
     # script ids: past every id DG.SCN's table holds, and not the factory's or the glade's
     dg, dg_base = rd("DG.SCN"), files["DG.SCN"][0] * 2048
     assert struct.unpack_from("<I", dg, 222 * 4)[0] == len(dg) and min(SCRIPTS) > max(F.SCRIPTS + (F.GLADE_SCRIPT,))
     # the sections: in the table's unread tail, every offset a u16, and no entry from FIRST_UNREAD_ID up is a real offset
-    sections, at = mh_sections(SECTION_BASE, rung), section_offsets(SECTION_BASE, rung)
+    placed = mh_sections(SECTION_BASE, rung)
+    sections = b"".join(s for _, s in placed)
     assert SECTION_BASE + len(sections) <= TABLE_END and TABLE_END - 1 <= 0xFFFF, "the sections must fit before entry 512"
     entries = struct.unpack_from("<512I", dg)
     assert not [k for k in range(FIRST_UNREAD_ID, 512) if 0 < entries[k] <= len(dg)], "a table entry >= 227 is a real offset"
     tail = dg[SECTION_BASE - TABLE_AT:][:len(sections)]
     # the cast: species that can fight, moves they can use; the heap is what the ladder measures, so not judged here
     from dw_tables import Disc
-    heap = F.check_cast(Disc(a.bin), {ROWS[PROOF]: cast(rung)}, budget=None)[ROWS[PROOF]]
+    disc = Disc(a.bin)
+    heap = F.check_cast(disc, {ROWS[PROOF]: cast(rung)}, budget=None)[ROWS[PROOF]]
     print("rung %d %s: heap estimate %d B (factory rule %d, heap 197,520)" % (rung, CAST_LADDER[rung - 1], heap, F.HEAP_BUDGET))
+    # the saves: each package row range in dw_newmaps.c's k_maps, naming its host
+    src = open(os.path.join(ROOT, "dw_newmaps.c"), encoding="utf-8").read()
+    for first, last, who in ((ROWS[0], ROWS[2], HOST), (ROWS[PROOF], ROWS[PROOF], HOST), (ROWS[ROOM], ROWS[ROOM], TOWN)):
+        E.assert_in_k_maps(src, PACKAGE, first, last, who["row"], who["warp"], who["save_exit"])
     h = hashlib.sha256()
     f.seek(0)
     for block in iter(lambda: f.read(1 << 22), b""):
@@ -312,12 +565,63 @@ def main():
     gm = tomllib.load(open(os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "manifest.toml"), "rb"))
     assert disc_sha == gm["target"][0]["disc_sha256"], "the disc differs from the glade's"
 
+    patch = lambda target, where, old, new: ('target = "%s"\n%s = %s\nexpected = "%s"\nreplace = "%s"'
+                                             % (target, "address" if target == "main_exe" else "offset",
+                                                ("0x%08X" if target == "main_exe" else "%d") % where, hexs(old), hexs(new)))
+
+    def door(who, to_row, what):
+        """The host's new way: a free warp slot, a stock spawn for saves, a wall-then-floor strip, floor to land on away
+        from the strip, out of every stock record's reach. Returns its patches: the slot's fields, a collision row each."""
+        hd, hbase = rd(who["file"] + ".MAP"), files[who["file"] + ".MAP"][0] * 2048
+        assert cstr(F.MAP_ENTRIES + who["row"] * 16) == who["file"]
+        hent, hcol = struct.unpack_from("<2i", hd, 4 * (struct.unpack_from("<i", hd)[0] // 4 - 2))
+        field = lambda t, slot: hent + 2 * (10 * t + slot)
+        hw = lambda t, slot: struct.unpack_from("<h", hd, field(t, slot))[0]
+        assert [hw(t, who["warp"]) for t in range(6)] == [0, 0, 0, 0, -1, -1], "%s: the warp slot must be free" % what
+        s = who["save_exit"]                         # interiors leave by script, so a stock exit need not have a target
+        assert [hw(t, s) for t in range(6)] != [0, 0, 0, 0, -1, -1] and (hw(0, s), hw(2, s)) != (0, 0), \
+            "%s: the exit a save names must hold a stock spawn" % what
+        (wall, floor), rows = who["cells"]
+        side = floor - wall                          # +1: the floor is east of the wall, -1: west
+        assert abs(side) == 1, "%s: the strip's two columns must be adjacent (one patch per row)" % what
+        for r in rows:
+            assert (hd[hcol + r * 100 + wall], hd[hcol + r * 100 + floor]) == (0x80, 0), "%s row %d: wall then floor" % (what, r)
+        hx, _, hz, hrot = who["spawn"]
+        here = [(hx, hz), F.partner_at(hx, hz, hrot)]
+        for (x, z), off in zip(here, (3, 1)):        # the spawn 2 cells clear of the strip, the partner beside it
+            tz, tx = F.cell(x, z)
+            assert hd[hcol + tz * 100 + tx] == 0 and (tx - floor) * side >= off, \
+                "%s: the return spawn and the partner's spot must be floor, off the strip" % what
+        n, q = struct.unpack_from("<h", hd, hent + 120)[0], hent + 122
+        for _ in range(n):                           # every stock record, home and walk waypoints, out of contact
+            w = struct.unpack_from("<42h", hd, q)
+            stops = [struct.unpack_from("<3h", hd, q + 84 + 6 * k) for k in range(w[33])]
+            at = [(w[2], w[4])] + [(x, z) for k, (x, _, z) in enumerate(stops) if k < 8 and w[34 + k] in (1, 2)]
+            reach = disc.species(w[0])["radius"] + 100 + CONTACT_MARGIN
+            for x, z in at:
+                for px, pz in here:
+                    assert np.hypot(x - px, z - pz) > reach, "%s: the %d at (%d, %d) can touch the return spawn" \
+                        % (what, w[0], x, z)
+            q += 84 + 6 * w[33]
+        out = []
+        for t, value in enumerate(who["spawn"] + (to_row, 0)):   # arrives at the new screen's spawn 0
+            if value != hw(t, who["warp"]):
+                out.append(("%s: %s warp %d field %d = %d" % (what, who["file"], who["warp"], t, value),
+                            patch("disc_user", hbase + field(t, who["warp"]), hd[field(t, who["warp"]):][:2],
+                                  struct.pack("<h", value))))
+        for r in rows:
+            o = hcol + r * 100 + min(wall, floor)
+            out.append(("%s: %s collision row %d, columns %d-%d" % (what, who["file"], r, min(wall, floor), max(wall, floor)),
+                        patch("disc_user", hbase + o, hd[o:o + 2], bytes([0x6E + who["warp"]]) * 2)))
+        return out
+    entrance, back_door = door(HOST, ROWS[0], "entrance"), door(TOWN, ROWS[ROOM], "back-room door")
+
     pkg = os.path.join(ROOT, "mods", "preloaded", "packages", PACKAGE, "1.0.0")
     assets = {name.lower(): blob for name, _, blob in lay}
     out = ["# The Black Market. Generated by tools/gen_market.py: regenerate rather than hand-editing, so every guard stays",
            "# byte-exact. assets/ is this port's own maps and scripts (no game art or data); regenerating means updating",
            "# MOD_PAYLOADS in tools/verify_setup_package.py.",
-           "# Proof mode (rung %d of CAST_LADDER): row 250 only, reached by a debug warp." % rung,
+           "# Row 250's cast is rung %d of CAST_LADDER." % rung,
            "format_version = 13", 'id = "%s"' % PACKAGE, 'version = "1.0.0"', 'name = "New Maps: Black Market"',
            'author = "DigimonWorldRecomp"',
            'description = "MetalEtemon\'s hideout and his File City back room, built from this port\'s own art and '
@@ -325,29 +629,29 @@ def main():
            'resolver = "declarative"', 'save_compatibility = "isolated"', "",
            "[[target]]", 'game_id = "SLUS-01032"', 'disc_sha256 = "%s"' % disc_sha, "",
            "[[feature]]", 'id = "%s"' % FEATURE, 'name = "Black Market"',
-           'description = "MetalEtemon\'s hideout. Work in progress: not reachable yet. Needs the exact disc image '
-           'listed in DISC.md."',
+           'description = "MetalEtemon\'s hideout and his back room. Work in progress: the screens are not painted and '
+           'nobody fights yet. Find the hideout at the dead end of Great Canyon\'s bottom area, past the rock fall '
+           'against the east cliff; the back room is through the door in the Secret Item Shop\'s left wall. Needs the '
+           'exact disc image listed in DISC.md."',
            'group = "New maps"', "default_enabled = false", 'conflicts = ["dw.1_5/dw15"]', "",
            "# dw_newmaps.c: serves the screens' file names (dw_market_files.inc) to the game's file lookup and their",
-           "# scripts (dw_market_scripts.inc) to getScript.",
+           "# scripts (dw_market_scripts.inc) to getScript, and remaps a save made on a market row to the host outside.",
            "[[plugin]]", 'feature = "%s"' % FEATURE, 'id = "%s"' % PACKAGE, ""]
     for name, s, blob in lay:
         out += ["# %s at MMM.DAT sector %d (LBA %d)" % (name, s, F.MMM_LBA + s), "[[overlay]]", 'feature = "%s"' % FEATURE,
                 'target = "disc_user"', "offset = %d" % ((F.MMM_LBA + s) * 2048), 'file = "assets/%s"' % name.lower(),
                 'sha256 = "%s"' % hashlib.sha256(blob).hexdigest(), ""]
-    patch = lambda target, where, old, new: ('target = "%s"\n%s = %s\nexpected = "%s"\nreplace = "%s"'
-                                             % (target, "address" if target == "main_exe" else "offset",
-                                                ("0x%08X" if target == "main_exe" else "%d") % where, hexs(old), hexs(new)))
-    entry = NAMES[PROOF].encode().ljust(10, b"\0") + bytes([0, 0, F.FLAGS, 0, 0, F.LOADING_NAME])
-    patches = [("MAP_ENTRIES[%d] = %s" % (ROWS[PROOF], NAMES[PROOF]),
-                patch("main_exe", F.MAP_ENTRIES + ROWS[PROOF] * 16, bytes(16), entry)),
-               ("MAPHEAD sections in SCRIPT_OFFSET_TABLE entries 256+ (DG.SCN 0x%x, MAPHEAD offset 0x%x)"
-                % (SECTION_BASE - TABLE_AT, SECTION_BASE),
-                patch("disc_user", dg_base + SECTION_BASE - TABLE_AT, tail, sections))]
-    for row, o in at.items():
+    patches = []
+    for i, row in enumerate(ROWS):
+        entry = NAMES[i].encode().ljust(10, b"\0") + bytes([0, 0, 0xC0 | BGM[i == ROOM][3], 0, 0, LOADING[i == ROOM]])
+        patches.append(("MAP_ENTRIES[%d] = %s" % (row, NAMES[i]), patch("main_exe", F.MAP_ENTRIES + row * 16, bytes(16), entry)))
+    patches.append(("MAPHEAD sections in SCRIPT_OFFSET_TABLE entries 256+ (DG.SCN 0x%x, MAPHEAD offset 0x%x)"
+                    % (SECTION_BASE - TABLE_AT, SECTION_BASE),
+                    patch("disc_user", dg_base + SECTION_BASE - TABLE_AT, tail, sections)))
+    for row, (o, _) in zip(ROWS, placed):
         patches.append(("MAPHEAD section %d -> 0x%x" % (row, o),
                         patch("disc_user", mh_base + ptr[row] + 2, mh[ptr[row] + 2:ptr[row] + 4], struct.pack("<H", o))))
-    for why, body in patches:
+    for why, body in patches + entrance + back_door:
         out += ["# " + why, "[[patch]]", 'feature = "%s"' % FEATURE, body, ""]
     manifest = "\n".join(out)
     inc = "".join('{"%s", %d, %d},\n' % (name, F.MMM_LBA + s, len(blob)) for name, s, blob in lay if not name.endswith(".DG"))
@@ -374,18 +678,33 @@ def main():
     for p, text in paths.items():
         with open(p, "w", newline="\n") as fh:
             fh.write(text)
-    # the test's spec: the rung, the cast, the camera, the section bytes the table tail must hold
-    b = built(rung)
+    # the test's spec: row 250's (the proof and the spike read it at the top level), the hosts and the five screens
     out_dir = os.path.join(a.build, "newmap", "market")
     os.makedirs(out_dir, exist_ok=True)
+    camera = dict(vp=F.VP.tolist(), vr=F.VR.tolist(), h=F.H_PROJ, gw=F.GRID[0], gh=F.GRID[1])
+    host = lambda who: dict(row=who["row"], exit=who["warp"], spawn=list(who["spawn"][:3]), save_exit=who["save_exit"],
+                            file=who["file"], strip=list(E.cell_centre(who["cells"][0][1], who["cells"][1][len(who["cells"][1]) // 2])))
     spec = dict(rung=rung, species=list(CAST_LADDER[rung - 1]), row=ROWS[PROOF], name=NAMES[PROOF], heap_estimate=heap,
-                section_base=SECTION_BASE, sections=sections.hex(), section_at=at[ROWS[PROOF]],
+                section_base=SECTION_BASE, sections=sections.hex(), section_at=placed[PROOF][0],
                 page=PAGE, req_pstat=REQ_PSTAT, name_pstat=NAME_PSTAT, pick_pstat=PICK_PSTAT, box_pstat=BOX_PSTAT,
-                box_sizes=list(BOX_SIZES),
-                camera=dict(vp=F.VP.tolist(), vr=F.VR.tolist(), h=F.H_PROJ, gw=F.GRID[0], gh=F.GRID[1]),
-                spawn=list(F.SPAWN0),
+                box_sizes=list(BOX_SIZES), camera=camera, spawn=list(F.SPAWN0),
                 cast=[dict(species=r.species, slot=r.slot, script=r.script_id, role=r.role, at=[r.xyz[0], r.xyz[2]],
-                           hp=r.words[11], bits=r.words[19], record=list(r.words)) for r in b["recs"]])
+                           hp=r.words[11], bits=r.words[19], record=list(r.words)) for r in cast(rung)],
+                host=host(HOST), town=host(TOWN), screens=[])
+    for i, name in enumerate(NAMES):
+        b, d = built(i, rung), os.path.join(out_dir, name.lower())
+        os.makedirs(d, exist_ok=True)
+        Image.fromarray(F.pal(b["day"])[b["idx"]]).save(os.path.join(d, "backdrop_day.png"))
+        Image.fromarray(F.overlay(b["scr"], b["grid"], F.pal(b["day"])[b["idx"]])).save(os.path.join(d, "collision_overlay.png"))
+        w = b["scr"].warps
+        spec["screens"].append(dict(
+            row=ROWS[i], name=name, spawn=[[int(v) for v in w[:3, k]] if w[4, k] >= 0 else None for k in range(3)],
+            strip_back=strip_targets(i)[110], strip_fwd=strip_targets(i).get(112),
+            walk=[deep_floor(b["grid"], t) for t in SCENES[i]()[2]], camera=camera,
+            backdrop=os.path.join(d, "backdrop_day.png")))
+        print("%s: walkable cells %d, strips %s, colours %d, MAP %d B, TFS %d B" % (
+            name, (b["grid"] == 0).sum(), {v: int((b["grid"] == v).sum()) for v in b["scr"].strips},
+            len(np.unique(b["idx"])), len(b["map"]), len(b["tfs"])))
     with open(os.path.join(out_dir, "spec.json"), "w") as fh:
         json.dump(spec, fh, indent=1)
     print("wrote %s, dw_market_files.inc, dw_market_scripts.inc and %s" % (pkg, os.path.join(out_dir, "spec.json")))

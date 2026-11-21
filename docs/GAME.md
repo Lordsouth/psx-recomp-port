@@ -153,7 +153,26 @@ A screen is a `MAP_ENTRIES` row, a MAPHEAD section, a DG script, a `.MAP` and a 
 ### 3.1 MAP_ENTRIES
 0x801292D4, 255 rows of 16 bytes; the screen id is a u8 (`src/main/map.c:5397`). Rows 239-246 and 250-252 are empty on
 the stock disc. Taken: 239 by the Hidden Glade, 240-243 by the Abandoned Factory (`AFAC1`..`AFAC4`, flags 0xC8, Gear
-Savanna's loadingName 30). Free for later maps: 244-246, 250-252.
+Savanna's loadingName 30), 244-246 and 250 by the Black Market's hideout (`BMHD1`..`BMHD4`, flags 0xC6: Ogre
+Fortress's sound bank 6, and Great Canyon Bot. Area's loadingName 24) and 251 by its back room (`BMBR1`, flags 0xCC:
+the Secret Item Shop's bank 12 and loadingName 49). Free for later maps: 252.
+
+The Black Market's hideout entrance is warp slot 2 of row 42 (`GCAN07`, Great Canyon's bottom area), cells 112 at
+columns 76-77 (stock floor, then stock wall), rows 47-52; it comes back to spawn (2350, -150) facing west, and the hideout's
+slot 1 points a save at stock exit 0 (to GCAN06). GCAN07 is a dead end, and at its east side a rock fall of cut blocks
+and boulders lies heaped against the cliff, where stock walls you off and no warp goes: the strip runs along its foot.
+Two stock records (102 by day, 68 by night, autotalk 1, followMode 2, range 700) patrol between (1131, 96) and (2112,
+372), 574 units from that spawn: closer than 3.7's range + 300, but followMode 2 only turns to face, so `gen_market.py`
+asserts that every stock record's home and walk waypoints stay farther than its radius + 200 from the spawn and the
+partner's spot instead [disc, 2026-11-21]. The back room's door is warp slot 1 of row 217 (`ROOM07`, the Secret Item
+Shop, one row, the same bytes on 1.5), cells 111 at columns 43-44 (stock wall, then stock floor), rows 42-47, under the
+wooden door jamb that shows in the cellar's shadowed left wall; it comes back to spawn (-250, 350) facing east, and a
+save names stock exit 0 (the stairs' spawn: interiors leave by script, so that exit has no target). Every one-row File
+City interior opens with the town's growth: ROOM07 is reached from ROOM06 (the Item Shop) only once Devimon, Numemon,
+Mamemon or Mojyamon is recruited, since ROOM06's arrival section walls the way down (`SET_RECT_IMPASSABLE 0 35 45 2 16`)
+until trigger 206, 211, 213 or 252 is set [disc, `tools/dis_script.py 176 0xfe`, 2026-11-21]. Jijimon's house, the
+one interior open from the start, is three rows (205, 206, 218) that 1.5 changes. Both hosts' MAP files are the same
+bytes on 1.5 [disc, both images, 2026-11-21]. That the tamer walks through both [run 2026-11-21: `verify_market.py walk`].
 
 The factory's entrance is warp slot 1 of row 78 (`GIAS09`, Gear Savanna's dead end with the signs), cells 111 at
 columns 53-54 (stock floor, then stock wall), rows 30-35; it comes back to spawn (50, 1750) facing west, and the
@@ -1301,7 +1320,7 @@ Read: `src/trn/trn_reward.c`, `src/trn/trn_slots.c`. Unread: each stat's minigam
 
 An entry hook on `createSavegameChecksum`, filtered to the two return addresses above, runs after `writeSavegame` and before the sum and the copy, so only the buffer changes and play goes on where it is.
 
-`k_maps[]` holds one entry per map package: plugin id, first and last row, host row, the host's warp slot, and the stock exit a card names instead. Each package registers its own thin entry callback (one hook per address per plugin id), and every callback runs the same `remap` on its entry. "Screen is 239" below reads as screen in the entry's row range: the glade's is 239, the Abandoned Factory's 240-243 with host row 78 (GIAS09), warp slot 1 and stock exit 0. Every factory screen's warp slot 1 holds the gate's return spawn plus the host row and stock exit [run 2026-11-12: `verify_factory.py saves` saved on AFAC1..AFAC4 and next door, and every card named map 78, exit 0, the return spawn and no row 240-243; `off` continued the card saved inside on the stock game and it walked].
+`k_maps[]` holds one entry per map package: plugin id, first and last row, host row, the host's warp slot, and the stock exit a card names instead. Each package registers its own thin entry callback (one hook per address per plugin id), and every callback runs the same `remap` on its entry. "Screen is 239" below reads as screen in the entry's row range: the glade's is 239, the Abandoned Factory's 240-243 with host row 78 (GIAS09), warp slot 1 and stock exit 0. The Black Market has three entries under one callback, which runs `remap` on each (it acts only on its own rows): 244-246 and 250 with host row 42 (GCAN07), slot 2, stock exit 0, and 251 with host row 217 (ROOM07), slot 1, stock exit 0; each market screen's slot 1 names its own host, so a card saved in the back room resumes in the Secret Item Shop. Every factory screen's warp slot 1 holds the gate's return spawn plus the host row and stock exit [run 2026-11-12: `verify_factory.py saves` saved on AFAC1..AFAC4 and next door, and every card named map 78, exit 0, the return spawn and no row 240-243; `off` continued the card saved inside on the stock game and it walked].
 
 - Screen is 239: +49A and +49C become the host row and stock exit, read from slot 1 of the glade's own warp table. +04..+0C become that spawn, +14..+1C the partner 200 units off by rotation, as a warp places it. +4DA..+4E0 become that spawn's tiles, with waypoint count and active 0.
 - Previous screen is 239: +49B and +49D become the current screen and exit. Host row with exit 4, as screen or previous screen: that exit byte becomes stock exit 0.

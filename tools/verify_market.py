@@ -29,10 +29,24 @@
     box_size              pstat 99 = 1 turns his talk into boxes of 3..6 entries, under no speaker and under his name;
                           each box's last entry is picked and must report its index. Screenshots show which draw.
 
+    The route (Task 3), on a fresh sandbox card:
+    walk   warp to the hideout's host (GCAN07) and walk through the rock fall. On each of BMHD1..BMHD4: the row is
+           CURRENT_SCREEN, the game runs on its served MAP and TFS, the tamer arrived at spawn 0; walk three floor spots,
+           then take the forward strip. From BMHD4 walk back through every screen to the host, landing at each previous
+           screen's spawn 2 and at the host's return spawn. Then warp to the back room's host (ROOM07), walk through its
+           door onto BMBR1 (the same checks) and back out to its return spawn. --wide does it at 21:9 with each screen's
+           edges checked against its backdrop (Field.slivers).
+    saves  Save Anywhere on: walk in and save on BMHD1, save on BMHD2..BMBR1. Each card names the host row (ROOM07 for
+           the back room), its save exit and its return spawn, and no market row. The back room's card is kept as
+           market-inside; then out into ROOM07 and a save there names no market row as the previous screen either.
+    off    the market OFF, on the stock game: Continue from market-inside lands on ROOM07 and the player walks.
+    At a host the tamer stands three cells from the new strip, so the pad is calibrated there with short steps.
+
     py -3.12 tools/gen_market.py --proof N
     cmake --build build-debug --target psx-runtime      (stages the bundled package)
     py -3.12 -I tools/verify_market.py proof --rung N --seed <card dir> [--port N] [--roster] [--dw15]
     py -3.12 -I tools/verify_market.py spike --seed <card dir> [--port N] [--roster] [--dw15]
+    py -3.12 -I tools/verify_market.py walk|saves|off --seed <card dir> [--port N] [--wide]
 
 The seed is any card dir whose slot 1 holds a Digimon World file. It writes build/mods/state.toml. Verdicts are
 guest-memory reads.
@@ -50,7 +64,8 @@ import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import BOX_STATES, Dead, Game, Wedge  # noqa: E402
-from field_drive import Field, IS_SCRIPT_PAUSED, PARTNER, PSTAT_BASE, ACTIVE_INSTRUCTION, TAMER  # noqa: E402
+from field_drive import (Field, IS_SCRIPT_PAUSED, PARTNER, PSTAT_BASE, ACTIVE_INSTRUCTION, TAMER, UP, RIGHT, DOWN,  # noqa: E402
+                         LEFT, PREVIOUS_SCREEN)
 from gen_qol_mods import BUGFIXES  # noqa: E402  Evolution Item Fix's write, to read back
 from gen_roster_mod import ARENA, OFF_EVO_GAINS  # noqa: E402
 
@@ -60,6 +75,7 @@ PKG = lambda pid, fid: '\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n[[feature
 MAPHEAD_SCRIPT_PTR, SCRIPT_OFFSET_PTR = 0x80134FAC, 0x80134FB0   # the buffers boot read MAPHEAD and DG's table into
 TABLE_GAP = 0x61A8                                               # MAPHEAD's buffer: the table follows it
 SPIKE = ("spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets", "box_size")
+ROUTE = ("walk", "saves", "off")
 TEXT_LINES = (0x801BE174, 0x540)            # TEXTBOX_LINES_BUFFER: the boxes' rows, 64 B each
 GAINS = {"stock": 0x8012B2D0, "roster": ARENA + OFF_EVO_GAINS, "dw15": 0x8008BA20}   # EVOLUTION_STATS_GAINS, 14 B each
 ROSTER_LUI = 0x800E2610                     # dw_roster.c's detect gate: 0x9F00 once its relocation is live
@@ -360,10 +376,173 @@ class Spike:
         self.f.wait_for(lambda: self.f.i32(IS_SCRIPT_PAUSED) == 1, 20)
 
 
+class Route:
+    """The route's modes (plan Task 3): walk, saves, off. Steps check through `check`, which stops the mode on a FAIL."""
+
+    def __init__(self, a, g, f, check, shot, spec, out, cards, card_dir, src, inc, overlays):
+        self.a, self.g, self.f, self.check, self.shot, self.spec = a, g, f, check, shot, spec
+        self.out, self.cards, self.card_dir, self.src, self.inc, self.overlays = out, cards, card_dir, src, inc, overlays
+        self.host, self.town, self.screens = spec["host"], spec["town"], spec["screens"]
+        self.rows = {sc["row"] for sc in self.screens}
+        self.vec = {}
+
+    def run(self):
+        getattr(self, self.a.mode)()
+
+    def pos(self):
+        return self.f.pos(TAMER)
+
+    def arrived(self, row, at, what):
+        f, g = self.f, self.g
+        ok = f.wait_for(lambda: f.screen() == row and g.tamer_state == 0, 120)
+        g.advance(20)
+        p = self.pos()
+        self.check(ok and p is not None and (p[0], p[2]) == (at[0], at[2]), "%s: on map %d at %s (now %s)" % (what, row, at, p))
+
+    def settled_on(self, row):
+        f, g = self.f, self.g
+        ok = f.wait_for(lambda: f.screen() == row and g.tamer_state == 0, 120)
+        f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
+        g.advance(120)                                 # the field menu takes input once the arrival has settled
+        self.check(ok, "on map %d, in control" % row)
+
+    def short_calibrate(self):
+        """Field.calibrate's pad -> world (dx, dz), from 9-frame steps scaled to its 21: at a host the new strip is three
+        cells off, and Field.calibrate's 0.35 s steps would walk onto it."""
+        vec = {}
+        for d in (RIGHT, LEFT, UP, DOWN):
+            p = self.pos()
+            self.f.walk(d, 0.15)
+            time.sleep(0.15)
+            q = self.pos()
+            vec[d] = ((q[0] - p[0]) * 21 / 9, (q[2] - p[2]) * 21 / 9)
+        return vec
+
+    def leave(self, target, row_to, what, vec=None):
+        f, g = self.f, self.g
+        ok = f.go(tuple(target), lambda: f.screen() == row_to or g.tamer_state == 5, vec=vec or self.vec)
+        self.check(ok and f.wait_for(lambda: f.screen() == row_to and g.tamer_state == 0, 120),
+                   "%s: walked onto map %d" % (what, row_to))
+
+    def through(self, who, row_to):
+        """From a host's return spawn onto its new strip, the pad calibrated there with short steps."""
+        self.arrived(who["row"], who["spawn"], "the return spawn on %s" % who["file"])
+        self.leave(who["strip"], row_to, "through the new way on %s" % who["file"], self.short_calibrate())
+
+    def files(self, sc):
+        """The game runs on this screen's served files: the .inc rows match the package, and memory holds them."""
+        for ext in ("MAP", "TFS"):
+            name = "assets/%s.%s" % (sc["name"].lower(), ext.lower())
+            lba, size = self.inc.get((sc["name"], ext), (None, None))
+            self.check(lba is not None and self.overlays.get(name) == lba * 2048
+                       and os.path.getsize(os.path.join(self.src, name)) == size,
+                       "%s.%s is served from LBA %s, %s bytes, as the package lays it out" % (sc["name"], ext, lba, size))
+        self.f.loaded_files(sc, os.path.join(self.src, "assets"), sc["name"].lower())
+
+    def screen_checks(self, sc):
+        """Arrived at spawn 0: the files, the backdrop (or the 21:9 edges), the three floor spots."""
+        f = self.f
+        self.arrived(sc["row"], sc["spawn"][0], "%s, walking in" % sc["name"])
+        self.files(sc)
+        if self.a.wide:
+            self.g.advance(60)
+            f.slivers("wide_" + sc["name"], sc["backdrop"], sc["name"])
+        else:
+            self.shot(sc["name"])
+        if not self.vec:                               # one camera for all five screens
+            self.vec.update(f.calibrate())
+        for t in sc["walk"]:
+            self.check(f.go(tuple(t), lambda: f.near(*t), limit=60, vec=self.vec) and f.screen() == sc["row"],
+                       "%s: walked to %s (at %s)" % (sc["name"], t, self.pos()))
+
+    def walk(self):
+        g, f, scs = self.g, self.f, self.screens
+        for sc in scs:
+            self.check(g.map_record(sc["row"])["file"] == sc["name"], "row %d holds %s" % (sc["row"], sc["name"]))
+        g.warp(self.host["row"], self.host["exit"])
+        self.through(self.host, scs[0]["row"])
+        hideout = scs[:4]
+        for i, sc in enumerate(hideout):
+            self.screen_checks(sc)
+            if sc["strip_fwd"]:
+                self.leave(sc["strip_fwd"], hideout[i + 1]["row"], "%s, the forward strip" % sc["name"])
+        for i in range(len(hideout) - 1, -1, -1):      # and all the way back
+            sc = hideout[i]
+            at = sc["spawn"][0]
+            f.go((at[0], at[2]), lambda: f.near(at[0], at[2]), limit=60, vec=self.vec)
+            row_to = hideout[i - 1]["row"] if i else self.host["row"]
+            self.leave(sc["strip_back"], row_to, "%s, the strip back" % sc["name"])
+            if i:
+                self.arrived(row_to, hideout[i - 1]["spawn"][2], "%s, walking back" % hideout[i - 1]["name"])
+            else:
+                self.arrived(row_to, self.host["spawn"], "out at the rock fall on %s" % self.host["file"])
+        shot_out = self.shot("out")
+        print("SHOT out at the host: %s" % shot_out, flush=True)
+        room = scs[4]
+        g.warp(self.town["row"], self.town["exit"])
+        self.through(self.town, room["row"])
+        self.screen_checks(room)
+        self.leave(room["strip_back"], self.town["row"], "%s, the way back" % room["name"])
+        self.arrived(self.town["row"], self.town["spawn"], "out at the door on %s" % self.town["file"])
+        self.shot("town")
+
+    def save(self, what, who):
+        """Save Anywhere here; the card must name `who`'s row, save exit and return spawn, and no market row."""
+        def judge(s0, main_state, at):
+            market = any(s0[i] in self.rows for i in (0x49A, 0x49B)) or \
+                any(s0[i] in self.rows for i in range(0x24, 0x24 + 0x190, 4))
+            self.check(main_state == 1 and s0[0x49A] == who["row"] and s0[0x49C] == who["save_exit"] and not market,
+                       "%s: card names map %d exit %d (before: map %d exit %d), no market row"
+                       % (what, s0[0x49A], s0[0x49C], s0[0x49B], s0[0x49D]))
+            self.check(tuple(at) == tuple(who["spawn"][:3]), "%s: card position %s is %s's return spawn"
+                       % (what, tuple(at), who["file"]))
+        self.f.save_here(self.card_dir, self.out, judge)
+
+    def saves(self):
+        g, f, scs = self.g, self.f, self.screens
+        g.warp(self.host["row"], self.host["exit"])
+        self.through(self.host, scs[0]["row"])
+        for i, sc in enumerate(scs):
+            if i:
+                g.warp(sc["row"], 0)                   # the walk test covers the way through
+            self.settled_on(sc["row"])
+            self.save("saved inside %s" % sc["name"], self.town if i == 4 else self.host)
+            self.check(f.screen() == sc["row"], "%s: play stays on map %d after the save" % (sc["name"], sc["row"]))
+        f.keep_card("market-inside", self.cards, self.out)
+        room = scs[4]                                  # out through the door: the live previous screen is row 251
+        self.vec.update(f.calibrate())
+        self.leave(room["strip_back"], self.town["row"], "%s, the way back" % room["name"])
+        self.settled_on(self.town["row"])
+        live = g.d.read(PREVIOUS_SCREEN, 1)[0]
+        self.check(live == room["row"], "next door, the live game names the back room: previous screen %d" % live)
+        self.save("saved out in %s" % self.town["file"], self.town)
+
+    def off(self):
+        f, g = self.f, self.g
+        saved = json.load(open(os.path.join(self.out, "saved_pos_market-inside.json")))
+        p = self.pos()
+        self.shot("off")
+        self.check(g.map_record(self.screens[4]["row"])["file"] == "", "the market is off: row %d is empty"
+                   % self.screens[4]["row"])
+        self.check(f.screen() == self.town["row"], "Continue lands on the stock map %d" % self.town["row"])
+        self.check(p is not None and abs(p[0] - saved[0]) < 60 and abs(p[2] - saved[2]) < 60,
+                   "at the saved position %s (now %s)" % (saved, p))
+        vec = self.short_calibrate()
+        wall = self.town["strip"][0] - self.town["spawn"][0]       # toward the door: a stock wall now
+        f.walk(max(vec, key=lambda d: vec[d][0] * wall), 2)
+        q = self.pos()
+        self.check(f.screen() == self.town["row"] and f.gstate() == 0 and q is not None and (q[0], q[2]) != (p[0], p[2]),
+                   "the player walks, on the stock map (now %s)" % (q,))
+        f0 = g.d.frame()
+        time.sleep(2)
+        self.check(g.d.frame() > f0 + 60, "game running")
+
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("proof",) + SPIKE)
+    ap.add_argument("mode", choices=("proof",) + SPIKE + ROUTE)
+    ap.add_argument("--wide", action="store_true", help="walk: at 21:9, with each screen's edges checked")
     ap.add_argument("--rung", type=int, help="proof: the CAST_LADDER rung the staged package holds")
     ap.add_argument("--roster", action="store_true", help="the Expanded Roster ticked too")
     ap.add_argument("--dw15", action="store_true", help="on Digimon World 1.5 (a scratch edition staged)")
@@ -379,7 +558,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     src = os.path.join(root, "mods", "preloaded", "packages", PACKAGE, "1.0.0")
     pkg = os.path.join(a.build, "mods", "bundled", PACKAGE, "1.0.0")
-    tags = "".join(" --" + t for t in ("roster", "dw15") if getattr(a, t))
+    tags = "".join(" --" + t for t in ("roster", "dw15", "wide") if getattr(a, t))
     fails = []
 
     def check(cond, msg):
@@ -403,24 +582,31 @@ def main():
         spec = json.load(open(os.path.join(a.build, "newmap", "market", "spec.json")))
         if a.mode == "proof":
             check(spec["rung"] == a.rung, "the package holds rung %d %s (asked for %d)" % (spec["rung"], spec["species"], a.rung))
+        if a.mode in ROUTE:
+            check(all(k in spec for k in ("host", "town", "screens")), "spec.json has the route (host, town, screens)")
     except Stop:
         return result()
     inc = {(n, ext): (int(lba), int(size)) for n, ext, lba, size in
            re.findall(r'\{"(\w+)\.(MAP|TFS)", (\d+), (\d+)\}', open(os.path.join(root, "dw_market_files.inc")).read())}
     overlays = {o["file"]: o["offset"] for o in tomllib.load(open(os.path.join(src, "manifest.toml"), "rb"))["overlay"]}
     shutil.rmtree(cards, ignore_errors=True)
-    os.makedirs(card_dir)
-    for name in ("card1.mcd", "card2.mcd"):
-        if os.path.exists(os.path.join(a.seed, name)):
-            shutil.copy(os.path.join(a.seed, name), card_dir)
+    if a.mode == "off":                                # a copy of the card the back room's save left
+        shutil.copytree(os.path.join(out, "cards_market-inside"), cards)
+    else:
+        os.makedirs(card_dir)
+        for name in ("card1.mcd", "card2.mcd"):
+            if os.path.exists(os.path.join(a.seed, name)):
+                shutil.copy(os.path.join(a.seed, name), card_dir)
     if not os.path.exists(os.path.join(card_dir, "card1.mcd")):
         print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
         return 2
     evofix_off = a.mode == "evofix_off" and not a.dw15
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
-        fh.write("format_version = 2\n" + PKG(PACKAGE, FEATURE)
+        fh.write("format_version = 2\n" + ("" if a.mode == "off" else PKG(PACKAGE, FEATURE))
                  + (PKG("dw.vanilla.roster", "roster") if a.roster else "") + (PKG("dw.1_5", "dw15") if a.dw15 else "")
-                 + (PKG("dw.vanilla.qol", "evo-item-fix").replace("enabled = true", "enabled = false") if evofix_off else ""))
+                 + (PKG("dw.vanilla.qol", "evo-item-fix").replace("enabled = true", "enabled = false") if evofix_off else "")
+                 + (PKG("dw.vanilla.qol", "save-anywhere") if a.mode == "saves" else "")
+                 + (PKG("psx.enhancement.widescreen", "widescreen") + '[feature.values]\naspect = "21:9"\n' if a.wide else ""))
 
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port,
                     memcard_dir=cards, extra_args=["--headless-opengl"], log_path=os.path.join(out, "%s.log" % a.mode))
@@ -439,6 +625,9 @@ def main():
     try:
         f.enter()
         g.settle(timeout_frames=1800)
+        if a.mode in ROUTE:
+            Route(a, g, f, check, shot, spec, out, cards, card_dir, src, inc, overlays).run()
+            raise Stop("done")
         # the table tail: where boot put MAPHEAD and DG's table, and what the tail holds
         mh, tab = struct.unpack("<2I", g.d.read(MAPHEAD_SCRIPT_PTR, 8))
         check(tab - mh == TABLE_GAP, "SCRIPT_OFFSET_TABLE (%#x) sits right after MAPHEAD's buffer (%#x)" % (tab, mh))

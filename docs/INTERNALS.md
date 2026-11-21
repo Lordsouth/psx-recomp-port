@@ -697,7 +697,7 @@ place (below).
 MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-235) and his File City back room (row
 251, `BMBR1`, id 236), built by `tools/gen_market.py` into `mods/preloaded/packages/dw.newmaps.market` (feature
 `market`, plugin `dw.newmaps.market`, `conflicts = ["dw.1_5/dw15"]` until its 1.5 edition exists). So far the proof
-screen (plan `2026-11-21-black-market.md`, Task 1) and the service spike on it (Task 2) exist.
+screen (plan `2026-11-21-black-market.md`, Task 1), the service spike on it (Task 2) and the route (Task 3) exist.
 
 - **Row sections in the DG table's tail.** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
   on 1.5), so they live in `SCRIPT_OFFSET_TABLE` entries 256-511, from MAPHEAD offset `SECTION_BASE` 0x65A8 (GAME.md 4.1).
@@ -707,10 +707,32 @@ screen (plan `2026-11-21-black-market.md`, Task 1) and the service spike on it (
   that jumps must be built knowing its offset, as the factory's guardians are; row 250's has no jump.
 - **Files and scripts** in MMM.DAT from sector 1016, sector-aligned: the MAP/TFS pairs, then the scripts. `dw_newmaps.c`
   serves them from `dw_market_files.inc` and `dw_market_scripts.inc`, included after the factory's tables, and lists
-  the plugin in `DW_FILE_PLUGINS` and the `getScript` registrations. No `k_maps` entry yet: there is no entrance, so a
-  card saved on row 250 is not remapped.
-- **The proof screen**, row 250 `BMHD4`: the factory's hall (`gen_factory.hall(None)`) as a flat guide, the glade's
-  camera and a 6x4 grid, flags 0xC8, Gear Savanna's arrival card and FACT01's music as stand-ins, reached by a debug warp.
+  the plugin in `DW_FILE_PLUGINS` and the `getScript` registrations. Order from sector 1016: BMHD1..BMHD4 and BMBR1's
+  MAP/TFS pairs (sectors 1016-2010), then their scripts as ids 232-236 (2011-2016; BMHD4's spike talk takes two).
+- **The route** (Task 3). Five flat guides, each the factory's hall (`gen_factory.hall`, its pipes relabelled `rack`)
+  on the glade's camera and a 6x4 grid: BMHD1 a vault entrance (racks down the left wall, loot crates, doorway back
+  right), BMHD2 a rack hall (doorway back left), BMHD3 a loot store (doorway straight ahead), BMHD4 the boss chamber
+  (open arena round (0, 600), no way on) and BMBR1 the back room (shelves down both walls, a counter, a curtain, no way
+  on but back). Labels `floor`, `trace`, `rack`, `wall`, `crate`, `counter`; ground is floor and trace; `rack` and
+  `counter` are the foreground materials. Circuitry is bundles of three thin parallel traces with right-angle turns
+  and pads at the ends, on the floor and the walls, as File City's plaza paving has them (`gen_market.trace`): boxes
+  raised 2, labelled `trace`, kept out of the collision (`E.collision` would wall any box's footprint) and asserted to
+  lie on walkable cells. Low conduit boxes come out of the floor by the side walls and pipe stubs out of the back wall,
+  on cells the walls already block; lamps hang on the back wall, so nothing can be walked behind them. Warp slots are
+  the factory's (3.4); BMHD1's cell 110 and slot 1 name the hideout's host, BMBR1's name the back room's. The entrance
+  and the door are written as the factory's is, generalised to a wall on either side of the floor column, with the
+  save exit asserted to hold a stock spawn rather than a target (interiors leave by script) and every stock record of a
+  host kept out of contact with the return spawn (GAME.md 3.1). Music and sound bank: Ogre Fortress's (OGRE00) for the
+  hideout, the Secret Item Shop's for the back room, each asserted to be the one `SET_PSTAT 245` and `SET_BGM` its row
+  sets. `dw_newmaps.c` has three `k_maps` entries for the package and one callback over them (GAME.md 9.3), and
+  `check_dw15_compat.py` lists the market as an owner of the `createSavegameChecksum` hook. `verify_market.py walk`,
+  `saves` and `off` are the factory's modes for these five screens; at a host the pad is calibrated with 9-frame steps,
+  since the strip is three cells away. [run 2026-11-21, ports 7102-7110: market `walk`, `saves`, `off` and `walk
+  --wide` (every edge NCC 1.000 on all five) PASS; then market `spike`, factory `walk` and `saves`, glade `run1` and
+  `run2` PASS.]
+- **The proof screen**, row 250 `BMHD4`: since Task 3 the route's boss chamber (above); before it, the factory's hall
+  (`gen_factory.hall(None)`) as a flat guide, flags 0xC8, Gear Savanna's arrival card and FACT01's music as stand-ins,
+  reached by a debug warp.
   MetalEtemon stands at the factory boss's spot with Machinedramon's stand-in numbers and his own moves (Sonic Jab,
   Megaton Punch, Buster Dive, finisher 92). Task 1 gave him a predefined fight (`1E 00 FA 01`, 0xFB his id, 0xFC/0xFD
   empty): an open fight lets every NPC on screen roll to join (`src/main/btl.c:262-339`), and the small Goburimon
