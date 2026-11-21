@@ -117,9 +117,11 @@ static int next_level_list(uint8_t level, uint8_t* out, int max) {
     return n;
 }
 
+/* The partner's level. On 1.5 its own lines sit at 180 and up (ExVeemon, Guilmon, Renamon ...: DIGIMON_DATA holds 384
+ * there), so a partner up to 0xFF buys too; past it pstat 5, Sukamon's backup, could not hold its id. */
 static uint8_t partner_level(void) {
     const uint32_t lv = level_base(), cur = psx_mod_read_word(PARTNER_TYPE);
-    return lv && cur < N_SPECIES ? psx_mod_read_byte(lv + cur * DD_STRIDE) : 0;
+    return lv && cur < (lv == DW15_LEVEL_BASE ? 0x100u : N_SPECIES) ? psx_mod_read_byte(lv + cur * DD_STRIDE) : 0;
 }
 
 static void put_page(const uint8_t* list, int n, int first) {

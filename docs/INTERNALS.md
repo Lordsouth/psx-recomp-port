@@ -886,7 +886,10 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     and 15 Ultimates (stock's lists less 64 and 65), and with roster-15 30, 53 and 21 (the roster's, less Machinedramon,
     whose slot is Veemon). Veemon (114) has no gains row on 1.5 and is not sold. The generator asserts no roster species
     is denied with roster-15 and every target 1.5's natural evolution reaches from a species sold (1.5's `EVO_PATHS`,
-    24 B rows, seven i16 at +10) is sold.
+    24 B rows, seven i16 at +10) is sold. 1.5's own lines sit at ids 180 and up (180-222, 240, 300; 1.5's `DIGIMON_DATA` holds 384): as buyers
+    `partner_level()` reads their level up to id 0xFF (pstat 5, Sukamon's backup, is a byte), so an ExVeemon or a Guilmon
+    buys from the lists; they are not sold (a pick is a byte pstat below the 0xFF end mark, and the setter switch stops at
+    180), and the generator asserts no species sold reaches one naturally.
   - The script (`gen_market.service_talk`, a small label assembler `asm`) shows `PAGE` names (3; `MARKET_PAGE` in the
     plugin, asserted equal) and "More" under owner 0xFF: a box holds 4 entries without a speaker (GAME.md 4.5). A short
     page takes a 2- or 1-name box, chosen by IFs on pstats 96 and 97 == 0xFF, so `07` never names an empty entry. A pick

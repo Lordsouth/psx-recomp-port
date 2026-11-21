@@ -1302,7 +1302,8 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
     1.5 names all nine price items as stock does (asserted on the 1.5 image by `gen_newmap_dw15.py --package market`).
 
   - **Refusals**, each a line and no box: an Ultimate ("Thats top shelf already."), a Sukamon ("Not touching that.
-    No."), and a stage with nothing to sell ("Nothing for ya. Scram.": no setup reaches it). The same line refuses, unpaid,
+    No."), and a stage with nothing to sell ("Nothing for ya. Scram.": every level 1-4 has species to sell on every setup, so only a 1.5 partner past id 0xFF,
+    Glimhigh (300), gets it). The same line refuses, unpaid,
     a pick that is no longer one the partner may buy when Do it is pressed (request 4). A talk started while a paid
     evolution still waits to start (pstat 92 = 3) says "Patience. Already on it." and ends.
   - **The picker**: 3 names and More a box, under no speaker (4.5); a short last page shows 2 or 1 names and More, and
@@ -1323,7 +1324,10 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
     roster-15 also the roster's 51), and a raised flag that is no trigger of 1.5's scripts. 1.5's `setDigimonRaised` sets
     0x262 + species for 63-179 (INTERNALS 4.4), and 0x2A1-0x2A3 are treasure chests in 1.5's scripts, so plain 1.5 does
     not sell Panjyamon, Gigadramon or MetalEtemon; with roster-15 (0x296 + species) it does. Veemon (114) has no gains
-    row on 1.5 and is not sold. 1.5's `EVL_applyEvolution` jumps to 0x801F9B00 for the gains index, which reads row 3 (Agumon's)
+    row on 1.5 and is not sold. 1.5's own lines at ids 180 and up (43 at 180-222, plus 240 and 300, each with its own
+    gains row: ExVeemon, Guilmon, Renamon, Wormmon, Gatomon, Angewomon and the rest; Veemon's natural targets are 182,
+    185 and 186) buy from these lists, ids up to 0xFF (pstat 5, Sukamon's backup, is a byte), but are not sold: a pick
+    is a byte pstat under the 0xFF end mark and the talk's setter switch covers ids below 180 (an owner decision). 1.5's `EVL_applyEvolution` jumps to 0x801F9B00 for the gains index, which reads row 3 (Agumon's)
     for every target 66-179, so with roster-15 a roster species gets Agumon's gains, bought or not: started from the
     harness as natural evolution starts one, 113 to 110 to 70 came out exactly as row 3's formula, the same as the
     purchase [run 2026-11-21: port 7741 (scratch), `market --dw15 --roster` 7722 and 7740].

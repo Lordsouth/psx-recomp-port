@@ -874,10 +874,15 @@ def partner_lists15(d, level_lui):
                 or t >= 63 and raised(t, on) in triggers] for k, on in (("dw15", False), ("dw15_roster", True))}
     lists = {k: {lv: [t for t in sorted(run) if run[t][0] == lv and t not in deny[k]] for lv in range(1, 6)} for k in deny}
     assert not roster & set(deny["dw15_roster"]), "roster species denied with roster-15: %s" % sorted(roster & set(deny["dw15_roster"]))
-    for k, by_level in lists.items():    # what 1.5's natural evolution reaches from a species sold is sold: 1.5's
-        for lv in range(1, 5):          # EVO_PATHS, 24 B rows [type - 1], seven i16 targets at +10
+    # What 1.5's natural evolution reaches from a species sold is sold (1.5's EVO_PATHS, 24 B rows [type - 1], seven i16
+    # targets at +10). Its own lines at 180 and up (ExVeemon, Guilmon, ...) are not sold: a pick lives in a byte pstat
+    # under the 0xFF end mark and the talk's setter switch covers ids below N_SPECIES, so they are out of scope here,
+    # named rather than skipped silently, and none of the species sold reaches one.
+    for k, by_level in lists.items():
+        for lv in range(1, 5):
             for s in by_level[lv]:
                 for t in struct.unpack("<7h", d.ex(R15.EVO_PATHS + (s - 1) * 24 + 10, 14)):
+                    assert t < N_SPECIES, "%s: %d evolves naturally into %d, past what is sold" % (k, s, t)
                     assert run.get(t, (0,))[0] != lv + 1 or t in by_level[lv + 1], "%s: natural target %d is not sold" % (k, t)
     return deny, lists
 
