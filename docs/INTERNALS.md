@@ -765,9 +765,15 @@ painted art (Task 4) exist.
   not used: label 1 is the trace here, and holding the scene's label near it would make the trace check pass by fiat.
   The floor traces are judged on the scene's own collision, not the art's. Without art a screen uses its flat guide.
 - **The picks** (seeds 1-4 per screen, qwen = z; `paint_market.SEEDS`): BMHD1 2:2, BMHD2 1:1, BMHD3 3:3, BMHD4 3:3,
-  BMBR1 3:3; ground IoU 0.933, 0.901, 0.919, 0.927, 0.927; trace share 64.2%, 74.3%, 67.0%, 86.5%, 65.7%. Of the other
-  candidates, BMHD2 2:2 and 3:3 and BMHD3 1:1 and 2:2 lost strip 112's cells to a bright doorway, and BMHD4 1:1, 2:2
-  and 4:4 put invented props in the arena; BMBR1's four all passed, and 3:3 shows shelves of goods rather than racks.
+  BMBR1 3:3; ground IoU 0.933, 0.901, 0.919, 0.927, 0.927; trace share 64.2%, 74.3%, 67.0%, 86.5%, 65.7%. BMHD1 was
+  swept under three prompt versions (the last: trace share 53.2, 64.2, 57.6, 62.8% for 1:1-4:4). Of the other
+  candidates, BMHD1 1:1, BMHD2 2:2 and 3:3 and BMHD3 1:1 and 2:2 failed "strip 112 must keep every row" (a doorway
+  painted too bright or dark, [inferred] from the BMHD1 overlays under the first door wording), and BMHD4 1:1, 2:2 and
+  4:4 failed "needs an open arena" (painted props in it, [inferred]); BMBR1's four all passed, and 3:3 shows shelves of
+  goods rather than racks. Trace coverage of the floor (pixels 20 over the 15 px median of the paving round them) is
+  11.5-14.8% on the five backdrops against 11.2% on TWNB06's open paving, but the plaza's lines are thinner and more
+  numerous. With the traces inpainted away, BMHD1's and BMHD4's art read 0.0% trace and fail `MIN_TRACE`; smeared
+  only (a 15 px median, faint cream bands left) BMHD1 still read 41.7%, so the check catches circuitry gone, not faded.
   Re-running the painter with `SEEDS` reproduced all five candidates bit for bit. [run 2026-11-21: market `walk` PASS
   (port 7401; now also each screen's foreground sprites as map objects and their texels in VRAM) and `walk --wide`
   PASS (7403; every edge NCC 1.000, 0% left out). `walk --wide` needs cv2, so it runs on the ComfyUI venv's Python:

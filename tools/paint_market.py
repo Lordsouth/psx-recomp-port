@@ -8,7 +8,8 @@ the paint frame (768x640; gen_market crops the 768x512 backdrop from it):
   2. Z-Image-Turbo img2img entering at step 4 of 8 repaints that with real materials (paint_newmap.passes_12);
   3. the factory's concrete texture is laid on the painted floor in the camera's perspective, except on the floor's
      traces, which keep the painter's strokes (the texture step blurs what it covers, and a trace is 3-5 px wide);
-  4. the colour statistics are pulled half way toward the stock interiors' Lab mean/std (paint_factory.INTERIOR_LAB).
+  4. the colour statistics are pulled half way toward the stock interiors' Lab mean/std (paint_factory.INTERIOR_LAB);
+  5. the traces as painted are toned to the plaza's cream (TRACE_LAB: their Lab a and b only).
 
 The circuitry is the owner's standing rule: printed-circuit traces inlaid in the floor, as in File City's plaza (pale
 traces in grey paving, parallel bundles, rounded right-angle turns, round pads), and circuit-board panels on the walls.
