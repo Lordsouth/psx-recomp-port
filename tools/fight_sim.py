@@ -4,6 +4,7 @@
     py -3.12 tools/fight_sim.py [--bin disc.bin]       # win rates against the current boss and four stock bosses
     py -3.12 tools/fight_sim.py [--bin disc.bin] --check
     py -3.12 tools/fight_sim.py [--bin disc.bin] --factory     # the Abandoned Factory's fighters against the plan's bounds
+    py -3.12 tools/fight_sim.py [--bin disc.bin] --market      # the Black Market's, the same bounds
 
 The boss's stats come from BOSS in gen_newmap.py (so this needs numpy and Pillow, as that does); moves, species,
 type factors and the stock bosses' records come from your disc. The partners are made-up archetypes.
@@ -316,30 +317,39 @@ def win_rate(make_enemy, partner_name="average Ultimate", items=3, heal=5000, ru
     return 100 * sum(fight(partner(partner_name), make_enemy(), items, heal)[0] == 1 for _ in range(runs)) / runs
 
 
-def factory():
-    """The same table for every distinct fighter of gen_factory.py's CAST (one per stat record), then the plan's
-    bounds against the average Ultimate with 3 x 5000 heals: regulars 90 % or more, guardians within 10 points of
-    the glade boss, the boss at least 10 points below it and above 0. Fights of a pair are judged one fighter at a
-    time, as this sim has one enemy."""
-    from gen_factory import CAST, NAMES, ROWS
+def judge(what, cast, where):
+    """The same table for every distinct fighter of `cast` ({row: [Rec]}; one per stat record), then the plan's bounds
+    against the average Ultimate with 3 x 5000 heals: regulars 90 % or more, guardians within 10 points of the glade
+    boss, the boss at least 10 points below it and above 0. Fights of a pair are judged one fighter at a time, as this
+    sim has one enemy. where(row, rec) names a record's place."""
     glade = win_rate(boss)
     seen, bad = {}, []
-    for row, recs in CAST.items():
+    for row, recs in cast.items():
         for r in recs:
             if r.role != "worker":
-                seen.setdefault((r.words[11:30], r.species, r.role), (r.words, []))[1].append(
-                    "%s slot %d" % (NAMES[ROWS.index(row)], r.slot))
-    for (_, _, role), (words, where) in seen.items():
+                seen.setdefault((r.words[11:30], r.species, r.role), (r.words, []))[1].append(where(row, r))
+    for (_, _, role), (words, places) in seen.items():
         print()
-        table("%s %s (%s)" % (role.capitalize(), SP[words[0]]["name"], ", ".join(where)), lambda: enemy_from(words))
+        table("%s %s (%s)" % (role.capitalize(), SP[words[0]]["name"], ", ".join(places)), lambda: enemy_from(words))
         rate = win_rate(lambda: enemy_from(words))
         ok = dict(regular=rate >= 90, guardian=abs(rate - glade) <= 10, boss=0 < rate <= glade - 10)[role]
         print("  -> %.1f %% against the average Ultimate with 3 x 5000 heals (glade boss %.1f %%): %s"
               % (rate, glade, "ok" if ok else "OUT OF BOUNDS"))
         if not ok:
             bad.append(SP[words[0]]["name"])
-    print("\nfactory: %s" % ("every fighter within the plan's bounds" if not bad else "out of bounds: %s" % bad))
+    print("\n%s: %s" % (what, "every fighter within the plan's bounds" if not bad else "out of bounds: %s" % bad))
     return not bad
+
+
+def factory():
+    from gen_factory import CAST, NAMES, ROWS
+    return judge("factory", CAST, lambda row, r: "%s slot %d" % (NAMES[ROWS.index(row)], r.slot))
+
+
+def market():
+    """The Black Market's fighters (gen_market.py CAST), the same bounds."""
+    from gen_market import CAST, NAMES, ROWS
+    return judge("market", CAST, lambda row, r: "%s slot %d" % (NAMES[ROWS.index(row)], r.slot))
 
 
 def main():
@@ -347,14 +357,15 @@ def main():
     ap.add_argument("--bin", default=DEFAULT_BIN)
     ap.add_argument("--check", action="store_true", help="assert the worked numbers and stop")
     ap.add_argument("--factory", action="store_true", help="the Abandoned Factory's fighters (gen_factory.py CAST)")
+    ap.add_argument("--market", action="store_true", help="the Black Market's fighters (gen_market.py CAST)")
     a = ap.parse_args()
     disc = load(a.bin)
     if a.check:
         check(disc)
         return
-    if a.factory:
+    if a.factory or a.market:
         print("AN ESTIMATE: nothing here was measured. See this tool's docstring for what it leaves out.")
-        sys.exit(0 if factory() else 1)
+        sys.exit(0 if (factory if a.factory else market)() else 1)
     print("AN ESTIMATE: nothing here was measured. See this tool's docstring for what it leaves out.\n")
     table("Current boss: " + boss().name, boss)
     for label, words in stock_bosses(disc):

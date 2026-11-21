@@ -11,8 +11,9 @@ back; slot 1 the host's spawn a save resumes on, no cell 111; slot 2 the back ar
 2 and the back room's only way is back to TOWN. Circuitry is in every scene as `trace` boxes (a ground label), after the
 traces inlaid in File City's plaza paving: bundles of thin parallel traces with rounded right-angle bends and round
 pads, on the floor (circuit() covers the open floor with them, as the plaza's paving is) and on darker plates on the
-walls, so the guide carries the motif for the painter. Row 250 holds MetalEtemon and the cast of one rung of
-CAST_LADDER (Task 1's heap proof); the other casts are Task 5's. The rows' MAPHEAD sections:
+walls, so the guide carries the motif for the painter. Goons stand in pairs on BMHD1..BMHD3 and beside MetalEtemon,
+the boss, on BMHD4; his first win pays a haul and recruits him to the back room (CAST, Task 5). The rows' MAPHEAD
+sections:
 
 The five row sections do not fit the MAPHEAD tail, so they go in the unread tail of SCRIPT_OFFSET_TABLE. Boot reads
 MAPHEAD.SCN into its 0x61A8 B buffer at 0x801B1D30 and DG.SCN's first 0x2000 B into the table right after it, at
@@ -24,13 +25,12 @@ read. The sections are one guarded DG.SCN patch at file offset 0x400, plus a MAP
 Files and scripts go in MMM.DAT from sector 1016 (the glade's script is 1015), served by dw_newmaps.c's two hooks from
 dw_market_files.inc and dw_market_scripts.inc, which this script writes. No game data goes into the package.
 
-    py -3.12 tools/gen_market.py [--proof RUNG] [--bin disc.bin] [--build build-debug] [--check]
+    py -3.12 tools/gen_market.py [--bin disc.bin] [--build build-debug] [--check]
 
---proof builds rung RUNG of CAST_LADDER (default PROOF_RUNG, the one the ladder decided). It writes the package
-mods/preloaded/packages/dw.newmaps.market/1.0.0/ (then update MOD_PAYLOADS in verify_setup_package.py), both .inc files,
-and build-debug/newmap/market/: spec.json, which verify_market.py reads, and per screen backdrop_day.png and
-collision_overlay.png (a failing screen's overlay goes to failed_<name>.png). --check builds in memory and compares
-the manifest, the assets and both .inc files with what is committed.
+It writes the package mods/preloaded/packages/dw.newmaps.market/1.0.0/ (then update MOD_PAYLOADS in
+verify_setup_package.py), both .inc files, and build-debug/newmap/market/: spec.json, which verify_market.py reads, and
+per screen backdrop_day.png and collision_overlay.png (a failing screen's overlay goes to failed_<name>.png). --check
+builds in memory and compares the manifest, the assets and both .inc files with what is committed.
 """
 import argparse
 import dataclasses
@@ -88,49 +88,83 @@ CONTACT_MARGIN = 100                  # a host record's reach: its radius + the 
 BGM = ((45, 1, 8, 6), (217, 0, 28, 12))     # (row, pstat 0xF5, font, sound bank): hideout, back room
 LOADING = (24, 49)                    # the arrival card: GCAN07's and ROOM07's loadingName (asserted)
 
-# The proof screen's cast, richest first (plan Task 1). Each rung is MetalEtemon (65) and the goons beside him:
-# Goburimon (80), Fugamon (89), or the small Goburimon (125, no battle anims) as a stand-in.
-CAST_LADDER = [(65, 80, 89), (65, 89, 89), (65, 89), (65, 125), (65,)]
-PROOF_RUNG = 2                        # the ladder's pick (docs/GAME.md 3.11): --proof builds it by default, --check compares
-
 # The service's hand-over to dw_market.c (plan, Global Constraints): unsaved pstats.
 REQ_PSTAT, RESULT_PSTAT, NAME_PSTAT, PICK_PSTAT = 92, 93, 95, 98   # request (1 open, 2 next page, 3 evolve); open's
                                                                      # result (0 can buy); the page's ids; the pick
 PAGE = 2                              # names per box: 4 entries at most (box_size, no speaker), less "More" and
                                       # "Never mind" (docs/GAME.md 4.5); dw_market.c's MARKET_PAGE agrees (asserted)
 N_SPECIES = 0xB4                      # a pick's switch covers every id loadMMD takes (species below 0xB4)
-BOX_PSTAT, BOX_SIZES = 99, (3, 4, 5, 6)   # box_size's test path in the spike talk, and the boxes it shows
-
-BOSS_AT = F.ARENA                     # the factory's boss spot: open floor, out of reach of spawn 0
-GOON_AT = ((-1500, -1000), (1500, -1000))
 LINE = "Psst. You. Yeah you."
-# Stand-in numbers until Task 5 tunes them: Machinedramon's stats and weights, MetalEtemon's own moves (Sonic Jab,
-# Megaton Punch, Buster Dive, finisher Dark Network & Concert Crush). Goons: a Guardromon's stats, their own moves.
-METALETEMON = (F.MACHINEDRAMON[0], (0x2E, 0x30, 0x32, 0x3B), F.MACHINEDRAMON[2])
-GOON = {80: (F.GUARDROMON[0], (0x2E, 0x2F, 0x30, 0xFF), (35, 35, 30, 0)),     # Spit Fire, Magma Bomb, Sonic Jab
-        89: (F.GUARDROMON[0], (0x2E, 0x2F, 0x30, 0xFF), (35, 35, 30, 0))}     # Spit Fire, Magma Bomb, Megaton Punch
+
+# The prices (plan Task 6 sells them): stage -> (bits, ((item, amount), ...)). Item ids in ITEM_PARA, asserted by name
+# on the disc in main (ITEM_NAMES; 23-28 are the six stat chips, gen_factory.REWARD_NAMES): small and medium HP
+# recovery and the small MP recovery the shops sell. Ids only ship.
+SMALL_HP, MEDIUM_HP, SMALL_MP = 0, 1, 4
+ITEM_NAMES = ((SMALL_HP, "sm.recovery"), (MEDIUM_HP, "med.recovery"), (SMALL_MP, "MP Floppy"))
+PRICES = {1: (2000, ()), 2: (10000, ((SMALL_HP, 3),)), 3: (50000, ((MEDIUM_HP, 5), (SMALL_MP, 3))),
+          4: (250000, ((23, 1), (24, 1), (25, 1), (26, 1), (27, 1), (28, 1)))}
+
+# ---- the cast (plan Task 5) -----------------------------------------------------
+# Goons, Goburimon (80) and Fugamon (89), stand in pairs and fight on confirm, fleeable and predefined as the factory's
+# regulars (gen_factory.talk_section: pstat 0xFA = 1, the pair's script ids in 0xFB..0xFD, 0xFA cleared in every
+# arrival), and they are back on every visit. A flee from BMHD1 lands on the host, GCAN07, whose arrival leaves 0xFA
+# set: dw_market.c clears it there (HOST_ROW; main asserts GCAN07's script never writes 0xFA). Row 250 is Task 1's rung
+# (docs/GAME.md 3.11): MetalEtemon and a Fugamon pair, run in game with 38,296 B of heap free (PROOF_HEAP); every
+# other screen keeps to the factory's HEAP_BUDGET. MetalEtemon's fight is predefined too, with him alone, so the pair
+# cannot roll to join (src/main/btl.c:262-339), and it plays battle track 0, the one stock's scripted boss fights play
+# (TUNN02's Ogremon gang, script 26; WaruMonzaemon on OMOC08, 145; CHKA01's last fights, 63). An open fight would give
+# his type 0x41 track 1, the ordinary one: ENEMY_MUSIC_MAPPING covers types 0x43..0x6F only (:360-377).
+# How hard, from tools/fight_sim.py --market against the average Ultimate with 3 x 5000 heals (2000 fights; the glade
+# boss 80.8 %): a goon 100 %, MetalEtemon 50.3 %.
+RECRUIT_TRIGGER = 631                 # MetalEtemon beaten and his haul paid: recruited (docs/GAME.md 4.8)
+HAUL_BITS = 100000
+HAUL_ITEMS = PRICES[3][1]             # the Rookie-to-Champion price's items, once
+HAUL_SCRATCH = 91                     # unsaved and free (docs/GAME.md 4.7): E.haul_tail counts the kinds the bag lacks
+PROOF_HEAP = 177574                   # row 250's estimate, MetalEtemon + 2 Fugamon (GAME.md 3.11)
+GOON = (F.GUARDROMON[0], (35, 35, 30, 0))     # a Guardromon's numbers; each goon's own moves:
+GOON_MOVES = {80: (0x2E, 0x2F, 0x30, 0xFF),   # Spit Fire, Magma Bomb, Sonic Jab
+              89: (0x2E, 0x2F, 0x30, 0xFF)}   # Spit Fire, Magma Bomb, Megaton Punch
+METALETEMON = ((9000, 20000, 700, 600, 480, 400, 9999), (0x30, 0x32, 0x38, 0x3B), (35, 35, 30, 0))
+# Megaton Punch, Buster Dive, Thunder Justice, finisher Dark Network & Concert Crush (92); MP for 60 picks of Thunder
+# Justice (330 a pick)
+BOSS_AT = F.ARENA                     # the factory's boss spot: open floor, out of reach of spawn 0
+PLAN = {   # row: [(role, species, (x, z), group, line)], slot by slot; a pair shares a group
+    244: [("regular", 80, (-2000, -300), 1, "This aint a tour."), ("regular", 80, (-1500, -300), 1, "Boss says scram."),
+          ("regular", 89, (1700, -1700), 2, "Wrong door pal."), ("regular", 89, (2200, -1700), 2, "You lost or something?")],
+    245: [("regular", 80, (-2400, -600), 1, "Keep your hands off."), ("regular", 80, (-1900, -600), 1, "Nothing to see here."),
+          ("regular", 89, (1800, -600), 2, "Got bits? Hand em over."), ("regular", 89, (2300, -600), 2, "Who let you in?")],
+    246: [("regular", 80, (-2000, -2600), 1, "This loot aint yours."), ("regular", 80, (-1500, -2600), 1, "Turn around. Slowly."),
+          ("regular", 89, (1500, -2400), 2, "Boss hates visitors."), ("regular", 89, (2000, -2400), 2, "Last chance pal.")],
+    250: [("boss", 65, BOSS_AT, 0, None),
+          ("regular", 89, (-2200, -1000), 1, "Boss is busy. Beat it."), ("regular", 89, (-1700, -1000), 1, "You wanna dance?")],
+    251: [("regular", 80, (800, -300), 1, None), ("boss", 65, (-1400, 100), 0, None)],
+}
+SHOWN = {(250, 0): False, (251, 0): False, (251, 1): True}   # (row, slot): placed only while RECRUIT_TRIGGER is this
+BOSS_LINES = ("So. You found my stash.", "Nobody walks out with it.")
+EXIT_PAGES = (("Fine. Fine! You win.", "Take the stash. All of it.", "I need a new line of work."),
+              ("Find me in town. Back room.", "Bring bits. Lots of bits."))
+FULL_LINES = ("Your bag is stuffed kid.",
+              E.dialog_text(["Needs "]) + b"\x04" + bytes([HAUL_SCRATCH]) + E.dialog_text([" free slots."]),
+              "Clear room. Then beat me.")
+STACK_LINES = ("You got too much of that.", "Use some up.", "Then beat me again.")
+PURSE_LINES = ("Your purse is stuffed.", "Spend some bits first.", "Then beat me again.")
+HINT = ("Looking for the boss?", "Big canyon. Way down deep.", "Past the rock fall. Shh.")   # no stock place name
 
 
-def cast(rung):
-    """[Rec] of the proof screen for CAST_LADDER rung `rung` (1-based): the boss in slot 0, goons after. Goons take
-    autotalk 2 (never fire); species 125 has no battle anims, so it is a worker: it walks and never fights."""
-    out = []
-    for slot, sp in enumerate(CAST_LADDER[rung - 1]):
-        sid = 5 + slot                       # scriptId: stock numbers talk sections 5..12 by slot
-        if slot == 0:
-            stats, moves, weights = METALETEMON
-            words = F.fighter(sp, BOSS_AT, sid, stats, moves, weights, (3400, BOSS_AT[1]), F.RANGE["boss"])
-            out.append(F.Rec(sp, slot, sid, "boss", (BOSS_AT[0], 0, BOSS_AT[1]), words))
-            continue
-        at = GOON_AT[slot - 1]
-        if sp == 125:
-            words = F.worker(sp, at, (at[0], at[1] + 600), sid)
-            out.append(F.Rec(sp, slot, sid, "worker", (at[0], 0, at[1]), words))
-        else:
-            stats, moves, weights = GOON[sp]
-            words = F.fighter(sp, at, sid, stats, moves, weights, (3400 if at[0] > 0 else -3400, at[1]), F.RANGE["regular"])
-            out.append(F.Rec(sp, slot, sid, "regular", (at[0], 0, at[1]), words))
+def make_cast():
+    """{row: [Rec]} from PLAN: every record a fighter (followMode 2, it stands and faces you; scriptId 5 + slot, as stock
+    numbers talk sections), running off toward the nearer side wall when beaten."""
+    out = {}
+    for row, plan in PLAN.items():
+        out[row] = []
+        for slot, (role, sp, at, group, _) in enumerate(plan):
+            stats, moves, weights = METALETEMON if sp == 65 else (GOON[0], GOON_MOVES[sp], GOON[1])
+            words = F.fighter(sp, at, 5 + slot, stats, moves, weights, (3400 if at[0] > 0 else -3400, at[1]), F.RANGE[role])
+            out[row].append(F.Rec(sp, slot, 5 + slot, role, (at[0], 0, at[1]), words, group))
     return out
+
+
+CAST = make_cast()
 
 
 # ---- the five scenes ------------------------------------------------------------
@@ -367,10 +401,13 @@ def floor_traces(prims):
     return [(q["c"][0], q["c"][2], q["r"][0], q["r"][2]) for q in prims if q["mat"] == "trace" and q["c"][1] == -1]
 
 
+FORWARD = {244: 245, 245: 246, 246: 250}   # the way on, BMHD1 to BMHD4; BMHD4 and the back room have none
+
+
 def warps(i):
     """The factory's convention (INTERNALS 3.4): slot 0 the forward arrival (cell 110 back: the host's new slot for
     BMHD1 and the back room, else the previous screen's slot 2), slot 1 where a save resumes (the host's return spawn;
-    no cell is 111), slot 2 the back arrival (cell 112 on to the next screen's slot 0) where there is a doorway."""
+    no cell is 111), slot 2 the back arrival (cell 112 on to FORWARD's row, its slot 0) where there is a doorway."""
     w = np.zeros((6, 10), np.int16)
     w[4:, :] = -1
     who = TOWN if i == ROOM else HOST
@@ -378,17 +415,18 @@ def warps(i):
     w[:, 0] = F.SPAWN0 + (0x800,) + back
     w[:, 1] = who["spawn"] + (who["row"], who["save_exit"])     # dw_newmaps.c reads this
     door = SCENES[i]()[1]
+    assert (door is None) == (ROWS[i] not in FORWARD), "%s: a doorway exactly where there is a way on" % NAMES[i]
     if door:
-        w[:, 2] = (door[0], 0, F.SPAWN2_Z, 0, ROWS[i + 1], 0)
+        w[:, 2] = (door[0], 0, F.SPAWN2_Z, 0, FORWARD[ROWS[i]], 0)
     return w
 
 
-def make_screen(i, rung=PROOF_RUNG):
+def make_screen(i):
     door = SCENES[i]()[1]
     strips = {110: F.strip_back}
     if door is not None:
         strips[112] = lambda x, z, door=door: F.in_door(x, z, door) & (z > F.ZB)
-    recs = cast(rung) if i == PROOF else []
+    recs = CAST[ROWS[i]]
     return Screen(name=NAMES[i].lower(), row=ROWS[i], vp=F.VP, vr=F.VR, h=F.H_PROJ, grid=F.GRID, paint=F.PAINT,
                   lights=F.LIGHTS, labels=LABELS, ground=GROUND, mats=MATS, flat=FLAT, fg_mats=FG_MATS, painted_props=(),
                   floor=F.floor_fn(door), strips=strips, warps=warps(i), regions=(-1,) * 8 if i == ROOM else F.REGIONS,
@@ -445,10 +483,11 @@ def check_screen(i, scr, grid, flat=None):
         assert (grid[r - 6:r + 7, c - 6:c + 7] == 0).all() and \
             np.hypot(BOSS_AT[0] - F.SPAWN0[0], BOSS_AT[1] - F.SPAWN0[2]) > F.RANGE["boss"] + 300, \
             "BMHD4 needs an open arena out of the boss's reach of spawn 0"
-    for rec in scr.records:                          # nothing that fights within reach of the arrival (docs/GAME.md 6)
+    for rec in scr.records:                          # nothing that fights within reach of an arrival (docs/GAME.md 6)
         w = struct.unpack_from("<9h", rec)           # species, followMode (1: a worker, never fights), x, y, z, .., range
-        assert w[1] == 1 or np.hypot(w[2] - F.SPAWN0[0], w[4] - F.SPAWN0[2]) > w[8] + 300, \
-            "%s: the %d at (%d, %d) is within its range + 300 of spawn 0" % (NAMES[i], w[0], w[2], w[4])
+        for x, z, _ in spots:
+            assert w[1] == 1 or np.hypot(w[2] - x, w[4] - z) > w[8] + 300, \
+                "%s: the %d at (%d, %d) is within its range + 300 of the spawn at (%d, %d)" % (NAMES[i], w[0], w[2], w[4], x, z)
 
 
 def scene_labels(i, frame=None):
@@ -474,13 +513,13 @@ def painted_map(i, rgb):
 
 
 @functools.lru_cache(None)
-def built(i, rung=PROOF_RUNG):
+def built(i):
     """Screen i's grid, MAP and TFS, the backdrop's idx and day palette, its foreground sprites (rects; n8 their texture
     pages, MAP_ENTRIES' TIM count), and the art's ground IoU and trace share (None when flat). From its painted art when
     there is one (as the factory's: the collision fitted to the art, racks and the counter cut into foreground
     sprites), else from the flat guide. Traces and their plates are decoration on a surface: they are in the guide and
     the labels, never in the collision."""
-    scr, prims = make_screen(i, rung), SCENES[i]()[0]
+    scr, prims = SCREENS[i], SCENES[i]()[0]
     solid = [q for q in prims if not decoration(q)]
     painted = fg = iou = share = lit = flat = None
     if os.path.exists(ART % (i + 1)):
@@ -539,11 +578,10 @@ def spike_talk(at, owner):
     switch on that pstat, the switches sharing one setter per species id, then sets 92 = 3 and ends: dw_market.c
     starts the evolution once the script is over. "Never mind" and Triangle end, and so does any open result but 0
     (pstat 93: an Ultimate, a Sukamon, nothing at the next level; Task 6 gives each its line) and an empty entry (0xFF
-    takes the switch's last entry, which ends), so nothing evolves without a species.
-    With pstat BOX_PSTAT = 1 (a test pokes it) it shows the box_size boxes instead, see box_test."""
-    gate = len(if_pstat(0, 0, 0, 0))
+    takes the switch's last entry, which ends), so nothing evolves without a species. Since Task 5 it is MetalEtemon's
+    talk in the back room, until Task 6's service replaces it."""
     say = E.say(owner, [LINE, "Pick one. Any one."])
-    req = at + gate + len(say)
+    req = at + len(say)
     loop = req + 4
     sel = loop + 4 + 2 * len(if_pstat(0, 0, 0, 0)) + 2
     rows = [bytes([7, NAME_PSTAT + k]) for k in range(PAGE)] + ["Never mind"]
@@ -551,7 +589,7 @@ def spike_talk(at, owner):
     sw = [end + 2 + k * (4 + 2 * (N_SPECIES + 1)) for k in range(PAGE)]   # an entry per id, then 0xFF and up: end
     setter = lambda sp: sw[-1] + 4 + 2 * (N_SPECIES + 1) + 8 * sp
     tail = setter(N_SPECIES)
-    s = (if_pstat(BOX_PSTAT, 0, 1, tail + 6) + say + bytes([0x1E, 0, REQ_PSTAT, 1]) + b"\x67\x00\x01\x00"
+    s = (say + bytes([0x1E, 0, REQ_PSTAT, 1]) + b"\x67\x00\x01\x00"
          + if_pstat(REQ_PSTAT, 1, 0, loop) + if_pstat(RESULT_PSTAT, 1, 0, end) + bytes([0x1B, 0xFF])
          + selection(rows, sw + [end], b"\xfe\x00")
          + b"".join(bytes([0x18, NAME_PSTAT + k]) + struct.pack("<H%dH" % (N_SPECIES + 1), N_SPECIES + 1,
@@ -559,71 +597,79 @@ def spike_talk(at, owner):
          + b"".join(bytes([0x1E, 0, PICK_PSTAT, sp, 0x16, 0]) + struct.pack("<H", tail) for sp in range(N_SPECIES))
          + bytes([0x1E, 0, REQ_PSTAT, 3, 0xFE, 0]))
     assert len(s) == tail + 6 - at and s[end - at:end - at + 2] == b"\xfe\x00" and s[sw[0] - at] == 0x18
-    return s + box_test(tail + 6, owner)
+    return s
 
 
-def box_test(at, owner):
-    """box_size (plan Task 2), for offset `at`: boxes of 3, 4, 5 and 6 entries, first under no speaker (0xFF), then under
-    `owner`, whose name takes the box's first row. Entry k of a box of n writes k into pstat 60 + n (no speaker) or
-    70 + n (named), then the next box follows; Triangle goes to the next box too. A spike-only test path: Task 5 replaces
-    this talk."""
-    out = b""
-    for who, base in ((0xFF, 60), (owner, 70)):
-        for n in BOX_SIZES:
-            sel_at = at + len(out) + 2
-            rows = ["Entry %d" % (k + 1) for k in range(n)]
-            nxt_len = len(selection(rows, [0] * n, b"\x16\x00\x00\x00"))
-            picks = [sel_at + nxt_len + 8 * k for k in range(n)]
-            nxt = picks[-1] + 8
-            out += (bytes([0x1B, who]) + selection(rows, picks, b"\x16\x00" + struct.pack("<H", nxt))
-                    + b"".join(bytes([0x1E, 0, base + n, k, 0x16, 0]) + struct.pack("<H", nxt) for k in range(n)))
-            assert at + len(out) == nxt
-    return out + b"\xfe\x00"
+def boss_talk(rec, at):
+    """MetalEtemon's talk section on BMHD4, at offset `at`: his lines, then a fight of him alone, fleeable and predefined
+    (gen_factory.talk_section). A flee or a loss never comes back here. A win clears 0xFA and pays his haul once, all or
+    nothing, as the glade's (docs/GAME.md 6.2, E.haul_tail): HAUL_ITEMS and HAUL_BITS, refused whole for a full bag, a
+    full stack or a full purse, every box in his voice. Only a haul paid sets RECRUIT_TRIGGER, so a refused one leaves
+    him to be fought again."""
+    head = F.talk_section(ROWS[PROOF], rec, CAST[ROWS[PROOF]], BOSS_LINES)
+    assert head.endswith(b"\xfe\x00")
+    head = head[:-2]                                 # the win path: 0xFA cleared, then the haul
+    return head + E.haul_tail(at + len(head), RECRUIT_TRIGGER, HAUL_ITEMS, HAUL_BITS, EXIT_PAGES, FULL_LINES, STACK_LINES,
+                              PURSE_LINES, HAUL_SCRATCH, owner=rec.script_id)
 
 
-def dg_script(i, rung=PROOF_RUNG):
-    """Screen i's DG script: the arrival section clears 0xFA (a fled predefined fight leaves it set). BMHD4 adds
-    MetalEtemon's talk section, the service spike (spike_talk); the fights and the other talks are Task 5's."""
-    if i != PROOF:
-        s = struct.pack("<HHH", 8, 0xFE, 8) + b"\xff\xff" + F.ARRIVAL
-        assert len(s) <= 0x4000
-        return s
-    boss = cast(rung)[0]
-    head = 2 + 4 * 2 + 2
-    body = F.ARRIVAL
-    table = struct.pack("<HHHH", 0xFE, head, boss.script_id, head + len(body))
-    body += spike_talk(head + len(body), boss.script_id)
+def dg_script(i):
+    """Screen i's DG script: the section table, the arrival section (0xFE: it clears 0xFA, which a fled predefined fight
+    leaves set) and a talk section per record. A goon's is its fight (gen_factory.talk_section) and MetalEtemon's on
+    BMHD4 his fight and haul (boss_talk); in the back room the goon gives his hint and MetalEtemon the spike talk."""
+    row, recs = ROWS[i], CAST[ROWS[i]]
+    head = 2 + 4 * (1 + len(recs)) + 2
+    table, body = struct.pack("<HH", 0xFE, head), F.ARRIVAL
+    for r in recs:
+        at = head + len(body)
+        table += struct.pack("<HH", r.script_id, at)
+        if i == ROOM:
+            body += spike_talk(at, r.script_id) if r.role == "boss" else E.say(r.script_id, HINT) + b"\xfe\x00"
+        elif r.role == "boss":
+            body += boss_talk(r, at)
+        else:
+            body += F.talk_section(row, r, recs, [PLAN[row][r.slot][4]])
     s = struct.pack("<H", head) + table + b"\xff\xff" + body
     assert len(s) <= 0x4000
     return s
 
 
-def section(i, at, rung=PROOF_RUNG):
+def section(i, at):
     """Row i's MAPHEAD section at MAPHEAD offset `at`: bind the script, pstat 0xF5 and the music (BGM), load each
-    species, place each record (autotalk 0 for the boss, 2 for the rest). No jumps yet, so `at` changes nothing; a
-    jumping section (Task 5's IFs) must build its targets from it, as gen_factory.section does."""
-    recs = cast(rung) if i == PROOF else []
+    species, place each record (autotalk 0: confirm talks). A record in SHOWN sits, with its species' load, in the IF
+    of docs/GAME.md 4.3 on RECRUIT_TRIGGER, which jumps past it (an offset from MAPHEAD's start) unless the trigger
+    stands as SHOWN says: on row 250 MetalEtemon until he is recruited; in the back room the goon until then, he after."""
+    row, recs = ROWS[i], CAST[ROWS[i]]
     _, pstat, font, _ = BGM[i == ROOM]
-    return (bytes([0xFB, 0]) + struct.pack("<HH", SCRIPTS[i], ROWS[i]) + bytes([0x1E, 0, 0xF5, pstat, 0x5D, font])
-            + b"".join(bytes([0x46, sp]) for sp in dict.fromkeys(r.species for r in recs))
-            + b"".join(bytes([0x47, r.species, r.slot, 0 if r.role == "boss" else 2]) for r in recs) + b"\xfe\x00")
+    head = bytes([0xFB, 0]) + struct.pack("<HH", SCRIPTS[i], row) + bytes([0x1E, 0, 0xF5, pstat, 0x5D, font])
+    plain = [r for r in recs if (row, r.slot) not in SHOWN]
+    body = b"".join(bytes([0x46, sp]) for sp in dict.fromkeys(r.species for r in plain))
+    body += b"".join(bytes([0x47, r.species, r.slot, 0]) for r in plain)
+    for r in recs:
+        if (row, r.slot) in SHOWN:
+            assert r.species not in {p.species for p in plain}, "a hidden record's species must be its own (its load is skipped)"
+            inner = bytes([0x46, r.species, 0x47, r.species, r.slot, 0])
+            skip = at + len(head) + len(body) + 12 + len(inner)
+            body += (b"\x19\x00" + bytes([0 if SHOWN[row, r.slot] else 1, 0]) + struct.pack("<H", RECRUIT_TRIGGER)
+                     + b"\x18\x00" + struct.pack("<H", skip) + b"\x19\x00" + inner)
+    return head + body + b"\xfe\x00"
 
 
-def mh_sections(base, rung=PROOF_RUNG):
+def mh_sections(base):
     """The five row sections back to back from MAPHEAD offset `base` (SECTION_BASE: table entry 256): [(offset, bytes)]
     in ROWS order."""
     out = []
     for i in range(len(ROWS)):
-        out.append((base, section(i, base, rung)))
+        out.append((base, section(i, base)))
         base += len(out[-1][1])
     return out
 
 
-def layout(rung=PROOF_RUNG):
+def layout():
     """[(name, MMM.DAT sector, bytes)] from FIRST_SECTOR, sector-aligned: the five MAP/TFS pairs, then the five scripts."""
     out, at = [], FIRST_SECTOR
-    blobs = [("%s.%s" % (n, ext), built(i, rung)[ext.lower()]) for i, n in enumerate(NAMES) for ext in ("MAP", "TFS")]
-    blobs += [("%s.DG" % n, dg_script(i, rung)) for i, n in enumerate(NAMES)]
+    blobs = [("%s.%s" % (n, ext), built(i)[ext.lower()]) for i, n in enumerate(NAMES) for ext in ("MAP", "TFS")]
+    blobs += [("%s.DG" % n, dg_script(i)) for i, n in enumerate(NAMES)]
     for name, blob in blobs:
         out.append((name, at, blob))
         at += sectors(blob)
@@ -634,13 +680,10 @@ def layout(rung=PROOF_RUNG):
 # ---- package -----------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--proof", type=int, default=PROOF_RUNG, choices=range(1, len(CAST_LADDER) + 1),
-                    help="the CAST_LADDER rung on row 250")
     ap.add_argument("--bin", default=os.path.join(ROOT, "disc", "Digimon World (USA).bin"))
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--check", action="store_true", help="build in memory and compare with the committed package")
     a = ap.parse_args()
-    rung = PROOF_RUNG if a.check else a.proof
 
     f = open(a.bin, "rb")
     listing = []
@@ -662,7 +705,7 @@ def main():
     for n in NAMES:
         for ext in ("MAP", "TFS", "DG"):
             assert "%s.%s" % (n, ext) not in table and "%s.%s" % (n, ext) not in files, "%s.%s is on the disc" % (n, ext)
-    lay = layout(rung)
+    lay = layout()
     page = re.search(r"#define MARKET_PAGE (\d+)", open(os.path.join(ROOT, "dw_market.c"), encoding="utf-8").read())
     assert page and int(page.group(1)) == PAGE, "dw_market.c's MARKET_PAGE must equal PAGE (%d)" % PAGE
     assert files["MMM.DAT"] == (F.MMM_LBA, F.MMM_SECTORS * 2048)
@@ -692,17 +735,37 @@ def main():
     dg, dg_base = rd("DG.SCN"), files["DG.SCN"][0] * 2048
     assert struct.unpack_from("<I", dg, 222 * 4)[0] == len(dg) and min(SCRIPTS) > max(F.SCRIPTS + (F.GLADE_SCRIPT,))
     # the sections: in the table's unread tail, every offset a u16, and no entry from FIRST_UNREAD_ID up is a real offset
-    placed = mh_sections(SECTION_BASE, rung)
+    placed = mh_sections(SECTION_BASE)
     sections = b"".join(s for _, s in placed)
     assert SECTION_BASE + len(sections) <= TABLE_END and TABLE_END - 1 <= 0xFFFF, "the sections must fit before entry 512"
     entries = struct.unpack_from("<512I", dg)
     assert not [k for k in range(FIRST_UNREAD_ID, 512) if 0 < entries[k] <= len(dg)], "a table entry >= 227 is a real offset"
     tail = dg[SECTION_BASE - TABLE_AT:][:len(sections)]
-    # the cast: species that can fight, moves they can use; the heap is what the ladder measures, so not judged here
+    # the cast: species that can fight, moves they can use (every check of check_cast); the heap of what loads at once,
+    # each side of the recruit apart: the factory's budget, or for row 250 before it Task 1's rung, run in game
     from dw_tables import Disc
     disc = Disc(a.bin)
-    heap = F.check_cast(disc, {ROWS[PROOF]: cast(rung)}, budget=None)[ROWS[PROOF]]
-    print("rung %d %s: heap estimate %d B (factory rule %d, heap 197,520)" % (rung, CAST_LADDER[rung - 1], heap, F.HEAP_BUDGET))
+    F.check_cast(disc, CAST, budget=None)
+    heaps = {}
+    for row in ROWS:
+        for recruited in (False, True):
+            on = [r for r in CAST[row] if SHOWN.get((row, r.slot), recruited) == recruited]
+            heaps[row, recruited] = F.heap_estimate(row, disc, on)
+            assert heaps[row, recruited] <= (PROOF_HEAP if (row, recruited) == (ROWS[PROOF], False) else F.HEAP_BUDGET), \
+                "row %d%s: heap estimate %d B" % (row, " recruited" if recruited else "", heaps[row, recruited])
+    print("heap estimates (budget %d B, row 250 %d B): %s" % (F.HEAP_BUDGET, PROOF_HEAP, ", ".join(
+        "%d%s %d" % (row, "+" if rec else "", h) for (row, rec), h in heaps.items())))
+    # the prices' and the haul's items, by their names in the disc's item table (ids ship, names do not)
+    names = [cstr(F.ITEM_PARA + 32 * k) for k in range(128)]
+    for item, name in ITEM_NAMES:
+        assert names.index(name) == item, "%s is item %d, not %d" % (name, names.index(name), item)
+    assert names[23:29] == [n for _, n in F.REWARD_NAMES[1:]], "items 23-28 are not the six stat chips: %s" % names[23:29]
+    # a flee from BMHD1 lands on GCAN07, whose arrival leaves pstat 0xFA set: dw_market.c clears it there, which is safe
+    # only while GCAN07's own script never writes 0xFA
+    host_script = struct.unpack_from("<H", mh, struct.unpack_from("<H", mh, ptr[HOST["row"]] + 2)[0] + 2)[0]
+    assert b"\x1e\x00\xfa" not in dg[entries[host_script]:entries[host_script + 1]], "GCAN07's script writes pstat 0xFA"
+    c_row = re.search(r"#define HOST_ROW (\d+)", open(os.path.join(ROOT, "dw_market.c"), encoding="utf-8").read())
+    assert c_row and int(c_row.group(1)) == HOST["row"], "dw_market.c's HOST_ROW must be %d" % HOST["row"]
     # the saves: each package row range in dw_newmaps.c's k_maps, naming its host
     src = open(os.path.join(ROOT, "dw_newmaps.c"), encoding="utf-8").read()
     for first, last, who in ((ROWS[0], ROWS[2], HOST), (ROWS[PROOF], ROWS[PROOF], HOST), (ROWS[ROOM], ROWS[ROOM], TOWN)):
@@ -771,7 +834,6 @@ def main():
     out = ["# The Black Market. Generated by tools/gen_market.py: regenerate rather than hand-editing, so every guard stays",
            "# byte-exact. assets/ is this port's own maps and scripts (no game art or data); regenerating means updating",
            "# MOD_PAYLOADS in tools/verify_setup_package.py.",
-           "# Row 250's cast is rung %d of CAST_LADDER." % rung,
            "format_version = 13", 'id = "%s"' % PACKAGE, 'version = "1.0.0"', 'name = "New Maps: Black Market"',
            'author = "DigimonWorldRecomp"',
            'description = "MetalEtemon\'s hideout and his File City back room, built from this port\'s own art and '
@@ -779,7 +841,7 @@ def main():
            'resolver = "declarative"', 'save_compatibility = "isolated"', "",
            "[[target]]", 'game_id = "SLUS-01032"', 'disc_sha256 = "%s"' % disc_sha, "",
            "[[feature]]", 'id = "%s"' % FEATURE, 'name = "Black Market"',
-           'description = "MetalEtemon\'s hideout and his back room. Work in progress: nobody fights yet. Find the '
+           'description = "MetalEtemon\'s hideout and his back room. Work in progress: his service is not sold yet. Find the '
            'hideout at the dead end of Great Canyon\'s bottom area, past the heap of cut stone blocks at the foot of the '
            'cliff; the back room is through the door in the Secret Item Shop\'s left wall. Needs the '
            'exact disc image listed in DISC.md."',
@@ -793,7 +855,7 @@ def main():
                 'sha256 = "%s"' % hashlib.sha256(blob).hexdigest(), ""]
     patches = []
     for i, row in enumerate(ROWS):
-        entry = NAMES[i].encode().ljust(10, b"\0") + bytes([built(i, rung)["n8"], 0, 0xC0 | BGM[i == ROOM][3], 0, 0,
+        entry = NAMES[i].encode().ljust(10, b"\0") + bytes([built(i)["n8"], 0, 0xC0 | BGM[i == ROOM][3], 0, 0,
                                                              LOADING[i == ROOM]])
         patches.append(("MAP_ENTRIES[%d] = %s" % (row, NAMES[i]), patch("main_exe", F.MAP_ENTRIES + row * 16, bytes(16), entry)))
     patches.append(("MAPHEAD sections in SCRIPT_OFFSET_TABLE entries 256+ (DG.SCN 0x%x, MAPHEAD offset 0x%x)"
@@ -835,15 +897,17 @@ def main():
     camera = dict(vp=F.VP.tolist(), vr=F.VR.tolist(), h=F.H_PROJ, gw=F.GRID[0], gh=F.GRID[1])
     host = lambda who: dict(row=who["row"], exit=who["warp"], spawn=list(who["spawn"][:3]), save_exit=who["save_exit"],
                             file=who["file"], strip=list(E.cell_centre(who["cells"][0][1], who["cells"][1][len(who["cells"][1]) // 2])))
-    spec = dict(rung=rung, species=list(CAST_LADDER[rung - 1]), row=ROWS[PROOF], name=NAMES[PROOF], heap_estimate=heap,
+    rec = lambda row, r: dict(species=r.species, slot=r.slot, script=r.script_id, role=r.role, group=r.group,
+                              at=[r.xyz[0], r.xyz[2]], hp=r.words[11], bits=r.words[19], record=list(r.words),
+                              when=[RECRUIT_TRIGGER, SHOWN[row, r.slot]] if (row, r.slot) in SHOWN else None)
+    spec = dict(row=ROWS[PROOF], name=NAMES[PROOF], heap_estimate=heaps[ROWS[PROOF], False],
                 section_base=SECTION_BASE, sections=sections.hex(), section_at=placed[PROOF][0],
-                page=PAGE, req_pstat=REQ_PSTAT, name_pstat=NAME_PSTAT, pick_pstat=PICK_PSTAT, box_pstat=BOX_PSTAT,
-                box_sizes=list(BOX_SIZES), camera=camera, spawn=list(F.SPAWN0),
-                cast=[dict(species=r.species, slot=r.slot, script=r.script_id, role=r.role, at=[r.xyz[0], r.xyz[2]],
-                           hp=r.words[11], bits=r.words[19], record=list(r.words)) for r in cast(rung)],
+                page=PAGE, req_pstat=REQ_PSTAT, name_pstat=NAME_PSTAT, pick_pstat=PICK_PSTAT, camera=camera,
+                spawn=list(F.SPAWN0), cast=[rec(ROWS[PROOF], r) for r in CAST[ROWS[PROOF]]],
+                haul=dict(trigger=RECRUIT_TRIGGER, items=[list(x) for x in HAUL_ITEMS], bits=HAUL_BITS, exit=EXIT_PAGES[0][0]),
                 host=host(HOST), town=host(TOWN), screens=[])
     for i, name in enumerate(NAMES):
-        b, d = built(i, rung), os.path.join(out_dir, name.lower())
+        b, d = built(i), os.path.join(out_dir, name.lower())
         os.makedirs(d, exist_ok=True)
         Image.fromarray(F.pal(b["day"])[b["idx"]]).save(os.path.join(d, "backdrop_day.png"))
         Image.fromarray(F.overlay(b["scr"], b["grid"], F.pal(b["day"])[b["idx"]])).save(os.path.join(d, "collision_overlay.png"))
@@ -852,7 +916,8 @@ def main():
             row=ROWS[i], name=name, spawn=[[int(v) for v in w[:3, k]] if w[4, k] >= 0 else None for k in range(3)],
             strip_back=strip_targets(i)[110], strip_fwd=strip_targets(i).get(112),
             walk=[deep_floor(b["grid"], t) for t in SCENES[i]()[2]], camera=camera,
-            backdrop=os.path.join(d, "backdrop_day.png"), **({"fg": dict(count=len(b["rects"]))} if b["rects"] else {})))
+            backdrop=os.path.join(d, "backdrop_day.png"), cast=[rec(ROWS[i], r) for r in CAST[ROWS[i]]],
+            **({"fg": dict(count=len(b["rects"]))} if b["rects"] else {})))
         print("%s: %s, walkable cells %d, strips %s, colours %d, foreground sprites %d (%d pages), MAP %d B, TFS %d B" % (
             name, "flat guide" if b["iou"] is None else "painted, ground IoU %.3f, trace %.1f%% (lit %.1f%%)" % (
                 b["iou"], 100 * b["share"], 100 * b["lit"]),

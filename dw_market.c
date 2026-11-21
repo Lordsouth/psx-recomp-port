@@ -45,6 +45,10 @@
 #define HAS_USED_EVOITEM  0x80134E52u
 #define IS_SCRIPT_PAUSED  0x80134FF4u /* 1: no script running */
 
+#define CURRENT_SCREEN    0x80134DA8u
+#define P_PREDEFINED 0xFA             /* 1: the next fight is predefined (docs/GAME.md 6.1) */
+#define HOST_ROW 42                   /* GCAN07, the hideout's host: tools/gen_market.py's HOST (it asserts this) */
+
 #define SUKAMON 0x27
 #define N_SPECIES 0xB4                /* loadMMD rejects type >= 0xB4 */
 #define STOCK_BOUND 61                /* the shortest stock type-indexed partner table, EVOCHART_ICONS (INTERNALS 4.1) */
@@ -84,6 +88,11 @@ static void put_page(const uint8_t* list, int n, int first) {
 
 static void market_vblank(void) {
     uint8_t list[N_SPECIES];
+    /* A flee from a goon's predefined fight on BMHD1 lands on GCAN07, whose arrival leaves pstat 0xFA set (every market
+     * screen's own arrival clears it): with no script running it is stale there, so the next fight is not hijacked. */
+    if (psx_mod_game_started() && psx_mod_read_byte(CURRENT_SCREEN) == HOST_ROW && pstat(P_PREDEFINED) == 1
+        && psx_mod_read_word(IS_SCRIPT_PAUSED) == 1)
+        set_pstat(P_PREDEFINED, 0);
     const uint8_t req = psx_mod_game_started() ? pstat(P_REQ) : 0;
     if (req != 1 && req != 2)
         return;

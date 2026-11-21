@@ -623,16 +623,18 @@ def built(i):
 ARRIVAL = bytes.fromhex("1e00 fa00 fe00")       # pstat 0xFA = 0, end: a fled predefined fight never clears it
 
 
-def talk_section(row, rec):
+def talk_section(row, rec, recs=None, lines=None):
     """A fighter's talk section (docs/GAME.md 4.10, 6, 6.1): it speaks one line, the box closes, a frame passes, then
     a predefined fight of its group (0xFB..0xFD: their script ids, 0xFF padded) starts. A flee or a loss never comes
-    back here; a win goes on: a guardian sets its trigger, and 0xFA goes back to 0."""
-    ids = [r.script_id for r in CAST[row] if r.role == rec.role and r.group == rec.group] if rec.role == "regular" \
+    back here; a win goes on: a guardian sets its trigger, and 0xFA goes back to 0. recs, lines: another map's screen
+    and the fighter's lines (gen_market.py), else CAST[row] and LINES."""
+    recs = CAST[row] if recs is None else recs
+    ids = [r.script_id for r in recs if r.role == rec.role and r.group == rec.group] if rec.role == "regular" \
         else [rec.script_id]
     assert rec.script_id in ids and len(ids) <= 3
     ids += [0xFF] * (3 - len(ids))
     win = (b"\x1c\x00" + struct.pack("<H", GUARD_TRIGGER[row]) if rec.role == "guardian" else b"") + ARRIVAL
-    return (say(rec.script_id, [LINES[rec.species]]) + bytes.fromhex("2700 6700 0100 1e00 fa01")
+    return (say(rec.script_id, lines or [LINES[rec.species]]) + bytes.fromhex("2700 6700 0100 1e00 fa01")
             + b"".join(bytes([0x1E, 0, 0xFB + k, v]) for k, v in enumerate(ids)) + b"\x66\x00" + win)
 
 

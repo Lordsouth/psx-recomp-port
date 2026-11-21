@@ -516,7 +516,7 @@ Still to do:
 - NPCs and items. Anything the DG script sets persists on shared cards and must
   be inert with the mod off. Audit trigger ids with `tools/scan_trigger_ids.py`, but
   it sees only scripts, so it calls the bands C owns free (`docs/GAME.md` 4.8). Ids
-  631-639 and 641-649 are free of scripts, C and plugins (627-630 are the new maps')
+  632-639 and 641-649 are free of scripts, C and plugins (627-631 are the new maps')
 
 **The boss's haul.** The glade's win path pays a haul once (GAME.md 7.17): five of each stat chip, five each of two top
 medicines and 60,000 bits. `gen_newmap.py`'s `HAUL` is the one table to tune (item id, amount, the dw_decomp name symbol
@@ -692,24 +692,24 @@ place (below).
   new maps on together: `walk --dw15 --with-glade` and `verify_newmap.py run1 --map glade --dw15 --with-factory` PASS.
   After them, on stock: `walk`, `fights` and `boss` PASS (ports 6641-6643), the new confirm and paid-line checks included.
 
-### 3.5 The Black Market (proof screen and service spike, verified in game, 2026-11-21)
+### 3.5 The Black Market (screens, fights and service spike, verified in game, 2026-11-21)
 
 MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-235) and his File City back room (row
 251, `BMBR1`, id 236), built by `tools/gen_market.py` into `mods/preloaded/packages/dw.newmaps.market` (feature
 `market`, plugin `dw.newmaps.market`, `conflicts = ["dw.1_5/dw15"]` until its 1.5 edition exists). So far the proof
-screen (plan `2026-11-21-black-market.md`, Task 1), the service spike on it (Task 2), the route (Task 3) and its
-painted art (Task 4) exist.
+screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), the route (Task 3), its painted art
+(Task 4) and the fights, haul and recruit (Task 5) exist.
 
 - **Row sections in the DG table's tail.** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
   on 1.5), so they live in `SCRIPT_OFFSET_TABLE` entries 256-511, from MAPHEAD offset `SECTION_BASE` 0x65A8 (GAME.md 4.1).
   The writes are one guarded patch of DG.SCN at file offset 0x400 (its expected bytes are the stale ASCII read from the
   disc) and one MAPHEAD row pointer per row. The generator asserts the sections end before entry 512, every offset fits
   a u16, no table entry from 227 up is an offset into DG.SCN, and the rows are empty and hold the stock filler. A section
-  that jumps must be built knowing its offset, as the factory's guardians are; row 250's has no jump.
+  that jumps is built knowing its offset, as the factory's guardians are: rows 250 and 251 jump (the recruit IFs below).
 - **Files and scripts** in MMM.DAT from sector 1016, sector-aligned: the MAP/TFS pairs, then the scripts. `dw_newmaps.c`
   serves them from `dw_market_files.inc` and `dw_market_scripts.inc`, included after the factory's tables, and lists
   the plugin in `DW_FILE_PLUGINS` and the `getScript` registrations. Order from sector 1016: BMHD1..BMHD4 and BMBR1's
-  MAP/TFS pairs (sectors 1016-2010), then their scripts as ids 232-236 (2011-2016; BMHD4's spike talk takes two).
+  MAP/TFS pairs (sectors 1016-2175), then their scripts as ids 232-236 (2176-2181; BMBR1's spike talk takes two).
 - **The route** (Task 3). Five flat guides, each the factory's hall (`gen_factory.hall`, its pipes relabelled `wall`)
   on the glade's camera and a 6x4 grid: BMHD1 a vault entrance (racks down the left wall, loot crates, doorway back
   right), BMHD2 a rack hall (doorway back left), BMHD3 a loot store (doorway straight ahead), BMHD4 the boss chamber
@@ -731,7 +731,7 @@ painted art (Task 4) exist.
   exits leave by script, so it need only hold a stock spawn; and every stock record of a
   host kept out of contact with the return spawn (GAME.md 3.1). Music and sound bank: Ogre Fortress's (OGRE00) for the
   hideout, the Secret Item Shop's for the back room, each asserted to be the one `SET_PSTAT 245` and `SET_BGM` its row
-  sets. `dw_newmaps.c` has three `k_maps` entries for the package and one callback over them (GAME.md 9.3), and
+  sets. `dw_newmaps.c` has three `k_maps` entries for the package and one callback over every entry of its plugin (GAME.md 9.3), and
   `check_dw15_compat.py` lists the market as an owner of the `createSavegameChecksum` hook. `verify_market.py walk`,
   `saves` and `off` are the factory's modes for these five screens; at a host the pad is calibrated with 9-frame steps,
   since the strip is three cells away. [run 2026-11-21, ports 7102-7110: market `walk`, `saves`, `off` and `walk
@@ -790,8 +790,40 @@ painted art (Task 4) exist.
   MetalEtemon stands at the factory boss's spot with Machinedramon's stand-in numbers and his own moves (Sonic Jab,
   Megaton Punch, Buster Dive, finisher 92). Task 1 gave him a predefined fight (`1E 00 FA 01`, 0xFB his id, 0xFC/0xFD
   empty): an open fight lets every NPC on screen roll to join (`src/main/btl.c:262-339`), and the small Goburimon
-  stand-in has no battle anims. A predefined fight plays music 0, not his own. Since Task 2 his talk is the service
-  spike (below) and the fight is gone until Task 5 builds it; the arrival still clears 0xFA.
+  stand-in has no battle anims. A predefined fight plays music 0, not his own. Task 2 swapped his talk for the service
+  spike (below); Task 5 gave him his fight back (next bullet) and moved the spike talk to the back room.
+- **Fights, haul and recruit** (Task 5; `CAST`, `PLAN`, `SHOWN`, `boss_talk` in `gen_market.py`).
+  - *Goons.* A Goburimon pair and a Fugamon pair on each of BMHD1-BMHD3 and a Fugamon pair beside MetalEtemon on BMHD4,
+    each a factory regular (3.4): a Guardromon's numbers with its own moves, autotalk 0, one thug line, then a fleeable
+    predefined fight of the pair (`gen_factory.talk_section`, now taking another map's records and lines). They are
+    back on every visit. Heap estimates: 140,756 B on BMHD1-3 (75,096 B read free in game), row 250 unchanged at
+    177,574 B (38,296 B free with the new load order, the Fugamon first).
+  - *A flee from BMHD1 lands on GCAN07*, whose arrival (DG script 42, section 0xFE) never clears pstat 0xFA, so the
+    next fight anywhere would run predefined with the pair's stale ids (GAME.md 6.1). `market_vblank` clears 0xFA on row
+    42 (`HOST_ROW`) when it reads 1 with no script running: a live predefined setup always has its script running, and
+    the generator asserts GCAN07's script never writes 0xFA and that `HOST_ROW` is `HOST`'s row. Without the clear,
+    `fights` read 0xFA = 1 on GCAN07 (port 7503); with it, 0 (7504).
+  - *MetalEtemon's fight* is kept predefined (0xFA = 1, 0xFB his id, 0xFC/0xFD empty), fleeable (trigger 1 clear), him
+    alone. Not predefined, the Fugamon beside him would roll to join (`src/main/btl.c:262-339`), and the music would be
+    no better: an open fight plays `ENEMY_MUSIC_MAPPING[type - 0x43]` only for types 0x43..0x6F, and his is 0x41, so it
+    would get track 1, the ordinary battle tune (`:360-377`). A predefined fight plays battle font 0x21 track 0, the
+    track stock's scripted boss fights get (TUNN02's Ogremon gang, script 26; WaruMonzaemon on OMOC08, 145; CHKA01's
+    last fights, 63; all `SET_PSTAT 250 1`). So no music hook. The goons' fights play the same track, as the factory's
+    do. Numbers: HP 9000, MP 20000, Off 700, Def 600, Speed 480, Brains 400, 9,999 bits; Megaton Punch, Buster Dive,
+    Thunder Justice, finisher 92 in slot 3. `fight_sim --market`: 50.3 % against the average Ultimate with 3 x 5000
+    heals (glade boss 80.8 %), each goon 100 %. One unpoked fight (`measure`, the default 5500/5000/600/600/450/450
+    MetalGreymon, 3 heals) was lost in 101 s with him on 5,273 HP: the partner's MP ran dry at about 60 s while his,
+    20,000, still held 12,980 [run 2026-11-21, port 7508]. So the game is harder than the sim's 50 %.
+  - *The haul* is the glade's `E.haul_tail` (now with an `owner`, so every box is his): `HAUL_ITEMS` (`PRICES[3]`'s
+    items: 5 med.recovery, 3 MP Floppy) and 100,000 bits, refused whole for a full bag, stack or purse (scratch count in
+    pstat 91), then trigger 631. His exit lines name no item and no stock place.
+  - *The recruit.* Row 250's section places MetalEtemon inside `IF trigger 631 clear`; the back room's places its hint
+    goon (a Goburimon) inside `IF 631 clear` and MetalEtemon inside `IF 631 set`. The goon does not stay once he comes:
+    with him it would be about 185 KB, more than `largest_targets` ran with. Back-room MetalEtemon's talk is the spike
+    talk until Task 6's service replaces it, so `verify_market.py`'s spike modes run there with 631 poked.
+  - `proof` mode is retired into `boss`, which checks the table tail first; the box_size path (pstat 99) is gone.
+  [run 2026-11-21: market `fights` (7504) and `boss` (7505) PASS; in the boss fight battle font 0x21, track 0,
+  `IS_PREDEFINED_BATTLE` 1, enemies exactly his slot; a flee from BMHD4 left 0xFA 0 on BMHD3.]
 - **The service hand-over** (`dw_market.c`, plugin `dw.newmaps.market`, Task 2). The script and the plugin talk through
   unsaved pstats (the plan's table: 92 request, 93 result, 94 stage, 95.. the page, 98 the pick), so a reset clears a
   half-done request and nothing needs savestate care: even the page cursor is found again from pstat 95.
@@ -812,13 +844,12 @@ painted art (Task 4) exist.
     copies its pstat into 98 through a `18` switch per slot, the switches sharing one `1E 00 62 id` setter per id 0-179.
     The talk ends without a box when open answers anything but 0 (Task 6 adds each refusal's line), and an empty entry
     (0xFF) takes each switch's 181st entry, which ends, so no species-less pick reaches the plugin.
-  - Spike-only: pstat 99 = 1 turns his talk into the box_size boxes (`box_test`). Task 5 replaces this talk.
-- **The heap ladder** (`CAST_LADDER`, `verify_market.py proof --rung N`, which also checks the table tail live: the two
-  buffers 0x61A8 apart, the sections at 0x65A8, row 250's pointer). Rung 1, MetalEtemon + Goburimon + Fugamon (estimate
+- **The heap ladder** (Task 1's `CAST_LADDER` and `verify_market.py proof --rung N`, both gone since Task 5, when `boss`
+  took over the table-tail checks: the two buffers 0x61A8 apart, the sections at 0x65A8, row 250's pointer). Rung 1, MetalEtemon + Goburimon + Fugamon (estimate
   236,008 B): the game died loading the warp, seen as a connection reset (port 6802); the heap as the cause is
   [inferred]. Rung 2, MetalEtemon + two Fugamon (177,574 B): PASS on stock
   (6803), stock + roster (6804), 1.5 (6805) and 1.5 + roster (6806), 38,296 B free each time, so row 250's cast is
-  MetalEtemon and two Fugamon (`PROOF_RUNG`). The 1.5 runs used a scratch edition in the staged manifest only: the
+  MetalEtemon and two Fugamon (`PROOF_HEAP` now). The 1.5 runs used a scratch edition in the staged manifest only: the
   same writes with guards read from the 1.5 image, the section block at 1.5's own DG.SCN + 0x400 (LBA 162388, whose bytes
   there are the same stale ASCII); the runtime logged `market-15` activated. `Field.free_heap` (GAME.md 3.11) is the reading.
 

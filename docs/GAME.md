@@ -566,7 +566,7 @@ target ahead on the positive side by less than its duration never finishes, as t
 | 1..6 | Prosperity, tournament day, id, Digimon, Sukamon backup (`include/dw/pstat.h:261-266`), show map name on warp (`src/main/script_interp.c:860-877`) |
 | 7..15, 20 | **Free and saved.** Horizon's list agrees |
 | 16..19, 21..44 | Scripts; 0x1C..0x1F also rise daily (`src/main/script_common.c:1425-1431`) |
-| 45..99 | **Free, not saved.** Raw byte scans here are false hits. Also 104, 114, 115, 118, 124..199, 201..242. 90 is the Hidden Glade script's scratch count (`SCRATCH_PSTAT` in `tools/gen_newmap.py`) |
+| 45..99 | **Free, not saved.** Raw byte scans here are false hits. Also 104, 114, 115, 118, 124..199, 201..242. 90 is the Hidden Glade script's scratch count (`SCRATCH_PSTAT` in `tools/gen_newmap.py`), 91 the Black Market haul's (`HAUL_SCRATCH` in `tools/gen_market.py`), 92..98 its service's hand-over to `dw_market.c` (`docs/INTERNALS.md` 3.5) |
 | 0xC8; 0xF3, 0xF4, 0xF6..0xF9 | Item stacks lost on the last defeat (`src/main/script_common.c:1350-1351`); routine outputs, other C use |
 | 0xF5 | Music mode, set before `5D`: 0 day and night variants, 1 fixed, 2..10 forced pairs (`src/main/script_interp.c:1584-1637`) |
 | 0xFA; 0xFB..0xFD; 0xFE; 0xFF | Predefined battle; its fighters as script ids, 0xFF none, which `START_BATTLE` turns into entity ids in place before the battle reads them (`src/main/script_interp.c:1902-1911`, `src/main/btl.c:232-241`); routine argument; last outcome: 0xFF lost, 0 fled, 1 won (`src/main/script_interp.c:1918`) |
@@ -590,7 +590,9 @@ so it calls the bands C owns free.
 
 | 630 | The Hidden Glade's haul paid (`REWARD_TRIGGER` in `tools/gen_newmap.py`): set in the glade boss's win path once every item of `HAUL` is in the bag and the bits are added, tested at the start of that path so later wins pay nothing extra. The boss comes back on every visit. A card that has it set loads and plays on the stock game, which never reads the id [run 2026-11-15: `verify_newmap.py reward`, then `off --card reward`, see 7.17] |
 
-For a new flag use **631..639 or 641..649** (627..630 are the new maps'): no decoded script, C constant, computed path or plugin reaches them, so they stay
+| 631 | The Black Market's MetalEtemon recruited (`RECRUIT_TRIGGER` in `tools/gen_market.py`): set in his win path on BMHD4 only once the whole haul is in (6.2), so it doubles as "haul paid". Row 250's section places him only while it is clear, the back room's places him only once it is set and its goon only while it is clear (5.6) [run 2026-11-21: `verify_market.py boss`, port 7505: clear before, still clear after a refused haul, set after the paid one] |
+
+For a new flag use **632..639 or 641..649** (627..631 are the new maps'): no decoded script, C constant, computed path or plugin reaches them, so they stay
 inert on a shared card with the mod off [not run]. `hasDigimonRaised` reaches them only for species 115 up, which stock never asks.
 
 ### 4.9 Text
@@ -699,6 +701,8 @@ A recruit appears in town because the screen's MAPHEAD section loads it behind i
 `SET_DIGIMON 142 1 0` (Angemon, 0xC8 + 20), then `LOAD_DIGIMON 30` [disc, `tools/dis_script.py --maphead 205`, 2026-11-21].
 The NPC's place and talk section come from its map record (5.2) as for any NPC.
 
+The Black Market's back room (row 251, BMBR1) does the same on its own row: `IF trigger 631 set` jumps past `LOAD_DIGIMON 80`, `SET_DIGIMON 80 0 0` (a goon who hints at the hideout), and `IF trigger 631 clear` jumps past `LOAD_DIGIMON 65`, `SET_DIGIMON 65 1 0` (MetalEtemon), so the room holds one or the other. The goon goes when he comes: MetalEtemon with a Goburimon is about 185 KB by the heap estimate, over the 177,574 B row 250 was run with (3.11) [run 2026-11-21: `verify_market.py boss`, port 7505: after the recruit the back room placed only species 65, 93,296 B of heap free; before it, `fights` (7504) found the goon alone, 135,128 B free].
+
 **Outdoor File City has no free record.** TWNA02-13 (rows 168-179) and TWNB01-24 (rows 180-203) each hold 8 records, the
 limit (5.1); TWNA01 (row 204) holds 7. The town is those 37 rows, states of the same screens, so anything added to an outdoor
 screen is added once per row. Interiors are one row each with room to spare: ROOM13 holds 1 record, ROOM04, ROOM12, ROOM14
@@ -760,7 +764,7 @@ FE 00  FF 00                              end of section; end of file
 `1C 00 tt tt` straight after `66 00`: a flee and a loss never return there (`src/main/script_interp.c:1919-1941`). To hide the NPC
 afterwards, wrap `46`, `47` in the row section with the IF in 4.3, 12 bytes of MAPHEAD's tail.
 - **Trap: flags that pollute cups.** Not 200..311: a flag there joins arena pools and raises cup unlock counts. The obvious 260 (200 +
-  60) also joins the Ultimate lists in cup scripts. Not 717..799: those mark roster species raised. Use 631..639 or 641..649 (4.8; 627..630 are the new maps').
+  60) also joins the Ultimate lists in cup scripts. Not 717..799: those mark roster species raised. Use 632..639 or 641..649 (4.8; 627..631 are the new maps').
 
 **8. Generate and test.** Run `tools/gen_newmap.py`, update `MOD_PAYLOADS` in `tools/verify_setup_package.py`, rebuild to stage the package,
 then `tools/verify_newmap.py fight --map glade --seed <card dir> [--wide]`. `fight` proves that standing by the boss starts nothing, confirm
@@ -782,7 +786,7 @@ freezes the result box only with Battle End Freeze Fix off, see 12.1 [run]; `fig
 
 Press-to-fight with fleeing is new: all 9 stock autotalk 0 records whose section reaches `66` set trigger 1 first (rows 1, 2, 27, 40, 86, 95, 139, 220; stock decode). `1E 00 FA 01` with
 fighters in 0xFB..0xFD makes a predefined battle: no join rolls, music track 0 (`src/main/btl.c:232-261,360-377`). Stock writes 0xFA back
-to 0 after it, and every loss route reaches script 212, which clears it. A flee is the hole: the fled section never resumes and the flee's map change runs no section that clears it (`src/main/script_interp.c:1929-1941`), so a fleeable predefined fight leaves 0xFA at 1 and the next fight anywhere would run predefined with stale fighters [inferred]. The factory's fights are fleeable and predefined, so every factory screen's arrival section (DG 0xFE) is `1E 00 FA 00 FE 00`, AFAC1 included, since a flee lands on the screen before. After flees from AFAC2's pair and both guardians, 0xFA read 0 where they landed [run 2026-11-13].
+to 0 after it, and every loss route reaches script 212, which clears it. A flee is the hole: the fled section never resumes and the flee's map change runs no section that clears it (`src/main/script_interp.c:1929-1941`), so a fleeable predefined fight leaves 0xFA at 1 and the next fight anywhere would run predefined with stale fighters [inferred]. The factory's fights are fleeable and predefined, so every factory screen's arrival section (DG 0xFE) is `1E 00 FA 00 FE 00`, AFAC1 included, since a flee lands on the screen before. After flees from AFAC2's pair and both guardians, 0xFA read 0 where they landed [run 2026-11-13]. A flee from the Black Market's BMHD1 lands on stock GCAN07 (row 42), whose arrival leaves 0xFA alone: there it read 1 after a goon pair's fled fight [run 2026-11-21: `verify_market.py fights`, the clear disabled, port 7503], so `dw_market.c` clears it on row 42 while no script runs (`docs/INTERNALS.md` 3.5) [run 2026-11-21: with the clear, `fights` read 0 there, port 7504].
 
 A fight of a group: each member's talk section is the same, `1B id`, one line, `27 00 67 00 01 00`, `1E 00 FA 01`, `1E 00 FB/FC/FD` the group's script ids (0xFF padded), `66 00`, then the win path `1E 00 FA 00 FE 00` (`talk_section` in `tools/gen_factory.py`). The battle's enemy list (`COMBAT_DATA.player.entityIds`, 0x8013DCAC) held exactly the group, never a worker on screen [run 2026-11-13]. Only its first `ENEMY_COUNT` (i16 0x80134D6C) entries after the partner's are this battle's: the rest are stale from the last battle, so a reader must stop there (`Field.enemies` in `tools/field_drive.py`) [run 2026-11-13].
 
@@ -797,6 +801,8 @@ Stock gives one item and, on a failure, says the bag is full, opens the discard 
 rb_k: 29 00 item_j 01 for each j < k, 1B FF 1A 00 text 0D 00 00 00, FE 00    take back, say the bag is full, 629 clear
 ```
 Jumps are offsets from the script's start, so the section is built knowing where it lands. With one free slot a win left the bag's 0x5B bytes as they were and 629 clear; with room, one of each item went in and 629 was set; a second win changed nothing but the bits [run 2026-11-13]. `1B FF` is the narrator's box, which stock uses for "got the item" lines; after a fight the box of `1B id` is closed (`27`), so text needs a new `1B`.
+
+The Black Market's MetalEtemon pays the glade's kind of haul (`E.haul_tail`, 7.17) once: 5 med.recovery, 3 MP Floppy (the items of the Rookie-to-Champion price, `PRICES[3]`) and 100,000 bits, on top of his 9,999 battle bits, then sets 631 (4.8). A stack that would pass 99, a purse that would pass 999,999 or a bag short of slots refuses the whole haul, and his boxes (`1B 05`, his own name, though he has run off) say why; 631 stays clear, so he is back after a reload to be fought again [run 2026-11-21: `verify_market.py boss`, port 7505: with one free slot the bag was unchanged and the purse rose by 9,999 only, the box read "Needs 2 free slots"; with room the bag gained 5 of item 1 and 3 of item 4 and the purse 109,999].
 
 On Digimon World 1.5 item 127 is named "Glimpup Gem" (its 32 B record is otherwise the same, and items 23-28 are the same six chips; `gen_newmap_dw15.py` asserts the names on the 1.5 image). So `factory-15` runs `afac4_15.dg`, whose paid line reads "Got Glimpup Gem and 6 chips!". A first win on 1.5 put item 127 in the bag, and the script AFAC4 ran held that line [run 2026-11-13: `verify_factory.py boss --dw15`].
 

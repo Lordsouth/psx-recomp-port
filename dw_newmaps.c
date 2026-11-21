@@ -22,6 +22,7 @@
  * with the feature off. It holds no guest state, so savestates and rewind have nothing to do.
  */
 #include <stdint.h>
+#include <string.h>
 
 #include "cpu_state.h"
 #include "dw_newmaps_files.h"
@@ -112,8 +113,9 @@ static void dw_newmaps_pre_checksum(struct CPUState* cpu, uint32_t address) { (v
 static void dw_newmaps_factory_pre_checksum(struct CPUState* cpu, uint32_t address) { (void)address; remap(&k_maps[1], cpu); }
 static void dw_newmaps_market_pre_checksum(struct CPUState* cpu, uint32_t address) {
     (void)address;
-    for (uint32_t i = 2; i < 5; i++)                    /* the market's three entries; remap acts only on its own rows */
-        remap(&k_maps[i], cpu);
+    for (size_t i = 0; i < sizeof k_maps / sizeof k_maps[0]; i++)   /* the market's entries; remap acts on its own rows */
+        if (strcmp(k_maps[i].plugin, "dw.newmaps.market") == 0)
+            remap(&k_maps[i], cpu);
 }
 
 /* lookupFileTable(FileLookup* a0, char* a1): answer for the names dw_newmaps_files.inc lists,

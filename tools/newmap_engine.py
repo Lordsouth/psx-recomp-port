@@ -53,7 +53,7 @@ def say(owner, lines):
     return bytes([0x1B, owner, 0x1A, 0]) + dialog_text(lines) + b"\x0d\x00\x00\x00"
 
 
-def haul_tail(at, trigger, items, bits, paid_pages, full_lines, stack_lines, purse_lines, scratch):
+def haul_tail(at, trigger, items, bits, paid_pages, full_lines, stack_lines, purse_lines, scratch, owner=0xFF):
     """A boss's one-time haul of many (item, amount) and `bits`, for a section whose win path starts at offset `at`.
     In order: with `trigger` set it ends. Then one IF over every item (OR of "held > 99 - amount"): if any stack would pass 99
     it jumps to the stack box and nothing is given, so no give is ever clamped and a rollback is exact. Then each give;
@@ -62,7 +62,8 @@ def haul_tail(at, trigger, items, bits, paid_pages, full_lines, stack_lines, pur
     A second IF jumps to the purse box, nothing given, when the purse cannot take `bits` whole (ADD_MONEY stops at 999,999 and
     would lose the excess): `money > 999999 - bits`. The full box is preceded by a count of the haul's kinds the bag does not
     hold (one IF per kind adding 1 to pstat `scratch`), so a line of `full_lines` may show it with the control code `04 scratch`:
-    that is how many free slots the haul needs. When every give worked: ADD_MONEY `bits`, set the trigger, show `paid_pages`."""
+    that is how many free slots the haul needs. When every give worked: ADD_MONEY `bits`, set the trigger, show `paid_pages`.
+    Every box is `owner`'s (0xFF: the narrator's)."""
     K = len(items)
     purse_len = 2 + 8 + 4 + 2
     count_len = 4 + K * (14 + 4)
@@ -70,8 +71,8 @@ def haul_tail(at, trigger, items, bits, paid_pages, full_lines, stack_lines, pur
     pre_len = 2 + 6 * K + 4 + 2
     give_len = 4 + len(jump_if_set(0, 0))
     paid = (b"\x2a\x00" + struct.pack("<i", bits) + b"\x1c\x00" + struct.pack("<H", trigger)
-            + b"".join(say(0xFF, page) for page in paid_pages) + b"\xfe\x00")
-    full = say(0xFF, full_lines) + b"\xfe\x00"
+            + b"".join(say(owner, page) for page in paid_pages) + b"\xfe\x00")
+    full = say(owner, full_lines) + b"\xfe\x00"
     pre_at = at + len(flag)
     give_at = pre_at + pre_len + purse_len
     paid_at = give_at + K * give_len
@@ -79,7 +80,7 @@ def haul_tail(at, trigger, items, bits, paid_pages, full_lines, stack_lines, pur
     roll = end + 2                                     # the removes, item K-1 first
     count_at = roll + 4 * K
     stack = count_at + count_len + len(full)
-    purse = stack + len(say(0xFF, stack_lines)) + 2
+    purse = stack + len(say(owner, stack_lines)) + 2
     pre = (b"\x19\x00" + b"".join(bytes([0x24 if i == 0 else 0x64, 0, item, 4]) + struct.pack("<H", 99 - n)
                                   for i, (item, n) in enumerate(items))
            + b"\x10\x00" + struct.pack("<H", stack) + b"\x19\x00")
@@ -94,10 +95,10 @@ def haul_tail(at, trigger, items, bits, paid_pages, full_lines, stack_lines, pur
     gives = b"".join(bytes([0x28, 0, item, n]) + jump_if_set(0, roll + 4 * (K - k))     # k items are in: remove k-1..0
                      for k, (item, n) in enumerate(items))
     removes = b"".join(bytes([0x29, 0, item, n]) for item, n in reversed(items))
-    s = (jump_if_set(trigger, end) + pre + gives + paid + removes + count + full + say(0xFF, stack_lines) + b"\xfe\x00"
-         + say(0xFF, purse_lines) + b"\xfe\x00")
+    s = (jump_if_set(trigger, end) + pre + gives + paid + removes + count + full + say(owner, stack_lines) + b"\xfe\x00"
+         + say(owner, purse_lines) + b"\xfe\x00")
     assert s[end - at:end - at + 2] == b"\xfe\x00" and s[roll - at:roll - at + 2] == bytes([0x29, 0]) \
-        and s[stack - at:stack - at + 2] == b"\x1b\xff" and s[purse - at:purse - at + 2] == b"\x1b\xff" \
+        and s[stack - at:stack - at + 2] == bytes([0x1B, owner]) == s[purse - at:purse - at + 2] \
         and len(gives) == K * give_len and give_at + K * give_len == paid_at
     return s
 

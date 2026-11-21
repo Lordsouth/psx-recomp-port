@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
-"""Does the Black Market (tools/gen_market.py) load, fight and sell? Plan Tasks 1 and 2.
+"""Does the Black Market (tools/gen_market.py) load, fight and sell? Plan Tasks 1-5.
 
-    proof  fresh sandbox card. After boot: MAPHEAD's buffer and SCRIPT_OFFSET_TABLE are 0x61A8 apart, the table's tail
-           holds the row sections at MAPHEAD offset 0x65A8, and row 250's pointer names it. Warp to row 250 (BMHD4): it
-           is CURRENT_SCREEN and the game runs on the served MAP and TFS; every placed record is on the map with its
-           model loaded and its bones allocated. Logs malloc3's free heap. Confirm by MetalEtemon starts a fight with
-           him alone; won (HP poked), back on row 250 in control. Since Task 2 his talk is the spike talk, so the fight
-           step fails until Task 5 gives him his fight back; everything before it still checks the screen.
-           --rung N must be the rung the staged package was built with (gen_market.py --proof N, then rebuild).
-           --roster also ticks the Expanded Roster. --dw15 runs on Digimon World 1.5 (cards in dw15/): the staged
-           manifest is then a scratch edition, so only the assets are compared with the package.
+    The fights (Task 5), on a fresh sandbox card, HP poked as verify_factory.py's fights:
+    fights models_loaded: on every screen each record its row places is on the map, at home, with its model loaded
+           (the free heap logged). BMHD2's first pair: confirm starts a fight of exactly the pair with Run offered; won
+           (bits paid, both run off), back after walking out and in; fled (BMHD1's spawn 2, pstat 0xFA 0:
+           flee_clears_predefined); lost (row 205 or 218). BMHD1's first pair, entered from the host: fled onto the host,
+           GCAN07, whose arrival leaves 0xFA alone: 0xFA reads 0 there all the same (dw_market.c clears it).
+    boss   the row sections in the DG table's tail (the buffers 0x61A8 apart, the sections at 0x65A8, row 250's
+           pointer; what proof mode checked). Into BMHD4 from BMHD3: its files and models, the heap. Confirm by
+           MetalEtemon starts a fight with him alone, Run offered, battle music font 0x21 track 0; fled (BMHD3's spawn 2,
+           0xFA 0). haul_bag_full: with one free bag slot a win leaves the bag as it was, the purse up by his battle bits
+           only, trigger 631 clear, and he is back on row 250 after walking out and in. The slots freed, a win: the bag
+           gains the haul, the purse the haul's bits and his, 631 set. Then row 250 places no MetalEtemon (his model
+           unloaded) and the back room shows him without its goon.
+    measure  a real fight against MetalEtemon (docs/GAME.md 7.18): the partner evolved and set to --stats, nothing poked
+           but --heal. Prints MEASURE lines and judges nothing.
 
-    The service spike (Task 2; MetalEtemon's talk is the spike talk, dw_market.c answers it), on row 250 with the cast:
+    The service spike (Task 2; dw_market.c answers it). Since Task 5 it runs in the back room (row 251), MetalEtemon
+    recruited (trigger 631 set), whose talk is the spike talk:
     spike                 the partner (the card's Rookie) talks to him: a choice box shows the first page of next-level
                           names (pstats 95.., read back from the text buffer against DIGIMON_DATA; a screenshot too);
                           picking the first ends the talk and the evolution plays: the partner becomes it, with the stats
                           of EVL_applyEvolution's formula against EVOLUTION_STATS_GAINS[target], HAS_USED_EVOITEM 0, and
-                          control back on row 250 with MetalEtemon's model loaded.
+                          control back on the row with MetalEtemon's model loaded.
     ultimate_tamer_level  spike, then the Champion buys an Ultimate: Tamer level +1 exactly (chance 100), lifetime +96 h.
     aged_champion         spike, then the Champion at evoTimer 150 failing every natural requirement buys an Ultimate:
                           the bought species starts (partner state 13) within 10 frames of the script ending.
@@ -26,8 +33,8 @@
     largest_targets       the largest-MMD species of each level 2..5 (build/tables/species.csv, ids below the stock
                           bound) bought in turn through the hand-over (pstat 98, 92 = 3): each scene completes and every
                           model stays loaded; logs the heap.
-    box_size              pstat 99 = 1 turns his talk into boxes of 3..6 entries, under no speaker and under his name;
-                          each box's last entry is picked and must report its index. Screenshots show which draw.
+    --roster also ticks the Expanded Roster. --dw15 runs on Digimon World 1.5 (cards in dw15/): the staged manifest is
+    then a scratch edition, so only the assets are compared with the package.
 
     The route (Task 3), on a fresh sandbox card:
     walk   warp to the hideout's host (GCAN07) and walk through the rock fall. On each of BMHD1..BMHD4: the row is
@@ -42,9 +49,10 @@
     off    the market OFF, on the stock game: Continue from market-inside lands on ROOM07 and the player walks.
     At a host the tamer stands three cells from the new strip, so the pad is calibrated there with short steps.
 
-    py -3.12 tools/gen_market.py --proof N
+    py -3.12 tools/gen_market.py
     cmake --build build-debug --target psx-runtime      (stages the bundled package)
-    py -3.12 -I tools/verify_market.py proof --rung N --seed <card dir> [--port N] [--roster] [--dw15]
+    py -3.12 -I tools/verify_market.py fights|boss --seed <card dir> [--port N] [--wide]
+    py -3.12 -I tools/verify_market.py measure --seed <card dir> [--stats ...] [--heal N]
     py -3.12 -I tools/verify_market.py spike --seed <card dir> [--port N] [--roster] [--dw15]
     py -3.12 -I tools/verify_market.py walk|saves|off --seed <card dir> [--port N] [--wide]
 
@@ -65,7 +73,7 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import BOX_STATES, Dead, Game, Wedge  # noqa: E402
 from field_drive import (Field, IS_SCRIPT_PAUSED, PARTNER, PSTAT_BASE, ACTIVE_INSTRUCTION, TAMER, UP, RIGHT, DOWN,  # noqa: E402
-                         LEFT, PREVIOUS_SCREEN)
+                         LEFT, PREVIOUS_SCREEN, PARTNER_LIVES, MONEY)
 from gen_qol_mods import BUGFIXES  # noqa: E402  Evolution Item Fix's write, to read back
 from gen_roster_mod import ARENA, OFF_EVO_GAINS  # noqa: E402
 
@@ -74,8 +82,10 @@ PKG = lambda pid, fid: '\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n[[feature
     % (pid, pid, fid)
 MAPHEAD_SCRIPT_PTR, SCRIPT_OFFSET_PTR = 0x80134FAC, 0x80134FB0   # the buffers boot read MAPHEAD and DG's table into
 TABLE_GAP = 0x61A8                                               # MAPHEAD's buffer: the table follows it
-SPIKE = ("spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets", "box_size")
-ROUTE = ("walk", "saves", "off")
+SPIKE = ("spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets")
+ROUTE = ("walk", "saves", "off", "fights", "boss", "measure")
+SEQ_FONT, SEQ_TRACK, PREDEFINED = 0x80134D96, 0x80134D98, 0x80134E84   # CURRENT_SEQ_FONT, _TRACK (i16); IS_PREDEFINED_BATTLE
+MAP_SCRIPT_BUFFER = 0x801B9ED8              # the screen's DG script, 0x4000 B (docs/GAME.md 4.1)
 TEXT_LINES = (0x801BE174, 0x540)            # TEXTBOX_LINES_BUFFER: the boxes' rows, 64 B each
 GAINS = {"stock": 0x8012B2D0, "roster": ARENA + OFF_EVO_GAINS, "dw15": 0x8008BA20}   # EVOLUTION_STATS_GAINS, 14 B each
 ROSTER_LUI = 0x800E2610                     # dw_roster.c's detect gate: 0x9F00 once its relocation is live
@@ -353,28 +363,6 @@ class Spike:
             self.set_pstat(self.spec["req_pstat"], 3)
             self.evolved(t)
 
-    def box_size(self):
-        spec, g = self.spec, self.g
-        for n in spec["box_sizes"]:
-            self.set_pstat(60 + n, 0xEE)
-            self.set_pstat(70 + n, 0xEE)
-        self.set_pstat(spec["box_pstat"], 1)
-        x, z = self.boss["at"]
-        self.f.open_talk(self.vec, (x, 0, z), (x, z - 700))
-        for who, base in (("no speaker", 60), ("his name", 70)):
-            for n in spec["box_sizes"]:
-                self.check(self.at_box(), "the box of %d under %s opens" % (n, who))
-                at = self.rows([wide("Entry %d" % (k + 1)) for k in range(n)])
-                path = self.shot("box_%s_%d" % (base, n))
-                self.pick(n - 1)
-                self.f.wait_for(lambda: self.pstat(base + n) != 0xEE, 5)
-                got = self.pstat(base + n)
-                print("BOX %d entries under %s: rows in the text buffer from %s, last entry picked -> %d (want %d), "
-                      "screenshot %s" % (n, who, at, got, n - 1, path), flush=True)
-                self.check(got == n - 1, "the box of %d under %s selects its last entry" % (n, who))
-        self.set_pstat(spec["box_pstat"], 0)
-        self.f.wait_for(lambda: self.f.i32(IS_SCRIPT_PAUSED) == 1, 20)
-
 
 class Route:
     """The route's modes (plan Task 3): walk, saves, off. Steps check through `check`, which stops the mode on a FAIL."""
@@ -537,21 +525,213 @@ class Route:
         time.sleep(2)
         self.check(g.d.frame() > f0 + 60, "game running")
 
+    # ---- the fights (Task 5)
+    def placed(self, i):
+        """Screen i's records its row section places now: those behind trigger 631 as the trigger stands."""
+        return [r for r in self.screens[i].get("cast", []) if r.get("when") is None or self.f.trigger(r["when"][0]) == r["when"][1]]
+
+    def heap(self, when):
+        blocks = self.f.free_blocks()
+        print("HEAP %s: free %d B in %d blocks, largest %d B" % (when, sum(blocks), len(blocks), max(blocks, default=0)),
+              flush=True)
+
+    def models_loaded(self, i):
+        """Every record screen i places is on the map, at home, with its model in an NPC model slot; the others are not."""
+        f, sc = self.f, self.screens[i]
+        on = self.placed(i)
+        for r in on:
+            n = f.npc(r["slot"])
+            self.check(bool(n) and n["on_map"] == 1 and n["type"] == r["species"] and n["script"] == r["script"]
+                       and n["pos"] is not None and (n["pos"][0], n["pos"][2]) == tuple(r["at"])
+                       and f.model(r["species"]) in (0, 1, 2, 3),
+                       "models_loaded: %s slot %d, the %d (%s), placed %s, model k %s"
+                       % (sc["name"], r["slot"], r["species"], r["role"], n, f.model(r["species"])))
+        for r in sc.get("cast", []):
+            if r not in on:
+                self.check(f.npc(r["slot"]) is None and r["species"] not in {m["species"] for m in on}
+                           and f.model(r["species"]) is None, "models_loaded: %s does not place slot %d, the %d (%s, "
+                           "model k %s)" % (sc["name"], r["slot"], r["species"], f.npc(r["slot"]), f.model(r["species"])))
+        self.heap("on %s with %s" % (sc["name"], [r["species"] for r in on]))
+
+    def come_in(self, i):
+        """Onto screen i walking forward: from the host for BMHD1, else from the screen before's forward strip, so a
+        flee lands where it came from."""
+        g, scs = self.g, self.screens
+        if i == 0:
+            g.warp(self.host["row"], self.host["exit"])
+            self.through(self.host, scs[0]["row"])
+        else:
+            g.warp(scs[i - 1]["row"], 2)
+            self.settled_on(scs[i - 1]["row"])
+            self.leave(scs[i - 1]["strip_fwd"], scs[i]["row"], "%s, the forward strip" % scs[i - 1]["name"])
+        self.arrived(scs[i]["row"], scs[i]["spawn"][0], "%s, walking in" % scs[i]["name"])
+        self.settled_on(scs[i]["row"])
+
+    def talk(self, i, r):
+        """Up to fighter r from below and confirm (Field.talk: standing there starts nothing, Run is offered): the fight
+        is exactly its group."""
+        x, z = r["at"]
+        self.f.talk(self.vec, (x, 0, z), (x, z - 700))
+        group = [m for m in self.placed(i) if m["role"] == r["role"] and m["group"] == r["group"]] \
+            if r["role"] == "regular" else [r]
+        got = self.f.enemies()
+        self.check(sorted(got) == sorted(m["slot"] for m in group), "%s: the fight is slots %s (its group: slots %s)"
+                   % (self.screens[i]["name"], got, [m["slot"] for m in group]))
+        return group
+
+    def back_at(self, i, what):
+        """A flee from screen i lands where the tamer came from (the screen before's spawn 2, the host's return spawn
+        for BMHD1), with the predefined fight cleared."""
+        row, at = (self.host["row"], self.host["spawn"]) if i == 0 else (self.screens[i - 1]["row"], self.screens[i - 1]["spawn"][2])
+        self.f.flee(row, (at[0], at[2]))
+        self.check(self.f.pstat(0xFA) == 0, "flee_clears_predefined: %s, pstat 0xFA reads %d on map %d"
+                   % (what, self.f.pstat(0xFA), row))
+        self.settled_on(row)
+
+    def lose(self, i):
+        self.g.d.write_bytes(bytes([3]), PARTNER_LIVES)    # a loss costs a life; the last one would end in death
+        self.f.lose(self.screens[i]["row"])
+
+    def fights(self):
+        g, f, scs = self.g, self.f, self.screens
+        for i, sc in enumerate(scs):
+            g.warp(sc["row"], 0)
+            self.settled_on(sc["row"])
+            if not self.vec:
+                self.vec.update(f.calibrate())
+            self.models_loaded(i)
+        pair = [r for r in self.placed(1) if r["role"] == "regular" and r["group"] == 1]
+        self.check(len(pair) == 2, "BMHD2 has a regular pair: %s" % [r["slot"] for r in pair])
+        self.come_in(1)
+        self.talk(1, pair[0])
+        f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), scs[1]["row"])
+        self.leave(scs[1]["strip_back"], scs[0]["row"], "BMHD2, the strip back")
+        self.arrived(scs[0]["row"], scs[0]["spawn"][2], "BMHD1, walking back")
+        self.settled_on(scs[0]["row"])
+        self.leave(scs[0]["strip_fwd"], scs[1]["row"], "BMHD1, the forward strip")
+        self.settled_on(scs[1]["row"])
+        for m in pair:
+            n = f.npc(m["slot"])
+            self.check(bool(n) and n["on_map"] == 1 and n["hp"] == m["hp"], "BMHD2: the pair is back after walking out "
+                       "and in (slot %d: %s)" % (m["slot"], n))
+        self.talk(1, pair[0])
+        self.back_at(1, "BMHD2's pair")
+        self.leave(scs[0]["strip_fwd"], scs[1]["row"], "BMHD1, back to BMHD2")
+        self.settled_on(scs[1]["row"])
+        self.talk(1, pair[0])
+        self.lose(1)
+        self.come_in(0)                                # BMHD1's flee goes back to the stock host
+        self.talk(0, [r for r in self.placed(0) if r["role"] == "regular"][0])
+        self.back_at(0, "BMHD1's pair, onto %s" % self.host["file"])
+
+    def boss(self):
+        g, f, scs, spec = self.g, self.f, self.screens, self.spec
+        # what proof mode checked: where boot put MAPHEAD and DG's table, and what the table's tail holds
+        mh, tab = struct.unpack("<2I", g.d.read(MAPHEAD_SCRIPT_PTR, 8))
+        self.check(tab - mh == TABLE_GAP, "SCRIPT_OFFSET_TABLE (%#x) sits right after MAPHEAD's buffer (%#x)" % (tab, mh))
+        want = bytes.fromhex(spec["sections"])
+        self.check(g.d.read(mh + spec["section_base"], len(want)) == want,
+                   "the table's tail holds the row sections at MAPHEAD offset %#x" % spec["section_base"])
+        ptrs = g.d.read(mh + 2, 0x464)
+        at = next(struct.unpack_from("<H", ptrs, p + 2)[0] for p in range(0, len(ptrs), 4)
+                  if struct.unpack_from("<H", ptrs, p)[0] == spec["row"])
+        self.check(at == spec["section_at"], "row %d's MAPHEAD pointer names %#x (%#x)" % (spec["row"], spec["section_at"], at))
+        haul, sc = spec.get("haul", dict(items=[], trigger=631)), scs[3]
+        r = next(m for m in sc.get("cast", spec["cast"]) if m["role"] == "boss")
+        g.warp(scs[0]["row"], 0)
+        self.settled_on(scs[0]["row"])
+        self.vec.update(f.calibrate())
+        self.come_in(3)
+        self.files(sc)
+        self.models_loaded(3)
+        g.d.write_bytes(struct.pack("<i", 5000), MONEY)   # well inside the purse cap, whatever the card held
+        size = f.bag()[90]
+        self.check(size > len(haul["items"]) and not f.trigger(haul["trigger"]), "a fresh card: bag size %d, trigger %d "
+                   "clear" % (size, haul["trigger"]))
+        self.talk(3, r)
+        h = lambda addr: struct.unpack("<h", g.d.read(addr, 2))[0]
+        print("MUSIC in the boss fight: font %#x track %d, predefined %d" % (h(SEQ_FONT), h(SEQ_TRACK),
+                                                                            g.d.read(PREDEFINED, 1)[0]), flush=True)
+        self.check((h(SEQ_FONT), h(SEQ_TRACK)) == (0x21, 0) and g.d.read(PREDEFINED, 1)[0] == 1,
+                   "the boss fight is predefined and plays battle font 0x21 track 0 (stock's scripted boss fights)")
+        self.back_at(3, "MetalEtemon")
+        self.leave(scs[2]["strip_fwd"], sc["row"], "BMHD3, back to BMHD4")
+        self.settled_on(sc["row"])
+        self.check(bool(haul["items"]), "spec.json names the haul: %s" % haul)
+        items = {t for t, _ in haul["items"]}
+        fillers = [(t, 1) for t in range(128) if t not in items][:size - 1]
+        counts = lambda b: {t: n for t, n in zip(b[:30], b[30:60]) if t != 0xFF}
+
+        def win(bag, paid):
+            """Back in from BMHD3, the bag set to `bag`, a win that pays `paid` bits in all: the bag before and after."""
+            self.come_in(3)
+            f.set_bag(bag)
+            before = f.bag()
+            self.talk(3, r)
+            f.win_group([r["slot"]], paid, sc["row"])
+            return before, f.bag()
+
+        before, after = win(fillers, r["bits"])             # one free slot: his battle bits only
+        self.check(after == before and not f.trigger(haul["trigger"]), "haul_bag_full: with one free slot the win "
+                   "leaves the bag as it was (%s) and trigger %d clear" % ("same" if after == before else counts(after),
+                                                                          haul["trigger"]))
+        self.leave(sc["strip_back"], scs[2]["row"], "BMHD4, the strip back")
+        self.settled_on(scs[2]["row"])
+        self.leave(scs[2]["strip_fwd"], sc["row"], "BMHD3, the forward strip")
+        self.settled_on(sc["row"])
+        n = f.npc(r["slot"])
+        self.check(bool(n) and n["on_map"] == 1 and n["type"] == r["species"], "haul_bag_full: MetalEtemon is back on "
+                   "row %d after walking out and in (%s)" % (sc["row"], n))
+        before, after = win(fillers[:size - len(items)], r["bits"] + haul["bits"])
+        want = dict(counts(before))
+        for t, k in haul["items"]:
+            want[t] = want.get(t, 0) + k
+        self.check(counts(after) == want and f.trigger(haul["trigger"]), "the slots freed, a win: the bag gained %s "
+                   "(now %s), trigger %d set" % (haul["items"], counts(after), haul["trigger"]))
+        self.check(wide(haul["exit"]) in g.d.read(MAP_SCRIPT_BUFFER, 0x4000), "his exit line %r is in the script BMHD4 "
+                   "ran" % haul["exit"])
+        self.leave(sc["strip_back"], scs[2]["row"], "BMHD4, the strip back")
+        self.settled_on(scs[2]["row"])
+        self.leave(scs[2]["strip_fwd"], sc["row"], "BMHD3, the forward strip")
+        self.settled_on(sc["row"])
+        self.models_loaded(3)                              # 631 set: no MetalEtemon, his model not loaded
+        self.shot("recruited_bmhd4")
+        room = scs[4]
+        g.warp(self.town["row"], self.town["exit"])
+        self.through(self.town, room["row"])
+        self.arrived(room["row"], room["spawn"][0], "%s, walking in" % room["name"])
+        self.settled_on(room["row"])
+        self.models_loaded(4)
+        self.check([m["species"] for m in self.placed(4)] == [r["species"]], "the back room shows MetalEtemon alone: %s"
+                   % [m["species"] for m in self.placed(4)])
+        self.shot("recruited_bmbr1")
+
+    def measure(self):
+        sc = self.screens[3]
+        r = next(m for m in sc["cast"] if m["role"] == "boss")
+
+        def enter():
+            self.g.warp(sc["row"], 0)
+            self.settled_on(sc["row"])
+            self.vec.update(self.f.calibrate())
+            x, z = r["at"]
+            self.f.talk(self.vec, (x, 0, z), (x, z - 700))
+        self.f.measure(self.a.stats, self.a.heal, r["record"], r["slot"], (self.host["row"], self.host["exit"]), enter)
+
 
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("proof",) + SPIKE + ROUTE)
+    ap.add_argument("mode", choices=SPIKE + ROUTE)
     ap.add_argument("--wide", action="store_true", help="walk: at 21:9, with each screen's edges checked")
-    ap.add_argument("--rung", type=int, help="proof: the CAST_LADDER rung the staged package holds")
+    ap.add_argument("--stats", default="5500,5000,600,600,450,450", help="measure: partner HP, MP, off, def, speed, brains")
+    ap.add_argument("--heal", type=int, default=3, help="measure: stand-in for N recovery items, +5000 HP each below 2500")
     ap.add_argument("--roster", action="store_true", help="the Expanded Roster ticked too")
     ap.add_argument("--dw15", action="store_true", help="on Digimon World 1.5 (a scratch edition staged)")
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
     ap.add_argument("--port", type=int, default=4460)
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
     a = ap.parse_args()
-    if a.mode == "proof" and a.rung is None:
-        ap.error("proof needs --rung")
     out = os.path.join(a.build, "newmap_market")
     cards = os.path.join(out, "cards")
     card_dir = os.path.join(cards, "dw15") if a.dw15 else cards
@@ -568,8 +748,7 @@ def main():
             raise Stop(msg)                            # each step stands on the last
 
     def result():
-        print("RESULT market %s%s%s: %s" % (a.mode, " --rung %d" % a.rung if a.mode == "proof" else "", tags,
-                                            "FAIL %s" % fails if fails else "PASS"), flush=True)
+        print("RESULT market %s%s: %s" % (a.mode, tags, "FAIL %s" % fails if fails else "PASS"), flush=True)
         return 1 if fails else 0
 
     try:
@@ -580,8 +759,6 @@ def main():
                  or open(os.path.join(src, n), "rb").read() != open(os.path.join(pkg, n), "rb").read()]
         check(not stale, "the staged package is what gen_market.py wrote (stale: %s)" % stale)
         spec = json.load(open(os.path.join(a.build, "newmap", "market", "spec.json")))
-        if a.mode == "proof":
-            check(spec["rung"] == a.rung, "the package holds rung %d %s (asked for %d)" % (spec["rung"], spec["species"], a.rung))
         if a.mode in ROUTE:
             check(all(k in spec for k in ("host", "town", "screens")), "spec.json has the route (host, town, screens)")
     except Stop:
@@ -613,14 +790,12 @@ def main():
     shot = lambda n: (g.artifact_shot(os.path.join(out, "%s_%s.png" % (a.mode, n))),
                       os.path.join(out, "%s_%s.png" % (a.mode, n)))[1]
     f = Field(g, check, shot, a.dw15)
-    row, boss = spec["row"], spec["cast"][0]
+    room = spec["screens"][4]
 
     def heap(when):
         blocks = f.free_blocks()
-        print("HEAP %s: free %d B in %d blocks, largest %d B; partner species %d; rung %d %s, estimate %d B"
-              % (when, sum(blocks), len(blocks), max(blocks, default=0), f.i32(PARTNER), spec["rung"], spec["species"],
-                 spec["heap_estimate"]),
-              flush=True)
+        print("HEAP %s: free %d B in %d blocks, largest %d B; partner species %d"
+              % (when, sum(blocks), len(blocks), max(blocks, default=0), f.i32(PARTNER)), flush=True)
 
     try:
         f.enter()
@@ -628,52 +803,27 @@ def main():
         if a.mode in ROUTE:
             Route(a, g, f, check, shot, spec, out, cards, card_dir, src, inc, overlays).run()
             raise Stop("done")
-        # the table tail: where boot put MAPHEAD and DG's table, and what the tail holds
-        mh, tab = struct.unpack("<2I", g.d.read(MAPHEAD_SCRIPT_PTR, 8))
-        check(tab - mh == TABLE_GAP, "SCRIPT_OFFSET_TABLE (%#x) sits right after MAPHEAD's buffer (%#x)" % (tab, mh))
-        want = bytes.fromhex(spec["sections"])
-        check(g.d.read(mh + spec["section_base"], len(want)) == want,
-              "the table's tail holds the row sections at MAPHEAD offset %#x" % spec["section_base"])
-        ptrs = g.d.read(mh + 2, 0x464)
-        at = next(struct.unpack_from("<H", ptrs, p + 2)[0] for p in range(0, len(ptrs), 4)
-                  if struct.unpack_from("<H", ptrs, p)[0] == row)
-        check(at == spec["section_at"], "row %d's MAPHEAD pointer names %#x (%#x)" % (row, spec["section_at"], at))
-        heap("on the boot screen")
-        check(g.map_record(row)["file"] == spec["name"], "row %d holds %s (is %s enabled?)" % (row, spec["name"], PACKAGE))
+        # the spike: in the back room with MetalEtemon recruited, his talk the spike talk
+        f.set_trigger(spec["haul"]["trigger"])
+        boss = next(r for r in room["cast"] if r["when"] == [spec["haul"]["trigger"], True])
+        check(g.map_record(room["row"])["file"] == room["name"], "row %d holds %s (is %s enabled?)"
+              % (room["row"], room["name"], PACKAGE))
         try:
-            g.warp(row, 0)
+            g.warp(room["row"], 0)
         except (Dead, Wedge) as e:
-            check(False, "the warp to row %d completed (%s)" % (row, e))
-        check(f.wait_for(lambda: f.screen() == row and g.tamer_state == 0, 120), "on row %d (CURRENT_SCREEN %d)" % (row, f.screen()))
+            check(False, "the warp to row %d completed (%s)" % (room["row"], e))
+        check(f.wait_for(lambda: f.screen() == room["row"] and g.tamer_state == 0, 120), "on row %d (CURRENT_SCREEN %d)"
+              % (room["row"], f.screen()))
         f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
         g.advance(120)
         shot("arrived")
-        for ext in ("MAP", "TFS"):
-            lba, size = inc.get((spec["name"], ext), (None, None))
-            name = "assets/%s.%s" % (spec["name"].lower(), ext.lower())
-            check(lba is not None and overlays.get(name) == lba * 2048 and os.path.getsize(os.path.join(src, name)) == size,
-                  "%s.%s is served from LBA %s, %s bytes, as the package lays it out" % (spec["name"], ext, lba, size))
-        f.loaded_files(spec, os.path.join(src, "assets"), spec["name"].lower())
-        for r in spec["cast"]:                         # placed, with its model and its bones (a failed malloc3 leaves NULL)
-            n = f.npc(r["slot"])
-            check(bool(n) and n["on_map"] == 1 and n["type"] == r["species"] and n["pos"] is not None
-                  and f.model(r["species"]) is not None,
-                  "slot %d, the %d (%s): placed %s, model k %s" % (r["slot"], r["species"], r["role"], n, f.model(r["species"])))
-        heap("on row %d, every model loaded" % row)
-        vec = f.calibrate()
-        x, z = boss["at"]
-        if a.mode != "proof":
-            Spike(a, g, f, check, shot, spec, heap, vec, os.path.join(src, "assets")).run()
-            raise Stop("done")
-        f.talk(vec, (x, 0, z), (x, z - 700))
-        got = f.enemies()
-        check(got == [boss["slot"]], "the fight is MetalEtemon alone: enemy slots %s" % got)
-        heap("in the fight")
-        f.win_group([boss["slot"]], boss["bits"], row)
-        f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
-        check(f.screen() == row and g.tamer_state == 0 and f.gstate() == 0 and f.i32(IS_SCRIPT_PAUSED) == 1,
-              "after the win: on row %d, in control" % row)
-        heap("after the win")
+        f.loaded_files(room, os.path.join(src, "assets"), room["name"].lower())
+        n = f.npc(boss["slot"])
+        check(bool(n) and n["on_map"] == 1 and n["type"] == boss["species"] and f.model(boss["species"]) is not None,
+              "slot %d, MetalEtemon: placed %s, model k %s" % (boss["slot"], n, f.model(boss["species"])))
+        heap("on row %d, MetalEtemon recruited" % room["row"])
+        sspec = dict(spec, row=room["row"], name=room["name"], cast=[boss], **({"fg": room["fg"]} if "fg" in room else {}))
+        Spike(a, g, f, check, shot, sspec, heap, f.calibrate(), os.path.join(src, "assets")).run()
     except Stop:
         pass
     except (Dead, Wedge, AssertionError, RuntimeError) as e:
