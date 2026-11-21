@@ -51,6 +51,7 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import BOX_STATES, Dead, Game, Wedge  # noqa: E402
 from field_drive import Field, IS_SCRIPT_PAUSED, PARTNER, PSTAT_BASE, ACTIVE_INSTRUCTION, TAMER  # noqa: E402
+from gen_qol_mods import BUGFIXES  # noqa: E402  Evolution Item Fix's write, to read back
 from gen_roster_mod import ARENA, OFF_EVO_GAINS  # noqa: E402
 
 PACKAGE, FEATURE = "dw.newmaps.market", "market"
@@ -65,6 +66,8 @@ ROSTER_LUI = 0x800E2610                     # dw_roster.c's detect gate: 0x9F00 
 BASE, PARA = 0x801557E0, 0x80138460         # PARTNER_ENTITY's Stats.base (off def speed brain, +0x10 hp, +0x12 mp); PARA
 EVOITEM, PARTNER_STATE, TAMER_STATE = 0x80134E52, 0x80134C5B, 0x80134C91
 TAMER_LEVEL, SYNC_BIT = TAMER + 0x38, 0x80134E30   # TAMER_ENTITY.tamerLevel; SOME_SCRIPT_SYNC_BIT
+EVL_SITE, EVL_STOCK, EVL_FIXED = next(w for i, _n, _d, w in BUGFIXES if i == "evo-item-fix")[0][1:4]
+EVL_BRANCH = 0x10430002                     # beq v0,v1,+2 just before the site: EVL_REL.BIN is resident (verify_bugfixes.py)
 STOCK_BOUND = 61                            # dw_market.c's stock rule: ids below the shortest partner table
 SPECIES_CSV = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "tables", "species.csv")
 
@@ -81,8 +84,9 @@ def wide(text):
 class Spike:
     """The service spike's cases (plan Task 2). Each step checks through `check`, which stops the case on a FAIL."""
 
-    def __init__(self, a, g, f, check, shot, spec, heap, vec):
+    def __init__(self, a, g, f, check, shot, spec, heap, vec, assets):
         self.a, self.g, self.f, self.check, self.shot, self.spec, self.heap, self.vec = a, g, f, check, shot, spec, heap, vec
+        self.assets = assets
         self.boss = spec["cast"][0]
         self.setup = "dw15" if a.dw15 else "roster" if self.u16(ROSTER_LUI) == 0x9F00 else "stock"
         check(self.setup == ("dw15" if a.dw15 else "roster" if a.roster else "stock"),
@@ -171,7 +175,7 @@ class Spike:
             self.g.route(",".join(["4:down,16:none"] * k))
         self.g.route("4:cross,20:none", wait=False)
 
-    def buy(self, k=0, before_confirm=None, timed=False):
+    def buy(self, k=0, before_confirm=None, timed=False, evl=None):
         """Talk, check the box's page against DIGIMON_DATA, pick entry k; then the evolution. Returns its target."""
         spec, cur = self.spec, self.cur()
         level = self.level(cur)
@@ -193,12 +197,13 @@ class Spike:
         if before_confirm:
             before_confirm()
         self.pick(k)
-        self.evolved(target, timed)
+        self.evolved(target, timed, evl)
         return target, before
 
-    def evolved(self, target, timed=False):
+    def evolved(self, target, timed=False, evl=None):
         """The talk ends, the evolution starts (partner state 13), the partner becomes `target`, control comes back on
-        the row with every model loaded. `timed`: state 13 within 10 frames of the script ending."""
+        the row with every model loaded and the row's own files live. `timed`: state 13 within 10 frames of the script
+        ending. `evl`, a list, gets Evolution Item Fix's EVL_REL.BIN word whenever the overlay is resident."""
         g, f, check = self.g, self.f, self.check
         t0, ended, started = time.time(), None, None
         while time.time() < t0 + 30 and started is None:
@@ -219,19 +224,25 @@ class Spike:
         done = lambda: self.cur() == target and g.partner_state == 1 and g.tamer_state == 0
         end = time.time() + 120
         while time.time() < end and not done():
+            if evl is not None:
+                b = struct.unpack("<2I", g.d.read(EVL_SITE - 4, 8))
+                if b[0] == EVL_BRANCH:
+                    evl.append(b[1])
             if g.tamer_state in BOX_STATES:              # the Tamer level award
                 g.route("4:cross,30:none")
             time.sleep(0.3)
         check(done(), "the scene completes: partner %d (want %d), partner state %d, tamer state %d, sync bit %d"
               % (self.cur(), target, g.partner_state, g.tamer_state, self.f.i32(SYNC_BIT)))
         f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
-        self.shot("evolved_%d" % target)
+        print("PLACED partner %d at %s, tamer at %s, screenshot %s" % (self.cur(), f.pos(PARTNER), f.pos(TAMER),
+                                                                     self.shot("evolved_%d" % target)), flush=True)
         n = f.npc(self.boss["slot"])
         models = {r["species"]: f.model(r["species"]) for r in self.spec["cast"]}
         check(f.screen() == self.spec["row"] and g.tamer_state == 0 and f.i32(IS_SCRIPT_PAUSED) == 1
               and bool(n) and n["on_map"] == 1 and n["type"] == self.boss["species"] and None not in models.values(),
               "control is back on row %d (screen %d) with every model loaded: MetalEtemon %s, models %s"
               % (self.spec["row"], f.screen(), n, models))
+        f.loaded_files(self.spec, self.assets, self.spec["name"].lower())
         self.heap("after the evolution to %d" % target)
 
     def gains_arrived(self, target, before):
@@ -261,6 +272,23 @@ class Spike:
         self.check(tamer - before["tamer"] == 1 and life - before["life"] == 96,
                    "Tamer level %d -> %d (+1 expected), lifetime %d -> %d (+96 expected)" % (before["tamer"], tamer,
                                                                                             before["life"], life))
+        # now an Ultimate: open answers 1, the talk ends with no box and nothing evolves
+        g, f = self.g, self.f
+        x, z = self.boss["at"]
+        f.open_talk(self.vec, (x, 0, z), (x, z - 700))
+        seen, end = False, time.time() + 30
+        while time.time() < end and f.i32(IS_SCRIPT_PAUSED) != 1:
+            op = self.u8(ACTIVE_INSTRUCTION)
+            seen |= op == 0x10
+            if op == 0x1A:
+                g.route("4:cross,20:none")
+            else:
+                time.sleep(0.1)
+        g.advance(60)
+        self.check(not seen and self.pstat(93) == 1 and self.cur() == target and g.partner_state == 1
+                   and f.i32(IS_SCRIPT_PAUSED) == 1,
+                   "an Ultimate is turned away: open answered %d, box shown %s, partner %d (state %d)"
+                   % (self.pstat(93), seen, self.cur(), g.partner_state))
 
     def aged_champion(self):
         self.spike()
@@ -282,7 +310,11 @@ class Spike:
     def evofix_off(self):
         self.check(self.level(self.cur()) <= 4, "the partner %d can buy" % self.cur())
         print("EVOFIX evo-item-fix %s" % ("is 1.5's own write (dw15)" if self.a.dw15 else "unticked"), flush=True)
-        target, before = self.buy(before_confirm=lambda: self.g.d.write_bytes(b"\x01", EVOITEM))
+        evl = []
+        target, before = self.buy(before_confirm=lambda: self.g.d.write_bytes(b"\x01", EVOITEM), evl=evl)
+        want = EVL_FIXED if self.a.dw15 else EVL_STOCK          # 1.5 makes the fix's write itself
+        self.check(bool(evl) and set(evl) == {want}, "EVL_REL.BIN %#x held %s while resident (%s expected): the fix is %s"
+                   % (EVL_SITE, sorted({"%08X" % w for w in evl}), "%08X" % want, "on (1.5)" if self.a.dw15 else "off"))
         self.gains_arrived(target, before)
         # then an evolution started the way natural evolution starts it (tickConditions' tail), into an Ultimate
         nxt = self.next_level(self.level(self.cur()) + 1)[0]
@@ -442,7 +474,7 @@ def main():
         vec = f.calibrate()
         x, z = boss["at"]
         if a.mode != "proof":
-            Spike(a, g, f, check, shot, spec, heap, vec).run()
+            Spike(a, g, f, check, shot, spec, heap, vec, os.path.join(src, "assets")).run()
             raise Stop("done")
         f.talk(vec, (x, 0, z), (x, z - 700))
         got = f.enemies()

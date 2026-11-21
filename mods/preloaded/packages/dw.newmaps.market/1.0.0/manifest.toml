@@ -51,7 +51,7 @@ feature = "market"
 target = "disc_user"
 offset = 306960384
 file = "assets/bmhd4.dg"
-sha256 = "9885d2f6d631c458fbf3cadbec193a588040555495d8327f9c9e8663a9abbd3d"
+sha256 = "938c2595db1f2dd365e864b90405566284a04060e15378ef4764d9b5bde8cf87"
 
 # MAP_ENTRIES[250] = BMHD4
 [[patch]]

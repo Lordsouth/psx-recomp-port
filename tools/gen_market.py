@@ -58,7 +58,8 @@ CAST_LADDER = [(65, 80, 89), (65, 89, 89), (65, 89), (65, 125), (65,)]
 PROOF_RUNG = 2                        # the ladder's pick (docs/GAME.md 3.11): --proof builds it by default, --check compares
 
 # The service's hand-over to dw_market.c (plan, Global Constraints): unsaved pstats.
-REQ_PSTAT, NAME_PSTAT, PICK_PSTAT = 92, 95, 98   # request (1 open, 2 next page, 3 evolve); the page's ids; the pick
+REQ_PSTAT, RESULT_PSTAT, NAME_PSTAT, PICK_PSTAT = 92, 93, 95, 98   # request (1 open, 2 next page, 3 evolve); open's
+                                                                     # result (0 can buy); the page's ids; the pick
 PAGE = 2                              # names per box: 4 entries at most (box_size, no speaker), less "More" and
                                       # "Never mind" (docs/GAME.md 4.5); dw_market.c's MARKET_PAGE agrees (asserted)
 N_SPECIES = 0xB4                      # a pick's switch covers every id loadMMD takes (species below 0xB4)
@@ -148,22 +149,25 @@ def spike_talk(at, owner):
     = 1, then a frame's wait while 92 is not 0), then a box of PAGE names (`07` codes from pstats 95..) and "Never mind",
     under no speaker (owner 0xFF: the name row would take a box row). A pick copies its pstat into 98 through a `18`
     switch on that pstat, the switches sharing one setter per species id, then sets 92 = 3 and ends: dw_market.c
-    starts the evolution once the script is over. "Never mind" and Triangle end.
+    starts the evolution once the script is over. "Never mind" and Triangle end, and so does any open result but 0
+    (pstat 93: an Ultimate, a Sukamon, nothing at the next level; Task 6 gives each its line) and an empty entry (0xFF
+    takes the switch's last entry, which ends), so nothing evolves without a species.
     With pstat BOX_PSTAT = 1 (a test pokes it) it shows the box_size boxes instead, see box_test."""
     gate = len(if_pstat(0, 0, 0, 0))
     say = E.say(owner, [LINE, "Pick one. Any one."])
     req = at + gate + len(say)
     loop = req + 4
-    sel = loop + 4 + len(if_pstat(0, 0, 0, 0)) + 2
+    sel = loop + 4 + 2 * len(if_pstat(0, 0, 0, 0)) + 2
     rows = [bytes([7, NAME_PSTAT + k]) for k in range(PAGE)] + ["Never mind"]
     end = sel + len(selection(rows, [0] * len(rows), b""))       # the cancel code: FE 00
-    sw = [end + 2 + k * (4 + 2 * N_SPECIES) for k in range(PAGE)]
-    setter = lambda sp: sw[-1] + 4 + 2 * N_SPECIES + 8 * sp
+    sw = [end + 2 + k * (4 + 2 * (N_SPECIES + 1)) for k in range(PAGE)]   # an entry per id, then 0xFF and up: end
+    setter = lambda sp: sw[-1] + 4 + 2 * (N_SPECIES + 1) + 8 * sp
     tail = setter(N_SPECIES)
     s = (if_pstat(BOX_PSTAT, 0, 1, tail + 6) + say + bytes([0x1E, 0, REQ_PSTAT, 1]) + b"\x67\x00\x01\x00"
-         + if_pstat(REQ_PSTAT, 1, 0, loop) + bytes([0x1B, 0xFF]) + selection(rows, sw + [end], b"\xfe\x00")
-         + b"".join(bytes([0x18, NAME_PSTAT + k]) + struct.pack("<H%dH" % N_SPECIES, N_SPECIES, *map(setter, range(N_SPECIES)))
-                    for k in range(PAGE))
+         + if_pstat(REQ_PSTAT, 1, 0, loop) + if_pstat(RESULT_PSTAT, 1, 0, end) + bytes([0x1B, 0xFF])
+         + selection(rows, sw + [end], b"\xfe\x00")
+         + b"".join(bytes([0x18, NAME_PSTAT + k]) + struct.pack("<H%dH" % (N_SPECIES + 1), N_SPECIES + 1,
+                                                                *map(setter, range(N_SPECIES)), end) for k in range(PAGE))
          + b"".join(bytes([0x1E, 0, PICK_PSTAT, sp, 0x16, 0]) + struct.pack("<H", tail) for sp in range(N_SPECIES))
          + bytes([0x1E, 0, REQ_PSTAT, 3, 0xFE, 0]))
     assert len(s) == tail + 6 - at and s[end - at:end - at + 2] == b"\xfe\x00" and s[sw[0] - at] == 0x18

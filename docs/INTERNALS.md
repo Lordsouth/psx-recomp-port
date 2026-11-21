@@ -734,6 +734,8 @@ screen (plan `2026-11-21-black-market.md`, Task 1) and the service spike on it (
   - The script shows `PAGE` names (2; `MARKET_PAGE` in the plugin, asserted equal by the generator) and "Never mind" under
     owner 0xFF: a box holds 4 entries without a speaker and 3 with one (GAME.md 4.5), and Task 6 adds "More". A pick
     copies its pstat into 98 through a `18` switch per slot, the switches sharing one `1E 00 62 id` setter per id 0-179.
+    The talk ends without a box when open answers anything but 0 (Task 6 adds each refusal's line), and an empty entry
+    (0xFF) takes each switch's 181st entry, which ends, so no species-less pick reaches the plugin.
   - Spike-only: pstat 99 = 1 turns his talk into the box_size boxes (`box_test`). Task 5 replaces this talk.
 - **The heap ladder** (`CAST_LADDER`, `verify_market.py proof --rung N`, which also checks the table tail live: the two
   buffers 0x61A8 apart, the sections at 0x65A8, row 250's pointer). Rung 1, MetalEtemon + Goburimon + Fugamon (estimate

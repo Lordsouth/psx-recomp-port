@@ -505,7 +505,7 @@ the chosen offset, and Triangle jumps to the end of the text plus 2 bytes unless
   takes row 0 for the name (`cursorOffsetY` 13, `:1043-1047`). So a box draws 4 entries under owner 0xFF and 3 under a named
   speaker. A 5th or 6th entry is not drawn, yet the cursor still moves to it and confirm takes it: boxes of 3-6 entries each
   returned their last index under both owners, and the screenshots show rows 1-4 (no speaker) or the name and rows 1-3
-  [run 2026-11-21: `verify_market.py box_size`]. Stock never offers more than 3 (decode of DG scripts 1-221).
+  [run 2026-11-21: `verify_market.py box_size`]. Stock agrees: of its 338 selections (DG scripts 0-221, decoded) 203 have 2 entries, 132 have 3 and 3 have 4, all three of those in script 209 under owner 0xFF.
 - **`07` works inside a selection.** The rows go through the same `showTextbox` as `1A`, so `07 pp` prints the name of the
   species in pstat pp from `DIGIMON_DATA` (`:1124-1133`; 1.5 reads its own moved table), and the cursor width counts its
   glyphs. `07 5F`, `07 60` rows showed Greymon and Devimon, read back from `TEXTBOX_LINES_BUFFER` (0x801BE174) [run
