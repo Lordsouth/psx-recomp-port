@@ -38,6 +38,7 @@ SLIVER_NCC = 0.9      # plan 1 measured 0.991 and 1.000 for a served map's edges
 SPECIES, PARTNER = 0x8012CEB4, 0x801557A8             # DIGIMON_DATA (52 B each: radius, height i16 at +24); PARTNER_ENTITY
 SPECIES_15 = 0x801F4300                               # DIGIMON_DATA where Digimon World 1.5 keeps it (docs/INTERNALS.md 4.4)
 TAMER_SIZE = (100, 350)                               # the tamer's radius (docs/GAME.md 3.9) and a height over his head
+HEAP, HEAP_ROVER = (0x801BFB70, 0x801EFF00), 0x80115A24   # malloc3's heap, _end to the stack (docs/GAME.md 3.11); its rover
 
 
 class Field:
@@ -114,6 +115,27 @@ class Field:
             if use and mdl and mmd and kind == species:
                 return k
         return None
+
+    def free_blocks(self):
+        """The sizes in bytes of malloc3's free blocks. InitHeap3 (0x80090F24) and malloc3 (0x80090F84) are K&R's
+        allocator: a circular free list of headers {u32 next, u32 size in 8-byte units, header included}, a size-0
+        sentinel at the heap's end, the rover at 0x80115A24 (src/main/main.c:3532-3540, model.c:3410). Raises if the
+        list leaves the heap, so a wrong address cannot pass for a reading."""
+        p = start = struct.unpack("<I", self.g.d.read(HEAP_ROVER, 4))[0]
+        out = []
+        for _ in range(4096):
+            assert HEAP[0] <= p < HEAP[1], "malloc3's free list left the heap at %#x" % p
+            nxt, units = struct.unpack("<2I", self.g.d.read(p, 8))
+            if units:
+                out.append(units * 8)
+            p = nxt
+            if p == start:
+                return out
+        raise AssertionError("malloc3's free list never closed")
+
+    def free_heap(self):
+        """Free bytes in malloc3's heap, the one the models load into."""
+        return sum(self.free_blocks())
 
     def enemies(self):
         """The battle's enemies as map NPC slots (COMBAT_DATA.player.entityIds after the partner's 1)."""

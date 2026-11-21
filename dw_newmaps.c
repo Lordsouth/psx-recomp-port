@@ -118,7 +118,7 @@ static void dw_newmaps_factory_pre_checksum(struct CPUState* cpu, uint32_t addre
  * Only one feature may claim a plugin id, so each map package that serves files has its own
  * id; list it in DW_FILE_PLUGINS. The glade serves no new names and has no entry here. */
 #define DW_LOOKUP_FILE_TABLE 0x800A31F8u
-static const char* const DW_FILE_PLUGINS[] = { "dw.newmaps.factory" };
+static const char* const DW_FILE_PLUGINS[] = { "dw.newmaps.factory", "dw.newmaps.market" };
 
 static int dw_newmaps_lookup(struct CPUState* cpu, uint32_t address) {
     char buf[65];
@@ -146,6 +146,7 @@ static int dw_newmaps_lookup(struct CPUState* cpu, uint32_t address) {
 typedef struct { uint16_t id; uint32_t lba, size; } DwScript;   /* size: whole sectors, within the 0x4000 B buffer */
 static const DwScript k_scripts[] = {
 #include "dw_newmaps_scripts.inc"
+#include "dw_market_scripts.inc"
 };
 
 static int dw_newmaps_get_script(struct CPUState* cpu, uint32_t address) {
@@ -177,6 +178,7 @@ PSX_MOD_CONSTRUCTOR(dw_newmaps_register) {
     for (uint32_t i = 0; i < sizeof DW_FILE_PLUGINS / sizeof *DW_FILE_PLUGINS; i++)
         psx_mod_register_function_filter_plugin(DW_FILE_PLUGINS[i], DW_LOOKUP_FILE_TABLE, dw_newmaps_lookup);
     psx_mod_register_function_filter_plugin("dw.newmaps.factory", DW_GET_SCRIPT, dw_newmaps_get_script);
+    psx_mod_register_function_filter_plugin("dw.newmaps.market", DW_GET_SCRIPT, dw_newmaps_get_script);
     psx_mod_register_function_filter_plugin("dw.newmaps", DW_GET_SCRIPT, dw_newmaps_get_script);   /* the glade's id 231 */
     psx_mod_register_function_entry_plugin(k_maps[0].plugin, DW_CHECKSUM, dw_newmaps_pre_checksum);
     psx_mod_register_function_entry_plugin(k_maps[1].plugin, DW_CHECKSUM, dw_newmaps_factory_pre_checksum);

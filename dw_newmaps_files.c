@@ -7,6 +7,7 @@
  * non-empty while the .inc is). */
 static const DwNewmapsFile k_newmaps_files[] = {
 #include "dw_newmaps_files.inc"
+#include "dw_market_files.inc"
     { 0, 0, 0 }
 };
 

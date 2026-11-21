@@ -334,26 +334,28 @@ def cast():
 CAST = cast()
 
 
-def heap_estimate(row, disc):
+def heap_estimate(row, disc, recs=None):
     """Bytes the screen's models take from the 197,520 B heap (docs/GAME.md 3.11): each species' MMD in whole sectors
     (model.c:3409), DIGIMON_DATA's bone count x (0x88 + 0x52) per placed Digimon (model.c:2815,2829-2830), and the
-    0x4800 texture buffer loading takes (model.c:3299)."""
+    0x4800 texture buffer loading takes (model.c:3299). recs: another map's cast (gen_market.py), else CAST[row]."""
+    recs = CAST[row] if recs is None else recs
     mmd = lambda sp: disc.files[disc.species(sp)["code"].upper() + ".MMD"][1]
-    return (sum(-(-mmd(sp) // 2048) * 2048 for sp in {r.species for r in CAST[row]})
-            + sum(disc.species(r.species)["bones"] * (0x88 + 0x52) for r in CAST[row]) + 0x4800)
+    return (sum(-(-mmd(sp) // 2048) * 2048 for sp in {r.species for r in recs})
+            + sum(disc.species(r.species)["bones"] * (0x88 + 0x52) for r in recs) + 0x4800)
 
 
-def check_cast(disc):
-    """Per screen: at most 8 records, 4 species, the heap estimate within HEAP_BUDGET. Workers have their walk.
+def check_cast(disc, cast=None, budget=HEAP_BUDGET):
+    """Per screen: at most 8 records, 4 species, the heap estimate within `budget` (None: not judged). Workers have their walk.
     Fighters (docs/GAME.md 6): field and battle anims, moves from their own list, each on its EFE list, a finisher only
-    in slot 3, current = base HP and MP, brains over 296, MP for MIN_PICKS of their dearest move. Returns the estimates."""
+    in slot 3, current = base HP and MP, brains over 296, MP for MIN_PICKS of their dearest move. Returns the estimates.
+    cast: another map's {row: [Rec]} (gen_market.py), else CAST."""
     from dw_tables import is_finisher
     heaps = {}
-    for row, recs in CAST.items():
+    for row, recs in (CAST if cast is None else cast).items():
         assert len(recs) <= 8 and len({r.species for r in recs}) <= 4, "row %d: at most 8 records and 4 species" % row
         assert [r.slot for r in recs] == list(range(len(recs))) and len({r.script_id for r in recs}) == len(recs)
-        heaps[row] = heap_estimate(row, disc)
-        assert heaps[row] <= HEAP_BUDGET, "row %d: heap estimate %d B over %d" % (row, heaps[row], HEAP_BUDGET)
+        heaps[row] = heap_estimate(row, disc, recs)
+        assert budget is None or heaps[row] <= budget, "row %d: heap estimate %d B over %d" % (row, heaps[row], budget)
         for r in recs:
             sp = disc.species_row(r.species)
             w = dict(zip(("hp", "mp", "chp", "cmp", "off", "def", "spd", "brain"), r.words[11:19]))

@@ -538,7 +538,7 @@ is up from the script pointer, so the test knows which box and in what order.
 New maps beyond the stock file table need no table rows and no overlay patches.
 
 - **Files by name.** `dw_newmaps.c` replaces `lookupFileTable` (0x800A31F8, `src/main/file.c:16`) for plans that include a
-  plugin in its `DW_FILE_PLUGINS` (today `dw.newmaps.factory`), and is inert otherwise. For a name listed in `dw_newmaps_files.inc` (`{"NAME.EXT", lba, size}`,
+  plugin in its `DW_FILE_PLUGINS` (today `dw.newmaps.factory` and `dw.newmaps.market`), and is inert otherwise. For a name listed in `dw_newmaps_files.inc` (`{"NAME.EXT", lba, size}`,
   searched by `dw_newmaps_files.c`) it writes the `FileLookup` (the CdlLOC of the LBA, the size) and returns 1; any other
   name runs the stock body. `readFile` then reads whole sectors from the LBA, so a file in MMM.DAT (LBA 148668+) loads like
   any other. The .inc holds the factory's eight rows; `tools/gen_factory.py` writes it.
@@ -691,6 +691,37 @@ place (below).
   targets). `boss --dw15` read "Got Glimpup Gem and 6 chips!" in the script AFAC4 ran and found item 127 in the bag. Both
   new maps on together: `walk --dw15 --with-glade` and `verify_newmap.py run1 --map glade --dw15 --with-factory` PASS.
   After them, on stock: `walk`, `fights` and `boss` PASS (ports 6641-6643), the new confirm and paid-line checks included.
+
+### 3.5 The Black Market (proof screen, verified in game, 2026-11-21)
+
+MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-235) and his File City back room (row
+251, `BMBR1`, id 236), built by `tools/gen_market.py` into `mods/preloaded/packages/dw.newmaps.market` (feature
+`market`, plugin `dw.newmaps.market`, `conflicts = ["dw.1_5/dw15"]` until its 1.5 edition exists). So far only the
+proof screen exists (plan `2026-11-21-black-market.md`, Task 1).
+
+- **Row sections in the DG table's tail.** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
+  on 1.5), so they live in `SCRIPT_OFFSET_TABLE` entries 256-511, from MAPHEAD offset `SECTION_BASE` 0x65A8 (GAME.md 4.1).
+  The writes are one guarded patch of DG.SCN at file offset 0x400 (its expected bytes are the stale ASCII read from the
+  disc) and one MAPHEAD row pointer per row. The generator asserts the sections end before entry 512, every offset fits
+  a u16, no table entry from 227 up is an offset into DG.SCN, and the rows are empty and hold the stock filler. A section
+  that jumps must be built knowing its offset, as the factory's guardians are; row 250's has no jump.
+- **Files and scripts** in MMM.DAT from sector 1016, sector-aligned: the MAP/TFS pairs, then the scripts. `dw_newmaps.c`
+  serves them from `dw_market_files.inc` and `dw_market_scripts.inc`, included after the factory's tables, and lists
+  the plugin in `DW_FILE_PLUGINS` and the `getScript` registrations. No `k_maps` entry yet: there is no entrance, so a
+  card saved on row 250 is not remapped.
+- **The proof screen**, row 250 `BMHD4`: the factory's hall (`gen_factory.hall(None)`) as a flat guide, the glade's
+  camera and a 6x4 grid, flags 0xC8, Gear Savanna's arrival card and FACT01's music as stand-ins, reached by a debug warp.
+  MetalEtemon stands at the factory boss's spot with Machinedramon's stand-in numbers and his own moves (Sonic Jab,
+  Megaton Punch, Buster Dive, finisher 92). His talk section is predefined (`1E 00 FA 01`, 0xFB his id, 0xFC/0xFD empty)
+  and the arrival clears 0xFA: an open fight lets every NPC on screen roll to join (`src/main/btl.c:262-339`), and the
+  small Goburimon stand-in has no battle anims. A predefined fight plays music 0, not his own (Task 5 decides).
+- **The heap ladder** (`CAST_LADDER`, `verify_market.py proof --rung N`, which also checks the table tail live: the two
+  buffers 0x61A8 apart, the sections at 0x65A8, row 250's pointer). Rung 1, MetalEtemon + Goburimon + Fugamon (estimate
+  236,008 B): the game died loading the warp (port 6802). Rung 2, MetalEtemon + two Fugamon (177,574 B): PASS on stock
+  (6803), stock + roster (6804), 1.5 (6805) and 1.5 + roster (6806), 38,296 B free each time, so row 250's cast is
+  MetalEtemon and two Fugamon (`PROOF_RUNG`). The 1.5 runs used a scratch edition in the staged manifest only: the
+  same writes with guards read from the 1.5 image, the section block at 1.5's own DG.SCN + 0x400 (LBA 162388, whose bytes
+  there are the same stale ASCII); the runtime logged `market-15` activated. `Field.free_heap` (GAME.md 3.11) is the reading.
 
 ---
 

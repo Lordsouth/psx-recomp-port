@@ -16,7 +16,7 @@ releases went out before a player reported it.
 
 Checks, cheap first (plus a mod-payload check: under mods/preloaded/packages only
 manifests ship, and the few allowed binaries, the Digimon World 1.5 BPS and the
-Hidden Glade's and the Abandoned Factory's map files, must match their hashes):
+Hidden Glade's, the Abandoned Factory's and the Black Market's map files, must match their hashes):
 
   headers  Every quoted #include in the staged framework's C/C++ resolves to a
            file that is actually in the package. This is the check that would
@@ -233,6 +233,12 @@ MOD_PAYLOADS = {
         "b342cf7fa735e6f826131f4b2c5e6b4c17b57b26fb21828c0638ec6c049b6b45",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac4.tfs":
         "d5cb786079d4524e408b97a28d15c90507137681be24c276e06e6452bd93a64e",
+    "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd4.dg":
+        "4aab0a7e0311a7adf91a0a4e93986930d5311fc72456c0f00b7ef1b71eeca807",
+    "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd4.map":
+        "a681d6e1dbdb40b93b436b8e4cf1e9bd997c02c713c77ad5595395bfe1574e06",
+    "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmhd4.tfs":
+        "4b87e1ae5f07496cf9f284687caf0b8baca4e81f8a3daa8ef5025402de628b78",
 }
 
 
@@ -372,7 +378,7 @@ def main():
                 print("   " + p)
         else:
             print("OK: only manifests, plus the allowed Digimon World 1.5 BPS and font licences and the "
-                  "new maps' files (Hidden Glade, Abandoned Factory).")
+                  "new maps' files (Hidden Glade, Abandoned Factory, Black Market).")
 
         srcs = check_project_sources(args.package, root, present)
         print("\nchecked the game-side sources named by CMakeLists.txt")
