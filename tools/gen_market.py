@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import struct
 import sys
 import tomllib
@@ -55,6 +56,13 @@ PROOF = 3                             # the proof screen: row 250, BMHD4
 # Goburimon (80), Fugamon (89), or the small Goburimon (125, no battle anims) as a stand-in.
 CAST_LADDER = [(65, 80, 89), (65, 89, 89), (65, 89), (65, 125), (65,)]
 PROOF_RUNG = 2                        # the ladder's pick (docs/GAME.md 3.11): --proof builds it by default, --check compares
+
+# The service's hand-over to dw_market.c (plan, Global Constraints): unsaved pstats.
+REQ_PSTAT, NAME_PSTAT, PICK_PSTAT = 92, 95, 98   # request (1 open, 2 next page, 3 evolve); the page's ids; the pick
+PAGE = 2                              # names per box: 4 entries at most (box_size, no speaker), less "More" and
+                                      # "Never mind" (docs/GAME.md 4.5); dw_market.c's MARKET_PAGE agrees (asserted)
+N_SPECIES = 0xB4                      # a pick's switch covers every id loadMMD takes (species below 0xB4)
+BOX_PSTAT, BOX_SIZES = 99, (3, 4, 5, 6)   # box_size's test path in the spike talk, and the boxes it shows
 
 BOSS_AT = F.ARENA                     # the factory's boss spot: open floor, out of reach of spawn 0
 GOON_AT = ((-1500, -1000), (1500, -1000))
@@ -123,24 +131,80 @@ def built(rung):
     return dict(recs=recs, scr=scr, map=mapb, tfs=tfsb)
 
 
+def selection(entries, offsets, cancel):
+    """SET_SELECTION (docs/GAME.md 4.5): `10 n`, n offsets, `1A 00`, one row per entry (bytes, or text for dialog_text),
+    the end code, `12 00`, then the cancel code Triangle lands on."""
+    return (bytes([0x10, len(entries)]) + b"".join(struct.pack("<H", o) for o in offsets) + b"\x1a\x00"
+            + E.dialog_text(entries) + b"\x0d\x00\x00\x00\x12\x00" + cancel)
+
+
+def if_pstat(pstat, cmp, value, to):
+    """IF pstat `cmp` value (0 ==, 1 !=): jump to `to` when true (docs/GAME.md 4.5)."""
+    return b"\x19\x00" + bytes([0x08 | cmp, 0, pstat, value]) + b"\x10\x00" + struct.pack("<H", to) + b"\x19\x00"
+
+
+def spike_talk(at, owner):
+    """MetalEtemon's spike talk (plan Task 2), for a section at offset `at`: his line, request 1 to dw_market.c (pstat 92
+    = 1, then a frame's wait while 92 is not 0), then a box of PAGE names (`07` codes from pstats 95..) and "Never mind",
+    under no speaker (owner 0xFF: the name row would take a box row). A pick copies its pstat into 98 through a `18`
+    switch on that pstat, the switches sharing one setter per species id, then sets 92 = 3 and ends: dw_market.c
+    starts the evolution once the script is over. "Never mind" and Triangle end.
+    With pstat BOX_PSTAT = 1 (a test pokes it) it shows the box_size boxes instead, see box_test."""
+    gate = len(if_pstat(0, 0, 0, 0))
+    say = E.say(owner, [LINE, "Pick one. Any one."])
+    req = at + gate + len(say)
+    loop = req + 4
+    sel = loop + 4 + len(if_pstat(0, 0, 0, 0)) + 2
+    rows = [bytes([7, NAME_PSTAT + k]) for k in range(PAGE)] + ["Never mind"]
+    end = sel + len(selection(rows, [0] * len(rows), b""))       # the cancel code: FE 00
+    sw = [end + 2 + k * (4 + 2 * N_SPECIES) for k in range(PAGE)]
+    setter = lambda sp: sw[-1] + 4 + 2 * N_SPECIES + 8 * sp
+    tail = setter(N_SPECIES)
+    s = (if_pstat(BOX_PSTAT, 0, 1, tail + 6) + say + bytes([0x1E, 0, REQ_PSTAT, 1]) + b"\x67\x00\x01\x00"
+         + if_pstat(REQ_PSTAT, 1, 0, loop) + bytes([0x1B, 0xFF]) + selection(rows, sw + [end], b"\xfe\x00")
+         + b"".join(bytes([0x18, NAME_PSTAT + k]) + struct.pack("<H%dH" % N_SPECIES, N_SPECIES, *map(setter, range(N_SPECIES)))
+                    for k in range(PAGE))
+         + b"".join(bytes([0x1E, 0, PICK_PSTAT, sp, 0x16, 0]) + struct.pack("<H", tail) for sp in range(N_SPECIES))
+         + bytes([0x1E, 0, REQ_PSTAT, 3, 0xFE, 0]))
+    assert len(s) == tail + 6 - at and s[end - at:end - at + 2] == b"\xfe\x00" and s[sw[0] - at] == 0x18
+    return s + box_test(tail + 6, owner)
+
+
+def box_test(at, owner):
+    """box_size (plan Task 2), for offset `at`: boxes of 3, 4, 5 and 6 entries, first under no speaker (0xFF), then under
+    `owner`, whose name takes the box's first row. Entry k of a box of n writes k into pstat 60 + n (no speaker) or
+    70 + n (named), then the next box follows; Triangle goes to the next box too. A spike-only test path: Task 5 replaces
+    this talk."""
+    out = b""
+    for who, base in ((0xFF, 60), (owner, 70)):
+        for n in BOX_SIZES:
+            sel_at = at + len(out) + 2
+            rows = ["Entry %d" % (k + 1) for k in range(n)]
+            nxt_len = len(selection(rows, [0] * n, b"\x16\x00\x00\x00"))
+            picks = [sel_at + nxt_len + 8 * k for k in range(n)]
+            nxt = picks[-1] + 8
+            out += (bytes([0x1B, who]) + selection(rows, picks, b"\x16\x00" + struct.pack("<H", nxt))
+                    + b"".join(bytes([0x1E, 0, base + n, k, 0x16, 0]) + struct.pack("<H", nxt) for k in range(n)))
+            assert at + len(out) == nxt
+    return out + b"\xfe\x00"
+
+
 def dg_script(rung):
-    """BMHD4's DG script: the arrival clears 0xFA (a fled predefined fight leaves it set) and MetalEtemon's talk section:
-    his line, then a predefined fight of him alone (0xFA = 1, 0xFB his id, 0xFC/0xFD empty), so no goon on screen rolls
-    to join it (src/main/btl.c:231-339); the win clears 0xFA."""
+    """BMHD4's DG script: the arrival clears 0xFA (a fled predefined fight leaves it set) and MetalEtemon's talk section,
+    the service spike (spike_talk). His fight is Task 5's."""
     boss = cast(rung)[0]
     head = 2 + 4 * 2 + 2
     body = F.ARRIVAL
     table = struct.pack("<HHHH", 0xFE, head, boss.script_id, head + len(body))
-    body += (E.say(boss.script_id, [LINE]) + bytes.fromhex("2700 6700 0100 1e00 fa01")
-             + bytes([0x1E, 0, 0xFB, boss.script_id, 0x1E, 0, 0xFC, 0xFF, 0x1E, 0, 0xFD, 0xFF]) + b"\x66\x00" + F.ARRIVAL)
+    body += spike_talk(head + len(body), boss.script_id)
     s = struct.pack("<H", head) + table + b"\xff\xff" + body
     assert len(s) <= 0x4000
     return s
 
 
 def row_sections(rung):
-    """{row: its MAPHEAD section}: bind the script, pstat 0xF5 = 0 and FACT01's music (stand-in), load each species,
-    place each record (autotalk 0 for the boss, 2 for the rest). Proof mode: row 250 only. No section jumps, so the
+    """{row: its MAPHEAD section}: bind the script, pstat 0xF5 = F.BGM_PSTAT and FACT01's music (stand-in), load each
+    species, place each record (autotalk 0 for the boss, 2 for the rest). Proof mode: row 250 only. No section jumps, so the
     bytes do not depend on where they land."""
     recs = cast(rung)
     s = (bytes([0xFB, 0]) + struct.pack("<HH", SCRIPTS[PROOF], ROWS[PROOF]) + bytes([0x1E, 0, 0xF5, F.BGM_PSTAT, 0x5D, F.BGM])
@@ -205,6 +269,8 @@ def main():
         for ext in ("MAP", "TFS", "DG"):
             assert "%s.%s" % (n, ext) not in table and "%s.%s" % (n, ext) not in files, "%s.%s is on the disc" % (n, ext)
     lay = layout(rung)
+    page = re.search(r"#define MARKET_PAGE (\d+)", open(os.path.join(ROOT, "dw_market.c"), encoding="utf-8").read())
+    assert page and int(page.group(1)) == PAGE, "dw_market.c's MARKET_PAGE must equal PAGE (%d)" % PAGE
     assert files["MMM.DAT"] == (F.MMM_LBA, F.MMM_SECTORS * 2048)
     for s in range(FIRST_SECTOR, lay[-1][1] + sectors(lay[-1][2])):
         assert not any(sector(f, F.MMM_LBA + s)), "MMM.DAT sector %d is not zero" % s
@@ -310,6 +376,8 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     spec = dict(rung=rung, species=list(CAST_LADDER[rung - 1]), row=ROWS[PROOF], name=NAMES[PROOF], heap_estimate=heap,
                 section_base=SECTION_BASE, sections=sections.hex(), section_at=at[ROWS[PROOF]],
+                page=PAGE, req_pstat=REQ_PSTAT, name_pstat=NAME_PSTAT, pick_pstat=PICK_PSTAT, box_pstat=BOX_PSTAT,
+                box_sizes=list(BOX_SIZES),
                 camera=dict(vp=F.VP.tolist(), vr=F.VR.tolist(), h=F.H_PROJ, gw=F.GRID[0], gh=F.GRID[1]),
                 spawn=list(F.SPAWN0),
                 cast=[dict(species=r.species, slot=r.slot, script=r.script_id, role=r.role, at=[r.xyz[0], r.xyz[2]],

@@ -1,0 +1,133 @@
+/* dw.newmaps.market -- the plugin side of MetalEtemon's service (plan 2026-11-21-black-market, Task 2).
+ *
+ * His talk script and this file talk through unsaved pstats (a reset clears a half-done request):
+ *   92  request: 1 open, 2 next page, 3 evolve; set to 0 here when done
+ *   93  result of open: 0 can buy, 1 an Ultimate, 2 a Sukamon, 3 nothing at the next level
+ *   94  the stage: the partner's level, 1 (Fresh to In-Training) .. 4 (Champion to Ultimate)
+ *   95+ the page's species ids, MARKET_PAGE of them, 0xFF for an empty entry
+ *   98  the chosen species
+ * The script shows the names with text code 07, so they come from the player's disc.
+ *
+ * Requests 1 and 2 are answered at VBlank (the script waits a frame at a time). Request 3 is answered in the game's own
+ * partner tick, at tickConditions' entry, once the script is over and the partner and tamer are idle: it starts the
+ * evolution as natural evolution does (evolution.c:920-922, partner_impl.c:2128-2145), so EVL_applyEvolution gives the
+ * full gains, the Tamer level (it needs IS_SCRIPT_PAUSED == 1, evl.c:1400) and the +96 h. HAS_USED_EVOITEM is cleared
+ * first: it would skip all three. With PARTNER_STATE 13 the function's own natural branch and tail leave the target be.
+ *
+ * Every value lives in guest memory (pstats; the page is found from pstat 95), so savestates and rewind have nothing
+ * to do. Entry hooks are selected by the plan, so this is inert with the feature off.
+ */
+#include <stdint.h>
+
+#include "cpu_state.h"
+#include "mod_plugins.h"
+
+#define MARKET_PAGE 2                 /* names per box: tools/gen_market.py's PAGE (it asserts this) */
+
+#define PSTATS            0x801BE031u /* u8[256] (docs/GAME.md 4.7) */
+#define P_REQ 92
+#define P_RESULT 93
+#define P_STAGE 94
+#define P_PAGE 95
+#define P_PICK 98
+#define P_SUKA_BACKUP 5               /* the species a Sukamon goes back to (partner.c:1154) */
+
+#define TICK_CONDITIONS   0x800A8F38u
+#define TAMER_SET_STATE   0x800AA188u
+#define PARTNER_SET_STATE 0x800DF4D0u
+#define LEVEL_LUI         0x800A9150u /* tickConditions: lui v0 / addiu v0 of &DIGIMON_DATA[0].level */
+#define PARTNER_TYPE      0x801557A8u /* PARTNER_ENTITY.type */
+#define PARTNER_BASE      0x801557E0u /* Stats.base: off, def, speed, brain; +0x10 hp, +0x12 mp */
+#define PARA_SUKA_BACKUP  0x801384D6u /* PARTNER_PARA.sukaBackupHP, MP, Off, Def, Speed, Brain (i16) */
+#define PARTNER_STATE     0x80134C5Bu
+#define TAMER_STATE       0x80134C91u
+#define EVOLUTION_TARGET  0x80134E50u /* i16 */
+#define HAS_USED_EVOITEM  0x80134E52u
+#define IS_SCRIPT_PAUSED  0x80134FF4u /* 1: no script running */
+
+#define SUKAMON 0x27
+#define N_SPECIES 0xB4                /* loadMMD rejects type >= 0xB4 */
+#define STOCK_BOUND 61                /* the shortest stock type-indexed partner table, EVOCHART_ICONS (INTERNALS 4.1) */
+#define DD_STRIDE 0x34u
+#define DD_LEVEL 0x1Du
+
+static uint8_t pstat(int n) { return psx_mod_read_byte(PSTATS + (uint32_t)n); }
+static void set_pstat(int n, uint8_t v) { psx_mod_write_byte(PSTATS + (uint32_t)n, v); }
+
+/* &DIGIMON_DATA[0].level as tickConditions loads it: 0x8012CED1 on stock, 0x801F431D on 1.5, which moved the table.
+ * 0 if the code there is not that lui/addiu pair. */
+static uint32_t level_base(void) {
+    const uint32_t hi = psx_mod_read_word(LEVEL_LUI), lo = psx_mod_read_word(LEVEL_LUI + 4);
+    if ((hi >> 16) != 0x3C02u || (lo >> 16) != 0x2442u)
+        return 0;
+    return (hi << 16) + (uint32_t)(int32_t)(int16_t)lo;
+}
+
+/* The species a partner at the level below may become: DIGIMON_DATA level == `level`, in id order, s >= 1, below the
+ * partner tables' bound, not the partner's own species. The stock rule only (Task 6 adds the roster's bound and the
+ * deny list). Returns how many, at most `max`. */
+static int next_level_list(uint8_t level, uint8_t* out, int max) {
+    const uint32_t lv = level_base(), cur = psx_mod_read_word(PARTNER_TYPE);
+    int n = 0;
+    if (!lv)
+        return 0;
+    for (uint32_t s = 1; s < STOCK_BOUND && n < max; s++)
+        if (s != cur && psx_mod_read_byte(lv + s * DD_STRIDE) == level)
+            out[n++] = (uint8_t)s;
+    return n;
+}
+
+static void put_page(const uint8_t* list, int n, int first) {
+    for (int k = 0; k < MARKET_PAGE; k++)
+        set_pstat(P_PAGE + k, first + k < n ? list[first + k] : 0xFF);
+}
+
+static void market_vblank(void) {
+    uint8_t list[N_SPECIES];
+    const uint8_t req = psx_mod_game_started() ? pstat(P_REQ) : 0;
+    if (req != 1 && req != 2)
+        return;
+    const uint32_t lv = level_base(), cur = psx_mod_read_word(PARTNER_TYPE);
+    const uint8_t level = lv && cur < N_SPECIES ? psx_mod_read_byte(lv + cur * DD_STRIDE) : 0;
+    const int n = level >= 1 && level <= 4 ? next_level_list(level + 1, list, N_SPECIES) : 0;
+    if (req == 1) {
+        set_pstat(P_RESULT, level == 5 ? 1 : cur == SUKAMON ? 2 : n == 0 ? 3 : 0);
+        set_pstat(P_STAGE, level);
+        put_page(list, n, 0);
+    } else {                                           /* the next page after the one whose first entry is in 95 */
+        int at = 0;
+        while (at < n && list[at] != pstat(P_PAGE))
+            at++;
+        const int next = (at / MARKET_PAGE + 1) * MARKET_PAGE;
+        put_page(list, n, next < n ? next : 0);
+    }
+    set_pstat(P_REQ, 0);
+}
+
+static void market_tick_conditions(struct CPUState* cpu, uint32_t address) {
+    (void)address;
+    if (pstat(P_REQ) != 3 || psx_mod_read_word(IS_SCRIPT_PAUSED) != 1 || psx_mod_read_byte(PARTNER_STATE) != 1
+        || psx_mod_read_byte(TAMER_STATE) != 0)
+        return;
+    const uint8_t target = pstat(P_PICK);
+    if (target == 0 || target >= N_SPECIES) {          /* no species: an empty entry never evolves */
+        set_pstat(P_REQ, 0);
+        return;
+    }
+    psx_mod_write_byte(HAS_USED_EVOITEM, 0);
+    if (target == SUKAMON) {                           /* the virus-bar path's backups (partner_impl.c:2128-2143) */
+        set_pstat(P_SUKA_BACKUP, (uint8_t)psx_mod_read_word(PARTNER_TYPE));
+        static const uint8_t from[6] = {0x10, 0x12, 0, 2, 4, 6};   /* hp, mp, off, def, speed, brain */
+        for (int i = 0; i < 6; i++)
+            psx_mod_write_half(PARA_SUKA_BACKUP + 2u * i, psx_mod_read_half(PARTNER_BASE + from[i]));
+    }
+    psx_mod_write_half(EVOLUTION_TARGET, target);
+    psx_mod_call_guest(cpu, TAMER_SET_STATE, cpu->gpr[31], 6, 0, 0, 0);
+    psx_mod_call_guest(cpu, PARTNER_SET_STATE, cpu->gpr[31], 13, 0, 0, 0);
+    set_pstat(P_REQ, 0);
+}
+
+PSX_MOD_CONSTRUCTOR(dw_market_register) {
+    psx_mod_register_vblank_plugin("dw.newmaps.market", market_vblank);
+    psx_mod_register_function_entry_plugin("dw.newmaps.market", TICK_CONDITIONS, market_tick_conditions);
+}

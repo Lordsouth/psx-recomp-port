@@ -361,6 +361,19 @@ class Field:
     def talk(self, vec, boss_at, centre):
         """Up the path to the boss at world (x, ?, z), via `centre`. Standing there starts nothing; pressing confirm does."""
         g, check = self.g, self.check
+        self.open_talk(vec, boss_at, centre)
+        end = time.time() + 30
+        while time.time() < end and self.gstate() not in BATTLE:
+            g.route("4:cross,20:none")
+        check(self.gstate() in BATTLE and g.d.read(0x80134D7C, 1)[0] == 0, "the battle starts, with fleeing allowed")
+        # A battle goes 3 loading, 2 intro, 1 fighting, and its starting stats are written at the intro.
+        # A brief 1 can show before the loading begins, and the last battle's stats stay in memory.
+        check(self.wait_for(lambda: self.gstate() == 2, 30) and self.wait_for(lambda: self.gstate() == 1, 30), "the fight is on")
+        self.shot("battle")
+
+    def open_talk(self, vec, boss_at, centre):
+        """talk up to its dialogue: confirm by the Digimon at (x, ?, z) has started its talk section."""
+        g, check = self.g, self.check
         x, z = boss_at[0], boss_at[2]
         self.go(centre, lambda: self.near(*centre), limit=60, vec=vec)
         check(self.go((x, z - 700), lambda: self.near(x, z - 700, r=200), limit=40, vec=vec),
@@ -404,14 +417,6 @@ class Field:
             time.sleep(1)
         check(self.gstate() == 0 and self.i32(IS_SCRIPT_PAUSED) != 1, "confirm opens its dialogue (the game is still on the map)")
         self.shot("talk")
-        end = time.time() + 30
-        while time.time() < end and self.gstate() not in BATTLE:
-            g.route("4:cross,20:none")
-        check(self.gstate() in BATTLE and g.d.read(0x80134D7C, 1)[0] == 0, "the battle starts, with fleeing allowed")
-        # A battle goes 3 loading, 2 intro, 1 fighting, and its starting stats are written at the intro.
-        # A brief 1 can show before the loading begins, and the last battle's stats stay in memory.
-        check(self.wait_for(lambda: self.gstate() == 2, 30) and self.wait_for(lambda: self.gstate() == 1, 30), "the fight is on")
-        self.shot("battle")
 
     def partner(self, stat, hp):
         self.g.d.write_bytes(struct.pack("<4h", stat, stat, stat, stat), PARTNER_STATS)

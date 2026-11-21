@@ -692,12 +692,12 @@ place (below).
   new maps on together: `walk --dw15 --with-glade` and `verify_newmap.py run1 --map glade --dw15 --with-factory` PASS.
   After them, on stock: `walk`, `fights` and `boss` PASS (ports 6641-6643), the new confirm and paid-line checks included.
 
-### 3.5 The Black Market (proof screen, verified in game, 2026-11-21)
+### 3.5 The Black Market (proof screen and service spike, verified in game, 2026-11-21)
 
 MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-235) and his File City back room (row
 251, `BMBR1`, id 236), built by `tools/gen_market.py` into `mods/preloaded/packages/dw.newmaps.market` (feature
-`market`, plugin `dw.newmaps.market`, `conflicts = ["dw.1_5/dw15"]` until its 1.5 edition exists). So far only the
-proof screen exists (plan `2026-11-21-black-market.md`, Task 1).
+`market`, plugin `dw.newmaps.market`, `conflicts = ["dw.1_5/dw15"]` until its 1.5 edition exists). So far the proof
+screen (plan `2026-11-21-black-market.md`, Task 1) and the service spike on it (Task 2) exist.
 
 - **Row sections in the DG table's tail.** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
   on 1.5), so they live in `SCRIPT_OFFSET_TABLE` entries 256-511, from MAPHEAD offset `SECTION_BASE` 0x65A8 (GAME.md 4.1).
@@ -712,12 +712,33 @@ proof screen exists (plan `2026-11-21-black-market.md`, Task 1).
 - **The proof screen**, row 250 `BMHD4`: the factory's hall (`gen_factory.hall(None)`) as a flat guide, the glade's
   camera and a 6x4 grid, flags 0xC8, Gear Savanna's arrival card and FACT01's music as stand-ins, reached by a debug warp.
   MetalEtemon stands at the factory boss's spot with Machinedramon's stand-in numbers and his own moves (Sonic Jab,
-  Megaton Punch, Buster Dive, finisher 92). His talk section is predefined (`1E 00 FA 01`, 0xFB his id, 0xFC/0xFD empty)
-  and the arrival clears 0xFA: an open fight lets every NPC on screen roll to join (`src/main/btl.c:262-339`), and the
-  small Goburimon stand-in has no battle anims. A predefined fight plays music 0, not his own (Task 5 decides).
+  Megaton Punch, Buster Dive, finisher 92). Task 1 gave him a predefined fight (`1E 00 FA 01`, 0xFB his id, 0xFC/0xFD
+  empty): an open fight lets every NPC on screen roll to join (`src/main/btl.c:262-339`), and the small Goburimon
+  stand-in has no battle anims. A predefined fight plays music 0, not his own. Since Task 2 his talk is the service
+  spike (below) and the fight is gone until Task 5 builds it; the arrival still clears 0xFA.
+- **The service hand-over** (`dw_market.c`, plugin `dw.newmaps.market`, Task 2). The script and the plugin talk through
+  unsaved pstats (the plan's table: 92 request, 93 result, 94 stage, 95.. the page, 98 the pick), so a reset clears a
+  half-done request and nothing needs savestate care: even the page cursor is found again from pstat 95.
+  - Requests 1 (open) and 2 (next page) are answered at VBlank; the script polls with `67 00 01 00` and an IF on 92.
+  - Request 3 (evolve) is answered by an entry hook on `tickConditions` (0x800A8F38, in `game.toml`'s
+    `mod_function_entry_funcs`, so `generated/` had to be regenerated). It acts only once the script is over
+    (`IS_SCRIPT_PAUSED` 1), with partner state 1 and tamer state 0, and does what natural evolution does: clears
+    `HAS_USED_EVOITEM`, writes Sukamon's backups for target 0x27, writes `EVOLUTION_TARGET`, calls `tamerSetState(6)` and
+    `partnerSetState(13)` through `psx_mod_call_guest` (return address: the hook's own `$ra`), clears 92. The function's
+    natural branch and tail then see partner state 13 and leave the target alone. A pick of 0 or ≥ 0xB4 is dropped.
+  - 1.5 changes only two words of `tickConditions`, the lui/addiu of `&DIGIMON_DATA[0].level` (0x800A9150), so it runs
+    interpreted there and the entry hook still fires; `tamerSetState` and `partnerSetState` are identical. The plugin
+    reads `DIGIMON_DATA` from that same lui/addiu (0x8012CEB4 stock, 0x801F4300 on 1.5).
+  - `next_level_list` is the stock rule for now: level + 1, ids 1-60 (`EVOCHART_ICONS`, the shortest stock partner table,
+    has 61 rows), not the partner's own species. Task 6 adds the roster's bound and the deny list.
+  - The script shows `PAGE` names (2; `MARKET_PAGE` in the plugin, asserted equal by the generator) and "Never mind" under
+    owner 0xFF: a box holds 4 entries without a speaker and 3 with one (GAME.md 4.5), and Task 6 adds "More". A pick
+    copies its pstat into 98 through a `18` switch per slot, the switches sharing one `1E 00 62 id` setter per id 0-179.
+  - Spike-only: pstat 99 = 1 turns his talk into the box_size boxes (`box_test`). Task 5 replaces this talk.
 - **The heap ladder** (`CAST_LADDER`, `verify_market.py proof --rung N`, which also checks the table tail live: the two
   buffers 0x61A8 apart, the sections at 0x65A8, row 250's pointer). Rung 1, MetalEtemon + Goburimon + Fugamon (estimate
-  236,008 B): the game died loading the warp (port 6802). Rung 2, MetalEtemon + two Fugamon (177,574 B): PASS on stock
+  236,008 B): the game died loading the warp, seen as a connection reset (port 6802); the heap as the cause is
+  [inferred]. Rung 2, MetalEtemon + two Fugamon (177,574 B): PASS on stock
   (6803), stock + roster (6804), 1.5 (6805) and 1.5 + roster (6806), 38,296 B free each time, so row 250's cast is
   MetalEtemon and two Fugamon (`PROOF_RUNG`). The 1.5 runs used a scratch edition in the staged manifest only: the
   same writes with guards read from the 1.5 image, the section block at 1.5's own DG.SCN + 0x400 (LBA 162388, whose bytes

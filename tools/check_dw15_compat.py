@@ -125,6 +125,7 @@ HOOK_OWNER = {
     0x80106218: ("dw.newmaps/glade", "dw.newmaps/glade-15", "dw.newmaps.factory/factory",
                  "dw.newmaps.factory/factory-15", "dw.newmaps.market/market", "dw.vanilla.roster/roster",
                  "dw.vanilla.roster/roster-15"),  # dw_newmaps.c, dw_roster.c  getScript (filter)
+    0x800A8F38: "dw.newmaps.market/market",  # dw_market.c  tickConditions (entry): starts a bought evolution
     # Smooth 60 FPS (dw_smooth60.c): entry hooks and filters only
     0x80091CA8: "dw.smooth60/smooth60",  # VSync (pass point)
     0x800A315C: "dw.smooth60/smooth60",  # renderObjects (pre-render snapshot)
