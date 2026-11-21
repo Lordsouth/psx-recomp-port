@@ -879,7 +879,9 @@ screen (plan `2026-11-21-black-market.md`, Task 1), the service spike (Task 2), 
     the hook drops a pick the partner may not buy. [run 2026-11-21: `market` stock 7613 and `--roster` 7620 PASS;
     `item_ultimates` 64 (7632) and 65 (7633) PASS, 63 (7634) evolved sideways into Vegiemon; `spike` 7640,
     `aged_champion` 7641 (still 0 frames with the guards), `evofix_off` 7652, `boss` 7643, `walk` 7644, `saves` 7645;
-    the poked-pick check and the virus bar: RED 7650 with the re-check and the bar write compiled out, GREEN 7651.]
+    the poked-pick check and the virus bar: RED 7650 with the re-check and the bar write compiled out, GREEN 7651;
+    `stages` again paying exactly the price items (every stack emptied) 7660; `ultimate_tamer_level` 7661;
+    `largest_targets` 7662 and `--roster` 7663 (heap 93,296 B after each scene).]
 - **The heap ladder** (Task 1's `CAST_LADDER` and `verify_market.py proof --rung N`, both gone since Task 5, when `boss`
   took over the table-tail checks: the two buffers 0x61A8 apart, the sections at 0x65A8, row 250's pointer). Rung 1, MetalEtemon + Goburimon + Fugamon (estimate
   236,008 B): the game died loading the warp, seen as a connection reset (port 6802); the heap as the cause is

@@ -1295,7 +1295,8 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
     | Champion to Ultimate | 250,000 | one of each stat chip (23-28) |
 
   - **Refusals**, each a line and no box: an Ultimate ("Thats top shelf already."), a Sukamon ("Not touching that.
-    No."), and a stage with nothing to sell ("Nothing for ya. Scram.", which no setup reaches).
+    No."), and a stage with nothing to sell ("Nothing for ya. Scram.": no stock setup reaches it, but 1.5 gets it until its
+    deny list exists, plan Task 7).
   - **The picker**: 3 names and More a box, under no speaker (4.5); a short last page shows 2 or 1 names and More, and
     More on the last page shows page 1. Then a box naming the pick, Do it or Walk away. Triangle at any box, No way
     and Walk away take nothing. Do it checks the bits, then each item, and on the first shortfall names it ("Bits
@@ -1329,7 +1330,8 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
   +96 h), every page read and equal to the generator's list, every natural target at that level (from the live
   `EVOLUTION_PATHS`) in it; bits one short and an item one short refused, nothing taken; Triangle at the yes/no box,
   on page 2 and at the confirm box, No way and Walk away took nothing; the refusals; the backup; a poked pick the
-  partner may not buy (a Fresh, request 3) dropped by the hook (port 7651).]
+  partner may not buy (a Fresh, request 3) dropped by the hook (port 7651); the stages again with exactly the price
+  items in the bag, every stack emptied, and each short last page's box showing only its names and More (7660).]
 
 ### 8.10 Training
 

@@ -197,7 +197,9 @@ class Spike:
 
     def lst(self, level):
         """What the setup sells at `level` (gen_market.py's lists, from the disc)."""
-        return self.spec["lists"][self.setup][str(level)]
+        lists = self.spec["lists"].get(self.setup)
+        self.check(lists is not None, "gen_market.py lists what the %s setup sells" % self.setup)
+        return lists[str(level)]
 
     def item_name(self, i):
         return self.g.d.read(ITEM_PARA + 32 * i, 20).split(b"\0")[0]
@@ -209,11 +211,12 @@ class Spike:
         b = self.f.bag()
         return {t: n for t, n in zip(b[:30], b[30:60]) if t != 0xFF}
 
-    def stock_up(self, stage, bits=0, short=None):
-        """Purse = the stage's bits + `bits`; bag = each price item one over (item `short` one under) and a FILLER."""
+    def stock_up(self, stage, bits=0, short=None, over=1):
+        """Purse = the stage's bits + `bits`; bag = each price item `over` more than the price (item `short` one under)
+        and a FILLER."""
         price, items = self.spec["prices"][str(stage)]
         self.g.d.write_bytes(struct.pack("<i", price + bits), MONEY)
-        self.f.set_bag([(t, n + (-1 if t == short else 1)) for t, n in items] + [(FILLER, 1)])
+        self.f.set_bag([(t, n + (-1 if t == short else over)) for t, n in items] + [(FILLER, 1)])
         return self.purse(), self.counts()
 
     def force(self, target):
@@ -445,7 +448,7 @@ class Spike:
     def buy_last(self, level):
         """Every page read (lists, page_wrap), then the last entry of the last page, at the exact price."""
         want, (bits, items) = self.lst(level + 1), self.spec["prices"][str(level)]
-        purse, bag = self.stock_up(level)
+        purse, bag = self.stock_up(level, over=0)          # the exact price: every price stack is emptied
         pages = [self.to_picker(level)]
         while True:
             self.choose(len(pages[-1]))                   # More
@@ -453,6 +456,8 @@ class Spike:
             if page == pages[0] or len(pages) > 30:
                 break
             pages.append(page)
+            if len(page) < 3:
+                print("SHORT PAGE %s, screenshot %s" % (page, self.shot("short_page_%d" % (level + 1))), flush=True)
         got, n = sum(pages, []), len(want)
         print("PAGES level %d, %d: %s" % (level + 1, len(pages), pages), flush=True)
         self.check(got == want, "lists: level %d's pages hold the setup's list (%d species, %d pages): %s (want %s)"
@@ -654,8 +659,9 @@ class Spike:
         rows = list(csv.DictReader(open(SPECIES_CSV)))
         mmd = {int(r["id"]): int(r["mmd_bytes"]) for r in rows}
         for level in (2, 3, 4, 5):
-            t = max(self.lst(level), key=lambda s: mmd[s])
-            print("LARGEST level %d: %d (%s, %d B of MMD)" % (level, t, self.name(t).decode(), mmd[t]), flush=True)
+            t = max(self.lst(level), key=lambda s: mmd[115 if s == 114 else s])   # 114 is 115's record (roster)
+            print("LARGEST level %d: %d (%s, %d B of MMD)" % (level, t, self.name(t).decode(), mmd[115 if t == 114 else t]),
+                  flush=True)
             self.force(t)
 
 
