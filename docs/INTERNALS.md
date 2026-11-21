@@ -709,19 +709,25 @@ screen (plan `2026-11-21-black-market.md`, Task 1), the service spike on it (Tas
   serves them from `dw_market_files.inc` and `dw_market_scripts.inc`, included after the factory's tables, and lists
   the plugin in `DW_FILE_PLUGINS` and the `getScript` registrations. Order from sector 1016: BMHD1..BMHD4 and BMBR1's
   MAP/TFS pairs (sectors 1016-2010), then their scripts as ids 232-236 (2011-2016; BMHD4's spike talk takes two).
-- **The route** (Task 3). Five flat guides, each the factory's hall (`gen_factory.hall`, its pipes relabelled `rack`)
+- **The route** (Task 3). Five flat guides, each the factory's hall (`gen_factory.hall`, its pipes relabelled `wall`)
   on the glade's camera and a 6x4 grid: BMHD1 a vault entrance (racks down the left wall, loot crates, doorway back
   right), BMHD2 a rack hall (doorway back left), BMHD3 a loot store (doorway straight ahead), BMHD4 the boss chamber
   (open arena round (0, 600), no way on) and BMBR1 the back room (shelves down both walls, a counter, a curtain, no way
   on but back). Labels `floor`, `trace`, `rack`, `wall`, `crate`, `counter`; ground is floor and trace; `rack` and
-  `counter` are the foreground materials. Circuitry is bundles of three thin parallel traces with right-angle turns
-  and pads at the ends, on the floor and the walls, as File City's plaza paving has them (`gen_market.trace`): boxes
-  raised 2, labelled `trace`, kept out of the collision (`E.collision` would wall any box's footprint) and asserted to
-  lie on walkable cells. Low conduit boxes come out of the floor by the side walls and pipe stubs out of the back wall,
-  on cells the walls already block; lamps hang on the back wall, so nothing can be walked behind them. Warp slots are
+  `counter` are the foreground materials. Circuitry, after File City's plaza paving (pale traces in grey stone,
+  parallel bundles, rounded right-angle turns, round pads), is built as bundles of three thin parallel traces
+  (`gen_market.trace`): each leg a box raised 2, each bend a quarter arc of small squares (the lines' arcs concentric,
+  the middle one radius 150), each end a round pad (a disc on the floor, a flat ellipsoid on a wall), and behind each
+  wall bundle a darker plate (label `wall`, group `panel`), the board it is printed on. Traces and plates are labelled
+  but kept out of the collision (`E.collision` would wall any box's footprint), and the floor's are asserted to lie on
+  walkable cells. Low conduit boxes come out of the floor by the side walls, pipe stubs out of the back wall and the
+  hall's two cable runs along it, on cells the walls already block; with the lamps on the back wall they are labelled
+  `wall`, not the foreground `rack`, because they are fixed to the walls behind every character and must stay backdrop
+  when Task 4 cuts foreground sprites. Warp slots are
   the factory's (3.4); BMHD1's cell 110 and slot 1 name the hideout's host, BMBR1's name the back room's. The entrance
   and the door are written as the factory's is, generalised to a wall on either side of the floor column, with the
-  save exit asserted to hold a stock spawn rather than a target (interiors leave by script) and every stock record of a
+  save exit asserted to be a real stock exit (a target), except for the interior host (`TOWN["interior"]`), whose
+  exits leave by script, so it need only hold a stock spawn; and every stock record of a
   host kept out of contact with the return spawn (GAME.md 3.1). Music and sound bank: Ogre Fortress's (OGRE00) for the
   hideout, the Secret Item Shop's for the back room, each asserted to be the one `SET_PSTAT 245` and `SET_BGM` its row
   sets. `dw_newmaps.c` has three `k_maps` entries for the package and one callback over them (GAME.md 9.3), and

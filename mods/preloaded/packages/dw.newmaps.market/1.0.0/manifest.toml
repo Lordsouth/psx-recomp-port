@@ -43,7 +43,7 @@ feature = "market"
 target = "disc_user"
 offset = 306565120
 file = "assets/bmhd1.tfs"
-sha256 = "2cb93a94e4a50d0760b971720382c196bcfa27d9545ed2f7b7f8c63f3bb9ffaa"
+sha256 = "f1895042ed38a1755ceb17b2a97a0ad562e29fe00fa09701b69fdf4c6880f08e"
 
 # BMHD2.MAP at MMM.DAT sector 1215 (LBA 149883)
 [[overlay]]
@@ -59,7 +59,7 @@ feature = "market"
 target = "disc_user"
 offset = 306972672
 file = "assets/bmhd2.tfs"
-sha256 = "70eea03572ea88ff4b9b5645bf7f78ebede17b0ed43137e8a64c30e9abfc09d2"
+sha256 = "91b2987230f94e5826df0d58634cc2a692aaaa3d4f3c0079aaf90a2ad28452a7"
 
 # BMHD3.MAP at MMM.DAT sector 1414 (LBA 150082)
 [[overlay]]
@@ -75,7 +75,7 @@ feature = "market"
 target = "disc_user"
 offset = 307380224
 file = "assets/bmhd3.tfs"
-sha256 = "515f92bcae8cc614dd189d2b9a4bed2dc4b77ce65d1df352eb86831780225914"
+sha256 = "4462fc401bbc4b093834ee284622eac0c054dad5c49e8e1a6f68cf6e95abedec"
 
 # BMHD4.MAP at MMM.DAT sector 1613 (LBA 150281)
 [[overlay]]
@@ -91,7 +91,7 @@ feature = "market"
 target = "disc_user"
 offset = 307787776
 file = "assets/bmhd4.tfs"
-sha256 = "76a76f02a361948da70b16e99971e2bd394274262ceb46ba7a9cc3e6f9d2f4a5"
+sha256 = "17a7dfdf64cb8991d6fa05e0a82b993f97d4967bbc694e50231b61a352127f82"
 
 # BMBR1.MAP at MMM.DAT sector 1812 (LBA 150480)
 [[overlay]]
@@ -107,7 +107,7 @@ feature = "market"
 target = "disc_user"
 offset = 308195328
 file = "assets/bmbr1.tfs"
-sha256 = "bb3c962e2d884471ce4e5260ea35e21f5af9fdf8cce1c16675a5aac1b712c394"
+sha256 = "512c0b27ce0cf4b79a5fd0897eb5acd182c202072c19d7e0640d013ef1655328"
 
 # BMHD1.DG at MMM.DAT sector 2011 (LBA 150679)
 [[overlay]]

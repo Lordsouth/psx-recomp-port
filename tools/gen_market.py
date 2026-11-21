@@ -7,9 +7,9 @@ rock fall on Great Canyon's dead end (HOST); and the back room BMBR1, through a 
 (TOWN). Every screen is the factory's hall on the glade's camera (gen_factory.py): you enter at the bottom (-z), the
 way on is at the top (+z), and the warp slots follow the factory's convention (slot 0 the forward arrival, cell 110
 back; slot 1 the host's spawn a save resumes on, no cell 111; slot 2 the back arrival, cell 112 on). BMHD4 has no slot
-2 and the back room's only way is back to TOWN. Circuitry is in every scene as `trace` boxes (a ground label): bundles
-of thin parallel traces with right-angle turns and round pads, on the floor and the walls, as File City's plaza has them
-inlaid in its paving, so the guide carries the motif for the painter. Row 250 holds MetalEtemon and the cast of one rung of CAST_LADDER (Task 1's
+2 and the back room's only way is back to TOWN. Circuitry is in every scene as `trace` boxes (a ground label), after the
+traces inlaid in File City's plaza paving: bundles of thin parallel traces with rounded right-angle bends and round
+pads, on the floor and on darker plates on the walls, so the guide carries the motif for the painter. Row 250 holds MetalEtemon and the cast of one rung of CAST_LADDER (Task 1's
 heap proof); the other casts are Task 5's. The rows' MAPHEAD sections:
 
 The five row sections do not fit the MAPHEAD tail, so they go in the unread tail of SCRIPT_OFFSET_TABLE. Boot reads
@@ -77,7 +77,8 @@ HOST = dict(file="GCAN07", row=42, warp=2,          # the free MapWarps slot the
 # The shop itself opens once Devimon, Numemon, Mamemon or Mojyamon is recruited (ROOM06's arrival walls the stairs
 # down until trigger 206, 211, 213 or 252 is set); the other one-row interiors open with the town's growth too, and
 # ROOM02's door is beyond its walkable floor (docs/GAME.md 3.1).
-TOWN = dict(file="ROOM07", row=217, warp=1, cells=((43, 44), range(42, 48)), spawn=(-250, 0, 350, 0xC00), save_exit=0)
+TOWN = dict(file="ROOM07", row=217, warp=1, cells=((43, 44), range(42, 48)), spawn=(-250, 0, 350, 0xC00), save_exit=0,
+            interior=True)                          # its exits leave by script: the save exit has a spawn, no target
 CONTACT_MARGIN = 100                  # a host record's reach: its radius + the tamer's 100 + this, from spawn and partner
 # Music and sound bank (MAPHEAD's pstat 0xF5 and 5D font, the row flags' low 5 bits; asserted in main): the hideout
 # plays Ogre Fortress (OGRE00, row 45, Great Canyon's dungeon), the back room the Secret Item Shop's own.
@@ -136,14 +137,16 @@ MATS = dict(trace=1, rack=2, wall=3, crate=4, counter=5)
 FLAT = dict(trace=(196, 186, 150), rack=(70, 76, 84), wall=(84, 80, 76), crate=(132, 104, 64), counter=(110, 84, 60))
 FG_MATS = ("rack", "counter")
 TRACE_W, TRACE_GAP, PAD_R = 30, 90, 40   # a trace's width, a bundle's pitch, a round pad's radius
+BEND_R = 150                          # the bundle's middle line bends on this radius; the others share its centre
 
 
 def trace(plane, pts, n=3):
-    """A bundle of n parallel thin traces through the corners `pts` (right angles only), ending in pads: the circuit
-    board inlaid in File City's plaza paving (TWNB01-24: pale traces in grey stone, parallel bundles, right-angle turns,
-    round pads at the ends). plane: "floor" (x, z), "back" (x, y on the back wall's face) or "left"/"right" (z, y on a
-    side wall's face). Boxes raised 2 off their surface, label `trace` (a ground label); a pad is a disc on the floor
-    and a square on a wall, where only boxes fit."""
+    """A bundle of n parallel thin traces through the corners `pts` (right-angle turns), after File City's plaza
+    paving (TWNB01-24: pale traces in grey stone, parallel bundles, rounded right-angle turns, round pads at the ends).
+    plane: "floor" (x, z), "back" (x, y on the back wall's face) or "left"/"right" (z, y on a side wall's face). Each
+    leg is a box raised 2 off its surface (label `trace`, a ground label); each bend is a quarter arc of small squares,
+    the lines' arcs concentric; each end is a round pad: a disc on the floor, a flat ellipsoid on a wall. A wall bundle
+    lies on a darker plate (label `wall`, group `panel`), the board it is printed on."""
     def piece(a, b, wa, wb):
         if plane == "floor":
             return F.box(a, b, wa, wb, 2, "trace")
@@ -152,28 +155,60 @@ def trace(plane, pts, n=3):
         return F.box(F.HX - 1 if plane == "right" else -F.HX + 1, a, 2, wa, wb, "trace", y0=b - wb / 2)
 
     def pad(a, b):
-        return F.cyl(a, b, PAD_R, 2, "trace") if plane == "floor" else piece(a, b, 2 * PAD_R, 2 * PAD_R)
+        if plane == "floor":
+            return F.cyl(a, b, PAD_R, 2, "trace")
+        if plane == "back":
+            return F.ell(a, b, F.ZB - 1, PAD_R, PAD_R, 1, "trace")
+        return F.ell(F.HX - 1 if plane == "right" else -F.HX + 1, b, a, 1, PAD_R, PAD_R, "trace")
     legs = list(zip(pts, pts[1:]))
     assert all(a0 == a1 or b0 == b1 for (a0, b0), (a1, b1) in legs), "a trace turns at right angles"
-    left = [(-np.sign(b1 - b0), np.sign(a1 - a0)) for (a0, b0), (a1, b1) in legs]   # each leg's left normal
+    assert all(abs(a1 - a0) + abs(b1 - b0) >= 2 * BEND_R for (a0, b0), (a1, b1) in legs[1:-1]), "a leg holds two bends"
+    unit = [np.sign((a1 - a0, b1 - b0)) for (a0, b0), (a1, b1) in legs]
+    left = [np.array((-v[1], v[0])) for v in unit]
     out = []
     for k in range(n):
         d = (k - (n - 1) / 2) * TRACE_GAP
-        line = [(a + d * sum(v[0] for v in near), b + d * sum(v[1] for v in near))      # a corner moves along both legs'
-                for (a, b), near in zip(pts, [left[:1]] + [left[j - 1:j + 1] for j in range(1, len(legs))] + [left[-1:]])]
-        out += [piece((a0 + a1) / 2, (b0 + b1) / 2, abs(a1 - a0) + TRACE_W, abs(b1 - b0) + TRACE_W)
-                for (a0, b0), (a1, b1) in zip(line, line[1:])]
-        out += [pad(*line[0]), pad(*line[-1])]
+        at = np.array(pts[0], float) + d * left[0]
+        for j in range(1, len(pts) - 1):            # a bend: straight to its first tangent point, then the arc
+            u, v = unit[j - 1], unit[j]
+            c = np.array(pts[j], float) - u * BEND_R + v * BEND_R     # the middle line's centre, shared by all
+            r = BEND_R - d * float(left[j - 1] @ v)                   # inside the turn: smaller
+            t1 = c - v * r
+            out.append(piece(*(at + t1) / 2, abs(t1[0] - at[0]) + TRACE_W, abs(t1[1] - at[1]) + TRACE_W))
+            steps = max(2, int(np.ceil(r * np.pi / 2 / (0.6 * TRACE_W))))
+            out += [piece(*(c + r * (-v * np.cos(th) + u * np.sin(th))), TRACE_W, TRACE_W)
+                    for th in np.linspace(0, np.pi / 2, steps + 1)]
+            at = c + u * r
+        end = np.array(pts[-1], float) + d * left[-1]
+        out.append(piece(*(at + end) / 2, abs(end[0] - at[0]) + TRACE_W, abs(end[1] - at[1]) + TRACE_W))
+        out += [pad(*(np.array(pts[0], float) + d * left[0])), pad(*end)]
+    if plane != "floor":                            # the plate behind the bundle, its bounds plus a margin
+        a, b = np.array(pts, float).T
+        m = (n - 1) / 2 * TRACE_GAP + 2 * PAD_R
+        a0, a1, b0, b1 = a.min() - m, a.max() + m, b.min() - m, b.max() + m
+        if plane == "back":
+            plate = F.box((a0 + a1) / 2, F.ZB - 0.5, a1 - a0, 1, b1 - b0, "wall", y0=b0, tone=0.0)
+        else:
+            plate = F.box(F.HX - 0.5 if plane == "right" else -F.HX + 0.5, (a0 + a1) / 2, 1, a1 - a0, b1 - b0, "wall",
+                          y0=b0, tone=0.0)
+        out.append(dict(plate, group="panel"))
     return out
+
+
+def decoration(q):
+    """Traces and their plates: drawn in the guide and labelled, never in the collision (E.collision walls the footprint
+    of any box near the floor)."""
+    return q["mat"] == "trace" or q["group"] == "panel"
 
 
 def vault(door):
     """The factory's hall (side walls, back wall with the doorway `door` or solid), its two pipe runs high on the back
     wall as cable runs, low conduit boxes out of the floor along both side walls and pipe stubs out of the back wall
-    away from the doorway, all on cells the walls already block."""
-    p = [dict(q, mat="rack", group="rack") if q["mat"] == "pipe" else q for q in F.hall(door)]
-    p += [F.box(s * (F.HX - 40), z, 80, 500, 90, "rack", tone=0.3) for s in (-1, 1) for z in (-2600, -300)]
-    p += [F.box(x, F.ZB - 40, 120, 80, 120, "rack", y0=260, tone=0.6) for x in (-3000, 3000)
+    away from the doorway, all on cells the walls already block. The cables and pipes are labelled `wall`: they are
+    fixed to the walls, behind every character, so they are backdrop and never foreground sprites."""
+    p = [dict(q, mat="wall", group="wall", tone=0.8) if q["mat"] == "pipe" else q for q in F.hall(door)]
+    p += [F.box(s * (F.HX - 40), z, 80, 500, 90, "wall", tone=0.7) for s in (-1, 1) for z in (-2600, -300)]
+    p += [F.box(x, F.ZB - 40, 120, 80, 120, "wall", y0=260, tone=0.9) for x in (-3000, 3000)
           if door is None or abs(x - door[0]) > door[1] + 600]
     return p
 
@@ -189,8 +224,8 @@ def crate(x, z, s, h=None, y0=0.0, tone=0.5):
 
 def lamp(x):
     """A dim lamp on the back wall's face, out of reach (no collision: its bottom is far above a character's head, and
-    only wall is behind it, so nothing can be walked behind it)."""
-    return F.ell(x, 950, F.ZB - 50, 90, 45, 50, "rack", 0.8)
+    only wall is behind it, so nothing can be walked behind it): `wall`, like the cables."""
+    return F.ell(x, 950, F.ZB - 50, 90, 45, 50, "wall", 1.0)
 
 
 # Each scene: props (traces included), the doorway (x, half width) or None, three walk spots.
@@ -271,7 +306,7 @@ SCENES = (vault_entrance, rack_hall, loot_store, boss_chamber, back_room)
 def floor_traces(prims):
     """The floor's traces and pads, as footprints (x, z, half width, half depth)."""
     return [(q["c"][0], q["c"][2], q["r"][0], q["r"][2]) if q["kind"] == "box" else (q["c"][0], q["c"][1], q["r"], q["r"])
-            for q in prims if q["mat"] == "trace" and (q["c"][1] == -1 if q["kind"] == "box" else q["y0"] == -2)]
+            for q in prims if q["mat"] == "trace" and (q["kind"] == "box" and q["c"][1] == -1 or q["kind"] == "cyl")]
 
 
 def warps(i):
@@ -352,10 +387,10 @@ def check_screen(i, scr, grid):
 
 @functools.lru_cache(None)
 def built(i, rung=PROOF_RUNG):
-    """Screen i's grid, MAP and TFS, and the backdrop's idx and day palette (flat guide, no sprites). Traces are
-    decoration on a surface: they are in the guide and the labels, never in the collision."""
+    """Screen i's grid, MAP and TFS, and the backdrop's idx and day palette (flat guide, no sprites). Traces and
+    their plates are decoration on a surface: they are in the guide and the labels, never in the collision."""
     scr, prims = make_screen(i, rung), SCENES[i]()[0]
-    grid, _ = E.collision(scr, [q for q in prims if q["mat"] != "trace"])
+    grid, _ = E.collision(scr, [q for q in prims if not decoration(q)])
     idx, day = E.quantise(E.guide(scr, prims))
     assert not (day[idx] == 0).any()
     try:
@@ -579,9 +614,9 @@ def main():
         field = lambda t, slot: hent + 2 * (10 * t + slot)
         hw = lambda t, slot: struct.unpack_from("<h", hd, field(t, slot))[0]
         assert [hw(t, who["warp"]) for t in range(6)] == [0, 0, 0, 0, -1, -1], "%s: the warp slot must be free" % what
-        s = who["save_exit"]                         # interiors leave by script, so a stock exit need not have a target
-        assert [hw(t, s) for t in range(6)] != [0, 0, 0, 0, -1, -1] and (hw(0, s), hw(2, s)) != (0, 0), \
-            "%s: the exit a save names must hold a stock spawn" % what
+        s = who["save_exit"]                         # a real stock exit; an interior's leave by script, with no target
+        assert (who.get("interior") or hw(4, s) >= 0) and (hw(0, s), hw(2, s)) != (0, 0), \
+            "%s: the exit a save names must be a stock one" % what
         (wall, floor), rows = who["cells"]
         side = floor - wall                          # +1: the floor is east of the wall, -1: west
         assert abs(side) == 1, "%s: the strip's two columns must be adjacent (one patch per row)" % what
