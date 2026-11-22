@@ -8,8 +8,10 @@ CONTENT_CHECK_DIR overrides where the two executables are looked for.
 import filecmp
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -309,6 +311,231 @@ class Hardening(unittest.TestCase):
                                for i, v in enumerate(("4294967297.0", "1.4294967296", "2147483648.0"))])
 
 
+GOOD_DIGIMON = os.path.join(FIX, "good", "example", "digimon", "example", "digimon.toml")
+
+
+def pack_toml(pid, extra="", version="1.0.0"):
+    return 'format = 1\nid = "%s"\nversion = "%s"\ncontent_system = "1.0"\n%s' % (pid, version, extra)
+
+
+def digimon(**edits):
+    """The good example's digimon.toml with whole lines replaced: field=new value text."""
+    text = read(GOOD_DIGIMON)
+    for field, value in edits.items():
+        text, n = re.subn(r"(?m)^%s = .*$" % field, lambda m: "%s = %s" % (field, value), text, count=1)
+        assert n == 1, field
+    return text
+
+
+def write_packs(tmp, packs, sub="digimon", file="digimon.toml"):
+    """packs: {folder: (pack.toml text, {content folder: file text})}"""
+    for folder, (ptext, entries) in packs.items():
+        os.makedirs(os.path.join(tmp, folder))
+        with open(os.path.join(tmp, folder, "pack.toml"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(ptext)
+        for name, text in entries.items():
+            os.makedirs(os.path.join(tmp, folder, sub, name))
+            with open(os.path.join(tmp, folder, sub, name, file), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+
+
+def load(packs, exe=CHECK, **kw):
+    with tempfile.TemporaryDirectory() as tmp:
+        write_packs(tmp, packs, **kw)
+        return run(exe, "check", tmp)
+
+
+def report_packs(err):
+    """The loaded packs in load order, from the mod report: [(id, version)]"""
+    return re.findall(r"(?m)^pack (\S+) (\S+) ", err)
+
+
+class Loader(unittest.TestCase):
+    """The pack loader (content_load): keys, dependencies, order, overrides, the font, budgets."""
+
+    def test_bad_folders(self):
+        code, out, err = load({"bf": (pack_toml("bf"), {"a": digimon(), "b": digimon(name='"Bmon"'),
+                                                        "bad": digimon(moves='[2, "stock:move/nope"]')})})
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["bf/digimon/bad/digimon.toml:moves[1]: unknown key 'stock:move/nope'"])
+        self.assertIn("  bf:digimon/a\n  bf:digimon/b\n", err)
+        self.assertNotIn("bf:digimon/bad\n", err)
+
+    def test_keys_between_folders_and_packs(self):
+        # a key into another folder or pack resolves; one into a refused folder does not, to a fixed point
+        code, out, _ = load({
+            "p": (pack_toml("p"), {"a": digimon(into='["q:digimon/b"]'),
+                                   "c": digimon(into='["p:digimon/d"]'),
+                                   "d": digimon(into='["p:digimon/e"]'),
+                                   "e": digimon(level='"mega"')}),
+            "q": (pack_toml("q"), {"b": digimon()})})
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["p/digimon/e/digimon.toml:level: expected one of: fresh, in_training, rookie, champion, "
+                               "ultimate",
+                               "p/digimon/d/digimon.toml:evolution.into[0]: unknown key 'p:digimon/e'",
+                               "p/digimon/c/digimon.toml:evolution.into[0]: unknown key 'p:digimon/d'"])
+
+    def test_cycle(self):
+        code, out, _ = load({"cyc": (pack_toml("cyc"), {
+            "a": digimon(**{"into": '["cyc:digimon/b"]', "from": '["cyc:digimon/b"]'}),
+            "b": digimon(**{"into": '["cyc:digimon/a"]', "from": '["cyc:digimon/a"]'}),
+            "c": digimon(into='["cyc:digimon/nope"]')})})
+        self.assertEqual(out, ["cyc/digimon/c/digimon.toml:evolution.into[0]: unknown key 'cyc:digimon/nope'"])
+
+    def test_unknown_stock_asset(self):
+        code, out, _ = load({"s": (pack_toml("s"), {"a": digimon(model='"stock:model/nope"',
+                                                                 texture='"stock:texture/nope"')})})
+        self.assertEqual(out, ["s/digimon/a/digimon.toml:model: unknown key 'stock:model/nope'",
+                               "s/digimon/a/digimon.toml:texture: unknown key 'stock:texture/nope'"])
+
+    def test_dep_missing(self):
+        code, out, err = load({
+            "dm": (pack_toml("dm", '[[depends]]\nid = "not.here"\n[[depends]]\nid = "opt"\noptional = true\n'), {}),
+            "dd": (pack_toml("dd", '[[depends]]\nid = "dm"\n'), {}),
+            "ok": (pack_toml("ok", '[[depends]]\nid = "opt"\noptional = true\n'), {})})
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["dm/pack.toml:depends[0]: needs pack 'not.here', which is not loaded",
+                               "dd/pack.toml:depends[0]: needs pack 'dm', which is not loaded"])
+        self.assertEqual(report_packs(err), [("ok", "1.0.0")])
+
+    def test_dep_version(self):
+        code, out, err = load({
+            "a": (pack_toml("a", version="1.4.2"), {}),
+            "b": (pack_toml("b", '[[depends]]\nid = "a"\nversion = ">=2.0.0"\n'), {}),
+            "c": (pack_toml("c", '[[depends]]\nid = "a"\nversion = ">=1.4.0, <2.0.0"\n'), {}),
+            "d": (pack_toml("d", '[[depends]]\nid = "a"\nversion = "1.4.1"\n'), {})})
+        self.assertEqual(out, ["b/pack.toml:depends[0]: needs 'a' >=2.0.0, found 1.4.2",
+                               "d/pack.toml:depends[0]: needs 'a' 1.4.1, found 1.4.2"])
+        self.assertEqual([p for p, _ in report_packs(err)], ["a", "c"])
+
+    def test_load_order(self):
+        # dependencies first, then load_after, then pack id
+        code, out, err = load({
+            "f1": (pack_toml("aaa", '[[depends]]\nid = "mmm"\n'), {}),
+            "f2": (pack_toml("mmm", 'load_after = ["zzz", "absent"]\n'), {}),
+            "f3": (pack_toml("zzz"), {}),
+            "f4": (pack_toml("bbb"), {})})
+        self.assertEqual(code, 0, out)
+        self.assertEqual([p for p, _ in report_packs(err)], ["bbb", "zzz", "mmm", "aaa"])
+
+    def test_order_cycles(self):
+        # a load_after loop is only a hint and gives way to pack id; a dependency loop refuses its packs
+        code, out, err = load({
+            "x": (pack_toml("x", 'load_after = ["y"]\n'), {}),
+            "y": (pack_toml("y", 'load_after = ["x"]\n'), {}),
+            "p": (pack_toml("p", '[[depends]]\nid = "q"\n'), {}),
+            "q": (pack_toml("q", '[[depends]]\nid = "p"\n'), {})})
+        self.assertEqual(out, ["p/pack.toml:depends: its dependencies loop: p, q",
+                               "q/pack.toml:depends: its dependencies loop: p, q"])
+        self.assertEqual([p for p, _ in report_packs(err)], ["x", "y"])
+
+    def test_override_conflict(self):
+        ov = '[override."stock:digimon/agumon"]\nradius = %d\n'
+        code, out, err = load({"one": (pack_toml("one", ov % 90), {}),
+                               "two": (pack_toml("two", ov % 95 + "height = 300\n"), {})})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, ['two/pack.toml:override."stock:digimon/agumon".radius: set by one, two; two wins'])
+        self.assertIn('  override stock:digimon/agumon height\n', err)
+        self.assertIn('conflict: two/pack.toml:override."stock:digimon/agumon".radius: set by one, two', err)
+
+    def test_override_refused(self):
+        code, out, err = load({"o": (pack_toml("o", '[override."stock:digimon/nobody"]\nradius = 1\n'
+                                                    '[override."stock:digimon/agumon"]\ncolour = 1\nradius = "x"\n'
+                                                    '[override."stock:digimon/gabumon"]\nstats.hp = 500\n'
+                                                    'evolution.into = ["stock:digimon/nope"]\n'
+                                                    '[override."o:digimon/a".raise]\nsleep_cycle = 3\n'
+                                                    '[override."stock:move/fire_tower"]\npower = 1\n'),
+                                     {"a": digimon()})})
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ['o/pack.toml:override."stock:digimon/agumon".colour: unknown key',
+                               'o/pack.toml:override."stock:digimon/agumon".radius: expected a whole number',
+                               'o/pack.toml:override."stock:digimon/gabumon".evolution.into[0]: '
+                               "unknown key 'stock:digimon/nope'",
+                               'o/pack.toml:override."stock:digimon/nobody": unknown key \'stock:digimon/nobody\'',
+                               'o/pack.toml:override."stock:move/fire_tower": move content cannot be overridden yet'])
+        self.assertIn("  override o:digimon/a raise.sleep_cycle\n", err)
+        self.assertNotIn("stats.hp", err)  # the whole [override."<key>"] table is refused with any bad field
+
+    def test_bad_glyph(self):
+        code, out, _ = load({"g": (pack_toml("g"), {"a": digimon(name='"Examplémon"'),
+                                                    "b": digimon(name='''"O'M ○□×△ \\"Q\\""'''),
+                                                    "c": digimon(name='''"Aaaaaaaaaaaaaaaaaa'"'''),
+                                                    "d": digimon(name='"Tab\\tmon"')})})
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["g/digimon/a/digimon.toml:name: the game's font cannot draw 'é' (U+00E9)",
+                               "g/digimon/c/digimon.toml:name: longer than 19 bytes in the game's text",
+                               "g/digimon/d/digimon.toml:name: the game's font cannot draw U+0009"])
+
+    def test_budget_folders(self):
+        start = time.monotonic()
+        code, out, _ = load({"many": (pack_toml("many"), {"d%d" % i: "format = 1\n" for i in range(257)}),
+                             "fine": (pack_toml("fine"), {"d%d" % i: digimon() for i in range(3)})})
+        self.assertLess(time.monotonic() - start, 5.0)
+        self.assertEqual(out, ["many: more than 256 content folders (has 257); nothing in it is read"])
+
+    def test_budget_bytes(self):
+        pad = "#" * 1000 + "\n"
+        code, out, _ = load({"big": (pack_toml("big"), {"d%d" % i: digimon() + pad * 200 for i in range(3)})})
+        self.assertEqual(out, ["big: its TOML files total more than 512 KiB (592 KiB); nothing in it is read"])
+
+    def test_registry_hash(self):
+        def hash_of(packs):
+            code, out, err = load(packs)
+            self.assertEqual(code, 0, out)
+            return re.search(r"registry ([0-9a-f]{16})", err).group(1)
+        empty = hash_of({})
+        self.assertEqual(empty, "cbf29ce484222325")  # FNV-1a 64 of nothing
+        one = hash_of({"p": (pack_toml("p"), {"a": digimon()})})
+        self.assertEqual(one, hash_of({"other": (pack_toml("p"), {"a": digimon()})}))  # the folder's name is not content
+        self.assertNotEqual(one, hash_of({"p": (pack_toml("p"), {"a": digimon(radius="81")})}))
+        self.assertNotEqual(one, empty)
+
+
+class StockKeys(unittest.TestCase):
+    def test_keys(self):
+        code, out, err = run(CHECK, "stock-keys")
+        self.assertEqual(code, 0, err)
+        text = "\n".join(out)
+        for line in ("| 3 | `stock:digimon/agumon` |", "| 5 | `stock:digimon/greymon` |",
+                     "| 129 | `stock:digimon/greymon_129` |", "| 0 | `stock:digimon/main_character` |",
+                     "| 0 | `stock:move/fire_tower` |", "| 48 | `stock:move/dynamite_kick_48` |"):
+            self.assertIn(line, text)
+        keys = re.findall(r"`(stock:[a-z]+/[a-z0-9_]+)`", text)
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertIn("stock:model/agum", keys)
+
+    def test_appendix_is_generated(self):
+        code, out, _ = run(CHECK, "stock-keys")
+        self.assertIn("\n".join(out) + "\n", read(os.path.join(ROOT, "docs", "CONTENT.md")),
+                      "docs/CONTENT.md's appendix must be content_check stock-keys' output")
+
+    def test_names_match_disc(self):
+        disc = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
+        if not os.path.isfile(disc):
+            self.skipTest("no stock disc at %s" % disc)
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "gen_stock_keys.py"), "--check"],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+class Text(unittest.TestCase):
+    """content_text_to_game, through content_check_test's text command (stdin UTF-8, stdout hex)."""
+
+    def text(self, data):
+        if not os.path.isfile(CHECK_TEST):
+            raise AssertionError("%s is not built" % CHECK_TEST)
+        p = subprocess.run([CHECK_TEST, "text"], input=data, capture_output=True)
+        return p.returncode, p.stdout.decode("utf-8").strip()
+
+    def test_encoding(self):
+        self.assertEqual(self.text(b"Ab0 .,!?:;+-=\\"), (0, "41 62 30 20 2e 2c 21 3f 3a 3b 2b 2d 3d 5c"))
+        self.assertEqual(self.text("'\"○□×△".encode()), (0, "81 75 81 76 81 9b 81 a0 81 a2 81 7e"))
+        self.assertEqual(self.text(b"a/b"), (1, "the game's font cannot draw '/' (U+002F)"))
+        self.assertEqual(self.text("’".encode()), (1, "the game's font cannot draw '’' (U+2019)"))
+        self.assertEqual(self.text(b"a\xc3"), (1, "not valid UTF-8"))
+        self.assertEqual(self.text(b"\xc0\xaf"), (1, "not valid UTF-8"))  # an overlong '/'
+
+
 class Schema(unittest.TestCase):
     def test_digimon_schema_lists_required(self):
         code, out, err = run(CHECK, "schema", "digimon")
@@ -352,6 +579,17 @@ class TestTypes(unittest.TestCase):
         code, out, _ = check("widget", CHECK_TEST)
         self.assertEqual(code, 1)
         self.assertEqual(out, ["w/test_widget/one/widget.toml:count: 99 is out of range 0..9"])
+
+    def test_widget_keys_overrides_text(self):
+        """Keys, overrides and the font check are the registry's, not Digimon's."""
+        w = 'format = 1\nlabel = "%s"\ncount = 1\nfriend = "%s"\n'
+        code, out, err = load({"w": (pack_toml("w", '[override."w:test_widget/a"]\ncount = 2\n'),
+                                     {"a": w % ("A", "w:test_widget/b"), "b": w % ("B", "w:test_widget/a"),
+                                      "c": w % ("C", "w:test_widget/none"), "d": w % ("D\u00e9", "w:test_widget/a")})},
+                              exe=CHECK_TEST, sub="test_widget", file="widget.toml")
+        self.assertEqual(out, ["w/test_widget/d/widget.toml:label: the game's font cannot draw '\u00e9' (U+00E9)",
+                               "w/test_widget/c/widget.toml:friend: unknown key 'w:test_widget/none'"])
+        self.assertIn("  w:test_widget/a\n  w:test_widget/b\n  override w:test_widget/a count\n", err)
 
     def test_widget_schema_only_in_test_build(self):
         code, out, _ = run(CHECK_TEST, "schema", "test_widget")

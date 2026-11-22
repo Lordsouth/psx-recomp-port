@@ -8,14 +8,18 @@ The design behind it is `docs/superpowers/specs/2026-11-22-moddable-digimon-desi
 of it is `docs/INTERNALS.md` §3.6.
 
 **What is built.** Each section says either **Built in Part 1** or **Planned, part N** (the spec's order of work).
-Part 1 is the foundation and is being built now. Today `content_check` checks:
+Part 1 is the foundation and is being built now. `content_check check` runs the game's own pack loader, so today it
+checks:
 
-- which folders are packs;
+- which folders are packs, and each pack's budget;
 - every `pack.toml` and `digimon.toml` against the schema below: fields, types, ranges and format versions;
-- that no two packs share an id.
+- that no two packs share an id;
+- dependencies and their versions, and the load order;
+- that every key resolves, to stock content or to a loaded pack's;
+- overrides, and two packs overriding the same field;
+- that the game's font can draw every name.
 
-The rest of Part 1 arrives with the loader: keys that must resolve, dependencies, load order, overrides, the font check
-for names, and the model limits.
+Not checked yet: the model limits (bones, the partner buffer, the evolution scene's scratch; see Assets).
 
 The content system's version is **1.0**. With no packs in the folder, the game behaves exactly as the stock game
 does.
@@ -27,8 +31,9 @@ does.
 2. Edit it. Every field is explained below.
 3. Check it: `content_check check <folder holding my.pack>`. Each problem is one line, in the form
    `<pack folder>/<file>:<field>: <what is wrong>`, for example
-   `my.pack/digimon/example/digimon.toml:level: expected one of: fresh, in_training, rookie, champion, ultimate`. The
-   exit code is 0 when there is nothing to fix.
+   `my.pack/digimon/example/digimon.toml:level: expected one of: fresh, in_training, rookie, champion, ultimate`. A
+   line for two packs overriding the same field follows. The exit code is 0 when nothing is refused; an override
+   conflict alone does not change it. The mod report, the same one the game writes, goes to the error stream.
 4. Put the pack folder in **`<game folder>/mods/packs/`**. No manifest or package is needed. *(Built in Part 1: the
    folder exists from Part 1, and the game reads packs once the loader lands.)*
 
@@ -70,7 +75,19 @@ others. A folder in a pack that is not a content type (`notes/`, `art-sources/`)
 | `load_after` | no | Pack ids to load before this one when they are present. A hint, not a dependency. |
 | `[override."<key>"]` | no | Fields to change on content another pack or the stock game defines (see Overrides). |
 
-Two packs with the same `id` are both reported, by folder.
+Two packs with the same `id` are both reported, by folder, and neither loads.
+
+**A pack's budget.** A pack holds at most **256 content folders** (every type together) and at most **512 KiB of TOML**:
+its `pack.toml` plus every content folder's file. A file over the 256 KiB file limit (below) is refused unread and
+does not count. Both are checked from the folder listing before any of the pack's files is read. A pack over either is
+refused whole, with one line:
+
+- `my.pack: more than 256 content folders (has 300); nothing in it is read`
+- `my.pack: its TOML files total more than 512 KiB (600 KiB); nothing in it is read`
+
+The slowest file inside the file limits takes about one second per 256 KiB to check, so 512 KiB keeps one pack under
+about two seconds at start-up. A real `digimon.toml` is under 2 KB, so 256 Digimon fit both limits; at most 75 modded
+Digimon can be alive at once anyway (Slots).
 
 ## Keys — built in Part 1
 
@@ -79,14 +96,23 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
 - The name is the content folder's name: lowercase `a-z`, `0-9` and `_`.
 - Keys are the only way content refers to content. A key, once published in a version of a pack, is never reused for
   something else.
-- **Stock content has keys too:** `stock:digimon/agumon`, `stock:move/...`, `stock:model/agum`. A pack refers to
-  stock and modded content the same way. The full stock key list is generated from the game and kept in the appendix.
-  Stock names are lowercased, with any other character turned into `_`. A duplicate name gets `_<id>`. A Digimon or a
-  move is named by its name in the game; a model by its MMD file's base name (Agumon's is `AGUM.MMD`, so
-  `stock:model/agum`). Stock texture and voice keys (`stock:texture/agumon`, `stock:voice/agumon` in the example) are
-  provisional until the loader defines them.
+- **Stock content has keys too:** `stock:digimon/agumon`, `stock:move/fire_tower`, `stock:model/agum`,
+  `stock:texture/agumon`, `stock:voice/agumon`. A pack refers to stock and modded content the same way. The full stock
+  key list is generated from the game and kept in the appendix.
+  - A Digimon (ids 0-179) or a move (ids 0-121) is named by its name in the game, lowercased, with every character
+    other than `a-z` and `0-9` turned into `_` (`H-Kabuterimon` is `h_kabuterimon`).
+  - A name a lower id already has gets `_<id>`: Greymon 5 is `greymon`, and the second Greymon row, 129, is
+    `greymon_129`. A row with no name is `_<id>` (`stock:digimon/_114`).
+  - A model is named by its MMD file's base name, from the disc's file list (Agumon's is `AGUM.MMD`, so
+    `stock:model/agum`).
+  - A texture or a voice is named like the Digimon it belongs to: `stock:texture/agumon` is Agumon's row of ALLTIM
+    (`loadDigimonTexture` reads row `id * 9`), and `stock:voice/agumon` is the voice the game gives Agumon.
 - A few fields also take a stock id number where the game's own list has no keys yet: moves (0-121) and items (0-127).
   A Digimon is named only by key.
+- **Every key must resolve**, to stock content or to an entry of a pack that loads. One that does not refuses the
+  content folder holding it: `my.pack/digimon/x/digimon.toml:moves[1]: unknown key 'stock:move/nope'`. A refused
+  folder's own key is then gone, so a folder naming it is refused too. Loops are fine: two Digimon may name each other.
+  There are no item keys yet, so items are named by stock id.
 - The port's own packs use ids that begin with `dw.`: `dw.roster` when the Expanded Roster becomes a pack, and
   `dw.glade`, `dw.factory` and `dw.market` when part 8 converts them.
 
@@ -138,7 +164,7 @@ error naming the file and field (`longer than 128 bytes`), never a crash. Limits
 | a pack `id`, `name`, an entry of `load_after` | 64 |
 | `author`, a `version` range in `[[depends]]` | 128 |
 | `version` / `content_system` | 32 / 16; at most 9 digits per part of `version` (and of a range), 4 per part of `content_system` |
-| a Digimon's `name` | 19 (the game's own limit) |
+| a Digimon's `name` | 19 in the game's encoding (the game's own limit; see Text) |
 
 The files themselves have limits too. Each limit allows its number and refuses anything more. A file over a limit
 gets one line naming it, and nothing in it is read:
@@ -159,7 +185,16 @@ No real pack comes near them. Only the dots of keys count; a dot in a value such
 ## Load order — built in Part 1
 
 Packs load in one fixed order: dependencies first, then `load_after` hints, then pack id. A missing required dependency,
-or one outside its version range, refuses the pack that needs it, with both named.
+or one outside its version range, refuses the pack that needs it, with both named:
+
+- `b/pack.toml:depends[0]: needs pack 'a', which is not loaded`
+- `b/pack.toml:depends[0]: needs 'a' >=2.0.0, found 1.4.2`
+
+A range is comparisons joined by commas, all of which must hold: `>=`, `<=`, `>`, `<`, `=`, or a bare version for
+exactly that one. A pack refused for any reason (a bad `pack.toml`, a shared id, its budget) counts as not loaded, so
+the packs needing it are refused in turn. An optional dependency that is missing is skipped; one that is present must
+match its range. A `load_after` loop is only a hint and gives way to pack id. A dependency loop refuses every pack in it
+and every pack waiting on it: `p/pack.toml:depends: its dependencies loop: p, q`.
 
 ## Overrides — built in Part 1
 
@@ -172,8 +207,14 @@ radius = 90
 ```
 
 - Overrides apply in load order.
-- Two packs overriding the same field of the same content are both reported, every time. The later pack wins, and the
-  mod report shows which one did.
+- A field is named as in the content's own file, and a sub-table's field by its table: `stats.hp = 900` or
+  `[override."stock:digimon/agumon".raise]`. Each value is checked like the file's own, and a key in it must resolve.
+  A file asset is looked up from the pack's folder.
+- One bad field refuses that whole `[override."<key>"]` table; the pack's other overrides and content still load.
+  So does a key that does not resolve, or one of a type that cannot be overridden yet (only `digimon` today).
+- Two packs overriding the same field of the same content are both reported, every time, in one line that names them
+  in load order: `two/pack.toml:override."stock:digimon/agumon".radius: set by one, two; two wins`. The later pack
+  wins, and the mod report shows which one did. A conflict is not an error: `content_check` still exits 0.
 - Removing stock content is not allowed. A pack can hide content from lists, such as taking a Digimon off the chart,
   but never delete what saves or scripts may refer to.
 
@@ -274,8 +315,8 @@ effect and name (part 3: then `finisher` can name a pack's own finisher); eggs a
   the folder, matched by exact name. The extension must match the field: `.mmd` for models, `.tim` for textures.
 - The formats are the game's own: MMD models with their animations, TIM textures, EFE effects, the game's voice banks
   and, later, its map files.
-- The loader checks the game's real limits: the model must fit the partner buffer and have at most 64 bones, and the
-  evolution scene's scratch must hold it.
+- The loader will check the game's real limits: the model must fit the partner buffer and have at most 64 bones, and
+  the evolution scene's scratch must hold it. *Not checked yet, by `content_check` or the loader.*
 - **Planned (no part yet):** a tool or loader that accepts modern formats (glTF, PNG, WAV) and converts them once,
   never per frame. The files' meaning does not change: a `model` stays a model.
 
@@ -283,7 +324,15 @@ effect and name (part 3: then `finisher` can name a pack's own finisher); eggs a
 
 - Text is written in ordinary UTF-8 and converted to the game's encoding at load. A character the game's font cannot
   draw is an error naming the file, the field and the character, never a garbled box. The US font has 79 glyphs
-  (GAME.md §4.9, §11.3). *Built in Part 1.*
+  (GAME.md §4.9, §11.3). *Built in Part 1.* These are all of them:
+  - `A-Z`, `a-z`, `0-9`, the space and `. , ! ? : ; + - = \`: one byte each;
+  - `'` and `"`, and the four button shapes `○ □ × △` (U+25CB, U+25A1, U+00D7, U+25B3): two bytes each.
+- A name's limit counts these bytes: Digimon names are at most 19 (`longer than 19 bytes in the game's text`).
+- Anything else is refused with its code point: `the game's font cannot draw 'é' (U+00E9)`. That includes the
+  typographic apostrophe `’` (U+2019): write `'`.
+- **Why two kinds.** The game stores a name as bytes and draws an ASCII byte through `convertAsciiToJis`, and a byte
+  with its high bit set as the first of a Shift-JIS pair. Stock names are plain ASCII. The ASCII apostrophe and double
+  quote convert to codes the font has no glyph for, so the port writes the glyph's own pair for them.
 - **Planned (items and maps, parts 7-8):** names, descriptions and dialogue as keyed text in per-language files.
   `name` in `digimon.toml` stays the default language. One language is required and the others are optional. A future
   font pack extends what can be drawn, and the check follows the active font.
@@ -343,10 +392,13 @@ sandboxed.
 
 ## Tools — built in Part 1
 
-- `content_check check <packs folder>`: validates every pack, built from the same code the game uses. A pack that
-  passes it loads, once the loader lands.
+- `content_check check <packs folder>`: loads every pack with the game's own loader and stock key list, and prints
+  what it refuses and which overrides conflict; the mod report goes to the error stream. A pack that passes it loads
+  in the game, once the game's plugin uses the loader. It needs no disc: the stock key list is built in.
 - `content_check schema <type>`: the JSON Schema for `pack` or `digimon`.
 - `content_check new <folder> <pack-id>`: a template pack with one complete Digimon.
+- `content_check stock-keys`: prints the stock key list, the appendix below. `tools/gen_stock_keys.py` reads the names
+  from your disc into `content/content_stock_names.inc` (names only).
 - **The mod report** in the game lists every pack, its contents, overrides and conflicts, and what was refused and why.
   It is readable from the launcher's log and the debug harness.
 - Hot reload while the game runs is not built. Nothing here rules it out: everything is rebuilt from files.
@@ -464,6 +516,351 @@ hidden = false
 
 ## Appendix: stock keys — built in Part 1
 
-Generated from the game by `content_check stock-keys` when the loader lands (Part 1). Until then: a stock Digimon's
-key is its name lowercased, with other characters turned into `_` (`stock:digimon/agumon`, `stock:digimon/greymon`),
-and a stock model's is its MMD base name (`stock:model/agum`).
+Generated by `content_check stock-keys` from the names `tools/gen_stock_keys.py` reads from the stock
+disc. Every Digimon key name also names its texture and voice: `stock:texture/<name>` is its row of
+ALLTIM, as `loadDigimonTexture` reads it, and `stock:voice/<name>` the voice the game gives it.
+
+### Digimon
+
+| Id | Key |
+|---|---|
+| 0 | `stock:digimon/main_character` |
+| 1 | `stock:digimon/botamon` |
+| 2 | `stock:digimon/koromon` |
+| 3 | `stock:digimon/agumon` |
+| 4 | `stock:digimon/betamon` |
+| 5 | `stock:digimon/greymon` |
+| 6 | `stock:digimon/devimon` |
+| 7 | `stock:digimon/airdramon` |
+| 8 | `stock:digimon/tyrannomon` |
+| 9 | `stock:digimon/meramon` |
+| 10 | `stock:digimon/seadramon` |
+| 11 | `stock:digimon/numemon` |
+| 12 | `stock:digimon/metalgreymon` |
+| 13 | `stock:digimon/mamemon` |
+| 14 | `stock:digimon/monzaemon` |
+| 15 | `stock:digimon/punimon` |
+| 16 | `stock:digimon/tsunomon` |
+| 17 | `stock:digimon/gabumon` |
+| 18 | `stock:digimon/elecmon` |
+| 19 | `stock:digimon/kabuterimon` |
+| 20 | `stock:digimon/angemon` |
+| 21 | `stock:digimon/birdramon` |
+| 22 | `stock:digimon/garurumon` |
+| 23 | `stock:digimon/frigimon` |
+| 24 | `stock:digimon/whamon` |
+| 25 | `stock:digimon/vegiemon` |
+| 26 | `stock:digimon/skullgreymon` |
+| 27 | `stock:digimon/metalmamemon` |
+| 28 | `stock:digimon/vademon` |
+| 29 | `stock:digimon/poyomon` |
+| 30 | `stock:digimon/tokomon` |
+| 31 | `stock:digimon/patamon` |
+| 32 | `stock:digimon/kunemon` |
+| 33 | `stock:digimon/unimon` |
+| 34 | `stock:digimon/ogremon` |
+| 35 | `stock:digimon/shellmon` |
+| 36 | `stock:digimon/centarumon` |
+| 37 | `stock:digimon/bakemon` |
+| 38 | `stock:digimon/drimogemon` |
+| 39 | `stock:digimon/sukamon` |
+| 40 | `stock:digimon/andromon` |
+| 41 | `stock:digimon/giromon` |
+| 42 | `stock:digimon/etemon` |
+| 43 | `stock:digimon/yuramon` |
+| 44 | `stock:digimon/tanemon` |
+| 45 | `stock:digimon/biyomon` |
+| 46 | `stock:digimon/palmon` |
+| 47 | `stock:digimon/monochromon` |
+| 48 | `stock:digimon/leomon` |
+| 49 | `stock:digimon/coelamon` |
+| 50 | `stock:digimon/kokatorimon` |
+| 51 | `stock:digimon/kuwagamon` |
+| 52 | `stock:digimon/mojyamon` |
+| 53 | `stock:digimon/nanimon` |
+| 54 | `stock:digimon/megadramon` |
+| 55 | `stock:digimon/piximon` |
+| 56 | `stock:digimon/digitamamon` |
+| 57 | `stock:digimon/penguinmon` |
+| 58 | `stock:digimon/ninjamon` |
+| 59 | `stock:digimon/phoenixmon` |
+| 60 | `stock:digimon/h_kabuterimon` |
+| 61 | `stock:digimon/megaseadramon` |
+| 62 | `stock:digimon/weregarurumon` |
+| 63 | `stock:digimon/panjyamon` |
+| 64 | `stock:digimon/gigadramon` |
+| 65 | `stock:digimon/metaletemon` |
+| 66 | `stock:digimon/myotismon` |
+| 67 | `stock:digimon/yanmamon` |
+| 68 | `stock:digimon/gotsumon` |
+| 69 | `stock:digimon/flarerizamon` |
+| 70 | `stock:digimon/warumonzaemon` |
+| 71 | `stock:digimon/snowagumon` |
+| 72 | `stock:digimon/hyogamon` |
+| 73 | `stock:digimon/platinumsukamon` |
+| 74 | `stock:digimon/dokunemon` |
+| 75 | `stock:digimon/shimaunimon` |
+| 76 | `stock:digimon/tankmon` |
+| 77 | `stock:digimon/redvegiemon` |
+| 78 | `stock:digimon/j_mojyamon` |
+| 79 | `stock:digimon/nisedrimogemon` |
+| 80 | `stock:digimon/goburimon` |
+| 81 | `stock:digimon/mudfrigimon` |
+| 82 | `stock:digimon/psychemon` |
+| 83 | `stock:digimon/modokibetamon` |
+| 84 | `stock:digimon/toyagumon` |
+| 85 | `stock:digimon/piddomon` |
+| 86 | `stock:digimon/aruraumon` |
+| 87 | `stock:digimon/geremon` |
+| 88 | `stock:digimon/vermilimon` |
+| 89 | `stock:digimon/fugamon` |
+| 90 | `stock:digimon/tekkamon` |
+| 91 | `stock:digimon/morishellmon` |
+| 92 | `stock:digimon/guardromon` |
+| 93 | `stock:digimon/muchomon` |
+| 94 | `stock:digimon/icemon` |
+| 95 | `stock:digimon/akatorimon` |
+| 96 | `stock:digimon/tsukaimon` |
+| 97 | `stock:digimon/sharmamon` |
+| 98 | `stock:digimon/clearagumon` |
+| 99 | `stock:digimon/weedmon` |
+| 100 | `stock:digimon/icedevimon` |
+| 101 | `stock:digimon/darkrizamon` |
+| 102 | `stock:digimon/sandyanmamon` |
+| 103 | `stock:digimon/snowgoburimon` |
+| 104 | `stock:digimon/bluemeramon` |
+| 105 | `stock:digimon/gururumon` |
+| 106 | `stock:digimon/saberdramon` |
+| 107 | `stock:digimon/soulmon` |
+| 108 | `stock:digimon/rockmon` |
+| 109 | `stock:digimon/otamamon` |
+| 110 | `stock:digimon/gekomon` |
+| 111 | `stock:digimon/tentomon` |
+| 112 | `stock:digimon/waruseadramon` |
+| 113 | `stock:digimon/meteormon` |
+| 114 | `stock:digimon/_114` |
+| 115 | `stock:digimon/machinedramon` |
+| 116 | `stock:digimon/analogman` |
+| 117 | `stock:digimon/jijimon` |
+| 118 | `stock:digimon/market_manager` |
+| 119 | `stock:digimon/shogungekomon` |
+| 120 | `stock:digimon/king_of_sukamon` |
+| 121 | `stock:digimon/cherrymon` |
+| 122 | `stock:digimon/hagurumon` |
+| 123 | `stock:digimon/tinmon` |
+| 124 | `stock:digimon/master_tyrannomon` |
+| 125 | `stock:digimon/goburimon_125` |
+| 126 | `stock:digimon/brachiomon` |
+| 127 | `stock:digimon/demimeramon` |
+| 128 | `stock:digimon/betamon_128` |
+| 129 | `stock:digimon/greymon_129` |
+| 130 | `stock:digimon/devimon_130` |
+| 131 | `stock:digimon/airdramon_131` |
+| 132 | `stock:digimon/tyrannomon_132` |
+| 133 | `stock:digimon/meramon_133` |
+| 134 | `stock:digimon/seadramon_134` |
+| 135 | `stock:digimon/numemon_135` |
+| 136 | `stock:digimon/metalgreymon_136` |
+| 137 | `stock:digimon/mamemon_137` |
+| 138 | `stock:digimon/monzaemon_138` |
+| 139 | `stock:digimon/gabumon_139` |
+| 140 | `stock:digimon/elecmon_140` |
+| 141 | `stock:digimon/kabuterimon_141` |
+| 142 | `stock:digimon/angemon_142` |
+| 143 | `stock:digimon/birdramon_143` |
+| 144 | `stock:digimon/garurumon_144` |
+| 145 | `stock:digimon/frigimon_145` |
+| 146 | `stock:digimon/whamon_146` |
+| 147 | `stock:digimon/vegiemon_147` |
+| 148 | `stock:digimon/skullgreymon_148` |
+| 149 | `stock:digimon/metalgreymon_149` |
+| 150 | `stock:digimon/vademon_150` |
+| 151 | `stock:digimon/patamon_151` |
+| 152 | `stock:digimon/kunemon_152` |
+| 153 | `stock:digimon/unimon_153` |
+| 154 | `stock:digimon/ogremon_154` |
+| 155 | `stock:digimon/shellmon_155` |
+| 156 | `stock:digimon/centarumon_156` |
+| 157 | `stock:digimon/bakemon_157` |
+| 158 | `stock:digimon/drimogemon_158` |
+| 159 | `stock:digimon/sukamon_159` |
+| 160 | `stock:digimon/andromon_160` |
+| 161 | `stock:digimon/giromon_161` |
+| 162 | `stock:digimon/etemon_162` |
+| 163 | `stock:digimon/biyomon_163` |
+| 164 | `stock:digimon/palmon_164` |
+| 165 | `stock:digimon/monochromon_165` |
+| 166 | `stock:digimon/leomon_166` |
+| 167 | `stock:digimon/coelamon_167` |
+| 168 | `stock:digimon/kokatorimon_168` |
+| 169 | `stock:digimon/kuwagamon_169` |
+| 170 | `stock:digimon/mojyamon_170` |
+| 171 | `stock:digimon/nanimon_171` |
+| 172 | `stock:digimon/megadramon_172` |
+| 173 | `stock:digimon/piximon_173` |
+| 174 | `stock:digimon/digitamamon_174` |
+| 175 | `stock:digimon/ninjamon_175` |
+| 176 | `stock:digimon/penguinmon_176` |
+| 177 | `stock:digimon/myotismon_177` |
+| 178 | `stock:digimon/greymon_178` |
+| 179 | `stock:digimon/metalgreymon_179` |
+
+### Moves
+
+| Id | Key |
+|---|---|
+| 0 | `stock:move/fire_tower` |
+| 1 | `stock:move/prominence_beam` |
+| 2 | `stock:move/spit_fire` |
+| 3 | `stock:move/red_inferno` |
+| 4 | `stock:move/magma_bomb` |
+| 5 | `stock:move/heat_laser` |
+| 6 | `stock:move/inifinity_burn` |
+| 7 | `stock:move/meltdown` |
+| 8 | `stock:move/thunder_justice` |
+| 9 | `stock:move/spinning_shot` |
+| 10 | `stock:move/electric_cloud` |
+| 11 | `stock:move/megalo_spark` |
+| 12 | `stock:move/static_elect` |
+| 13 | `stock:move/wind_cutter` |
+| 14 | `stock:move/confused_storm` |
+| 15 | `stock:move/hurricane` |
+| 16 | `stock:move/giga_freeze` |
+| 17 | `stock:move/ice_statue` |
+| 18 | `stock:move/winter_blast` |
+| 19 | `stock:move/ice_needle` |
+| 20 | `stock:move/water_blit` |
+| 21 | `stock:move/aqua_magic` |
+| 22 | `stock:move/aurora_freeze` |
+| 23 | `stock:move/tear_drop` |
+| 24 | `stock:move/power_crane` |
+| 25 | `stock:move/all_range_beam` |
+| 26 | `stock:move/metal_sprinter` |
+| 27 | `stock:move/pulse_laser` |
+| 28 | `stock:move/delete_program` |
+| 29 | `stock:move/dg_dimension` |
+| 30 | `stock:move/full_potential` |
+| 31 | `stock:move/reverse_prog` |
+| 32 | `stock:move/poison_powder` |
+| 33 | `stock:move/bug` |
+| 34 | `stock:move/mass_morph` |
+| 35 | `stock:move/insect_plague` |
+| 36 | `stock:move/charm_perfume` |
+| 37 | `stock:move/poison_claw` |
+| 38 | `stock:move/danger_sting` |
+| 39 | `stock:move/green_trap` |
+| 40 | `stock:move/tremar` |
+| 41 | `stock:move/muscle_charge` |
+| 42 | `stock:move/war_cry` |
+| 43 | `stock:move/sonic_jab` |
+| 44 | `stock:move/dynamite_kick` |
+| 45 | `stock:move/counter` |
+| 46 | `stock:move/megaton_punch` |
+| 47 | `stock:move/buster_dive` |
+| 48 | `stock:move/dynamite_kick_48` |
+| 49 | `stock:move/odor_spray` |
+| 50 | `stock:move/poop_spd_toss` |
+| 51 | `stock:move/big_poop_toss` |
+| 52 | `stock:move/big_rnd_toss` |
+| 53 | `stock:move/poop_rnd_toss` |
+| 54 | `stock:move/rnd_spd_toss` |
+| 55 | `stock:move/horizontal_kick` |
+| 56 | `stock:move/ult_poop_hell` |
+| 57 | `stock:move/horizontal_kick_57` |
+| 58 | `stock:move/blaze_blast` |
+| 59 | `stock:move/pepper_breath` |
+| 60 | `stock:move/lovely_attack` |
+| 61 | `stock:move/fireball` |
+| 62 | `stock:move/death_claw` |
+| 63 | `stock:move/mega_flame` |
+| 64 | `stock:move/howling_blaster` |
+| 65 | `stock:move/party_time` |
+| 66 | `stock:move/electric_shock` |
+| 67 | `stock:move/abduction_beam` |
+| 68 | `stock:move/smiley_bomb` |
+| 69 | `stock:move/spnning_needle` |
+| 70 | `stock:move/spiral_twister` |
+| 71 | `stock:move/boom_bubble` |
+| 72 | `stock:move/sweet_breath` |
+| 73 | `stock:move/bit_bomb` |
+| 74 | `stock:move/deadly_bomb` |
+| 75 | `stock:move/drill_spin` |
+| 76 | `stock:move/electric_thread` |
+| 77 | `stock:move/energy_bomb` |
+| 78 | `stock:move/genoside_attack` |
+| 79 | `stock:move/giga_scissor_claw` |
+| 80 | `stock:move/dark_shot` |
+| 81 | `stock:move/pummel_whack` |
+| 82 | `stock:move/hand_of_fate` |
+| 83 | `stock:move/dark_claw` |
+| 84 | `stock:move/aerial_attack` |
+| 85 | `stock:move/bone_boomerang` |
+| 86 | `stock:move/solar_ray` |
+| 87 | `stock:move/hydro_pressure` |
+| 88 | `stock:move/ice_blast` |
+| 89 | `stock:move/iga_school_knife_throw` |
+| 90 | `stock:move/blasting_spout` |
+| 91 | `stock:move/fist_of_the_beast_king` |
+| 92 | `stock:move/dark_network___concert_crush` |
+| 93 | `stock:move/electro_shocker` |
+| 94 | `stock:move/meteor_wing` |
+| 95 | `stock:move/super_slap` |
+| 96 | `stock:move/nightmare_syndromer` |
+| 97 | `stock:move/frozen_fire_shot` |
+| 98 | `stock:move/poison_ivy` |
+| 99 | `stock:move/blue_blaster` |
+| 100 | `stock:move/scissor_claw` |
+| 101 | `stock:move/super_thunder_strike` |
+| 102 | `stock:move/spiral_sword` |
+| 103 | `stock:move/variable_darts` |
+| 104 | `stock:move/volcanic_strike` |
+| 105 | `stock:move/subzero_ice_punch` |
+| 106 | `stock:move/infinity_cannon` |
+| 107 | `stock:move/party_time_107` |
+| 108 | `stock:move/party_time_108` |
+| 109 | `stock:move/crimson_flare` |
+| 110 | `stock:move/glacial_blast` |
+| 111 | `stock:move/mail_strome` |
+| 112 | `stock:move/high_electro_shocker` |
+| 113 | `stock:move/bubble` |
+| 114 | `stock:move/bubble_114` |
+| 115 | `stock:move/bubble_115` |
+| 116 | `stock:move/bubble_116` |
+| 117 | `stock:move/bubble_117` |
+| 118 | `stock:move/bubble_118` |
+| 119 | `stock:move/bubble_119` |
+| 120 | `stock:move/bubble_120` |
+| 121 | `stock:move/_121` |
+
+### Models
+
+`stock:model/agum`, `stock:model/aird`, `stock:model/akat`, `stock:model/andr`, `stock:model/ange`, `stock:model/anlg`,
+`stock:model/arur`, `stock:model/bake`, `stock:model/beta`, `stock:model/bird`, `stock:model/blmr`, `stock:model/bota`,
+`stock:model/boys`, `stock:model/brak`, `stock:model/brik`, `stock:model/cegr`, `stock:model/cemg`, `stock:model/cent`,
+`stock:model/clea`, `stock:model/coca`, `stock:model/devi`, `stock:model/digi`, `stock:model/dkrz`, `stock:model/doku`,
+`stock:model/dori`, `stock:model/eair`, `stock:model/eand`, `stock:model/eang`, `stock:model/ebak`, `stock:model/ebet`,
+`stock:model/ebir`, `stock:model/ecen`, `stock:model/ecoc`, `stock:model/edev`, `stock:model/edig`, `stock:model/edor`,
+`stock:model/eele`, `stock:model/eete`, `stock:model/egab`, `stock:model/egar`, `stock:model/egir`, `stock:model/egob`,
+`stock:model/egre`, `stock:model/ehoe`, `stock:model/eiga`, `stock:model/ekab`, `stock:model/ekun`, `stock:model/ekuw`,
+`stock:model/elec`, `stock:model/eleo`, `stock:model/emam`, `stock:model/emer`, `stock:model/emgd`, `stock:model/emno`,
+`stock:model/emoj`, `stock:model/emon`, `stock:model/emtg`, `stock:model/emtm`, `stock:model/enan`, `stock:model/enum`,
+`stock:model/eogr`, `stock:model/epal`, `stock:model/epat`, `stock:model/epen`, `stock:model/epic`, `stock:model/epiy`,
+`stock:model/escu`, `stock:model/esea`, `stock:model/eshe`, `stock:model/esir`, `stock:model/esku`, `stock:model/etem`,
+`stock:model/etyr`, `stock:model/euni`, `stock:model/evan`, `stock:model/eved`, `stock:model/eveg`, `stock:model/eyuk`,
+`stock:model/flar`, `stock:model/fuga`, `stock:model/gabu`, `stock:model/gard`, `stock:model/garu`, `stock:model/geco`,
+`stock:model/gere`, `stock:model/ggdr`, `stock:model/giro`, `stock:model/gobr`, `stock:model/gole`, `stock:model/gotu`,
+`stock:model/grey`, `stock:model/grur`, `stock:model/hagu`, `stock:model/hkab`, `stock:model/hoee`, `stock:model/houo`,
+`stock:model/hyog`, `stock:model/icdv`, `stock:model/icem`, `stock:model/igam`, `stock:model/inse`, `stock:model/jiji`,
+`stock:model/jmoj`, `stock:model/jure`, `stock:model/kabu`, `stock:model/koro`, `stock:model/kune`, `stock:model/kuwa`,
+`stock:model/leom`, `stock:model/mame`, `stock:model/mcho`, `stock:model/mera`, `stock:model/mgdr`, `stock:model/mgsd`,
+`stock:model/modo`, `stock:model/moja`, `stock:model/mono`, `stock:model/monz`, `stock:model/mris`, `stock:model/mtet`,
+`stock:model/mtgr`, `stock:model/mtma`, `stock:model/muge`, `stock:model/nani`, `stock:model/nise`, `stock:model/nume`,
+`stock:model/ogre`, `stock:model/otam`, `stock:model/palm`, `stock:model/panj`, `stock:model/pata`, `stock:model/pcsc`,
+`stock:model/penm`, `stock:model/picc`, `stock:model/pidd`, `stock:model/piyo`, `stock:model/poyo`, `stock:model/psyc`,
+`stock:model/puni`, `stock:model/puti`, `stock:model/redv`, `stock:model/sabd`, `stock:model/scud`, `stock:model/scum`,
+`stock:model/sead`, `stock:model/sham`, `stock:model/shel`, `stock:model/sima`, `stock:model/sira`, `stock:model/skul`,
+`stock:model/sndy`, `stock:model/sngb`, `stock:model/soul`, `stock:model/tane`, `stock:model/tank`, `stock:model/tens`,
+`stock:model/tent`, `stock:model/tirs`, `stock:model/tkka`, `stock:model/toko`, `stock:model/tono`, `stock:model/toya`,
+`stock:model/tuka`, `stock:model/tuno`, `stock:model/tuti`, `stock:model/tyra`, `stock:model/unim`, `stock:model/vand`,
+`stock:model/varm`, `stock:model/veda`, `stock:model/vegi`, `stock:model/waru`, `stock:model/wrse`, `stock:model/yanm`,
+`stock:model/ykag`, `stock:model/yuki`, `stock:model/yura`, `stock:model/zass`

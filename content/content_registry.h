@@ -1,0 +1,66 @@
+/* The pack loader and the content registry (docs/CONTENT.md; docs/INTERNALS.md 3.6). content_check and the dw.content
+ * plugin link the same code. Nothing here prints, exits or lets an exception out, and there is no global state. */
+#pragma once
+#include "content_schema.h"
+#include "content_stock.h"
+
+#include <cstdint>
+
+/* A pack's budget, checked from the folder listing before any of its files is read. The slowest file inside the
+ * CONTENT_TOML_* caps parses in about 1 s per 256 KiB (content_schema.h), so 512 KiB bounds one pack at about 2 s.
+ * A real digimon.toml is about 1.8 KB, so 256 Digimon fit both caps. */
+#define CONTENT_PACK_MAX_FOLDERS 256        /* content folders, every type together */
+#define CONTENT_PACK_MAX_TOML (512 * 1024)  /* bytes of pack.toml plus every content folder's file */
+
+struct ContentPack {
+    std::string id, version, folder;
+};
+
+struct ContentOverride {
+    std::string pack;  /* the pack id that set it: the last in load order */
+    ContentValue value;
+};
+
+struct ContentEntry {
+    std::string key;     /* <pack>:<type>/<name> */
+    const ContentType* type;
+    std::string pack;    /* its pack id; "stock" for stock content a pack overrides */
+    std::string folder;  /* "<pack folder>/<type dir>/<name>", under the packs folder; empty for stock */
+    ContentValue data;   /* its file as written (checked); an empty table for stock */
+    std::map<std::string, ContentOverride> overrides;  /* by field: "radius", "stats.hp" */
+};
+
+/* Immutable once loaded. */
+struct ContentRegistry {
+    std::vector<ContentPack> packs;               /* the loaded packs, in load order */
+    std::map<std::string, ContentEntry> entries;  /* by key: every loaded entry, and stock content with overrides */
+};
+
+struct ContentPackReport {
+    std::string folder, id, version;  /* id and version are empty when pack.toml was not read */
+    bool loaded = false;
+    std::vector<std::string> contents;   /* keys */
+    std::vector<std::string> overrides;  /* "<key> <field>" */
+};
+
+struct ContentReport {
+    int found = 0;                          /* pack folders */
+    std::vector<ContentPackReport> packs;   /* loaded ones in load order, then refused ones by folder */
+    std::vector<ContentProblem> problems;   /* everything refused: one line each */
+    std::vector<ContentProblem> conflicts;  /* a field two packs override: all named, the later wins */
+    uint64_t hash = 0;                      /* content_registry_hash */
+};
+
+/* Loads every pack in packs_dir (UTF-8; a missing folder holds no packs): checks, dependencies, load order, keys and
+ * overrides (docs/CONTENT.md). A bad content folder or override is refused whole and the rest loads. Returns the
+ * number of problems. */
+int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out, ContentReport* report);
+
+/* A loaded entry, or stock content a pack overrides; nullptr otherwise (a plain stock key is in StockCatalog). */
+const ContentEntry* content_find(const ContentRegistry* reg, const char* key);
+
+/* FNV-1a 64 over the load order (ids, versions) and every entry (key, data, overrides). No packs: 0xcbf29ce484222325. */
+uint64_t content_registry_hash(const ContentRegistry* reg);
+
+/* The mod report: each pack, its version, contents and overrides, then refusals and conflicts. Cut to fit cap. */
+void content_report_text(const ContentReport* report, char* buf, size_t cap);

@@ -1200,7 +1200,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 #### The schema and `content_check` (Task 2)
 
 - **One table.** `content/content_schema.cpp` defines every content type's fields once (`content_types()`), each with
-  its decomp source. The validator (`content_check_packs`) and the JSON Schema (`content_json_schema`) both read it.
+  its decomp source. The validator (`content_check_file`, run by `content_load`) and the JSON Schema (`content_json_schema`) both read it.
   The modder-facing field list is `docs/CONTENT.md`.
 - **Shared sources.** `content_check` is `content_schema.cpp` plus `content/content_check.cpp`, which holds only
   `main`. The `dw.content` plugin compiles `content_schema.cpp` (and the later `content/*.cpp`), never
@@ -1237,11 +1237,11 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   long string could overflow the stack at launch. Formats are checked by hand-written character-class functions
   (`is_pack_id`, `is_key`, `is_semver`, `is_version_range`), after a length cap: `CONTENT_KEY_MAX` 128,
   `CONTENT_ASSET_PATH_MAX` 260, `CONTENT_NAME_MAX` 48, and every `Str` field's own cap. Messages clip echoed values.
-  `id` and `content_system` are read for the cross-pack checks only through `checked_str`, which returns a value
+  `id` and `content_system` are read for the cross-pack checks only through `content_checked_str`, which returns a value
   only if its field's cap and format check pass. Version parts are parsed by hand: at most 9 digits, or 4 for
   `content_system`, so they never overflow.
   The regex strings in the table are only emitted as JSON Schema `pattern`s.
-- **The walk is the fingerprint's walk.** `content_check_packs` lists files with the same
+- **The walk is the fingerprint's walk.** `content_load` lists files with the same
   `recursive_directory_iterator` + `is_regular_file` loop as `folder_content_sha256`. Pack folders, content folders
   and asset-file existence all come from that one list. So file symlinks count, directory symlinks are skipped, and
   the checked set is the hashed set. Changing either loop means changing both (CONTENT.md has the OS-clutter
@@ -1250,6 +1250,45 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `tools/test_content_check.py` runs both executables against `tests/content/` (packs folders, keys only). The test
   also requires that `content_check new` writes byte for byte what `tests/content/good/` holds, and the same text as
   CONTENT.md's example. `tests/content/**` is `-text` in `.gitattributes`.
+
+#### The loader, registry, stock keys and text (Task 3)
+
+- **Sources.** `content/content_registry.cpp` (the loader and registry), `content_stock.cpp` (stock keys) and
+  `content_text.cpp` (the font check), beside `content_schema.cpp`. `content_check check` is `content_load` plus
+  printing, so the tool and the game run one loader. The plugin compiles the same four files (Task 5).
+- **One parse path.** The loader reads every file through `content_check_file` (Task 2's caps, scan and toml11 parse);
+  nothing else calls `toml::parse`. Every value is checked before anything reads it.
+- **The walk** is Task 2's loop, now in `content_load`; it also records each file's size, so the budget costs no parse.
+  Packs are the direct children of the folder. Bundled packs from packages: Task 1 provides none, so there are none.
+- **The pack budget**, checked from the listing before a pack's files are read: at most `CONTENT_PACK_MAX_FOLDERS` 256
+  content folders, and `CONTENT_PACK_MAX_TOML` 512 KiB over `pack.toml` plus every content file. A file over the
+  256 KiB file cap is refused unread and does not count. At the worst measured rate (about 1 s per 256 KiB) one pack
+  costs at most about 2 s; real Digimon files are about 1.8 KB, so 256 fit. The number of packs is not capped.
+- **Order of the stages**, each refusing to a fixed point: check each pack (budget, `pack.toml`, content folders),
+  duplicate ids, dependencies (a refused pack refuses those needing it), load order (Kahn's algorithm, ties by id;
+  `load_after` dropped only when nothing else is ready; a dependency loop refuses what it holds up), keys (an
+  unresolved key refuses its folder, which can strand others), then overrides in load order. Nothing recurses on
+  pack-controlled depth.
+- **The registry** (`ContentRegistry`) is the load order (id, version, folder) and the entries by key: each loaded
+  entry's checked file as a toml11 value, plus its overrides by field with the pack that set each last. Stock content
+  a pack overrides is an entry with pack `stock` and an empty table. Task 5 writes it into guest memory; it never
+  changes after load.
+- **The registry hash** is FNV-1a 64 over the load order and every entry (key, data, overrides), in `std::map` order:
+  the same packs give the same hash on every machine, and no packs give `0xcbf29ce484222325`. It is not a security
+  hash; the folder fingerprint (§3.6 decision 2) already covers the bytes.
+- **Stock keys.** `tools/gen_stock_keys.py` reads the 180 `DIGIMON_DATA` names, the 122 `MOVE_NAMES` and the disc's
+  178 `.MMD` base names (through `tools/dw_tables.py`) into `content/content_stock_names.inc`: names only.
+  `content_stock_build` turns raw names into keys (lowercase, other characters `_`, a taken or empty name `_<id>`), so
+  the host's catalog (`content_stock_catalog`, from the include) and the game's (Task 5, from guest tables) cannot
+  disagree. Texture and voice keys reuse the Digimon names, since both are looked up by species id.
+  `content_check stock-keys` prints CONTENT.md's appendix, and `test_appendix_is_generated` holds them equal;
+  `test_names_match_disc` re-reads the disc when it is present.
+- **Text.** `FieldKind::Text` is a string the game draws: `content_text_to_game` must encode it within the field's
+  cap. It writes the form stock names have: ASCII for the glyphs both text routines reach that way, and the Shift-JIS
+  pair for `'`, `"` and the four button shapes (GAME.md §4.9). A name can therefore hold pair bytes, which no stock
+  name does; how menus that copy 14 bytes of a name (`main_menu.c:5243`) treat a split pair is not checked.
+- **Test types.** `test_widget` gains a `Text` label and a `friend` key, so `test_widget_keys_overrides_text` proves
+  keys, overrides and the font check without Digimon.
 
 ---
 

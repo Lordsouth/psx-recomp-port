@@ -9,8 +9,13 @@
  * then 256 entries 1, "]", 255 more entries 1, "]"
  * (tools/test_content_check.py, test_near_caps_worst_measured). */
 #pragma once
+#include "toml.hpp"
+
 #include <cstddef>
+#include <map>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #define CONTENT_SYSTEM_MAJOR 1
@@ -33,6 +38,7 @@
 enum class FieldKind {
     Int,   /* whole number in min..max */
     Str,   /* UTF-8 text, min..max bytes, passing `check` if set (`ref`: the same rule as a JSON Schema pattern) */
+    Text,  /* text the game draws: UTF-8 the US font can draw, min..max bytes in the game's encoding (content_text.h) */
     Bool,
     Enum,  /* one of `values` */
     Ref,   /* a key "<pack>:<ref>/<name>", or a stock id in min..max when max >= min */
@@ -73,13 +79,42 @@ struct ContentProblem {
     std::string field;   /* "stats.hp", "moves[3]"; empty for the whole file */
     std::string message;
 };
-/* "<pack>/<path>:<field>: <message>" */
+/* "<pack>/<path>:<field>: <message>"; "<pack>: <message>" for the whole pack */
 std::string content_problem_text(const ContentProblem& p);
 
-/* Checks every pack in packs_dir (UTF-8 path). A missing folder holds no packs.
- * The walk is the framework's identity = "contents" walk: regular files, file
- * symlinks followed, directory symlinks skipped. */
-std::vector<ContentProblem> content_check_packs(const std::string& packs_dir, int* pack_count);
+using ContentValue = toml::basic_value<toml::discard_comments, std::map, std::vector>;
+
+/* Reads one pack file (UTF-8 path), refuses it past any CONTENT_TOML_* cap before toml11 sees it, parses it and checks
+ * it against type. Problems go to out as <pack>/<path>. File assets are looked up in files (the pack's files) under
+ * folder ("digimon/x/"). True when it parsed; *root is then set. Packs are parsed only through this. */
+bool content_check_file(const ContentType& type, const std::string& file, const std::string& pack,
+                        const std::string& path, const std::string& folder, const std::set<std::string>& files,
+                        ContentValue* root, std::vector<ContentProblem>* out);
+
+/* A top-level Str field's value, only when it passes that field's own checks; otherwise empty. */
+std::string content_checked_str(const ContentValue& root, const ContentType& type, const char* key);
+
+/* An override's table checked against type: only the fields it names, a sub-table field by its fields. Problems go to
+ * out (<pack>/pack.toml, fields under prefix); every field it sets goes to leaves. A file asset is looked up from the
+ * pack's folder. */
+struct ContentLeaf {
+    std::string field;  /* "radius", "stats.hp" */
+    const ContentField* def;
+    const ContentValue* value;
+};
+void content_check_override(const ContentType& type, const ContentValue& table, const std::string& pack,
+                            const std::string& prefix, const std::set<std::string>& files,
+                            std::vector<ContentLeaf>* leaves, std::vector<ContentProblem>* out);
+
+/* Every key a checked field's value names (Ref keys, stock: assets), as (field, key). */
+void content_field_refs(const ContentField& f, const ContentValue& v, const std::string& where,
+                        std::vector<std::pair<std::string, std::string>>* out);
+
+bool content_name_valid(const std::string& name);  /* [a-z0-9_]+ */
+/* The type of a key "<pack>:<type>/<name>"; false when s is not a key. */
+bool content_key_type(const std::string& s, std::string* type);
+/* Whether version MAJOR.MINOR.PATCH meets range (">=1.0.0, <2.0.0"; a bare version is exact); both pass their checks. */
+bool content_version_matches(const std::string& version, const std::string& range);
 
 std::string content_json_schema(const ContentType& type);
 

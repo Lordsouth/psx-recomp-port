@@ -1,9 +1,10 @@
-/* The content schema table, the pack walk and the validator (content_schema.h).
+/* The content schema table and the validator (content_schema.h).
  * Field sources: decomp paths are relative to ../dw_decomp/. */
 #include "content_schema.h"
-#include "toml.hpp"
+#include "content_text.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -24,6 +25,10 @@ constexpr ContentField I(const char* n, bool req, long long lo, long long hi, co
 /* every Str has a byte cap (hi) */
 constexpr ContentField S(const char* n, bool req, long long lo, long long hi, const char* src) {
     return {n, K::Str, req, lo, hi, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, src, nullptr};
+}
+/* text the game draws: hi is the cap in the game's encoding */
+constexpr ContentField X(const char* n, bool req, long long lo, long long hi, const char* src) {
+    return {n, K::Text, req, lo, hi, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, src, nullptr};
 }
 constexpr ContentField SC(const char* n, bool req, long long lo, long long hi, bool (*check)(const std::string&),
                           const char* pattern, const char* src) {
@@ -114,6 +119,8 @@ bool is_version_range(const std::string& s) {
         if (s[i++] != ',') return false;
     }
 }
+/* MAJOR.MINOR.PATCH from s[*i], compared part by part */
+bool version3(const std::string& s, size_t* i, std::array<int, 3>* out) { return numbers(s, i, 2, 9, out->data()); }
 /* <pack>:<type>/<name> */
 bool is_key(const std::string& s, const char* type) {
     const size_t colon = s.find(':'), tn = std::strlen(type);
@@ -213,7 +220,7 @@ constexpr ContentField CHART[] = {
     B("hidden", false, "port-defined, read by part 2: left off the chart"),
 };
 constexpr ContentField DIGIMON[] = {
-    S("name", true, 1, 19, "DigimonPara.name char[20], include/dw/params.h:20; checked against the game font at load"),
+    X("name", true, 1, 19, "DigimonPara.name char[20], include/dw/params.h:20; UTF-8 the US font draws, at most 19 bytes in the game's encoding (content_text.h)"),
     E("level", true, LEVELS, "DigimonPara.level, include/dw/params.h:26; fresh=1 .. ultimate=5"),
     E("type", true, ATTRIBUTES, "DigimonPara.type, include/dw/params.h:25; data=1, vaccine=2, virus=3"),
     L(E("special", true, SPECIALS, "DigimonPara.special[3], include/dw/params.h:27; fire=0 .. filth=6, filled from the first, which is the main one"), 1, 3),
@@ -240,9 +247,10 @@ constexpr ContentField DIGIMON[] = {
 
 #ifdef CONTENT_TEST_TYPES
 constexpr ContentField TEST_WIDGET[] = {
-    S("label", true, 1, 32, "fixture field"),
+    X("label", true, 1, 32, "fixture field"),
     I("count", true, 0, 9, "fixture field"),
     L(S("tags", false, 1, 16, "fixture field"), 0, 4),
+    R("friend", false, "test_widget", 0, -1, "fixture field"),
 };
 #endif
 
@@ -268,7 +276,38 @@ const ContentType* content_type(const char* type) {
 }
 
 std::string content_problem_text(const ContentProblem& p) {
-    return (p.pack.empty() ? "" : p.pack + "/") + p.path + (p.field.empty() ? "" : ":" + p.field) + ": " + p.message;
+    return (p.pack.empty() ? "" : p.pack + (p.path.empty() ? "" : "/")) + p.path + (p.field.empty() ? "" : ":" + p.field) +
+           ": " + p.message;
+}
+
+bool content_name_valid(const std::string& name) { return name_span(name, 0, name.size()); }
+
+bool content_key_type(const std::string& s, std::string* type) {
+    const size_t colon = s.find(':'), slash = s.find('/');
+    if (colon == std::string::npos || slash == std::string::npos || slash <= colon + 1) return false;
+    if (!pack_id_span(s, 0, colon) || !name_span(s, slash + 1, s.size())) return false;
+    for (size_t i = colon + 1; i < slash; ++i)
+        if (!(s[i] >= 'a' && s[i] <= 'z') && s[i] != '_') return false;
+    *type = s.substr(colon + 1, slash - colon - 1);
+    return true;
+}
+
+bool content_version_matches(const std::string& version, const std::string& range) {
+    size_t i = 0;
+    std::array<int, 3> have, want;
+    if (!version3(version, &i, &have)) return false;
+    for (i = 0;;) {
+        while (i < range.size() && range[i] == ' ') ++i;
+        std::string op;
+        while (i < range.size() && (range[i] == '>' || range[i] == '<' || range[i] == '=')) op += range[i++];
+        while (i < range.size() && range[i] == ' ') ++i;
+        if (!version3(range, &i, &want)) return false;
+        const bool ok = op == ">=" ? have >= want : op == "<=" ? have <= want : op == ">" ? have > want
+                      : op == "<"  ? have < want  : have == want;
+        if (!ok) return false;
+        while (i < range.size() && (range[i] == ' ' || range[i] == ',')) ++i;
+        if (i == range.size()) return true;
+    }
 }
 
 bool content_pack_id_valid(const std::string& id) {
@@ -331,6 +370,16 @@ void check_value(Ctx& c, const ContentField& f, const Value& v, const std::strin
         if ((long long)s.size() < f.min) return c.add(where, "must not be empty");
         if ((long long)s.size() > f.max) return c.add(where, too_long((size_t)f.max));
         if (f.check && !f.check(s)) return c.add(where, quoted(s) + " does not match " + f.ref);
+        return;
+    }
+    case K::Text: {
+        if (!v.is_string()) return c.add(where, "expected text in quotes");
+        const std::string& s = v.as_string().str;
+        if ((long long)s.size() < f.min) return c.add(where, "must not be empty");
+        if (s.find('\0') != std::string::npos) return c.add(where, "the game's font cannot draw U+0000");
+        std::vector<uint8_t> game((size_t)f.max + 1);
+        ContentError err;
+        if (content_text_to_game(s.c_str(), game.data(), game.size(), &err) < 0) return c.add(where, err.message);
         return;
     }
     case K::Bool:
@@ -585,9 +634,11 @@ bool check_file(Ctx& c, const ContentType& type, const fs::path& file, Value& ro
     return true;
 }
 
+}  // namespace
+
 /* A top-level Str field's value, only when it passes that field's own checks (length
  * cap, then format), so nothing reads a pack string the validator refused. */
-std::string checked_str(const Value& root, const ContentType& type, const char* key) {
+std::string content_checked_str(const ContentValue& root, const ContentType& type, const char* key) {
     const auto& t = root.as_table();
     const auto it = t.find(key);
     if (it == t.end() || !it->second.is_string()) return {};
@@ -600,92 +651,62 @@ std::string checked_str(const Value& root, const ContentType& type, const char* 
     }
     return {};
 }
+
+bool content_check_file(const ContentType& type, const std::string& file, const std::string& pack,
+                        const std::string& path, const std::string& folder, const std::set<std::string>& files,
+                        ContentValue* root, std::vector<ContentProblem>* out) {
+    Ctx c{pack, path, &files, folder, out};
+    return check_file(c, type, fs::u8path(file), *root);
+}
+
+namespace {
+/* where: the field in messages; field: its name in the override */
+void override_fields(Ctx& c, const ContentField* fields, size_t n, const Value& t, const std::string& where,
+                     const std::string& field, std::vector<ContentLeaf>* leaves) {
+    for (const auto& kv : t.as_table()) {
+        const ContentField* f = std::find_if(fields, fields + n, [&](const ContentField& x) { return kv.first == x.name; });
+        const std::string name = clipped(kv.first);
+        if (f == fields + n) {
+            c.add(where + name, "unknown key");
+        } else if (f->kind == K::Table && f->fields && !f->max_items && kv.second.is_table()) {
+            override_fields(c, f->fields, f->n_fields, kv.second, where + name + ".", field + name + ".", leaves);
+        } else {
+            const size_t before = c.out->size();
+            check_field(c, *f, kv.second, where + name);
+            if (c.out->size() == before) leaves->push_back({field + name, f, &kv.second});
+        }
+    }
+}
 }  // namespace
 
-std::vector<ContentProblem> content_check_packs(const std::string& packs_dir, int* pack_count) {
-    std::vector<ContentProblem> out;
-    *pack_count = 0;
+void content_check_override(const ContentType& type, const ContentValue& table, const std::string& pack,
+                            const std::string& prefix, const std::set<std::string>& files,
+                            std::vector<ContentLeaf>* leaves, std::vector<ContentProblem>* out) {
+    Ctx c{pack, "pack.toml", &files, "", out};
     try {
-        /* The walk of folder_content_sha256 (psxrecomp/runtime/src/mod_packages.cpp), so this
-         * checks exactly the files the plan fingerprint hashes. Everything below is derived
-         * from this one list: no other probe of the folder. */
-        const fs::path root = fs::u8path(packs_dir);
-        std::error_code ec;
-        std::vector<std::string> files;
-        if (fs::exists(root, ec)) {
-            if (!fs::is_directory(root, ec)) return {{"", packs_dir, "", "not a folder"}};
-            for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-                if (!it->is_regular_file(ec)) continue;
-                const auto rel = it->path().lexically_relative(root).generic_u8string();
-                files.emplace_back(rel.begin(), rel.end());
-            }
-            if (ec) return {{"", packs_dir, "", "cannot list: " + ec.message()}};
-        }
-        std::map<std::string, std::set<std::string>> packs;  /* pack folder -> its files */
-        for (const std::string& f : files) {
-            const size_t slash = f.find('/');
-            if (slash != std::string::npos) packs[f.substr(0, slash)].insert(f.substr(slash + 1));
-        }
-        *pack_count = (int)packs.size();
-
-        std::map<std::string, std::vector<std::string>> ids;  /* pack id -> folders */
-        for (const auto& [pack, pfiles] : packs) {
-            Ctx c{pack, "pack.toml", &pfiles, "", &out};
-            Value proot;
-            if (!pfiles.count("pack.toml")) {
-                c.add("", "missing: a pack folder needs a pack.toml");
-            } else if (check_file(c, TYPES[0], root / fs::u8path(pack) / "pack.toml", proot)) {
-                const std::string id = checked_str(proot, TYPES[0], "id");
-                if (id == "stock" || id == "dw") c.add("id", "'" + id + "' is reserved for the port");
-                if (!id.empty()) ids[id].push_back(pack);
-                int v[2];  /* MAJOR, MINOR: at most 4 digits each, so no overflow */
-                if (major_minor(checked_str(proot, TYPES[0], "content_system"), v) &&
-                    (v[0] > CONTENT_SYSTEM_MAJOR || (v[0] == CONTENT_SYSTEM_MAJOR && v[1] > CONTENT_SYSTEM_MINOR) ||
-                     v[0] < 1))
-                    c.add("content_system", "needs content system " + std::to_string(v[0]) + "." + std::to_string(v[1]) +
-                                                ", this port has " + std::to_string(CONTENT_SYSTEM_MAJOR) + "." +
-                                                std::to_string(CONTENT_SYSTEM_MINOR));
-            }
-            /* content folders: <dir>/<name>/... for every type with a dir */
-            std::map<std::pair<const ContentType*, std::string>, bool> folders;  /* -> has its file */
-            for (const std::string& f : pfiles) {
-                const size_t a = f.find('/'), b = a == std::string::npos ? a : f.find('/', a + 1);
-                if (b == std::string::npos) continue;
-                for (const ContentType& t : TYPES) {
-                    if (!t.dir || f.compare(0, a, t.dir) != 0) continue;
-                    bool& has = folders[{&t, f.substr(a + 1, b - a - 1)}];
-                    has = has || f.substr(b + 1) == t.file;
-                }
-            }
-            for (const auto& [key, has] : folders) {
-                const ContentType& t = *key.first;
-                const std::string folder = std::string(t.dir) + "/" + key.second + "/";
-                Ctx fc{pack, folder + t.file, &pfiles, folder, &out};
-                if (key.second.size() > CONTENT_NAME_MAX || !name_span(key.second, 0, key.second.size())) {
-                    fc.path = folder;
-                    fc.add("", "folder name is the key's name: 1 to " + std::to_string(CONTENT_NAME_MAX) +
-                                   " of a-z, 0-9 and _");
-                } else if (!has) {
-                    fc.add("", std::string("missing: a ") + t.type + " folder needs a " + t.file);
-                } else {
-                    Value croot;
-                    check_file(fc, t, root / fs::u8path(pack + "/" + folder + t.file), croot);
-                }
-            }
-        }
-        for (const auto& [id, folders] : ids) {
-            if (folders.size() < 2) continue;
-            for (const std::string& f : folders) {
-                std::string others;
-                for (const std::string& o : folders)
-                    if (o != f) others += (others.empty() ? "" : ", ") + o;
-                out.push_back({f, "pack.toml", "id", "pack id '" + id + "' is also used by: " + others});
-            }
-        }
+        if (!table.is_table()) return c.add(prefix, "expected a table");
+        override_fields(c, type.fields, type.n, table, prefix + ".", "", leaves);
     } catch (const std::exception& e) {
-        out.push_back({"", packs_dir, "", std::string("cannot check: ") + e.what()});
+        c.add(prefix, std::string("cannot check: ") + e.what());
     }
-    return out;
+}
+
+void content_field_refs(const ContentField& f, const ContentValue& v, const std::string& where,
+                        std::vector<std::pair<std::string, std::string>>* out) {
+    if (f.max_items && v.is_array()) {
+        ContentField one = f;
+        one.max_items = 0;
+        const auto& a = v.as_array();
+        for (size_t i = 0; i < a.size(); ++i) content_field_refs(one, a[i], where + "[" + std::to_string(i) + "]", out);
+    } else if (f.kind == K::Table && f.fields && v.is_table()) {
+        for (size_t i = 0; i < f.n_fields; ++i) {
+            const auto it = v.as_table().find(f.fields[i].name);
+            if (it != v.as_table().end()) content_field_refs(f.fields[i], it->second, where + "." + f.fields[i].name, out);
+        }
+    } else if ((f.kind == K::Ref && v.is_string()) ||
+               (f.kind == K::Asset && v.is_string() && v.as_string().str.compare(0, 6, "stock:") == 0)) {
+        out->push_back({where, v.as_string().str});
+    }
 }
 
 /* ---- JSON Schema -------------------------------------------------------- */
@@ -706,7 +727,8 @@ std::string schema_value(const ContentField& f) {
     switch (f.kind) {
     case K::Int:
         return "{\"type\":\"integer\",\"minimum\":" + std::to_string(f.min) + ",\"maximum\":" + std::to_string(f.max) + "}";
-    case K::Str: {
+    case K::Str:
+    case K::Text: {
         std::string o = "{\"type\":\"string\"";
         if (f.min) o += ",\"minLength\":" + std::to_string(f.min);
         o += ",\"maxLength\":" + std::to_string(f.max);  /* bytes in TOML; characters here */
