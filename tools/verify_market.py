@@ -639,7 +639,8 @@ class Spike:
             self.at_page()
         nm, r = self.name(own), self.rows([self.name(own)])
         row = self.g.d.read(TEXT_LINES[0] + 64 * r, 64).rstrip(b"\0") if r is not None else None
-        self.check(re.fullmatch(rb"[A-Za-z][A-Za-z0-9 .-]*", nm) is not None and row == nm,
+        # the row is the name and nothing else but the entry's line end (0x0D), which the buffer keeps
+        self.check(re.fullmatch(rb"[A-Za-z][A-Za-z0-9 .-]*", nm) is not None and row in (nm, nm + b"\r"),
                    "own_line: the picker's row for %d reads %r, its name in 1.5's DIGIMON_DATA (07 from pstat %d); "
                    "screenshot %s" % (own, row, self.spec["name_pstat"] + i % 3, self.shot("own_line_page_%d" % own)))
         target = self.page()[i % 3]
