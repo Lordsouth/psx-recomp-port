@@ -969,6 +969,137 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
   same writes with guards read from the 1.5 image, the section block at 1.5's own DG.SCN + 0x400 (LBA 162388, whose bytes
   there are the same stale ASCII); the runtime logged `market-15` activated. `Field.free_heap` (GAME.md 3.11) is the reading.
 
+### 3.6 Content system
+
+The always-on system that loads content packs from folders (spec
+`docs/superpowers/specs/2026-11-22-moddable-digimon-design.md` §13, plan
+`docs/superpowers/plans/2026-11-22-content-foundation.md`).
+
+#### Decisions (foundation spike, 2026-11-22)
+
+Four framework facts the rest is built on. Each was proved in a throwaway
+build-debug change (a scratch `dw.core` package, a scratch C++ plugin
+`dw.content` in `CODEGEN_SETUP_SOURCES`, the roster's allocation removed), run
+headless on the `hdb-rewind` card and entered with `Field.enter`. The scratch
+was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
+
+1. **The always-on core** is a bundled package `dw.core` with one feature
+   `core`: `default_enabled = true`, `hidden = true`, owning plugin
+   `dw.content`.
+   - **Hiding it.** `game.toml` sets `[runtime] hide_hidden_mod_features =
+     true`, so no launcher or in-game list ever shows it. "Enable all" and
+     "Disable all" leave it alone. The port's other hidden features are
+     editions and required features, which the player never ticks, so they
+     lose nothing.
+   - **Giving way to 1.5.** `dw.1_5/dw15` lists `dw.core/core` in its
+     `conflicts`. A default-on feature the player never set gives way by
+     itself to an enabled feature it conflicts with, and nothing is saved, so
+     the core is back when 1.5 is off. Ticking dw15 never writes an explicit
+     off for it, because the conflict sweep skips features left at their
+     default. Proof:
+     - `spike_t1_dw15` (port 7312, dw15 and roster on): no `dw.content`
+       activation, 0x9F000000 reads open bus (FF), the 1.5 executable runs
+       (0x800ED2A0 = 3C02801F), and roster-15 is implicit;
+     - `spike_t1_roster` (7311) and `spike_t1_off` (7313): one activation each,
+       logged once per process.
+   - **A stale `enabled = false`** really does turn it off (`spike_t1_stale`,
+     7314: no activation, arena open bus). With the feature hidden nothing
+     can write that entry except a hand edit, so no re-enable mechanism is
+     built. Instead, every package whose code needs the core declares
+     `[[requirement]] package = "dw.core" requires_feature = "core"`. A
+     requirement activates the feature over an explicit off, unsaved, and the
+     resolver test shows it does. The roster gets this in Task 4.
+   - **Why not `enabled = true` written explicitly.** An explicit on would
+     turn a 1.5 tick into a hard conflict error, or into "last action wins"
+     switching dw15 off. Never write the core's state.
+   - **Activation order.** Plugins activate in resolution order: packages
+     sorted by id, dependencies first. `dw.core` sorts before every other
+     active `dw.*` and `psx.*` package (`dw.1_5` only conflicts with it), so
+     its allocation is the first one.
+
+2. **The packs folder** is a `[[resource]]` on `dw.core`:
+   `format = "directory"`, `default = "packs"`, `default_root = "mods"`,
+   `identity = "contents"`. It resolves to `<exe>/mods/packs`, beside
+   `mods/texture-packs`.
+   - **Why not `<exe>/packs`.** A package-relative default lands in
+     `mods/bundled/`, which every build wipes, and nothing else could name a
+     folder outside the package. `default_root` and `identity` are a generic
+     framework addition (format 14, §8). `<exe>/mods/packs` is the nearest
+     equivalent, and it follows the texture-pack precedent.
+   - **Reading it.** The plugin reads the path with
+     `psx_mod_current_resource_path("packs")` and walks it with
+     `std::filesystem::u8path` and `_wfopen`. Never call narrow `fopen` on
+     the UTF-8 path. A missing folder means no packs. Proof:
+     `spike_t1_roster` logged the folder, read `dw.test/pack.toml` (33 B)
+     and parsed `id = dw.test`.
+   - **The fingerprint, before.** The folder entered the plan fingerprint by
+     its absolute path (`canonical_resolution`). Two machines with the same
+     packs never matched, two with different packs at the same path did, and
+     netplay refused every path-only folder (`netplay_resources_verified`).
+   - **The fingerprint, now.** With `identity = "contents"` it enters as a
+     SHA-256 of the folder's files: sorted relative paths, sizes and bytes. A
+     missing folder hashes the same as an empty one, so both mean stock. The
+     same packs under another root match, and any changed byte or rename
+     differs (`mod_packages_test`). So the pack set is in the fingerprint,
+     and through it in netplay's equality check.
+   - **Netplay today.** This title sets no `[netplay] content_negotiation`,
+     and the build has `ENABLE_NETPLAY_IF_PRESENT` commented out. A netplay
+     session would clear the plan, so the core and every pack would be off on
+     both peers: stock against stock, never mismatched. The content
+     fingerprint is what makes a negotiated match with packs possible later.
+     Netplay with packs has not been run.
+   - **Save slots.** Roster, the new maps and 1.5 are
+     `save_compatibility = "isolated"`, so their save-state slot namespace
+     follows the fingerprint. Adding `dw.core` re-namespaces those slots
+     once, and every different pack set gets its own. Memory cards are
+     unaffected.
+
+3. **C++ and TOML in a plugin work as is.** A `.cpp` in
+   `CODEGEN_SETUP_SOURCES` compiles into `psx-runtime` with
+   `runtime/include` and `recompiler/lib/toml11` on its include path, and
+   with exceptions on. The scratch plugin parsed a pack file and caught a
+   malformed inline string (`id = [unclosed`) inside the plugin. Every
+   `toml::parse` must sit in a `try` in C++: no exception may cross into the
+   C callback frame. Use the runtime's `toml.hpp` (toml11), not a C TOML
+   library.
+
+4. **The arena block is 0x28000 B (160 KB) at 0x9F000000, allocated once by
+   `dw.content` at activation.**
+   - **Proof.** `spike_t1_roster`: the core's 0x20000 block came back at
+     9F000000 as the first allocation. The roster, with its allocation
+     removed and its base pointed at the core's block, filled it
+     (`EVO_REQ[114]` read back equal to `k_evo_req_114`).
+   - **Measured from Task 4's layout** (scratch `arena_measure.py`), 16-byte
+     aligned:
+     - 16 species tables at 255 rows, 178 B a row: 45,390 B;
+     - the stock-format path copy, rows 0-127: 1,408 B;
+     - slot skeleton bones, 75 × 64 × 2: 9,600 B. Stock's largest is 32
+       bones, type 115;
+     - slot model names, 75 × 16: 1,200 B;
+     - the slot table, 75 × 8: 600 B;
+     - the registry hash: 32 B;
+     - pack variables, 1,024 × i32: 4,096 B.
+   - **The term that decides it is the EVL shard scratch.**
+     `EVL_buildShardSet` writes 6 B per counted vertex or face, and each one
+     takes at least 8 B of model file. So the largest model the partner
+     buffer holds (0x18800 B) needs at most 0x18800 × 6/8 = 75,264 B. The
+     measured worst cases are far below that: stock type 115 needs 8,514 B,
+     1.5's Gigimon 14,094 B.
+   - **Total 137,680 B (0x219D0)**, so 0x20000 is too small. 0x28000 leaves
+     26,160 B (16 %) for later tables. A different size rejects every
+     existing savestate (`memory.c` compares the allocated total), which is
+     why the size is chosen once, with room.
+   - **Alternative.** Refuse a pack model whose `shard_demand` exceeds a
+     smaller scratch at load. That would fit 0x20000, but it adds a pack
+     limit, and this design does not take it.
+   - **Cost.** The whole block is serialized into every savestate. Rewind
+     journals it by 4 KB page.
+   - **Once per process.** Mod memory is a bump allocator that lives for the
+     process. A second activation in the same process, as in a lobby
+     rematch, would allocate again and land past 0x9F000000. Netplay is off
+     in this build. If it is ever on, `dw.content` must allocate once and
+     reuse the block.
+
 ---
 
 ## 4. Mod packages
@@ -2764,6 +2895,11 @@ user's PATH, the fail-closed packaging guard, and the
 `[[widescreen.cull.relative_x_bound]]` cull kind (§5.0e) and live-palette
 texture banks (`psx_mod_define_texture_bank_live_clut`, §5.0f), Software
 texture banks and `psx_mod_renderer_accelerated` (§5.0h).
+
+Format-14 folder resources (psxrecomp `f33a88ee`, the content system's packs folder, §3.6): a
+`[[resource]]` folder may set `default_root = "mods"` (its `default` is beside the executable, not
+inside the build-wiped package) and `identity = "contents"` (the plan fingerprint and netplay check
+carry a SHA-256 of its files instead of its path). Generic; `mod_packages_test` covers it.
 
 ---
 
