@@ -1005,26 +1005,79 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
      - `spike_t1_roster` (7311) and `spike_t1_off` (7313): one activation each,
        logged once per process.
    - **A stale `enabled = false`** really does turn it off (`spike_t1_stale`,
-     7314: no activation, arena open bus). With the feature hidden nothing
-     can write that entry except a hand edit, so no re-enable mechanism is
-     built.
+     7314: no activation, arena open bus). The launcher never lists the
+     feature, so it is written only by a hand edit. The in-game Mods page was
+     not checked, so "hand edit only" is not verified there. No re-enable
+     mechanism is built.
      - **The roster's requirement.** The roster's `roster` feature declares
        `[[requirement]] package = "dw.core" requires_feature = "core"`
        (Task 4). A requirement activates the core over an explicit off,
        unsaved (`mod_packages_test`).
      - **With 1.5 on, and no stale entry,** roster-15 replaces `roster` and the
        core still gives way (`mod_packages_test`, edition case).
-     - **The known hole.** With 1.5 on and a hand-edited off, requirements are
-       derived before editions swap in. The roster's requirement then makes the
-       core an explicit selection that no longer gives way, and the resolver
-       runs it beside dw15 without refusing: its conflict check only compares
-       player-selected features. The core's stock-guarded patches should then
-       fail against 1.5's executable and refuse the launch, but this was not
-       run.
-     - **The generic fix, not made here.** Check conflicts on the effective
-       selection, or skip the requirements of a feature that an edition
-       replaces. Without the requirement the hand-edit case is worse: the
-       roster would run without the core it relies on.
+     - **The known hole, pinned.** With 1.5 and roster both on and a stale off,
+       requirements are derived before editions swap in. The roster's
+       requirement makes the core an explicit selection that no longer gives
+       way, and the resolver runs it beside dw15 with the plan reported ok: its
+       conflict check compares player-selected features only.
+       `mod_packages_test` pins this as today's behaviour ("known hole
+       (pinned)"), so a fix must flip that check on purpose. Whether anything
+       downstream refuses the launch was not run. The documented
+       disc-delta collision rule may refuse the core's overlay patches on
+       sectors 1.5 changes, but nothing here relies on it.
+     - **A constraint cannot stand in for the requirement.** I evaluated the
+       port-only fix, a roster `[[constraint]] kind = "requires_feature"` on
+       the core, which would refuse a stale off rather than force the core on.
+       It does not work: a `requires_feature` constraint names a feature of
+       its own package only, and naming another package's feature is a scan
+       error (`requires_feature references unknown feature`, pinned in
+       `mod_packages_test`). The hole therefore needs a resolver change.
+     - **Resolver proposal (framework, generic).**
+       - **Behaviour.** A `[[requirement]]` whose owning feature is replaced
+         by an active edition (`edition_of`) is not derived; the edition's own
+         requirements are. Requirements and editions are settled together to a
+         fixed point in `effective_selections`, instead of requirements
+         first.
+       - **Second rule.** The feature-conflict check in `resolve()` also runs
+         on the effective selection. A derived feature that conflicts with an
+         enabled one refuses the plan, with the same diagnostic that names
+         both features. It must never run beside it silently.
+       - **API.** None new; manifests are unchanged. `ModResolution::errors`
+         and `diagnostics` gain the derived-conflict case.
+       - **Test.** In `mod_packages_test`, the pinned check flips to:
+         - with a stale off and the requirer replaced by its edition, the
+           default-on feature stays off and the plan is ok, with no implicit
+           entry for it;
+         - a new case: a requirement that derives a feature conflicting with
+           an enabled one makes `resolve()` refuse with the conflict
+           diagnostic.
+     - **The plugin rule (port, every later task).** `dw.content` runs only on
+       the stock executable with dw15 inactive. Otherwise it stays inert: no
+       allocation, no fills, and hook, VBlank and savestate bodies return
+       immediately.
+       - **dw15 check, before allocating.** `dw_dw15.c` gains an activation
+         callback for `dw.dw15` that sets a port-wide `dw15_live` flag, and a
+         session-reset callback (`psx_mod_register_session_reset_plugin`) that
+         clears it at every session start. `dw.1_5` activates before `dw.core`
+         because plugins activate in package-id order. `dw.content`'s
+         activation reads the flag first and returns without allocating if it
+         is set.
+       - **Stock-executable check, at first entry.** The executable is not in
+         guest RAM at activation, so this check runs at the first
+         `initializeHeap` entry hook, before any fill. `dw.content` reads the
+         stock code word at 0x800ED2A0 (`3C028013`, `lui v0,0x8013`; 1.5 has
+         `3C02801F`) and, on any other value, clears its live flag for the
+         session. This check cannot undo an allocation already made: the
+         block stays zeroed and unused.
+       - Every hook, VBlank and savestate body tests the live flag first.
+     - **Owner: Task 4.** Task 4 adds the roster's requirement, so Task 4
+       owns closing the hole:
+       - land the resolver proposal in psxrecomp in its own commit, flipping
+         the pinned check;
+       - or, if that is refused, not add the requirement, and make the
+         roster's plugin refuse to run without a live core.
+       - Tasks 4 and 5 implement the plugin rule above in `dw_dw15.c` and
+         `dw_content.cpp`.
    - **Why not `enabled = true` written explicitly.** An explicit on would
      turn a 1.5 tick into a hard conflict error, or into "last action wins"
      switching dw15 off. Never write the core's state.
@@ -1118,6 +1171,21 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
      26,160 B (16 %) for later tables. A different size rejects every
      existing savestate (`memory.c` compares the allocated total), which is
      why the size is chosen once, with room.
+   - **Existing savestates stop loading once.** `memory.c` ties the
+     savestate and its layout cookie to `mod_memory_used`, which moves to
+     0x28000 when the core lands. So every savestate made before Part 1
+     stops loading once, stock and roster alike.
+     - Memory cards are unaffected.
+     - The owner accepted this: it is unavoidable for an always-on fixed
+       arena.
+     - The CHANGELOG must say so when Part 1 ships.
+   - **`identity = "contents"` keeps isolated savestates working.**
+     Isolated save states need a verified content plan, and
+     `mod_runtime.cpp` applies `netplay_resources_verified` to that plan
+     too.
+     - A path-only folder on the always-on core would refuse save states
+       for every isolated package (roster, new maps).
+     - The content-hashed folder is what keeps those slots working.
    - **Alternative.** Because the loader checks `shard_demand` anyway, a
      smaller scratch would fit 0x20000. It would turn away ordinary large
      models, so this design keeps the full bound.
