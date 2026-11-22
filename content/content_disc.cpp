@@ -1,7 +1,10 @@
-/* content_stock_from_disc (content_stock.h): the stock names, read from the player's own disc image. Host only.
+/* content_stock_from_disc and content_stock_committed (content_stock.h): the stock names from the player's own disc
+ * image, or from the committed USA list. Host only: the plugin does not link this file.
  * The layout is tools/extract_disc_file.py's (MODE2/2352: 24 header bytes, 2048 of data) and the addresses are
  * tools/dw_tables.py's. Nothing read here is kept beyond the key names. */
 #include "content_stock.h"
+
+#include "content_stock_names.inc"
 
 #include <algorithm>
 #include <cstdint>
@@ -43,6 +46,12 @@ std::string upper(std::string s) {
     return s;
 }
 }  // namespace
+
+void content_stock_committed(StockCatalog* out) {
+#define N(a) (sizeof(a) / sizeof((a)[0]))
+    content_stock_build(STOCK_DIGIMON, N(STOCK_DIGIMON), STOCK_MOVES, N(STOCK_MOVES), STOCK_MODELS, N(STOCK_MODELS), out);
+#undef N
+}
 
 int content_stock_from_disc(const char* bin_path, StockCatalog* out, std::string* error) {
     Image img;

@@ -1256,7 +1256,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **Sources.** `content/content_registry.cpp` (the loader and registry), `content_stock.cpp` (the stock naming rule)
   and `content_text.cpp` (the font check), beside `content_schema.cpp`. `content_check check` is `content_load` plus
   printing, so the tool and the game run one loader. The plugin compiles the same four files (Task 5);
-  `content_disc.cpp` (reading a disc image) is the host's only.
+  `content_disc.cpp` (a disc image, and the committed name list) is the host's only.
 - **One parse path.** The loader reads every file through `content_check_file` (Task 2's caps, scan and toml11 parse);
   nothing else calls `toml::parse`. Every value is checked before anything reads it, but an override is checked
   field by field only: the merged row is not. `[override."stock:digimon/agumon"] moves = <16 ids>` loads although
@@ -1298,21 +1298,26 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **The registry hash** is FNV-1a 64 over the load order and every entry (key, data, overrides), in `std::map` order:
   the same packs give the same hash on every machine, and no packs give `0xcbf29ce484222325`. It is not a security
   hash; the folder fingerprint (§3.6 decision 2) already covers the bytes.
-- **Stock keys.** No game names are in the repo or the build. `content_stock_build` is the one naming rule (lowercase,
-  other characters `_`, a taken or empty name `_<id>`), and each side fills a `StockCatalog` through it from the
-  player's own game:
-  - the host: `content_stock_from_disc` (`content/content_disc.cpp`) reads the 180 `DIGIMON_DATA` names and the 122
-    `MOVE_NAMES` from `SLUS_010.32` and the `.MMD` base names from the image's file list, the layout and addresses of
-    `tools/extract_disc_file.py` and `tools/dw_tables.py`. `content_check --disc <bin>` names the image, defaulting to
-    `disc/Digimon World (USA).bin`. With none, `content_load` gets no catalog: `stock:` keys are taken unchecked and
-    the report says `stock keys not checked (no disc)`;
+- **Stock keys.** `content_stock_build` is the one naming rule (lowercase, other characters `_`, a taken or empty
+  name `_<id>`), and every `StockCatalog` is filled through it:
+  - the host, from a disc: `content_stock_from_disc` (`content/content_disc.cpp`) reads the 180 `DIGIMON_DATA` names
+    and the 122 `MOVE_NAMES` from `SLUS_010.32` and the `.MMD` base names from the image's file list, the layout and
+    addresses of `tools/extract_disc_file.py` and `tools/dw_tables.py`. `content_check --disc <bin>` names the image;
+    the default is `../disc/Digimon World (USA).bin` from the executable's folder;
+  - the host, with no disc: `content_stock_committed`, from `content/content_stock_names.inc` (the USA names, which
+    the owner allowed in the repo on 2026-11-22; `tools/gen_stock_keys.py` writes it). The report says
+    `stock keys using the committed USA name list (no disc)`. The plugin never links it;
   - the game (Task 5): the same lists from guest tables.
+
+  `content_load` still takes a null catalog (stock keys unchecked, said in the report), though `content_check` no
+  longer passes one.
 
   The two agree only if the guest tables still hold the stock names when read. The roster gives row 114 115's record (Machinedramon,
   `tools/gen_roster_mod.py:288`); read after that, 114 would be `machinedramon` and 115 `machinedramon_115`. So Task
   5 reads the names before any patch or fill touches them, or from the disc. Texture and voice keys reuse the Digimon
-  names, since both are looked up by species id. `content_check stock-keys` lists the keys; the tests that name stock
-  keys read the local disc and skip, saying why, without it.
+  names, since both are looked up by species id. `content_check stock-keys` prints CONTENT.md's appendix, and
+  `test_appendix_is_generated` holds them equal; `test_disc_and_committed_list_agree` (needs the disc) checks the C++
+  disc reader and the generator against the committed list.
 - **Text.** `FieldKind::Text` is a string the game draws: `content_text_to_game` must encode it within the field's
   cap. It writes the form stock names have: ASCII for the glyphs both text routines reach that way, and the Shift-JIS
   pair for `'`, `"` and the four button shapes (GAME.md §4.9). A name can therefore hold pair bytes, which no stock

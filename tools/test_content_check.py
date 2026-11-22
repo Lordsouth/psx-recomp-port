@@ -22,9 +22,8 @@ BIN = os.environ.get("CONTENT_CHECK_DIR", os.path.join(ROOT, "build-debug"))
 EXE = ".exe" if os.name == "nt" else ""
 CHECK = os.path.join(BIN, "content_check" + EXE)
 CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
-# content_check reads stock names from the player's disc; run() works in ROOT, where its default path is.
+# content_check reads stock names from this disc (../disc/ from its folder), or the committed list without it
 DISC = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
-needs_disc = unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s: stock keys cannot be checked" % DISC)
 
 DIGIMON_REQUIRED = {"format", "name", "level", "type", "special", "radius", "height", "weight",
                     "moves", "raise", "training_anims", "model", "texture"}
@@ -359,7 +358,6 @@ def report_packs(err):
 class Loader(unittest.TestCase):
     """The pack loader (content_load): keys, dependencies, order, overrides, the font, budgets."""
 
-    @needs_disc
     def test_bad_folders(self):
         code, out, err = load({"bf": (pack_toml("bf"), {"a": digimon(), "b": digimon(name='"Bmon"'),
                                                         "bad": digimon(moves='[2, "stock:move/nope"]')})})
@@ -389,7 +387,6 @@ class Loader(unittest.TestCase):
             "c": digimon(into='["cyc:digimon/nope"]')})})
         self.assertEqual(out, ["cyc/digimon/c/digimon.toml:evolution.into[0]: unknown key 'cyc:digimon/nope'"])
 
-    @needs_disc
     def test_unknown_stock_asset(self):
         code, out, _ = load({"s": (pack_toml("s"), {"a": digimon(model='"stock:model/nope"',
                                                                  texture='"stock:texture/nope"')})})
@@ -447,7 +444,6 @@ class Loader(unittest.TestCase):
         self.assertIn('  override stock:digimon/agumon height\n', err)
         self.assertIn('conflict: two/pack.toml:override."stock:digimon/agumon".radius: set by one, two', err)
 
-    @needs_disc
     def test_override_refused(self):
         code, out, err = load({"o": (pack_toml("o", '[override."stock:digimon/nobody"]\nradius = 1\n'
                                                     '[override."stock:digimon/agumon"]\ncolour = 1\nradius = "x"\n'
@@ -537,6 +533,20 @@ class Loader(unittest.TestCase):
         self.assertEqual(out[0], "c15/digimon/d255/digimon.toml:evolution.into[0]: unknown key 'c15:digimon/nope'")
         self.assertLess(took, 5.0)
 
+    def test_report_cap(self):
+        # content_report_text stops at its cap and says how many lines it left out (CONTENT_REPORT_CAP: test build only)
+        packs = {"m": (pack_toml("m"), {"d%02d" % i: digimon(level='"mega"') for i in range(40)})}
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, packs)
+            p = subprocess.run([CHECK_TEST, "check", tmp], capture_output=True, text=True, encoding="utf-8",
+                               env=dict(os.environ, CONTENT_REPORT_CAP="600"))
+        self.assertEqual(len(p.stdout.splitlines()), 40)
+        report = p.stderr[p.stderr.index("content: "):]
+        self.assertLessEqual(len(report.encode("utf-8")), 599)
+        self.assertRegex(report, r"\n\.\.\. \d+ more lines\n$")
+        shown = report.count("\n") - 1
+        self.assertEqual(shown + int(re.search(r"\.\.\. (\d+) more lines", report).group(1)), 1 + 1 + 40)
+
     def test_conflict_line_clipped(self):
         ov = '[override."p00:digimon/a"]\nradius = 9\n'
         packs = {"p%02d" % i: (pack_toml("p%02d" % i, ov), {}) for i in range(1, 11)}
@@ -558,35 +568,60 @@ class Loader(unittest.TestCase):
         self.assertNotEqual(one, empty)
 
 
-class StockKeys(unittest.TestCase):
-    """Stock keys come from the player's disc at run time; none are in the repo."""
+def no_disc_copy(tmp):
+    """content_check copied to tmp/bin, so its default disc (../disc/ from its folder) is absent."""
+    os.makedirs(os.path.join(tmp, "bin"))
+    for name in os.listdir(BIN):
+        if name.endswith(".dll") or name == "content_check" + EXE:
+            shutil.copy(os.path.join(BIN, name), os.path.join(tmp, "bin"))
+    return os.path.join(tmp, "bin", "content_check" + EXE)
 
-    @needs_disc
+
+class StockKeys(unittest.TestCase):
+    """Stock keys come from the player's disc, or from the committed USA name list without one."""
+
     def test_keys(self):
-        code, out, err = run(CHECK, "stock-keys", "--disc", DISC)
+        code, out, err = run(CHECK, "stock-keys")
         self.assertEqual(code, 0, err)
-        for line in ("3\tstock:digimon/agumon", "5\tstock:digimon/greymon", "129\tstock:digimon/greymon_129",
-                     "0\tstock:digimon/main_character", "114\tstock:digimon/_114", "0\tstock:move/fire_tower",
-                     "48\tstock:move/dynamite_kick_48", "stock:model/agum"):
+        for line in ("| 3 | `stock:digimon/agumon` |", "| 5 | `stock:digimon/greymon` |",
+                     "| 129 | `stock:digimon/greymon_129` |", "| 0 | `stock:digimon/main_character` |",
+                     "| 114 | `stock:digimon/_114` |", "| 0 | `stock:move/fire_tower` |",
+                     "| 48 | `stock:move/dynamite_kick_48` |"):
             self.assertIn(line, out)
-        keys = [line.split("\t")[-1] for line in out if not line.startswith("#")]
+        keys = re.findall(r"`(stock:[a-z]+/[a-z0-9_]+)`", "\n".join(out))
         self.assertEqual(len(keys), 180 + 122 + 178)
         self.assertEqual(len(keys), len(set(keys)))
+        self.assertIn("stock:model/agum", keys)
 
-    def test_without_disc(self):
-        # no disc: stock keys are not checked, and content_check says so; stock-keys refuses
+    def test_appendix_is_generated(self):
+        code, out, _ = run(CHECK, "stock-keys")
+        self.assertEqual(code, 0)
+        self.assertIn("\n".join(out) + "\n", read(os.path.join(ROOT, "docs", "CONTENT.md")),
+                      "docs/CONTENT.md's appendix must be content_check stock-keys' output")
+
+    def test_committed_list_without_disc(self):
+        # no disc beside the executable: the committed list checks stock keys, and the report says so
         with tempfile.TemporaryDirectory() as tmp:
-            write_packs(tmp, {"s": (pack_toml("s"), {"a": digimon(moves='[2, "stock:move/nope"]')})})
-            code, out, err = run(CHECK, "check", tmp, cwd=tmp)
-            self.assertEqual((code, out), (0, []), err)
-            self.assertIn("stock keys not checked: no disc", err)
-            self.assertIn("stock keys not checked (no disc)", err)
-            code, out, err = run(CHECK, "stock-keys", cwd=tmp)
-            self.assertEqual((code, out), (2, []))
-            self.assertIn("no disc", err)
-            code, _, err = run(CHECK, "check", tmp, "--disc", os.path.join(tmp, "missing.bin"))
+            exe = no_disc_copy(tmp)
+            write_packs(os.path.join(tmp, "packs"), {"s": (pack_toml("s"), {"a": digimon(moves='[2, "stock:move/nope"]')})})
+            code, out, err = run(exe, "check", os.path.join(tmp, "packs"), cwd=tmp)
+            self.assertEqual(out, ["s/digimon/a/digimon.toml:moves[1]: unknown key 'stock:move/nope'"], err)
+            self.assertIn("content_check: using the committed USA name list (no disc)", err)
+            self.assertIn("; stock keys using the committed USA name list (no disc)", err)
+            code, _, err = run(exe, "check", tmp, "--disc", os.path.join(tmp, "missing.bin"))
             self.assertEqual(code, 2)
             self.assertIn("cannot read", err)
+
+    @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s to compare the committed list with" % DISC)
+    def test_disc_and_committed_list_agree(self):
+        # the C++ disc reader and the generator both give exactly the committed names
+        with tempfile.TemporaryDirectory() as tmp:
+            committed = run(no_disc_copy(tmp), "stock-keys")
+        from_disc = run(CHECK, "stock-keys", "--disc", DISC)
+        self.assertEqual(committed[:2], from_disc[:2])
+        p = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tools", "gen_stock_keys.py"), "--check"],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
 class Text(unittest.TestCase):

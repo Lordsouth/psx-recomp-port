@@ -1,5 +1,5 @@
-/* The stock game's content keys (docs/CONTENT.md, Keys). No game names are in the repo: every catalog is built from
- * the player's own game, through content_stock_build. */
+/* The stock game's content keys (docs/CONTENT.md, Keys and the appendix). Every catalog is built through
+ * content_stock_build, from the player's own game or, on the host only, from the committed USA name list. */
 #pragma once
 #include <cstddef>
 #include <set>
@@ -20,7 +20,8 @@ void content_stock_build(const char* const* digimon, size_t n_digimon, const cha
                          const char* const* models, size_t n_models, StockCatalog* out);
 
 /* The fillers, one per side:
- * - host (content_check): content_stock_from_disc below, from the player's disc image;
+ * - host (content_check): content_stock_from_disc below, from the player's disc image, or content_stock_committed
+ *   when there is none;
  * - game (Task 5, the dw.content plugin): reads the same three lists from the stock tables in guest memory, before
  *   any patch or fill changes them (the roster rewrites row 114), and the disc's file list, then calls
  *   content_stock_build. */
@@ -28,3 +29,7 @@ void content_stock_build(const char* const* digimon, size_t n_digimon, const cha
 /* Host only (content_disc.cpp; the plugin does not link it): the catalog from a Digimon World (USA) image, MODE2/2352
  * .bin, read the way tools/dw_tables.py reads it. Returns 0, or -1 with *error set. */
 int content_stock_from_disc(const char* bin_path, StockCatalog* out, std::string* error);
+
+/* Host only (content_disc.cpp): the catalog from content_stock_names.inc, the USA names tools/gen_stock_keys.py
+ * committed. A reference and a fallback for content_check; the game reads its own tables instead. */
+void content_stock_committed(StockCatalog* out);

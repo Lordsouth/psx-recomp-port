@@ -56,6 +56,8 @@ struct ContentReport {
     std::vector<ContentProblem> conflicts;  /* a field two packs override: all named, the later wins */
     uint64_t hash = 0;                      /* content_registry_hash */
     bool stock_checked = false;             /* false: no StockCatalog, so stock keys were taken unchecked */
+    std::string stock_source;               /* set by the caller after loading: where the catalog came from, when
+                                               the report should say ("the committed USA name list (no disc)") */
 };
 
 /* Loads every pack in packs_dir (UTF-8; a missing folder holds no packs): checks, dependencies, load order, keys and

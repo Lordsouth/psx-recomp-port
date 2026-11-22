@@ -185,9 +185,9 @@ Field names and ranges come from the decomp structs:
   - `const ContentEntry* content_find(const ContentRegistry*, const char* key)`;
   - `uint64_t content_registry_hash(const ContentRegistry*)`;
   - `void content_report_text(const ContentReport*, char* buf, size_t cap)`.
-- Produces in `content_stock.h`: `int content_stock_catalog(StockCatalog* out)`. It builds `stock:digimon/<name>` for ids 0-179, `stock:move/<name>` for the technique table, and `stock:model/<MMD base name>`, from guest tables and the disc's file table at activation.
+- Produces in `content_stock.h`: `StockCatalog` and `content_stock_build(...)`, the one naming rule. It builds `stock:digimon/<name>` for ids 0-179 (with the same names under `stock:texture/` and `stock:voice/`), `stock:move/<name>` for the technique table, and `stock:model/<MMD base name>`. The catalog is filled from the player's disc (`content_stock_from_disc`, content_check), from the committed USA name list `content/content_stock_names.inc` when there is no disc (`content_stock_committed`, content_check only), or in the game from guest tables and the disc's file table at activation (Task 5).
   - Names are lowercased, with non-`[a-z0-9]` characters turned into `_`.
-  - A duplicate stock name gets `_<id>`, and the generated list is written to `docs/CONTENT.md`'s appendix by `content_check stock-keys`.
+  - A duplicate or empty stock name gets `_<id>`, and the generated list is written to `docs/CONTENT.md`'s appendix by `content_check stock-keys`; `tools/gen_stock_keys.py` writes the committed name list.
 - Produces in `content_text.h`: `int content_text_to_game(const char* utf8, uint8_t* out, size_t cap, ContentError* err)`. It encodes to the game's glyph codes (GAME.md §4.9, §11.3) and rejects any character the font cannot draw, naming it.
 
 **Rules the loader enforces:**
@@ -208,7 +208,7 @@ Field names and ranges come from the decomp structs:
 
   Run: FAIL.
 - [ ] **Step 2:** Implement. `content_check` links the same sources.
-- [ ] **Step 3:** Run: PASS. Also run `content_check stock-keys` against the stock disc and commit the generated appendix.
+- [ ] **Step 3:** Run: PASS. Also run `tools/gen_stock_keys.py` and `content_check stock-keys` against the stock disc, and commit the name list and the generated appendix.
 - [ ] **Step 4:** Commit: "Content system: pack loader, registry, stock keys and text encoding".
 
 ### Task 4: The core relocation, owned by `dw.core`

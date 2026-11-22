@@ -495,7 +495,7 @@ void content_report_text(const ContentReport* r, char* buf, size_t cap) {
     std::snprintf(head, sizeof head, "content: %d pack(s), %d loaded, %d problem(s), %d conflict(s), registry %016llx%s",
                   r->found, loaded, (int)r->problems.size(), (int)r->conflicts.size(), (unsigned long long)r->hash,
                   r->stock_checked ? "" : "; stock keys not checked (no disc)");
-    line(head);
+    line(head + (r->stock_source.empty() ? "" : "; stock keys using " + r->stock_source));
     for (const ContentPackReport& p : r->packs) {
         if (!p.loaded) {
             line("refused pack " + p.folder + (p.id.empty() ? "" : " (" + p.id + " " + p.version + ")"));
