@@ -397,6 +397,7 @@ class Loader(unittest.TestCase):
         self.assertEqual(out, ["dm/pack.toml:depends[0]: needs pack 'not.here', which is not loaded",
                                "dd/pack.toml:depends[0]: needs pack 'dm', which is not loaded"])
         self.assertEqual(report_packs(err), [("ok", "1.0.0")])
+        self.assertIn("refused pack dm (dm 1.0.0)\n", err)
 
     def test_dep_version(self):
         code, out, err = load({
@@ -513,7 +514,7 @@ class StockKeys(unittest.TestCase):
         disc = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
         if not os.path.isfile(disc):
             self.skipTest("no stock disc at %s" % disc)
-        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "gen_stock_keys.py"), "--check"],
+        p = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tools", "gen_stock_keys.py"), "--check"],
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 

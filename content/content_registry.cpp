@@ -253,7 +253,10 @@ void load(const char* packs_dir, const StockCatalog& stock, ContentRegistry* out
             if (!pick.empty()) break;
         }
         if (pick.empty()) {
-            const std::string all = join(std::vector<std::string>(waiting.begin(), waiting.end()));
+            std::vector<std::string> first(waiting.begin(), waiting.end());
+            const size_t more = first.size() > 8 ? first.size() - 8 : 0;  /* each line stays short */
+            first.resize(first.size() - more);
+            const std::string all = join(first) + (more ? " and " + std::to_string(more) + " more" : "");
             for (const std::string& id : waiting) {
                 problems.push_back({live[id]->folder, "pack.toml", "depends", "its dependencies loop: " + all});
                 live.erase(id);
@@ -393,7 +396,7 @@ void content_report_text(const ContentReport* r, char* buf, size_t cap) {
     std::string s = head;
     for (const ContentPackReport& p : r->packs) {
         if (!p.loaded) {
-            s += "refused pack " + p.folder + "\n";
+            s += "refused pack " + p.folder + (p.id.empty() ? "" : " (" + p.id + " " + p.version + ")") + "\n";
             continue;
         }
         s += "pack " + p.id + " " + p.version + " (" + p.folder + ")\n";

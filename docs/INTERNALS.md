@@ -1257,7 +1257,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `content_text.cpp` (the font check), beside `content_schema.cpp`. `content_check check` is `content_load` plus
   printing, so the tool and the game run one loader. The plugin compiles the same four files (Task 5).
 - **One parse path.** The loader reads every file through `content_check_file` (Task 2's caps, scan and toml11 parse);
-  nothing else calls `toml::parse`. Every value is checked before anything reads it.
+  nothing else calls `toml::parse`. Every value is checked before anything reads it, but an override is checked
+  field by field only: the merged row is not. `[override."stock:digimon/agumon"] moves = <16 ids>` loads although
+  Agumon keeps its finisher (17 entries for 16 bytes), and so do `finisher` on a 16-move Digimon and `stats.hp` on one
+  with no `[stats]`. The loader cannot see stock rows, so Task 5 must check the merged row when it writes it.
 - **The walk** is Task 2's loop, now in `content_load`; it also records each file's size, so the budget costs no parse.
   Packs are the direct children of the folder. Bundled packs from packages: Task 1 provides none, so there are none.
 - **The pack budget**, checked from the listing before a pack's files are read: at most `CONTENT_PACK_MAX_FOLDERS` 256
@@ -1279,8 +1282,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **Stock keys.** `tools/gen_stock_keys.py` reads the 180 `DIGIMON_DATA` names, the 122 `MOVE_NAMES` and the disc's
   178 `.MMD` base names (through `tools/dw_tables.py`) into `content/content_stock_names.inc`: names only.
   `content_stock_build` turns raw names into keys (lowercase, other characters `_`, a taken or empty name `_<id>`), so
-  the host's catalog (`content_stock_catalog`, from the include) and the game's (Task 5, from guest tables) cannot
-  disagree. Texture and voice keys reuse the Digimon names, since both are looked up by species id.
+  the host's catalog (`content_stock_catalog`, from the include) and the game's (Task 5, from guest tables) agree
+  only if the guest tables still hold the stock names when read. The roster gives row 114 115's record (Machinedramon,
+  `tools/gen_roster_mod.py:288`); read after that, 114 would be `machinedramon` and 115 `machinedramon_115`. So Task
+  5 reads the names before any patch or fill touches them, or from the disc. Texture and voice keys reuse the Digimon names, since both are looked up by species id.
   `content_check stock-keys` prints CONTENT.md's appendix, and `test_appendix_is_generated` holds them equal;
   `test_names_match_disc` re-reads the disc when it is present.
 - **Text.** `FieldKind::Text` is a string the game draws: `content_text_to_game` must encode it within the field's
