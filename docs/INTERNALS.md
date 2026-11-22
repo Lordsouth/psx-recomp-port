@@ -1129,9 +1129,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
      both peers: stock against stock, never mismatched. The content
      fingerprint is what makes a negotiated match with packs possible later.
      Netplay with packs has not been run.
-   - **Save slots.** Roster, the new maps and 1.5 are
-     `save_compatibility = "isolated"`, so their save-state slot namespace
-     follows the fingerprint.
+   - **Save slots.** `dw.core` (since Task 5's fix round), roster, the new
+     maps and 1.5 are `save_compatibility = "isolated"`, so their save-state
+     slot namespace follows the fingerprint.
      - Without 1.5, adding the active `dw.core` re-namespaces those slots
        once, and every different pack set gets its own.
      - With 1.5 on, nothing moves: a package that gave way leaves the
@@ -1423,14 +1423,14 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   and reported. Fields a later task writes (model, texture, voice: Task 8; evolution: Task 6; stats, lifespan, egg,
   starter: part 4; chart: part 2) are listed as "not applied yet", never taken silently. `overrides`: Agumon's radius
   and a name ending in a pair applied, Greymon's 16 moves with his finisher refused.
-- **Savestates.** `dw.core` is `save_compatibility = "shared"`, so with no isolated package on, a slot's file name
-  carries no plan hash and a state made with another pack set loads (`overrides`: slot 9 from the session with the
-  pack loaded in the session without it). The savestate callback runs after the restore and cannot refuse it: a
-  block whose stored hash is not this session's is refilled with this session's rows, reported on the plan log and
-  counted (`content.savestate_other_packs`), and the restored game state is kept as it is. With an isolated package
-  on (roster, new maps) the slot namespace follows the fingerprint, which holds the packs folder's content hash, so
-  another pack set's slots are not offered at all. A real refusal for the core alone needs `"isolated"` or a
-  framework pre-load check (Task 5 report).
+- **Savestates.** `dw.core` is `save_compatibility = "isolated"` (Task 5 fix round 1, Ruling K; Task 4 had
+  "shared"). The slot namespace follows the plan fingerprint, which holds the packs folder's content hash, so a slot
+  saved with another pack set is not offered: its file name carries the other plan's hash, and a load of it is
+  refused before anything is restored (`verify_content.py overrides`: slot 9 saved with the test pack is refused in a
+  session without it and loads again once the same pack is back). Every player's slot paths moved once with this
+  (accepted, Ruling D). The savestate callback stays as the backstop for what filename isolation does not cover
+  (hand-copied files, explicit blob loads): a restored block whose stored hash is not this session's is refilled
+  with this session's rows, reported on the plan log and counted (`content.savestate_other_packs`).
 - **The radius cheat** writes the old copy's `DIGIMON_DATA[0].radius` (0x8012CECC, now read by nothing); its gate
   moved to the probe, and every VBlank the plugin carries a change of that word into the live row.
 - **Debug command** `content`: `report [from]` (activation and fill text, paged by byte offset: replies stop at 1 KiB),

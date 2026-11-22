@@ -406,9 +406,20 @@ def overrides(a):
     pack = os.path.join(packs, "dw.verify")
     if os.path.isdir(packs) and set(os.listdir(packs)) - {"dw.verify"}:
         raise SystemExit("overrides needs a packs folder with nothing else in it: %s" % os.listdir(packs))
-    os.makedirs(pack, exist_ok=True)
-    with open(os.path.join(pack, "pack.toml"), "w", encoding="utf-8") as fh:
-        fh.write(VERIFY_PACK % (a.name.replace("\\", "\\\\").replace('"', '\\"'), ", ".join(str(i) for i in range(16))))
+    def write_pack():                     # the same bytes every time, so the same content hash
+        os.makedirs(pack, exist_ok=True)
+        with open(os.path.join(pack, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(VERIFY_PACK % (a.name.replace("\\", "\\\\").replace('"', '\\"'), ", ".join(str(i) for i in range(16))))
+
+    def try_load(g, slot):
+        try:
+            g.savestate("load", slot)
+            return True
+        except RuntimeError as e:
+            print("the load of slot %d was refused: %s" % (slot, e), flush=True)
+            return False
+
+    write_pack()
     name = game_text(a.build, a.name)
     dd = ARENA + L["CONTENT_OFF_DIGIMON_DATA"]
     r = None
@@ -443,6 +454,12 @@ def overrides(a):
         g.route("6:triangle,40:none")
         g.advance(60)
         g.savestate("save", 9)
+        g.d.write_bytes(struct.pack("<h", 66), dd + AGUMON * DD_STRIDE + 24)    # changed after the save
+        check(try_load(g, 9) and struct.unpack("<h", g.d.read(dd + AGUMON * DD_STRIDE + 24, 2))[0] == 77
+              and r.counters().get("content.savestate_other_packs", 0) == 0,
+              "same pack set: slot 9 round-trips (Agumon's radius 77 again, no refill)")
+        slots = sorted(os.path.relpath(p, r.cards) for p in glob.glob(os.path.join(r.cards, "**", "*slot09*"), recursive=True))
+        print("MEASURE slot 9's files with the pack: %s" % slots, flush=True)
         r.finish("overrides (with the pack)")
         prior = r.fails
         shutil.rmtree(pack)
@@ -452,8 +469,8 @@ def overrides(a):
         check(r.wait_filled(), "a session without the pack filled the arena")
         hash_none = g.d.read(ARENA + L["CONTENT_OFF_REGISTRY_HASH"], 32)
         check(hash_none != hash_pack, "the two sessions' hashes differ")
-        # The plugin's own line: a restored block whose hash is not this session's is refilled. Same plan, so the
-        # framework takes the state; only the stored hash (and Agumon's radius) are changed before saving.
+        # The backstop: a restored block whose hash is not this session's (a hand-copied file, a blob load) is
+        # refilled. Same plan, so the framework takes the state; only the stored hash and a radius are changed.
         g.d.write_bytes(bytes(32), ARENA + L["CONTENT_OFF_REGISTRY_HASH"])
         g.d.write_bytes(struct.pack("<h", 55), dd + AGUMON * DD_STRIDE + 24)
         g.savestate("save", 8)
@@ -463,22 +480,26 @@ def overrides(a):
               and g.d.read(ARENA + L["CONTENT_OFF_REGISTRY_HASH"], 32) == hash_none
               and struct.unpack("<h", g.d.read(dd + AGUMON * DD_STRIDE + 24, 2))[0] != 55,
               "a restored block with another hash is refilled with this session's rows and counted")
-        try:
-            g.savestate("load", 9)
-            loaded = True
-        except RuntimeError as e:
-            loaded = False
-            print("the framework refused the load: %s" % e, flush=True)
+        loaded = try_load(g, 9)
         g.advance(30)
         after = g.d.read(ARENA + L["CONTENT_OFF_REGISTRY_HASH"], 32)
         radius = struct.unpack("<h", g.d.read(dd + AGUMON * DD_STRIDE + 24, 2))[0]
-        refills = r.counters().get("content.savestate_other_packs", 0) - 1
-        print("savestate from the pack session: loaded=%s, refills=%d, arena hash %s, Agumon radius %d"
-              % (loaded, refills, after.hex()[:16], radius), flush=True)
-        check(after == hash_none and radius != 77, "after the load the rows are this session's (hash %s, radius %d)%s"
-              % (after.hex()[:16], radius, ", the state's rows replaced" if loaded else ", the load refused"))
-        check(not loaded or refills == 1, "a loaded state from other packs is reported (%d)" % refills)
-        return r.finish("overrides (without the pack)")
+        check(not loaded and after == hash_none and radius != 77,
+              "another pack set: slot 9 is not offered, the load is refused (rows still this session's: hash %s, "
+              "radius %d)" % (after.hex()[:16], radius))
+        r.finish("overrides (without the pack)")
+        prior = r.fails
+        write_pack()
+        r = Run(a, "overrides_packagain", "", cards=r.cards)
+        r.fails[:0] = prior
+        g, check = r.g, r.check
+        check(r.wait_filled(), "a session with the pack again filled the arena")
+        check(g.d.read(ARENA + L["CONTENT_OFF_REGISTRY_HASH"], 32) == hash_pack, "the same pack set gives the same hash")
+        check(try_load(g, 9) and struct.unpack("<h", g.d.read(dd + AGUMON * DD_STRIDE + 24, 2))[0] == 77
+              and r.counters().get("content.savestate_other_packs", 0) == 0,
+              "with the pack again, slot 9 loads (Agumon's radius 77, no refill)")
+        return r.finish("overrides (with the pack again)")
+
     except Exception as e:
         if r:
             r.check(False, "exception: %r" % (e,))

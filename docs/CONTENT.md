@@ -376,8 +376,9 @@ number, only keys.
 - Loading a save whose pack is missing never corrupts it. You are told which pack and key are missing. A save whose
   partner came from a missing pack does not load, and the card is left untouched. What is safe to drop is decided per
   content type: an item may later become "unknown item", but a partner cannot.
-- Save states and rewind carry all content state automatically. A save state made with a different pack set is refused
-  with a message.
+- Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
+  or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
+  packs back and they load again. Memory cards are not affected.
 - **Save converters** are a general mechanism. The first is 1.5's (part 6). A pack version that renames keys ships a
   rename map, and old saves follow it.
 

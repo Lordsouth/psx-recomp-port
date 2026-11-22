@@ -367,7 +367,9 @@ def manifest_text(patches):
         'description = "Always on and never listed: grows every species table to 255 rows in enhancement memory and '
         'loads content packs from mods/packs. With no packs the game plays exactly as stock."',
         'resolver = "declarative"',
-        'save_compatibility = "shared"',
+        # Isolated (Task 5 fix round 1, Ruling K): the plan fingerprint holds the packs folder's content hash, so a
+        # save-state slot made with another pack set is not offered; dw_content.cpp's hash check backs it up.
+        'save_compatibility = "isolated"',
         "",
         "[[target]]",
         'game_id = "SLUS-01032"',

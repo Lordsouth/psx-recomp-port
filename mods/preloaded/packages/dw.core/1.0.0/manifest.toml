@@ -8,7 +8,7 @@ name = "Content system"
 author = "DigimonWorldVanilla"
 description = "Always on and never listed: grows every species table to 255 rows in enhancement memory and loads content packs from mods/packs. With no packs the game plays exactly as stock."
 resolver = "declarative"
-save_compatibility = "shared"
+save_compatibility = "isolated"
 
 [[target]]
 game_id = "SLUS-01032"
