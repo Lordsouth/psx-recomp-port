@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""Generate dw.core, the always-on content system's package: its manifest and content/dw_content_layout.inc.
+
+WHAT IT DOES. Every species table grows to 255 rows (ids 0-254; 0xFF means "none") in one fixed block of the
+Expansion arena at 0x9F000000 (docs/INTERNALS.md 3.6, decision 4), and every lui/lo16 pair that materialises one of
+the stock tables, in the executable and in all sixteen overlays, is retargeted there by a guarded patch. The relocation
+used to be the Expanded Roster's (tools/gen_roster_mod.py); the roster is now data on top of this layout. The
+dw.content plugin (Task 5) allocates the block and fills it; until it exists the manifest's plugin is unavailable and
+the plan refuses to launch.
+
+  - The census is asserted per table and per image (WANT). A different count means the scanner or the disc changed:
+    stop and look, never adjust the number to fit.
+  - EXCLUDE: no patch lands inside a function a later task replaces (THE INVARIANT, dw_evolution.c:29-31). Sites in
+    one are left for the replacement, which reads the arena itself; the generator fails if any patch lands inside.
+  - Overlay images and their LBAs come from the disc's file table, and every expected byte from the disc.
+  - Every patched lui is checked to feed only retargeted sites, and every rewritten pair is decoded back.
+
+  python tools/gen_content_core.py            # write the manifest and the layout include
+  python tools/gen_content_core.py --check    # verify both are current; writes nothing
+"""
+import bisect
+import os
+import re
+import struct
+import sys
+import tomllib
+from collections import Counter
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+from mips_reloc import (OVL_BASES, disc_bytes_patch, disc_offset, retarget_hilo, scan_image,  # noqa: E402
+                        word_patch)
+
+PKG_ID, PKG_VER, FEATURE = "dw.core", "1.0.0", "core"
+MANIFEST = os.path.join(ROOT, "mods", "preloaded", "packages", PKG_ID, PKG_VER, "manifest.toml")
+LAYOUT_INC = os.path.join(ROOT, "content", "dw_content_layout.inc")
+SYMBOLS = os.path.normpath(os.path.join(ROOT, "..", "dw_decomp", "config", "us", "symbols.txt"))
+LOAD_ADDR, CODE_END = 0x80090800, 0x80113A60     # code subsegments end at CODE_END (dw_decomp main.yaml)
+
+ARENA, ARENA_SIZE = 0x9F000000, 0x28000          # INTERNALS 3.6 decision 4: one size for every pack set
+N_ROWS, N_STOCK = 255, 180
+N_SLOTS = N_ROWS - N_STOCK
+PARTNER_BUFFER = 0x18800                         # the largest model the partner buffer holds
+
+# ---- the layout -------------------------------------------------------------------------------------------------
+# (name, row bytes, rows). The roster's small tables come first, below 0x8000, so their %hi stays 0x9F00: the roster's
+# versus remap code (roster_cups.vs_words) needs that. The species tables start at 0x8000 and share one %hi window.
+LOW = [
+    ("EVO_REQ", 28, N_ROWS), ("RAISE", 28, N_ROWS), ("EVO_GAINS", 14, N_ROWS), ("ITEM_TAKE", 1, N_ROWS),
+    ("VS_REMAP", 1, N_ROWS),
+    ("EVO_PATHS", 16, N_ROWS),        # wide: uint8 from[8], to[8], 0xFF-terminated (Task 6); no stock code reads it
+    ("EVOCHART", 8, N_ROWS), ("TRAIN_ANIM", 2, N_ROWS), ("TRN2_ANIM", 2, N_ROWS), ("STD_GLYPH", 14, N_ROWS),
+    ("STD_ICONS", 1, N_ROWS),
+    ("EVO_PATHS_STOCK", 11, 128),     # stock format, int8 from[5], to[6], rows 0-127: the stock chart reads it (Ruling B)
+]
+SPECIES = [
+    ("DIGIMON_DATA", 0x34, N_ROWS), ("SKELETONS", 4, N_ROWS), ("MMD_NAMES", 4, N_ROWS),
+    ("ORIGINAL_TYPES", 2, N_ROWS), ("VBALL_SOUND", 1, N_ROWS),
+]
+REST = [
+    ("SLOT_BONES", 64 * 2, N_SLOTS),  # 64 bones of {s8 obj, s8 parent} per slot (the loader enforces the cap)
+    ("SLOT_MODEL_NAMES", 16, N_SLOTS),
+    ("SLOT_TABLE", 8, N_SLOTS),       # Task 7
+    ("REGISTRY_HASH", 32, 1),
+    ("PACK_VARS", 4, 1024),           # Task 9
+    ("EVL_SHARDS", PARTNER_BUFFER * 6 // 8, 1),   # see shard_bound()
+]
+
+
+def build_layout():
+    """-> {name: (offset, stride, rows)}, 16-byte aligned."""
+    out, off = {}, 0
+    for group, start in ((LOW, 0), (SPECIES, 0x8000), (REST, None)):
+        if start is not None:
+            assert off <= start, "the tables before 0x%X end at 0x%X" % (start, off)
+            off = start
+        for name, stride, rows in group:
+            out[name] = (off, stride, rows)
+            off = (off + stride * rows + 15) & ~15
+    assert off <= ARENA_SIZE, "layout ends at 0x%X, past the 0x%X block" % (off, ARENA_SIZE)
+    for name, (o, s, r) in out.items():
+        if any(name == n for n, _s, _r in SPECIES):    # one %hi window, so a lui shared by two fields agrees
+            assert (ARENA + o + 0x8000) >> 16 == (ARENA + o + s * r - 1 + 0x8000) >> 16, name
+    return out, off
+
+
+LAYOUT, LAYOUT_END = build_layout()
+
+# ---- the stock tables and where their sites may be ----------------------------------------------------------------
+# arena name -> (owning overlay or None for the executable, stock address, stock size). EXE tables sit at 0x8011-
+# 0x8012, which no overlay maps, so every image is scanned for them. Overlay tables sit inside an address window
+# several overlays share, so each is scanned only in its own overlay.
+STOCK = {
+    "EVO_REQ": (None, 0x8012ABEC, 63 * 28),
+    "RAISE": (None, 0x801225BC, 66 * 28),
+    "EVO_GAINS": (None, 0x8012B2D0, 66 * 14),
+    "ITEM_TAKE": (None, 0x80122D24, 67),
+    "EVO_PATHS_STOCK": (None, 0x8012B66C, 62 * 11),
+    "EVOCHART": (None, 0x80124544, 61 * 8),
+    "DIGIMON_DATA": (None, 0x8012CEB4, N_STOCK * 0x34),
+    "SKELETONS": (None, 0x8011CE60, N_STOCK * 4),          # DIGIMON_SKELETONS
+    "MMD_NAMES": (None, 0x8011D19C, N_STOCK * 4),          # PTR_DIGIMON_FILE_NAMES
+    "ORIGINAL_TYPES": (None, 0x8012A84C, N_STOCK * 2),     # ORIGINAL_DIGIMON_TYPES
+    "VBALL_SOUND": (None, 0x80127F40, N_STOCK),            # DIGIMON_VBALL_SOUND_ID
+    "TRAIN_ANIM": ("TRN_REL.BIN", 0x8008F050, 68 * 2),     # TRAINING_ANIM_IDS
+    "TRN2_ANIM": ("TRN2_REL.BIN", 0x8008DA20, 68 * 2),     # TRN2_D_8008DA20
+    "STD_GLYPH": ("STD_REL.BIN", 0x80079CBC, 112 * 14),    # the battle-intro name banner
+    "STD_ICONS": ("STD_REL.BIN", 0x8007A50C, 112),         # the cup bracket's projectile icons
+}
+
+# The census, the measuring pass (docs/investigations/2026-11-22-dw15-digimon-import.md) plus the roster's own counts
+# (docs/INTERNALS.md 4.1): {(image, table): sites}.
+WANT = {
+    ("EXE", "DIGIMON_DATA"): 101, ("STD", "DIGIMON_DATA"): 63, ("BTL", "DIGIMON_DATA"): 42,
+    ("VS", "DIGIMON_DATA"): 39, ("EVL", "DIGIMON_DATA"): 30, ("TRN", "DIGIMON_DATA"): 10,
+    ("DOOA", "DIGIMON_DATA"): 8, ("MURD", "DIGIMON_DATA"): 5, ("TRN2", "DIGIMON_DATA"): 3,
+    ("ENDI", "DIGIMON_DATA"): 2, ("FISH", "DIGIMON_DATA"): 1,
+    ("EXE", "SKELETONS"): 1, ("EVL", "SKELETONS"): 1, ("DOOA", "SKELETONS"): 1,
+    ("EXE", "MMD_NAMES"): 4, ("EXE", "ORIGINAL_TYPES"): 1, ("EXE", "VBALL_SOUND"): 2,
+    ("EXE", "EVO_REQ"): 16, ("EXE", "RAISE"): 44, ("EXE", "EVO_GAINS"): 4, ("EXE", "ITEM_TAKE"): 3,
+    ("EXE", "EVO_PATHS_STOCK"): 9, ("EXE", "EVOCHART"): 7,
+    ("EVL", "EVO_GAINS"): 1, ("EVL", "RAISE"): 1, ("TRN", "RAISE"): 3, ("TRN2", "RAISE"): 3,
+    ("TRN", "TRAIN_ANIM"): 5, ("TRN2", "TRN2_ANIM"): 3, ("STD", "STD_GLYPH"): 6, ("STD", "STD_ICONS"): 4,
+}
+# Of those, the sites inside EXCLUDE: {(image, table): sites}.
+WANT_EXCLUDED = {
+    ("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 3,     # the four evolution choosers
+    ("EXE", "MMD_NAMES"): 4,                                     # loadMMD x2, loadMMDAsync, applyMMD
+    ("EXE", "VBALL_SOUND"): 2,                                   # loadDigimonSounds, readVBALLSection
+}
+
+# Functions a later task replaces (main executable; decomp symbols). Patching inside one would stop its replacement
+# or hook from running (dw_evolution.c:9-31), and the replacement reads the arena directly.
+EXCLUDE = [
+    ("getFreshEvolutionTarget", 6, "evolution chooser"),
+    ("getInTrainingEvolutionTarget", 6, "evolution chooser"),
+    ("getRookieEvolutionTarget", 6, "evolution chooser"),
+    ("getChampionEvolutionTarget", 6, "evolution chooser"),
+    ("loadMMD", 8, "model reader"),
+    ("getEntityModelComponent", 8, "model reader"),
+    ("loadMMDAsync", 8, "model reader"),
+    ("applyMMD", 8, "model reader"),
+    ("loadDigimonTexture", 8, "texture reader"),
+    ("loadDigimonSounds", 8, "voice reader (VBALL)"),
+    ("readVBALLSection", 8, "voice reader (VBALL)"),
+    ("loadPartnerSounds", 8, "voice reader (VLALL)"),
+    ("loadVLALL", 8, "voice reader (VLALL)"),
+]
+
+# Species ceilings (docs/investigations/2026-11-22-dw15-digimon-import.md, "Byte-size assumptions"): {va: stock word}.
+# Raised to 0xFF, except where EXCLUDE leaves them to the replacement, or CEILING_HELD keeps stock parity.
+CEILINGS = {
+    0x800A1F98: 0x2A2100B4,    # loadMMD                 slti at,s1,0xB4
+    0x800A258C: 0x288100B4,    # getEntityModelComponent slti at,a0,0xB4
+    0x800A2840: 0x2A0100B4,    # loadMMDAsync            slti at,s0,0xB4
+    0x800A2A70: 0x2A2100B4,    # applyMMD                slti at,s1,0xB4
+    0x800D9A44: 0x288100B1,    # getOriginalType         slti at,a0,0xB1
+}
+# getOriginalType returns -1 for 177-179 on stock (type > 0xB0), but their ORIGINAL_DIGIMON_TYPES rows hold 66, 5 and
+# 12, and no row value gives -1 back (a negative one returns the type). Raising the bound would change what stock
+# 177-179 get, so it waits for slot species, which can bring their own rule. {va: rows 177-179 as asserted}
+CEILING_HELD = {0x800D9A44: [66, 5, 12]}
+
+# The evolution shatter's scratch (gen_roster_mod.py's history: EVL_buildShardSet writes 6 B per counted vertex or
+# face with no bound, from EVL_D_80066274, 5,436 B): lui a0,0x8006 / (jal delay) addiu a0,a0,0x6274.
+EVL_SHARD_LUI, EVL_SHARD_LO, EVL_SHARD_STOCK = 0x80063154, 0x8006315C, 0x80066274
+DD_STOCK, FILES_STOCK, SKEL_STOCK = STOCK["DIGIMON_DATA"][1], STOCK["MMD_NAMES"][1], STOCK["SKELETONS"][1]
+DW15_TYPES = [114] + list(range(180, 223)) + [240, 300]      # 1.5's new and changed species (the pass)
+DW15_DD, DW15_FILES, DW15_SKEL = 0x801F4300, 0x80120FD4, 0x801209D4
+
+
+def symbols():
+    out = []
+    for line in open(SYMBOLS, encoding="utf-8"):
+        m = re.match(r"\s*(\w+)\s*=\s*(0x[0-9A-Fa-f]+)", line)
+        if m:
+            out.append((int(m.group(2), 16), m.group(1)))
+    return sorted(out)
+
+
+def excluded_ranges(exe):
+    """[(start, end, name, task, why)] from the decomp symbols: a function runs to the next symbol. Each must end in
+    jr ra and its delay slot, so a symbol missing inside one cannot shorten it silently."""
+    syms = symbols()
+    addrs = [a for a, _ in syms]
+    out = []
+    for name, task, why in EXCLUDE:
+        start = next(a for a, n in syms if n == name)
+        end = addrs[bisect.bisect_right(addrs, start)]
+        last = struct.unpack_from("<I", exe, end - 8 - 0x80090000)[0]
+        assert last == 0x03E00008, "%s (0x%08X-0x%08X) does not end in jr ra" % (name, start, end)
+        out.append((start, end, name, task, why))
+    return out
+
+
+def inside(ranges, va, n=4):
+    return next((r for r in ranges if va < r[1] and va + n > r[0]), None)
+
+
+def function_of(syms, va):
+    i = bisect.bisect_right([a for a, _ in syms], va) - 1
+    return syms[i][1] if i >= 0 else "?"
+
+
+def shard_demand(rd, read_file, model_type, dd=DD_STOCK, files=FILES_STOCK, skel=SKEL_STOCK):
+    """Bytes EVL_buildShardSet writes when a partner of this model evolves out: 6 per vertex plus 6 per leading
+    textured face (mode 0x34/0x36/0x3C/0x3E; the loop stops advancing at any other mode) of each bone's TMD object,
+    bones 1..boneCount-1 in a random order, at most 30 shard sets -- so the worst case is the 30 largest. None when
+    the type has no model file."""
+    p = struct.unpack("<I", rd(files + model_type * 4, 4))[0]
+    sk = struct.unpack("<I", rd(skel + model_type * 4, 4))[0]
+    if not p or not sk:
+        return None
+    try:
+        mmd = read_file(rd(p, 16).split(b"\0")[0].decode("ascii") + ".MMD")
+    except KeyError:
+        return None
+    bones = struct.unpack("<i", rd(dd + model_type * 0x34 + 20, 4))[0]
+    objs = struct.unpack_from("<I", mmd, 0)[0] + 12
+    per = []
+    for bone in range(1, bones):
+        obj = struct.unpack("<b", rd(sk + bone * 2, 1))[0]
+        if obj < 0:
+            continue
+        _vt, vn, _nt, _nn, pt, pn, _sc = struct.unpack_from("<7I", mmd, objs + obj * 28)
+        q, faces = objs + pt, 0
+        while faces < pn and mmd[q + 3] in (0x34, 0x36, 0x3C, 0x3E):
+            faces += 1
+            q += 4 + mmd[q + 1] * 4
+        per.append(vn + faces)
+    return 6 * sum(sorted(per, reverse=True)[:30])
+
+
+def shard_bound(disc):
+    """The scratch is sized for an ordinary model of the largest size the partner buffer holds: every counted vertex
+    or face owns at least 8 B of model, so 0x18800 * 6/8 (INTERNALS 3.6). Measured over every stock model and 1.5's
+    models, which must fit. A crafted model can share ranges and exceed it: the pack loader checks shard_demand."""
+    from check_dw15_compat import sha256
+    from gen_market import DW15_BIN, Disc15
+    size = LAYOUT["EVL_SHARDS"][1]
+    stock = {t: v for t in range(N_STOCK) if (v := shard_demand(disc.ex, disc.read, t))}
+    with open(os.path.join(ROOT, "mods", "preloaded", "packages", "dw.1_5", "1.0.0", "manifest.toml"), "rb") as f:
+        want = tomllib.load(f)["disc_delta"][0]["target_sha256"]
+    assert os.path.exists(DW15_BIN) and sha256(DW15_BIN) == want, "missing or wrong 1.5 image: %s" % DW15_BIN
+    d15 = Disc15(DW15_BIN)
+    dw15 = {t: v for t in DW15_TYPES
+            if (v := shard_demand(d15.ex, d15.read, t, DW15_DD, DW15_FILES, DW15_SKEL))}
+    ws, w15 = max(stock, key=stock.get), max(dw15, key=dw15.get)
+    print("EVL shard scratch %d B (0x18800 * 6/8): stock worst type %d %d B over %d models, 1.5 worst type %d %d B over "
+          "%d models" % (size, ws, stock[ws], len(stock), w15, dw15[w15], len(dw15)))
+    assert size == PARTNER_BUFFER * 6 // 8 and stock[ws] <= size and dw15[w15] <= size
+    return "stock type %d %d B (%d models), 1.5 type %d %d B (%d models)" % (
+        ws, stock[ws], len(stock), w15, dw15[w15], len(dw15))
+
+
+def images(disc):
+    """-> [(tag, file name or None, base, code bytes, lba)]: the executable's code, then every overlay on the disc."""
+    out = [("EXE", None, LOAD_ADDR, disc.exe[0x800:0x800 + (CODE_END - LOAD_ADDR)], None)]
+    for fn in sorted(OVL_BASES):
+        img = disc.read(fn)
+        out.append((fn.split("_")[0], fn, OVL_BASES[fn], img[:len(img) // 4 * 4], disc.files[fn][0]))
+    return out
+
+
+def census(disc, ranges):
+    """-> (sites, counts): sites [(tag, fn, lba, table, lui_va, lui_w, lo_va, lo_w, tgt, excluded)]."""
+    sites = []
+    for tag, fn, base, code, lba in images(disc):
+        tables = {n: (b, s) for n, (owner, b, s) in STOCK.items() if owner in (None, fn)}
+        for name, lui_va, lui_w, lo_va, lo_w, tgt in scan_image(code, base, tables):
+            ex = tag == "EXE" and (inside(ranges, lui_va) or inside(ranges, lo_va))
+            sites.append((tag, fn, lba, name, lui_va, lui_w, lo_va, lo_w, tgt, ex))
+    total = Counter((s[0], s[3]) for s in sites)
+    excluded = Counter((s[0], s[3]) for s in sites if s[9])
+    # The census is the contract: a different count means the scanner or the disc changed. Stop and look.
+    assert dict(total) == WANT, "site census changed.\n  got:    %s\n  wanted: %s" % (dict(total), WANT)
+    assert dict(excluded) == WANT_EXCLUDED, "excluded sites changed.\n  got:    %s\n  wanted: %s" % (
+        dict(excluded), WANT_EXCLUDED)
+    return sites, total, excluded
+
+
+def retarget(disc, sites):
+    """-> {(tag, va): (fn, lba, old, new)} for every lui and lo16 rewrite. Each patched lui must feed only
+    retargeted sites, and a lui shared by several sites must retarget the same way for all of them."""
+    out = {}
+    done = {(s[0], s[6]) for s in sites if not s[9]}
+    for tag, fn, lba, name, lui_va, lui_w, lo_va, lo_w, tgt, ex in sites:
+        if ex:
+            continue
+        _owner, base, _size = STOCK[name]
+        off, stride, rows = LAYOUT[name]
+        assert 0 <= tgt - base < stride * rows, "%s %s @0x%08X: 0x%08X is outside the arena table" % (tag, name, lo_va, tgt)
+        new_lui, new_lo = retarget_hilo(lui_w, lo_w, ARENA + off + (tgt - base), "%s %s @0x%08X" % (tag, name, lo_va))
+        prev = out.get((tag, lui_va))
+        assert prev is None or prev[3] == new_lui, "shared lui at %s 0x%08X retargets inconsistently" % (tag, lui_va)
+        out[(tag, lui_va)] = (fn, lba, lui_w, new_lui)
+        out[(tag, lo_va)] = (fn, lba, lo_w, new_lo)
+    for tag, fn, base, code, _lba in images(disc):
+        uses = {}
+        for _n, lui_va, _lw, lo_va, _low, _t in scan_image(code, base, {"*": (0, 1 << 32)}):
+            uses.setdefault(lui_va, set()).add(lo_va)
+        for (t, va), (_fn, _lba, old, _new) in out.items():
+            if t == tag and old >> 26 == 0x0F:
+                stray = sorted(u for u in uses.get(va, ()) if (tag, u) not in done)
+                assert not stray, "%s lui 0x%08X also feeds 0x%s" % (tag, va, ", 0x".join("%08X" % u for u in stray))
+    return out
+
+
+def word_at(disc, fn, va):
+    if fn is None:
+        return struct.unpack_from("<I", disc.exe, va - 0x80090000)[0]
+    return struct.unpack_from("<I", disc.read(fn), va - OVL_BASES[fn])[0]
+
+
+def build(disc):
+    ranges = excluded_ranges(disc.exe)
+    sites, total, excluded = census(disc, ranges)
+    patches = retarget(disc, sites)
+    for va, stock in CEILINGS.items():
+        assert word_at(disc, None, va) == stock, "ceiling 0x%08X is 0x%08X" % (va, word_at(disc, None, va))
+        if va in CEILING_HELD:
+            got = [struct.unpack_from("<h", disc.exe, STOCK["ORIGINAL_TYPES"][1] + 2 * t - 0x80090000)[0]
+                   for t in (177, 178, 179)]
+            assert got == CEILING_HELD[va], "ORIGINAL_DIGIMON_TYPES[177-179] are %s now: look again" % got
+        elif not inside(ranges, va):
+            patches[("EXE", va)] = (None, None, stock, (stock & 0xFFFF0000) | 0xFF)
+    evl = "EVL_REL.BIN"
+    lui, lo = word_at(disc, evl, EVL_SHARD_LUI), word_at(disc, evl, EVL_SHARD_LO)
+    assert (lui, lo) == (0x3C048006, 0x24840000 | (EVL_SHARD_STOCK & 0xFFFF)), (hex(lui), hex(lo))
+    new_lui, new_lo = retarget_hilo(lui, lo, ARENA + LAYOUT["EVL_SHARDS"][0], "EVL shard scratch")
+    patches[("EVL", EVL_SHARD_LUI)] = (evl, disc.files[evl][0], lui, new_lui)
+    patches[("EVL", EVL_SHARD_LO)] = (evl, disc.files[evl][0], lo, new_lo)
+    # THE INVARIANT: nothing lands inside a function a later task replaces.
+    for (tag, va), _p in patches.items():
+        hit = tag == "EXE" and inside(ranges, va)
+        assert not hit, "patch 0x%08X lands inside %s (Task %d's %s)" % (va, hit[2], hit[3], hit[4])
+    for (tag, va), (fn, _lba, old, _new) in patches.items():
+        assert word_at(disc, fn, va) == old, "%s 0x%08X is not 0x%08X on the disc" % (tag, va, old)
+    return sites, total, excluded, ranges, patches
+
+
+def manifest_text(patches):
+    out = [
+        "# Digimon World - the content system's core. Generated by tools/gen_content_core.py; regenerate rather",
+        "# than hand-editing.",
+        "",
+        "format_version = 14",
+        'id = "%s"' % PKG_ID,
+        'version = "%s"' % PKG_VER,
+        'name = "Content system"',
+        'author = "DigimonWorldVanilla"',
+        'description = "Always on and never listed: grows every species table to 255 rows in enhancement memory and '
+        'loads content packs from mods/packs. With no packs the game plays exactly as stock."',
+        'resolver = "declarative"',
+        'save_compatibility = "shared"',
+        "",
+        "[[target]]",
+        'game_id = "SLUS-01032"',
+        "",
+        "# Default-on and hidden (docs/INTERNALS.md 3.6): it gives way by itself to 1.5, which lists it in its",
+        "# conflicts. Never write its state.",
+        "[[feature]]",
+        'id = "%s"' % FEATURE,
+        'name = "Content system"',
+        'description = "Species tables at 255 rows and the content packs in mods/packs."',
+        "default_enabled = true",
+        "hidden = true",
+        "",
+        "[[resource]]",
+        'feature = "%s"' % FEATURE,
+        'id = "packs"',
+        'label = "Content packs"',
+        'format = "directory"',
+        'default = "packs"',
+        'default_root = "mods"',
+        'identity = "contents"',
+        "",
+        "# dw_content.cpp: allocates the arena block at 0x9F000000 and fills it at initializeHeap.",
+        "[[plugin]]",
+        'feature = "%s"' % FEATURE,
+        'id = "dw.content"',
+        "",
+    ]
+    exe = sorted(va for tag, va in patches if tag == "EXE")
+    for va in exe:
+        _fn, _lba, old, new = patches[("EXE", va)]
+        out += word_patch(va, old, new, FEATURE)
+    for (tag, va) in sorted(k for k in patches if k[0] != "EXE"):
+        fn, lba, old, new = patches[(tag, va)]
+        out += disc_bytes_patch(disc_offset(lba, va, OVL_BASES[fn]), struct.pack("<I", old), struct.pack("<I", new),
+                                "%s 0x%08X -> arena" % (fn, va), FEATURE)
+    return "\n".join(out) + "\n"
+
+
+def layout_text(std_icons_lui):
+    lines = [
+        "/* Generated by tools/gen_content_core.py -- regenerate, don't edit.",
+        " * The content system's arena block (docs/INTERNALS.md 3.6): offset, row bytes and rows of every table, and",
+        " * the stock table it grows, where there is one. The manifest's retargeted addresses come from the same",
+        " * numbers. */",
+        "#define CONTENT_ARENA_BASE 0x%08Xu" % ARENA,
+        "#define CONTENT_ARENA_SIZE 0x%Xu" % ARENA_SIZE,
+        "#define CONTENT_LAYOUT_END 0x%Xu" % LAYOUT_END,
+        "#define CONTENT_N_ROWS %du" % N_ROWS,
+        "#define CONTENT_N_STOCK %du" % N_STOCK,
+        "#define CONTENT_N_SLOTS %du" % N_SLOTS,
+        "",
+    ]
+    for name, (off, stride, rows) in LAYOUT.items():
+        lines.append("#define CONTENT_OFF_%s 0x%05Xu" % (name, off))
+        lines.append("#define CONTENT_STRIDE_%s %du" % (name, stride))
+        lines.append("#define CONTENT_ROWS_%s %du" % (name, rows))
+        if name in STOCK:
+            lines.append("#define CONTENT_SRC_%s 0x%08Xu" % (name, STOCK[name][1]))
+    lines += ["",
+              "/* The first retargeted STD_ICONS lui: it reads 0x9F00 while STD_REL.BIN is resident. */",
+              "#define CONTENT_STD_ICONS_LUI 0x%08Xu" % std_icons_lui, ""]
+    return "\n".join(lines)
+
+
+def report(sites, total, excluded, ranges, patches, bound):
+    syms = symbols()
+    print("arena: 0x%X of 0x%X used (%d B)" % (LAYOUT_END, ARENA_SIZE, LAYOUT_END))
+    for name, (off, stride, rows) in LAYOUT.items():
+        print("  %-17s 0x%05X  %3d x %-5d = %6d B" % (name, off, stride, rows, stride * rows))
+    print("census (image, table): total / retargeted / excluded")
+    for k in sorted(WANT):
+        print("  %-5s %-16s %3d / %3d / %d" % (k + (total[k], total[k] - excluded[k], excluded[k])))
+    print("excluded functions:")
+    for start, end, name, task, why in ranges:
+        left = Counter(s[3] for s in sites if s[9] and (inside([(start, end)], s[4]) or inside([(start, end)], s[6])))
+        ceil = [va for va in CEILINGS if start <= va < end]
+        print("  0x%08X-0x%08X %-29s Task %d %-22s sites left: %s%s" % (
+            start, end, name, task, why, dict(left) or "none", ", ceiling 0x%08X" % ceil[0] if ceil else ""))
+    from check_dw15_compat import HOOK_OWNER
+    hooked = {function_of(syms, a): own for a, own in HOOK_OWNER.items()}
+    hits = sorted({(function_of(syms, va), str(hooked[function_of(syms, va)]))
+                   for tag, va in patches if tag == "EXE" and function_of(syms, va) in hooked})
+    print("ceilings held for stock parity: %s" % ", ".join(
+        "0x%08X (%s)" % (va, function_of(syms, va)) for va in CEILING_HELD))
+    print("core patches inside a function a game.toml hook names: %s" % (hits or "none"))
+    print("patches: %d main_exe, %d disc_user; EVL shard bound: %s" % (
+        sum(1 for t, _ in patches if t == "EXE"), sum(1 for t, _ in patches if t != "EXE"), bound))
+    return hits
+
+
+def main():
+    check_only = "--check" in sys.argv
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    sites, total, excluded, ranges, patches = build(disc)
+    bound = shard_bound(disc)
+    report(sites, total, excluded, ranges, patches, bound)
+    std_icons_lui = min(s[4] for s in sites if s[3] == "STD_ICONS")
+    texts = {MANIFEST: manifest_text(patches), LAYOUT_INC: layout_text(std_icons_lui)}
+    tomllib.loads(texts[MANIFEST])                 # never write a manifest that does not parse
+    stale = 0
+    for path, text in texts.items():
+        if check_only:
+            same = os.path.exists(path) and open(path, encoding="utf-8").read() == text
+            print("--check: %s is %s" % (os.path.relpath(path, ROOT), "current" if same else "STALE"))
+            stale += not same
+        else:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            print("wrote %s" % os.path.relpath(path, ROOT))
+    return 1 if stale else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

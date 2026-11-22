@@ -32,6 +32,7 @@ default_enabled = false
 # edition (edition_of, below). Ticking 1.5 turns these off; ticking one of
 # them turns 1.5 off.
 conflicts = [
+  "dw.core/core",
   "dw.vanilla.qol/end-box-fix",
   "dw.vanilla.qol/evo-item-fix",
 ]

@@ -61,7 +61,7 @@ from field_drive import Field, TAMER, HOUR, MAP_COLLISION, IS_SCRIPT_PAUSED  # n
 
 ARENA = 0x9F000000
 OFF_TRAIN_ANIM, OFF_TRN2_ANIM = 0x4200, 0x4400
-DETECT_LUI = 0x800E2610             # roster retarget site; imm reads 0x9F00 when on
+DETECT_LUI = 0x800F9124             # roster retarget site; imm reads 0x9F00 when on
 OFF_STAT = 0x801557E0
 TAMER_STATE = 0x80134C91
 OFFENSE_SECTION = 0x53

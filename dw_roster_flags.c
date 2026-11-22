@@ -82,9 +82,9 @@
 #define DW_BANK_SPECIES_MAX \
     (DW_STOCK_SPECIES + (DW_TRIGGER_MAX - DW_BANK_BASE) + 1u)   /* 146 */
 
-/* dw_roster.c's feature-detection site: the first EVO_REQ retarget lui, whose
- * immediate reads 0x9F00 once the roster manifest has applied. */
-#define DW_ROSTER_DETECT_LUI 0x800E2610u
+/* dw_roster.c's feature-detection site (ROSTER_DETECT_LUI_VADDR): the versus select
+ * site's first word, lui at,0x9F00 once the roster manifest has applied. */
+#define DW_ROSTER_DETECT_LUI 0x800F9124u
 #define DW_ROSTER_ARENA_HI 0x9F00u
 
 #define DW_RAM_BASE 0x80000000u

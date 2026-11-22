@@ -42,6 +42,7 @@ import sys
 import tempfile
 import zipfile
 
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.M)
 SRC_EXT = (".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hxx", ".inc")
 
@@ -323,10 +324,13 @@ def check_project_sources(package, root, present):
             bad.append("project source not in the package  %s" % rel)
             continue
         for inc in INCLUDE_RE.findall(read(rel)):
-            if "/" not in inc and os.path.basename(inc) == inc and inc.endswith((".h", ".inc")):
+            # A project file in a subfolder (content/dw_content_layout.inc) is named from the root, where every
+            # dw_*.c lives; it is a project file when this checkout has it there.
+            sub = "/" in inc and ".." not in inc and os.path.isfile(os.path.join(ROOT, inc))
+            if ("/" not in inc or sub) and inc.endswith((".h", ".inc")):
                 if inc in present:
                     todo.append(inc)
-                elif not re.match(r"^(psx|mod_|cpu_|host_|pgxp|recomp_|interrupts|render_)", inc):
+                elif sub or not re.match(r"^(psx|mod_|cpu_|host_|pgxp|recomp_|interrupts|render_)", inc):
                     bad.append("project include not in the package  %s  <- %s" % (inc, rel))
     if "DEVELOPING.md" not in present:
         bad.append("DEVELOPING.md is not in the package")

@@ -38,21 +38,23 @@
 #include "mod_plugins.h"
 
 /* ---- arena layout ------------------------------------------------------
- * The offsets and the arena size come from the generated include, not from
- * literals here: the manifest's retargeted addresses are computed from the
- * same constants, so duplicating them is how the game ends up reading the
- * wrong table after an edit to one file only. */
+ * The offsets and the arena size are dw.core's (tools/gen_content_core.py),
+ * not literals here: its manifest's retargeted addresses are computed from
+ * the same constants. NOT RUNNABLE between Task 4 and Task 5 of the content
+ * foundation plan: the core owns the block and the relocation now, and Task 5
+ * makes this file write its rows into it instead of allocating and filling. */
+#include "content/dw_content_layout.inc"
 #define ROSTER_ARENA_BASE 0x9F000000u
 #define ROSTER_N_TYPES 180u
 
-#define OFF_EVO_REQ ROSTER_OFF_EVO_REQ        /* 180 * 28 = 0x13B0 */
-#define OFF_RAISE ROSTER_OFF_RAISE            /* 180 * 28 = 0x13B0 */
-#define OFF_EVO_GAINS ROSTER_OFF_EVO_GAINS    /* 180 * 14 = 0x9D8  */
-#define OFF_ITEM_TAKE ROSTER_OFF_ITEM_TAKE    /* 180 * 1          */
-#define OFF_EVO_PATHS ROSTER_OFF_EVO_PATHS    /* 180 * 11 = 0x7BC  */
-#define OFF_EVOCHART ROSTER_OFF_EVOCHART      /* 180 * 8  = 0x5A0  */
-#define OFF_TRAIN_ANIM ROSTER_OFF_TRAIN_ANIM  /* 180 * 2  = 0x168  */
-#define OFF_TRN2_ANIM ROSTER_OFF_TRN2_ANIM    /* 180 * 2  = 0x168  */
+#define OFF_EVO_REQ CONTENT_OFF_EVO_REQ
+#define OFF_RAISE CONTENT_OFF_RAISE
+#define OFF_EVO_GAINS CONTENT_OFF_EVO_GAINS
+#define OFF_ITEM_TAKE CONTENT_OFF_ITEM_TAKE
+#define OFF_EVO_PATHS CONTENT_OFF_EVO_PATHS_STOCK  /* 11-byte rows; the wide table is Task 6 */
+#define OFF_EVOCHART CONTENT_OFF_EVOCHART
+#define OFF_TRAIN_ANIM CONTENT_OFF_TRAIN_ANIM
+#define OFF_TRN2_ANIM CONTENT_OFF_TRN2_ANIM
 
 /* ---- stock table locations in guest RAM -------------------------------- */
 #define SRC_EVO_REQ 0x8012ABECu
@@ -101,7 +103,7 @@ static void roster_fill(void) {
      * content covers 61-68, so the tail is read by any id the stock game
      * never had; "unreachable entries stay zero" should be a fact, not an
      * assumption about what the allocator hands back. */
-    for (i = 0; i < ROSTER_ARENA_SIZE; i += 4)
+    for (i = 0; i < CONTENT_ARENA_SIZE; i += 4)
         psx_mod_write_word(roster_arena + i, 0);
     /* copy stock entries */
     for (i = 0; i < N_EVO_REQ * STRIDE_EVO_REQ; i += 4)
@@ -136,23 +138,23 @@ static void roster_fill(void) {
     /* Battle-intro name banner: 112 stock rows, then the two types that used
      * to run off the end into the overlay's string pool. */
     for (i = 0; i < sizeof(k_std_glyph_stock); i++)
-        psx_mod_write_byte(roster_arena + ROSTER_OFF_STD_GLYPH + i,
+        psx_mod_write_byte(roster_arena + CONTENT_OFF_STD_GLYPH + i,
                            k_std_glyph_stock[i]);
     for (i = 0; i < sizeof(k_std_glyph_112); i++) {
         psx_mod_write_byte(
-            roster_arena + ROSTER_OFF_STD_GLYPH + 112u * 14u + i,
+            roster_arena + CONTENT_OFF_STD_GLYPH + 112u * 14u + i,
             k_std_glyph_112[i]);
         psx_mod_write_byte(
-            roster_arena + ROSTER_OFF_STD_GLYPH + 113u * 14u + i,
+            roster_arena + CONTENT_OFF_STD_GLYPH + 113u * 14u + i,
             k_std_glyph_113[i]);
         psx_mod_write_byte(
-            roster_arena + ROSTER_OFF_STD_GLYPH + 114u * 14u + i,
+            roster_arena + CONTENT_OFF_STD_GLYPH + 114u * 14u + i,
             k_std_glyph_114[i]);
     }
 
     /* Versus portrait remap: type ids only, from the generator. */
     for (i = 0; i < sizeof(k_vs_remap); i++)
-        psx_mod_write_byte(roster_arena + ROSTER_OFF_VS_REMAP + i, k_vs_remap[i]);
+        psx_mod_write_byte(roster_arena + CONTENT_OFF_VS_REMAP + i, k_vs_remap[i]);
 
     /* The two overlay tables come from baked constants, not guest RAM. */
     for (i = 0; i < sizeof(k_train_anim_stock); i++)
@@ -315,14 +317,14 @@ static void roster_clear_evoitem_flag(void) {
  * or rewind into a cup: the arena is not part of the snapshot. */
 static void roster_copy_std_icons(void) {
     uint32_t i;
-    if ((psx_mod_read_word(ROSTER_STD_ICONS_LUI) & 0xFFFFu) != 0x9F00u)
+    if ((psx_mod_read_word(CONTENT_STD_ICONS_LUI) & 0xFFFFu) != 0x9F00u)
         return;
     for (i = 0; i < 112u; i++)
-        psx_mod_write_byte(roster_arena + ROSTER_OFF_STD_ICONS + i,
-                           psx_mod_read_byte(ROSTER_STD_ICONS_SRC + i));
+        psx_mod_write_byte(roster_arena + CONTENT_OFF_STD_ICONS + i,
+                           psx_mod_read_byte(CONTENT_SRC_STD_ICONS + i));
     for (i = 0; i < sizeof(k_std_icon_donors) / sizeof(k_std_icon_donors[0]); i++)
-        psx_mod_write_byte(roster_arena + ROSTER_OFF_STD_ICONS + k_std_icon_donors[i][0],
-                           psx_mod_read_byte(ROSTER_STD_ICONS_SRC + k_std_icon_donors[i][1]));
+        psx_mod_write_byte(roster_arena + CONTENT_OFF_STD_ICONS + k_std_icon_donors[i][0],
+                           psx_mod_read_byte(CONTENT_SRC_STD_ICONS + k_std_icon_donors[i][1]));
 }
 
 static void roster_vblank(void) {
@@ -363,7 +365,7 @@ static void roster_npc_slot_hook(struct CPUState* cpu, uint32_t address) {
 }
 
 static void roster_activate(void) {
-    roster_arena = psx_mod_alloc_guest_memory(ROSTER_ARENA_SIZE, 16);
+    roster_arena = psx_mod_alloc_guest_memory(CONTENT_ARENA_SIZE, 16);
     if (roster_arena != ROSTER_ARENA_BASE) {
         printf("dw_roster: arena at %08X, expected %08X -- manifest "
                "addresses assume first-alloc; roster disabled\n",

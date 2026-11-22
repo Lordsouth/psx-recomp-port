@@ -58,7 +58,7 @@
 #define GAMETIME_RUNNING  0x80134E20u /* i8 IS_GAMETIME_RUNNING, nonzero, */
 #define FADE_PROTECTION   0x80134CB8u /* i32, not 1 */
 #define PARA_VIRUS_BAR    0x8013847Eu /* PARTNER_PARA.virusBar (i16, +0x1E) */
-#define ROSTER_LUI        0x800E2610u /* dw_roster.c's patch-detect gate: 0x9F00 once its relocation is live */
+#define ROSTER_LUI        0x800F9124u /* dw_roster.c's gate (ROSTER_DETECT_LUI_VADDR): 0x9F00 while the roster is on */
 #define STOCK_LEVEL_BASE  0x8012CED1u /* &DIGIMON_DATA[0].level on stock */
 #define DW15_LEVEL_BASE   0x801F431Du /* ... and on Digimon World 1.5, which moved the table (gen_market.py asserts it) */
 #define ROSTER15_GATE     0x801F0D44u /* a word of 1.5's setDigimonRaised: roster-15's rewrite makes it ROSTER15_LIVE */

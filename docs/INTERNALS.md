@@ -852,7 +852,7 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
   - `next_level_list(level, out, max)`: the species with `DIGIMON_DATA` level == level, in id order, below the running
     setup's bound and not in the deny list (`dw_market.inc`, generated: ids only). The bound is `MARKET_STOCK_BOUND` 63
     plus `k_market_allow` (64, 65) with the roster off, and every id below 0xB4 once its relocation is live, detected as
-    `dw_roster.c` does (the low half of the word at `ROSTER_DETECT_LUI_VADDR` 0x800E2610 reads 0x9F00; the generator
+    `dw_roster.c` does (the low half of the word at `ROSTER_DETECT_LUI_VADDR` 0x800F9124, the versus select site only the roster rewrites, reads 0x9F00; the generator
     asserts the address). Why 63 and not Task 2's 61: a partner's type indexes `EVO_PATHS_DATA` (62 rows, [type - 1], read
     at levels 2-4) and `EVO_REQ_DATA` (63, [type]); RAISE and gains have 66, ITEM_TAKE 67, the training anims 68, and
     `EVO_CHART_BOXES` (the 61-row table 4.1 calls `EVOCHART_ICONS`) is read by the chart's cursor, not by the partner's
@@ -1015,16 +1015,15 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
        unsaved (`mod_packages_test`).
      - **With 1.5 on, and no stale entry,** roster-15 replaces `roster` and the
        core still gives way (`mod_packages_test`, edition case).
-     - **The known hole, pinned.** With 1.5 and roster both on and a stale off,
-       requirements are derived before editions swap in. The roster's
-       requirement makes the core an explicit selection that no longer gives
-       way, and the resolver runs it beside dw15 with the plan reported ok: its
-       conflict check compares player-selected features only.
-       `mod_packages_test` pins this as today's behaviour ("known hole
-       (pinned)"), so a fix must flip that check on purpose. Whether anything
-       downstream refuses the launch was not run. The documented
-       disc-delta collision rule may refuse the core's overlay patches on
-       sectors 1.5 changes, but nothing here relies on it.
+     - **The hole, closed (Task 4, psxrecomp `40aacc8b`).** With 1.5 and
+       roster both on and a stale off, requirements used to be derived before
+       editions swapped in: the roster's requirement made the core an explicit
+       selection that no longer gave way, and it ran beside dw15 with the plan
+       reported ok. The resolver proposal below is now in the framework:
+       requirements and editions settle together, so a requirement whose
+       owner an edition replaces is not derived, and the conflict check reads
+       the effective selection. `mod_packages_test` flipped the pinned check
+       (the core stays off, no implicit entry) and refuses a derived conflict.
      - **A constraint cannot stand in for the requirement.** I evaluated the
        port-only fix, a roster `[[constraint]] kind = "requires_feature"` on
        the core, which would refuse a stale off rather than force the core on.
@@ -1069,15 +1068,25 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
          `3C02801F`) and, on any other value, clears its live flag for the
          session. This check cannot undo an allocation already made: the
          block stays zeroed and unused.
+         - **0x800ED2A0 is one of the core's own patches (Task 4).** It is a
+           `DIGIMON_DATA` lui, so with dw.core applied it reads `3C029F01`
+           (`lui v0,0x9F01`) by the time `initializeHeap` runs, never
+           `3C028013`. The check must expect the patched word, which also
+           proves the core's manifest applied, or read another word.
        - Every hook, VBlank and savestate body tests the live flag first.
-     - **Owner: Task 4.** Task 4 adds the roster's requirement, so Task 4
-       owns closing the hole:
-       - land the resolver proposal in psxrecomp in its own commit, flipping
-         the pinned check;
-       - or, if that is refused, not add the requirement, and make the
-         roster's plugin refuse to run without a live core.
-       - Tasks 4 and 5 implement the plugin rule above in `dw_dw15.c` and
-         `dw_content.cpp`.
+     - **Owner: Task 4. Closed by route (a)**, the resolver change above.
+       Route (b) cannot close it: a plugin can refuse to fill, but the roster's
+       guarded patches (evolution wiring to 63+, the item un-gate, slot 114's
+       record) still apply without an arena. Tasks 4 and 5 implement the plugin
+       rule above in `dw_dw15.c` and `dw_content.cpp`.
+     - **The session reset runs before every activation (checked, Task 4).**
+       `mod_runtime_activate_plugins` (psxrecomp `runtime/src/mod_runtime.cpp`)
+       calls `mod_reset_plugin_sessions()` (:3879), which runs every
+       registered plugin's session-reset callback whether or not its package
+       is in the plan, and returns early only after it when the plan is not
+       ok. The activation loop over `plan.plugins` comes after (:3918). So
+       `dw15_live` is cleared at every session start before `dw.dw15` sets
+       it, and `dw.1_5` sorts before `dw.core` ('1' < 'c').
    - **Why not `enabled = true` written explicitly.** An explicit on would
      turn a 1.5 tick into a hard conflict error, or into "last action wins"
      switching dw15 off. Never write the core's state.
@@ -1325,11 +1334,54 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **Test types.** `test_widget` gains a `Text` label and a `friend` key, so `test_widget_keys_overrides_text` proves
   keys, overrides and the font check without Digimon.
 
+#### The core relocation (Task 4)
+
+- **Who owns it.** `tools/gen_content_core.py` writes `dw.core`'s manifest and `content/dw_content_layout.inc`; the
+  Expanded Roster (`gen_roster_mod.py`) no longer relocates or allocates, and builds its rows against that layout. The
+  shared MIPS helpers (`scan_image`, `retarget_hilo`, `check_pair`, the patch writers, `OVL_BASES`) are in
+  `tools/mips_reloc.py`. `retarget_hilo` rounds `%hi` up when `%lo` ≥ 0x8000 and decodes the pair back, so arena offsets
+  are no longer limited to 0x8000.
+- **The layout** (one block at 0x9F000000, 0x22180 of 0x28000 used; offsets in the include):
+  - below 0x8000, so `%hi` stays 0x9F00 (the roster's versus code needs it): EVO_REQ, RAISE, EVO_GAINS, ITEM_TAKE,
+    VS_REMAP, the wide EVO_PATHS (16 B rows, Task 6), EVOCHART, TRAIN_ANIM, TRN2_ANIM, STD_GLYPH, STD_ICONS, all at 255
+    rows, and the stock-format EVO_PATHS copy (11 B, rows 0-127) the stock chart reads;
+  - from 0x8000, in one `%hi` window (0x9F01): DIGIMON_DATA, SKELETONS, MMD_NAMES, ORIGINAL_TYPES, VBALL_SOUND, at 255
+    rows;
+  - then slot bones (75 × 64 × 2), slot model names (75 × 16), the slot table (75 × 8), the registry hash (32 B), pack
+    variables (1,024 × 4) and the EVL shard scratch (75,264 B = 0x18800 × 6/8). Measured: stock worst type 115,
+    8,514 B over 178 models; 1.5 worst type 222 (Gigimon), 14,094 B over 46 models.
+- **The census** is asserted per table and image, every overlay read from the disc's file table (LBAs included):
+  `DIGIMON_DATA` 304 (EXE 101, STD 63, BTL 42, VS 39, EVL 30, TRN 10, DOOA 8, MURD 5, TRN2 3, ENDI 2, FISH 1),
+  SKELETONS 3, MMD_NAMES 4, ORIGINAL_TYPES 1, VBALL_SOUND 2, and the roster's counts (§4.1). Every patched lui is
+  checked to feed only retargeted sites. 336 main_exe and 464 disc_user patches.
+- **Excluded functions** (decomp symbols; each must end in `jr ra`): the four choosers (Task 6) and `loadMMD`,
+  `getEntityModelComponent`, `loadMMDAsync`, `applyMMD`, `loadDigimonTexture`, `loadDigimonSounds`,
+  `readVBALLSection`, `loadPartnerSounds`, `loadVLALL` (Task 8). Their 24 sites stay on the stock tables (EVO_REQ 15,
+  EVO_PATHS 3, MMD_NAMES 4, VBALL_SOUND 2), and so do the four `slti 0xB4` ceilings in the model readers. The
+  generator fails if any patch lands inside one, and `gen_roster_mod.py` checks its own patches the same way.
+  - So until Task 6, the stock choosers read the stock 63-row EVO_REQ and 62-row EVO_PATHS: roster evolution does not
+    work between Tasks 4 and 6.
+- **`getOriginalType`'s `slti 0xB1` is held at stock.** Stock returns -1 for 177-179, whose rows hold 66, 5 and 12,
+  and no row value gives -1 back. Raising it would change stock; slot species need their own rule.
+- **The roster's gate moved** to the versus select site 0x800F9124, whose first word only the roster rewrites
+  (`lui at,0x9F00`). The old gate, an EVO_REQ lui at 0x800E2610, is inside an excluded chooser. `dw_roster_flags.c`,
+  `dw_market.c` and the verify tools follow `ROSTER_DETECT_LUI_VADDR`.
+- **Core patches in hooked functions.** Two core patches fall in functions a `game.toml` entry hook names:
+  `loadSavegame` (roster saves) and `tickConditions` (market). The interpreter fires entry hooks and replacements on
+  a patched page too (`dirty_ram_interp.c:3281`), so this is listed, not excluded; Task 5's runs must confirm both.
+- **Not runnable alone.** The manifest names the plugin `dw.content` (Task 5); until it is registered the plan
+  refuses ("trusted plugin is unavailable"), and nothing allocates or fills the arena.
+
 ---
 
 ## 4. Mod packages
 
 ### 4.1 `dw.vanilla.roster` — 52 raisable Digimon
+
+> **Since the content system's Task 4** the relocation below belongs to `dw.core` (`tools/gen_content_core.py`, §3.6
+> "The core relocation"): every table at 255 rows in the core's block, the census over every overlay, the EVL shard
+> retarget. The roster keeps its rows, its slot-114 patches, its evolution wiring and its cup and versus code. The
+> history below is kept for why each table and site exists.
 
 **1 feature, 246 patches, 1 manifest-declared plugin** (`dw.roster`) **plus a
 second plugin source** (`dw_roster_flags.c`) that reaches the game through
@@ -2984,7 +3036,8 @@ different executables.
 
 | Tool | Produces |
 |---|---|
-| `gen_roster_mod.py` | `dw.vanilla.roster` + the plugin's data include |
+| `gen_content_core.py` | `dw.core` (the species-table relocation at 255 rows) + `content/dw_content_layout.inc` (needs the 1.5 image for the shard bound, and numpy through `gen_market.py`; `--check`) |
+| `gen_roster_mod.py` | `dw.vanilla.roster` + the plugin's data include, against the core's layout (`--check`) |
 | `gen_trainer.py` | `dw.vanilla.trainer` |
 | `gen_qol_mods.py`, `gen_gameplay_mods.py` | the QoL and gameplay packages |
 | `gen_save_anywhere.py`, `gen_text_speed.py`, `gen_walk_speed.py` | Save Anywhere, Text Speed and Run Speed, imported by `gen_qol_mods.py`. Run alone they only verify; `--out` writes a standalone test manifest |
@@ -3129,6 +3182,12 @@ carry a SHA-256 of its files instead of its path). Generic; `mod_packages_test` 
 Odd file names in a contents folder (psxrecomp `b5350fe5`): `folder_content_sha256` names files through
 `path_u8_lossless`, which writes a lone UTF-16 surrogate as the text `\uXXXX` instead of letting
 `generic_u8string()` throw ("locale not supported") out of resolve. Generic; `mod_packages_test` covers it on Windows.
+
+Requirements and editions settle together (psxrecomp `40aacc8b`, the content system's stale-off hole, §3.6): a
+`[[requirement]]` whose owning feature an active edition replaces is not derived (`effective_selections` iterates to a
+fixed point over the replaced set), and `resolve()`'s feature-conflict check reads the effective selection, so a derived
+feature beside one it conflicts with refuses the plan with the conflict diagnostic. Generic; `mod_packages_test` covers
+both (the pinned hole check flipped, a new derived-conflict case).
 
 ---
 

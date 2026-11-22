@@ -182,6 +182,9 @@ strict = true
 [runtime]
 window_title = "Digimon World Recompiled"
 memcard_dir = "saves"
+# The launcher never lists a hidden feature (dw.core/core, editions, required features), and Enable all and
+# Disable all leave it alone (docs/INTERNALS.md 3.6).
+hide_hidden_mod_features = true
 
 # Tier-2 overlays: capture + background-compile to native DLLs. No
 # overlay_autocompile_cmd on purpose: an explicit command overrides the

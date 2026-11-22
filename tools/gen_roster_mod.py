@@ -1,28 +1,19 @@
 #!/usr/bin/env python3
 """Generate the "Expanded Roster" mod: manifest + plugin data include.
 
-WHAT IT DOES. Makes type 114 -- the game's single free Digimon slot -- a
-real, raisable, evolvable partner (Machinedramon), by:
+WHAT IT DOES. Makes 52 Digimon raisable: type 114 -- the game's single free slot -- as Machinedramon, and 51 that
+shipped as enemies only. The species tables are grown to 255 rows by dw.core (tools/gen_content_core.py), which owns
+the arena block, its layout (content/dw_content_layout.inc) and every relocation patch. The roster is data on top:
 
-  1. RELOCATING the three partner-line tables that are indexed by type and
-     too small (EVO_REQ_DATA 63, RAISE_DATA 66, EVO_GAINS_DATA 66 entries;
-     plus ITEM_TAKE_DISTANCE 67) into a 16 KB enhancement arena at
-     0x9F0000xx grown to 180 entries. Every lui/lo16 pair in the EXE that
-     materializes a table address is found by the same scanner the reference
-     census used, and rewritten by guarded patches. dw_roster.c fills the
-     arena at boot.
-  2. COMPLETING slot 114 in the per-type tables that already have 180
-     entries but hold dev-stub values: model pointer (tAKA -> MUGE),
-     skeleton pointer (NULL -> Machinedramon's), ORIGINAL_TYPE (battle
-     auras), and the DIGIMON_DATA record itself.
-  3. WIRING an evolution path to 114 and widening the raised-flag guard
-     (type < 63) that would otherwise never record it.
+  1. its rows for the grown partner-line tables (dw_roster_data.inc; dw_roster.c writes them into the core layout);
+  2. guarded patches that complete slot 114 (model and skeleton pointers, ORIGINAL_TYPE, the DIGIMON_DATA record),
+     wire evolutions, un-gate the three evolution items, and rewrite the cup bracket and versus portrait code;
+  3. the memory-card stand-ins (dw_roster_saves.inc).
 
-Everything is guarded equal-length byte patches; switching the feature off
-restores stock behavior exactly (the arena is then never read).
+Everything is guarded equal-length byte patches; switching the feature off restores stock behavior exactly.
 
-  py -3.12 tools/gen_roster_mod.py            # write manifest + data include
-  py -3.12 tools/gen_roster_mod.py --check    # verify sites only
+  python tools/gen_roster_mod.py            # write manifest + data include + saves include
+  python tools/gen_roster_mod.py --check    # verify all three are current; writes nothing
 """
 import os
 import struct
@@ -34,97 +25,27 @@ EXE = os.path.normpath(os.path.join(ROOT, "..", "game-vanilla", "extracted",
                                     "SLUS_010.32"))
 LOAD_ADDR = 0x80090800
 HDR = 0x800
-CODE_END = 0x80113A60   # code subsegments end here (dw_decomp main.yaml)
 
 PKG_ID = "dw.vanilla.roster"
 PKG_VER = "1.0.0"
 GAME_ID = "SLUS-01032"
 
-# ---- arena layout (mirrored in dw_roster.c) --------------------------------
-ARENA = 0x9F000000
-OFF_EVO_REQ, OFF_RAISE, OFF_EVO_GAINS, OFF_ITEM_TAKE = (
-    0x0000, 0x1400, 0x2800, 0x3200)
-# phase 2: the last four type-indexed tables. The two TRN* ones live in
-# overlay images rather than the EXE -- see OVL_RELOC.
-OFF_EVO_PATHS, OFF_EVOCHART, OFF_TRAIN_ANIM, OFF_TRN2_ANIM = (
-    0x3400, 0x3C00, 0x4200, 0x4400)
-# The battle-intro name glyphs, 14 bytes per type. 180 * 14 = 0x9D8.
-OFF_STD_GLYPH = 0x4600
-N_TYPES = 180
-# The cup bracket's projectile icon per type, one byte each (see STD_BRACKET below).
-OFF_STD_ICONS = 0x5000
-# 32 KB. The high-water mark is STD_ICONS' end; the lui/lo16 retarget can only
-# encode a positive lo16, so every offset must also stay below 0x8000.
-ARENA_SIZE = 0x8000
-assert OFF_STD_GLYPH + N_TYPES * 14 <= OFF_STD_ICONS
-_ARENA_END = OFF_STD_ICONS + N_TYPES
-assert _ARENA_END <= ARENA_SIZE and _ARENA_END < 0x8000, _ARENA_END
-# The evolution overlay's shard scratch, moved here from EVL's own 5,436-byte
-# array (see EVL_SHARD_* below). Runs to the arena's end (0x2F00 bytes).
-OFF_EVL_SHARDS = 0x5100
-assert _ARENA_END <= OFF_EVL_SHARDS < ARENA_SIZE
-# The cup bracket icon table (OFF_STD_ICONS, one byte per type) sits below the shards.
-assert OFF_STD_ICONS + N_TYPES <= OFF_EVL_SHARDS, "EVL shards overlap the bracket icon table"
-
-# ---- the evolution shatter overran its scratch --------------------------------
-# When a partner evolves, EVL breaks the OLD model into shards: for each bone
-# (up to 30 shard sets) EVL_buildShardSet writes 6 bytes per vertex and per
-# textured face centre, with no bound, from the address EVL_initEvoSequence
-# passes to EVL_setScratchTop: EVL_D_80066274, a 5,436-byte array (906 entries;
-# dw_decomp src/evl/evl.c:1001-1115, :1300-1301, src/evl/evl_bss_us.c:693).
-# Right after it lie the flash buffer and the bone-order table the shatter
-# reads next, so an overrun feeds garbage bone ids back in and cascades. Stock
-# partners fit (largest, type 60: 882 entries); Machinedramon's model needs
-# 1,419 and Guardromon's 925. Seen in the game 2026-11-14: Machinedramon (114)
-# evolving out wrote from 0x80066274 through 0x8009169B -- over the EXE's
-# first page, where the kernel's handler node points -- and the runtime halted
-# on a dispatch into the garbage (writer EVL_buildShardSet, pc 0x80061E7C).
-# The fix retargets that one lui/addiu pair to the arena's free tail.
-EVL_SHARD_LUI, EVL_SHARD_LO = 0x80063154, 0x8006315C    # lui a0,0x8006 / (jal delay) addiu a0,a0,0x6274
-EVL_SHARD_STOCK = 0x80066274
-EVL_SHARD_STOCK_BYTES = 5436
-EVL_SKELETONS = 0x8011CE60      # DIGIMON_SKELETONS: SkeletonBone* per type, {s8 objIndex, s8 parent}
-
-# ---- tables being relocated, main EXE --------------------------------------
-RELOC = {
-    "EVO_REQ_DATA":       (0x8012ABEC, 63 * 28, OFF_EVO_REQ),
-    "RAISE_DATA":         (0x801225BC, 66 * 28, OFF_RAISE),
-    "EVO_GAINS_DATA":     (0x8012B2D0, 66 * 14, OFF_EVO_GAINS),
-    "ITEM_TAKE_DISTANCE": (0x80122D24, 67, OFF_ITEM_TAKE),
-    "EVO_PATHS_DATA":     (0x8012B66C, 62 * 11, OFF_EVO_PATHS),
-    "EVOCHART_ICONS":     (0x80124544, 61 * 8, OFF_EVOCHART),
-}
-
-# ---- tables being relocated, overlay images --------------------------------
-# Both are s8[68][2] indexed [type-1] inside an overlay, so every type above 68
-# reads past the end into the overlay's string pool. (0.2.0 shipped slot 114 by
-# patching the two string bytes index 114 happens to land on: correct for one
-# slot, unworkable for 51.) Relocating them retires that hack.
-#
-# Overlays load verbatim at OVL_BASE, so disc offset = lba*2048 + (vaddr -
-# OVL_BASE). These patches are code, and the runtime keys compiled overlay
-# entries by a content hash of their code ranges (overlay_loader.c, "Inc3"), so
-# a patched overlay misses its cache and is rebuilt -- executing stale native
-# code for a patched range is impossible by construction.
-OVL_BASE = 0x80088800
+# ---- the core's arena layout (tools/gen_content_core.py) --------------------
+# Imported, never duplicated: the core's manifest retargets the game to these
+# offsets, and dw_roster.c writes the roster's rows at the same ones.
+sys.path.insert(0, HERE)
+from mips_reloc import (OVL_BASES, bytes_patch, disc_bytes_patch, disc_offset,  # noqa: E402,F401  (re-exported)
+                        word_patch)
+import gen_content_core as CORE  # noqa: E402
+ARENA = CORE.ARENA
+(OFF_EVO_REQ, OFF_RAISE, OFF_EVO_GAINS, OFF_ITEM_TAKE, OFF_EVOCHART, OFF_TRAIN_ANIM, OFF_TRN2_ANIM, OFF_STD_GLYPH,
+ OFF_STD_ICONS, OFF_VS_REMAP) = (CORE.LAYOUT[n][0] for n in (
+     "EVO_REQ", "RAISE", "EVO_GAINS", "ITEM_TAKE", "EVOCHART", "TRAIN_ANIM", "TRN2_ANIM", "STD_GLYPH", "STD_ICONS",
+     "VS_REMAP"))
+# The stock-format path copy (11-byte rows), the table the stock chart reads; the wide one is CORE.LAYOUT["EVO_PATHS"].
+OFF_EVO_PATHS = CORE.LAYOUT["EVO_PATHS_STOCK"][0]
+OVL_BASE = 0x80088800            # TRN_REL.BIN / TRN2_REL.BIN load base
 OVL_DIR = os.path.dirname(EXE)
-OVL_RELOC = {
-    "TRAINING_ANIM_IDS": ("TRN_REL.BIN", 148248, 0x8008F050, 68 * 2,
-                          OFF_TRAIN_ANIM),
-    "TRN2_D_8008DA20":   ("TRN2_REL.BIN", 148262, 0x8008DA20, 68 * 2,
-                          OFF_TRN2_ANIM),
-    # The battle-intro name banner, 112 rows of katakana glyph indices indexed
-    # by RAW partner type. Types 112 and 113 are past the end and read the
-    # overlay's string pool instead -- WaruSeadramon's banner renders the bytes
-    # of "\STDDAT\T_TOGI" and Meteormon's ".TMD..\STDDAT\". Visible garbage the
-    # moment either enters an arena battle.
-    "STD_NAME_GLYPHS":   ("STD_REL.BIN", 148157, 0x80079CBC, 112 * 14,
-                          OFF_STD_GLYPH),
-    # The cup bracket's projectile icon, 112 bytes indexed by raw type: 112-114
-    # read the next table (docs/GAME.md 12.2 "Cup bracket sprites").
-    "STD_PROJ_ICONS":    ("STD_REL.BIN", 148157, 0x8007A50C, 112,
-                          OFF_STD_ICONS),
-}
 
 # ---- cup bracket (STD_renderBracketDigimon, STD_REL.BIN) --------------------
 # The bracket portrait takes its sheet from type/64 and its cell from type-1, so
@@ -152,8 +73,6 @@ STD_ICON_DONORS = {112: 61, 113: 3, 114: 64}
 
 
 VS_LBA = 148273                  # VS_REL.BIN, load base 0x80052AE0 (OVL_BASES)
-OFF_VS_REMAP = 0x32C0            # versus portrait remap (tools/roster_cups.py), in the gap after ITEM_TAKE
-assert OFF_ITEM_TAKE + N_TYPES <= OFF_VS_REMAP and OFF_VS_REMAP + N_TYPES <= OFF_EVO_PATHS
 
 
 def roster_vs_patches(vs_image):
@@ -217,38 +136,6 @@ def std_bracket_patches(image, feature, lba=STD_BRACKET_LBA):
         out += disc_bytes_patch(disc_offset(lba, va, STD_BASE), struct.pack("<I", old),
                                 struct.pack("<I", new), "cup bracket 0x%08X" % va, feature)
     return out
-
-# EVERY overlay's load address. Relocating a table means retargeting every
-# reference to it ANYWHERE, and overlays reference the EXE's tables too -- the
-# first version of this generator censused only the EXE plus TRN/TRN2, which
-# left EVL_REL.BIN (the evolution overlay) reading the STOCK 66-entry
-# EVO_GAINS_DATA. Every type above 65 then read out of bounds and evolution
-# produced a garbage partner type. Do not trim this list.
-#
-# Note these do NOT all share a base: assuming 0x80088800 for all of them (true
-# only for TRN/TRN2) yields correct table hits but wrong site addresses.
-OVL_BASES = {
-    "BTL_REL.BIN": 0x80052AE0, "DGET_REL.BIN": 0x80080800,
-    "DOO2_REL.BIN": 0x80070000, "DOOA_REL.BIN": 0x80080000,
-    "EAB_REL.BIN": 0x80060000, "ENDI_REL.BIN": 0x80060000,
-    "EVL_REL.BIN": 0x80060000, "FISH_REL.BIN": 0x80070000,
-    "KAR_REL.BIN": 0x80053800, "MOV_REL.BIN": 0x80010000,
-    "MURD_REL.BIN": 0x8007C000, "SHOP_REL.BIN": 0x80080800,
-    "STD_REL.BIN": 0x80052AE0, "TRN2_REL.BIN": 0x80088800,
-    "TRN_REL.BIN": 0x80088800, "VS_REL.BIN": 0x80052AE0,
-}
-# Start LBA on disc, verified by matching each overlay's first 2048 bytes
-# against the disc's user data. Only needed for overlays that actually
-# reference a relocated table; the generator asserts no other overlay does.
-OVL_LBAS = {
-    "EVL_REL.BIN": 147824,
-    "TRN_REL.BIN": 148248,
-    "TRN2_REL.BIN": 148262,
-    # BTL/STD/VS share their first sector byte-for-byte, so a first-sector
-    # signature match finds the wrong one. This LBA was found by matching a
-    # distinctive chunk 0x20000 bytes in, then verified over four sectors.
-    "STD_REL.BIN": 148157,
-}
 
 # ---- game tables read during generation -------------------------------------
 DIGIMON_DATA_VA, DIGIMON_STRIDE = 0x8012CEB4, 52
@@ -1012,416 +899,32 @@ def authored_research(rd):
     return extra
 
 
-# ---- MIPS scanning (per-register lui tracking, as in the census) -----------
-LOADS = {0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26}
-STORES = {0x28, 0x29, 0x2A, 0x2B, 0x2E}
-
-
-def sext16(v):
-    return v - 0x10000 if v & 0x8000 else v
-
-
-def dest_reg(word):
-    op = word >> 26
-    rt = (word >> 16) & 31
-    rd = (word >> 11) & 31
-    if op == 0:
-        funct = word & 0x3F
-        if funct in (0x08, 0x0C, 0x0D, 0x18, 0x19, 0x1A, 0x1B, 0x11, 0x13):
-            return None
-        if funct == 0x09:
-            return rd
-        return rd if rd else None
-    if op == 1:
-        return 31 if rt in (0x10, 0x11) else None
-    if op == 3:
-        return 31
-    if op in (0x02, 0x04, 0x05, 0x06, 0x07):
-        return None
-    if 0x08 <= op <= 0x0F:
-        return rt if rt else None
-    if op in LOADS:
-        return rt if rt else None
-    if op == 0x10 or op == 0x12:
-        return rt if ((word >> 21) & 31) in (0x00, 0x02) else None
-    return None
-
-
-def scan_image(text, start_va, tables):
-    """Generic lui/lo16 materialization census over one code image.
-
-    tables: name -> (base, size). Returns
-    [(table, lui_vaddr, lui_word, lo_vaddr, lo_word, target)].
-    """
-    words = struct.unpack("<%dI" % (len(text) // 4), text)
-    live = {}   # reg -> (hi16, lui_vaddr, lui_word)
-    out = []
-    for i, w in enumerate(words):
-        va = start_va + i * 4
-        op = w >> 26
-        rs = (w >> 21) & 31
-        rt = (w >> 16) & 31
-        if op == 0x0F:                       # lui
-            live[rt] = (w & 0xFFFF, va, w)
-            continue
-        if (op == 0x09 or op in LOADS or op in STORES) and rs in live:
-            hi, lui_va, lui_w = live[rs]
-            tgt = ((hi << 16) + sext16(w & 0xFFFF)) & 0xFFFFFFFF
-            for name, (base, size) in tables.items():
-                if base <= tgt < base + size or tgt == base:
-                    out.append((name, lui_va, lui_w, va, w, tgt))
-        d = dest_reg(w)
-        if d is not None and d in live:
-            # addiu rt,rs,imm with rt==rs keeps the pair usable for chained
-            # materializations only when rt is a fresh reg; conservative:
-            # invalidate on any write, except the lui itself handled above.
-            del live[d]
-    return out
-
-
-def scan_sites(data):
-    """EXE census, RELOC tables."""
-    return scan_image(data[HDR:HDR + (CODE_END - LOAD_ADDR)], LOAD_ADDR,
-                      {n: (b, s) for n, (b, s, _a) in RELOC.items()})
-
-
-def arena_offset_of(name):
-    """Arena offset for any relocated table, EXE-resident or overlay-resident."""
-    if name in RELOC:
-        return RELOC[name][2]
-    return OVL_RELOC[name][4]
-
-
-def table_base_of(name):
-    if name in RELOC:
-        return RELOC[name][0]
-    return OVL_RELOC[name][2]
-
-
-def scan_overlay_sites():
-    """Census EVERY overlay for references to EVERY relocated table.
-
-    Two scopes, deliberately different:
-
-      - The six EXE-resident tables live at 0x8012xxxx, which no overlay maps,
-        so a hit is unambiguous and every overlay is scanned for them.
-      - The two overlay-resident tables live inside an overlay's own address
-        window, which several overlays share (TRN and TRN2 both load at
-        0x80088800). Scanning TRN2 for TRN's table would match TRN2's own
-        unrelated data, so each is scanned ONLY in the overlay that owns it.
-
-    -> (sites, images); sites are (file, table, lui_va, lui_w, lo_va, lo_w, tgt)
-    """
-    exe_tables = {n: (b, s) for n, (b, s, _a) in RELOC.items()}
-    sites, images = [], {}
-    for fn in sorted(OVL_BASES):
-        path = os.path.join(OVL_DIR, fn)
-        if not os.path.exists(path):
-            continue
-        img = open(path, "rb").read()
-        images[fn] = img
-        base = OVL_BASES[fn]
-        tables = dict(exe_tables)
-        for name, (owner, _lba, tb, size, _aoff) in OVL_RELOC.items():
-            if owner == fn:
-                tables[name] = (tb, size)
-        n = (len(img) // 4) * 4
-        for s in scan_image(img[:n], base, tables):
-            sites.append((fn,) + s)
-
-    # Any overlay with a hit must have a known LBA, or its patch cannot be
-    # addressed on disc -- fail loudly rather than silently skipping it.
-    touched = sorted({s[0] for s in sites})
-    missing = [fn for fn in touched if fn not in OVL_LBAS]
-    assert not missing, (
-        "these overlays reference a relocated table but have no LBA: %s"
-        % missing)
-    return sites, images
-
-
-def disc_offset(lba, vaddr, base=OVL_BASE):
-    """Disc user-data offset of an overlay vaddr. Verified against the
-    0.2.0 TRN patch (LBA 148248, base 0x80088800, type-114 slot -> 303638836).
-    `base` is the overlay's own load address -- they are not all the same."""
-    return lba * 2048 + (vaddr - base)
-
-
-def retarget(sites):
-    """-> (lui_patches {vaddr: (old, new)}, lo_patches [(vaddr, old, new)])"""
-    lui_patches = {}
-    lo_patches = []
-    for name, lui_va, lui_w, lo_va, lo_w, tgt in sites:
-        base, size, aoff = RELOC[name]
-        new_tgt = ARENA + aoff + (tgt - base)
-        lo = new_tgt & 0xFFFF
-        hi = (new_tgt >> 16) + (1 if lo & 0x8000 else 0)
-        assert not (lo & 0x8000), (
-            "arena layout must keep lo16 positive: %s 0x%X" % (name, new_tgt))
-        new_lui = (lui_w & 0xFFFF0000) | (hi & 0xFFFF)
-        prev = lui_patches.get(lui_va)
-        if prev is not None:
-            assert prev == (lui_w, new_lui), (
-                "shared lui at 0x%08X retargets inconsistently" % lui_va)
-        lui_patches[lui_va] = (lui_w, new_lui)
-        new_lo = (lo_w & 0xFFFF0000) | lo
-        check_pair(new_lui, new_lo, new_tgt, "%s @0x%08X" % (name, lo_va))
-        lo_patches.append((lo_va, lo_w, new_lo))
-    return lui_patches, lo_patches
-
-
-def check_pair(new_lui, new_lo, want, where):
-    """Decode a rewritten lui/lo16 pair the way the CPU does and assert it
-    materializes the intended address. The encoding is the one thing here that
-    fails silently: a wrong hi-adjust still assembles, still passes every
-    expected-byte guard, and simply points the game at the wrong memory."""
-    got = ((new_lui & 0xFFFF) << 16) + sext16(new_lo & 0xFFFF)
-    assert got & 0xFFFFFFFF == want, (
-        "%s: pair decodes to 0x%08X, wanted 0x%08X" % (where, got, want))
-
-
-def hexs(bs):
-    return " ".join("%02x" % x for x in bs)
-
-
-def word_patch(vaddr, old, new, feature="roster"):
-    return [
-        "[[patch]]",
-        'feature = "%s"' % feature,
-        'target = "main_exe"',
-        "address = 0x%08X" % vaddr,
-        'expected = "%s"' % hexs(struct.pack("<I", old)),
-        'replace = "%s"' % hexs(struct.pack("<I", new)),
-        "",
-    ]
-
-
-def bytes_patch(vaddr, old, new, feature="roster"):
-    assert len(old) == len(new)
-    return [
-        "[[patch]]",
-        'feature = "%s"' % feature,
-        'target = "main_exe"',
-        "address = 0x%08X" % vaddr,
-        'expected = "%s"' % hexs(old),
-        'replace = "%s"' % hexs(new),
-        "",
-    ]
-
-
-def disc_bytes_patch(offset, old, new, note, feature="roster"):
-    assert len(old) == len(new)
-    # A patch may not straddle a 2048-byte sector boundary.
-    assert offset // 2048 == (offset + len(old) - 1) // 2048, (
-        "patch at %d crosses a sector boundary" % offset)
-    return [
-        "# %s" % note,
-        "[[patch]]",
-        'feature = "%s"' % feature,
-        'target = "disc_user"',
-        "offset = %d" % offset,
-        'expected = "%s"' % hexs(old),
-        'replace = "%s"' % hexs(new),
-        "",
-    ]
-
-
-def overlay_retarget(sites, images):
-    """Emit disc_user word patches retargeting overlay table references into
-    the arena. Mirrors retarget() but keyed by (file, vaddr)."""
-    lui_patches, lo_patches = {}, []
-    for fn, name, lui_va, lui_w, lo_va, lo_w, tgt in sites:
-        lba = OVL_LBAS[fn]
-        base = table_base_of(name)
-        aoff = arena_offset_of(name)
-        new_tgt = ARENA + aoff + (tgt - base)
-        lo = new_tgt & 0xFFFF
-        hi = (new_tgt >> 16) + (1 if lo & 0x8000 else 0)
-        assert not (lo & 0x8000), (
-            "arena layout must keep lo16 positive: %s 0x%X" % (name, new_tgt))
-        new_lui = (lui_w & 0xFFFF0000) | (hi & 0xFFFF)
-        key = (fn, lui_va)
-        prev = lui_patches.get(key)
-        if prev is not None:
-            assert prev == (lui_w, new_lui, lba), (
-                "shared lui at %s 0x%08X retargets inconsistently"
-                % (fn, lui_va))
-        lui_patches[key] = (lui_w, new_lui, lba)
-        new_lo = (lo_w & 0xFFFF0000) | lo
-        check_pair(new_lui, new_lo, new_tgt, "%s %s @0x%08X"
-                   % (fn, name, lo_va))
-        lo_patches.append((fn, lo_va, lo_w, new_lo, lba))
-
-    out = []
-    for (fn, va), (old, new, lba) in sorted(lui_patches.items()):
-        out += _ovl_word_patch(images, fn, va, old, new, lba)
-    for fn, va, old, new, lba in sorted(lo_patches):
-        out += _ovl_word_patch(images, fn, va, old, new, lba)
-    return out
-
-
-def _ovl_word_patch(images, fn, va, old, new, lba):
-    """One overlay word patch, addressed through that overlay's OWN load base."""
-    base = OVL_BASES[fn]
-    off = va - base
-    got = struct.unpack("<I", images[fn][off:off + 4])[0]
-    assert got == old, ("%s 0x%08X: image has 0x%08X, expected 0x%08X"
-                        % (fn, va, got, old))
-    return disc_bytes_patch(
-        disc_offset(lba, va, base), struct.pack("<I", old),
-        struct.pack("<I", new), "%s 0x%08X: table ref -> arena" % (fn, va))
-
-
-def shard_demand(rd, read_file, model_type):
-    """Bytes EVL_buildShardSet writes when a partner of this model evolves out:
-    6 per vertex plus 6 per leading textured face (mode 0x34/0x36/0x3C/0x3E;
-    the loop stops advancing at any other mode) of each bone's TMD object,
-    bones 1..boneCount-1 in a random order, at most 30 shard sets -- so the
-    worst case is the 30 largest. None when the type has no model file."""
-    from dw_tables import SPECIES_FILES
-    p = struct.unpack("<I", rd(SPECIES_FILES + model_type * 4, 4))[0]
-    name = rd(p, 16).split(b"\0")[0].decode()
-    try:
-        mmd = read_file(name + ".MMD")
-    except KeyError:
-        return None
-    bones = struct.unpack("<i", rd(DIGIMON_DATA_VA + model_type * DIGIMON_STRIDE + 20, 4))[0]
-    skel = struct.unpack("<I", rd(EVL_SKELETONS + model_type * 4, 4))[0]
-    objs = struct.unpack_from("<I", mmd, 0)[0] + 12
-    per = []
-    for bone in range(1, bones):
-        obj = struct.unpack("<b", rd(skel + bone * 2, 1))[0]
-        if obj < 0:
-            continue
-        _vt, vn, _nt, _nn, pt, pn, _sc = struct.unpack_from("<7I", mmd, objs + obj * 28)
-        q, faces = objs + pt, 0
-        while faces < pn and mmd[q + 3] in (0x34, 0x36, 0x3C, 0x3E):
-            faces += 1
-            q += 4 + mmd[q + 1] * 4
-        per.append(vn + faces)
-    return 6 * sum(sorted(per, reverse=True)[:30])
-
-
-def evl_shard_patches(rd, images):
-    """Retarget EVL's shard scratch to the arena, after proving every partner
-    model the roster makes raisable fits there and the stock array really is
-    too small for some of them."""
-    sys.path.insert(0, HERE)
-    from dw_tables import Disc, DEFAULT_BIN
-    disc = Disc(DEFAULT_BIN)
-    need = {t: shard_demand(rd, disc.read, 115 if t == 114 else t)
-            for t in [s["type"] for s in NEW_SPECIES] + [114]}
-    worst = max(need, key=need.get)
-    stock_max = max(v for v in (shard_demand(rd, disc.read, t) for t in range(63)) if v)
-    print("EVL shard scratch: worst roster model type %d needs %d B, stock partners at most %d B, "
-          "stock array %d B, arena tail %d B"
-          % (worst, need[worst], stock_max, EVL_SHARD_STOCK_BYTES, ARENA_SIZE - OFF_EVL_SHARDS))
-    assert stock_max <= EVL_SHARD_STOCK_BYTES < need[114], "the overrun model no longer holds"
-    assert need[worst] <= ARENA_SIZE - OFF_EVL_SHARDS, "the arena tail is too small for type %d" % worst
-    img = images["EVL_REL.BIN"]
-    base = OVL_BASES["EVL_REL.BIN"]
-    lui, lo = (struct.unpack_from("<I", img, va - base)[0] for va in (EVL_SHARD_LUI, EVL_SHARD_LO))
-    assert lui == 0x3C048006 and lo == 0x24840000 | (EVL_SHARD_STOCK & 0xFFFF), (hex(lui), hex(lo))
-    new = ARENA + OFF_EVL_SHARDS
-    new_lui, new_lo = 0x3C040000 | (new >> 16), 0x24840000 | (new & 0xFFFF)
-    check_pair(new_lui, new_lo, new, "EVL shard scratch")
-    out = []
-    for va, old, nw in ((EVL_SHARD_LUI, lui, new_lui), (EVL_SHARD_LO, lo, new_lo)):
-        out += disc_bytes_patch(disc_offset(OVL_LBAS["EVL_REL.BIN"], va, base), struct.pack("<I", old),
-                                struct.pack("<I", nw), "EVL_REL.BIN 0x%08X: evolution shard scratch -> arena" % va)
-    return out
-
-
 def main():
     check_only = "--check" in sys.argv
     data = open(EXE, "rb").read()
     check_moves_usable(lambda va, n: data[va - LOAD_ADDR + HDR:va - LOAD_ADDR + HDR + n])
     saves_inc = save_inc_text(save_stand_ins(lambda va, n: data[va - LOAD_ADDR + HDR:va - LOAD_ADDR + HDR + n]))
-    if check_only:
-        same = os.path.exists(SAVES_INC) and open(SAVES_INC, encoding="utf-8").read() == saves_inc
-        print("--check: %s is %s" % (os.path.basename(SAVES_INC), "current" if same else "STALE"))
-        if not same:
-            return 1
-    else:
-        with open(SAVES_INC, "w", encoding="utf-8", newline="\n") as f:
-            f.write(saves_inc)
-
-    sites = scan_sites(data)
-    from collections import Counter
-    c = Counter(s[0] for s in sites)
-    print("EXE reference sites:", dict(c))
-    lui_patches, lo_patches = retarget(sites)
-    print("EXE patches: %d lui (deduped) + %d lo16" %
-          (len(lui_patches), len(lo_patches)))
-
-    ovl_sites, ovl_images = scan_overlay_sites()
-    oc = Counter(s[1] for s in ovl_sites)
-    print("overlay reference sites:", dict(oc))
-    # Census counts are the contract: a different count means the scanner or
-    # the image changed, and silently patching a different set of sites is how
-    # you ship a half-relocated table.
-    for name, want in (("EVO_REQ_DATA", 16), ("RAISE_DATA", 44),
-                       ("EVO_GAINS_DATA", 4), ("ITEM_TAKE_DISTANCE", 3),
-                       ("EVO_PATHS_DATA", 9), ("EVOCHART_ICONS", 7)):
-        assert c[name] == want, "%s: %d sites, expected %d" % (
-            name, c[name], want)
-    # Per (overlay, table) rather than per table: the first version counted
-    # only the two TRN tables and so never noticed that EVL_REL.BIN reads
-    # EVO_GAINS_DATA. Every entry here is a site that MUST be retargeted, and a
-    # new one appearing is a hard failure rather than a silent omission.
-    per_file = Counter((s[0], s[1]) for s in ovl_sites)
-    want_ovl = {
-        ("TRN_REL.BIN", "TRAINING_ANIM_IDS"): 5,
-        ("TRN2_REL.BIN", "TRN2_D_8008DA20"): 3,
-        # These are the ones that made every type above 65 evolve into garbage:
-        # EVL is the evolution overlay and was reading the stock 66-entry table.
-        ("EVL_REL.BIN", "EVO_GAINS_DATA"): 1,
-        ("EVL_REL.BIN", "RAISE_DATA"): 1,
-        ("TRN_REL.BIN", "RAISE_DATA"): 3,
-        ("TRN2_REL.BIN", "RAISE_DATA"): 3,
-        ("STD_REL.BIN", "STD_NAME_GLYPHS"): 6,
-        ("STD_REL.BIN", "STD_PROJ_ICONS"): 4,
-    }
-    assert dict(per_file) == want_ovl, (
-        "overlay site census changed.\n  got:    %s\n  wanted: %s"
-        % (dict(per_file), want_ovl))
-
-    funcs = set()
-    for _n, lui_va, _lw, _lv, _low, _t in sites:
-        funcs.add(lui_va & ~0x3F)   # coarse; report only
-    print("~%d functions touched (drop to interpreter while feature is on)"
-          % len(funcs))
-
-    shard_patches = evl_shard_patches(lambda va, n: data[va - LOAD_ADDR + HDR:va - LOAD_ADDR + HDR + n], ovl_images)
-
-    if check_only:
-        cup_runtime_data(data)              # the run-time cup rebuild must keep every stock entry (roster_cups.diff)
-        print("cup lists: the run-time rebuild keeps every stock entry and adds only roster ids (both editions)")
-        print("--check: nothing written")
-        return 0
-
+    cup_runtime_data(data)              # the run-time cup rebuild must keep every stock entry (roster_cups.diff)
+    print("cup lists: the run-time rebuild keeps every stock entry and adds only roster ids (both editions)")
     fill_authored()
 
-    # detection lui for the plugin gate: lowest lui vaddr among EVO_REQ sites
-    detect = min(lv for n, lv, _lw, _lo, _low, _t in sites
-                 if n == "EVO_REQ_DATA")
+    # The roster's own gate: the versus select site's first word, which only the roster rewrites (lui at,0x9F00).
+    # The old gate, an EVO_REQ lui in getInTrainingEvolutionTarget, is no longer patched: Task 6 replaces that function.
+    import roster_cups
+    detect = roster_cups.VS_SITES["select"]
+    assert roster_cups.vs_words("select", OFF_VS_REMAP)[0] == 0x3C019F00 \
+        and roster_cups.VS_STOCK["select"][0] >> 16 != 0x3C01, "the versus select site no longer opens with lui at"
 
     # stock overlay table contents, baked for the plugin (see the .inc note)
     def ovl_stock(name):
-        # Each overlay's own load base -- they are NOT all 0x80088800, and
-        # using one for all of them silently reads the wrong bytes.
-        fn, _lba, base, size, _aoff = OVL_RELOC[name]
-        off = base - OVL_BASES[fn]
-        return ovl_images[fn][off:off + size]
-    stock_train = ovl_stock("TRAINING_ANIM_IDS")
-    stock_trn2 = ovl_stock("TRN2_D_8008DA20")
+        fn, base, size = CORE.STOCK[name]
+        img = open(os.path.join(OVL_DIR, fn), "rb").read()
+        return img[base - OVL_BASES[fn]:base - OVL_BASES[fn] + size]
+    stock_train = ovl_stock("TRAIN_ANIM")
+    stock_trn2 = ovl_stock("TRN2_ANIM")
     assert len(stock_train) == 136 and len(stock_trn2) == 136
-    stock_glyph = ovl_stock("STD_NAME_GLYPHS")
+    stock_glyph = ovl_stock("STD_GLYPH")
     assert len(stock_glyph) == 112 * 14
-    assert len(ovl_stock("STD_PROJ_ICONS")) == 112
-    # Not baked: the plugin copies STD's own table while STD is resident (the
-    # retarget only moves the four references, so the stock table stays in place).
-    icon_lui = min(lv for fn, n, lv, _lw, _lo, _low, _t in ovl_sites
-                   if n == "STD_PROJ_ICONS")
 
     # Battle-banner names for the two types that overran the table.
     #
@@ -1495,37 +998,44 @@ def main():
         'group = "Roster"',
         "default_enabled = false",
         "",
-        "# The native side: dw_roster.c's activation reserves the arena and its",
-        "# boot hook fills it. Activation only fires for manifest-selected ids.",
+        "# The tables live in dw.core's arena (tools/gen_content_core.py). The requirement",
+        "# activates the core over a stale explicit off; with 1.5 on, roster-15 runs in",
+        "# this feature's place and the requirement is not derived (docs/INTERNALS.md 3.6).",
+        "[[requirement]]",
+        'feature = "roster"',
+        'package = "dw.core"',
+        'requires_feature = "core"',
+        "",
+        "# The native side: dw_roster.c writes the roster's rows into the core's",
+        "# layout. Activation only fires for manifest-selected ids.",
         "[[plugin]]",
         'feature = "roster"',
         'id = "dw.roster"',
         "",
     ]
-    for lui_va in sorted(lui_patches):
-        old, new = lui_patches[lui_va]
-        out += word_patch(lui_va, old, new)
-    for lo_va, old, new in sorted(lo_patches):
-        out += word_patch(lo_va, old, new)
-    out += overlay_retarget(ovl_sites, ovl_images)
-    out += std_bracket_patches(ovl_images["STD_REL.BIN"], "roster")
-    out += roster_vs_patches(ovl_images["VS_REL.BIN"])
-    out += shard_patches
+    out += std_bracket_patches(open(os.path.join(OVL_DIR, "STD_REL.BIN"), "rb").read(), "roster")
+    out += roster_vs_patches(open(os.path.join(OVL_DIR, "VS_REL.BIN"), "rb").read())
     out += AUTHORED["extra_patches"]
+    # THE INVARIANT (dw_evolution.c:29-31): no roster code patch inside a function a later task replaces.
+    ranges = CORE.excluded_ranges(data)
+    for line in out:
+        if line.startswith("address = "):
+            va = int(line.split("=")[1], 16)
+            hit = CORE.inside(ranges, va)
+            assert not hit, "roster patch 0x%08X lands inside %s (Task %d)" % (va, hit[2], hit[3])
 
-    dest_dir = os.path.join(ROOT, "mods", "preloaded", "packages", PKG_ID, PKG_VER)
-    os.makedirs(dest_dir, exist_ok=True)
-    dest = os.path.join(dest_dir, "manifest.toml")
+    dest = os.path.join(ROOT, "mods", "preloaded", "packages", PKG_ID, PKG_VER, "manifest.toml")
     marker = "# ---- generated by tools/gen_roster_dw15.py below this line"
     old = open(dest, encoding="utf-8").read() if os.path.exists(dest) else ""
     tail = marker + old.split(marker, 1)[1] if marker in old else ""     # the 1.5 edition: rerun gen_roster_dw15.py
-    with open(dest, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(out) + "\n" + ("\n" + tail if tail else ""))
-    print("wrote %s" % dest)
+    # One blank line before the marker, as gen_roster_dw15.py writes it, so the two generators agree.
+    manifest = "\n".join(out).rstrip("\n") + "\n\n" + tail if tail else "\n".join(out) + "\n"
 
     inc = [
-        "/* Generated by tools/gen_roster_mod.py -- regenerate, don't edit. */",
-        "#define ROSTER_DETECT_LUI_VADDR 0x%08Xu" % detect,
+        "/* Generated by tools/gen_roster_mod.py -- regenerate, don't edit.",
+        " * The arena's offsets and sizes are the core's: content/dw_content_layout.inc. */",
+        "#define ROSTER_DETECT_LUI_VADDR 0x%08Xu  /* the versus select site: lui at,0x9F00 with the roster on */"
+        % detect,
         "#define ROSTER_HOOK_VADDR 0x%08Xu" % AUTHORED["hook_vaddr"],
         "#define ROSTER_LOADMMD_VADDR 0x%08Xu" % AUTHORED["loadmmd_vaddr"],
         "#define ROSTER_LOADMMDASYNC_VADDR 0x%08Xu"
@@ -1539,20 +1049,6 @@ def main():
         ", ".join("0x%02X" % b for b in AUTHORED["evo_gains_114"]),
         "static const unsigned char k_item_take_114 = 0x%02X;" %
         AUTHORED["item_take_114"],
-        "",
-        "/* Arena offsets are emitted here rather than duplicated in the",
-        " * plugin: the manifest's retargeted addresses are computed from",
-        " * these, so a drift between the two would silently point the game at",
-        " * the wrong table. */",
-        "#define ROSTER_ARENA_SIZE 0x%Xu" % ARENA_SIZE,
-        "#define ROSTER_OFF_EVO_REQ 0x%04Xu" % OFF_EVO_REQ,
-        "#define ROSTER_OFF_RAISE 0x%04Xu" % OFF_RAISE,
-        "#define ROSTER_OFF_EVO_GAINS 0x%04Xu" % OFF_EVO_GAINS,
-        "#define ROSTER_OFF_ITEM_TAKE 0x%04Xu" % OFF_ITEM_TAKE,
-        "#define ROSTER_OFF_EVO_PATHS 0x%04Xu" % OFF_EVO_PATHS,
-        "#define ROSTER_OFF_EVOCHART 0x%04Xu" % OFF_EVOCHART,
-        "#define ROSTER_OFF_TRAIN_ANIM 0x%04Xu" % OFF_TRAIN_ANIM,
-        "#define ROSTER_OFF_TRN2_ANIM 0x%04Xu" % OFF_TRN2_ANIM,
         "",
         "/* Stock contents of the two overlay tables. Unlike the EXE tables,",
         " * these cannot be copied out of guest RAM at the fill hook: TRN and",
@@ -1579,20 +1075,11 @@ def main():
         % ", ".join("0x%02X" % b for b in AUTHORED["glyph_113"]),
         "static const unsigned char k_std_glyph_114[14] = { %s };  /* Machinedramon */"
         % ", ".join("0x%02X" % b for b in AUTHORED["glyph_114"]),
-        "#define ROSTER_OFF_STD_GLYPH 0x%04Xu" % OFF_STD_GLYPH,
-        "",
-        "/* Cup bracket projectile icons. Copied at run time from STD's own",
-        " * 112-entry table while STD is resident (its first retargeted lui reads",
-        " * 0x9F00), then the donor rows {type, donor} for 112-114. */",
-        "#define ROSTER_OFF_STD_ICONS 0x%04Xu" % OFF_STD_ICONS,
-        "/* Versus portrait remap, 180 type ids (tools/roster_cups.py vs_remap). */",
-        "#define ROSTER_OFF_VS_REMAP 0x%04Xu" % OFF_VS_REMAP,
         "",
     ] + roster_cup_include(data) + [
         "static const unsigned char k_vs_remap[180] = { %s };" % ", ".join(
-            "%d" % b for b in __import__("roster_cups").vs_remap(set([sp["type"] for sp in NEW_SPECIES] + [114]))),
-        "#define ROSTER_STD_ICONS_SRC 0x%08Xu" % OVL_RELOC["STD_PROJ_ICONS"][2],
-        "#define ROSTER_STD_ICONS_LUI 0x%08Xu" % icon_lui,
+            "%d" % b for b in roster_cups.vs_remap(set([sp["type"] for sp in NEW_SPECIES] + [114]))),
+        "/* Cup bracket projectile icons for 112-114, from a donor's row: {type, donor}. */",
         "static const unsigned char k_std_icon_donors[%d][2] = { %s };"
         % (len(STD_ICON_DONORS), ", ".join("{ %d, %d }" % kv for kv in sorted(STD_ICON_DONORS.items()))),
         "",
@@ -1641,11 +1128,19 @@ def main():
     else:
         inc += ["    { 0, 0, 0 },   /* none */"]
     inc += ["};", ""]
-    inc_path = os.path.join(ROOT, "dw_roster_data.inc")
-    with open(inc_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(inc))
-    print("wrote %s" % inc_path)
-    return 0
+
+    outputs = {dest: manifest, os.path.join(ROOT, "dw_roster_data.inc"): "\n".join(inc), SAVES_INC: saves_inc}
+    stale = 0
+    for path, text in outputs.items():
+        if check_only:
+            same = os.path.exists(path) and open(path, encoding="utf-8").read() == text
+            print("--check: %s is %s" % (os.path.basename(path), "current" if same else "STALE"))
+            stale += not same
+        else:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            print("wrote %s" % path)
+    return 1 if stale else 0
 
 
 if __name__ == "__main__":

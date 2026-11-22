@@ -90,7 +90,8 @@ VS_BATTLE_SETUP, VS_CURRENT_BATTLE = 0x800716A8, 0x80135264
 VS_WINS, VS_LOSSES = 0x80135258, 0x8013525A
 SAVE_FILE_S0 = 0x80131B2C
 EXE_CLUT, VS_CLUT = 0x8012F528, 0x8006FA28  # DIGIMON_SPRITE_CLUT (EXE) and VS_DIGIMON_SPRITE_CLUT (VS_REL), 68 each
-ARENA_REMAP = 0x9F000000 + 0x32C0       # the roster's versus remap (gen_roster_mod.py OFF_VS_REMAP)
+from gen_roster_mod import ARENA, OFF_VS_REMAP               # noqa: E402
+ARENA_REMAP = ARENA + OFF_VS_REMAP     # the roster's versus remap, in dw.core's layout
 SITES = roster_cups.VS_SITES            # select (EXE 0x800F9124), plate (VS_REL 0x800574A0)
 
 

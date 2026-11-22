@@ -41,7 +41,7 @@ from gen_roster_mod import ARENA, OFF_EVO_REQ, OFF_EVO_GAINS, OFF_EVO_PATHS  # n
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DDATA, DSTRIDE = 0x8012CEB4, 0x34
 STOCK_REQ, STOCK_GAINS, STOCK_PATHS = 0x8012ABEC, 0x8012B2D0, 0x8012B66C
-DETECT_LUI = 0x800E2610            # dw_roster.c: reads 0x9F00 when the roster is on
+DETECT_LUI = 0x800F9124            # dw_roster.c: reads 0x9F00 when the roster is on
 SCRIPT_STATE_PTR = 0x80134FB8
 PARTNER, BASE, MOVES, PARA = 0x801557A8, 0x801557E0, 0x80155800, 0x80138460
 GATE_EXE = 0x800ED2A0              # 0x8013 stock, 0x801F on 1.5 (cheats.txt)

@@ -59,9 +59,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game                                    # noqa: E402
 from field_drive import Field                               # noqa: E402
 
-ARENA, OFF_REQ, OFF_PATHS = 0x9F000000, 0x0000, 0x3400
+from gen_roster_mod import ARENA, OFF_EVO_REQ as OFF_REQ, OFF_EVO_PATHS as OFF_PATHS   # noqa: E402  dw.core's layout
 SREQ, SPATH = 28, 11
-DETECT_LUI = 0x800E2610          # roster retarget site; imm reads 0x9F00 when on
+DETECT_LUI = 0x800F9124          # roster retarget site; imm reads 0x9F00 when on
 STOCK_MAX = 62                   # ids above this are roster-authored
 REQF = ["digimon", "hp", "mp", "offense", "defense", "speed", "brain", "care",
         "weight", "discipline", "happiness", "battles", "techs"]
