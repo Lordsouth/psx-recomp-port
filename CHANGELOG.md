@@ -19,8 +19,10 @@ behind the door in the Secret Item Shop's left wall. There he sells your partner
 evolution to any Digimon of the next stage you can raise, for bits and items, with
 the full stat gains of a natural evolution. On Digimon World 1.5 it switches to a 1.5
 edition by itself, which sells from 1.5's own tables, Veemon and 1.5's own new lines
-(Guilmon, Renamon, Wormmon, ExVeemon, Angewomon and the rest) included; only Glimhigh
-is left out. On 1.5 without the Expanded Roster he does not sell Panjyamon, Gigadramon
+(Guilmon, Renamon, Wormmon, ExVeemon, Angewomon and the rest) included. Two are left
+out: Glimhigh, whose id is too big for the picker, and the three duplicate Angewomon
+entries (ids 217-219), whose moves fail the partner check and which nothing evolves
+into; Angewomon herself is sold. On 1.5 without the Expanded Roster he does not sell Panjyamon, Gigadramon
 or MetalEtemon: 1.5 records those as raised on treasure-chest flags, so buying one
 would mark a chest as opened.
 

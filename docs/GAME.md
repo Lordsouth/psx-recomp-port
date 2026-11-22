@@ -155,7 +155,8 @@ A screen is a `MAP_ENTRIES` row, a MAPHEAD section, a DG script, a `.MAP` and a 
 the stock disc. Taken: 239 by the Hidden Glade, 240-243 by the Abandoned Factory (`AFAC1`..`AFAC4`, flags 0xC8, Gear
 Savanna's loadingName 30), 244-246 and 250 by the Black Market's hideout (`BMHD1`..`BMHD4`, flags 0xC6: Ogre
 Fortress's sound bank 6, and Great Canyon Bot. Area's loadingName 24) and 251 by its back room (`BMBR1`, flags 0xCC:
-the Secret Item Shop's bank 12 and loadingName 49). Free for later maps: 252. On 1.5 rows 244-246, 250 and 251 are
+the Secret Item Shop's bank 12 and loadingName 49) [disc, `gen_market.py`'s asserts; run 2026-11-22: `verify_market.py
+walk` on stock, `--roster`, `--dw15` and `--dw15 --roster`, ports 7810, 7817, 7824, 7831]. Free for later maps: 252. On 1.5 rows 244-246, 250 and 251 are
 empty too (`MAP_ENTRIES` zeros, the stock filler in MAPHEAD), their names are in neither 1.5's file table (0x801F1000)
 nor its ISO directory, GCAN07 and ROOM07 keep their rows and loadingNames, and GCAN07's script writes no pstat 0xFA
 [1.5 image, asserted by `gen_newmap_dw15.py --package market`, 2026-11-21].
@@ -573,7 +574,7 @@ target ahead on the positive side by less than its duration never finishes, as t
 | 1..6 | Prosperity, tournament day, id, Digimon, Sukamon backup (`include/dw/pstat.h:261-266`), show map name on warp (`src/main/script_interp.c:860-877`) |
 | 7..15, 20 | **Free and saved.** Horizon's list agrees |
 | 16..19, 21..44 | Scripts; 0x1C..0x1F also rise daily (`src/main/script_common.c:1425-1431`) |
-| 45..99 | **Free, not saved.** Raw byte scans here are false hits. Also 104, 114, 115, 118, 124..199, 201..242. 90 is the Hidden Glade script's scratch count (`SCRATCH_PSTAT` in `tools/gen_newmap.py`), 91 the Black Market haul's (`HAUL_SCRATCH` in `tools/gen_market.py`), 92..98 its service's hand-over to `dw_market.c` (`docs/INTERNALS.md` 3.5) and 80..85 the price items its talk names (`ITEM_PSTAT`) |
+| 45..99 | **Free, not saved.** Raw byte scans here are false hits. Also 104, 114, 115, 118, 124..199, 201..242. 90 is the Hidden Glade script's scratch count (`SCRATCH_PSTAT` in `tools/gen_newmap.py`), 91 the Black Market haul's (`HAUL_SCRATCH` in `tools/gen_market.py`), 92..98 its service's hand-over to `dw_market.c` (`docs/INTERNALS.md` 3.5) and 80..85 the price items its talk names (`ITEM_PSTAT`) [run 2026-11-22: `verify_market.py market` on stock, `--roster`, `--dw15` and `--dw15 --roster`, ports 7816, 7823, 7870, 7837] |
 | 0xC8; 0xF3, 0xF4, 0xF6..0xF9 | Item stacks lost on the last defeat (`src/main/script_common.c:1350-1351`); routine outputs, other C use |
 | 0xF5 | Music mode, set before `5D`: 0 day and night variants, 1 fixed, 2..10 forced pairs (`src/main/script_interp.c:1584-1637`) |
 | 0xFA; 0xFB..0xFD; 0xFE; 0xFF | Predefined battle; its fighters as script ids, 0xFF none, which `START_BATTLE` turns into entity ids in place before the battle reads them (`src/main/script_interp.c:1902-1911`, `src/main/btl.c:232-241`); routine argument; last outcome: 0xFF lost, 0 fled, 1 won (`src/main/script_interp.c:1918`) |
@@ -1321,7 +1322,8 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
     themselves [run 2026-11-21: `verify_market.py item_ultimates`, ports 7632, 7633, 7634]. Joke forms (Numemon 11, Sukamon 39,
     Nanimon 53, Vademon 28) are sold. **On 1.5** the bound is every id a byte pick can hold below the pages' 0xFF end
     mark, so 1.5's own lines at 180-222 and 240 are sold too (Glimmon, Guilmon, ExVeemon, Renamon, Wormmon, Gatomon,
-    Angewomon and the rest); only Glimhigh (300) is left out, as its id needs two bytes. The deny list is 1.5's own
+    Angewomon and the rest); left out are Glimhigh (300), as its id needs two bytes, and the three Angewomon copies
+    217-219 (below). The deny list is 1.5's own
     (`partner_lists15`): the same tests on 1.5's data (its MMDs, its own lines' read through 1.5's file table, and its
     EFE lists with 1.5's types), a gains row in 1.5's table (ids 1-65 and its own lines; with roster-15 also the roster's
     51), and a raised flag that is no trigger of 1.5's scripts. What 1.5's own natural evolution reaches counts as
@@ -1363,6 +1365,20 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
   (`market-15`) every case again, each list equal to 1.5's (`market --dw15` 7711 and 7719; with roster-15 7740), the
   Sukamon backup with 1.5's Veemon; a pick poked at the confirm box refused unpaid and a pending paid request left
   alone on stock (7720), roster (7721) and 1.5.]
+  - **Both renderers, Smooth 60 FPS and 1.5's own names.** A purchase through his talk (`spike`: the card's Rookie buys
+    the first Champion, the stats exactly the formula) passes on both renderers the launcher offers, Software and
+    OpenGL (`game.toml` sets no `offer_vulkan`, so the launcher lists no Vulkan), and with Smooth 60 FPS on, which forces
+    OpenGL and blends in a presenting hidden window (8,487 passes counted) [run 2026-11-22: `verify_market.py spike
+    --renderer software` 7801, `spike` 7802, `spike --smooth60` 7803; the backend read from the runtime's log]. On 1.5
+    the picker's `07` code names 1.5's own species from 1.5's `DIGIMON_DATA`: every page of every level read back with
+    each name non-empty (Glimkoro 181, DemiVeemon 191, Guilmon 184, Renamon 197 and 240, ExVeemon 182, Gatomon 215,
+    Quetzalmon 220, Angewomon 216, Gigimon 222 and the rest), and ExVeemon's row, from a Veemon, read back as exactly its
+    name with the page drawn right (`market_own_line_page_182.png`: Nanimon, Ninjamon, ExVeemon, More) [run 2026-11-22:
+    `market --dw15` 7870, `--dw15 --roster` 7837]. 1.5 names two species Renamon, 197 (model RENA) and 240 (RNPC), so
+    its Rookie pages show that name twice.
+  [run 2026-11-22, the full sweep: `walk`, `walk --wide`, `saves`, `off`, `fights`, `boss` and `market` on stock
+  (7810-7816), `--roster` (7817-7823), `--dw15` (7824-7829; `market` 7870) and `--dw15 --roster` (7831-7837), and
+  `item_ultimates --species 64` (7838, Continue 7839), all PASS.]
 
 ### 8.10 Training
 

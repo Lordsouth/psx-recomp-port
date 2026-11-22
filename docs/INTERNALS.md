@@ -692,7 +692,7 @@ place (below).
   new maps on together: `walk --dw15 --with-glade` and `verify_newmap.py run1 --map glade --dw15 --with-factory` PASS.
   After them, on stock: `walk`, `fights` and `boss` PASS (ports 6641-6643), the new confirm and paid-line checks included.
 
-### 3.5 The Black Market (screens, fights and service, verified in game, 2026-11-21)
+### 3.5 The Black Market (screens, fights and service, verified in game, 2026-11-21; full sweep 2026-11-22)
 
 MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-235) and his File City back room (row
 251, `BMBR1`, id 236), built by `tools/gen_market.py` into `mods/preloaded/packages/dw.newmaps.market` (feature
@@ -884,8 +884,9 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     0x2A1-0x2A3, treasure chests in 1.5's scripts (`scan_trigger_ids.scan` over 1.5's DG.SCN and MAPHEAD.SCN); roster-15
     moves 63-113 to 0x296 + species, clear of them. Ids below 63 keep the stock band 0x200 + species, which scripts test
     by design (script 159 tests Drimogemon's), so it is not held against them; for 180 and up `setDigimonRaised` (1.5's
-    and roster-15's) returns before writing anything. The trigger scan must decode with no error but an undispatched
-    opcode (the game pauses there too); `raw_scan` was tried and over-reports (0x2FD, 0x301, 0x305 in data). 1.5's own
+    and roster-15's) returns before writing anything. The trigger scan must decode with no error but the one known
+    stop, `DW15_SCAN_STOP` (opcode 0x42 in script000, undispatched: the game pauses there too); any other error,
+    or a second stop, fails the generator; `raw_scan` was tried and over-reports (0x2FD, 0x301, 0x305 in data). 1.5's own
     lines (180-222, 240; Glimhigh, 300, needs two bytes and is out) are read like the rest: their MMDs through 1.5's
     file table at 0x801F1000 (no ISO directory names them), their EFE lists with types up to 0x17F (`efe_max`). What
     1.5's natural evolution reaches, followed on from every species with a row, counts as runnable as 1.5 ships it:
@@ -897,10 +898,11 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
   - The script (`gen_market.service_talk`, a small label assembler `asm`) shows `PAGE` names (3; `MARKET_PAGE` in the
     plugin, asserted equal) and "More" under owner 0xFF: a box holds 4 entries without a speaker (GAME.md 4.5). A short
     page takes a 2- or 1-name box, chosen by IFs on pstats 96 and 97 == 0xFF, so `07` never names an empty entry. A pick
-    copies its pstat into 98 through a `18` switch per slot sharing one setter per id 0-179 (0xFF and up end). Triangle
+    copies its pstat into 98 through a `18` switch per slot sharing one setter per id below `PICK_TOP` (241; higher ids, 0xFF among them, go to the end). Triangle
     cancels any box (its cancel code jumps to his "Your loss" and the end); the yes/no and confirm boxes also have a No,
     so trigger 49, which blocks Triangle, cannot trap the player. The price items' names come through `09` from pstats
-    80-85, which the stage's branch sets. BMBR1's script is 5,878 B, three sectors.
+    80-85, which the stage's branch sets. BMBR1's script is 6,838 B, four sectors (5,878 B, three, before Task 7 widened
+    the switch to 1.5's own ids).
   - **Tests** (`verify_market.py`): `market` runs the cases `stages`, `short_by_one`, `cancel_takes_nothing`,
     `refusals` (with, since Task 7, a pick poked at the confirm box: refused by request 4, nothing taken), `pending_paid`
     (Task 7: 92 = 3 with game time stopped; the talk sends no request 1 and shows no box, then the pick evolves) and
@@ -917,6 +919,16 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     poked pick was paid for and dropped, the pending request overwritten by request 1 and the offer shown), GREEN in
     `market` 7720 and `--roster` 7721; `walk` 7723; `item_ultimates --species 61` 7724 PASS (MegaSeadramon fought,
     saved and continued as itself; 62 is level 0, WereGarurumon with no model, so it is in no list).]
+    `own_line` (Task 7, 1.5 only) buys 1.5's first own Champion through the picker against the same evolution started
+    the natural way; since Task 8 it also reads that species' picker row back (its name and the entry's 0x0D line
+    end, nothing else) and shoots the page, and `at_page` refuses a blank name. `--renderer software` (`--headless
+    --renderer software`) and `--smooth60` (the feature ticked, `--hidden-window`, since the mod forces OpenGL and
+    blends only when presenting) run any mode there; every run checks from the runtime's log which backend came up,
+    and `--smooth60` that `dw.smooth60.passes` rose. The launcher offers Software and OpenGL only (`game.toml` has no
+    `offer_vulkan`). A scene that does not complete now reports the tamer substate and a screenshot. [run 2026-11-22:
+    `spike --renderer software` 7801, `spike` 7802, `spike --smooth60` 7803; the sweep in GAME.md 8.9, all PASS; the
+    first `market --dw15` (7830) failed only `own_line`'s first, too exact row check, which read `ExVeemon`, and
+    passed whole after (7870).]
 - **On 1.5: `market-15`** (`tools/gen_newmap_dw15.py --package market`, below a marker in the manifest, which
   `gen_market.py` keeps when it rewrites the part above; hidden, `edition_of` the market, `[[requirement]]` on `dw15`,
   plugin `dw.newmaps.market`). Every write is copied with its guard read from the sha-checked 1.5 image. Nothing moves in
