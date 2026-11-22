@@ -292,6 +292,8 @@ std::string range(long long lo, long long hi) { return std::to_string(lo) + ".."
 
 /* a pack string echoed in a message, clipped */
 std::string quoted(const std::string& s) { return "'" + (s.size() > 48 ? s.substr(0, 45) + "..." : s) + "'"; }
+/* a pack key name echoed in a field path, clipped */
+std::string clipped(const std::string& s) { return s.size() > 48 ? s.substr(0, 45) + "..." : s; }
 std::string too_long(size_t cap) { return "longer than " + std::to_string(cap) + " bytes"; }
 
 bool safe_relative(const std::string& s) {
@@ -391,7 +393,7 @@ void check_table(Ctx& c, const ContentField* fields, size_t n, const Value& v, c
     for (const auto& kv : t) {
         if (root && kv.first == "format") continue;
         if (std::none_of(fields, fields + n, [&](const ContentField& f) { return kv.first == f.name; }))
-            c.add(prefix + kv.first, "unknown key");
+            c.add(prefix + clipped(kv.first), "unknown key");
     }
     for (size_t i = 0; i < n; ++i) {
         const auto it = t.find(fields[i].name);
@@ -431,6 +433,7 @@ size_t skip_string(const std::string& t, size_t i) {
  *   plus the current [table] header's parts ([[array]] headers one more), counted
  *   together, at most CONTENT_TOML_DEPTH;
  * - parts of one dotted key, or of one table header, at most CONTENT_TOML_DEPTH;
+ *   only dots in key position count: a value's dots (1.5, a date) are not key parts;
  * - entries of one list or inline table (an inline table's entries are its keys),
  *   at most CONTENT_TOML_ITEMS;
  * - entries at every depth inside one top-level value, at most CONTENT_TOML_VALUE_ITEMS;
@@ -443,8 +446,9 @@ std::string toml_shape_problem(const std::string& t) {
     std::vector<int> open;     /* levels each open [ or { added */
     std::vector<int> items;    /* entries seen in each */
     std::vector<char> expect;  /* each expects an entry next */
+    std::vector<char> kind;    /* each one's opening bracket */
     int depth = 0, dots = 0, table = 0, in_value = 0, in_file = 0;
-    bool line_start = true;
+    bool line_start = true, key = true;  /* key: a key may be read here (dots count) */
     for (size_t i = 0; i < t.size();) {
         const char c = t[i];
         if (c == '#') {
@@ -452,7 +456,7 @@ std::string toml_shape_problem(const std::string& t) {
             continue;
         }
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-            if (c == '\n') dots = 0, line_start = true;
+            if (c == '\n') dots = 0, line_start = true, key = key || open.empty();
             ++i;
             continue;
         }
@@ -488,25 +492,31 @@ std::string toml_shape_problem(const std::string& t) {
         }
         line_start = false;
         if (c == '.') {
-            if (++dots >= cap) return more("a dotted key with", cap, "parts");
+            if (key && ++dots >= cap) return more("a dotted key with", cap, "parts");
         } else if (c == '[' || c == '{') {
             open.push_back(dots + 1);
             items.push_back(0);
             expect.push_back(1);
+            kind.push_back(c);
             depth += dots + 1;
             dots = 0;
+            key = c == '{';
         } else if (c == ']' || c == '}') {
             if (!open.empty()) {
                 depth -= open.back();
-                open.pop_back(), items.pop_back(), expect.pop_back();
+                open.pop_back(), items.pop_back(), expect.pop_back(), kind.pop_back();
                 if (open.empty()) in_value = 0;
             }
             dots = 0;
+            key = false;
         } else if (c == ',') {
             if (!expect.empty()) expect.back() = 1;
             dots = 0;
-        } else if (c == '=' && open.empty()) {  /* a top-level key */
-            if (++in_file > CONTENT_TOML_FILE_ITEMS) return more("a file with", CONTENT_TOML_FILE_ITEMS, "values");
+            key = !kind.empty() && kind.back() == '{';
+        } else if (c == '=') {
+            key = false;
+            if (open.empty() && ++in_file > CONTENT_TOML_FILE_ITEMS)  /* a top-level key */
+                return more("a file with", CONTENT_TOML_FILE_ITEMS, "values");
         }
         if (table + depth + dots > cap) return more("nested", cap, "levels deep");
         ++i;

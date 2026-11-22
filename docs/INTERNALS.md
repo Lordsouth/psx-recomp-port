@@ -1223,10 +1223,16 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     - **entries at every depth inside one top-level value**: at most `CONTENT_TOML_VALUE_ITEMS` 512.
     - **values in the file**, those plus top-level keys and headers: at most `CONTENT_TOML_FILE_ITEMS` 4096.
   - toml11 then parses the in-memory text.
-  - **Measured on build-debug (RelWithDebInfo).** The slowest file I could build inside the caps took 0.45 s: one
-    248 KB top-level value of 170 inline tables `{a="<1450 bytes>",b=1}`. Next slowest (0.2-0.4 s): one value of 250
-    tables holding 1 KB strings, of 502 strings of 490 bytes, or of 255 strings of 1 KB at 30 levels. Shapes of many
-    small values stay under 0.1 s. `test_near_caps_worst_measured` keeps that file under 1 s.
+  - **Measured on build-debug (RelWithDebInfo).** The slowest file found inside the caps takes about 1.0 s
+    (1.05-1.08 s, three runs): one 262,082 B top-level value, `x = [[`, then 130,525 comment lines `#`, then 256
+    entries `1`, `]`, 255 more entries `1`, `]` (the Task 2 re-review's shape). Next is 0.45 s: one 248 KB value of
+    170 inline tables `{a="<1450 bytes>",b=1}`. Then 0.2-0.4 s: one value of 250 tables holding 1 KB strings, of
+    502 strings of 490 bytes, or of 255 strings of 1 KB at 30 levels. Shapes of many small values stay under 0.1 s.
+    `test_near_caps_worst_measured` keeps the comment-block file under 3 s, and `test_near_caps_inline_tables` the
+    other under 1 s.
+  - **Only dots in key position count** as key parts and levels: at a line's start up to `=`, and after `{` or `,`
+    inside an inline table up to `=`. A dotted key's count lasts until the bracket it opens. Dots in values (`1.5`,
+    dates) never count.
 - **Untrusted strings.** No `std::regex` touches pack text: libc++'s matcher recurses per character, so a crafted
   long string could overflow the stack at launch. Formats are checked by hand-written character-class functions
   (`is_pack_id`, `is_key`, `is_semver`, `is_version_range`), after a length cap: `CONTENT_KEY_MAX` 128,

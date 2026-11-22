@@ -175,7 +175,7 @@ class Hardening(unittest.TestCase):
     Before the pre-parse scan, nesting crashed with 0xC00000FD, a 0.5 MB list took 18.7 s, and one top-level
     value of nested lists took 10-21 s. Every limit allows its number and refuses one more."""
 
-    def check_packs(self, *bodies, head=PACK_HEAD):
+    def check_packs(self, *bodies, head=PACK_HEAD, limit=1.0):
         with tempfile.TemporaryDirectory() as tmp:
             for i, body in enumerate(bodies):
                 os.makedirs(os.path.join(tmp, "p%d" % i))
@@ -184,7 +184,7 @@ class Hardening(unittest.TestCase):
             start = time.monotonic()
             code, out, _ = run(CHECK, "check", tmp)
             took = time.monotonic() - start
-        self.assertLess(took, 1.0, out[:3])
+        self.assertLess(took, limit, out[:3])
         return code, out
 
     def one_line(self, body, message):
@@ -192,9 +192,11 @@ class Hardening(unittest.TestCase):
         self.assertEqual(code, 1, out[:3])
         self.assertEqual(out, ["p0/pack.toml: " + message])
 
-    def shape_ok(self, body):
-        """Inside every cap: only schema problems (unknown keys) may be reported, and fast."""
-        code, out = self.check_packs(body)
+    def shape_ok(self, body, limit=1.0):
+        """Inside every cap: only schema problems (unknown keys) may be reported, and fast. The bodies use keys
+        pack.toml does not have, so the exit code is 1 exactly when there are lines: a crash fails here."""
+        code, out = self.check_packs(body, limit=limit)
+        self.assertEqual(code, 1 if out else 0, out[:3])
         self.assertTrue(all(line.endswith(": unknown key") for line in out), out[:3])
 
     DEEP = "nested more than 32 levels deep"
@@ -205,6 +207,7 @@ class Hardening(unittest.TestCase):
 
     def test_array_nesting_32_allowed_33_refused(self):
         self.shape_ok("x = " + "[" * 32 + "]" * 32 + "\n")
+        self.shape_ok("x = " + "[" * 32 + "1.5" + "]" * 32 + "\n")  # nor a level
         self.one_line("x = " + "[" * 33 + "]" * 33 + "\n", self.DEEP)
 
     def test_inline_table_nesting_40(self):
@@ -230,6 +233,7 @@ class Hardening(unittest.TestCase):
 
     def test_dotted_key_32_allowed_33_refused(self):
         self.shape_ok("x" + ".a" * 31 + " = 1\n")
+        self.shape_ok("x" + ".a" * 31 + " = 1.5\n")  # a dot in a value is not a key part
         self.one_line("x" + ".a" * 32 + " = 1\n", "a dotted key with more than 32 parts")
 
     def test_header_1000_parts(self):
@@ -274,9 +278,15 @@ class Hardening(unittest.TestCase):
         self.one_line("".join("k%d = 1\n" % i for i in range(4096 - 3)), "a file with more than 4096 values")
 
     # Near the caps: legitimate shapes still load, fast.
-    def test_near_caps_worst_measured(self):
-        # the slowest shape found inside the caps (0.45 s on build-debug): one 248 KB value
+    def test_near_caps_inline_tables(self):
+        # 0.45 s on build-debug: one 248 KB value of 170 inline tables holding 1450-byte strings
         self.shape_ok("x = " + self.lst(['{a="%s",b=1}' % ("a" * 1450)] * 170) + "\n")
+
+    def test_near_caps_worst_measured(self):
+        # the slowest shape found inside the caps (about 1 s on build-debug, content_schema.h), 262,082 B:
+        # x = [[ then 130,525 comment lines, 256 entries ], 255 entries ]
+        self.shape_ok("x = [\n[\n" + "#\n" * 130525 + ",".join(["1"] * 256) + "]," + ",".join(["1"] * 255) + "]\n",
+                      limit=3.0)
 
     def test_near_caps_many_values(self):
         self.shape_ok("".join("x%d = " % j + self.lst(["{a=1}"] * 255) + "\n" for j in range(7)))
@@ -284,6 +294,11 @@ class Hardening(unittest.TestCase):
     def test_brackets_in_strings_and_comments_do_not_count(self):
         code, out = self.check_packs('name = "%s"  # %s\nauthor = """%s\n]]]"""\n' % ("[" * 40, "{" * 40, "[" * 40))
         self.assertEqual(code, 0, out)
+
+    def test_unknown_key_name_clipped(self):
+        code, out = self.check_packs("k" * 200000 + " = 1\n")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["p0/pack.toml:" + "k" * 45 + "...: unknown key"])
 
     def test_content_system_overflow(self):
         bodies = ['id = "v%d"\ncontent_system = "%s"\n' % (i, v)

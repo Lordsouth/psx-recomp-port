@@ -153,8 +153,8 @@ gets one line naming it, and nothing in it is read:
 | entries at every depth inside one top-level value | 512 | `a top-level value holding more than 512 entries` |
 | values in one file: those, plus every top-level key and table header | 4096 | `a file with more than 4096 values` |
 
-These keep the game's start-up fast with any pack: the slowest file found inside them checks in under half a second.
-No real pack comes near them.
+These keep the game's start-up fast with any pack: the slowest file found inside them checks in about one second.
+No real pack comes near them. Only the dots of keys count; a dot in a value such as `1.5` is not a key part.
 
 ## Load order — built in Part 1
 

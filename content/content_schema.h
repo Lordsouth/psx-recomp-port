@@ -4,8 +4,9 @@
  * Packs are untrusted. A file past any CONTENT_TOML_* cap below is refused before
  * toml11 parses it, so no pack can overflow the stack. Each cap allows its number
  * and refuses more. Inside the caps, parse time stays bounded: the slowest file
- * found took 0.45 s on build-debug (RelWithDebInfo). That file is one 248 KB
- * top-level value of 170 inline tables {a="<1450 bytes>",b=1}
+ * found took about 1.0 s on build-debug (RelWithDebInfo; 1.05-1.08 s). That file
+ * (262,082 B) is one top-level value, x = [[, then 130,525 comment lines "#",
+ * then 256 entries 1, "]", 255 more entries 1, "]"
  * (tools/test_content_check.py, test_near_caps_worst_measured). */
 #pragma once
 #include <cstddef>
