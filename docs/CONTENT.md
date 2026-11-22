@@ -226,8 +226,13 @@ radius = 90
 - A field is named as in the content's own file, and a sub-table's field by its table: `stats.hp = 900` or
   `[override."stock:digimon/agumon".raise]`. Each value is checked like the file's own, and a key in it must resolve.
   A file asset is looked up from the pack's folder.
-- Not checked yet: the content an override leaves behind as a whole, such as 16 `moves` on a Digimon that keeps its
-  finisher, or `stats.hp` on a Digimon with no `[stats]`.
+- `content_check` checks each field alone. The game checks the row an override leaves behind when it writes it: 16
+  `moves` on a Digimon that keeps its finisher, or a `finisher` on one with 16 moves, refuses that Digimon's whole
+  override, and the mod report says why.
+- In the game today, overrides of stock Digimon write `name`, `radius`, `height`, `type`, `level`, `special`,
+  `drop_item`, `drop_chance`, `moves`, `finisher`, `weight`, `raise`, `gains` and `training_anims`. The mod report lists
+  any other field it was given as not applied yet: `model`, `texture` and `voice`, `evolution`, `stats`, `lifespan`,
+  `egg`, `starter` and `chart` come with later parts. An override of a pack's own Digimon applies once slots exist.
 - One bad field refuses that whole `[override."<key>"]` table; the pack's other overrides and content still load.
   So does a key that does not resolve, or one of a type that cannot be overridden yet (only `digimon` today).
 - Two packs overriding the same field of the same content are both reported, every time, in one line that names them
