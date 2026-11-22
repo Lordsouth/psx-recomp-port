@@ -92,7 +92,7 @@
 **Interfaces:**
 - Produces, as written decisions in INTERNALS §3.6 that later tasks follow:
   1. **The always-on core.** How `dw.core` is always on. One option is a bundled package whose feature is `default_enabled = true`, hidden, and re-enabled if a stale `state.toml` has it off. The spike may find a better one. Also record how it gives way to `dw15`.
-  2. **The packs folder.** It is a `[[resource]] format = "directory"` on `dw.core`, defaulting to `<exe>/packs/`, or the nearest equivalent the framework allows. Record whether that resource enters the plan fingerprint, and therefore netplay's equality check.
+  2. **The packs folder.** It is a `[[resource]] format = "directory"` on `dw.core`, defaulting to `<exe>/packs/`, or the nearest equivalent the framework allows. Record whether that resource enters the plan fingerprint, and therefore netplay's equality check. If it does not, add the pack set's hash to the fingerprint, generically (see Step 2), because two players with different packs must never be matched.
   3. **C++ and TOML in a plugin.** Whether a C++ source can be added to `CODEGEN_SETUP_SOURCES` and use the runtime's TOML library (the one `mod_packages.cpp` uses). If not, the C TOML option to use.
   4. **The arena block.** One fixed block allocated first (0x9F000000), large enough for the layout below. Record the size: start from 0x20000 (128 KB), and the spike measures it from the layout.
 
