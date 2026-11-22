@@ -832,6 +832,9 @@ DW15_BIN = os.path.normpath(os.path.join(ROOT, "..", "dw15-release", "patched", 
 LOAD_MMD_FILES = (0x800A2120, 0x800A2128)   # loadMMD: lui v0 / addiu v0 of the species' MMD-name pointers
 GET_ORIGINAL_TYPE = 0x800D9A3C        # sltiu at,a0,bound at +8, lui v0 / addiu v0 of ORIGINAL_TYPES at +0x1C / +0x24
 DW15_TOP = 0xFF                       # 1.5 sells ids below this: a pick is a byte pstat and 0xFF ends a page
+# the one decode stop scan_trigger_ids meets in 1.5's DG.SCN and MAPHEAD.SCN: the game pauses the script there too
+DW15_SCAN_STOP = ("DG.SCN script000: op 0x42 @blob+0x22D: undispatched opcode (script would pause) "
+                  "(reached from section 0x80FE entry)")
 
 
 class Disc15(Disc):
@@ -854,22 +857,31 @@ class Disc15(Disc):
 
 
 def partner_lists15(d, level_lui):
-    """What dw_market.c sells on Digimon World 1.5, from its image: ({"dw15": deny, "dw15_roster": deny}, lists, the same
-    keys). 1.5 grew every partner table to 384 types (docs/INTERNALS.md 4.4) and keeps its own lines past the stock 180
-    (180-222, 240 and 300: Glimmon, ExVeemon, Guilmon, Renamon ...), so the bound is DW15_TOP: every id a byte pstat can
-    hold below the pages' 0xFF end mark, which leaves out Glimhigh (300). A species of a level 1-5 is denied when can_run
-    fails on 1.5's own data (its EFE lists keep 1.5's own types, Disc15.efe_max), when it has no gains row in 1.5's table
-    (1.5's own rows hold ids 1-65 and its lines past 179; with roster-15 the roster's species too, which it writes
-    there) and 1.5's own natural evolution does not reach it either (Veemon, 114, has no row of its own, but 1.5's
-    DemiVeemon evolves into it, and 1.5's EVL reads row 3 for every target 66-179). What 1.5's natural evolution reaches
-    is runnable by 1.5's own design, so can_run is not held against it: ExVeemon's finisher (move 92), for one, is on no
-    EFE list of its type, as 1.5 ships it. or when the flag setDigimonRaised sets for it lies past the stock raised band and is a trigger 1.5's scripts
-    use (scan_trigger_ids over 1.5's DG.SCN and MAPHEAD.SCN, asserted to decode with no error but an undispatched
-    opcode, where the game pauses the script too, so nothing past it runs; raw_scan is no help here, its 1C/1D pattern
-    hits 0x2FD, 0x301 and 0x305 in data; in the stock band 0x200 + species, below 63, scripts read raised flags by
-    design, as script 159 tests Drimogemon's): 1.5 banks species 63-179 at 0x262 + species, treasure-chest ids for 63-107, roster-15 moves
-    63-113 to ROSTER_BANK + species, and both return at once for 180 and up, writing no flag. So plain 1.5 does not sell
-    Panjyamon, Gigadramon or MetalEtemon (one bought would mark a chest opened); with roster-15 it does."""
+    """What dw_market.c sells on Digimon World 1.5, from its image.
+
+    Returns ({"dw15": deny, "dw15_roster": deny}, lists), the lists under the same keys.
+
+    1.5 grew every partner table to 384 types (docs/INTERNALS.md 4.4) and keeps its own lines past the stock 180
+    (180-222, 240 and 300: Glimmon, ExVeemon, Guilmon, Renamon ...). The bound is DW15_TOP, every id a byte pstat can
+    hold below the pages' 0xFF end mark, so Glimhigh (300) is left out.
+
+    A species of a level 1-5 is denied when any of these holds:
+    - can_run fails on 1.5's own data (its EFE lists keep 1.5's own types, Disc15.efe_max), and 1.5's own natural
+      evolution does not reach it. What that evolution reaches is runnable by 1.5's design: ExVeemon's finisher
+      (move 92), for one, is on no EFE list of its type, as 1.5 ships it.
+    - It has no gains row in 1.5's table and 1.5's natural evolution does not reach it. 1.5's rows hold ids 1-65 and
+      its own lines past 179; with roster-15 also the roster's species, which roster-15 writes there. Veemon (114) has
+      no row of its own, but 1.5's DemiVeemon evolves into it, and 1.5's EVL reads row 3 for every target 66-179.
+    - It is 63 or up and the flag setDigimonRaised sets for it is a trigger 1.5's scripts use. 1.5 banks 63-179 at
+      0x262 + species (treasure-chest ids for 63-107); roster-15 moves 63-113 to ROSTER_BANK + species; both write no
+      flag for 180 and up. So plain 1.5 does not sell Panjyamon, Gigadramon or MetalEtemon (one bought would mark a
+      chest opened); with roster-15 it does. Below 63 the stock band 0x200 + species is read by scripts by design
+      (script 159 tests Drimogemon's), so it is not held against them.
+
+    The triggers come from scan_trigger_ids over 1.5's DG.SCN and MAPHEAD.SCN. The decode must stop only at
+    DW15_SCAN_STOP, the one known undispatched opcode in script000, where the game pauses the script too, so nothing
+    past it runs; any other decode error fails. raw_scan is no help here: its 1C/1D pattern hits 0x2FD, 0x301 and
+    0x305 in data."""
     import gen_roster_mod as R
     import gen_roster_dw15 as R15
     from scan_trigger_ids import scan
@@ -886,13 +898,12 @@ def partner_lists15(d, level_lui):
     assert R15.SET_NEW[:2] == [0x2C8100B4, 0x1020000D] and R15.SET_NEW[2 + 0xD] == 0x03E00008, \
         "roster-15's setDigimonRaised must still write nothing for 180 and up"
     raised = lambda t, roster: None if t >= N_SPECIES else t + (0x200 if t < 63 else R15.ROSTER_BANK if roster and t < 114 else 0x262)
-    triggers, odd = set(), []
+    triggers, errors = set(), []
     for n in ("DG.SCN", "MAPHEAD.SCN"):
-        data = d.read(n)
-        refs, _, _, errors = scan(data, n)[:4]
+        refs, _, _, errs = scan(d.read(n), n)[:4]
         triggers |= {r.tid for r in refs}
-        odd += [e for e in errors if "undispatched opcode" not in e]
-    assert not odd, "scan_trigger_ids could not decode 1.5's scripts: %s" % odd[:3]
+        errors += errs
+    assert errors == [DW15_SCAN_STOP], "scan_trigger_ids must stop on 1.5's scripts only at %r: %s" % (DW15_SCAN_STOP, errors[:3])
     rows = {t for t in range(DW15_TOP) if struct.unpack("<h", d.ex(R15.EVO_GAINS + 14 * t + 12, 2))[0] == t}
     paths = lambda s: [t for t in struct.unpack("<7h", d.ex(R15.EVO_PATHS + (s - 1) * 24 + 10, 14)) if t > 0]
     natural, todo = set(), sorted(rows - {0})                      # what 1.5's own natural evolution reaches, followed

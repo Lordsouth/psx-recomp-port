@@ -304,7 +304,7 @@ class Spike:
         lines = self.spec["lines"]
         ok = self.until(lambda: self.rows([self.name(t) for t in self.page()] + [wide(lines["more"])]) is not None)
         page = self.page()
-        self.check(ok and page, "the picker shows %s then More (pstats 95-97 %s)"
+        self.check(ok and page and all(self.name(t) for t in page), "the picker shows %s then More (pstats 95-97 %s)"
                    % ([self.name(t).decode() for t in page], [self.pstat(self.spec["name_pstat"] + i) for i in range(3)]))
         return page
 
@@ -419,8 +419,9 @@ class Spike:
             if g.tamer_state in BOX_STATES:              # the Tamer level award
                 g.route("4:cross,30:none")
             time.sleep(0.3)
-        check(done(), "the scene completes: partner %d (want %d), partner state %d, tamer state %d, sync bit %d"
-              % (self.cur(), target, g.partner_state, g.tamer_state, self.f.i32(SYNC_BIT)))
+        check(done(), "the scene completes: partner %d (want %d), partner state %d, tamer state %d substate %d, sync bit %d%s"
+              % (self.cur(), target, g.partner_state, g.tamer_state, g.get("tamer_substate"), self.f.i32(SYNC_BIT),
+                 "" if done() else "; screenshot %s" % self.shot("stuck_%d" % target)))
         f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
         print("PLACED partner %d at %s, tamer at %s, screenshot %s" % (self.cur(), f.pos(PARTNER), f.pos(TAMER),
                                                                      self.shot("evolved_%d" % target)), flush=True)
@@ -633,7 +634,16 @@ class Spike:
         self.stock_up(level)
         self.to_picker(level)
         i = lst.index(own)
-        target = self.pick_at(i // 3, i % 3)
+        for _ in range(i // 3):
+            self.choose(len(self.page()))
+            self.at_page()
+        nm, r = self.name(own), self.rows([self.name(own)])
+        row = self.g.d.read(TEXT_LINES[0] + 64 * r, 64).rstrip(b"\0") if r is not None else None
+        self.check(re.fullmatch(rb"[A-Za-z][A-Za-z0-9 .-]*", nm) is not None and row == nm,
+                   "own_line: the picker's row for %d reads %r, its name in 1.5's DIGIMON_DATA (07 from pstat %d); "
+                   "screenshot %s" % (own, row, self.spec["name_pstat"] + i % 3, self.shot("own_line_page_%d" % own)))
+        target = self.page()[i % 3]
+        self.choose(i % 3)
         before = dict(stats=self.stats(), gains=self.gains(target), cur=self.cur())
         self.confirm(target, 0, wait=False)
         self.evolved(target)
@@ -1191,6 +1201,9 @@ def main():
     ap.add_argument("--roster", action="store_true", help="the Expanded Roster ticked too")
     ap.add_argument("--dw15", action="store_true", help="on Digimon World 1.5 (market-15 runs)")
     ap.add_argument("--with-factory", action="store_true", help="the Abandoned Factory ticked too")
+    ap.add_argument("--renderer", choices=("opengl", "software"), default="opengl",
+                    help="the launcher's two renderers (game.toml offers no Vulkan): OpenGL headless, or Software")
+    ap.add_argument("--smooth60", action="store_true", help="Smooth 60 FPS on, in a hidden window (it presents)")
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
     ap.add_argument("--port", type=int, default=4460)
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
@@ -1201,7 +1214,8 @@ def main():
     os.makedirs(out, exist_ok=True)
     src = os.path.join(root, "mods", "preloaded", "packages", PACKAGE, "1.0.0")
     pkg = os.path.join(a.build, "mods", "bundled", PACKAGE, "1.0.0")
-    tags = "".join(" --" + t.replace("_", "-") for t in ("roster", "dw15", "wide", "with_factory") if getattr(a, t))
+    tags = "".join(" --" + t.replace("_", "-") for t in ("roster", "dw15", "wide", "with_factory", "smooth60") if getattr(a, t)) \
+        + ("" if a.renderer == "opengl" else " --renderer " + a.renderer)
     fails = []
 
     def check(cond, msg):
@@ -1246,10 +1260,14 @@ def main():
                  + (PKG("dw.newmaps.factory", "factory") if a.with_factory else "")
                  + (PKG("dw.vanilla.qol", "evo-item-fix").replace("enabled = true", "enabled = false") if evofix_off else "")
                  + (PKG("dw.vanilla.qol", "save-anywhere") if a.mode in ("saves", "item_ultimates") else "")
-                 + (PKG("psx.enhancement.widescreen", "widescreen") + '[feature.values]\naspect = "21:9"\n' if a.wide else ""))
+                 + (PKG("psx.enhancement.widescreen", "widescreen") + '[feature.values]\naspect = "21:9"\n' if a.wide else "")
+                 + (PKG("dw.smooth60", "smooth60") if a.smooth60 else ""))
 
+    log_path = os.path.join(out, "%s.log" % a.mode)
+    view = ["--hidden-window"] if a.smooth60 else ["--headless", "--renderer", "software"] if a.renderer == "software" \
+        else ["--headless-opengl"]
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port,
-                    memcard_dir=cards, extra_args=["--headless-opengl"], log_path=os.path.join(out, "%s.log" % a.mode))
+                    memcard_dir=cards, extra_args=view, log_path=log_path)
     shot = lambda n: (g.artifact_shot(os.path.join(out, "%s_%s.png" % (a.mode, n))),
                       os.path.join(out, "%s_%s.png" % (a.mode, n)))[1]
     f = Field(g, check, shot, a.dw15)
@@ -1293,6 +1311,21 @@ def main():
         fails.append("%s: %s" % (type(e).__name__, e))
         print("FAIL %s: %s" % (type(e).__name__, e), flush=True)
     finally:
+        try:                                           # the backend that ran, from the runtime's own log lines
+            log = open(log_path, errors="replace").read()
+            want = "software" if a.renderer == "software" and not a.smooth60 else "opengl"
+            check(re.search(r"renderer backend requested: %s\b" % want, log) is not None
+                  and ("OpenGL context created" in log) == (want == "opengl"),
+                  "the %s renderer ran (%s)" % (want, re.findall(r"renderer backend requested: [^\n]*", log)))
+            if a.smooth60:
+                cnt = {c["name"]: c.get("count") for c in g.d.cmd("mod_counters").get("counters", [])
+                       if "smooth60" in str(c.get("name"))}
+                check("temporal blending" in log and cnt.get("dw.smooth60.passes", 0) > 0,
+                      "Smooth 60 FPS is active: the temporal-blending line is in the log, its counters %s" % cnt)
+        except Stop:
+            pass
+        except (Dead, Wedge) as e:
+            fails.append("%s: %s" % (type(e).__name__, e))
         g.shutdown()
     return result()
 
