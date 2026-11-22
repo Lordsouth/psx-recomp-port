@@ -9,9 +9,14 @@
 #define CONTENT_SYSTEM_MAJOR 1
 #define CONTENT_SYSTEM_MINOR 0
 
+/* Length caps, checked before anything else reads a pack string (packs are untrusted). */
+#define CONTENT_KEY_MAX 128         /* a key, or a stock asset key */
+#define CONTENT_ASSET_PATH_MAX 260  /* a file path inside a content folder */
+#define CONTENT_NAME_MAX 48         /* a content folder's name, the key's last part */
+
 enum class FieldKind {
     Int,   /* whole number in min..max */
-    Str,   /* UTF-8 text, min..max bytes (max 0 = no limit), matching `ref` as a regex if set */
+    Str,   /* UTF-8 text, min..max bytes, passing `check` if set (`ref`: the same rule as a JSON Schema pattern) */
     Bool,
     Enum,  /* one of `values` */
     Ref,   /* a key "<pack>:<ref>/<name>", or a stock id in min..max when max >= min */
@@ -31,6 +36,7 @@ struct ContentField {
     const ContentField* fields;
     size_t n_fields;
     const char* source;         /* where the field and its range come from */
+    bool (*check)(const std::string&);
 };
 
 struct ContentType {

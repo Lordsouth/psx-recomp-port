@@ -18,7 +18,7 @@ moves = [2, 0, 4, 5, 3]
 finisher = 59
 
 # Each is a file in this folder or a stock asset key.
-model = "stock:model/agumon"
+model = "stock:model/agum"
 texture = "stock:texture/agumon"
 voice = "stock:voice/agumon"
 

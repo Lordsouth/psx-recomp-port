@@ -17,7 +17,8 @@ Part 1 is the foundation and is being built now. Today `content_check` checks:
 The rest of Part 1 arrives with the loader: keys that must resolve, dependencies, load order, overrides, the font check
 for names, and the model limits.
 
-The content system's version is **1.0**.
+The content system's version is **1.0**. With no packs in the folder, the game behaves exactly as the stock game
+does.
 
 ## Quick start
 
@@ -48,7 +49,7 @@ mods/packs/
         model.mmd        (optional: a file of its own instead of a stock asset)
 ```
 
-Content goes in one folder per entry, inside a folder named for the type: `digimon/` now; later `item/`, `map/` and
+Content goes in one folder per entry, inside a folder named for the type: `digimon/` now; later `items/`, `maps/` and
 others. A folder in a pack that is not a content type (`notes/`, `art-sources/`) is ignored.
 
 ### `pack.toml`
@@ -74,13 +75,16 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
 - The name is the content folder's name: lowercase `a-z`, `0-9` and `_`.
 - Keys are the only way content refers to content. A key, once published in a version of a pack, is never reused for
   something else.
-- **Stock content has keys too:** `stock:digimon/agumon`, `stock:move/...`, `stock:model/...`. A pack refers to stock
-  and modded content the same way. The full stock key list is generated from the game and kept in the appendix. Stock
-  names are lowercased, with any other character turned into `_`. A duplicate name gets `_<id>`.
+- **Stock content has keys too:** `stock:digimon/agumon`, `stock:move/...`, `stock:model/agum`. A pack refers to
+  stock and modded content the same way. The full stock key list is generated from the game and kept in the appendix.
+  Stock names are lowercased, with any other character turned into `_`. A duplicate name gets `_<id>`. A Digimon or a
+  move is named by its name in the game; a model by its MMD file's base name (Agumon's is `AGUM.MMD`, so
+  `stock:model/agum`). Stock texture and voice keys (`stock:texture/agumon`, `stock:voice/agumon` in the example) are
+  provisional until the loader defines them.
 - A few fields also take a stock id number where the game's own list has no keys yet: moves (0-121) and items (0-127).
   A Digimon is named only by key.
-- The port's own packs use ids that begin with `dw.`: `dw.roster` (Part 1), then `dw.glade`, `dw.factory` and
-  `dw.market` (part 8).
+- The port's own packs use ids that begin with `dw.`: `dw.roster` when the Expanded Roster becomes a pack, and
+  `dw.glade`, `dw.factory` and `dw.market` when part 8 converts them.
 
 ## How the folder is read — built in Part 1
 
@@ -90,7 +94,9 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
 - a **symbolic link to a file** counts as that file;
 - a **symbolic link to a folder is skipped**, with everything under it;
 - empty folders do not exist as far as packs go;
-- names are matched exactly, case included: `digimon.toml`, not `Digimon.toml`.
+- names are matched exactly, case included: `digimon.toml`, not `Digimon.toml`;
+- on Windows, a **directory junction** (`mklink /J`) is not a symbolic link: it is read like a real folder, by
+  `content_check` and the fingerprint alike.
 
 Every file counts, not only content files. The fingerprint is a SHA-256 of all of them: sorted paths, sizes and bytes.
 It decides which save-state slots you see, and it is what two netplay players' pack sets are compared by. So any
@@ -114,6 +120,21 @@ pack folder, is not a pack but still counts.
 - **Every file carries its format version** in `format`. A file in a newer format than the port reads is refused with
   `format 2 needs a newer port (this port reads digimon format 1)`.
 - Unknown fields are errors, not ignored. A typo is never silently dropped.
+
+## Length limits — built in Part 1
+
+Packs are downloaded files, so every piece of text is capped before anything else looks at it. A longer value is an
+error naming the file and field (`longer than 128 bytes`), never a crash. Limits are in bytes of UTF-8.
+
+| What | Limit |
+|---|---|
+| a key, including a `stock:` asset key | 128 |
+| a file path inside a content folder | 260 |
+| a content folder's name (the key's last part) | 48 |
+| a pack `id`, `name`, an entry of `load_after` | 64 |
+| `author`, a `version` range in `[[depends]]` | 128 |
+| `version` / `content_system` | 32 / 16 |
+| a Digimon's `name` | 19 (the game's own limit) |
 
 ## Load order — built in Part 1
 
@@ -150,14 +171,14 @@ and names the part of the work that reads it.
 | `name` | yes | 1-19 bytes | `DigimonPara.name` (`char[20]`, `include/dw/params.h:20`). Written in ordinary UTF-8 and converted at load. A character the game's font cannot draw is an error naming it. |
 | `level` | yes | `fresh`, `in_training`, `rookie`, `champion`, `ultimate` | `DigimonPara.level` (`params.h:26`), 1 to 5. |
 | `type` | yes | `data`, `vaccine`, `virus` | `DigimonPara.type` (`params.h:25`), 1 to 3. Read from the stock rows: Botamon 1, Agumon 2, Betamon 3. |
-| `special` | yes | 1-3 of `fire`, `battle`, `air`, `earth`, `ice`, `mech`, `filth` | `DigimonPara.special[3]` (`params.h:27`): fire 0, battle 1, air 2, earth 3, ice 4, mech 5, filth 6 (`tools/roster_cups.py:28`; Garurumon's first is 4, Ice). Unused places are 0xFF. The first is the main one: the move learned on evolving (`src/evl/evl.c:1418`), the enemy AI's pick (`src/btl/battle_main.c:3082`) and the element cups. |
+| `special` | yes | 1-3 of `fire`, `battle`, `air`, `earth`, `ice`, `mech`, `filth` | `DigimonPara.special[3]` (`params.h:27`): fire 0, battle 1, air 2, earth 3, ice 4, mech 5, filth 6 (`tools/roster_cups.py:28`; Garurumon's first is 4, Ice). Unused places are 0xFF. The first is the main one: the move learned on evolving (`src/evl/evl.c:1418`), the enemy AI's pick (`src/btl/battle_main.c:3082`) and the element cups. The list fills places from the first, so the gaps some stock rows have (Agumon is fire, 0xFF, battle) cannot be written; damage reads all three either way (`src/btl/battle_main.c:1998`). |
 | `radius` | yes | 1-32767 | `DigimonPara.radius` (`params.h:23`). |
 | `height` | yes | 1-32767 | `DigimonPara.height` (`params.h:24`). |
-| `weight` | yes | 0-255 | `RaiseData.defaultWeight` (`include/dw/partner.h:18`): the weight it is given on evolving. |
+| `weight` | yes | 1-99 | `RaiseData.defaultWeight` (`include/dw/partner.h:18`): the weight it is given on evolving. The game keeps weight in 1-99 (GAME.md §8.2). |
 | `lifespan` | no | 1-32767 hours | Not a stock table. Part 4 reads it for eggs and starters: `PartnerPara.remainingLifetime` (`params.h:70`). Default 360. |
 | `drop_item` | no | item key or stock item 0-127 | `DigimonPara.dropItem` (`params.h:28`). |
 | `drop_chance` | no | 0-100 % | `DigimonPara.dropChance` (`params.h:29`). Default 0. |
-| `stats` | no | `hp`, `mp` 1-9999; `off`, `def`, `speed`, `brains` 1-999 | Not a stock table. Part 4 reads it for eggs and starters. The caps are the game's (`src/evl/evl.c:1332-1493`). |
+| `stats` | no | `hp`, `mp` 1-9999; `off`, `def`, `speed`, `brains` 1-999 | Not a stock table. Part 4 reads it for eggs and starters. The caps are the game's (`EVL_clampBaseStats`, `src/evl/evl.c:1534-1554`). |
 | `moves` | yes | 1-16 move keys or stock moves 0-121 | `DigimonPara.moves[16]` (`params.h:30`). Stock moves are `MOVE_DATA`'s 122 rows (`src/main/item.c:124`). |
 | `finisher` | no | move key or stock finisher 58-112 (0x3A-0x70) | The last entry of the same `moves[16]` row. In every stock row that has a finisher, it is the last entry (92 rows, read from the game). `moves` plus the finisher can be 16 at most. |
 | `model` | yes | `.mmd` file or `stock:model/<name>` | What `loadMMD` (0x800A1F68) reads. |
@@ -165,7 +186,7 @@ and names the part of the work that reads it.
 | `voice` | no | a file or `stock:voice/<name>` | Its voice. With none, it makes no sound. |
 | `egg`, `starter` | no | true/false | Not a stock table. Part 4 reads them: it can hatch from an egg, or be a new game's partner. |
 | `[raise]` | yes | see below | `RaiseData` (28 B, `partner.h:6-22`), what a partner needs day to day. |
-| `[training_anims]` | yes | see below | The two training animation tables (`tools/gen_roster_mod.py:112-115`). |
+| `[training_anims]` | yes | see below | The two training animation tables (`src/trn/trn_reward.c:55`, `src/trn2/trn2_off.c:41`). |
 | `[evolution]` | no | see below | `EVOLUTION_PATHS` and `EVOLUTION_REQS` (`include/dw/evl.h:40-61`). |
 | `[gains]` | no | `hp`, `mp` 0-9999; `off`, `def`, `speed`, `brains` 0-999 | `EvoStatsGains` (14 B, `evl.h:30-38`): what evolving into this Digimon adds. Default all 0. The port fills `targetDigimon` (`evl.h:37`) itself. |
 | `[chart]` | no | `icon` (`.tim` file or `stock:texture/<name>`), `hidden` | Not a stock table. Part 2 reads it for the evolution chart. |
@@ -192,8 +213,8 @@ on. An animation id of `0x2E + n` (46 + n) plays the Digimon's move `n`.
 
 | Field | Range | Where |
 |---|---|---|
-| `offense`, `offense_hit_frame` | 0-127, 1-127 | `TRAINING_ANIM_IDS` (`TRN_REL.BIN`). The hit frame is compared with a frame counter (`src/trn/trn_off.c:145`). |
-| `mp`, `mp_hit_frame` | 0-127, 1-127 | `TRN2_D_8008DA20` (`TRN2_REL.BIN`). |
+| `offense`, `offense_hit_frame` | 0-127, 1-127 | `TRN_TRAINING_ANIM_IDS` (`src/trn/trn_reward.c:55`, in `TRN_REL.BIN`). The animation starts at `src/trn/trn_off.c:118`, and the hit lands when a frame counter equals the hit frame (`:137`). |
+| `mp`, `mp_hit_frame` | 0-127, 1-127 | `TRN2_TRAINING_ANIM_IDS` (`src/trn2/trn2_off.c:41`, in `TRN2_REL.BIN`), the same way (`:116`, `:130`). |
 
 **`[evolution]`**:
 
@@ -227,7 +248,7 @@ effect and name (part 3: then `finisher` can name a pack's own finisher); eggs a
 ## Assets — built in Part 1
 
 - References are typed by field: `model` is a model, `texture` a texture. Each is either a **file in the Digimon's own
-  folder** (`model = "model.mmd"`, or a subfolder: `"anims/model.mmd"`) or a **stock asset key** (`stock:model/agumon`).
+  folder** (`model = "model.mmd"`, or a subfolder: `"anims/model.mmd"`) or a **stock asset key** (`stock:model/agum`).
   A stock key reuses the game's own file, so a pack can make a new Digimon without copying any game data.
 - A file path stays inside the folder: forward slashes, no `..`, no drive letters or backslashes. The file must be in
   the folder, matched by exact name. The extension must match the field: `.mmd` for models, `.tim` for textures.
@@ -295,9 +316,9 @@ sandboxed.
 
 ## Items and maps — planned, parts 7 and 8
 
-- **Items (part 7):** `item/<name>/item.toml` (name, description, price, colour, whether it can be dropped, what it
+- **Items (part 7):** `items/<name>/item.toml` (name, description, price, colour, whether it can be dropped, what it
   does from a vocabulary of effects) and its icon. Item numbers 128-254 are slots.
-- **Maps (part 8):** `map/<name>/` with the built map files and `map.toml` (entrances and exits, music, characters,
+- **Maps (part 8):** `maps/<name>/` with the built map files and `map.toml` (entrances and exits, music, characters,
   chests and shops by key, save rule). The glade, the factory and the Black Market become map packs.
 
 ## Tools — built in Part 1
@@ -334,7 +355,9 @@ load_after = []
 # optional = false
 ```
 
-`example/digimon/example/digimon.toml`. It uses only stock assets by key, so it holds no game data:
+`example/digimon/example/digimon.toml`. It uses only stock assets by key, so it holds no game data. Its stats,
+moves, finisher and drop are Agumon's, so the moves suit the Agumon model it borrows; the raise, training and gains
+numbers are made up:
 
 ```toml
 # One Digimon. The folder name is its key: example:digimon/example
@@ -357,7 +380,7 @@ moves = [2, 0, 4, 5, 3]
 finisher = 59
 
 # Each is a file in this folder or a stock asset key.
-model = "stock:model/agumon"
+model = "stock:model/agum"
 texture = "stock:texture/agumon"
 voice = "stock:voice/agumon"
 
@@ -421,5 +444,6 @@ hidden = false
 
 ## Appendix: stock keys — built in Part 1
 
-Generated from the game by `content_check stock-keys` when the loader lands (Part 1). Until then, stock keys are the
-stock names lowercased with other characters turned into `_`: `stock:digimon/agumon`, `stock:digimon/greymon`.
+Generated from the game by `content_check stock-keys` when the loader lands (Part 1). Until then: a stock Digimon's
+key is its name lowercased, with other characters turned into `_` (`stock:digimon/agumon`, `stock:digimon/greymon`),
+and a stock model's is its MMD base name (`stock:model/agum`).

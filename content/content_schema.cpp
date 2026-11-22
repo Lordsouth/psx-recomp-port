@@ -10,7 +10,6 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
-#include <regex>
 #include <set>
 
 namespace fs = std::filesystem;
@@ -20,32 +19,97 @@ namespace fs = std::filesystem;
 namespace {
 using K = FieldKind;
 constexpr ContentField I(const char* n, bool req, long long lo, long long hi, const char* src) {
-    return {n, K::Int, req, lo, hi, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, src};
+    return {n, K::Int, req, lo, hi, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, src, nullptr};
 }
-constexpr ContentField S(const char* n, bool req, long long lo, long long hi, const char* re, const char* src) {
-    return {n, K::Str, req, lo, hi, 0, 0, nullptr, re, nullptr, nullptr, 0, src};
+/* every Str has a byte cap (hi) */
+constexpr ContentField S(const char* n, bool req, long long lo, long long hi, const char* src) {
+    return {n, K::Str, req, lo, hi, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, src, nullptr};
+}
+constexpr ContentField SC(const char* n, bool req, long long lo, long long hi, bool (*check)(const std::string&),
+                          const char* pattern, const char* src) {
+    return {n, K::Str, req, lo, hi, 0, 0, nullptr, pattern, nullptr, nullptr, 0, src, check};
 }
 constexpr ContentField B(const char* n, bool req, const char* src) {
-    return {n, K::Bool, req, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, src};
+    return {n, K::Bool, req, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, src, nullptr};
 }
 constexpr ContentField E(const char* n, bool req, const char* const* values, const char* src) {
-    return {n, K::Enum, req, 0, 0, 0, 0, values, nullptr, nullptr, nullptr, 0, src};
+    return {n, K::Enum, req, 0, 0, 0, 0, values, nullptr, nullptr, nullptr, 0, src, nullptr};
 }
 /* stock ids lo..hi; hi < lo: keys only */
 constexpr ContentField R(const char* n, bool req, const char* type, long long lo, long long hi, const char* src) {
-    return {n, K::Ref, req, lo, hi, 0, 0, nullptr, type, nullptr, nullptr, 0, src};
+    return {n, K::Ref, req, lo, hi, 0, 0, nullptr, type, nullptr, nullptr, 0, src, nullptr};
 }
 constexpr ContentField A(const char* n, bool req, const char* type, const char* ext, const char* src) {
-    return {n, K::Asset, req, 0, 0, 0, 0, nullptr, type, ext, nullptr, 0, src};
+    return {n, K::Asset, req, 0, 0, 0, 0, nullptr, type, ext, nullptr, 0, src, nullptr};
 }
 template <size_t N>
 constexpr ContentField T(const char* n, bool req, const ContentField (&f)[N], const char* src) {
-    return {n, K::Table, req, 0, 0, 0, 0, nullptr, nullptr, nullptr, f, N, src};
+    return {n, K::Table, req, 0, 0, 0, 0, nullptr, nullptr, nullptr, f, N, src, nullptr};
 }
 constexpr ContentField L(ContentField f, int lo, int hi) {
     f.min_items = lo;
     f.max_items = hi;
     return f;
+}
+
+/* Format checks, written by hand: std::regex recurses per character, so a long
+ * string in a downloaded pack could overflow the stack. Callers cap the length
+ * first. Each matches the JSON Schema pattern given next to its use. */
+bool lower_alnum(char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }
+bool digit(char c) { return c >= '0' && c <= '9'; }
+/* [a-z0-9]+(\.[a-z0-9]+)* over s[b, e) */
+bool pack_id_span(const std::string& s, size_t b, size_t e) {
+    if (b >= e || s[b] == '.' || s[e - 1] == '.') return false;
+    for (size_t i = b; i < e; ++i)
+        if (!lower_alnum(s[i]) && !(s[i] == '.' && s[i - 1] != '.')) return false;
+    return true;
+}
+/* [a-z0-9_]+ over s[b, e) */
+bool name_span(const std::string& s, size_t b, size_t e) {
+    if (b >= e) return false;
+    for (size_t i = b; i < e; ++i)
+        if (!lower_alnum(s[i]) && s[i] != '_') return false;
+    return true;
+}
+/* digits, then `dots` times "." and digits, from s[*i] */
+bool numbers(const std::string& s, size_t* i, int dots) {
+    for (int part = 0; part <= dots; ++part) {
+        if (part && (*i >= s.size() || s[(*i)++] != '.')) return false;
+        const size_t start = *i;
+        while (*i < s.size() && digit(s[*i])) ++*i;
+        if (*i == start) return false;
+    }
+    return true;
+}
+bool is_pack_id(const std::string& s) { return pack_id_span(s, 0, s.size()); }
+bool is_semver(const std::string& s) {
+    size_t i = 0;
+    return numbers(s, &i, 2) && i == s.size();
+}
+bool is_major_minor(const std::string& s) {
+    size_t i = 0;
+    return numbers(s, &i, 1) && i == s.size();
+}
+/* ">=1.0.0, <2.0.0": comma-separated, each an optional comparison and a version */
+bool is_version_range(const std::string& s) {
+    size_t i = 0;
+    for (;;) {
+        while (i < s.size() && s[i] == ' ') ++i;
+        if (i < s.size() && (s[i] == '>' || s[i] == '<')) ++i;
+        if (i < s.size() && s[i] == '=') ++i;
+        while (i < s.size() && s[i] == ' ') ++i;
+        if (!numbers(s, &i, 2)) return false;
+        while (i < s.size() && s[i] == ' ') ++i;
+        if (i == s.size()) return true;
+        if (s[i++] != ',') return false;
+    }
+}
+/* <pack>:<type>/<name> */
+bool is_key(const std::string& s, const char* type) {
+    const size_t colon = s.find(':'), tn = std::strlen(type);
+    if (colon == std::string::npos || !pack_id_span(s, 0, colon)) return false;
+    if (s.compare(colon + 1, tn, type) != 0 || s.size() <= colon + 1 + tn || s[colon + 1 + tn] != '/') return false;
+    return name_span(s, colon + 2 + tn, s.size());
 }
 
 #define PACK_ID_RE "^[a-z0-9]+(\\.[a-z0-9]+)*$"
@@ -57,30 +121,30 @@ constexpr const char* ATTRIBUTES[] = {"data", "vaccine", "virus", nullptr};
 constexpr const char* SPECIALS[] = {"fire", "battle", "air", "earth", "ice", "mech", "filth", nullptr};
 
 constexpr ContentField DEPENDS[] = {
-    S("id", true, 1, 64, PACK_ID_RE, "the pack needed"),
-    S("version", false, 0, 0, "^" CMP SEMVER "( *," CMP SEMVER ")* *$",
+    SC("id", true, 1, 64, is_pack_id, PACK_ID_RE, "the pack needed"),
+    SC("version", false, 1, 128, is_version_range, "^" CMP SEMVER "( *," CMP SEMVER ")* *$",
       "versions it works with, e.g. \">=1.0.0, <2.0.0\"; omitted: any"),
     B("optional", false, "true: use it when present, never refuse without it"),
 };
 constexpr ContentField PACK[] = {
-    S("id", true, 1, 64, PACK_ID_RE, "the pack id, first part of every key; stock and dw are reserved"),
-    S("name", false, 1, 64, nullptr, "shown in the mod report"),
-    S("version", true, 0, 0, "^" SEMVER "$", "MAJOR.MINOR.PATCH"),
-    S("author", false, 1, 128, nullptr, "shown in the mod report"),
-    S("content_system", true, 0, 0, "^[0-9]+\\.[0-9]+$", "the content system version the pack needs, MAJOR.MINOR"),
+    SC("id", true, 1, 64, is_pack_id, PACK_ID_RE, "the pack id, first part of every key; stock and dw are reserved"),
+    S("name", false, 1, 64, "shown in the mod report"),
+    SC("version", true, 1, 32, is_semver, "^" SEMVER "$", "MAJOR.MINOR.PATCH"),
+    S("author", false, 1, 128, "shown in the mod report"),
+    SC("content_system", true, 1, 16, is_major_minor, "^[0-9]+\\.[0-9]+$", "the content system version the pack needs, MAJOR.MINOR"),
     L(T("depends", false, DEPENDS, "packs this one needs"), 0, 64),
-    L(S("load_after", false, 1, 64, PACK_ID_RE, "packs to load before this one when present"), 0, 64),
+    L(SC("load_after", false, 1, 64, is_pack_id, PACK_ID_RE, "packs to load before this one when present"), 0, 64),
     {"override", K::Table, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr, 0,
-     "[override.\"<key>\"] tables of fields to change (checked by the loader)"},
+     "[override.\"<key>\"] tables of fields to change (checked by the loader)", nullptr},
 };
 
 constexpr ContentField STATS[] = {
-    I("hp", true, 1, 9999, "cap 9999 (EVL_applyEvolution, src/evl/evl.c:1332-1493)"),
-    I("mp", true, 1, 9999, "cap 9999 (src/evl/evl.c:1332-1493)"),
-    I("off", true, 1, 999, "cap 999 (src/evl/evl.c:1332-1493)"),
-    I("def", true, 1, 999, "cap 999 (src/evl/evl.c:1332-1493)"),
-    I("speed", true, 1, 999, "cap 999 (src/evl/evl.c:1332-1493)"),
-    I("brains", true, 1, 999, "cap 999 (src/evl/evl.c:1332-1493)"),
+    I("hp", true, 1, 9999, "cap 9999 (EVL_clampBaseStats, src/evl/evl.c:1534)"),
+    I("mp", true, 1, 9999, "cap 9999 (src/evl/evl.c:1538)"),
+    I("off", true, 1, 999, "cap 999 (src/evl/evl.c:1542)"),
+    I("def", true, 1, 999, "cap 999 (src/evl/evl.c:1546)"),
+    I("speed", true, 1, 999, "cap 999 (src/evl/evl.c:1550)"),
+    I("brains", true, 1, 999, "cap 999 (src/evl/evl.c:1554)"),
 };
 constexpr ContentField RAISE[] = {
     L(I("hunger_hours", true, 0, 23, "RaiseData.hungerTimes int8[8], include/dw/partner.h:7; -1 fills unused"), 0, 8),
@@ -99,10 +163,10 @@ constexpr ContentField RAISE[] = {
     I("item_take_distance", false, 1, 127, "ITEM_TAKE_DISTANCE int8[66], src/main/partner_impl.c:195; omitted: 10"),
 };
 constexpr ContentField TRAINING[] = {
-    I("offense", true, 0, 127, "TRAINING_ANIM_IDS int8[68][2] [0] (TRN_REL.BIN), tools/gen_roster_mod.py:969-985; 0x2E+n plays moves[n]"),
-    I("offense_hit_frame", true, 1, 127, "TRAINING_ANIM_IDS [1]: frame the hit lands on, src/trn/trn_off.c:145"),
-    I("mp", true, 0, 127, "TRN2_D_8008DA20 int8[68][2] [0] (TRN2_REL.BIN), tools/gen_roster_mod.py:114-115"),
-    I("mp_hit_frame", true, 1, 127, "TRN2_D_8008DA20 [1]"),
+    I("offense", true, 0, 127, "TRN_TRAINING_ANIM_IDS[][2] [0], src/trn/trn_reward.c:55, started at src/trn/trn_off.c:118; 0x2E+n plays moves[n]"),
+    I("offense_hit_frame", true, 1, 127, "TRN_TRAINING_ANIM_IDS [1]: the frame the hit lands on, src/trn/trn_off.c:137"),
+    I("mp", true, 0, 127, "TRN2_TRAINING_ANIM_IDS[][2] [0], src/trn2/trn2_off.c:41, started at :116"),
+    I("mp_hit_frame", true, 1, 127, "TRN2_TRAINING_ANIM_IDS [1], src/trn2/trn2_off.c:130"),
 };
 constexpr ContentField REQUIREMENTS[] = {
     R("previous_form", false, "digimon", 0, -1, "EvoRequirements.digimon, include/dw/evl.h:46; a bonus point"),
@@ -139,13 +203,13 @@ constexpr ContentField CHART[] = {
     B("hidden", false, "port-defined, read by part 2: left off the chart"),
 };
 constexpr ContentField DIGIMON[] = {
-    S("name", true, 1, 19, nullptr, "DigimonPara.name char[20], include/dw/params.h:20; checked against the game font at load"),
+    S("name", true, 1, 19, "DigimonPara.name char[20], include/dw/params.h:20; checked against the game font at load"),
     E("level", true, LEVELS, "DigimonPara.level, include/dw/params.h:26; fresh=1 .. ultimate=5"),
     E("type", true, ATTRIBUTES, "DigimonPara.type, include/dw/params.h:25; data=1, vaccine=2, virus=3"),
-    L(E("special", true, SPECIALS, "DigimonPara.special[3], include/dw/params.h:27; fire=0 .. filth=6, the first is the main one"), 1, 3),
+    L(E("special", true, SPECIALS, "DigimonPara.special[3], include/dw/params.h:27; fire=0 .. filth=6, filled from the first, which is the main one"), 1, 3),
     I("radius", true, 1, 32767, "DigimonPara.radius int16, include/dw/params.h:23"),
     I("height", true, 1, 32767, "DigimonPara.height int16, include/dw/params.h:24"),
-    I("weight", true, 0, 255, "RaiseData.defaultWeight u8, include/dw/partner.h:18"),
+    I("weight", true, 1, 99, "RaiseData.defaultWeight u8, include/dw/partner.h:18; weight is kept in 1..99 (GAME.md 8.2)"),
     I("lifespan", false, 1, 32767, "port-defined, read by part 4: PartnerPara.remainingLifetime int16, include/dw/params.h:70; omitted: 360"),
     R("drop_item", false, "item", 0, 127, "DigimonPara.dropItem, include/dw/params.h:28; stock items 0-127"),
     I("drop_chance", false, 0, 100, "DigimonPara.dropChance, include/dw/params.h:29; percent; omitted: 0"),
@@ -158,7 +222,7 @@ constexpr ContentField DIGIMON[] = {
     B("egg", false, "port-defined, read by part 4"),
     B("starter", false, "port-defined, read by part 4"),
     T("raise", true, RAISE, "RaiseData (28 B), include/dw/partner.h:6-22"),
-    T("training_anims", true, TRAINING, "the training animation tables, tools/gen_roster_mod.py:112-115"),
+    T("training_anims", true, TRAINING, "the training animation tables, src/trn/trn_reward.c:55 and src/trn2/trn2_off.c:41 (relocated by tools/gen_roster_mod.py:112-115)"),
     T("evolution", false, EVOLUTION, "EVOLUTION_PATHS and EVOLUTION_REQS, include/dw/evl.h:40-61"),
     T("gains", false, GAINS, "EvoStatsGains (14 B), include/dw/evl.h:30-38; omitted: all 0"),
     T("chart", false, CHART, "port-defined, read by part 2"),
@@ -166,9 +230,9 @@ constexpr ContentField DIGIMON[] = {
 
 #ifdef CONTENT_TEST_TYPES
 constexpr ContentField TEST_WIDGET[] = {
-    S("label", true, 1, 32, nullptr, "fixture field"),
+    S("label", true, 1, 32, "fixture field"),
     I("count", true, 0, 9, "fixture field"),
-    L(S("tags", false, 1, 16, nullptr, "fixture field"), 0, 4),
+    L(S("tags", false, 1, 16, "fixture field"), 0, 4),
 };
 #endif
 
@@ -198,7 +262,7 @@ std::string content_problem_text(const ContentProblem& p) {
 }
 
 bool content_pack_id_valid(const std::string& id) {
-    return id != "stock" && id != "dw" && id.size() <= 64 && std::regex_match(id, std::regex(PACK_ID_RE));
+    return id != "stock" && id != "dw" && id.size() <= 64 && is_pack_id(id);
 }
 
 /* ---- validation --------------------------------------------------------- */
@@ -215,6 +279,10 @@ struct Ctx {
 };
 
 std::string range(long long lo, long long hi) { return std::to_string(lo) + ".." + std::to_string(hi); }
+
+/* a pack string echoed in a message, clipped */
+std::string quoted(const std::string& s) { return "'" + (s.size() > 48 ? s.substr(0, 45) + "..." : s) + "'"; }
+std::string too_long(size_t cap) { return "longer than " + std::to_string(cap) + " bytes"; }
 
 bool safe_relative(const std::string& s) {
     if (s.empty() || s.find('\\') != std::string::npos || s.find(':') != std::string::npos) return false;
@@ -249,8 +317,8 @@ void check_value(Ctx& c, const ContentField& f, const Value& v, const std::strin
         if (!v.is_string()) return c.add(where, "expected text in quotes");
         const std::string& s = v.as_string().str;
         if ((long long)s.size() < f.min) return c.add(where, "must not be empty");
-        if (f.max && (long long)s.size() > f.max) return c.add(where, "longer than " + std::to_string(f.max) + " bytes");
-        if (f.ref && !std::regex_match(s, std::regex(f.ref))) return c.add(where, "'" + s + "' does not match " + f.ref);
+        if ((long long)s.size() > f.max) return c.add(where, too_long((size_t)f.max));
+        if (f.check && !f.check(s)) return c.add(where, quoted(s) + " does not match " + f.ref);
         return;
     }
     case K::Bool:
@@ -271,9 +339,8 @@ void check_value(Ctx& c, const ContentField& f, const Value& v, const std::strin
                 c.add(where, std::to_string(v.as_integer()) + " is out of range " + range(f.min, f.max));
             return;
         }
-        if (v.is_string() &&
-            std::regex_match(v.as_string().str, std::regex(std::string("^[a-z0-9]+(\\.[a-z0-9]+)*:") + f.ref + "/[a-z0-9_]+$")))
-            return;
+        if (v.is_string() && v.as_string().str.size() > CONTENT_KEY_MAX) return c.add(where, too_long(CONTENT_KEY_MAX));
+        if (v.is_string() && is_key(v.as_string().str, f.ref)) return;
         return c.add(where, std::string("expected a ") + f.ref + " key (<pack>:" + f.ref + "/<name>)" +
                                 (ids ? " or a stock " + std::string(f.ref) + " id " + range(f.min, f.max) : ""));
     }
@@ -281,13 +348,14 @@ void check_value(Ctx& c, const ContentField& f, const Value& v, const std::strin
         if (!v.is_string()) return c.add(where, "expected text in quotes");
         const std::string& s = v.as_string().str;
         if (s.compare(0, 6, "stock:") == 0) {
-            if (!std::regex_match(s, std::regex(std::string("^stock:") + f.ref + "/[a-z0-9_]+$")))
-                c.add(where, "'" + s + "' is not a stock " + f.ref + " key (stock:" + f.ref + "/<name>)");
+            if (s.size() > CONTENT_KEY_MAX) return c.add(where, too_long(CONTENT_KEY_MAX));
+            if (!is_key(s, f.ref)) c.add(where, quoted(s) + " is not a stock " + f.ref + " key (stock:" + f.ref + "/<name>)");
             return;
         }
-        if (!safe_relative(s)) return c.add(where, "'" + s + "' must be a file inside this folder (a/b.ext, no .. or \\)");
-        if (f.ext && !ends_with_ci(s, f.ext)) return c.add(where, "'" + s + "' must be a " + f.ext + " file");
-        if (!c.files->count(c.folder + s)) return c.add(where, "'" + s + "' is not in this folder");
+        if (s.size() > CONTENT_ASSET_PATH_MAX) return c.add(where, too_long(CONTENT_ASSET_PATH_MAX));
+        if (!safe_relative(s)) return c.add(where, quoted(s) + " must be a file inside this folder (a/b.ext, no .. or \\)");
+        if (f.ext && !ends_with_ci(s, f.ext)) return c.add(where, quoted(s) + " must be a " + f.ext + " file");
+        if (!c.files->count(c.folder + s)) return c.add(where, quoted(s) + " is not in this folder");
         return;
     }
     case K::Table:
@@ -433,9 +501,10 @@ std::vector<ContentProblem> content_check_packs(const std::string& packs_dir, in
                 const ContentType& t = *key.first;
                 const std::string folder = std::string(t.dir) + "/" + key.second + "/";
                 Ctx fc{pack, folder + t.file, &pfiles, folder, &out};
-                if (!std::regex_match(key.second, std::regex("^[a-z0-9_]+$"))) {
+                if (key.second.size() > CONTENT_NAME_MAX || !name_span(key.second, 0, key.second.size())) {
                     fc.path = folder;
-                    fc.add("", "folder name is the key's name: use only a-z, 0-9 and _");
+                    fc.add("", "folder name is the key's name: 1 to " + std::to_string(CONTENT_NAME_MAX) +
+                                   " of a-z, 0-9 and _");
                 } else if (!has) {
                     fc.add("", std::string("missing: a ") + t.type + " folder needs a " + t.file);
                 } else {
@@ -480,7 +549,7 @@ std::string schema_value(const ContentField& f) {
     case K::Str: {
         std::string o = "{\"type\":\"string\"";
         if (f.min) o += ",\"minLength\":" + std::to_string(f.min);
-        if (f.max) o += ",\"maxLength\":" + std::to_string(f.max);  /* bytes in TOML; characters here */
+        o += ",\"maxLength\":" + std::to_string(f.max);  /* bytes in TOML; characters here */
         if (f.ref) o += ",\"pattern\":" + js(f.ref);
         return o + "}";
     }
@@ -492,14 +561,14 @@ std::string schema_value(const ContentField& f) {
         return o + "]}";
     }
     case K::Ref: {
-        const std::string key = "{\"type\":\"string\",\"pattern\":" +
+        const std::string key = "{\"type\":\"string\",\"maxLength\":" + std::to_string(CONTENT_KEY_MAX) + ",\"pattern\":" +
                                 js(std::string("^[a-z0-9]+(\\.[a-z0-9]+)*:") + f.ref + "/[a-z0-9_]+$") + "}";
         if (f.max < f.min) return key;
         return "{\"anyOf\":[" + key + ",{\"type\":\"integer\",\"minimum\":" + std::to_string(f.min) +
                ",\"maximum\":" + std::to_string(f.max) + "}]}";
     }
     case K::Asset:
-        return "{\"type\":\"string\"}";
+        return "{\"type\":\"string\",\"maxLength\":" + std::to_string(CONTENT_ASSET_PATH_MAX) + "}";
     case K::Table:
         return f.fields ? schema_object(f.fields, f.n_fields, 0) : "{\"type\":\"object\"}";
     }

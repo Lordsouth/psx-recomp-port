@@ -1206,6 +1206,11 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `main`. The `dw.content` plugin compiles `content_schema.cpp` (and the later `content/*.cpp`), never
   `content_check.cpp`. toml11 is the runtime's header-only copy (`psxrecomp/recompiler/lib/toml11`), parsed from an
   `std::ifstream` opened on `fs::u8path`. Every parse and lookup sits in a `try`, and nothing prints.
+- **Untrusted strings.** No `std::regex` touches pack text: libc++'s matcher recurses per character, so a crafted
+  long string could overflow the stack at launch. Formats are checked by hand-written character-class functions
+  (`is_pack_id`, `is_key`, `is_semver`, `is_version_range`), after a length cap: `CONTENT_KEY_MAX` 128,
+  `CONTENT_ASSET_PATH_MAX` 260, `CONTENT_NAME_MAX` 48, and every `Str` field's own cap. Messages clip echoed values.
+  The regex strings in the table are only emitted as JSON Schema `pattern`s.
 - **The walk is the fingerprint's walk.** `content_check_packs` lists files with the same
   `recursive_directory_iterator` + `is_regular_file` loop as `folder_content_sha256`. Pack folders, content folders
   and asset-file existence all come from that one list. So file symlinks count, directory symlinks are skipped, and

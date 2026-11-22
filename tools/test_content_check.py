@@ -8,6 +8,7 @@ CONTENT_CHECK_DIR overrides where the two executables are looked for.
 import filecmp
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -83,9 +84,86 @@ class Check(unittest.TestCase):
         # one line per problem, every problem in the file reported
         self.assertEqual(sorted(fields), ["model", "moves", "special", "stats.hp", "texture"], out)
 
+    def test_bad_key_chars(self):
+        code, out, _ = check("bad_key_chars")
+        self.assertEqual(code, 1)
+        where = "c/digimon/x/digimon.toml:evolution.into"
+        self.assertEqual([line.split(": ")[0] for line in out], [where + "[%d]" % i for i in range(4)], out)
+
     def test_missing_folder_is_no_packs(self):
         code, out, _ = run(CHECK, "check", os.path.join(FIX, "does_not_exist"))
         self.assertEqual(code, 0, out)
+
+
+def copy_good(tmp, edit=None, pack_edit=None):
+    """The good pack copied to tmp/example, with optional text edits; returns the pack folder."""
+    pack = os.path.join(tmp, "example")
+    shutil.copytree(os.path.join(FIX, "good", "example"), pack)
+    for rel, fn in (("digimon/example/digimon.toml", edit), ("pack.toml", pack_edit)):
+        if fn:
+            path = os.path.join(pack, rel)
+            text = fn(read(path))
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+    return pack
+
+
+class Generated(unittest.TestCase):
+    """Cases built in a temp folder: too big to commit, or needing real files."""
+
+    def test_long_strings_refused_cleanly(self):
+        # std::regex recursed per character; a 100,000-character key must be a plain error, not a crash
+        long_key = "a" * 99990 + ":digimon/x"
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_good(tmp,
+                      lambda t: t.replace('["stock:digimon/greymon"]', '["%s"]' % long_key)
+                                 .replace('"stock:model/agum"', '"%s.mmd"' % ("d/" * 150))
+                                 .replace('"stock:texture/agumon"', '"stock:texture/%s"' % ("t" * 200)),
+                      lambda t: t.replace('"Your name"', '"%s"' % ("n" * 200)))
+            code, out, _ = run(CHECK, "check", tmp)
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["example/pack.toml:author: longer than 128 bytes",
+                               "example/digimon/example/digimon.toml:model: longer than 260 bytes",
+                               "example/digimon/example/digimon.toml:texture: longer than 128 bytes",
+                               "example/digimon/example/digimon.toml:evolution.into[0]: longer than 128 bytes"])
+
+    def test_file_assets_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = copy_good(tmp, lambda t: t.replace('"stock:model/agum"', '"anims/model.mmd"')
+                                             .replace("hidden = false", 'hidden = false\nicon = "icon.tim"'))
+            os.makedirs(os.path.join(pack, "digimon", "example", "anims"))
+            for rel in ("anims/model.mmd", "icon.tim"):
+                open(os.path.join(pack, "digimon", "example", rel), "wb").close()
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(code, 0, out + [err])
+
+    def test_symlink_walk(self):
+        """The fingerprint's walk: a file symlink counts, a folder symlink is skipped."""
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "s"))
+            try:
+                os.symlink(os.path.join(FIX, "good", "example", "pack.toml"), os.path.join(tmp, "s", "pack.toml"))
+                os.symlink(os.path.join(FIX, "bad_type", "bad_type"), os.path.join(tmp, "bad"),
+                           target_is_directory=True)
+            except (OSError, NotImplementedError) as e:
+                self.skipTest("cannot make symlinks here: %s" % e)
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 pack(s)", err)
+
+    @unittest.skipUnless(os.name == "nt", "directory junctions are Windows only")
+    def test_junction_is_a_folder(self):
+        """A junction is not a symlink to std::filesystem: the walk (and the fingerprint) reads through it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            link = os.path.join(tmp, "bad")
+            subprocess.run(["cmd", "/c", "mklink", "/J", link, os.path.join(FIX, "bad_type", "bad_type")],
+                           check=True, capture_output=True)
+            try:
+                code, out, _ = run(CHECK, "check", tmp)
+            finally:
+                os.rmdir(link)  # removes the junction, not its target
+        self.assertEqual(code, 1)
+        self.assertTrue(out and out[0].startswith("bad/digimon/x/digimon.toml:level: "), out)
 
 
 class Schema(unittest.TestCase):
