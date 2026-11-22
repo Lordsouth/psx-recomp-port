@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -164,6 +165,69 @@ class Generated(unittest.TestCase):
                 os.rmdir(link)  # removes the junction, not its target
         self.assertEqual(code, 1)
         self.assertTrue(out and out[0].startswith("bad/digimon/x/digimon.toml:level: "), out)
+
+
+PACK_HEAD = 'format = 1\nid = "p%d"\nversion = "1.0.0"\ncontent_system = "1.0"\n'
+
+
+class Hardening(unittest.TestCase):
+    """Hostile pack.toml files (generated): each must give exactly one clean line, fast, and never crash.
+    Before the pre-parse scan, nesting crashed with 0xC00000FD and a 0.5 MB list took 18.7 s."""
+
+    def check_packs(self, *bodies, head=PACK_HEAD):
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, body in enumerate(bodies):
+                os.makedirs(os.path.join(tmp, "p%d" % i))
+                with open(os.path.join(tmp, "p%d" % i, "pack.toml"), "w", encoding="utf-8", newline="\n") as f:
+                    f.write((head % i if "%d" in head else head) + body)
+            start = time.monotonic()
+            code, out, _ = run(CHECK, "check", tmp)
+            took = time.monotonic() - start
+        self.assertLess(took, 1.0, out[:3])
+        return code, out
+
+    def one_line(self, body, message):
+        code, out = self.check_packs(body)
+        self.assertEqual(code, 1, out[:3])
+        self.assertEqual(out, ["p0/pack.toml: " + message])
+
+    def test_array_nesting_500(self):
+        self.one_line("x = " + "[" * 500 + "]" * 500 + "\n", "nested deeper than 32 levels")
+
+    def test_inline_table_nesting_40(self):
+        self.one_line("x = " + "{a=" * 40 + "1" + "}" * 40 + "\n", "nested deeper than 32 levels")
+
+    def test_inline_table_nesting_100k(self):
+        # 400 KB: the size cap answers first
+        self.one_line("x = " + "{a=" * 100000 + "1" + "}" * 100000 + "\n", "larger than 256 KiB")
+
+    def test_dotted_keys_and_braces_add_up(self):
+        # 16 braces, each opened by a 2-part key: 32 levels, though neither cap alone is reached
+        self.one_line("x = " + "{a.a = " * 16 + "1" + "}" * 16 + "\n", "nested deeper than 32 levels")
+
+    def test_dotted_key_50k_parts(self):
+        self.one_line("x" + ".a" * 49999 + " = 1\n", "a dotted key or table header with more than 32 parts")
+
+    def test_header_1000_parts(self):
+        self.one_line("[x" + ".a" * 999 + "]\n", "a dotted key or table header with more than 32 parts")
+
+    def test_file_2mb(self):
+        self.one_line('name = "%s"\n' % ("a" * (2 * 1024 * 1024)), "larger than 256 KiB")
+
+    def test_long_list(self):
+        self.one_line("load_after = [" + "0," * 131000 + "]\n", "a list or inline table with more than 256 entries")
+
+    def test_brackets_in_strings_and_comments_do_not_count(self):
+        code, out = self.check_packs('name = "%s"  # %s\nauthor = """%s\n]]]"""\n' % ("[" * 40, "{" * 40, "[" * 40))
+        self.assertEqual(code, 0, out)
+
+    def test_content_system_overflow(self):
+        bodies = ['id = "v%d"\ncontent_system = "%s"\n' % (i, v)
+                  for i, v in enumerate(("4294967297.0", "1.4294967296", "2147483648.0"))]
+        code, out = self.check_packs(*bodies, head='format = 1\nversion = "1.0.0"\n')
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["p%d/pack.toml:content_system: '%s' does not match ^[0-9]{1,4}\\.[0-9]{1,4}$" % (i, v)
+                               for i, v in enumerate(("4294967297.0", "1.4294967296", "2147483648.0"))])
 
 
 class Schema(unittest.TestCase):

@@ -1,6 +1,9 @@
 /* The content schema, defined once (docs/CONTENT.md). content_check and the
  * dw.content plugin validate packs against this table, and the JSON Schema is
- * generated from it. Nothing here prints, exits or lets an exception out. */
+ * generated from it. Nothing here prints or exits, and no exception gets out.
+ * Packs are untrusted. A file over CONTENT_TOML_MAX_BYTES, nested past
+ * CONTENT_TOML_DEPTH, or with a list longer than CONTENT_TOML_ITEMS is refused
+ * before toml11 parses it, so no pack can overflow the stack or stall the parser. */
 #pragma once
 #include <cstddef>
 #include <string>
@@ -9,7 +12,13 @@
 #define CONTENT_SYSTEM_MAJOR 1
 #define CONTENT_SYSTEM_MINOR 0
 
-/* Length caps, checked before anything else reads a pack string (packs are untrusted). */
+/* Size and shape caps, checked before toml11 parses a file. */
+#define CONTENT_TOML_MAX_BYTES (256 * 1024)  /* one pack.toml or content TOML */
+#define CONTENT_TOML_DEPTH 32                /* [ { nesting, dotted-key and header parts together */
+#define CONTENT_TOML_ITEMS 256               /* entries in one list or inline table */
+
+/* Length caps. A string is read (as an id, a version, a key) only after its field's
+ * cap and format check pass. */
 #define CONTENT_KEY_MAX 128         /* a key, or a stock asset key */
 #define CONTENT_ASSET_PATH_MAX 260  /* a file path inside a content folder */
 #define CONTENT_NAME_MAX 48         /* a content folder's name, the key's last part */

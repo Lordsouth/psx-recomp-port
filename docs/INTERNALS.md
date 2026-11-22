@@ -1206,10 +1206,23 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `main`. The `dw.content` plugin compiles `content_schema.cpp` (and the later `content/*.cpp`), never
   `content_check.cpp`. toml11 is the runtime's header-only copy (`psxrecomp/recompiler/lib/toml11`), parsed from an
   `std::ifstream` opened on `fs::u8path`. Every parse and lookup sits in a `try`, and nothing prints.
+- **toml11 never sees a hostile shape.** A `try` cannot catch a stack overflow, and toml11 parses and destroys values
+  recursively with no limit (500 nested `[` crashed with 0xC00000FD). Its time for one list also grows with the
+  square of its length (131k entries: 4.6 s). So `check_file` caps the file at `CONTENT_TOML_MAX_BYTES` (256 KiB)
+  before reading, then `toml_shape_problem` scans the bytes. Strings and comments are skipped. The scan refuses:
+  - nesting past `CONTENT_TOML_DEPTH` (32), counting `[`, `{`, the parts of the dotted key that opens each, and the
+    current header's parts, all together;
+  - a dotted key or header with 32 or more parts;
+  - a list or inline table with `CONTENT_TOML_ITEMS` (256) or more entries.
+  
+  Then toml11 parses the in-memory text. A file at the caps checks in under 0.5 s (measured).
 - **Untrusted strings.** No `std::regex` touches pack text: libc++'s matcher recurses per character, so a crafted
   long string could overflow the stack at launch. Formats are checked by hand-written character-class functions
   (`is_pack_id`, `is_key`, `is_semver`, `is_version_range`), after a length cap: `CONTENT_KEY_MAX` 128,
   `CONTENT_ASSET_PATH_MAX` 260, `CONTENT_NAME_MAX` 48, and every `Str` field's own cap. Messages clip echoed values.
+  `id` and `content_system` are read for the cross-pack checks only through `checked_str`, which returns a value
+  only if its field's cap and format check pass. Version parts are parsed by hand: at most 9 digits, or 4 for
+  `content_system`, so they never overflow.
   The regex strings in the table are only emitted as JSON Schema `pattern`s.
 - **The walk is the fingerprint's walk.** `content_check_packs` lists files with the same
   `recursive_directory_iterator` + `is_regular_file` loop as `folder_content_sha256`. Pack folders, content folders

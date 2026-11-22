@@ -5,12 +5,12 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <set>
+#include <sstream>
 
 namespace fs = std::filesystem;
 
@@ -71,24 +71,34 @@ bool name_span(const std::string& s, size_t b, size_t e) {
         if (!lower_alnum(s[i]) && s[i] != '_') return false;
     return true;
 }
-/* digits, then `dots` times "." and digits, from s[*i] */
-bool numbers(const std::string& s, size_t* i, int dots) {
+/* 1..max_digits digits, then `dots` times "." and digits, from s[*i]; each part's value
+ * goes to out[part] when out is set. max_digits <= 9 keeps every part inside an int. */
+bool numbers(const std::string& s, size_t* i, int dots, int max_digits, int* out = nullptr) {
     for (int part = 0; part <= dots; ++part) {
         if (part && (*i >= s.size() || s[(*i)++] != '.')) return false;
-        const size_t start = *i;
-        while (*i < s.size() && digit(s[*i])) ++*i;
-        if (*i == start) return false;
+        int value = 0, n = 0;
+        for (; *i < s.size() && digit(s[*i]); ++*i, ++n) {
+            if (n == max_digits) return false;
+            value = value * 10 + (s[*i] - '0');
+        }
+        if (!n) return false;
+        if (out) out[part] = value;
     }
     return true;
 }
 bool is_pack_id(const std::string& s) { return pack_id_span(s, 0, s.size()); }
 bool is_semver(const std::string& s) {
     size_t i = 0;
-    return numbers(s, &i, 2) && i == s.size();
+    return numbers(s, &i, 2, 9) && i == s.size();
+}
+/* MAJOR.MINOR, up to 4 digits each */
+bool major_minor(const std::string& s, int* out) {
+    size_t i = 0;
+    return numbers(s, &i, 1, 4, out) && i == s.size();
 }
 bool is_major_minor(const std::string& s) {
-    size_t i = 0;
-    return numbers(s, &i, 1) && i == s.size();
+    int v[2];
+    return major_minor(s, v);
 }
 /* ">=1.0.0, <2.0.0": comma-separated, each an optional comparison and a version */
 bool is_version_range(const std::string& s) {
@@ -98,7 +108,7 @@ bool is_version_range(const std::string& s) {
         if (i < s.size() && (s[i] == '>' || s[i] == '<')) ++i;
         if (i < s.size() && s[i] == '=') ++i;
         while (i < s.size() && s[i] == ' ') ++i;
-        if (!numbers(s, &i, 2)) return false;
+        if (!numbers(s, &i, 2, 9)) return false;
         while (i < s.size() && s[i] == ' ') ++i;
         if (i == s.size()) return true;
         if (s[i++] != ',') return false;
@@ -113,7 +123,7 @@ bool is_key(const std::string& s, const char* type) {
 }
 
 #define PACK_ID_RE "^[a-z0-9]+(\\.[a-z0-9]+)*$"
-#define SEMVER "[0-9]+\\.[0-9]+\\.[0-9]+"
+#define SEMVER "[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}"
 #define CMP " *(>=|<=|>|<|=)? *"
 
 constexpr const char* LEVELS[] = {"fresh", "in_training", "rookie", "champion", "ultimate", nullptr};
@@ -131,7 +141,7 @@ constexpr ContentField PACK[] = {
     S("name", false, 1, 64, "shown in the mod report"),
     SC("version", true, 1, 32, is_semver, "^" SEMVER "$", "MAJOR.MINOR.PATCH"),
     S("author", false, 1, 128, "shown in the mod report"),
-    SC("content_system", true, 1, 16, is_major_minor, "^[0-9]+\\.[0-9]+$", "the content system version the pack needs, MAJOR.MINOR"),
+    SC("content_system", true, 1, 16, is_major_minor, "^[0-9]{1,4}\\.[0-9]{1,4}$", "the content system version the pack needs, MAJOR.MINOR"),
     L(T("depends", false, DEPENDS, "packs this one needs"), 0, 64),
     L(SC("load_after", false, 1, 64, is_pack_id, PACK_ID_RE, "packs to load before this one when present"), 0, 64),
     {"override", K::Table, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr, 0,
@@ -393,15 +403,123 @@ void check_table(Ctx& c, const ContentField* fields, size_t n, const Value& v, c
     }
 }
 
+/* Past the string that opens at t[i] (basic, literal, or either multi-line form).
+ * An unterminated single-line string stops at the newline; toml11 reports it. */
+size_t skip_string(const std::string& t, size_t i) {
+    const char q = t[i];
+    const std::string three(3, q);
+    const bool multi = t.compare(i, 3, three) == 0;
+    for (i += multi ? 3 : 1; i < t.size(); ++i) {
+        if (q == '"' && t[i] == '\\') {
+            ++i;
+        } else if (multi && t.compare(i, 3, three) == 0) {
+            for (i += 3; i < t.size() && t[i] == q;) ++i;  /* up to two quotes may end the content */
+            return i;
+        } else if (!multi && (t[i] == q || t[i] == '\n')) {
+            return t[i] == q ? i + 1 : i;
+        }
+    }
+    return i;
+}
+
+/* toml11 parses and destroys values recursively, with no depth limit, so a deep file
+ * overflows the stack: no try can catch that. This scan bounds the nesting before
+ * toml11 sees the text. Depth counts every [ and {, every extra part of the dotted
+ * key that opens it, and the parts of the current [table] header, so no combination
+ * of them gets past CONTENT_TOML_DEPTH. toml11's time for one list grows with the
+ * square of its length, so a list or inline table is capped at CONTENT_TOML_ITEMS
+ * entries. Strings and comments are skipped. */
+std::string toml_shape_problem(const std::string& t) {
+    const int cap = CONTENT_TOML_DEPTH;
+    const std::string deep = "nested deeper than " + std::to_string(cap) + " levels";
+    const std::string parts = "a dotted key or table header with more than " + std::to_string(cap) + " parts";
+    const std::string many = "a list or inline table with more than " + std::to_string(CONTENT_TOML_ITEMS) + " entries";
+    std::vector<int> open;   /* what each open [ or { added to the depth */
+    std::vector<int> items;  /* commas seen in each */
+    int depth = 0, dots = 0, table = 0;
+    bool line_start = true;
+    for (size_t i = 0; i < t.size();) {
+        const char c = t[i];
+        if (c == '"' || c == '\'') {
+            i = skip_string(t, i);
+            line_start = false;
+            continue;
+        }
+        if (c == '#') {
+            while (i < t.size() && t[i] != '\n') ++i;
+            continue;
+        }
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            if (c == '\n') dots = 0, line_start = true;
+            ++i;
+            continue;
+        }
+        if (c == '[' && open.empty() && line_start) {  /* a [table] or [[array of tables]] header */
+            const bool aot = i + 1 < t.size() && t[i + 1] == '[';
+            int hdots = 0;
+            for (i += aot ? 2 : 1; i < t.size() && t[i] != ']' && t[i] != '\n';) {
+                if (t[i] == '"' || t[i] == '\'') {
+                    i = skip_string(t, i);
+                    continue;
+                }
+                if (t[i++] == '.' && ++hdots >= cap) return parts;
+            }
+            table = hdots + 1 + aot;
+            if (table >= cap) return deep;
+            while (i < t.size() && t[i] == ']') ++i;
+            line_start = false;
+            continue;
+        }
+        line_start = false;
+        if (c == '.') {
+            if (++dots >= cap) return parts;
+        } else if (c == '[' || c == '{') {
+            open.push_back(dots + 1);
+            items.push_back(0);
+            depth += dots + 1;
+            dots = 0;
+        } else if (c == ']' || c == '}') {
+            if (!open.empty()) depth -= open.back(), open.pop_back(), items.pop_back();
+            dots = 0;
+        } else if (c == ',') {
+            if (!items.empty() && ++items.back() >= CONTENT_TOML_ITEMS) return many;
+            dots = 0;
+        }
+        if (table + depth + dots >= cap) return deep;
+        ++i;
+    }
+    return "";
+}
+
 /* Parses and checks one file; returns the parsed root when it parsed. */
 bool check_file(Ctx& c, const ContentType& type, const fs::path& file, Value& root) {
     try {
+        /* toml11's parse time grows faster than the file, so the size is capped first. */
+        std::error_code ec;
+        const auto size = fs::file_size(file, ec);
         std::ifstream in(file, std::ios::binary);
-        if (!in) {
+        if (ec || !in) {
             c.add("", "cannot read the file");
             return false;
         }
-        root = toml::parse<toml::discard_comments, std::map, std::vector>(in, c.path);
+        if (size > CONTENT_TOML_MAX_BYTES) {
+            c.add("", "larger than " + std::to_string(CONTENT_TOML_MAX_BYTES / 1024) + " KiB");
+            return false;
+        }
+        std::string text(CONTENT_TOML_MAX_BYTES + 1, '\0');
+        in.read(&text[0], (std::streamsize)text.size());
+        text.resize((size_t)in.gcount());
+        if (text.size() > CONTENT_TOML_MAX_BYTES) {  /* grew since file_size */
+            c.add("", "larger than " + std::to_string(CONTENT_TOML_MAX_BYTES / 1024) + " KiB");
+            return false;
+        }
+        const std::string shape = toml_shape_problem(text);
+        if (!shape.empty()) {
+            c.add("", shape);
+            return false;
+        }
+        std::istringstream is(text);
+        root = toml::parse<toml::discard_comments, std::map, std::vector>(is, c.path);
     } catch (const toml::exception& e) {
         const std::string what = e.what();
         c.add("", "line " + std::to_string(e.location().line()) + ": not valid TOML: " + what.substr(0, what.find('\n')));
@@ -434,10 +552,20 @@ bool check_file(Ctx& c, const ContentType& type, const fs::path& file, Value& ro
     return true;
 }
 
-std::string str_field(const Value& root, const char* key) {
+/* A top-level Str field's value, only when it passes that field's own checks (length
+ * cap, then format), so nothing reads a pack string the validator refused. */
+std::string checked_str(const Value& root, const ContentType& type, const char* key) {
     const auto& t = root.as_table();
     const auto it = t.find(key);
-    return it != t.end() && it->second.is_string() ? it->second.as_string().str : std::string();
+    if (it == t.end() || !it->second.is_string()) return {};
+    const std::string& s = it->second.as_string().str;
+    for (size_t i = 0; i < type.n; ++i) {
+        const ContentField& f = type.fields[i];
+        if (std::strcmp(f.name, key) || f.kind != K::Str) continue;
+        if ((long long)s.size() < f.min || (long long)s.size() > f.max || (f.check && !f.check(s))) return {};
+        return s;
+    }
+    return {};
 }
 }  // namespace
 
@@ -474,15 +602,14 @@ std::vector<ContentProblem> content_check_packs(const std::string& packs_dir, in
             if (!pfiles.count("pack.toml")) {
                 c.add("", "missing: a pack folder needs a pack.toml");
             } else if (check_file(c, TYPES[0], root / fs::u8path(pack) / "pack.toml", proot)) {
-                const std::string id = str_field(proot, "id");
+                const std::string id = checked_str(proot, TYPES[0], "id");
                 if (id == "stock" || id == "dw") c.add("id", "'" + id + "' is reserved for the port");
                 if (!id.empty()) ids[id].push_back(pack);
-                int major = 0, minor = 0;
-                const std::string cs = str_field(proot, "content_system");
-                if (std::sscanf(cs.c_str(), "%d.%d", &major, &minor) == 2 &&
-                    (major > CONTENT_SYSTEM_MAJOR || (major == CONTENT_SYSTEM_MAJOR && minor > CONTENT_SYSTEM_MINOR) ||
-                     major < 1))
-                    c.add("content_system", "needs content system " + std::to_string(major) + "." + std::to_string(minor) +
+                int v[2];  /* MAJOR, MINOR: at most 4 digits each, so no overflow */
+                if (major_minor(checked_str(proot, TYPES[0], "content_system"), v) &&
+                    (v[0] > CONTENT_SYSTEM_MAJOR || (v[0] == CONTENT_SYSTEM_MAJOR && v[1] > CONTENT_SYSTEM_MINOR) ||
+                     v[0] < 1))
+                    c.add("content_system", "needs content system " + std::to_string(v[0]) + "." + std::to_string(v[1]) +
                                                 ", this port has " + std::to_string(CONTENT_SYSTEM_MAJOR) + "." +
                                                 std::to_string(CONTENT_SYSTEM_MINOR));
             }

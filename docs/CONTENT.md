@@ -39,6 +39,10 @@ then check a pack as you type. The schema is generated from the same table the p
 
 A pack is a folder in `mods/packs/`. The folder's name is up to you; the pack's identity is its `id`.
 
+**Locked rule: packs are the direct children of `mods/packs/` only.** Every folder directly inside `mods/packs/` is a
+pack and must hold a `pack.toml`; a folder without one is reported. A `pack.toml` deeper down, such as
+`mods/packs/collection/a/pack.toml`, is never a pack of its own, so a pack cannot hide inside another pack.
+
 ```
 mods/packs/
   my.pack/
@@ -57,7 +61,7 @@ others. A folder in a pack that is not a content type (`notes/`, `art-sources/`)
 | Field | Required | What it is |
 |---|---|---|
 | `format` | yes | The file's format version: `1`. |
-| `id` | yes | The pack id: lowercase letters and digits in dot-separated parts, such as `capablemite.dw15`. It is the first part of every key the pack defines. Up to 64 characters. `stock` and `dw` are reserved. |
+| `id` | yes | The pack id: lowercase letters and digits in dot-separated parts, such as `capablemite.dw15`. **Locked rule:** each part is one or more of `a-z` and `0-9`, so no leading, trailing or doubled dots. It is the first part of every key the pack defines. Up to 64 characters. `stock` and `dw` are reserved. |
 | `name` | no | A display name for the mod report. |
 | `version` | yes | The pack's own version, `MAJOR.MINOR.PATCH`. |
 | `author` | no | Shown in the mod report. |
@@ -133,8 +137,17 @@ error naming the file and field (`longer than 128 bytes`), never a crash. Limits
 | a content folder's name (the key's last part) | 48 |
 | a pack `id`, `name`, an entry of `load_after` | 64 |
 | `author`, a `version` range in `[[depends]]` | 128 |
-| `version` / `content_system` | 32 / 16 |
+| `version` / `content_system` | 32 / 16; at most 9 digits per part of `version` (and of a range), 4 per part of `content_system` |
 | a Digimon's `name` | 19 (the game's own limit) |
+
+The files themselves have limits too. A file over a limit gets one line naming it, and nothing in it is read:
+
+| What | Limit |
+|---|---|
+| one `pack.toml` or content file such as `digimon.toml` | 256 KiB |
+| nesting: `[`, `{`, the parts of the dotted key that opens each, and the current `[table]` header's parts, counted together | 32 levels |
+| parts of one dotted key or `[table]` header (`a.b.c` is 3) | 32 |
+| entries in one list `[...]` or inline table `{...}` | 256 |
 
 ## Load order — built in Part 1
 
