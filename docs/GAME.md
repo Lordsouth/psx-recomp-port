@@ -740,7 +740,10 @@ animation table's offset, indexed by anim id, and `startAnimation` ignores an id
 - **Trap: EFE lists.** The effect file comes from the raw list entry, here 93 (`src/main/btl.c:469`). Each file (EFEDAT.EFE sector +
   id*10, `src/main/efe.c:1043-1052`) has a list of 10-byte entries, i16 type, bone, x, y, z, ended by a negative type. If
   `getOriginalType(type)` is not listed the script aborts (`src/btl/battle_effect.c:4660-4678`): the animation plays, MP is paid, nothing
-  can hit [inferred]. Moves 47, 33, 35, 93 all list 60. `Disc.efe_lists` in `tools/dw_tables.py` reads a move's lists: each is the list pushed (op 0x0C, offset from the script head at +0x34) just before sub-op 0, `BTL_checkTechCompatibility` (word 0x000E) (`src/btl/battle_effect.c:1093-1112,4765-4796`). It finds Tankmon's Spit Fire off its list, as 12.2 says. `check_cast` in `tools/gen_factory.py` asserts every factory move against it; `gen_newmap.py` still has no assert.
+  can hit [inferred]. `getOriginalType` returns -1 for any type above 0xB0 (`slti at,a0,0xB1` at 0x800D9A44,
+  `src/main/effect_common.c:320-334`), so species 177-179 (the battle copies Myotismon, Greymon, MetalGreymon) get -1
+  although their `ORIGINAL_DIGIMON_TYPES` rows hold 66, 5 and 12 [code][disc]. Raising that bound would hand them 66/5/12;
+  no row value gives -1 back, since a negative row returns the type itself. Moves 47, 33, 35, 93 all list 60. `Disc.efe_lists` in `tools/dw_tables.py` reads a move's lists: each is the list pushed (op 0x0C, offset from the script head at +0x34) just before sub-op 0, `BTL_checkTechCompatibility` (word 0x000E) (`src/btl/battle_effect.c:1093-1112,4765-4796`). It finds Tankmon's Spit Fire off its list, as 12.2 says. `check_cast` in `tools/gen_factory.py` asserts every factory move against it; `gen_newmap.py` still has no assert.
 
 **3. Set the numbers.** All i16. Keep currentHP = HP, currentMP = MP, brain above 296. With no flag the bits repeat: an open decision.
 - **Trap: fleeable fights spend the enemy's MP.** With trigger 1 clear each pick costs `mpCost*3` (`src/btl/battle_main.c:2546-2550`):
