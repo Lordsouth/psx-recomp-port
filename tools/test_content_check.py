@@ -172,7 +172,8 @@ PACK_HEAD = 'format = 1\nid = "p%d"\nversion = "1.0.0"\ncontent_system = "1.0"\n
 
 class Hardening(unittest.TestCase):
     """Hostile pack.toml files (generated): each must give exactly one clean line, fast, and never crash.
-    Before the pre-parse scan, nesting crashed with 0xC00000FD and a 0.5 MB list took 18.7 s."""
+    Before the pre-parse scan, nesting crashed with 0xC00000FD, a 0.5 MB list took 18.7 s, and one top-level
+    value of nested lists took 10-21 s. Every limit allows its number and refuses one more."""
 
     def check_packs(self, *bodies, head=PACK_HEAD):
         with tempfile.TemporaryDirectory() as tmp:
@@ -191,31 +192,94 @@ class Hardening(unittest.TestCase):
         self.assertEqual(code, 1, out[:3])
         self.assertEqual(out, ["p0/pack.toml: " + message])
 
+    def shape_ok(self, body):
+        """Inside every cap: only schema problems (unknown keys) may be reported, and fast."""
+        code, out = self.check_packs(body)
+        self.assertTrue(all(line.endswith(": unknown key") for line in out), out[:3])
+
+    DEEP = "nested more than 32 levels deep"
+
+    # -- levels: 32 allowed, 33 refused --------------------------------------------------------
     def test_array_nesting_500(self):
-        self.one_line("x = " + "[" * 500 + "]" * 500 + "\n", "nested deeper than 32 levels")
+        self.one_line("x = " + "[" * 500 + "]" * 500 + "\n", self.DEEP)
+
+    def test_array_nesting_32_allowed_33_refused(self):
+        self.shape_ok("x = " + "[" * 32 + "]" * 32 + "\n")
+        self.one_line("x = " + "[" * 33 + "]" * 33 + "\n", self.DEEP)
 
     def test_inline_table_nesting_40(self):
-        self.one_line("x = " + "{a=" * 40 + "1" + "}" * 40 + "\n", "nested deeper than 32 levels")
+        self.one_line("x = " + "{a=" * 40 + "1" + "}" * 40 + "\n", self.DEEP)
 
     def test_inline_table_nesting_100k(self):
         # 400 KB: the size cap answers first
         self.one_line("x = " + "{a=" * 100000 + "1" + "}" * 100000 + "\n", "larger than 256 KiB")
 
     def test_dotted_keys_and_braces_add_up(self):
-        # 16 braces, each opened by a 2-part key: 32 levels, though neither cap alone is reached
-        self.one_line("x = " + "{a.a = " * 16 + "1" + "}" * 16 + "\n", "nested deeper than 32 levels")
+        # each brace opened by a 2-part key counts 2: 16 make 32 (allowed), 17 make 34
+        self.shape_ok("x = " + "{a.a = " * 16 + "1" + "}" * 16 + "\n")
+        self.one_line("x = " + "{a.a = " * 17 + "1" + "}" * 17 + "\n", self.DEEP)
 
+    def test_header_parts_count_as_levels(self):
+        # a [[header]] counts one more level than [header]: 32 parts allowed as [x...], not as [[x...]]
+        self.shape_ok("[x" + ".a" * 31 + "]\n")
+        self.one_line("[[x" + ".a" * 31 + "]]\n", self.DEEP)
+
+    # -- parts: 32 allowed, 33 refused -----------------------------------------------------------
     def test_dotted_key_50k_parts(self):
-        self.one_line("x" + ".a" * 49999 + " = 1\n", "a dotted key or table header with more than 32 parts")
+        self.one_line("x" + ".a" * 49999 + " = 1\n", "a dotted key with more than 32 parts")
+
+    def test_dotted_key_32_allowed_33_refused(self):
+        self.shape_ok("x" + ".a" * 31 + " = 1\n")
+        self.one_line("x" + ".a" * 32 + " = 1\n", "a dotted key with more than 32 parts")
 
     def test_header_1000_parts(self):
-        self.one_line("[x" + ".a" * 999 + "]\n", "a dotted key or table header with more than 32 parts")
+        self.one_line("[x" + ".a" * 999 + "]\n", "a table header with more than 32 parts")
 
+    # -- size and counts --------------------------------------------------------------------------
     def test_file_2mb(self):
         self.one_line('name = "%s"\n' % ("a" * (2 * 1024 * 1024)), "larger than 256 KiB")
 
     def test_long_list(self):
         self.one_line("load_after = [" + "0," * 131000 + "]\n", "a list or inline table with more than 256 entries")
+
+    def test_list_256_allowed_257_refused(self):
+        self.shape_ok("x = [" + ",".join(["0"] * 256) + "]\n")
+        self.one_line("x = [" + ",".join(["0"] * 257) + "]\n", "a list or inline table with more than 256 entries")
+
+    VALUE = "a top-level value holding more than 512 entries"
+
+    def lst(self, items):
+        return "[" + ",".join(items) + "]"
+
+    # The re-review's four stalls (10-21 s before), each one top-level value.
+    def test_170_lists_of_255_tables(self):
+        self.one_line("x = " + self.lst([self.lst(["{a=1}"] * 255)] * 170) + "\n", self.VALUE)
+
+    def test_156_tables_of_255_keys(self):
+        self.one_line("x = " + self.lst(["{" + ",".join("k%d=1" % k for k in range(255)) + "}"] * 156) + "\n",
+                      self.VALUE)
+
+    def test_255_lists_of_255_strings(self):
+        self.one_line("x = " + self.lst([self.lst(['""'] * 255)] * 255) + "\n", self.VALUE)
+
+    def test_128_lists_of_255_tables(self):
+        self.one_line("x = " + self.lst([self.lst(["{a=1}"] * 255)] * 128) + "\n", self.VALUE)
+
+    def test_value_512_allowed_513_refused(self):
+        self.shape_ok("x = " + self.lst([self.lst(["0"] * 255)] * 2) + "\n")  # 2 + 510 = 512
+        self.one_line("x = " + self.lst([self.lst(["0"] * 255)] * 2 + ["0"]) + "\n", self.VALUE)
+
+    def test_file_4096_values_allowed_4097_refused(self):
+        self.shape_ok("".join("k%d = 1\n" % i for i in range(4096 - 4)))  # PACK_HEAD holds 4
+        self.one_line("".join("k%d = 1\n" % i for i in range(4096 - 3)), "a file with more than 4096 values")
+
+    # Near the caps: legitimate shapes still load, fast.
+    def test_near_caps_worst_measured(self):
+        # the slowest shape found inside the caps (0.45 s on build-debug): one 248 KB value
+        self.shape_ok("x = " + self.lst(['{a="%s",b=1}' % ("a" * 1450)] * 170) + "\n")
+
+    def test_near_caps_many_values(self):
+        self.shape_ok("".join("x%d = " % j + self.lst(["{a=1}"] * 255) + "\n" for j in range(7)))
 
     def test_brackets_in_strings_and_comments_do_not_count(self):
         code, out = self.check_packs('name = "%s"  # %s\nauthor = """%s\n]]]"""\n' % ("[" * 40, "{" * 40, "[" * 40))

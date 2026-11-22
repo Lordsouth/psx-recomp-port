@@ -1,9 +1,12 @@
 /* The content schema, defined once (docs/CONTENT.md). content_check and the
  * dw.content plugin validate packs against this table, and the JSON Schema is
  * generated from it. Nothing here prints or exits, and no exception gets out.
- * Packs are untrusted. A file over CONTENT_TOML_MAX_BYTES, nested past
- * CONTENT_TOML_DEPTH, or with a list longer than CONTENT_TOML_ITEMS is refused
- * before toml11 parses it, so no pack can overflow the stack or stall the parser. */
+ * Packs are untrusted. A file past any CONTENT_TOML_* cap below is refused before
+ * toml11 parses it, so no pack can overflow the stack. Each cap allows its number
+ * and refuses more. Inside the caps, parse time stays bounded: the slowest file
+ * found took 0.45 s on build-debug (RelWithDebInfo). That file is one 248 KB
+ * top-level value of 170 inline tables {a="<1450 bytes>",b=1}
+ * (tools/test_content_check.py, test_near_caps_worst_measured). */
 #pragma once
 #include <cstddef>
 #include <string>
@@ -14,8 +17,11 @@
 
 /* Size and shape caps, checked before toml11 parses a file. */
 #define CONTENT_TOML_MAX_BYTES (256 * 1024)  /* one pack.toml or content TOML */
-#define CONTENT_TOML_DEPTH 32                /* [ { nesting, dotted-key and header parts together */
+#define CONTENT_TOML_DEPTH 32                /* levels: [ {, dotted-key and header parts together; and
+                                                parts of one dotted key, or of one header */
 #define CONTENT_TOML_ITEMS 256               /* entries in one list or inline table */
+#define CONTENT_TOML_VALUE_ITEMS 512         /* entries at every depth inside one top-level value */
+#define CONTENT_TOML_FILE_ITEMS 4096         /* those plus top-level keys and headers, per file */
 
 /* Length caps. A string is read (as an id, a version, a key) only after its field's
  * cap and format check pass. */

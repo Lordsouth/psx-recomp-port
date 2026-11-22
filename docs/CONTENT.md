@@ -140,14 +140,21 @@ error naming the file and field (`longer than 128 bytes`), never a crash. Limits
 | `version` / `content_system` | 32 / 16; at most 9 digits per part of `version` (and of a range), 4 per part of `content_system` |
 | a Digimon's `name` | 19 (the game's own limit) |
 
-The files themselves have limits too. A file over a limit gets one line naming it, and nothing in it is read:
+The files themselves have limits too. Each limit allows its number and refuses anything more. A file over a limit
+gets one line naming it, and nothing in it is read:
 
-| What | Limit |
-|---|---|
-| one `pack.toml` or content file such as `digimon.toml` | 256 KiB |
-| nesting: `[`, `{`, the parts of the dotted key that opens each, and the current `[table]` header's parts, counted together | 32 levels |
-| parts of one dotted key or `[table]` header (`a.b.c` is 3) | 32 |
-| entries in one list `[...]` or inline table `{...}` | 256 |
+| What | At most | Message when over |
+|---|---|---|
+| one `pack.toml` or content file such as `digimon.toml` | 256 KiB | `larger than 256 KiB` |
+| levels: each `[` and `{` counts 1 plus the extra parts of the dotted key that opens it, and the current `[table]` header adds its parts (a `[[table]]` header one more) | 32 | `nested more than 32 levels deep` |
+| parts of one dotted key (`a.b.c` is 3) | 32 | `a dotted key with more than 32 parts` |
+| parts of one `[table]` header. A 32-part `[[table]]` is still refused, as 33 levels | 32 | `a table header with more than 32 parts` |
+| entries in one list `[...]` or inline table `{...}` (an inline table's entries are its keys) | 256 | `a list or inline table with more than 256 entries` |
+| entries at every depth inside one top-level value | 512 | `a top-level value holding more than 512 entries` |
+| values in one file: those, plus every top-level key and table header | 4096 | `a file with more than 4096 values` |
+
+These keep the game's start-up fast with any pack: the slowest file found inside them checks in under half a second.
+No real pack comes near them.
 
 ## Load order — built in Part 1
 

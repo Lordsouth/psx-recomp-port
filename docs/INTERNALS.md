@@ -1204,18 +1204,29 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   The modder-facing field list is `docs/CONTENT.md`.
 - **Shared sources.** `content_check` is `content_schema.cpp` plus `content/content_check.cpp`, which holds only
   `main`. The `dw.content` plugin compiles `content_schema.cpp` (and the later `content/*.cpp`), never
-  `content_check.cpp`. toml11 is the runtime's header-only copy (`psxrecomp/recompiler/lib/toml11`), parsed from an
-  `std::ifstream` opened on `fs::u8path`. Every parse and lookup sits in a `try`, and nothing prints.
+  `content_check.cpp`. toml11 is the runtime's header-only copy (`psxrecomp/recompiler/lib/toml11`). `check_file` reads
+  the file (opened on `fs::u8path`) into a buffer in memory, and toml11 parses that buffer through an
+  `std::istringstream`. Every parse and lookup sits in a `try`, and nothing prints.
 - **toml11 never sees a hostile shape.** A `try` cannot catch a stack overflow, and toml11 parses and destroys values
-  recursively with no limit (500 nested `[` crashed with 0xC00000FD). Its time for one list also grows with the
-  square of its length (131k entries: 4.6 s). So `check_file` caps the file at `CONTENT_TOML_MAX_BYTES` (256 KiB)
-  before reading, then `toml_shape_problem` scans the bytes. Strings and comments are skipped. The scan refuses:
-  - nesting past `CONTENT_TOML_DEPTH` (32), counting `[`, `{`, the parts of the dotted key that opens each, and the
-    current header's parts, all together;
-  - a dotted key or header with 32 or more parts;
-  - a list or inline table with `CONTENT_TOML_ITEMS` (256) or more entries.
-  
-  Then toml11 parses the in-memory text. A file at the caps checks in under 0.5 s (measured).
+  recursively with no limit (500 nested `[` crashed with 0xC00000FD). Its parse time also grows with the square of
+  the size of one top-level value. One 131k-entry list took 4.6 s, and one value of 128-170 nested lists of 255
+  entries took 11-28 s; the same entries as separate top-level keys take 0.09 s.
+  - So `check_file` caps the file at `CONTENT_TOML_MAX_BYTES` (256 KiB) before reading, then `toml_shape_problem`
+    scans the bytes, skipping strings and comments.
+  - Every limit allows its number and refuses one more:
+    - **levels**, at most `CONTENT_TOML_DEPTH` 32. Each `[` and `{` counts 1 plus the extra parts of the dotted key
+      that opens it, and the current header adds its parts (a `[[header]]` one more).
+    - **parts**: at most 32 in one dotted key, and 32 in one table header. A 32-part `[[header]]` is still refused, as
+      33 levels.
+    - **entries** in one list or inline table (an inline table's entries are its keys): at most `CONTENT_TOML_ITEMS`
+      256.
+    - **entries at every depth inside one top-level value**: at most `CONTENT_TOML_VALUE_ITEMS` 512.
+    - **values in the file**, those plus top-level keys and headers: at most `CONTENT_TOML_FILE_ITEMS` 4096.
+  - toml11 then parses the in-memory text.
+  - **Measured on build-debug (RelWithDebInfo).** The slowest file I could build inside the caps took 0.45 s: one
+    248 KB top-level value of 170 inline tables `{a="<1450 bytes>",b=1}`. Next slowest (0.2-0.4 s): one value of 250
+    tables holding 1 KB strings, of 502 strings of 490 bytes, or of 255 strings of 1 KB at 30 levels. Shapes of many
+    small values stay under 0.1 s. `test_near_caps_worst_measured` keeps that file under 1 s.
 - **Untrusted strings.** No `std::regex` touches pack text: libc++'s matcher recurses per character, so a crafted
   long string could overflow the stack at launch. Formats are checked by hand-written character-class functions
   (`is_pack_id`, `is_key`, `is_semver`, `is_version_range`), after a length cap: `CONTENT_KEY_MAX` 128,
