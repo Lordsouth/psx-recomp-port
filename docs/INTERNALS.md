@@ -1353,22 +1353,37 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **The census** is asserted per table and image, every overlay read from the disc's file table (LBAs included):
   `DIGIMON_DATA` 304 (EXE 101, STD 63, BTL 42, VS 39, EVL 30, TRN 10, DOOA 8, MURD 5, TRN2 3, ENDI 2, FISH 1),
   SKELETONS 3, MMD_NAMES 4, ORIGINAL_TYPES 1, VBALL_SOUND 2, and the roster's counts (§4.1). Every patched lui is
-  checked to feed only retargeted sites. 336 main_exe and 464 disc_user patches.
-- **Excluded functions** (decomp symbols; each must end in `jr ra`): the four choosers (Task 6) and `loadMMD`,
-  `getEntityModelComponent`, `loadMMDAsync`, `applyMMD`, `loadDigimonTexture`, `loadDigimonSounds`,
-  `readVBALLSection`, `loadPartnerSounds`, `loadVLALL` (Task 8). Their 24 sites stay on the stock tables (EVO_REQ 15,
-  EVO_PATHS 3, MMD_NAMES 4, VBALL_SOUND 2), and so do the four `slti 0xB4` ceilings in the model readers. The
-  generator fails if any patch lands inside one, and `gen_roster_mod.py` checks its own patches the same way.
-  - So until Task 6, the stock choosers read the stock 63-row EVO_REQ and 62-row EVO_PATHS: roster evolution does not
-    work between Tasks 4 and 6.
+  checked to feed only retargeted sites. Every site is retargeted: 388 main_exe and 464 disc_user patches.
+- **Exclusions follow the replacements.** A function's retargets are excluded only in the commit that replaces it.
+  `EXCLUDE` (decomp symbols; each must end in `jr ra`) is empty in Task 4, and the generator asserts THE INVARIANT
+  against whatever it holds; `gen_roster_mod.py` checks its own patches the same way.
+  - **Task 6** adds the four choosers when it registers their replacements, and drops their 18 sites (EVO_REQ 15,
+    EVO_PATHS 3). Until then the choosers read the arena: path reads go to the stock-format copy (Ruling B), the
+    rest to the 255-row tables.
+  - **Task 8** adds whichever model, texture and voice readers it replaces. Their sites (MMD_NAMES 4 in `loadMMD`
+    ×2, `loadMMDAsync` and `applyMMD`; VBALL_SOUND 2 in `loadDigimonSounds` and `readVBALLSection`) are retargeted
+    until then.
+  - **Why THE INVARIANT may be outdated, for Task 6 to check.** dw_evolution.c:9-31 says a patched function's
+    compiled body is refused and runs interpreted, so a hook inside that body never fires. But
+    `psxrecomp/runtime/src/dirty_ram_interp.c:3281-3293` now fires `psx_mod_function_entry` and
+    `psx_mod_try_function_replacement` at an interpreted function entry ("Backend-invariant mod_function_entry
+    hooks"), and :3697-3701 does the same on local transfers. So a replacement may run even on a patched function.
+    Not acted on: Task 6 should run its replacement on a patched chooser before relying on either reading.
+- **Ceilings.** The four `slti 0xB4` ones go to 0xFF (`loadMMD` 0x800A1F98, `getEntityModelComponent` 0x800A258C,
+  `loadMMDAsync` 0x800A2840, `applyMMD` 0x800A2A70). That is harmless for stock content: every stock type is below
+  0xB4, and every caller in the decomp passes an entity's or a partner's type, so only an id of 180 or more, which no
+  stock content has, takes the other branch [decomp].
 - **`getOriginalType`'s `slti 0xB1` is held at stock.** Stock returns -1 for 177-179, whose rows hold 66, 5 and 12,
-  and no row value gives -1 back. Raising it would change stock; slot species need their own rule.
+  and no row value gives -1 back (GAME.md §6, "Trap: EFE lists"). Raising it would change stock. Slot species get their original type
+  when Task 7 or 8 replaces or extends that path.
 - **The roster's gate moved** to the versus select site 0x800F9124, whose first word only the roster rewrites
-  (`lui at,0x9F00`). The old gate, an EVO_REQ lui at 0x800E2610, is inside an excluded chooser. `dw_roster_flags.c`,
-  `dw_market.c` and the verify tools follow `ROSTER_DETECT_LUI_VADDR`.
-- **Core patches in hooked functions.** Two core patches fall in functions a `game.toml` entry hook names:
-  `loadSavegame` (roster saves) and `tickConditions` (market). The interpreter fires entry hooks and replacements on
-  a patched page too (`dirty_ram_interp.c:3281`), so this is listed, not excluded; Task 5's runs must confirm both.
+  (`lui at,0x9F00`). The old gate, an EVO_REQ lui at 0x800E2610, is now a core retarget that reads 0x9F00 whenever
+  the core is on, roster or not, and Task 6 removes it. `dw_roster_flags.c`, `dw_market.c` and the verify tools
+  follow `ROSTER_DETECT_LUI_VADDR`.
+- **Core patches in hooked functions.** Core patches fall in five functions a `game.toml` entry hook names:
+  `loadMMD`, `loadMMDAsync` and `getEntityModelComponent` (the roster's 114→115 remap), `loadSavegame` (roster
+  saves) and `tickConditions` (market). The interpreter fires entry hooks on a patched page too
+  (`dirty_ram_interp.c:3281`), so these are listed, not excluded; Task 5's runs must confirm all five.
 - **Not runnable alone.** The manifest names the plugin `dw.content` (Task 5); until it is registered the plan
   refuses ("trusted plugin is unavailable"), and nothing allocates or fills the arena.
 

@@ -123,33 +123,22 @@ WANT = {
     ("EVL", "EVO_GAINS"): 1, ("EVL", "RAISE"): 1, ("TRN", "RAISE"): 3, ("TRN2", "RAISE"): 3,
     ("TRN", "TRAIN_ANIM"): 5, ("TRN2", "TRN2_ANIM"): 3, ("STD", "STD_GLYPH"): 6, ("STD", "STD_ICONS"): 4,
 }
-# Of those, the sites inside EXCLUDE: {(image, table): sites}.
-WANT_EXCLUDED = {
-    ("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 3,     # the four evolution choosers
-    ("EXE", "MMD_NAMES"): 4,                                     # loadMMD x2, loadMMDAsync, applyMMD
-    ("EXE", "VBALL_SOUND"): 2,                                   # loadDigimonSounds, readVBALLSection
-}
+# Of those, the sites inside EXCLUDE: {(image, table): sites}. Empty while EXCLUDE is.
+WANT_EXCLUDED = {}
 
-# Functions a later task replaces (main executable; decomp symbols). Patching inside one would stop its replacement
-# or hook from running (dw_evolution.c:9-31), and the replacement reads the arena directly.
-EXCLUDE = [
-    ("getFreshEvolutionTarget", 6, "evolution chooser"),
-    ("getInTrainingEvolutionTarget", 6, "evolution chooser"),
-    ("getRookieEvolutionTarget", 6, "evolution chooser"),
-    ("getChampionEvolutionTarget", 6, "evolution chooser"),
-    ("loadMMD", 8, "model reader"),
-    ("getEntityModelComponent", 8, "model reader"),
-    ("loadMMDAsync", 8, "model reader"),
-    ("applyMMD", 8, "model reader"),
-    ("loadDigimonTexture", 8, "texture reader"),
-    ("loadDigimonSounds", 8, "voice reader (VBALL)"),
-    ("readVBALLSection", 8, "voice reader (VBALL)"),
-    ("loadPartnerSounds", 8, "voice reader (VLALL)"),
-    ("loadVLALL", 8, "voice reader (VLALL)"),
-]
+# Functions a native replacement has taken over (main executable; decomp symbols): [(name, task, why)]. A function's
+# retargets are excluded only in the commit that replaces it, which adds it here and its sites to WANT_EXCLUDED:
+#   Task 6: getFreshEvolutionTarget, getInTrainingEvolutionTarget, getRookieEvolutionTarget, getChampionEvolutionTarget
+#   Task 8: whichever model, texture and voice readers it replaces (loadMMD, getEntityModelComponent, loadMMDAsync,
+#           applyMMD, loadDigimonTexture, loadDigimonSounds, readVBALLSection, loadPartnerSounds, loadVLALL are the
+#           candidates the measuring pass names)
+# THE INVARIANT (dw_evolution.c:29-31) is asserted against whatever the list holds: no patch lands inside one.
+EXCLUDE = []
 
 # Species ceilings (docs/investigations/2026-11-22-dw15-digimon-import.md, "Byte-size assumptions"): {va: stock word}.
-# Raised to 0xFF, except where EXCLUDE leaves them to the replacement, or CEILING_HELD keeps stock parity.
+# Raised to 0xFF, except where EXCLUDE leaves them to the replacement, or CEILING_HELD keeps stock parity. The four
+# 0xB4 ones are harmless for stock content: every stock type is below 0xB4 either way, so only an id of 180 or more,
+# which no stock content passes, takes a different branch.
 CEILINGS = {
     0x800A1F98: 0x2A2100B4,    # loadMMD                 slti at,s1,0xB4
     0x800A258C: 0x288100B4,    # getEntityModelComponent slti at,a0,0xB4

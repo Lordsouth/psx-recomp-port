@@ -95,6 +95,90 @@ replace = "14 80 63 24"
 [[patch]]
 feature = "core"
 target = "main_exe"
+address = 0x800A1F98
+expected = "b4 00 21 2a"
+replace = "ff 00 21 2a"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A2120
+expected = "12 80 02 3c"
+replace = "01 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A2128
+expected = "9c d1 42 24"
+replace = "d0 b7 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A22F8
+expected = "12 80 02 3c"
+replace = "01 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A2300
+expected = "9c d1 42 24"
+replace = "d0 b7 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A258C
+expected = "b4 00 81 28"
+replace = "ff 00 81 28"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A2840
+expected = "b4 00 01 2a"
+replace = "ff 00 01 2a"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A2930
+expected = "12 80 02 3c"
+replace = "01 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A293C
+expected = "9c d1 42 24"
+replace = "d0 b7 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A2A70
+expected = "b4 00 21 2a"
+replace = "ff 00 21 2a"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A2B8C
+expected = "12 80 02 3c"
+replace = "01 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800A2B94
+expected = "9c d1 42 24"
+replace = "d0 b7 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
 address = 0x800A3FA8
 expected = "13 80 02 3c"
 replace = "01 9f 02 3c"
@@ -1439,6 +1523,20 @@ replace = "f8 1b 42 24"
 [[patch]]
 feature = "core"
 target = "main_exe"
+address = 0x800C659C
+expected = "12 80 02 3c"
+replace = "01 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800C65A0
+expected = "40 7f 42 24"
+replace = "d0 bd 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
 address = 0x800D31B0
 expected = "13 80 06 3c"
 replace = "01 9f 06 3c"
@@ -1621,6 +1719,34 @@ replace = "18 80 42 24"
 [[patch]]
 feature = "core"
 target = "main_exe"
+address = 0x800E25C8
+expected = "13 80 02 3c"
+replace = "00 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E25CC
+expected = "6c b6 42 24"
+replace = "d0 72 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2610
+expected = "13 80 02 3c"
+replace = "00 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2614
+expected = "06 ac 42 24"
+replace = "1a 00 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
 address = 0x800E26E4
 expected = "13 80 03 3c"
 replace = "00 9f 03 3c"
@@ -1673,6 +1799,230 @@ target = "main_exe"
 address = 0x800E2B44
 expected = "d0 b2 42 24"
 replace = "e0 37 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2BEC
+expected = "13 80 02 3c"
+replace = "00 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2BF4
+expected = "6c b6 42 24"
+replace = "d0 72 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2C44
+expected = "13 80 02 3c"
+replace = "00 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2C48
+expected = "06 ac 42 24"
+replace = "1a 00 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2CA4
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2CAC
+expected = "ee ab 84 24"
+replace = "02 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2D08
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2D0C
+expected = "f0 ab 84 24"
+replace = "04 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2D68
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2D6C
+expected = "f2 ab 84 24"
+replace = "06 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2DA8
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2DAC
+expected = "f4 ab 84 24"
+replace = "08 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2DE8
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2DEC
+expected = "f6 ab 84 24"
+replace = "0a 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2E28
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2E2C
+expected = "f8 ab 84 24"
+replace = "0c 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2F40
+expected = "13 80 02 3c"
+replace = "00 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2F48
+expected = "6c b6 42 24"
+replace = "d0 72 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2F98
+expected = "13 80 02 3c"
+replace = "00 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2F9C
+expected = "06 ac 42 24"
+replace = "1a 00 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E2FF8
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E3000
+expected = "ee ab 84 24"
+replace = "02 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E305C
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E3060
+expected = "f0 ab 84 24"
+replace = "04 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E30BC
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E30C0
+expected = "f2 ab 84 24"
+replace = "06 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E30FC
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E3100
+expected = "f4 ab 84 24"
+replace = "08 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E313C
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E3140
+expected = "f6 ab 84 24"
+replace = "0a 00 84 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E317C
+expected = "13 80 04 3c"
+replace = "00 9f 04 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E3180
+expected = "f8 ab 84 24"
+replace = "0c 00 84 24"
 
 [[patch]]
 feature = "core"
@@ -1799,6 +2149,20 @@ target = "main_exe"
 address = 0x800E8854
 expected = "d0 ce 63 24"
 replace = "1c 80 63 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E8FF8
+expected = "12 80 02 3c"
+replace = "01 9f 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800E8FFC
+expected = "40 7f 42 24"
+replace = "d0 bd 42 24"
 
 [[patch]]
 feature = "core"
