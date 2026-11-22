@@ -1,0 +1,15 @@
+# A pack. Put this folder in <game folder>/mods/packs/.
+# docs/CONTENT.md explains every field.
+format = 1
+id = "example"
+name = "Example pack"
+version = "1.0.0"
+author = "Your name"
+content_system = "1.0"
+load_after = []
+
+# A pack this one needs, with the versions it works with:
+# [[depends]]
+# id = "other.pack"
+# version = ">=1.0.0, <2.0.0"
+# optional = false

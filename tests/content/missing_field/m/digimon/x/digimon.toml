@@ -1,0 +1,31 @@
+format = 1
+level = "rookie"
+type = "data"
+special = ["fire"]
+radius = 80
+height = 250
+weight = 20
+moves = [2, 0]
+model = "stock:model/agumon"
+texture = "stock:texture/agumon"
+
+[raise]
+hunger_hours = [7, 12, 18]
+energy_cap = 30
+energy_threshold = 15
+energy_usage = 5
+poop_timer = 24
+poop_size = 6
+favorite_food = 0
+sleep_cycle = 2
+favored_region = 1
+training_type = 0
+view_x = 0
+view_y = 100
+view_z = -400
+
+[training_anims]
+offense = 46
+offense_hit_frame = 10
+mp = 46
+mp_hit_frame = 10

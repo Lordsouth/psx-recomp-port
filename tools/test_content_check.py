@@ -1,0 +1,144 @@
+"""Tests for content_check, the pack validator (docs/CONTENT.md).
+
+Build first:  cmake --build build-debug --target content_check content_check_test
+Run:          python tools/test_content_check.py
+Each tests/content/<case>/ is a packs folder (what <exe>/mods/packs holds).
+CONTENT_CHECK_DIR overrides where the two executables are looked for.
+"""
+import filecmp
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+FIX = os.path.join(ROOT, "tests", "content")
+BIN = os.environ.get("CONTENT_CHECK_DIR", os.path.join(ROOT, "build-debug"))
+EXE = ".exe" if os.name == "nt" else ""
+CHECK = os.path.join(BIN, "content_check" + EXE)
+CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
+
+DIGIMON_REQUIRED = {"format", "name", "level", "type", "special", "radius", "height", "weight",
+                    "moves", "raise", "training_anims", "model", "texture"}
+
+
+def run(exe, *args):
+    if not os.path.isfile(exe):
+        raise AssertionError("%s is not built (cmake --build build-debug --target content_check content_check_test)"
+                             % exe)
+    p = subprocess.run([exe] + list(args), capture_output=True, text=True, encoding="utf-8")
+    return p.returncode, p.stdout.splitlines(), p.stderr
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def check(case, exe=CHECK):
+    return run(exe, "check", os.path.join(FIX, case))
+
+
+class Check(unittest.TestCase):
+    def test_good(self):
+        code, out, err = check("good")
+        self.assertEqual(code, 0, out + [err])
+
+    def test_bad_type(self):
+        code, out, _ = check("bad_type")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 1, out)
+        self.assertTrue(out[0].startswith("bad_type/digimon/x/digimon.toml:level: "), out)
+
+    def test_bad_key_top_and_nested(self):
+        code, out, _ = check("bad_key")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["k/digimon/x/digimon.toml:colour: unknown key",
+                               "k/digimon/x/digimon.toml:stats.luck: unknown key"])
+
+    def test_missing_field(self):
+        code, out, _ = check("missing_field")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["m/digimon/x/digimon.toml:name: missing required field"])
+
+    def test_future_version(self):
+        code, out, _ = check("future_version")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["f1/pack.toml:content_system: needs content system 2.0, this port has 1.0",
+                               "f2/pack.toml:content_system: needs content system 1.1, this port has 1.0"])
+
+    def test_dup_key(self):
+        code, out, _ = check("dup_key")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["a/pack.toml:id: pack id 'same.pack' is also used by: b",
+                               "b/pack.toml:id: pack id 'same.pack' is also used by: a"])
+
+    def test_bad_values(self):
+        code, out, _ = check("bad_values")
+        self.assertEqual(code, 1)
+        where = "v/digimon/x/digimon.toml:"
+        fields = [line[len(where):].split(":")[0] for line in out]
+        self.assertTrue(all(line.startswith(where) for line in out), out)
+        # one line per problem, every problem in the file reported
+        self.assertEqual(sorted(fields), ["model", "moves", "special", "stats.hp", "texture"], out)
+
+    def test_missing_folder_is_no_packs(self):
+        code, out, _ = run(CHECK, "check", os.path.join(FIX, "does_not_exist"))
+        self.assertEqual(code, 0, out)
+
+
+class Schema(unittest.TestCase):
+    def test_digimon_schema_lists_required(self):
+        code, out, err = run(CHECK, "schema", "digimon")
+        self.assertEqual(code, 0, err)
+        doc = json.loads("\n".join(out))
+        self.assertEqual(set(doc["required"]), DIGIMON_REQUIRED)
+        for name in DIGIMON_REQUIRED:
+            self.assertIn(name, doc["properties"])
+        self.assertFalse(doc["additionalProperties"])
+
+    def test_pack_schema(self):
+        code, out, err = run(CHECK, "schema", "pack")
+        self.assertEqual(code, 0, err)
+        doc = json.loads("\n".join(out))
+        self.assertEqual(set(doc["required"]), {"format", "id", "version", "content_system"})
+
+
+class Template(unittest.TestCase):
+    def test_new_matches_good_fixture_and_doc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = os.path.join(tmp, "example")
+            code, _, err = run(CHECK, "new", pack, "example")
+            self.assertEqual(code, 0, err)
+            code, out, err = run(CHECK, "check", tmp)
+            self.assertEqual(code, 0, out + [err])
+            good = os.path.join(FIX, "good", "example")
+            for rel in ("pack.toml", os.path.join("digimon", "example", "digimon.toml")):
+                self.assertTrue(filecmp.cmp(os.path.join(pack, rel), os.path.join(good, rel), shallow=False), rel)
+                self.assertIn(read(os.path.join(pack, rel)), read(os.path.join(ROOT, "docs", "CONTENT.md")), "docs/CONTENT.md must show %s exactly as content_check new writes it" % rel)
+
+    def test_new_refuses_reserved_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, _ = run(CHECK, "new", os.path.join(tmp, "p"), "stock")
+            self.assertNotEqual(code, 0)
+
+
+class TestTypes(unittest.TestCase):
+    """test_widget exists only in content_check_test: the registry is type-generic."""
+
+    def test_widget_validated(self):
+        code, out, _ = check("widget", CHECK_TEST)
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["w/test_widget/one/widget.toml:count: 99 is out of range 0..9"])
+
+    def test_widget_schema_only_in_test_build(self):
+        code, out, _ = run(CHECK_TEST, "schema", "test_widget")
+        self.assertEqual(code, 0)
+        json.loads("\n".join(out))
+        code, _, _ = run(CHECK, "schema", "test_widget")
+        self.assertNotEqual(code, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

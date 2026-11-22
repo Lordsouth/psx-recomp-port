@@ -1197,6 +1197,25 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
      in this build. If it is ever on, `dw.content` must allocate once and
      reuse the block.
 
+#### The schema and `content_check` (Task 2)
+
+- **One table.** `content/content_schema.cpp` defines every content type's fields once (`content_types()`), each with
+  its decomp source. The validator (`content_check_packs`) and the JSON Schema (`content_json_schema`) both read it.
+  The modder-facing field list is `docs/CONTENT.md`.
+- **Shared sources.** `content_check` is `content_schema.cpp` plus `content/content_check.cpp`, which holds only
+  `main`. The `dw.content` plugin compiles `content_schema.cpp` (and the later `content/*.cpp`), never
+  `content_check.cpp`. toml11 is the runtime's header-only copy (`psxrecomp/recompiler/lib/toml11`), parsed from an
+  `std::ifstream` opened on `fs::u8path`. Every parse and lookup sits in a `try`, and nothing prints.
+- **The walk is the fingerprint's walk.** `content_check_packs` lists files with the same
+  `recursive_directory_iterator` + `is_regular_file` loop as `folder_content_sha256`. Pack folders, content folders
+  and asset-file existence all come from that one list. So file symlinks count, directory symlinks are skipped, and
+  the checked set is the hashed set. Changing either loop means changing both (CONTENT.md has the OS-clutter
+  proposal).
+- **Test types.** `content_check_test` is the same sources built with `CONTENT_TEST_TYPES`, which adds `test_widget`.
+  `tools/test_content_check.py` runs both executables against `tests/content/` (packs folders, keys only). The test
+  also requires that `content_check new` writes byte for byte what `tests/content/good/` holds, and the same text as
+  CONTENT.md's example. `tests/content/**` is `-text` in `.gitattributes`.
+
 ---
 
 ## 4. Mod packages

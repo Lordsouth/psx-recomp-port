@@ -1,2 +1,5 @@
 # Hashed by tools/verify_setup_package.py: keep these byte-exact on every checkout.
 mods/preloaded/packages/*/*/licenses/* -text
+
+# content_check compares fixture bytes with what `content_check new` writes.
+tests/content/** -text

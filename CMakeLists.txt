@@ -81,3 +81,16 @@ foreach(_PSX_RUNTIME_CONFIG game.toml game_options.toml)
             VERBATIM)
     endif()
 endforeach()
+
+# content_check: the modders' pack validator (docs/CONTENT.md). Built from the
+# same content/ sources the dw.content plugin compiles (content_check.cpp only
+# adds main), with the runtime's header-only toml11. content_check_test adds the
+# fixture-only test_widget type (tools/test_content_check.py).
+foreach(_content_check content_check content_check_test)
+    add_executable(${_content_check}
+        "${CMAKE_CURRENT_SOURCE_DIR}/content/content_schema.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/content/content_check.cpp")
+    target_include_directories(${_content_check} PRIVATE "${PSXRECOMP_ROOT}/recompiler/lib/toml11")
+    target_compile_features(${_content_check} PRIVATE cxx_std_17)
+endforeach()
+target_compile_definitions(content_check_test PRIVATE CONTENT_TEST_TYPES)

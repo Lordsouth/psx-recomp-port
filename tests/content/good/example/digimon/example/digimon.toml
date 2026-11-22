@@ -1,0 +1,80 @@
+# One Digimon. The folder name is its key: example:digimon/example
+# docs/CONTENT.md explains every field.
+format = 1
+
+name = "Examplemon"
+level = "rookie"              # fresh, in_training, rookie, champion, ultimate
+type = "vaccine"              # data, vaccine, virus
+special = ["fire", "battle"]  # 1 to 3 of: fire, battle, air, earth, ice, mech, filth
+radius = 80
+height = 250
+weight = 20
+lifespan = 360                # hours
+drop_item = 0                 # a stock item id or an item key
+drop_chance = 50              # percent
+
+# Stock move ids or move keys. With the finisher, 16 at most.
+moves = [2, 0, 4, 5, 3]
+finisher = 59
+
+# Each is a file in this folder or a stock asset key.
+model = "stock:model/agumon"
+texture = "stock:texture/agumon"
+voice = "stock:voice/agumon"
+
+egg = false
+starter = false
+
+[stats]
+hp = 800
+mp = 600
+off = 80
+def = 60
+speed = 70
+brains = 70
+
+[raise]
+hunger_hours = [7, 12, 18]
+energy_cap = 30
+energy_threshold = 15
+energy_usage = 5
+poop_timer = 24
+poop_size = 6
+favorite_food = 0             # a stock item id or an item key
+sleep_cycle = 2               # 0 to 7
+favored_region = 1
+training_type = 0             # 0 to 4
+view_x = 0                    # where the model stands on the status screen
+view_y = 100
+view_z = -400
+item_take_distance = 10
+
+[training_anims]
+offense = 46
+offense_hit_frame = 10
+mp = 46
+mp_hit_frame = 10
+
+[evolution]
+from = ["stock:digimon/koromon"]
+into = ["stock:digimon/greymon"]
+
+[evolution.requirements]      # leave a field out and it is not checked
+previous_form = "stock:digimon/koromon"
+care_mistakes = 3
+care_mistakes_is_max = true
+weight = 20
+discipline = 50
+battles = 0
+techs = 10
+
+[gains]
+hp = 1000
+mp = 1000
+off = 100
+def = 100
+speed = 100
+brains = 100
+
+[chart]
+hidden = false
