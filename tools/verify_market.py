@@ -37,6 +37,8 @@
                pending_paid: a paid request still waiting (pstat 92 = 3 with a pick, game time stopped so the hook
                  holds): his talk says so and ends, sends no request 1 and shows no box; his script's end restarts game
                  time and the pick evolves.
+               own_line (1.5): the card's Rookie buys 1.5's first own Champion (id 180+) through the picker and gets
+                 exactly what the natural evolution from the same start gives.
                sukamon_backup: pstat 5, the backups and the virus bar poisoned first; bought Sukamon from the Rookie,
                  the backups are the Rookie and its stats, the bar 0; cured as partner.c:1154 does (target pstat 5,
                  partner state 13), it is that Rookie with EVL_scaleBaseStats' stats from those backups.
@@ -109,7 +111,7 @@ MAPHEAD_SCRIPT_PTR, SCRIPT_OFFSET_PTR = 0x80134FAC, 0x80134FB0   # the buffers b
 TABLE_GAP = 0x61A8                                               # MAPHEAD's buffer: the table follows it
 SPIKE = ("market", "spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets")
 ROUTE = ("walk", "saves", "off", "fights", "boss", "measure", "item_ultimates")
-CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "pending_paid", "sukamon_backup")
+CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "pending_paid", "own_line", "sukamon_backup")
 GAMETIME_RUNNING = 0x80134E20               # i8 IS_GAMETIME_RUNNING: 0 holds dw_market.c's hook (stopGameTime)
 ROSTER15_GATE = (0x801F0D44, 0x1020000D)    # roster-15's setDigimonRaised word, live (dw_market.c ROSTER15_*)
 SEQ_FONT, SEQ_TRACK, PREDEFINED = 0x80134D96, 0x80134D98, 0x80134E84   # CURRENT_SEQ_FONT, _TRACK (i16); IS_PREDEFINED_BATTLE
@@ -124,7 +126,7 @@ TAMER_LEVEL, SYNC_BIT = TAMER + 0x38, 0x80134E30   # TAMER_ENTITY.tamerLevel; SO
 EVL_SITE, EVL_STOCK, EVL_FIXED = next(w for i, _n, _d, w in BUGFIXES if i == "evo-item-fix")[0][1:4]
 EVL_BRANCH = 0x10430002                     # beq v0,v1,+2 just before the site: EVL_REL.BIN is resident (verify_bugfixes.py)
 EVO_PATHS = {"stock": (0x8012B66C, 62, 11, 5, "<6b"), "roster": (ARENA + OFF_EVO_PATHS, 180, 11, 5, "<6b"),
-             "dw15": (0x8008CF20, 179, 24, 10, "<7h"), "dw15_roster": (0x8008CF20, 179, 24, 10, "<7h")}
+             "dw15": (0x8008CF20, 254, 24, 10, "<7h"), "dw15_roster": (0x8008CF20, 254, 24, 10, "<7h")}
 # EVOLUTION_PATHS: base, rows, row bytes, the targets' offset and format, read [type - 1] (1.5: docs/INTERNALS.md 4.4)
 ITEM_PARA = 0x801269DC                      # 32 B per item, name first
 VIRUS, SUKA_BACKUP = PARA + 0x1E, PARA + 0x76   # PARTNER_PARA.virusBar; sukaBackupHP, MP, Off, Def, Speed, Brain
@@ -482,7 +484,7 @@ class Spike:
         self.check(all(len(q) == 3 for q in pages[:-1]) and len(pages[-1]) == (n % 3 or 3) and page == pages[0],
                    "page_wrap: full pages, then %d on the last; More past it shows page 1 %s" % (len(pages[-1]), page))
         base, nrows, size, at, fmt = EVO_PATHS[self.setup]
-        lv = lambda t: self.level(t) if 0 < t < 180 else 0
+        lv = lambda t: self.level(t) if 0 < t < (0xFF if self.setup.startswith("dw15") else 180) else 0
         natural = sorted({t for s_ in range(1, nrows + 1) if lv(s_) == level and s_ in self.lst(level)
                           for t in struct.unpack(fmt, self.g.d.read(base + (s_ - 1) * size + at, struct.calcsize(fmt)))
                           if lv(t) == level + 1})
@@ -613,6 +615,31 @@ class Spike:
                    "pending_paid: he says %r and ends (a box shown %s), no request 1 sent (pstat 93 %#x, marker 0x55), "
                    "purse and bag as before" % (self.spec["lines"].get("busy"), box, self.pstat(93)))
         self.evolved(pick)
+
+    def own_line(self):
+        """1.5 only: the card's Rookie buys the first of 1.5's own Champions (id 180 and up) through the picker, and
+        comes out exactly as the same evolution started the natural way (from the same savestate) does, and as the
+        formula against the row 1.5's EVL reads."""
+        if not self.setup.startswith("dw15"):
+            print("SKIP own_line: 1.5 only", flush=True)
+            return
+        level, lst = self.level(self.cur()), self.lst(self.level(self.cur()) + 1)
+        own = next(t for t in lst if t >= 180)
+        self.force(own)
+        natural = self.stats()
+        self.g.savestate("load", 1)
+        self.g.settle()
+        self.g.advance(60)
+        self.stock_up(level)
+        self.to_picker(level)
+        i = lst.index(own)
+        target = self.pick_at(i // 3, i % 3)
+        before = dict(stats=self.stats(), gains=self.gains(target), cur=self.cur())
+        self.confirm(target, 0, wait=False)
+        self.evolved(target)
+        self.gains_arrived(target, before)
+        self.check(target == own and self.stats() == natural, "own_line: bought %d (1.5's own) through the picker, %s, "
+                   "as the natural evolution from the same start gives %s" % (target, self.stats(), natural))
 
     def sukamon_backup(self):
         rookie, pre = self.cur(), self.stats()

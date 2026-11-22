@@ -145,7 +145,7 @@ feature = "market"
 target = "disc_user"
 offset = 308936704
 file = "assets/bmbr1.dg"
-sha256 = "9bf9bf0c4dbfe029bc1931806529e238910a629e3bef54480c34d6c689a60e20"
+sha256 = "8737560915df7368440d47096e949241c9d3378520dbc741c8e566bbbacda1a6"
 
 # MAP_ENTRIES[244] = BMHD1
 [[patch]]
@@ -536,7 +536,7 @@ feature = "market-15"
 target = "disc_user"
 offset = 308936704
 file = "assets/bmbr1.dg"
-sha256 = "9bf9bf0c4dbfe029bc1931806529e238910a629e3bef54480c34d6c689a60e20"
+sha256 = "8737560915df7368440d47096e949241c9d3378520dbc741c8e566bbbacda1a6"
 
 # copied
 [[patch]]

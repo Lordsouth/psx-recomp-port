@@ -59,6 +59,7 @@ class Disc:
     """The user's image: files by name, and the EXE by RAM address. The table addresses are class attributes, so a
     subclass can read a disc that moved them (gen_market.py's Disc15)."""
     species_at, files_at, ot_at, ot_max = SPECIES, SPECIES_FILES, ORIGINAL_TYPES, 0xB0
+    efe_max = 176                    # a species list's highest type; past it the pattern matched something else
 
     def __init__(self, path):
         self.f = open(path, "rb")
@@ -102,7 +103,7 @@ class Disc:
         """The species lists of a move's EFE script: EFEDAT.EFE's 10 sectors at move * 10 (src/main/efe.c:1043-1049),
         script words from +0x34. BTL_checkTechCompatibility is sub-op 0 (word 0x000E) and pops the list that the op
         before it pushed: 0x0C, offset, nonzero (from the script head) (src/btl/battle_effect.c:4660-4678,4782-4796).
-        A list is 10-byte entries, i16 type first, ended by a negative type. Lists with an entry above 176 are not
+        A list is 10-byte entries, i16 type first, ended by a negative type. Lists with an entry above efe_max are not
         species lists (a false match of the pattern) and are left out."""
         lba = self.files["EFEDAT.EFE"][0]
         b = b"".join(sector(self.f, lba + move * 10 + k) for k in range(10))
@@ -114,7 +115,7 @@ class Disc:
                 while 0 <= q < len(b) - 2 and struct.unpack_from("<h", b, q)[0] >= 0:
                     types.append(struct.unpack_from("<h", b, q)[0])
                     q += 10
-                if types and max(types) <= 176:
+                if types and max(types) <= self.efe_max:
                     out.append(types)
         return out
 

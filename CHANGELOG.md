@@ -18,9 +18,11 @@ old server vault. Beat him and he pays a one-time haul, then moves to a back roo
 behind the door in the Secret Item Shop's left wall. There he sells your partner an
 evolution to any Digimon of the next stage you can raise, for bits and items, with
 the full stat gains of a natural evolution. On Digimon World 1.5 it switches to a 1.5
-edition by itself, which sells from 1.5's own tables. On 1.5 without the Expanded
-Roster he does not sell Panjyamon, Gigadramon or MetalEtemon: 1.5 records those as
-raised on treasure-chest flags, so buying one would mark a chest as opened.
+edition by itself, which sells from 1.5's own tables, Veemon and 1.5's own new lines
+(Guilmon, Renamon, Wormmon, ExVeemon, Angewomon and the rest) included; only Glimhigh
+is left out. On 1.5 without the Expanded Roster he does not sell Panjyamon, Gigadramon
+or MetalEtemon: 1.5 records those as raised on treasure-chest flags, so buying one
+would mark a chest as opened.
 
 ---
 

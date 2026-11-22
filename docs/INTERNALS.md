@@ -862,7 +862,8 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     table, whose bytes read as targets 25, 85, -128, 105, -62: aged to evoTimer 150 with Vegiemon's requirements met, a
     stock Panjyamon evolved sideways into Vegiemon (25), a Champion. So it is sold only with the roster on. The level
     lui/addiu tells the editions apart (0x8012CED1 stock, 0x801F431D on 1.5; anything else sells nothing). On 1.5 the
-    bound is `MARKET_DW15_BOUND`, every id (1.5's partner tables hold 384 types, 4.4), and the deny list is
+    bound is `MARKET_DW15_BOUND` 0xFF (ids a byte pick holds below the pages' end mark; the plugin's lists are
+    `MAX_ID` long), and the deny list is
     `k_market_deny_dw15`, or `k_market_deny_dw15_roster` while roster-15 is live: the word at 0x801F0D44, in 1.5's
     `setDigimonRaised`, reads 0x1020000D only after roster-15's rewrite (`gen_roster_dw15.SET_NEW[1]`; plain 1.5 holds
     0x1020000A). The stock roster's 0x9F00 gate reads 0x3C028009 on 1.5, so it never fires there.
@@ -882,14 +883,17 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     1.5's `setDigimonRaised` banks 63-179 at 0x262 + species, so Panjyamon, Gigadramon and MetalEtemon would set
     0x2A1-0x2A3, treasure chests in 1.5's scripts (`scan_trigger_ids.scan` over 1.5's DG.SCN and MAPHEAD.SCN); roster-15
     moves 63-113 to 0x296 + species, clear of them. Ids below 63 keep the stock band 0x200 + species, which scripts test
-    by design (script 159 tests Drimogemon's), so it is not held against them. Plain 1.5 sells 9 Rookies, 29 Champions
-    and 15 Ultimates (stock's lists less 64 and 65), and with roster-15 30, 53 and 21 (the roster's, less Machinedramon,
-    whose slot is Veemon). Veemon (114) has no gains row on 1.5 and is not sold. The generator asserts no roster species
-    is denied with roster-15 and every target 1.5's natural evolution reaches from a species sold (1.5's `EVO_PATHS`,
-    24 B rows, seven i16 at +10) is sold. 1.5's own lines sit at ids 180 and up (180-222, 240, 300; 1.5's `DIGIMON_DATA` holds 384): as buyers
-    `partner_level()` reads their level up to id 0xFF (pstat 5, Sukamon's backup, is a byte), so an ExVeemon or a Guilmon
-    buys from the lists; they are not sold (a pick is a byte pstat below the 0xFF end mark, and the setter switch stops at
-    180), and the generator asserts no species sold reaches one naturally.
+    by design (script 159 tests Drimogemon's), so it is not held against them; for 180 and up `setDigimonRaised` (1.5's
+    and roster-15's) returns before writing anything. The trigger scan must decode with no error but an undispatched
+    opcode (the game pauses there too); `raw_scan` was tried and over-reports (0x2FD, 0x301, 0x305 in data). 1.5's own
+    lines (180-222, 240; Glimhigh, 300, needs two bytes and is out) are read like the rest: their MMDs through 1.5's
+    file table at 0x801F1000 (no ISO directory names them), their EFE lists with types up to 0x17F (`efe_max`). What
+    1.5's natural evolution reaches, followed on from every species with a row, counts as runnable as 1.5 ships it:
+    Veemon (114) has no row (EVL reads row 3 for 66-179), ExVeemon's finisher 92 is on no list of its type. Plain 1.5
+    sells 10 / 11 / 24 / 41 / 17 per level, with roster-15 10 / 11 / 45 / 65 / 23; left out are 63-65 (plain only),
+    the roster's ids without roster-15, 115-179 but Veemon, and the Angewomon copies 217-219. The generator asserts no
+    roster species is denied with roster-15, every natural target of a species sold is sold and below 0xFF, and every
+    id sold is below `PICK_TOP` 241, which the talk's setter switch covers (BMBR1.DG 6,838 B, four sectors).
   - The script (`gen_market.service_talk`, a small label assembler `asm`) shows `PAGE` names (3; `MARKET_PAGE` in the
     plugin, asserted equal) and "More" under owner 0xFF: a box holds 4 entries without a speaker (GAME.md 4.5). A short
     page takes a 2- or 1-name box, chosen by IFs on pstats 96 and 97 == 0xFF, so `07` never names an empty entry. A pick

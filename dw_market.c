@@ -69,7 +69,8 @@
 #define HOST_ROW 42                   /* GCAN07, the hideout's host: tools/gen_market.py's HOST (it asserts this) */
 
 #define SUKAMON 0x27
-#define N_SPECIES 0xB4                /* loadMMD rejects type >= 0xB4, and the roster grows its tables to it */
+#define N_SPECIES 0xB4                /* stock's loadMMD rejects type >= 0xB4, and the roster grows its tables to it */
+#define MAX_ID 0xFF                   /* a pick is a byte pstat and 0xFF ends a page: 1.5 sells up to 254 */
 #define DD_STRIDE 0x34u
 #define DD_LEVEL 0x1Du
 
@@ -94,24 +95,23 @@ static int has(const uint8_t* ids, int n, uint32_t s) {
 
 /* The species a partner at the level below may become: DIGIMON_DATA level == `level`, in id order, s >= 1, below the
  * running setup's partner-table bound (stock: MARKET_STOCK_BOUND with the roster off, plus k_market_allow, every id
- * with its relocation live; 1.5: MARKET_DW15_BOUND) and not in the edition's deny list (no gains row, missing anims, a
+ * below 0xB4 with its relocation live; 1.5: MARKET_DW15_BOUND, its own lines at 180-240 included) and not in the edition's deny list (no gains row, missing anims, a
  * move off every EFE list; on 1.5 also a raised flag on a trigger its scripts use). The partner's own species is a
  * level below, so it is never in it. Nothing on an executable that is neither. Returns how many, at most `max`. */
 static int next_level_list(uint8_t level, uint8_t* out, int max) {
     const uint32_t lv = level_base();
-    int open = (psx_mod_read_word(ROSTER_LUI) & 0xFFFFu) == 0x9F00u, ndeny = sizeof k_market_deny_stock, n = 0;
+    int ndeny = sizeof k_market_deny_stock, n = 0;
     const uint8_t* deny = k_market_deny_stock;
-    uint32_t bound = MARKET_STOCK_BOUND;
+    uint32_t bound = (psx_mod_read_word(ROSTER_LUI) & 0xFFFFu) == 0x9F00u ? N_SPECIES : MARKET_STOCK_BOUND;
     if (lv == DW15_LEVEL_BASE) {
         const int r15 = psx_mod_read_word(ROSTER15_GATE) == ROSTER15_LIVE;
         deny = r15 ? k_market_deny_dw15_roster : k_market_deny_dw15;
         ndeny = r15 ? (int)sizeof k_market_deny_dw15_roster : (int)sizeof k_market_deny_dw15;
         bound = MARKET_DW15_BOUND;
-        open = 0;
     } else if (lv != STOCK_LEVEL_BASE)
         return 0;
-    for (uint32_t s = 1; s < N_SPECIES && n < max; s++)
-        if ((open || s < bound || has(k_market_allow, sizeof k_market_allow, s)) && !has(deny, ndeny, s)
+    for (uint32_t s = 1; s < MAX_ID && n < max; s++)
+        if ((s < bound || has(k_market_allow, sizeof k_market_allow, s)) && !has(deny, ndeny, s)
             && psx_mod_read_byte(lv + s * DD_STRIDE) == level)
             out[n++] = (uint8_t)s;
     return n;
@@ -130,7 +130,7 @@ static void put_page(const uint8_t* list, int n, int first) {
 }
 
 static void market_vblank(void) {
-    uint8_t list[N_SPECIES];
+    uint8_t list[MAX_ID];
     /* A flee from a goon's predefined fight on BMHD1 lands on GCAN07, whose arrival leaves pstat 0xFA set (every market
      * screen's own arrival clears it): with no script running it is stale there, so the next fight is not hijacked. */
     if (psx_mod_game_started() && psx_mod_read_byte(CURRENT_SCREEN) == HOST_ROW && pstat(P_PREDEFINED) == 1
@@ -141,7 +141,7 @@ static void market_vblank(void) {
         return;
     const uint32_t cur = psx_mod_read_word(PARTNER_TYPE);
     const uint8_t level = partner_level();
-    const int n = level >= 1 && level <= 4 ? next_level_list(level + 1, list, N_SPECIES) : 0;
+    const int n = level >= 1 && level <= 4 ? next_level_list(level + 1, list, MAX_ID) : 0;
     if (req == 1) {
         set_pstat(P_RESULT, level == 5 ? 1 : cur == SUKAMON ? 2 : n == 0 ? 3 : 0);
         set_pstat(P_STAGE, level);
@@ -160,14 +160,14 @@ static void market_vblank(void) {
 
 static void market_tick_conditions(struct CPUState* cpu, uint32_t address) {
     (void)address;
-    uint8_t list[N_SPECIES];
+    uint8_t list[MAX_ID];
     if (pstat(P_REQ) != 3 || psx_mod_read_word(IS_SCRIPT_PAUSED) != 1 || psx_mod_read_byte(PARTNER_STATE) != 1
         || psx_mod_read_byte(TAMER_STATE) != 0 || psx_mod_read_byte(GAME_STATE) != 0
         || psx_mod_read_byte(GAMETIME_RUNNING) == 0 || psx_mod_read_word(FADE_PROTECTION) == 1)
         return;
     set_pstat(P_REQ, 0);
     const uint8_t target = pstat(P_PICK), level = partner_level();
-    const int n = level >= 1 && level <= 4 ? next_level_list(level + 1, list, N_SPECIES) : 0;
+    const int n = level >= 1 && level <= 4 ? next_level_list(level + 1, list, MAX_ID) : 0;
     if (!has(list, n, target)) {                       /* only a species the partner may buy now (0xFF never is) */
         psx_mod_counter_add("market.paid_pick_dropped", 1);
         return;

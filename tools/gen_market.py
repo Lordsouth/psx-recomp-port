@@ -101,7 +101,9 @@ ITEM_PSTAT = 80                       # 80..85: the stage's price items, for the
 PAGE = 3                              # names per box: 4 entries at most under no speaker (docs/GAME.md 4.5), less "More";
                                       # Triangle cancels (trigger 49 clear), and the yes/no and confirm boxes have a No.
                                       # dw_market.c's MARKET_PAGE agrees (asserted)
-N_SPECIES = 0xB4                      # a pick's switch covers every id loadMMD takes (species below 0xB4)
+N_SPECIES = 0xB4                      # every id stock's loadMMD takes (species below 0xB4)
+PICK_TOP = 241                        # a pick's switch covers ids below this: up to 240, 1.5's highest species below
+                                      # 0xFF, the pages' end mark (a pick is a byte pstat). main asserts every list fits
 # The partner-table bound with the Expanded Roster off: the type-indexed tables a partner reads cover types 1..62
 # (EVO_PATHS_DATA's 62 rows are read [type - 1] at levels 2-4, EVO_REQ_DATA's 63 [type]; RAISE and gains 66,
 # ITEM_TAKE 67 [type - 1], the training anims 68; docs/INTERNALS.md 4.1). EVO_CHART_BOXES (61) is read by the chart's
@@ -680,8 +682,8 @@ def service_talk(at, owner):
                                                            "never")
     p += [L("more")] + request(2, "next") + jump("page")
     for k in range(PAGE):
-        p += [L("slot%d" % k)] + switch(NAME_PSTAT + k, ["set%d" % sp for sp in range(N_SPECIES)] + ["never"])
-    for sp in range(N_SPECIES):
+        p += [L("slot%d" % k)] + switch(NAME_PSTAT + k, ["set%d" % sp for sp in range(PICK_TOP)] + ["never"])
+    for sp in range(PICK_TOP):
         p += [L("set%d" % sp), bytes([0x1E, 0, PICK_PSTAT, sp])] + jump("confirm")
     p += [L("confirm")] + say([CONFIRM[0], bytes([7, PICK_PSTAT]), CONFIRM[1]]) + choice(DO_IT, ["check", "never"], "never")
     p += [L("check")] + request(4, "valid") + if_eq(RESULT_PSTAT, 0, "pay") + jump("none")
@@ -781,7 +783,7 @@ GAINS_TABLE = 0x8012B2D0              # EVOLUTION_STATS_GAINS, 66 rows of 14 B o
 EVO_PATHS = 0x8012B66C                # EVOLUTION_PATHS, 62 rows of 11 B read [type - 1], .to[6] at +5
 
 
-def can_run(disc, rec=lambda t: t):
+def can_run(disc, rec=lambda t: t, top=N_SPECIES):
     """{t: (level, ok)} for every species of a level 1-5, read through its record rec(t): ok unless its MMD lacks an
     anim (missing_anims) or a move slot is on none of its move's EFE species lists (Disc.efe_lists also returns junk
     lists, for moves 36, 51 and 52 among others, so "on every list" would refuse stock partners such as Seadramon and
@@ -789,7 +791,7 @@ def can_run(disc, rec=lambda t: t):
     import gen_roster_mod as R
     efe = functools.lru_cache(None)(disc.efe_lists)
     out = {}
-    for t in range(1, N_SPECIES):
+    for t in range(1, top):
         sp = disc.species_row(rec(t))
         if sp["level"] not in (1, 2, 3, 4, 5):
             continue
@@ -829,16 +831,23 @@ def partner_lists(disc):
 DW15_BIN = os.path.normpath(os.path.join(ROOT, "..", "dw15-release", "patched", "digimon_world_1_5_test1.bin"))
 LOAD_MMD_FILES = (0x800A2120, 0x800A2128)   # loadMMD: lui v0 / addiu v0 of the species' MMD-name pointers
 GET_ORIGINAL_TYPE = 0x800D9A3C        # sltiu at,a0,bound at +8, lui v0 / addiu v0 of ORIGINAL_TYPES at +0x1C / +0x24
+DW15_TOP = 0xFF                       # 1.5 sells ids below this: a pick is a byte pstat and 0xFF ends a page
 
 
 class Disc15(Disc):
     """The 1.5 image through dw_tables.Disc: guest RAM after 1.5's entry stub (docs/INTERNALS.md 4.4) and the tables it
     moved, each read off 1.5's own code in partner_lists15: DIGIMON_DATA, the MMD names, ORIGINAL_TYPES and its bound."""
     species_at, files_at, ot_at, ot_max = 0x801F4300, 0x80120FD4, 0x801225A0, 0x17F
+    efe_max = 0x17F                   # 1.5's EFE scripts list its own types, up to its 384
 
     def __init__(self, path):
         super().__init__(path)
         self.ram = Exe(self.exe, RELOCATED)
+        k = 0                         # files no ISO directory names (1.5's own lines' MMDs, past the stock end): from
+        while struct.unpack("<2I", self.ex(0x801F1000 + 12 * k, 8)) != (0, 0):   # its file table (INTERNALS 4.4)
+            lba, size, name = struct.unpack("<3I", self.ex(0x801F1000 + 12 * k, 12))
+            self.files.setdefault(self.ex(name, 40).split(b"\0")[0].decode("ascii").split("\\")[-1], (lba, size))
+            k += 1
 
     def ex(self, addr, n):
         return self.ram.at(addr, n)
@@ -846,14 +855,21 @@ class Disc15(Disc):
 
 def partner_lists15(d, level_lui):
     """What dw_market.c sells on Digimon World 1.5, from its image: ({"dw15": deny, "dw15_roster": deny}, lists, the same
-    keys). 1.5 grew every partner table to 384 types (docs/INTERNALS.md 4.4), so every id is in bounds. A species of a
-    level 1-5 is denied when can_run fails on 1.5's own data, when it has no gains row in 1.5's table (1.5's own rows
-    hold ids 1-65; with roster-15 the roster's species too, which it writes there), or when the flag setDigimonRaised
-    sets for it lies past the stock raised band and is a trigger 1.5's scripts use (scan_trigger_ids over 1.5's DG.SCN
-    and MAPHEAD.SCN; in the stock band 0x200 + species, below 63, scripts read raised flags by design, as script 159
-    tests Drimogemon's): 1.5 banks species 63-179 at 0x262 + species, treasure-chest ids for 63-107, and roster-15 moves
-    63-113 to ROSTER_BANK + species. So plain 1.5 does not sell Panjyamon, Gigadramon or MetalEtemon (one bought would
-    mark a chest opened); with roster-15 it does."""
+    keys). 1.5 grew every partner table to 384 types (docs/INTERNALS.md 4.4) and keeps its own lines past the stock 180
+    (180-222, 240 and 300: Glimmon, ExVeemon, Guilmon, Renamon ...), so the bound is DW15_TOP: every id a byte pstat can
+    hold below the pages' 0xFF end mark, which leaves out Glimhigh (300). A species of a level 1-5 is denied when can_run
+    fails on 1.5's own data (its EFE lists keep 1.5's own types, Disc15.efe_max), when it has no gains row in 1.5's table
+    (1.5's own rows hold ids 1-65 and its lines past 179; with roster-15 the roster's species too, which it writes
+    there) and 1.5's own natural evolution does not reach it either (Veemon, 114, has no row of its own, but 1.5's
+    DemiVeemon evolves into it, and 1.5's EVL reads row 3 for every target 66-179). What 1.5's natural evolution reaches
+    is runnable by 1.5's own design, so can_run is not held against it: ExVeemon's finisher (move 92), for one, is on no
+    EFE list of its type, as 1.5 ships it. or when the flag setDigimonRaised sets for it lies past the stock raised band and is a trigger 1.5's scripts
+    use (scan_trigger_ids over 1.5's DG.SCN and MAPHEAD.SCN, asserted to decode with no error but an undispatched
+    opcode, where the game pauses the script too, so nothing past it runs; raw_scan is no help here, its 1C/1D pattern
+    hits 0x2FD, 0x301 and 0x305 in data; in the stock band 0x200 + species, below 63, scripts read raised flags by
+    design, as script 159 tests Drimogemon's): 1.5 banks species 63-179 at 0x262 + species, treasure-chest ids for 63-107, roster-15 moves
+    63-113 to ROSTER_BANK + species, and both return at once for 180 and up, writing no flag. So plain 1.5 does not sell
+    Panjyamon, Gigadramon or MetalEtemon (one bought would mark a chest opened); with roster-15 it does."""
     import gen_roster_mod as R
     import gen_roster_dw15 as R15
     from scan_trigger_ids import scan
@@ -863,26 +879,41 @@ def partner_lists15(d, level_lui):
     assert pair(*LOAD_MMD_FILES) == d.files_at, "1.5's MMD-name pointers moved"
     assert word(GET_ORIGINAL_TYPE + 8) == 0x28810000 + d.ot_max + 1 \
         and pair(GET_ORIGINAL_TYPE + 0x1C, GET_ORIGINAL_TYPE + 0x24) == d.ot_at, "1.5's getOriginalType changed"
-    assert [word(R15.SET_RAISED + 4 * k) for k in (0, 2, 4, 5)] == [0x2C8100B4, 0x2C81003F, 0x20820200, 0x20820262], \
-        "1.5's setDigimonRaised is not the bank this assumes"
-    raised = lambda t, roster: t + (0x200 if t < 63 else R15.ROSTER_BANK if roster and t < 114 else 0x262)
-    triggers = {r.tid for n in ("DG.SCN", "MAPHEAD.SCN") for r in scan(d.read(n))[0]}
-    rows = {t for t in range(N_SPECIES) if struct.unpack("<h", d.ex(R15.EVO_GAINS + 14 * t + 12, 2))[0] == t}
+    # setDigimonRaised: sltiu at,a0,180 / beq at,zero,<its jr ra> (180 and up write nothing), then the bank
+    sr = [word(R15.SET_RAISED + 4 * k) for k in range(13)]
+    assert sr[0] == 0x2C8100B4 and sr[1] >> 16 == 0x1020 and sr[2 + (sr[1] & 0xFFFF)] == 0x03E00008 \
+        and [sr[2], sr[4], sr[5]] == [0x2C81003F, 0x20820200, 0x20820262], "1.5's setDigimonRaised is not the bank this assumes"
+    assert R15.SET_NEW[:2] == [0x2C8100B4, 0x1020000D] and R15.SET_NEW[2 + 0xD] == 0x03E00008, \
+        "roster-15's setDigimonRaised must still write nothing for 180 and up"
+    raised = lambda t, roster: None if t >= N_SPECIES else t + (0x200 if t < 63 else R15.ROSTER_BANK if roster and t < 114 else 0x262)
+    triggers, odd = set(), []
+    for n in ("DG.SCN", "MAPHEAD.SCN"):
+        data = d.read(n)
+        refs, _, _, errors = scan(data, n)[:4]
+        triggers |= {r.tid for r in refs}
+        odd += [e for e in errors if "undispatched opcode" not in e]
+    assert not odd, "scan_trigger_ids could not decode 1.5's scripts: %s" % odd[:3]
+    rows = {t for t in range(DW15_TOP) if struct.unpack("<h", d.ex(R15.EVO_GAINS + 14 * t + 12, 2))[0] == t}
+    paths = lambda s: [t for t in struct.unpack("<7h", d.ex(R15.EVO_PATHS + (s - 1) * 24 + 10, 14)) if t > 0]
+    natural, todo = set(), sorted(rows - {0})                      # what 1.5's own natural evolution reaches, followed
+    while todo:                                                    # on through what it reaches
+        new = {t for s in todo for t in paths(s)} - natural
+        natural |= new
+        todo = sorted(new)
+    rows |= natural                   # Veemon (114) has no row of its own: 1.5's EVL reads row 3 for 66-179 (0x801F9B00)
     roster = {sp["type"] for sp in R.NEW_SPECIES}  # not 114, Veemon on 1.5
-    run = can_run(d)
-    deny = {k: [t for t, (_, ok) in run.items() if not ok or t not in (rows | roster if on else rows)
+    run = can_run(d, top=DW15_TOP)
+    deny = {k: [t for t, (_, ok) in run.items() if not (ok or t in natural) or t not in (rows | roster if on else rows)
                 or t >= 63 and raised(t, on) in triggers] for k, on in (("dw15", False), ("dw15_roster", True))}
     lists = {k: {lv: [t for t in sorted(run) if run[t][0] == lv and t not in deny[k]] for lv in range(1, 6)} for k in deny}
     assert not roster & set(deny["dw15_roster"]), "roster species denied with roster-15: %s" % sorted(roster & set(deny["dw15_roster"]))
-    # What 1.5's natural evolution reaches from a species sold is sold (1.5's EVO_PATHS, 24 B rows [type - 1], seven i16
-    # targets at +10). Its own lines at 180 and up (ExVeemon, Guilmon, ...) are not sold: a pick lives in a byte pstat
-    # under the 0xFF end mark and the talk's setter switch covers ids below N_SPECIES, so they are out of scope here,
-    # named rather than skipped silently, and none of the species sold reaches one.
+    # what 1.5's natural evolution reaches from a species sold is sold (1.5's EVO_PATHS, 24 B rows [type - 1], seven i16
+    # targets at +10), and nothing sold reaches past DW15_TOP
     for k, by_level in lists.items():
         for lv in range(1, 5):
             for s in by_level[lv]:
-                for t in struct.unpack("<7h", d.ex(R15.EVO_PATHS + (s - 1) * 24 + 10, 14)):
-                    assert t < N_SPECIES, "%s: %d evolves naturally into %d, past what is sold" % (k, s, t)
+                for t in paths(s):
+                    assert t < DW15_TOP, "%s: %d evolves naturally into %d, past what is sold" % (k, s, t)
                     assert run.get(t, (0,))[0] != lv + 1 or t in by_level[lv + 1], "%s: natural target %d is not sold" % (k, t)
     return deny, lists
 
@@ -969,6 +1000,7 @@ def main():
     disc15 = Disc15(a.dw15_bin)
     deny15, lists15 = partner_lists15(disc15, defs["LEVEL_LUI"])
     lists.update(lists15)
+    assert max(t for by in lists.values() for ids in by.values() for t in ids) < PICK_TOP, "a species past PICK_TOP is sold"
     assert defs["DW15_LEVEL_BASE"] == Disc15.species_at + 0x1D, "dw_market.c's DW15_LEVEL_BASE is 1.5's DIGIMON_DATA level"
     assert (defs["ROSTER15_GATE"], defs["ROSTER15_LIVE"]) == (R15.SET_RAISED + 4, R15.SET_NEW[1]) \
         and struct.unpack("<I", disc15.ex(R15.SET_RAISED + 4, 4))[0] != R15.SET_NEW[1], \
@@ -1111,11 +1143,11 @@ def main():
                   "static const uint8_t k_market_allow[] = {%s};  /* past it, roster off: ran as partners */\n"
                   "static const uint8_t k_market_deny_stock[] = {%s};  /* no gains row, missing anims or a move off "
                   "every EFE list */\n" % (STOCK_BOUND, ", ".join(map(str, ALLOW)), ", ".join(map(str, deny)))
-                  + "#define MARKET_DW15_BOUND %d  /* Digimon World 1.5: every id (its partner tables hold 384 types) */\n"
+                  + "#define MARKET_DW15_BOUND %d  /* Digimon World 1.5: ids below the pages' 0xFF end mark (its tables hold 384) */\n"
                   "static const uint8_t k_market_deny_dw15[] = {%s};  /* 1.5: no gains row, missing anims, a move off "
                   "every EFE list, or its raised flag a trigger 1.5's scripts use */\n"
                   "static const uint8_t k_market_deny_dw15_roster[] = {%s};  /* 1.5 with roster-15 */\n"
-                  % (N_SPECIES, ", ".join(map(str, deny15["dw15"])), ", ".join(map(str, deny15["dw15_roster"]))))
+                  % (DW15_TOP, ", ".join(map(str, deny15["dw15"])), ", ".join(map(str, deny15["dw15_roster"]))))
     paths = {os.path.join(pkg, "manifest.toml"): manifest, os.path.join(ROOT, "dw_market_files.inc"): inc,
              os.path.join(ROOT, "dw_market_scripts.inc"): scripts_inc, os.path.join(ROOT, "dw_market.inc"): market_inc}
     old = {p: open(p, encoding="utf-8").read().replace("\r\n", "\n") if os.path.exists(p) else "" for p in paths}
