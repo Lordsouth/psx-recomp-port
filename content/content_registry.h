@@ -12,6 +12,12 @@
 #define CONTENT_PACK_MAX_FOLDERS 256        /* content folders, every type together */
 #define CONTENT_PACK_MAX_TOML (512 * 1024)  /* bytes of pack.toml plus every content folder's file */
 
+/* The launch's budget, over every pack: at most this much TOML is parsed (about 2,000 typical Digimon; at the worst
+ * shape about 16 s, measured), and at most this many packs load. pack.toml files count as they are read, in folder order;
+ * content counts in load order, and a pack past either limit is refused there. */
+#define CONTENT_LAUNCH_MAX_TOML (4 * 1024 * 1024)
+#define CONTENT_LAUNCH_MAX_PACKS 64
+
 struct ContentPack {
     std::string id, version, folder;
 };
@@ -49,11 +55,13 @@ struct ContentReport {
     std::vector<ContentProblem> problems;   /* everything refused: one line each */
     std::vector<ContentProblem> conflicts;  /* a field two packs override: all named, the later wins */
     uint64_t hash = 0;                      /* content_registry_hash */
+    bool stock_checked = false;             /* false: no StockCatalog, so stock keys were taken unchecked */
 };
 
 /* Loads every pack in packs_dir (UTF-8; a missing folder holds no packs): checks, dependencies, load order, keys and
- * overrides (docs/CONTENT.md). A bad content folder or override is refused whole and the rest loads. Returns the
- * number of problems. */
+ * overrides (docs/CONTENT.md). A bad content folder, override or pack is refused whole and the rest loads. stock may
+ * be nullptr when no catalog is available (content_check without a disc): stock: keys are then not checked, and the
+ * report says so. Returns the number of problems. */
 int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out, ContentReport* report);
 
 /* A loaded entry, or stock content a pack overrides; nullptr otherwise (a plain stock key is in StockCatalog). */

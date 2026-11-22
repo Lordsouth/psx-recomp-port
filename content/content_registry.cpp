@@ -3,28 +3,65 @@
 
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 
 namespace fs = std::filesystem;
 
 namespace {
+using Folders = std::map<std::pair<const ContentType*, std::string>, bool>;  /* (type, name) -> has its file */
+
 struct Pack {
     std::string folder, id, version;
     std::set<std::string> files;  /* relative to the pack folder */
+    std::string odd_name;         /* a file name that is not valid Unicode, escaped */
+    Folders folders;
+    uintmax_t pack_bytes = 0, content_bytes = 0;  /* TOML that would be parsed */
     ContentValue root;            /* pack.toml */
     bool ok = false;              /* pack.toml checked clean, with an id no other pack has */
-    std::vector<ContentEntry> entries;  /* its content folders that checked clean */
 };
 
-std::string u8(const fs::path& p) {
-    const auto s = p.u8string();
-    return std::string(s.begin(), s.end());
+/* A path as UTF-8 that never throws: generic_u8string() throws on Windows for a name holding a lone UTF-16
+ * surrogate (NTFS allows it). Such a unit becomes the text \uXXXX and *odd is set. The framework's fingerprint walk
+ * (path_u8_lossless, psxrecomp/runtime/src/mod_packages.cpp) names files the same way. */
+std::string path_u8(const fs::path& p, bool* odd) {
+#ifdef _WIN32
+    const std::wstring w = p.generic_wstring();
+    std::string o;
+    for (size_t i = 0; i < w.size(); ++i) {
+        uint32_t c = (uint32_t)w[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < w.size() && w[i + 1] >= 0xDC00 && w[i + 1] < 0xE000) {
+            c = 0x10000 + ((c - 0xD800) << 10) + ((uint32_t)w[++i] - 0xDC00);
+        } else if (c >= 0xD800 && c < 0xE000) {
+            char unit[8];
+            std::snprintf(unit, sizeof unit, "\\u%04X", (unsigned)c);
+            o += unit;
+            *odd = true;
+            continue;
+        }
+        if (c < 0x80) {
+            o += (char)c;
+        } else if (c < 0x800) {
+            o += (char)(0xC0 | (c >> 6)), o += (char)(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            o += (char)(0xE0 | (c >> 12)), o += (char)(0x80 | ((c >> 6) & 0x3F)), o += (char)(0x80 | (c & 0x3F));
+        } else {
+            o += (char)(0xF0 | (c >> 18)), o += (char)(0x80 | ((c >> 12) & 0x3F));
+            o += (char)(0x80 | ((c >> 6) & 0x3F)), o += (char)(0x80 | (c & 0x3F));
+        }
+    }
+    return o;
+#else
+    (void)odd;
+    return p.generic_string();
+#endif
 }
 std::string quoted(const std::string& s) { return "'" + (s.size() > 48 ? s.substr(0, 45) + "..." : s) + "'"; }
+/* at most 8 names, then how many more: every line stays short */
 std::string join(const std::vector<std::string>& v) {
     std::string o;
-    for (const std::string& s : v) o += (o.empty() ? "" : ", ") + s;
-    return o;
+    for (size_t i = 0; i < v.size() && i < 8; ++i) o += (o.empty() ? "" : ", ") + v[i];
+    return v.size() > 8 ? o + " and " + std::to_string(v.size() - 8) + " more" : o;
 }
 const ContentValue* get(const ContentValue& table, const char* key) {
     const auto it = table.as_table().find(key);
@@ -42,6 +79,7 @@ std::vector<std::pair<std::string, std::string>> entry_refs(const ContentEntry& 
             content_field_refs(e.type->fields[i], *v, e.type->fields[i].name, &refs);
     return refs;
 }
+std::string kib(uintmax_t n) { return std::to_string(n / 1024) + " KiB"; }
 
 struct Fnv {
     uint64_t h = 0xcbf29ce484222325ULL;
@@ -68,25 +106,119 @@ struct Fnv {
     }
 };
 
-void load(const char* packs_dir, const StockCatalog& stock, ContentRegistry* out, ContentReport* report) {
-    std::vector<ContentProblem>& problems = report->problems;
+/* Stage 1 for one pack, from the listing and its pack.toml. Throws only on a library failure. */
+void read_pack(Pack& p, const fs::path& root, const std::map<std::string, uintmax_t>& sizes, uintmax_t* launch_bytes,
+               std::vector<ContentProblem>& problems) {
+    const std::string& folder = p.folder;
+    if (!p.odd_name.empty())
+        return problems.push_back({folder, "", "", "a file name is not valid Unicode (" + p.odd_name +
+                                                       "); nothing in it is read"});
+    size_t n_types = 0;
+    const ContentType* types = content_types(&n_types);
+    for (const std::string& f : p.files) {
+        const size_t a = f.find('/'), b = a == std::string::npos ? a : f.find('/', a + 1);
+        if (b == std::string::npos) continue;
+        for (size_t i = 0; i < n_types; ++i) {
+            const ContentType& t = types[i];
+            if (!t.dir || f.compare(0, a, t.dir) != 0) continue;
+            bool& has = p.folders[{&t, f.substr(a + 1, b - a - 1)}];
+            has = has || f.substr(b + 1) == t.file;
+        }
+    }
+    /* a file over CONTENT_TOML_MAX_BYTES costs nothing: it is refused unread */
+    const auto parsed = [&](const std::string& rel) -> uintmax_t {
+        const auto it = sizes.find(rel);
+        return it == sizes.end() || it->second > CONTENT_TOML_MAX_BYTES ? 0 : it->second;
+    };
+    p.pack_bytes = parsed(folder + "/pack.toml");
+    for (const auto& [key, has] : p.folders)
+        if (has) p.content_bytes += parsed(folder + "/" + key.first->dir + "/" + key.second + "/" + key.first->file);
+    if (p.folders.size() > CONTENT_PACK_MAX_FOLDERS)
+        return problems.push_back({folder, "", "", "more than " + std::to_string(CONTENT_PACK_MAX_FOLDERS) +
+                                                       " content folders (has " + std::to_string(p.folders.size()) +
+                                                       "); nothing in it is read"});
+    if (p.pack_bytes + p.content_bytes > CONTENT_PACK_MAX_TOML)
+        return problems.push_back({folder, "", "", "its TOML files total more than " + kib(CONTENT_PACK_MAX_TOML) +
+                                                       " (" + std::to_string((p.pack_bytes + p.content_bytes + 1023) / 1024) +
+                                                       " KiB); nothing in it is read"});
+    if (!p.files.count("pack.toml"))
+        return problems.push_back({folder, "pack.toml", "", "missing: a pack folder needs a pack.toml"});
+    if (*launch_bytes + p.pack_bytes > CONTENT_LAUNCH_MAX_TOML)
+        return problems.push_back({folder, "", "", "past the launch budget of " + kib(CONTENT_LAUNCH_MAX_TOML) +
+                                                       " of TOML in all packs; nothing in it is read"});
+    *launch_bytes += p.pack_bytes;
+
     const ContentType& pack_type = *content_type("pack");
+    const size_t before = problems.size();
+    bool odd = false;
+    if (!content_check_file(pack_type, path_u8(root / fs::u8path(folder + "/pack.toml"), &odd), folder, "pack.toml",
+                            "", p.files, &p.root, &problems))
+        return;
+    p.id = content_checked_str(p.root, pack_type, "id");
+    p.version = content_checked_str(p.root, pack_type, "version");
+    if (p.id == "stock" || p.id == "dw")
+        problems.push_back({folder, "pack.toml", "id", "'" + p.id + "' is reserved for the port"});
+    const std::string cs = content_checked_str(p.root, pack_type, "content_system");
+    const size_t dot = cs.find('.');
+    if (dot != std::string::npos) {  /* checked: up to 4 digits a part */
+        const int major = std::stoi(cs.substr(0, dot)), minor = std::stoi(cs.substr(dot + 1));
+        if (major > CONTENT_SYSTEM_MAJOR || (major == CONTENT_SYSTEM_MAJOR && minor > CONTENT_SYSTEM_MINOR) || major < 1)
+            problems.push_back({folder, "pack.toml", "content_system",
+                                "needs content system " + std::to_string(major) + "." + std::to_string(minor) +
+                                    ", this port has " + std::to_string(CONTENT_SYSTEM_MAJOR) + "." +
+                                    std::to_string(CONTENT_SYSTEM_MINOR)});
+    }
+    p.ok = problems.size() == before;
+}
+
+/* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
+void read_content(const Pack& p, const fs::path& root, std::vector<ContentEntry>& entries,
+                  std::vector<ContentProblem>& problems) {
+    for (const auto& [key, has] : p.folders) {
+        const ContentType& t = *key.first;
+        const std::string dir = std::string(t.dir) + "/" + key.second + "/";
+        if (key.second.size() > CONTENT_NAME_MAX || !content_name_valid(key.second)) {
+            problems.push_back({p.folder, dir, "", "folder name is the key's name: 1 to " +
+                                                       std::to_string(CONTENT_NAME_MAX) + " of a-z, 0-9 and _"});
+        } else if (!has) {
+            problems.push_back({p.folder, dir + t.file, "", std::string("missing: a ") + t.type + " folder needs a " + t.file});
+        } else {
+            const size_t before = problems.size();
+            ContentValue data;
+            bool odd = false;
+            content_check_file(t, path_u8(root / fs::u8path(p.folder + "/" + dir + t.file), &odd), p.folder,
+                               dir + t.file, dir, p.files, &data, &problems);
+            if (problems.size() == before)
+                entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
+                                   p.folder + "/" + dir.substr(0, dir.size() - 1), std::move(data), {}});
+        }
+    }
+}
+
+void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out, ContentReport* report) {
+    std::vector<ContentProblem>& problems = report->problems;
+    const auto resolves = [&](const std::string& key, const std::map<std::string, ContentEntry>& entries) {
+        if (entries.count(key)) return true;
+        return stock ? stock->keys.count(key) > 0 : key.compare(0, 6, "stock:") == 0;  /* no catalog: not checked */
+    };
 
     /* The walk of folder_content_sha256 (psxrecomp/runtime/src/mod_packages.cpp), so this reads exactly the files the
-     * plan fingerprint hashes. Everything below is derived from this one list: no other probe of the folder. */
+     * plan fingerprint hashes, named the same way. Everything below is derived from this one list. */
     const fs::path root = fs::u8path(packs_dir);
     std::error_code ec;
-    std::map<std::string, Pack> packs;          /* by folder: the direct children of packs_dir (locked rule) */
-    std::map<std::string, uintmax_t> sizes;     /* by path under packs_dir */
+    std::map<std::string, Pack> packs;       /* by folder: the direct children of packs_dir (locked rule) */
+    std::map<std::string, uintmax_t> sizes;  /* by path under packs_dir */
     if (fs::exists(root, ec)) {
         if (!fs::is_directory(root, ec)) return problems.push_back({"", packs_dir, "", "not a folder"});
         for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) continue;
-            const auto rel8 = it->path().lexically_relative(root).generic_u8string();
-            const std::string rel(rel8.begin(), rel8.end());
+            bool odd = false;
+            const std::string rel = path_u8(it->path().lexically_relative(root), &odd);
             const size_t slash = rel.find('/');
             if (slash == std::string::npos) continue;  /* a file beside the packs is no pack */
-            packs[rel.substr(0, slash)].files.insert(rel.substr(slash + 1));
+            Pack& p = packs[rel.substr(0, slash)];
+            if (odd && p.odd_name.empty()) p.odd_name = rel.substr(slash + 1);
+            p.files.insert(rel.substr(slash + 1));
             std::error_code size_ec;
             sizes[rel] = it->file_size(size_ec);
         }
@@ -94,87 +226,18 @@ void load(const char* packs_dir, const StockCatalog& stock, ContentRegistry* out
     }
     report->found = (int)packs.size();
 
-    /* Each pack: its budget, pack.toml, then every content folder <dir>/<name>/<file>. */
+    /* Stage 1, in folder order: each pack's budget and pack.toml. A failure inside one pack refuses only it. */
+    uintmax_t launch_bytes = 0;
     std::map<std::string, std::vector<std::string>> ids;  /* pack id -> folders */
     for (auto& [folder, p] : packs) {
         p.folder = folder;
-        std::map<std::pair<const ContentType*, std::string>, bool> cfolders;  /* -> has its file */
-        size_t n_types = 0;
-        const ContentType* types = content_types(&n_types);
-        for (const std::string& f : p.files) {
-            const size_t a = f.find('/'), b = a == std::string::npos ? a : f.find('/', a + 1);
-            if (b == std::string::npos) continue;
-            for (size_t i = 0; i < n_types; ++i) {
-                const ContentType& t = types[i];
-                if (!t.dir || f.compare(0, a, t.dir) != 0) continue;
-                bool& has = cfolders[{&t, f.substr(a + 1, b - a - 1)}];
-                has = has || f.substr(b + 1) == t.file;
-            }
+        try {
+            read_pack(p, root, sizes, &launch_bytes, problems);
+        } catch (const std::exception& e) {
+            p.ok = false;
+            problems.push_back({folder, "", "", std::string("cannot read: ") + e.what()});
         }
-        /* a file over CONTENT_TOML_MAX_BYTES costs nothing: it is refused unread */
-        const auto parsed = [&](const std::string& rel) {
-            const uintmax_t n = sizes.count(rel) ? sizes[rel] : 0;
-            return n > CONTENT_TOML_MAX_BYTES ? 0 : n;
-        };
-        uintmax_t bytes = parsed(folder + "/pack.toml");
-        for (const auto& [key, has] : cfolders)
-            if (has) bytes += parsed(folder + "/" + key.first->dir + "/" + key.second + "/" + key.first->file);
-        if (cfolders.size() > CONTENT_PACK_MAX_FOLDERS) {
-            problems.push_back({folder, "", "", "more than " + std::to_string(CONTENT_PACK_MAX_FOLDERS) +
-                                                    " content folders (has " + std::to_string(cfolders.size()) +
-                                                    "); nothing in it is read"});
-            continue;
-        }
-        if (bytes > CONTENT_PACK_MAX_TOML) {
-            problems.push_back({folder, "", "", "its TOML files total more than " +
-                                                    std::to_string(CONTENT_PACK_MAX_TOML / 1024) + " KiB (" +
-                                                    std::to_string((bytes + 1023) / 1024) + " KiB); nothing in it is read"});
-            continue;
-        }
-
-        if (!p.files.count("pack.toml")) {
-            problems.push_back({folder, "pack.toml", "", "missing: a pack folder needs a pack.toml"});
-        } else {
-            const size_t before = problems.size();
-            if (content_check_file(pack_type, u8(root / fs::u8path(folder + "/pack.toml")), folder, "pack.toml", "",
-                                   p.files, &p.root, &problems)) {
-                const std::string id = content_checked_str(p.root, pack_type, "id");
-                if (id == "stock" || id == "dw") problems.push_back({folder, "pack.toml", "id", "'" + id + "' is reserved for the port"});
-                if (!id.empty()) ids[id].push_back(folder);
-                std::string cs = content_checked_str(p.root, pack_type, "content_system");
-                const size_t dot = cs.find('.');
-                if (dot != std::string::npos) {  /* checked: up to 4 digits a part */
-                    const int major = std::stoi(cs.substr(0, dot)), minor = std::stoi(cs.substr(dot + 1));
-                    if (major > CONTENT_SYSTEM_MAJOR || (major == CONTENT_SYSTEM_MAJOR && minor > CONTENT_SYSTEM_MINOR) ||
-                        major < 1)
-                        problems.push_back({folder, "pack.toml", "content_system",
-                                            "needs content system " + std::to_string(major) + "." + std::to_string(minor) +
-                                                ", this port has " + std::to_string(CONTENT_SYSTEM_MAJOR) + "." +
-                                                std::to_string(CONTENT_SYSTEM_MINOR)});
-                }
-                p.ok = problems.size() == before;
-                p.id = id;
-                p.version = content_checked_str(p.root, pack_type, "version");
-            }
-        }
-        for (const auto& [key, has] : cfolders) {
-            const ContentType& t = *key.first;
-            const std::string dir = std::string(t.dir) + "/" + key.second + "/";
-            if (key.second.size() > CONTENT_NAME_MAX || !content_name_valid(key.second)) {
-                problems.push_back({folder, dir, "", "folder name is the key's name: 1 to " +
-                                                         std::to_string(CONTENT_NAME_MAX) + " of a-z, 0-9 and _"});
-            } else if (!has) {
-                problems.push_back({folder, dir + t.file, "", std::string("missing: a ") + t.type + " folder needs a " + t.file});
-            } else {
-                const size_t before = problems.size();
-                ContentValue data;
-                content_check_file(t, u8(root / fs::u8path(folder + "/" + dir + t.file)), folder, dir + t.file, dir,
-                                   p.files, &data, &problems);
-                if (p.ok && problems.size() == before)
-                    p.entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id, folder + "/" + dir.substr(0, dir.size() - 1),
-                                         std::move(data), {}});
-            }
-        }
+        if (!p.id.empty()) ids[p.id].push_back(folder);
     }
     for (const auto& [id, folders] : ids) {
         if (folders.size() < 2) continue;
@@ -187,114 +250,141 @@ void load(const char* packs_dir, const StockCatalog& stock, ContentRegistry* out
         }
     }
 
-    /* Dependencies, to a fixed point: a pack refused for any reason refuses the packs that need it. */
+    /* Stage 2, the load order: dependencies first, then load_after, then pack id (Kahn's algorithm, ties by id). A
+     * load_after loop gives way to pack id; a dependency loop refuses every pack it holds up. */
     std::map<std::string, Pack*> live;  /* by id */
     for (auto& [folder, p] : packs)
         if (p.ok) live[p.id] = &p;
     const ContentValue::array_type none;
-    const auto depends = [&none](const Pack& p) -> const ContentValue::array_type& {
-        const ContentValue* d = get(p.root, "depends");
-        return d ? d->as_array() : none;
+    const auto list = [&none](const Pack& p, const char* key) -> const ContentValue::array_type& {
+        const ContentValue* v = get(p.root, key);
+        return v ? v->as_array() : none;
     };
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (auto it = live.begin(); it != live.end();) {
-            Pack& p = *it->second;
-            bool refused = false;
-            const auto& deps = depends(p);
-            for (size_t i = 0; i < deps.size(); ++i) {
-                const std::string& id = deps[i].as_table().at("id").as_string().str;
-                const ContentValue* opt = get(deps[i], "optional");
-                const ContentValue* range = get(deps[i], "version");
-                const auto dep = live.find(id);
-                const std::string field = "depends[" + std::to_string(i) + "]";
-                if (dep == live.end()) {
-                    if (opt && opt->as_boolean()) continue;
-                    problems.push_back({p.folder, "pack.toml", field, "needs pack '" + id + "', which is not loaded"});
-                    refused = true;
-                } else if (range && !content_version_matches(dep->second->version, range->as_string().str)) {
-                    problems.push_back({p.folder, "pack.toml", field,
-                                        "needs '" + id + "' " + range->as_string().str + ", found " + dep->second->version});
-                    refused = true;
-                }
-            }
-            if (refused) {
-                it = live.erase(it);
-                changed = true;
-            } else {
-                ++it;
-            }
-        }
+    std::map<std::string, std::vector<std::pair<std::string, bool>>> next;  /* id -> (id after it, hard) */
+    std::map<std::string, size_t> left, hard_left;
+    std::set<std::string> ready, waiting;
+    for (const auto& [id, p] : live) {
+        std::set<std::string> hard, soft;
+        for (const auto& d : list(*p, "depends"))
+            if (live.count(d.as_table().at("id").as_string().str)) hard.insert(d.as_table().at("id").as_string().str);
+        for (const auto& a : list(*p, "load_after"))
+            if (live.count(a.as_string().str) && !hard.count(a.as_string().str)) soft.insert(a.as_string().str);
+        for (const std::string& h : hard) next[h].push_back({id, true});
+        for (const std::string& s : soft) next[s].push_back({id, false});
+        left[id] = hard.size() + soft.size();
+        hard_left[id] = hard.size();
+        waiting.insert(id);
+        if (!left[id]) ready.insert(id);
     }
-
-    /* Load order: dependencies first, then load_after, then pack id. A load_after loop gives way to pack id; a
-     * dependency loop refuses every pack it holds up. Iterative: no recursion on pack-controlled depth. */
     std::vector<Pack*> order;
-    std::set<std::string> done, waiting;
-    for (const auto& kv : live) waiting.insert(kv.first);
-    const auto ready = [&](const Pack& p, bool hints) {
-        for (const auto& d : depends(p)) {
-            const std::string& id = d.as_table().at("id").as_string().str;
-            if (live.count(id) && !done.count(id)) return false;
-        }
-        if (const ContentValue* after = hints ? get(p.root, "load_after") : nullptr)
-            for (const auto& a : after->as_array())
-                if (live.count(a.as_string().str) && !done.count(a.as_string().str)) return false;
-        return true;
-    };
     while (!waiting.empty()) {
-        std::string pick;
-        for (const bool hints : {true, false}) {
+        std::string pick = ready.empty() ? "" : *ready.begin();
+        if (pick.empty())  /* only hints hold the rest up: the first pack free of dependencies goes */
             for (const std::string& id : waiting)
-                if (ready(*live[id], hints)) {
+                if (!hard_left[id]) {
                     pick = id;
                     break;
                 }
-            if (!pick.empty()) break;
-        }
         if (pick.empty()) {
-            std::vector<std::string> first(waiting.begin(), waiting.end());
-            const size_t more = first.size() > 8 ? first.size() - 8 : 0;  /* each line stays short */
-            first.resize(first.size() - more);
-            const std::string all = join(first) + (more ? " and " + std::to_string(more) + " more" : "");
-            for (const std::string& id : waiting) {
+            const std::string all = join(std::vector<std::string>(waiting.begin(), waiting.end()));
+            for (const std::string& id : waiting)
                 problems.push_back({live[id]->folder, "pack.toml", "depends", "its dependencies loop: " + all});
-                live.erase(id);
-            }
             break;
         }
-        order.push_back(live[pick]);
-        done.insert(pick);
+        ready.erase(pick);
         waiting.erase(pick);
-    }
-
-    /* Keys, to a fixed point: a key that does not resolve refuses the folder holding it, which can strand others. */
-    std::map<std::string, ContentEntry>& entries = out->entries;
-    for (Pack* p : order)
-        for (ContentEntry& e : p->entries) entries.emplace(e.key, std::move(e));
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (auto it = entries.begin(); it != entries.end();) {
-            bool refused = false;
-            for (const auto& [field, key] : entry_refs(it->second))
-                if (!stock.keys.count(key) && !entries.count(key)) {
-                    problems.push_back(entry_problem(it->second, field, "unknown key " + quoted(key)));
-                    refused = true;
-                }
-            if (refused) {
-                it = entries.erase(it);
-                changed = true;
-            } else {
-                ++it;
-            }
+        order.push_back(live[pick]);
+        for (const auto& [id, hard] : next[pick]) {
+            if (!waiting.count(id)) continue;
+            if (hard) --hard_left[id];
+            if (!--left[id]) ready.insert(id);
         }
     }
 
-    /* Overrides, in load order. A bad [override."<key>"] table is refused whole. */
+    /* Stage 3, in load order: dependencies (which come before the pack, so are settled), then the launch limits, then
+     * the pack's content. A pack refused here refuses the packs needing it, which come later. */
+    std::set<std::string> loaded;
+    std::vector<Pack*> admitted;
+    std::vector<ContentEntry> found;
+    for (Pack* p : order) {
+        bool refused = false;
+        const auto& deps = list(*p, "depends");
+        for (size_t i = 0; i < deps.size(); ++i) {
+            const std::string& id = deps[i].as_table().at("id").as_string().str;
+            const ContentValue* opt = get(deps[i], "optional");
+            const ContentValue* range = get(deps[i], "version");
+            const std::string field = "depends[" + std::to_string(i) + "]";
+            if (!loaded.count(id)) {
+                if (opt && opt->as_boolean()) continue;
+                problems.push_back({p->folder, "pack.toml", field, "needs pack '" + id + "', which is not loaded"});
+                refused = true;
+            } else if (range && !content_version_matches(live[id]->version, range->as_string().str)) {
+                problems.push_back({p->folder, "pack.toml", field,
+                                    "needs '" + id + "' " + range->as_string().str + ", found " + live[id]->version});
+                refused = true;
+            }
+        }
+        if (refused) continue;
+        if (loaded.size() >= CONTENT_LAUNCH_MAX_PACKS) {
+            problems.push_back({p->folder, "", "", "past the launch limit of " + std::to_string(CONTENT_LAUNCH_MAX_PACKS) +
+                                                       " packs; not loaded"});
+            continue;
+        }
+        if (launch_bytes + p->content_bytes > CONTENT_LAUNCH_MAX_TOML) {
+            problems.push_back({p->folder, "", "", "past the launch budget of " + kib(CONTENT_LAUNCH_MAX_TOML) +
+                                                       " of TOML in all packs; not loaded"});
+            continue;
+        }
+        launch_bytes += p->content_bytes;
+        try {
+            std::vector<ContentEntry> mine;
+            read_content(*p, root, mine, problems);
+            for (ContentEntry& e : mine) found.push_back(std::move(e));
+        } catch (const std::exception& e) {
+            problems.push_back({p->folder, "", "", std::string("cannot read: ") + e.what()});
+            continue;
+        }
+        loaded.insert(p->id);
+        admitted.push_back(p);
+    }
+
+    /* Stage 4, keys: a key that does not resolve refuses the folder holding it, and a refused folder's referrers are
+     * checked again (a worklist over a reverse index: each reference is looked at a bounded number of times). */
+    std::map<std::string, ContentEntry>& entries = out->entries;
+    for (ContentEntry& e : found) entries.emplace(e.key, std::move(e));
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> refs;  /* entry -> (field, key) */
+    std::map<std::string, std::vector<std::string>> referrers;                     /* key -> entries naming it */
+    std::deque<std::string> work;
+    for (const auto& [key, e] : entries) {
+        refs[key] = entry_refs(e);
+        bool bad = false;
+        for (const auto& r : refs[key]) {
+            referrers[r.second].push_back(key);
+            bad = bad || !resolves(r.second, entries);
+        }
+        if (bad) work.push_back(key);
+    }
+    while (!work.empty()) {
+        const std::string key = work.front();
+        work.pop_front();
+        const auto it = entries.find(key);
+        if (it == entries.end()) continue;
+        bool bad = false;
+        for (const auto& [field, ref] : refs[key])
+            if (!resolves(ref, entries)) {
+                problems.push_back(entry_problem(it->second, field, "unknown key " + quoted(ref)));
+                bad = true;
+            }
+        if (!bad) continue;
+        entries.erase(it);
+        for (const std::string& r : referrers[key]) work.push_back(r);
+    }
+
+    /* Stage 5, overrides, in load order. A bad [override."<key>"] table is refused whole. */
     std::map<std::string, ContentPackReport> reports;  /* by pack id */
     std::map<std::string, std::map<std::string, std::vector<std::string>>> setters;  /* key -> field -> pack ids */
     std::map<std::string, std::string> folder_of;
-    for (Pack* p : order) {
+    for (Pack* p : admitted) {
         reports[p->id] = {p->folder, p->id, p->version, true, {}, {}};
         folder_of[p->id] = p->folder;
         const ContentValue* ov = get(p->root, "override");
@@ -316,7 +406,7 @@ void load(const char* packs_dir, const StockCatalog& stock, ContentRegistry* out
                 refuse(type + " content cannot be overridden yet");
                 continue;
             }
-            if (!stock.keys.count(key) && !entries.count(key)) {
+            if (!resolves(key, entries)) {
                 refuse("unknown key " + quoted(key));
                 continue;
             }
@@ -324,10 +414,10 @@ void load(const char* packs_dir, const StockCatalog& stock, ContentRegistry* out
             std::vector<ContentLeaf> leaves;
             content_check_override(*t, table, p->folder, where, p->files, &leaves, &problems);
             for (const ContentLeaf& l : leaves) {
-                std::vector<std::pair<std::string, std::string>> refs;
-                content_field_refs(*l.def, *l.value, where + "." + l.field, &refs);
-                for (const auto& [field, ref] : refs)
-                    if (!stock.keys.count(ref) && !entries.count(ref))
+                std::vector<std::pair<std::string, std::string>> lrefs;
+                content_field_refs(*l.def, *l.value, where + "." + l.field, &lrefs);
+                for (const auto& [field, ref] : lrefs)
+                    if (!resolves(ref, entries))
                         problems.push_back({p->folder, "pack.toml", field, "unknown key " + quoted(ref)});
             }
             if (problems.size() != before) continue;
@@ -348,20 +438,21 @@ void load(const char* packs_dir, const StockCatalog& stock, ContentRegistry* out
 
     for (const auto& [key, e] : entries)
         if (e.pack != "stock") reports[e.pack].contents.push_back(key);
-    for (Pack* p : order) {
+    for (Pack* p : admitted) {
         out->packs.push_back({p->id, p->version, p->folder});
         report->packs.push_back(reports[p->id]);
     }
     for (const auto& [folder, p] : packs)
-        if (!(p.ok && live.count(p.id))) report->packs.push_back({folder, p.id, p.version, false, {}, {}});
+        if (!(p.ok && loaded.count(p.id))) report->packs.push_back({folder, p.id, p.version, false, {}, {}});
 }
 }  // namespace
 
 int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out, ContentReport* report) {
     *out = {};
     *report = {};
+    report->stock_checked = stock != nullptr;
     try {
-        load(packs_dir, *stock, out, report);
+        load(packs_dir, stock, out, report);
     } catch (const std::exception& e) {
         *out = {};
         report->problems.push_back({"", packs_dir, "", std::string("cannot load: ") + e.what()});
@@ -388,23 +479,35 @@ uint64_t content_registry_hash(const ContentRegistry* reg) {
 
 void content_report_text(const ContentReport* r, char* buf, size_t cap) {
     if (!cap) return;
+    std::string s;
+    size_t skipped = 0;
+    const size_t room = cap > 64 ? cap - 64 : 0;  /* kept for the "... N more lines" marker */
+    const auto line = [&](const std::string& l) {
+        if (skipped || s.size() + l.size() + 1 > room) {
+            ++skipped;  /* stop building at the cap */
+            return;
+        }
+        s += l + "\n";
+    };
     int loaded = 0;
     for (const ContentPackReport& p : r->packs) loaded += p.loaded;
-    char head[160];
-    std::snprintf(head, sizeof head, "content: %d pack(s), %d loaded, %d problem(s), %d conflict(s), registry %016llx\n",
-                  r->found, loaded, (int)r->problems.size(), (int)r->conflicts.size(), (unsigned long long)r->hash);
-    std::string s = head;
+    char head[200];
+    std::snprintf(head, sizeof head, "content: %d pack(s), %d loaded, %d problem(s), %d conflict(s), registry %016llx%s",
+                  r->found, loaded, (int)r->problems.size(), (int)r->conflicts.size(), (unsigned long long)r->hash,
+                  r->stock_checked ? "" : "; stock keys not checked (no disc)");
+    line(head);
     for (const ContentPackReport& p : r->packs) {
         if (!p.loaded) {
-            s += "refused pack " + p.folder + (p.id.empty() ? "" : " (" + p.id + " " + p.version + ")") + "\n";
+            line("refused pack " + p.folder + (p.id.empty() ? "" : " (" + p.id + " " + p.version + ")"));
             continue;
         }
-        s += "pack " + p.id + " " + p.version + " (" + p.folder + ")\n";
-        for (const std::string& k : p.contents) s += "  " + k + "\n";
-        for (const std::string& o : p.overrides) s += "  override " + o + "\n";
+        line("pack " + p.id + " " + p.version + " (" + p.folder + ")");
+        for (const std::string& k : p.contents) line("  " + k);
+        for (const std::string& o : p.overrides) line("  override " + o);
     }
-    for (const ContentProblem& p : r->problems) s += "problem: " + content_problem_text(p) + "\n";
-    for (const ContentProblem& p : r->conflicts) s += "conflict: " + content_problem_text(p) + "\n";
+    for (const ContentProblem& p : r->problems) line("problem: " + content_problem_text(p));
+    for (const ContentProblem& p : r->conflicts) line("conflict: " + content_problem_text(p));
+    if (skipped) s += "... " + std::to_string(skipped) + " more lines\n";
     const size_t n = s.size() < cap - 1 ? s.size() : cap - 1;
     std::memcpy(buf, s.data(), n);
     buf[n] = 0;

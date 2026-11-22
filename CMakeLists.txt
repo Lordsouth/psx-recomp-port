@@ -91,6 +91,7 @@ foreach(_content_check content_check content_check_test)
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_schema.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_registry.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_stock.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/content/content_disc.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_text.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_check.cpp")
     target_include_directories(${_content_check} PRIVATE "${PSXRECOMP_ROOT}/recompiler/lib/toml11")

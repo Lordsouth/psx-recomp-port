@@ -1,8 +1,6 @@
 /* content_stock.h: stock keys from the game's names. */
 #include "content_stock.h"
 
-#include "content_stock_names.inc"
-
 namespace {
 std::vector<std::string> key_names(const char* const* names, size_t n) {
     std::vector<std::string> out;
@@ -31,11 +29,4 @@ void content_stock_build(const char* const* digimon, size_t n_digimon, const cha
         for (const char* type : {"digimon", "texture", "voice"}) out->keys.insert("stock:" + std::string(type) + "/" + n);
     for (const std::string& n : out->moves) out->keys.insert("stock:move/" + n);
     for (const std::string& n : out->models) out->keys.insert("stock:model/" + n);
-}
-
-int content_stock_catalog(StockCatalog* out) {
-#define N(a) (sizeof(a) / sizeof((a)[0]))
-    content_stock_build(STOCK_DIGIMON, N(STOCK_DIGIMON), STOCK_MOVES, N(STOCK_MOVES), STOCK_MODELS, N(STOCK_MODELS), out);
-#undef N
-    return 0;
 }

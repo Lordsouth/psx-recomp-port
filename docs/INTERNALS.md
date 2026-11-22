@@ -1253,25 +1253,44 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 
 #### The loader, registry, stock keys and text (Task 3)
 
-- **Sources.** `content/content_registry.cpp` (the loader and registry), `content_stock.cpp` (stock keys) and
-  `content_text.cpp` (the font check), beside `content_schema.cpp`. `content_check check` is `content_load` plus
-  printing, so the tool and the game run one loader. The plugin compiles the same four files (Task 5).
+- **Sources.** `content/content_registry.cpp` (the loader and registry), `content_stock.cpp` (the stock naming rule)
+  and `content_text.cpp` (the font check), beside `content_schema.cpp`. `content_check check` is `content_load` plus
+  printing, so the tool and the game run one loader. The plugin compiles the same four files (Task 5);
+  `content_disc.cpp` (reading a disc image) is the host's only.
 - **One parse path.** The loader reads every file through `content_check_file` (Task 2's caps, scan and toml11 parse);
   nothing else calls `toml::parse`. Every value is checked before anything reads it, but an override is checked
   field by field only: the merged row is not. `[override."stock:digimon/agumon"] moves = <16 ids>` loads although
   Agumon keeps its finisher (17 entries for 16 bytes), and so do `finisher` on a 16-move Digimon and `stats.hp` on one
   with no `[stats]`. The loader cannot see stock rows, so Task 5 must check the merged row when it writes it.
-- **The walk** is Task 2's loop, now in `content_load`; it also records each file's size, so the budget costs no parse.
-  Packs are the direct children of the folder. Bundled packs from packages: Task 1 provides none, so there are none.
+- **The walk** is Task 2's loop, now in `content_load`; it also records each file's size, so the budgets cost no
+  parse. Packs are the direct children of the folder. Bundled packs from packages: Task 1 provides none, so there are
+  none. Names go through `path_u8`, which never throws: `generic_u8string()` throws on Windows for a name with a lone
+  UTF-16 surrogate (NTFS allows one), and that used to drop every pack. Such a unit is written `\uXXXX` and refuses
+  only its pack, naming the file. The fingerprint (`path_u8_lossless`, psxrecomp `b5350fe5`, §8) names it the same
+  way, so the two walks stay equal. Each pack's stages also run in their own `try`.
 - **The pack budget**, checked from the listing before a pack's files are read: at most `CONTENT_PACK_MAX_FOLDERS` 256
   content folders, and `CONTENT_PACK_MAX_TOML` 512 KiB over `pack.toml` plus every content file. A file over the
   256 KiB file cap is refused unread and does not count. At the worst measured rate (about 1 s per 256 KiB) one pack
-  costs at most about 2 s; real Digimon files are about 1.8 KB, so 256 fit. The number of packs is not capped.
-- **Order of the stages**, each refusing to a fixed point: check each pack (budget, `pack.toml`, content folders),
-  duplicate ids, dependencies (a refused pack refuses those needing it), load order (Kahn's algorithm, ties by id;
-  `load_after` dropped only when nothing else is ready; a dependency loop refuses what it holds up), keys (an
-  unresolved key refuses its folder, which can strand others), then overrides in load order. Nothing recurses on
-  pack-controlled depth.
+  costs at most about 2 s; real Digimon files are about 1.8 KB, so 256 fit.
+- **The launch budget**: at most `CONTENT_LAUNCH_MAX_PACKS` 64 packs load, and at most `CONTENT_LAUNCH_MAX_TOML`
+  4 MiB of TOML is parsed in all. `pack.toml` files count as they are read, in folder order (the order is not known
+  yet); content counts in load order, where a pack past either limit is refused with one line. Measured on
+  build-debug, 8 packs of two worst-shape content files each (4,193,824 B) took 15.7-16.0 s: that is the worst launch.
+  Problem, conflict and loop lines name at most 8 packs, then "and N more", and `content_report_text` stops at its cap
+  with a "... N more lines" marker.
+- **Order of the stages**:
+  1. in folder order: each pack's own budget and its `pack.toml`;
+  2. duplicate ids;
+  3. the load order, Kahn's algorithm with ties by id (an ordered ready set): `load_after` is dropped only when
+     nothing else is ready, and a dependency loop refuses every pack it holds up;
+  4. in load order: dependencies (they come first, so they are settled: a refused one refuses its dependents), the
+     launch limits, then the pack's content folders;
+  5. keys, by a worklist over a reverse index (key to the entries naming it): an unresolved key refuses its folder,
+     and only that folder's referrers are looked at again. 16 packs of 256 Digimon in a chain against key order took
+     59 s when every pass re-read every entry (21 s at -O2); it is now under 5 s (`test_key_chain_16x256`);
+  6. overrides, in load order.
+
+  Nothing recurses on pack-controlled depth.
 - **The registry** (`ContentRegistry`) is the load order (id, version, folder) and the entries by key: each loaded
   entry's checked file as a toml11 value, plus its overrides by field with the pack that set each last. Stock content
   a pack overrides is an entry with pack `stock` and an empty table. Task 5 writes it into guest memory; it never
@@ -1279,15 +1298,21 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **The registry hash** is FNV-1a 64 over the load order and every entry (key, data, overrides), in `std::map` order:
   the same packs give the same hash on every machine, and no packs give `0xcbf29ce484222325`. It is not a security
   hash; the folder fingerprint (§3.6 decision 2) already covers the bytes.
-- **Stock keys.** `tools/gen_stock_keys.py` reads the 180 `DIGIMON_DATA` names, the 122 `MOVE_NAMES` and the disc's
-  178 `.MMD` base names (through `tools/dw_tables.py`) into `content/content_stock_names.inc`: names only.
-  `content_stock_build` turns raw names into keys (lowercase, other characters `_`, a taken or empty name `_<id>`), so
-  the host's catalog (`content_stock_catalog`, from the include) and the game's (Task 5, from guest tables) agree
-  only if the guest tables still hold the stock names when read. The roster gives row 114 115's record (Machinedramon,
+- **Stock keys.** No game names are in the repo or the build. `content_stock_build` is the one naming rule (lowercase,
+  other characters `_`, a taken or empty name `_<id>`), and each side fills a `StockCatalog` through it from the
+  player's own game:
+  - the host: `content_stock_from_disc` (`content/content_disc.cpp`) reads the 180 `DIGIMON_DATA` names and the 122
+    `MOVE_NAMES` from `SLUS_010.32` and the `.MMD` base names from the image's file list, the layout and addresses of
+    `tools/extract_disc_file.py` and `tools/dw_tables.py`. `content_check --disc <bin>` names the image, defaulting to
+    `disc/Digimon World (USA).bin`. With none, `content_load` gets no catalog: `stock:` keys are taken unchecked and
+    the report says `stock keys not checked (no disc)`;
+  - the game (Task 5): the same lists from guest tables.
+
+  The two agree only if the guest tables still hold the stock names when read. The roster gives row 114 115's record (Machinedramon,
   `tools/gen_roster_mod.py:288`); read after that, 114 would be `machinedramon` and 115 `machinedramon_115`. So Task
-  5 reads the names before any patch or fill touches them, or from the disc. Texture and voice keys reuse the Digimon names, since both are looked up by species id.
-  `content_check stock-keys` prints CONTENT.md's appendix, and `test_appendix_is_generated` holds them equal;
-  `test_names_match_disc` re-reads the disc when it is present.
+  5 reads the names before any patch or fill touches them, or from the disc. Texture and voice keys reuse the Digimon
+  names, since both are looked up by species id. `content_check stock-keys` lists the keys; the tests that name stock
+  keys read the local disc and skip, saying why, without it.
 - **Text.** `FieldKind::Text` is a string the game draws: `content_text_to_game` must encode it within the field's
   cap. It writes the form stock names have: ASCII for the glyphs both text routines reach that way, and the Shift-JIS
   pair for `'`, `"` and the four button shapes (GAME.md §4.9). A name can therefore hold pair bytes, which no stock
@@ -3095,6 +3120,10 @@ Format-14 folder resources (psxrecomp `f33a88ee`, the content system's packs fol
 `[[resource]]` folder may set `default_root = "mods"` (its `default` is beside the executable, not
 inside the build-wiped package) and `identity = "contents"` (the plan fingerprint and netplay check
 carry a SHA-256 of its files instead of its path). Generic; `mod_packages_test` covers it.
+
+Odd file names in a contents folder (psxrecomp `b5350fe5`): `folder_content_sha256` names files through
+`path_u8_lossless`, which writes a lone UTF-16 surrogate as the text `\uXXXX` instead of letting
+`generic_u8string()` throw ("locale not supported") out of resolve. Generic; `mod_packages_test` covers it on Windows.
 
 ---
 

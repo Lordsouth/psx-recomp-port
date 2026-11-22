@@ -22,16 +22,19 @@ BIN = os.environ.get("CONTENT_CHECK_DIR", os.path.join(ROOT, "build-debug"))
 EXE = ".exe" if os.name == "nt" else ""
 CHECK = os.path.join(BIN, "content_check" + EXE)
 CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
+# content_check reads stock names from the player's disc; run() works in ROOT, where its default path is.
+DISC = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
+needs_disc = unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s: stock keys cannot be checked" % DISC)
 
 DIGIMON_REQUIRED = {"format", "name", "level", "type", "special", "radius", "height", "weight",
                     "moves", "raise", "training_anims", "model", "texture"}
 
 
-def run(exe, *args):
+def run(exe, *args, cwd=ROOT):
     if not os.path.isfile(exe):
         raise AssertionError("%s is not built (cmake --build build-debug --target content_check content_check_test)"
                              % exe)
-    p = subprocess.run([exe] + list(args), capture_output=True, text=True, encoding="utf-8")
+    p = subprocess.run([exe] + list(args), capture_output=True, text=True, encoding="utf-8", cwd=cwd)
     return p.returncode, p.stdout.splitlines(), p.stderr
 
 
@@ -121,11 +124,14 @@ class Generated(unittest.TestCase):
             copy_good(tmp,
                       lambda t: t.replace('["stock:digimon/greymon"]', '["%s"]' % long_key)
                                  .replace('"stock:model/agum"', '"%s.mmd"' % ("d/" * 150))
-                                 .replace('"stock:texture/agumon"', '"stock:texture/%s"' % ("t" * 200)),
-                      lambda t: t.replace('"Your name"', '"%s"' % ("n" * 200)))
+                                 .replace('"stock:texture/agumon"', '"stock:texture/%s"' % ("t" * 200)))
+            # a refused pack's content is not read, so the long author is in a pack of its own
+            os.makedirs(os.path.join(tmp, "author"))
+            with open(os.path.join(tmp, "author", "pack.toml"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(pack_toml("author", 'author = "%s"\n' % ("n" * 200)))
             code, out, _ = run(CHECK, "check", tmp)
         self.assertEqual(code, 1)
-        self.assertEqual(out, ["example/pack.toml:author: longer than 128 bytes",
+        self.assertEqual(out, ["author/pack.toml:author: longer than 128 bytes",
                                "example/digimon/example/digimon.toml:model: longer than 260 bytes",
                                "example/digimon/example/digimon.toml:texture: longer than 128 bytes",
                                "example/digimon/example/digimon.toml:evolution.into[0]: longer than 128 bytes"])
@@ -353,6 +359,7 @@ def report_packs(err):
 class Loader(unittest.TestCase):
     """The pack loader (content_load): keys, dependencies, order, overrides, the font, budgets."""
 
+    @needs_disc
     def test_bad_folders(self):
         code, out, err = load({"bf": (pack_toml("bf"), {"a": digimon(), "b": digimon(name='"Bmon"'),
                                                         "bad": digimon(moves='[2, "stock:move/nope"]')})})
@@ -382,6 +389,7 @@ class Loader(unittest.TestCase):
             "c": digimon(into='["cyc:digimon/nope"]')})})
         self.assertEqual(out, ["cyc/digimon/c/digimon.toml:evolution.into[0]: unknown key 'cyc:digimon/nope'"])
 
+    @needs_disc
     def test_unknown_stock_asset(self):
         code, out, _ = load({"s": (pack_toml("s"), {"a": digimon(model='"stock:model/nope"',
                                                                  texture='"stock:texture/nope"')})})
@@ -439,6 +447,7 @@ class Loader(unittest.TestCase):
         self.assertIn('  override stock:digimon/agumon height\n', err)
         self.assertIn('conflict: two/pack.toml:override."stock:digimon/agumon".radius: set by one, two', err)
 
+    @needs_disc
     def test_override_refused(self):
         code, out, err = load({"o": (pack_toml("o", '[override."stock:digimon/nobody"]\nradius = 1\n'
                                                     '[override."stock:digimon/agumon"]\ncolour = 1\nradius = "x"\n'
@@ -479,6 +488,63 @@ class Loader(unittest.TestCase):
         code, out, _ = load({"big": (pack_toml("big"), {"d%d" % i: digimon() + pad * 200 for i in range(3)})})
         self.assertEqual(out, ["big: its TOML files total more than 512 KiB (592 KiB); nothing in it is read"])
 
+    @unittest.skipUnless(os.name == "nt", "a lone surrogate in a file name is a Windows (NTFS) case")
+    def test_odd_file_name(self):
+        # a file name with a lone UTF-16 surrogate refuses its own pack only, naming the file
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"odd": (pack_toml("odd"), {}), "fine": (pack_toml("fine"), {"a": digimon()})})
+            with open(os.path.join(tmp, "odd", "bad\ud800.txt"), "w") as f:
+                f.write("x")
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(out, ["odd: a file name is not valid Unicode (bad\\uD800.txt); nothing in it is read"])
+        self.assertEqual(report_packs(err), [("fine", "1.0.0")])
+
+    def test_launch_packs(self):
+        code, out, err = load({"p%02d" % i: (pack_toml("p%02d" % i), {}) for i in range(66)})
+        self.assertEqual(out, ["p64: past the launch limit of 64 packs; not loaded",
+                               "p65: past the launch limit of 64 packs; not loaded"])
+        self.assertEqual(len(report_packs(err)), 64)
+
+    def test_launch_bytes(self):
+        # 8 packs of about 500 KB fit 4 MiB; the 9th in load order (not folder order) does not
+        pad = "#" * 999 + "\n"
+        big = digimon() + pad * 248  # about 250 KB, under the 256 KiB file cap
+        packs = {"f%d" % i: (pack_toml("p%d" % i), {"a": big, "b": big}) for i in range(9)}
+        packs["f0"] = (pack_toml("p0", '[[depends]]\nid = "p8"\n'), {"a": big, "b": big})  # p0 now loads last
+        code, out, err = load(packs)
+        self.assertEqual(out, ["f0: past the launch budget of 4096 KiB of TOML in all packs; not loaded"])
+        self.assertEqual(len(report_packs(err)), 8)
+
+    def test_key_chain_16x256(self):
+        # each Digimon names the next key in order and the last names nothing: one refusal strands all 4096.
+        # Re-scanning every entry per refusal took 59 s; the worklist must take a few seconds.
+        lean = re.sub(r"(?m)^\s*#.*\n|\s+#.*$", "", digimon())
+        lean = re.sub(r"(?ms)^\[(stats|gains|chart|evolution\.requirements)\]\n.*?(?=^\[|\Z)", "", lean)
+        keys = ["c%02d:digimon/d%03d" % (i, j) for i in range(16) for j in range(256)]
+        packs = {}
+        for n, key in enumerate(keys):
+            pid, name = key.split(":digimon/")
+            nxt = keys[n + 1] if n + 1 < len(keys) else "c15:digimon/nope"
+            text = re.sub(r"(?m)^into = .*$", 'into = ["%s"]' % nxt, lean)
+            packs.setdefault(pid, (pack_toml(pid), {}))[1][name] = text
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, packs)
+            run(CHECK, "check", tmp)  # the first read of 4096 new files is slow on Windows (the file scanner)
+            start = time.monotonic()
+            code, out, _ = run(CHECK, "check", tmp)
+            took = time.monotonic() - start
+        self.assertEqual(len(out), 4096, out[:3])
+        self.assertEqual(out[0], "c15/digimon/d255/digimon.toml:evolution.into[0]: unknown key 'c15:digimon/nope'")
+        self.assertLess(took, 5.0)
+
+    def test_conflict_line_clipped(self):
+        ov = '[override."p00:digimon/a"]\nradius = 9\n'
+        packs = {"p%02d" % i: (pack_toml("p%02d" % i, ov), {}) for i in range(1, 11)}
+        packs["p00"] = (pack_toml("p00"), {"a": digimon()})
+        code, out, _ = load(packs)
+        self.assertEqual(out, ['p10/pack.toml:override."p00:digimon/a".radius: '
+                               "set by p01, p02, p03, p04, p05, p06, p07, p08 and 2 more; p10 wins"])
+
     def test_registry_hash(self):
         def hash_of(packs):
             code, out, err = load(packs)
@@ -493,30 +559,34 @@ class Loader(unittest.TestCase):
 
 
 class StockKeys(unittest.TestCase):
+    """Stock keys come from the player's disc at run time; none are in the repo."""
+
+    @needs_disc
     def test_keys(self):
-        code, out, err = run(CHECK, "stock-keys")
+        code, out, err = run(CHECK, "stock-keys", "--disc", DISC)
         self.assertEqual(code, 0, err)
-        text = "\n".join(out)
-        for line in ("| 3 | `stock:digimon/agumon` |", "| 5 | `stock:digimon/greymon` |",
-                     "| 129 | `stock:digimon/greymon_129` |", "| 0 | `stock:digimon/main_character` |",
-                     "| 0 | `stock:move/fire_tower` |", "| 48 | `stock:move/dynamite_kick_48` |"):
-            self.assertIn(line, text)
-        keys = re.findall(r"`(stock:[a-z]+/[a-z0-9_]+)`", text)
+        for line in ("3\tstock:digimon/agumon", "5\tstock:digimon/greymon", "129\tstock:digimon/greymon_129",
+                     "0\tstock:digimon/main_character", "114\tstock:digimon/_114", "0\tstock:move/fire_tower",
+                     "48\tstock:move/dynamite_kick_48", "stock:model/agum"):
+            self.assertIn(line, out)
+        keys = [line.split("\t")[-1] for line in out if not line.startswith("#")]
+        self.assertEqual(len(keys), 180 + 122 + 178)
         self.assertEqual(len(keys), len(set(keys)))
-        self.assertIn("stock:model/agum", keys)
 
-    def test_appendix_is_generated(self):
-        code, out, _ = run(CHECK, "stock-keys")
-        self.assertIn("\n".join(out) + "\n", read(os.path.join(ROOT, "docs", "CONTENT.md")),
-                      "docs/CONTENT.md's appendix must be content_check stock-keys' output")
-
-    def test_names_match_disc(self):
-        disc = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
-        if not os.path.isfile(disc):
-            self.skipTest("no stock disc at %s" % disc)
-        p = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tools", "gen_stock_keys.py"), "--check"],
-                           capture_output=True, text=True)
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+    def test_without_disc(self):
+        # no disc: stock keys are not checked, and content_check says so; stock-keys refuses
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"s": (pack_toml("s"), {"a": digimon(moves='[2, "stock:move/nope"]')})})
+            code, out, err = run(CHECK, "check", tmp, cwd=tmp)
+            self.assertEqual((code, out), (0, []), err)
+            self.assertIn("stock keys not checked: no disc", err)
+            self.assertIn("stock keys not checked (no disc)", err)
+            code, out, err = run(CHECK, "stock-keys", cwd=tmp)
+            self.assertEqual((code, out), (2, []))
+            self.assertIn("no disc", err)
+            code, _, err = run(CHECK, "check", tmp, "--disc", os.path.join(tmp, "missing.bin"))
+            self.assertEqual(code, 2)
+            self.assertIn("cannot read", err)
 
 
 class Text(unittest.TestCase):
