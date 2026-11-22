@@ -57,6 +57,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game                                    # noqa: E402
+from field_drive import Field                               # noqa: E402
 
 ARENA, OFF_REQ, OFF_PATHS = 0x9F000000, 0x0000, 0x3400
 SREQ, SPATH = 28, 11
@@ -84,7 +85,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     # A sandbox card directory: the game must never be pointed at the
     # player's real saves. Seeded from the project's own saves/ on first use
-    # because enter_game() needs a save in slot 1 to reach the world.
+    # because entering the world needs a save in slot 1.
     cards = a.cards or os.path.join(out, 'cards')
     os.makedirs(cards, exist_ok=True)
     if not os.path.exists(os.path.join(cards, 'card1.mcd')):
@@ -229,7 +230,10 @@ def main():
 
     rc, result = 0, {}
     try:
-        print("partner", g.enter_game(), flush=True)
+        # Field.enter, not Game.enter_game: on hdb-rewind CONTINUE goes through Jijimon's opening questions, and
+        # enter_game's ten crosses end inside them. Field.enter presses on until the player is in control.
+        Field(g, None).enter()
+        print("partner", g.partner_type, flush=True)
         lui = struct.unpack("<H", g.d.read(DETECT_LUI, 2))[0]
         print("roster active:", lui == 0x9F00, flush=True)
         if lui != 0x9F00:

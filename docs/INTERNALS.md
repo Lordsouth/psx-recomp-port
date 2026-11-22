@@ -709,7 +709,7 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
 - **Files and scripts** in MMM.DAT from sector 1016, sector-aligned: the MAP/TFS pairs, then the scripts. `dw_newmaps.c`
   serves them from `dw_market_files.inc` and `dw_market_scripts.inc`, included after the factory's tables, and lists
   the plugin in `DW_FILE_PLUGINS` and the `getScript` registrations. Order from sector 1016: BMHD1..BMHD4 and BMBR1's
-  MAP/TFS pairs (sectors 1016-2175), then their scripts as ids 232-236 (2176-2182; BMBR1's service talk takes three).
+  MAP/TFS pairs (sectors 1016-2175), then their scripts as ids 232-236 (2176-2183; BMBR1's service talk takes four).
 - **The route** (Task 3). Five flat guides, each the factory's hall (`gen_factory.hall`, its pipes relabelled `wall`)
   on the glade's camera and a 6x4 grid: BMHD1 a vault entrance (racks down the left wall, loot crates, doorway back
   right), BMHD2 a rack hall (doorway back left), BMHD3 a loot store (doorway straight ahead), BMHD4 the boss chamber
@@ -929,6 +929,17 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     `spike --renderer software` 7801, `spike` 7802, `spike --smooth60` 7803; the sweep in GAME.md 8.9, all PASS; the
     first `market --dw15` (7830) failed only `own_line`'s first, too exact row check, which read `ExVeemon`, and
     passed whole after (7870).]
+    The sweep's two exceptions. `verify_roster_evolution.py` (stock + roster, no market) failed twice (7867, 7871):
+    on hdb-rewind, CONTINUE itself goes through Jijimon's opening questions, and `Game.enter_game`'s ten crosses end
+    inside them (on the Day / Night box). It now enters with `field_drive.Field.enter`, which presses on until the
+    player is in control, and passes [run 2026-11-22: port 7884, exit 0: the game chose 114 as predicted and
+    Machinedramon's model bytes are resident]. `verify_roster_triggers.py`, `verify_versus.py` and `ws_sweep.py` still
+    call `enter_game` and are likely to stop the same way on this card; they are unchanged (`verify_versus` relies on
+    `enter_game` pressing no Cross after the first sign of a partner). The `refusals` flake: once, at port 7753, the
+    case stopped in the harness's `force()` step after a savestate load, not in the purchase path: the partner had
+    evolved (12, idle), and the tamer stayed in state 20 on an award box. Its cause is not established. It has not
+    recurred (five `market` runs in the sweep), and `evolved()` now prints the tamer substate and saves
+    `stuck_<target>.png` if it does.
 - **On 1.5: `market-15`** (`tools/gen_newmap_dw15.py --package market`, below a marker in the manifest, which
   `gen_market.py` keeps when it rewrites the part above; hidden, `edition_of` the market, `[[requirement]]` on `dw15`,
   plugin `dw.newmaps.market`). Every write is copied with its guard read from the sha-checked 1.5 image. Nothing moves in

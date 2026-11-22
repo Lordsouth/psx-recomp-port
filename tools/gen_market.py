@@ -817,6 +817,11 @@ def partner_lists(disc):
     level = {t: lv for t, (lv, _) in run.items()}
     deny = [t for t, (_, ok) in run.items() if not ok or t not in rows]
     assert not roster & set(deny), "roster species denied: %s" % sorted(roster & set(deny))
+    from scan_trigger_ids import scan
+    for n in ("DG.SCN", "MAPHEAD.SCN"):           # RECRUIT_TRIGGER is free: no stock script reads or sets it
+        refs, _, _, errs = scan(disc.read(n), n)[:4]
+        assert not errs and RECRUIT_TRIGGER not in {r.tid for r in refs}, \
+            "stock %s uses RECRUIT_TRIGGER %d, or its decode stopped: %s" % (n, RECRUIT_TRIGGER, errs[:3])
     on = {"stock": lambda t: t < STOCK_BOUND or t in ALLOW, "roster": lambda t: True}
     lists = {k: {lv: [t for t in sorted(level) if level[t] == lv and ok(t) and t not in deny] for lv in range(1, 6)}
              for k, ok in on.items()}
@@ -904,6 +909,7 @@ def partner_lists15(d, level_lui):
         triggers |= {r.tid for r in refs}
         errors += errs
     assert errors == [DW15_SCAN_STOP], "scan_trigger_ids must stop on 1.5's scripts only at %r: %s" % (DW15_SCAN_STOP, errors[:3])
+    assert RECRUIT_TRIGGER not in triggers, "1.5's scripts use RECRUIT_TRIGGER %d" % RECRUIT_TRIGGER
     rows = {t for t in range(DW15_TOP) if struct.unpack("<h", d.ex(R15.EVO_GAINS + 14 * t + 12, 2))[0] == t}
     paths = lambda s: [t for t in struct.unpack("<7h", d.ex(R15.EVO_PATHS + (s - 1) * 24 + 10, 14)) if t > 0]
     natural, todo = set(), sorted(rows - {0})                      # what 1.5's own natural evolution reaches, followed
@@ -1122,7 +1128,8 @@ def main():
            "[[feature]]", 'id = "%s"' % FEATURE, 'name = "Black Market"',
            'description = "MetalEtemon\'s hideout and his back room, where he sells your partner a forced evolution to any '
            'Digimon of the next stage, for bits and items. Find the hideout at the dead end of Great Canyon\'s bottom area, past the heap of cut stone blocks at the foot of the '
-           'cliff; the back room is through the door in the Secret Item Shop\'s left wall. Needs the '
+           'cliff; the back room is through the door in the Secret Item Shop\'s left wall (the shop opens once Numemon, '
+           'Devimon, Mamemon or Mojyamon lives in File City). Needs the '
            'exact disc image listed in DISC.md."',
            'group = "New maps"', "default_enabled = false", "",
            "# dw_newmaps.c: serves the screens' file names (dw_market_files.inc) to the game's file lookup and their",

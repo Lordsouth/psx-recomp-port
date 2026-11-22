@@ -17,7 +17,7 @@ disc_sha256 = "06084490ea0db34099b31495ccba4ec18fb0ff25c7683c508e9d2db93d4495f4"
 [[feature]]
 id = "market"
 name = "Black Market"
-description = "MetalEtemon's hideout and his back room, where he sells your partner a forced evolution to any Digimon of the next stage, for bits and items. Find the hideout at the dead end of Great Canyon's bottom area, past the heap of cut stone blocks at the foot of the cliff; the back room is through the door in the Secret Item Shop's left wall. Needs the exact disc image listed in DISC.md."
+description = "MetalEtemon's hideout and his back room, where he sells your partner a forced evolution to any Digimon of the next stage, for bits and items. Find the hideout at the dead end of Great Canyon's bottom area, past the heap of cut stone blocks at the foot of the cliff; the back room is through the door in the Secret Item Shop's left wall (the shop opens once Numemon, Devimon, Mamemon or Mojyamon lives in File City). Needs the exact disc image listed in DISC.md."
 group = "New maps"
 default_enabled = false
 
