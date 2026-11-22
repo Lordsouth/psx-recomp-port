@@ -987,10 +987,12 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
    `core`: `default_enabled = true`, `hidden = true`, owning plugin
    `dw.content`.
    - **Hiding it.** `game.toml` sets `[runtime] hide_hidden_mod_features =
-     true`, so no launcher or in-game list ever shows it. "Enable all" and
-     "Disable all" leave it alone. The port's other hidden features are
-     editions and required features, which the player never ticks, so they
-     lose nothing.
+     true`. The launcher's visibility helper (recomp-ui
+     `launcher_mod_visibility.c`) then never lists it, and "Enable all" and
+     "Disable all" leave it alone. Neither the launcher nor the in-game Mods
+     page was opened to watch this: the runs were headless. The port's other
+     hidden features are editions and required features, which the player
+     never ticks, so they lose nothing.
    - **Giving way to 1.5.** `dw.1_5/dw15` lists `dw.core/core` in its
      `conflicts`. A default-on feature the player never set gives way by
      itself to an enabled feature it conflicts with, and nothing is saved, so
@@ -1005,10 +1007,24 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
    - **A stale `enabled = false`** really does turn it off (`spike_t1_stale`,
      7314: no activation, arena open bus). With the feature hidden nothing
      can write that entry except a hand edit, so no re-enable mechanism is
-     built. Instead, every package whose code needs the core declares
-     `[[requirement]] package = "dw.core" requires_feature = "core"`. A
-     requirement activates the feature over an explicit off, unsaved, and the
-     resolver test shows it does. The roster gets this in Task 4.
+     built.
+     - **The roster's requirement.** The roster's `roster` feature declares
+       `[[requirement]] package = "dw.core" requires_feature = "core"`
+       (Task 4). A requirement activates the core over an explicit off,
+       unsaved (`mod_packages_test`).
+     - **With 1.5 on, and no stale entry,** roster-15 replaces `roster` and the
+       core still gives way (`mod_packages_test`, edition case).
+     - **The known hole.** With 1.5 on and a hand-edited off, requirements are
+       derived before editions swap in. The roster's requirement then makes the
+       core an explicit selection that no longer gives way, and the resolver
+       runs it beside dw15 without refusing: its conflict check only compares
+       player-selected features. The core's stock-guarded patches should then
+       fail against 1.5's executable and refuse the launch, but this was not
+       run.
+     - **The generic fix, not made here.** Check conflicts on the effective
+       selection, or skip the requirements of a feature that an edition
+       replaces. Without the requirement the hand-edit case is worse: the
+       roster would run without the core it relies on.
    - **Why not `enabled = true` written explicitly.** An explicit on would
      turn a 1.5 tick into a hard conflict error, or into "last action wins"
      switching dw15 off. Never write the core's state.
@@ -1050,9 +1066,12 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
      Netplay with packs has not been run.
    - **Save slots.** Roster, the new maps and 1.5 are
      `save_compatibility = "isolated"`, so their save-state slot namespace
-     follows the fingerprint. Adding `dw.core` re-namespaces those slots
-     once, and every different pack set gets its own. Memory cards are
-     unaffected.
+     follows the fingerprint.
+     - Without 1.5, adding the active `dw.core` re-namespaces those slots
+       once, and every different pack set gets its own.
+     - With 1.5 on, nothing moves: a package that gave way leaves the
+       fingerprint exactly as if it were absent (`mod_packages_test`).
+     - Memory cards are unaffected.
 
 3. **C++ and TOML in a plugin work as is.** A `.cpp` in
    `CODEGEN_SETUP_SOURCES` compiles into `psx-runtime` with
@@ -1079,19 +1098,29 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
      - the slot table, 75 × 8: 600 B;
      - the registry hash: 32 B;
      - pack variables, 1,024 × i32: 4,096 B.
+     - Three of these are this spike's own assumptions, not Task 4's: the
+       64-bone cap, the 16-byte names and the 1,024 variables. The loader
+       must enforce the bone cap.
    - **The term that decides it is the EVL shard scratch.**
-     `EVL_buildShardSet` writes 6 B per counted vertex or face, and each one
-     takes at least 8 B of model file. So the largest model the partner
-     buffer holds (0x18800 B) needs at most 0x18800 × 6/8 = 75,264 B. The
-     measured worst cases are far below that: stock type 115 needs 8,514 B,
-     1.5's Gigimon 14,094 B.
+     `EVL_buildShardSet` writes 6 B per counted vertex or face. When every
+     object owns its own vertex and primitive bytes, each of those takes at
+     least 8 B of model file. So an ordinary model of the largest size the
+     partner buffer holds (0x18800 B) needs at most 0x18800 × 6/8 =
+     75,264 B, and the scratch is sized to that.
+     - The measured worst cases are far below it: stock type 115 needs
+       8,514 B, 1.5's Gigimon 14,094 B.
+     - The bound is not a proof against a crafted model. TMD object headers
+       carry independent offsets, so a pack model can share vertex or
+       primitive ranges between objects and exceed it. The pack loader must
+       compute `shard_demand` for every model and refuse one that exceeds the
+       scratch.
    - **Total 137,680 B (0x219D0)**, so 0x20000 is too small. 0x28000 leaves
      26,160 B (16 %) for later tables. A different size rejects every
      existing savestate (`memory.c` compares the allocated total), which is
      why the size is chosen once, with room.
-   - **Alternative.** Refuse a pack model whose `shard_demand` exceeds a
-     smaller scratch at load. That would fit 0x20000, but it adds a pack
-     limit, and this design does not take it.
+   - **Alternative.** Because the loader checks `shard_demand` anyway, a
+     smaller scratch would fit 0x20000. It would turn away ordinary large
+     models, so this design keeps the full bound.
    - **Cost.** The whole block is serialized into every savestate. Rewind
      journals it by 4 KB page.
    - **Once per process.** Mod memory is a bump allocator that lives for the
