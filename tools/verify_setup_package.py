@@ -296,8 +296,8 @@ def check_mod_payloads(package, root, present):
 def check_project_sources(package, root, present):
     """-> problems with the game-side sources the staged CMakeLists.txt names.
 
-    Every dw_*.c / codegen_setup.c it lists, plus every project file those
-    include with quotes (recursively), must be in the package AND in
+    Every dw_*.c / .cpp / codegen_setup.c it lists (content/*.cpp too), plus every project file those
+    include with quotes (recursively; beside the including file first), must be in the package AND in
     DEVELOPING.md's --project-file list, so the documented command cannot
     drift from the build. Includes that are not project files at the root are
     framework headers (checked by check_headers) and are skipped.
@@ -313,7 +313,7 @@ def check_project_sources(package, root, present):
         return ["CMakeLists.txt is not in the package"]
     cmake = read("CMakeLists.txt")
     need, todo = set(), ["codegen_setup.c"]
-    todo += re.findall(r'CMAKE_CURRENT_SOURCE_DIR\}/([\w.]+\.c)"', cmake)
+    todo += re.findall(r'CMAKE_CURRENT_SOURCE_DIR\}/([\w./]+\.c(?:pp)?)"', cmake)
     bad = []
     while todo:
         rel = todo.pop()
@@ -324,6 +324,9 @@ def check_project_sources(package, root, present):
             bad.append("project source not in the package  %s" % rel)
             continue
         for inc in INCLUDE_RE.findall(read(rel)):
+            here = os.path.dirname(rel)
+            if here and "/" not in inc and here + "/" + inc in present:   # content/x.cpp's "x.h"
+                inc = here + "/" + inc
             # A project file in a subfolder (content/dw_content_layout.inc) is named from the root, where every
             # dw_*.c lives; it is a project file when this checkout has it there.
             sub = "/" in inc and ".." not in inc and os.path.isfile(os.path.join(ROOT, inc))

@@ -19,8 +19,8 @@
  * the script checked the same list before it paid, so it should never count). A Sukamon gets the virus-bar path's
  * backups, the bar included. While request 3 waits, his talk refuses to start another (the script tests 92 first).
  *
- * Stock and Digimon World 1.5 (which moved DIGIMON_DATA, so the level lui/addiu tells them apart) each have their own
- * bound and deny list, generated from each disc; on 1.5 the deny list also depends on whether roster-15 is live.
+ * Stock and Digimon World 1.5 (which moved DIGIMON_DATA, so the level lui/addiu tells them apart; on stock it points at
+ * the content system's arena copy, docs/INTERNALS.md 3.6) each have their own bound and deny list, generated from each disc; on 1.5 the deny list also depends on whether roster-15 is live.
  *
  * Every value lives in guest memory (pstats; the page is found from pstat 95), so savestates and rewind have nothing
  * to do. Entry hooks are selected by the plan, so this is inert with the feature off.
@@ -30,6 +30,8 @@
 #include "cpu_state.h"
 #include "mod_plugins.h"
 
+#include "content/dw_content_layout.inc"
+#include "dw_hook_count.h"
 #include "dw_market.inc"              /* MARKET_STOCK_BOUND, k_market_allow, k_market_deny_stock: ids only (gen_market.py) */
 
 #define MARKET_PAGE 3                 /* names per box: tools/gen_market.py's PAGE (it asserts this) */
@@ -59,7 +61,8 @@
 #define FADE_PROTECTION   0x80134CB8u /* i32, not 1 */
 #define PARA_VIRUS_BAR    0x8013847Eu /* PARTNER_PARA.virusBar (i16, +0x1E) */
 #define ROSTER_LUI        0x800F9124u /* dw_roster.c's gate (ROSTER_DETECT_LUI_VADDR): 0x9F00 while the roster is on */
-#define STOCK_LEVEL_BASE  0x8012CED1u /* &DIGIMON_DATA[0].level on stock */
+#define STOCK_LEVEL_BASE  0x8012CED1u /* &DIGIMON_DATA[0].level on stock, */
+#define CORE_LEVEL_BASE   (CONTENT_ARENA_BASE + CONTENT_OFF_DIGIMON_DATA + DD_LEVEL) /* ... in dw.core's arena copy */
 #define DW15_LEVEL_BASE   0x801F431Du /* ... and on Digimon World 1.5, which moved the table (gen_market.py asserts it) */
 #define ROSTER15_GATE     0x801F0D44u /* a word of 1.5's setDigimonRaised: roster-15's rewrite makes it ROSTER15_LIVE */
 #define ROSTER15_LIVE     0x1020000Du /* (tools/gen_roster_dw15.py SET_NEW[1]; gen_market.py asserts both) */
@@ -108,7 +111,7 @@ static int next_level_list(uint8_t level, uint8_t* out, int max) {
         deny = r15 ? k_market_deny_dw15_roster : k_market_deny_dw15;
         ndeny = r15 ? (int)sizeof k_market_deny_dw15_roster : (int)sizeof k_market_deny_dw15;
         bound = MARKET_DW15_BOUND;
-    } else if (lv != STOCK_LEVEL_BASE)
+    } else if (lv != STOCK_LEVEL_BASE && lv != CORE_LEVEL_BASE)
         return 0;
     for (uint32_t s = 1; s < MAX_ID && n < max; s++)
         if ((s < bound || has(k_market_allow, sizeof k_market_allow, s)) && !has(deny, ndeny, s)
@@ -161,6 +164,7 @@ static void market_vblank(void) {
 static void market_tick_conditions(struct CPUState* cpu, uint32_t address) {
     (void)address;
     uint8_t list[MAX_ID];
+    DW_HOOK_COUNT("market.hook.tickConditions");
     if (pstat(P_REQ) != 3 || psx_mod_read_word(IS_SCRIPT_PAUSED) != 1 || psx_mod_read_byte(PARTNER_STATE) != 1
         || psx_mod_read_byte(TAMER_STATE) != 0 || psx_mod_read_byte(GAME_STATE) != 0
         || psx_mod_read_byte(GAMETIME_RUNNING) == 0 || psx_mod_read_word(FADE_PROTECTION) == 1)

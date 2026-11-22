@@ -44,7 +44,6 @@ HEAP, HEAP_ROVER = (0x801BFB70, 0x801EFF00), 0x80115A24   # malloc3's heap, _end
 class Field:
     def __init__(self, g, check, shot=None, dw15=False):
         self.g, self.check = g, check
-        self.species = SPECIES_15 if dw15 else SPECIES
         self.shot = shot or (lambda name: None)       # shot(name) -> screenshot path, for the caller's own folder
         self.boxes = []                               # script offsets a text box was up at, in order, see sample_box
 
@@ -66,6 +65,12 @@ class Field:
                 if free():
                     return
         raise RuntimeError("never reached the world from CONTINUE GAME")
+
+    @property
+    def species(self):
+        """DIGIMON_DATA as the running game reads it (dwgame.Game.digimon_base): SPECIES, the content system's arena
+        copy or SPECIES_15."""
+        return self.g.digimon_base()
 
     def i32(self, addr):
         return struct.unpack("<i", self.g.d.read(addr, 4))[0]

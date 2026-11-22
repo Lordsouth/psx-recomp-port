@@ -1050,25 +1050,13 @@ def main():
         "static const unsigned char k_item_take_114 = 0x%02X;" %
         AUTHORED["item_take_114"],
         "",
-        "/* Stock contents of the two overlay tables. Unlike the EXE tables,",
-        " * these cannot be copied out of guest RAM at the fill hook: TRN and",
-        " * TRN2 are not resident until the player enters a gym, long after",
-        " * initializeHeap. Baked from the overlay images at generation time",
-        " * and asserted equal-length. */",
-        "static const unsigned char k_train_anim_stock[%d] = { %s };"
-        % (len(stock_train), ", ".join("0x%02X" % b for b in stock_train)),
-        "static const unsigned char k_trn2_anim_stock[%d] = { %s };"
-        % (len(stock_trn2), ", ".join("0x%02X" % b for b in stock_trn2)),
+        "/* The stock rows of the overlay tables are the core's: dw_content.cpp reads them from the disc. */",
         "static const unsigned char k_train_anim_114[2] = { %s };" %
         ", ".join("0x%02X" % b for b in AUTHORED["train_anim_114"]),
         "static const unsigned char k_trn2_anim_114[2] = { %s };" %
         ", ".join("0x%02X" % b for b in AUTHORED["trn2_anim_114"]),
         "",
-        "/* Battle-intro name banner: 112 stock rows of 14, plus the two types",
-        " * that used to read the overlay's string pool. Baked, because",
-        " * STD_REL.BIN is not resident when the arena is filled. */",
-        "static const unsigned char k_std_glyph_stock[%d] = { %s };"
-        % (len(stock_glyph), ", ".join("0x%02X" % b for b in stock_glyph)),
+        "/* Battle-intro name banner: the two types that used to read the overlay's string pool, and 114. */",
         "static const unsigned char k_std_glyph_112[14] = { %s };  /* WaruSeadramon */"
         % ", ".join("0x%02X" % b for b in AUTHORED["glyph_112"]),
         "static const unsigned char k_std_glyph_113[14] = { %s };  /* Meteormon */"

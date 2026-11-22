@@ -12,6 +12,7 @@ Nothing here returns pass/fail from an image. Assertions read guest memory.
 """
 import json
 import os
+import struct
 import subprocess
 import time
 from dataclasses import dataclass, field as dc_field
@@ -24,7 +25,8 @@ EXE = os.path.join(ROOT, "build-debug", "Digimon_World_Recompiled.exe")
 
 PARTNER = 0x801557A8      # PARTNER_ENTITY; .digimonEntity.entity.type is the word AT it
 PARA = 0x80138460         # PARTNER_PARA
-DIGIMON_DATA = 0x8012CEB4
+DIGIMON_DATA = 0x8012CEB4   # the stock address; the live table is Game.digimon_base()
+LEVEL_SITE = 0x800A9150   # tickConditions: lui v0 / addiu v0 of &DIGIMON_DATA[0].level
 DIGIMON_STRIDE = 52
 STATS = PARTNER + 0x38    # Stats.base -- Entity is 0x38 bytes
 MAP_ENTRIES = 0x801292D4  # MapEntry[255], 16 bytes: char file[10] + 6 int8
@@ -366,8 +368,17 @@ class Game:
                     "tamer_state=%s)"
                     % (map_id, self.current_screen, self.tamer_state))
 
+    def digimon_base(self):
+        """DIGIMON_DATA where the running executable reads it, decoded from tickConditions' lui/addiu of
+        &DIGIMON_DATA[0].level: the content system's arena copy (0x9F008000, docs/INTERNALS.md 3.6) on stock, 1.5's
+        moved table on 1.5. The stock address while that code is not the pair (before the executable loads)."""
+        hi, lo = struct.unpack("<II", self.d.read(LEVEL_SITE, 8))
+        if hi >> 16 != 0x3C02 or lo >> 16 != 0x2442:
+            return DIGIMON_DATA
+        return ((hi & 0xFFFF) << 16) + (lo & 0xFFFF) - (0x10000 if lo & 0x8000 else 0) - 0x1D
+
     def digimon_record(self, t):
-        b = self.d.read(DIGIMON_DATA + t * DIGIMON_STRIDE, DIGIMON_STRIDE)
+        b = self.d.read(self.digimon_base() + t * DIGIMON_STRIDE, DIGIMON_STRIDE)
         return {
             "type": t,
             "name": b[:20].split(b"\0")[0].decode("ascii", "replace"),
@@ -383,7 +394,7 @@ class Game:
         count. Chosen from RAM, never hardcoded -- type 62 reads bones=0 in this
         build and would hand the evolution sequence a degenerate skeleton."""
         out = []
-        blob = self.d.read(DIGIMON_DATA, 180 * DIGIMON_STRIDE)
+        blob = self.d.read(self.digimon_base(), 180 * DIGIMON_STRIDE)
         for t in range(180):
             b = blob[t * DIGIMON_STRIDE:(t + 1) * DIGIMON_STRIDE]
             name = b[:20].split(b"\0")[0].decode("ascii", "replace")

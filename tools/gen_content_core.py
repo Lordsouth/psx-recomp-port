@@ -19,6 +19,7 @@ the plan refuses to launch.
   python tools/gen_content_core.py --check    # verify both are current; writes nothing
 """
 import bisect
+import glob
 import os
 import re
 import struct
@@ -108,6 +109,30 @@ STOCK = {
     "STD_GLYPH": ("STD_REL.BIN", 0x80079CBC, 112 * 14),    # the battle-intro name banner
     "STD_ICONS": ("STD_REL.BIN", 0x8007A50C, 112),         # the cup bracket's projectile icons
 }
+
+# The stock-executable probe of the plugin rule (docs/INTERNALS.md 3.6): a word that tells the stock executable from
+# 1.5's and that no package patches, so it reads the same with every co-enabled feature. The DIGIMON_DATA lui at
+# 0x800ED2A0 that used to serve is one of this package's own retargets. This one is a MOVE_DATA lui
+# (lui v0,%hi(0x8012623C)); 1.5 moved MOVE_DATA to 0x8012ABEC, so it reads 0x3C028013 there (cheats.txt gates on it,
+# and check_dw15_compat.py checks that it passes on one game only). main() asserts both facts below.
+STOCK_PROBE, STOCK_PROBE_WORD = 0x800BC3F0, 0x3C028012
+
+
+def check_probe(disc, patches):
+    """The probe holds its stock word on the disc, and no main_exe patch of any preloaded package, this one's
+    included, touches it."""
+    word = struct.unpack("<I", disc.ex(STOCK_PROBE, 4))[0]
+    assert word == STOCK_PROBE_WORD, "the stock probe 0x%08X reads 0x%08X on the disc" % (STOCK_PROBE, word)
+    hits = [("dw.core", va) for tag, va in patches if tag == "EXE" and va < STOCK_PROBE + 4 and STOCK_PROBE < va + 4]
+    for mf in sorted(glob.glob(os.path.join(ROOT, "mods", "preloaded", "packages", "*", "*", "manifest.toml"))):
+        with open(mf, "rb") as f:
+            m = tomllib.load(f)
+        if m["id"] == PKG_ID:
+            continue
+        hits += [(m["id"], q["address"]) for q in m.get("patch", []) if q["target"] == "main_exe"
+                 and q["address"] < STOCK_PROBE + 4 and STOCK_PROBE < q["address"] + len(q["expected"].split())]
+    assert not hits, "a patch touches the stock probe 0x%08X: %s" % (STOCK_PROBE, hits)
+
 
 # The census, the measuring pass (docs/investigations/2026-11-22-dw15-digimon-import.md) plus the roster's own counts
 # (docs/INTERNALS.md 4.1): {(image, table): sites}.
@@ -402,9 +427,16 @@ def layout_text(std_icons_lui):
         lines.append("#define CONTENT_ROWS_%s %du" % (name, rows))
         if name in STOCK:
             lines.append("#define CONTENT_SRC_%s 0x%08Xu" % (name, STOCK[name][1]))
+            if STOCK[name][0]:                     # an overlay's table: the plugin reads it from the file on the disc
+                fn = STOCK[name][0]
+                lines.append('#define CONTENT_FILE_%s "\\\\%s"' % (name, fn))
+                lines.append("#define CONTENT_FILE_BASE_%s 0x%08Xu" % (name, OVL_BASES[fn]))
     lines += ["",
               "/* The first retargeted STD_ICONS lui: it reads 0x9F00 while STD_REL.BIN is resident. */",
-              "#define CONTENT_STD_ICONS_LUI 0x%08Xu" % std_icons_lui, ""]
+              "#define CONTENT_STD_ICONS_LUI 0x%08Xu" % std_icons_lui,
+              "/* The stock-executable probe: a word no package patches, holding this on the stock executable only. */",
+              "#define CONTENT_STOCK_PROBE 0x%08Xu" % STOCK_PROBE,
+              "#define CONTENT_STOCK_PROBE_WORD 0x%08Xu" % STOCK_PROBE_WORD, ""]
     return "\n".join(lines)
 
 
@@ -439,6 +471,7 @@ def main():
     from dw_tables import DEFAULT_BIN, Disc
     disc = Disc(DEFAULT_BIN)
     sites, total, excluded, ranges, patches = build(disc)
+    check_probe(disc, patches)
     bound = shard_bound(disc)
     report(sites, total, excluded, ranges, patches, bound)
     std_icons_lui = min(s[4] for s in sites if s[3] == "STD_ICONS")

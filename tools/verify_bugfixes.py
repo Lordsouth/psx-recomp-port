@@ -113,7 +113,7 @@ def main():
     return 1 if fails else 0
 
 
-GAME_PROBE = (0x800ED2A0, 0x3C028013, 0x3C02801F)    # lui v0,0x8013 stock, lui v0,0x801F 1.5 (its moved table)
+GAME_PROBE = (0x800BC3F0, 0x3C028012, 0x3C028013)    # content/dw_content_layout.inc CONTENT_STOCK_PROBE: MOVE_DATA lui, which 1.5 moved
 
 
 def readback(g, check, a):

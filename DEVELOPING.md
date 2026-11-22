@@ -91,7 +91,13 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file dw_ws_sliver.c --project-file dw_ws_world.c \
   --project-file dw_ws_weather.c --project-file dw_roster_flags.c \
   --project-file dw_roster.c --project-file dw_roster_data.inc \
-  --project-file content/dw_content_layout.inc \
+  --project-file content/dw_content_layout.inc --project-file dw_content.cpp --project-file dw_hook_count.h \
+  --project-file content/content_schema.cpp --project-file content/content_schema.h \
+  --project-file content/content_registry.cpp --project-file content/content_registry.h \
+  --project-file content/content_stock.cpp --project-file content/content_stock.h \
+  --project-file content/content_text.cpp --project-file content/content_text.h \
+  --project-file content/content_check.cpp --project-file content/content_disc.cpp \
+  --project-file content/content_stock_names.inc \
   --project-file dw_roster_saves.c --project-file dw_roster_saves.inc \
   --project-file dw_evolution.c --project-file dw_evolution.h \
   --project-file dw_evoguide.c --project-file dw_smooth60.c \

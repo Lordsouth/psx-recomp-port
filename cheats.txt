@@ -199,13 +199,19 @@ E0134EBE 0001
 #
 # Digimon World 1.5 moved DIGIMON_DATA to 0x801F4300 (all 17 radius reads in
 # its executable use 0x801F4318), and under 1.5 0x8012CECC is another table.
-# So each write is gated on which game is running. The gate word 0x800ED2A0 is
-# the item-drop roll's `lui` of the DIGIMON_DATA address: 0x8013 in the stock
-# executable, 0x801F in 1.5's. No mod patches that word.
+# So each write is gated on which game is running. The gate word 0x800BC3F0 is
+# a `lui` of MOVE_DATA's address: 0x8012 in the stock executable, 0x8013 in
+# 1.5's, which moved that table too. It is the content system's stock probe,
+# which no package patches (tools/gen_content_core.py asserts it).
+#
+# On the stock game the content system (dw.core, always on) keeps the live
+# DIGIMON_DATA in enhancement memory at 0x9F008000, out of a cheat's reach, and
+# the copy at 0x8012CEB4 is no longer read. So this writes the old copy's field
+# and dw_content.cpp carries any change of it into the live table every frame.
 [ ] Shrink your own collision box (enemies notice you late; no shadow)
-D00ED2A0 8013          # if the stock game (DIGIMON_DATA at 0x8012CEB4)
+D00BC3F0 8012          # if the stock game
 8012CECC 0000          # <- DIGIMON_DATA[0].radius, record 0 = the Tamer
-D00ED2A0 801F          # if Digimon World 1.5 (DIGIMON_DATA at 0x801F4300)
+D00BC3F0 8013          # if Digimon World 1.5 (DIGIMON_DATA at 0x801F4300)
 801F4318 0000          # <- the same field in 1.5's copy
 
 # REMOVED in 0.3.4: "Speed up the game" wrote 0x80115A4C, which is libapi's

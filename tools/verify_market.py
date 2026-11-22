@@ -304,8 +304,10 @@ class Spike:
         lines = self.spec["lines"]
         ok = self.until(lambda: self.rows([self.name(t) for t in self.page()] + [wide(lines["more"])]) is not None)
         page = self.page()
-        self.check(ok and page and all(self.name(t) for t in page), "the picker shows %s then More (pstats 95-97 %s)"
-                   % ([self.name(t).decode() for t in page], [self.pstat(self.spec["name_pstat"] + i) for i in range(3)]))
+        self.check(ok and page and all(self.name(t) for t in page), "the picker shows %s then More (pstats 95-97 %s), "
+                   "screenshot %s" % ([self.name(t).decode("ascii", "replace") for t in page],
+                                      [self.pstat(self.spec["name_pstat"] + i) for i in range(3)],
+                                      self.shot("page_%s" % "_".join(map(str, page)))))
         return page
 
     def to_picker(self, stage):
@@ -335,7 +337,7 @@ class Spike:
         lines = self.spec["lines"]
         ok = self.until(self.box(lines["do_it"]))
         self.check(ok and self.pstat(self.spec["pick_pstat"]) == target and self.said(self.name(target)),
-                   "the confirm box names %s (pstat 98 %d)" % (self.name(target).decode(), self.pstat(self.spec["pick_pstat"])))
+                   "the confirm box names %s (pstat 98 %d)" % (self.name(target).decode("ascii", "replace"), self.pstat(self.spec["pick_pstat"])))
         self.choose(k, wait)
 
     def over(self):
@@ -753,7 +755,7 @@ class Spike:
         mmd = {int(r["id"]): int(r["mmd_bytes"]) for r in rows}
         for level in (2, 3, 4, 5):
             t = max(self.lst(level), key=lambda s: mmd[115 if s == 114 else s])   # 114 is 115's record (roster)
-            print("LARGEST level %d: %d (%s, %d B of MMD)" % (level, t, self.name(t).decode(), mmd[115 if t == 114 else t]),
+            print("LARGEST level %d: %d (%s, %d B of MMD)" % (level, t, self.name(t).decode("ascii", "replace"), mmd[115 if t == 114 else t]),
                   flush=True)
             self.force(t)
 

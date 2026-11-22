@@ -1,6 +1,9 @@
 /* content_stock.h: stock keys from the game's names. */
 #include "content_stock.h"
 
+#include <algorithm>
+#include <map>
+
 namespace {
 std::vector<std::string> key_names(const char* const* names, size_t n) {
     std::vector<std::string> out;
@@ -17,6 +20,32 @@ std::vector<std::string> key_names(const char* const* names, size_t n) {
     }
     return out;
 }
+
+/* The layout and addresses of tools/dw_tables.py. */
+constexpr uint32_t EXE_BASE = 0x80090000;    /* SLUS_010.32 file offset 0 (dw_tables.Disc.ex) */
+constexpr uint32_t DIGIMON_DATA = 0x8012CEB4, DIGIMON_STRIDE = 52, N_DIGIMON = 180;
+constexpr uint32_t MOVE_NAMES = 0x80126054, N_MOVES = 122;
+
+uint32_t u32(const std::string& b, size_t at) {
+    uint32_t v = 0;
+    for (int k = 3; k >= 0; --k) v = (v << 8) | (uint8_t)b[at + k];
+    return v;
+}
+
+std::string upper(std::string s) {
+    for (char& c : s)
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    return s;
+}
+
+bool extent(ContentSectorReader read, void* ctx, uint32_t lba, uint32_t size, std::string* out) {
+    if (size > (64u << 20)) return false;
+    out->assign(((size_t)size + 2047) / 2048 * 2048, '\0');
+    for (size_t i = 0; i * 2048 < out->size(); ++i)
+        if (!read(ctx, lba + (uint32_t)i, &(*out)[i * 2048])) return false;
+    out->resize(size);
+    return true;
+}
 }  // namespace
 
 void content_stock_build(const char* const* digimon, size_t n_digimon, const char* const* moves, size_t n_moves,
@@ -29,4 +58,71 @@ void content_stock_build(const char* const* digimon, size_t n_digimon, const cha
         for (const char* type : {"digimon", "texture", "voice"}) out->keys.insert("stock:" + std::string(type) + "/" + n);
     for (const std::string& n : out->moves) out->keys.insert("stock:move/" + n);
     for (const std::string& n : out->models) out->keys.insert("stock:model/" + n);
+}
+
+int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* out, std::string* error) {
+    std::string pvd;
+    if (!extent(read, ctx, 16, 2048, &pvd) || pvd.compare(1, 5, "CD001") != 0) {
+        *error = "not an ISO 9660 disc (no volume descriptor at sector 16)";
+        return -1;
+    }
+    /* Every file by base name, iteratively, each directory once. */
+    std::map<std::string, std::pair<uint32_t, uint32_t>> files;
+    std::vector<std::pair<uint32_t, uint32_t>> dirs = {{u32(pvd, 156 + 2), u32(pvd, 156 + 10)}};
+    std::map<uint32_t, bool> seen;
+    while (!dirs.empty() && seen.size() < 4096) {
+        const auto [lba, size] = dirs.back();
+        dirs.pop_back();
+        std::string d;
+        if (seen[lba] || !extent(read, ctx, lba, size, &d)) continue;
+        seen[lba] = true;
+        for (size_t i = 0; i + 33 < d.size();) {
+            const uint8_t len = (uint8_t)d[i];
+            if (!len) {  /* records never span sectors */
+                i = (i / 2048 + 1) * 2048;
+                continue;
+            }
+            const uint8_t name_len = (uint8_t)d[i + 32];
+            if (i + 33 + name_len > d.size()) break;
+            const std::string name = d.substr(i + 33, name_len);
+            if (name != std::string(1, '\0') && name != "\x01") {
+                if ((uint8_t)d[i + 25] & 2)
+                    dirs.push_back({u32(d, i + 2), u32(d, i + 10)});
+                else
+                    files[upper(name.substr(0, name.find(';')))] = {u32(d, i + 2), u32(d, i + 10)};
+            }
+            i += len;
+        }
+    }
+    std::string exe;
+    const auto e = files.find("SLUS_010.32");
+    if (e == files.end() || !extent(read, ctx, e->second.first, e->second.second, &exe) ||
+        exe.size() < DIGIMON_DATA + N_DIGIMON * DIGIMON_STRIDE - EXE_BASE) {
+        *error = "not Digimon World (USA): no SLUS_010.32 of the right size";
+        return -1;
+    }
+    const auto cstr = [&](uint32_t addr, size_t max) {
+        if (addr < EXE_BASE || addr - EXE_BASE >= exe.size()) return std::string();
+        const size_t at = addr - EXE_BASE, n = std::min(max, exe.size() - at);
+        const std::string s = exe.substr(at, n);
+        return s.substr(0, s.find('\0'));
+    };
+    std::vector<std::string> digimon, moves, models;
+    for (uint32_t i = 0; i < N_DIGIMON; ++i) digimon.push_back(cstr(DIGIMON_DATA + i * DIGIMON_STRIDE, 20));
+    for (uint32_t i = 0; i < N_MOVES; ++i) {
+        const uint32_t at = MOVE_NAMES + i * 4 - EXE_BASE;
+        const uint32_t p = at + 4 <= exe.size() ? u32(exe, at) : 0;
+        moves.push_back(p >= EXE_BASE && p < 0x80200000 ? cstr(p, 64) : "");
+    }
+    for (const auto& kv : files)
+        if (kv.first.size() > 4 && kv.first.compare(kv.first.size() - 4, 4, ".MMD") == 0)
+            models.push_back(kv.first.substr(0, kv.first.size() - 4));  /* map order: sorted */
+    const auto ptrs = [](const std::vector<std::string>& v) {
+        std::vector<const char*> p;
+        for (const std::string& s : v) p.push_back(s.c_str());
+        return p;
+    };
+    const auto d = ptrs(digimon), m = ptrs(moves), o = ptrs(models);
+    content_stock_build(d.data(), d.size(), m.data(), m.size(), o.data(), o.size(), out);
+    return 0;
 }

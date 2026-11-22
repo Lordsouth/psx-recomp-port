@@ -125,10 +125,11 @@ static int evo_fresh_replace(struct CPUState* cpu, uint32_t address) {
 #define GAINS_TARGET 0x0Cu
 #define PATH_STRIDE 0x0Bu
 #define PATH_TO 5u
-/* The item-drop roll's lui of DIGIMON_DATA: 0x8013 in the stock executable,
- * 0x801F in Digimon World 1.5's, whose chooser is its own (cheats.txt). */
-#define GATE_EXE 0x800ED2A0u
-#define GATE_STOCK 0x8013u
+/* The model is of the stock executable's chooser; Digimon World 1.5's is its
+ * own. The content system's stock probe tells them apart: a word no package
+ * patches (tools/gen_content_core.py asserts it). The DIGIMON_DATA lui at
+ * 0x800ED2A0 that served before is now one of dw.core's retargets. */
+#include "content/dw_content_layout.inc"
 
 #define PARTNER_TYPE 0x801557A8u   /* PARTNER_ENTITY.type */
 #define PARTNER_BASE 0x801557E0u   /* Stats.base: off, def, speed, brain, +0x10 hp, +0x12 mp */
@@ -281,7 +282,7 @@ int dw_evo_model(DwEvoModel* m) {
 
     memset(m, 0, sizeof *m);
     m->pick = -1;
-    if (psx_mod_read_half(GATE_EXE) != GATE_STOCK)
+    if (psx_mod_read_word(CONTENT_STOCK_PROBE) != CONTENT_STOCK_PROBE_WORD)
         return 0;
     tb.req = decode_base(SITE_REQ);
     tb.gains = decode_base(SITE_GAINS);

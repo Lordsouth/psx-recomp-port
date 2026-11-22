@@ -80,6 +80,7 @@
 #include "cpu_state.h"
 #include "mod_plugins.h"
 
+#include "dw_hook_count.h"
 #include "dw_roster_saves.inc"
 
 #define DW_CHECKSUM       0x80112D34u   /* createSavegameChecksum */
@@ -123,6 +124,16 @@ typedef struct {
 static const Edition k_stock = {0x8012CEB4u, 0x8012623Cu, 1};
 static const Edition k_dw15  = {0x801F4300u, 0x8012ABECu, 0};   /* 1.5 moved both tables (docs/INTERNALS.md 4.4) */
 
+/* The stock edition's DIGIMON_DATA is wherever the executable reads it: the content system's arena copy with dw.core
+ * on (docs/INTERNALS.md 3.6). Decoded from tickConditions' lui/addiu of &DIGIMON_DATA[0].level, as dw_market.c does. */
+#define LEVEL_SITE 0x800A9150u
+static uint32_t ddata(const Edition* e) {
+    const uint32_t hi = psx_mod_read_word(LEVEL_SITE), lo = psx_mod_read_word(LEVEL_SITE + 4);
+    if (!e->stock || (hi >> 16) != 0x3C02u || (lo >> 16) != 0x2442u)
+        return e->digimon_data;
+    return (hi << 16) + (uint32_t)(int32_t)(int16_t)lo - 0x1Du;
+}
+
 static uint8_t stand_in(const Edition* e, uint32_t type) {
     if (type == 114 && !e->stock)                                 /* 1.5's 114 is Veemon, its own species */
         return 0;
@@ -148,7 +159,7 @@ static uint32_t payload_hash(uint32_t p) {
 }
 
 static uint8_t move_at(const Edition* e, uint32_t type, uint32_t i) {
-    return psx_mod_read_byte(e->digimon_data + type * 52 + 35 + i);
+    return psx_mod_read_byte(ddata(e) + type * 52 + 35 + i);
 }
 
 static uint8_t move_id(const Edition* e, uint32_t type, uint8_t slot) {
@@ -167,7 +178,7 @@ static uint8_t slot_of(const Edition* e, uint32_t type, uint8_t id) {
 /* EVL_applyEvolution's starting move (src/evl/evl.c:1418-1455) and finisher (:1461-1476) for `type`. */
 static uint8_t fresh_move(const Edition* e, uint32_t type) {
     static const uint8_t base[7] = {0, 40, 8, 32, 16, 24, 49};
-    uint8_t special = psx_mod_read_byte(e->digimon_data + type * 52 + 30), lo = special < 7 ? base[special] : 0;
+    uint8_t special = psx_mod_read_byte(ddata(e) + type * 52 + 30), lo = special < 7 ? base[special] : 0;
     uint8_t best = 0xFF;
     for (uint8_t i = 0; i < 16; i++) {
         uint8_t m = move_at(e, type, i);
@@ -439,7 +450,11 @@ static void versus(const Edition* e, struct CPUState* cpu) {
 /* A hook takes no argument and a plugin id holds one hook per address, so each edition has its own entries. */
 static void save_stock(struct CPUState* cpu, uint32_t address) { (void)address; save(&k_stock, cpu); }
 static void save_dw15(struct CPUState* cpu, uint32_t address) { (void)address; save(&k_dw15, cpu); }
-static void load_stock(struct CPUState* cpu, uint32_t address) { (void)address; load(&k_stock, cpu); }
+static void load_stock(struct CPUState* cpu, uint32_t address) {
+    (void)address;
+    DW_HOOK_COUNT("roster.hook.loadSavegame");
+    load(&k_stock, cpu);
+}
 static void load_dw15(struct CPUState* cpu, uint32_t address) { (void)address; load(&k_dw15, cpu); }
 static void sync_any(struct CPUState* cpu, uint32_t address) { (void)address; after_write(cpu); }
 static void versus_stock(struct CPUState* cpu, uint32_t address) { (void)address; versus(&k_stock, cpu); }

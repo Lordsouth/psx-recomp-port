@@ -71,9 +71,9 @@ def main():
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port, memcard_dir=cards,
                     extra_args=["--headless-opengl"], log_path=os.path.join(out, "run.log"))
     f = Field(g, check, None, a.dw15)
-    byte_at = (SPECIES_15 if a.dw15 else SPECIES) + a.species * 52 + MOVES_AT
     try:
         f.enter()
+        byte_at = f.species + a.species * 52 + MOVES_AT
         g.settle(timeout_frames=1800)
         have = g.d.read(byte_at, 1)[0]
         print("MEASURE DIGIMON_DATA[%d].moves[0] at 0x%08X reads %d" % (a.species, byte_at, have), flush=True)

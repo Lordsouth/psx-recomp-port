@@ -1068,11 +1068,14 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
          `3C02801F`) and, on any other value, clears its live flag for the
          session. This check cannot undo an allocation already made: the
          block stays zeroed and unused.
-         - **0x800ED2A0 is one of the core's own patches (Task 4).** It is a
-           `DIGIMON_DATA` lui, so with dw.core applied it reads `3C029F01`
-           (`lui v0,0x9F01`) by the time `initializeHeap` runs, never
-           `3C028013`. The check must expect the patched word, which also
-           proves the core's manifest applied, or read another word.
+         - **0x800ED2A0 is one of the core's own patches (Task 4),** a
+           `DIGIMON_DATA` lui that reads `3C029F01` with dw.core applied. So
+           Task 5 moved the probe to `CONTENT_STOCK_PROBE` 0x800BC3F0, a
+           MOVE_DATA lui (`3C028012`; 1.5 moved MOVE_DATA, so `3C028013`
+           there) that no package patches: `gen_content_core.py` asserts the
+           disc word and that no preloaded manifest's `main_exe` patch touches
+           it, and `check_dw15_compat.py` sees the radius cheat's gate on it
+           pass on one game each.
        - Every hook, VBlank and savestate body tests the live flag first.
      - **Owner: Task 4. Closed by route (a)**, the resolver change above.
        Route (b) cannot close it: a plugin can refuse to fill, but the roster's
@@ -1270,7 +1273,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   nothing else calls `toml::parse`. Every value is checked before anything reads it, but an override is checked
   field by field only: the merged row is not. `[override."stock:digimon/agumon"] moves = <16 ids>` loads although
   Agumon keeps its finisher (17 entries for 16 bytes), and so do `finisher` on a 16-move Digimon and `stats.hp` on one
-  with no `[stats]`. The loader cannot see stock rows, so Task 5 must check the merged row when it writes it.
+  with no `[stats]`. The loader cannot see stock rows, so `dw.content` checks the merged row when it writes it (Task 5).
 - **The walk** is Task 2's loop, now in `content_load`; it also records each file's size, so the budgets cost no
   parse. Packs are the direct children of the folder. Bundled packs from packages: Task 1 provides none, so there are
   none. Names go through `path_u8`, which never throws: `generic_u8string()` throws on Windows for a name with a lone
@@ -1330,7 +1333,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **Text.** `FieldKind::Text` is a string the game draws: `content_text_to_game` must encode it within the field's
   cap. It writes the form stock names have: ASCII for the glyphs both text routines reach that way, and the Shift-JIS
   pair for `'`, `"` and the four button shapes (GAME.md §4.9). A name can therefore hold pair bytes, which no stock
-  name does; how menus that copy 14 bytes of a name (`main_menu.c:5243`) treat a split pair is not checked.
+  name does. The 14-byte copies (`registerBattleData`, `main_menu.c:5243`) copy `PartnerEntity.name`, the name the player
+  typed (full-width pairs), which no evolution rewrites (Task 5, `verify_content.py overrides`), so a species name never
+  reaches them.
 - **Test types.** `test_widget` gains a `Text` label and a `friend` key, so `test_widget_keys_overrides_text` proves
   keys, overrides and the font check without Digimon.
 
@@ -1384,8 +1389,78 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `loadMMD`, `loadMMDAsync` and `getEntityModelComponent` (the roster's 114→115 remap), `loadSavegame` (roster
   saves) and `tickConditions` (market). The interpreter fires entry hooks on a patched page too
   (`dirty_ram_interp.c:3281`), so these are listed, not excluded; Task 5's runs must confirm all five.
-- **Not runnable alone.** The manifest names the plugin `dw.content` (Task 5); until it is registered the plan
-  refuses ("trusted plugin is unavailable"), and nothing allocates or fills the arena.
+- **Not runnable alone** until Task 5 registered `dw.content`: the plan refused ("trusted plugin is unavailable").
+
+#### The `dw.content` plugin (Task 5)
+
+- **Sources.** `dw_content.cpp` plus `content/content_schema.cpp`, `content_registry.cpp`, `content_stock.cpp` and
+  `content_text.cpp`, all in `CODEGEN_SETUP_SOURCES` (DEVELOPING.md's package list names them, and
+  `verify_setup_package.py` now follows `.cpp` sources and a subfolder source's own includes).
+- **Activation.** With `dw15_live` set (`dw_dw15.c`: activation sets it, every session reset clears it) it does nothing.
+  Otherwise it allocates the block and refuses to run if it is not at 0x9F000000; reads the stock names from the
+  mounted disc (`content_stock_from_iso` over `psx_mod_read_disc_sectors`: `SLUS_010.32` as the file is on the disc,
+  so the roster's rewrite of row 114 is never seen, and every `.MMD` in the directories; the same code `content_check`
+  runs on a `.bin`); loads the packs folder; and computes the hash a savestate must match:
+  SHA-256 of `content_registry_hash` (8 bytes, little-endian) and the packs folder's content SHA-256 (the
+  `identity = "contents"` walk, asset bytes included). Disc reads work at activation (`parity`: 180 Digimon, 122 moves,
+  178 models; the in-game key set equals `content_check stock-keys`, 840 keys).
+- **The fill** runs at `initializeHeap`'s entry, or at the first VBlank of a session resumed before it ran. It first
+  checks `CONTENT_STOCK_PROBE` (otherwise inert for the session), then:
+  - zeroes the tables (everything before the slot area; slots, pack variables and the shard scratch are left alone);
+  - copies 180 rows from each executable table's stock address in guest RAM, after the manifests' patches (what
+    carries the roster's own edits of stock rows), so rows past a short table's end hold the bytes the stock game
+    reads there; the stock-format path copy takes its 128 rows the same way;
+  - copies the four overlay tables (TRN, TRN2, STD x2) from their files on the disc, since their overlays are not
+    resident (the layout include names file and base; the roster's baked copies are gone);
+  - calls `dw_roster_write_rows()` (`dw_roster.c`): with the roster's patches applied it clears every row past each
+    table's stock length, 0xFF-fills the paths past row 61 and writes its rows, as its own arena always held them;
+  - applies the overrides of stock Digimon (below), then stores the hash.
+- **Overrides** (stock Digimon; a pack's own Digimon get rows with slots, Task 7): name (encoded by
+  `content_text_to_game`), radius, height, type, level, special, drop item and chance, moves and finisher (the
+  `DIGIMON_DATA` row), weight and `raise.*` (`RaiseData`, `item_take_distance` at `[id - 1]`), `gains.*` and
+  `training_anims.*`. The merged move list is checked first: the row's moves, its finisher (the last entry when it
+  is 0x3A-0x70), and what the override sets must fit the 16 bytes, or the whole override of that Digimon is refused
+  and reported. Fields a later task writes (model, texture, voice: Task 8; evolution: Task 6; stats, lifespan, egg,
+  starter: part 4; chart: part 2) are listed as "not applied yet", never taken silently. `overrides`: Agumon's radius
+  and a name ending in a pair applied, Greymon's 16 moves with his finisher refused.
+- **Savestates.** `dw.core` is `save_compatibility = "shared"`, so with no isolated package on, a slot's file name
+  carries no plan hash and a state made with another pack set loads (`overrides`: slot 9 from the session with the
+  pack loaded in the session without it). The savestate callback runs after the restore and cannot refuse it: a
+  block whose stored hash is not this session's is refilled with this session's rows, reported on the plan log and
+  counted (`content.savestate_other_packs`), and the restored game state is kept as it is. With an isolated package
+  on (roster, new maps) the slot namespace follows the fingerprint, which holds the packs folder's content hash, so
+  another pack set's slots are not offered at all. A real refusal for the core alone needs `"isolated"` or a
+  framework pre-load check (Task 5 report).
+- **The radius cheat** writes the old copy's `DIGIMON_DATA[0].radius` (0x8012CECC, now read by nothing); its gate
+  moved to the probe, and every VBlank the plugin carries a change of that word into the live row.
+- **Debug command** `content`: `report [from]` (activation and fill text, paged by byte offset: replies stop at 1 KiB),
+  `keys [from]` (count and FNV-1a of the stock key set, or the list), `get <key>`.
+- **Readers of the old table** decode the live base: `dw_market.c` accepts the arena's level base as stock,
+  `dw_roster_saves.c` decodes tickConditions' lui/addiu for the stock edition, `dw_evolution.c` gates on the probe,
+  `dwgame.Game.digimon_base()` and `field_drive.Field.species` decode the same site. `dw_smooth60.c` already decoded
+  `startAnimation`'s pair, a core retarget, and is unchanged; `dw_evoguide.c`'s 1.5 message still reads 0x800ED2A0,
+  which is unpatched whenever 1.5 runs.
+- **Hooks on patched bodies** (`verify_content.py hooks`, roster and market on). Each of the five hooks counts its
+  calls by the backend running the function (`dw_hook_count.h`, `psx_exec_phase()`): with native shards off all five
+  fired from the interpreter (`loadMMD` 1, `loadMMDAsync` 1, `getEntityModelComponent` 630, `tickConditions` 156,
+  `loadSavegame` 1 on CONTINUE), and once the rebuilt shards ran all five fired from them, none interpreted, `.static`
+  never. The interpreter's per-PC table misses functions entered by a local transfer (getEntityModelComponent never
+  appears in it), which is why the hooks count by phase instead.
+- **Frame time** (`verify_content.py perf`: turbo, headless OpenGL, wall ms over guest frames from `frame_wall_ring`,
+  20 s samples, roster off; the baseline is the same binary with a stale `enabled = false` for the core, which is the
+  pre-Task-4 game: no core patch, no plugin). Field / battle: core off 6.09 / 8.14 and 6.92 / 8.69 ms (two runs);
+  core on with every shard off (a cold cache's proxy) 7.05 / 8.42 ms at 7,190 / 28,052 interpreted instructions a
+  frame; core on once rebuilt 5.75 / 7.99 ms at 1 / 11. The steady state is not worse; the run-to-run spread
+  (0.8 ms) is larger than any difference.
+- **A shard that cannot link.** The background compiler's batch for region 0x800D5000 fails every time: it holds
+  `renderMap` (0x800D57EC), which `game.toml` gives an exit hook, and `psx_mod_function_exit` is not in the overlay
+  ABI (`overlay_api.h` forwards `mod_function_entry` only), so ld.lld reports an undefined symbol. The core's patches
+  in `entityCheckEntityCollision` and `entityIsOffScreen` are why that page needs a shard now. Which shard ends up
+  running them was not traced; the rebuilt samples interpret 1 (field) and 11 (battle) instructions a frame, so it
+  costs nothing measurable there, but
+  two framework facts follow: a shard containing an exit-hooked function cannot link, and the interpreter never calls
+  exit hooks at all, so a patch inside an exit-hooked function would silence that hook. No core or roster patch is
+  inside one today (checked over every manifest).
 
 ---
 
@@ -1395,8 +1470,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 
 > **Since the content system's Task 4** the relocation below belongs to `dw.core` (`tools/gen_content_core.py`, §3.6
 > "The core relocation"): every table at 255 rows in the core's block, the census over every overlay, the EVL shard
-> retarget. The roster keeps its rows, its slot-114 patches, its evolution wiring and its cup and versus code. The
-> history below is kept for why each table and site exists.
+> retarget. The roster keeps its rows, its slot-114 patches, its evolution wiring and its cup and versus code. Since
+> Task 5 `dw_roster.c` neither allocates nor fills: `dw.content`'s fill calls `dw_roster_write_rows()`, which writes
+> the roster's rows when its patches applied (the arena's stock overlay rows come from the disc, so the roster's baked
+> copies are gone). The history below is kept for why each table and site exists.
 
 **1 feature, 246 patches, 1 manifest-declared plugin** (`dw.roster`) **plus a
 second plugin source** (`dw_roster_flags.c`) that reaches the game through
