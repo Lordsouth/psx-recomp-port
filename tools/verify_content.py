@@ -36,6 +36,16 @@
                    texture.tim (file) is in VRAM when that Digimon is placed on a map.
   model_file       a generated pack's model.mmd (file): warned at load, zeroed skeleton row, served on an evolution
                    into it, and the game keeps running (drawing is unsupported until part 3).
+  Saves and pack variables (docs/INTERNALS.md 3.6, "Saves and pack variables"), Save Anywhere on:
+  save_load        [--roster] the tester as partner is saved: the card names a stock stand-in, the record beside it
+                   the key; relaunched and Continued, the partner is the tester with the same stats, moves and
+                   lifetime, its model and texture resident.
+  stock_reads_card save_load's card with dw.core off and no packs: the stand-in loads and plays.
+  missing_pack     save_load's card with no packs: Continue is refused naming dw.test, back on the load screen, the
+                   card's bytes unchanged.
+  record_mismatch  save_load's card, its record's checksums changed (a crash before the record write): the card loads
+                   as it is, the stand-in, and the mismatch is reported.
+  vars             a pack variable survives a save and a load; the per-pack limit and unknown packs are refused.
 
   py -3.12 tools/verify_content.py parity [--roster] --seed <card dir> --port 7520
 """
@@ -1489,11 +1499,415 @@ def texture(a):
         shutil.rmtree(src, ignore_errors=True)
 
 
+# ---- Saves (docs/INTERNALS.md 3.6, "Saves and pack variables") ------------------------------------------------------
+from verify_roster_saves import SAVE_ANYWHERE, TICKING, card_payload   # noqa: E402
+from field_drive import HOUR, TRI_STATE, MENU_CURSOR, CURRENT_MENU, YES_NO, UP, RIGHT   # noqa: E402
+
+SPECIAL_FORMS = {6, 11, 39, 53}       # never a stand-in (gen_roster_mod.SPECIAL_FORMS)
+RECORD = "card1.content.toml"
+
+
+def partner_record(g):
+    """The partner as the game holds it, as verify_roster_saves.record: type, Stats (moves included), learned moves,
+    name, lives, PartnerPara (lifetime and age among it), the saved pstats."""
+    p = g.d.read(PARTNER_TYPE, 0x80)
+    st = struct.unpack("<I", g.d.read(SCRIPT_STATE, 4))[0] + 0xF5
+    return dict(type=struct.unpack_from("<i", p)[0], stats=p[0x38:0x58].hex(), learned=p[0x58:0x68].hex(),
+                name=p[0x68:0x7C].hex(), lives=p[0x7C], para=g.d.read(PARA, 0x84).hex(),
+                pstats=g.d.read(st + 100, 35).hex())
+
+
+def same_partner(r, have, want, what):
+    """Stats with the move slots, learned moves, name, lives, pstats, and PartnerPara apart from the timers the field
+    ticks after Continue (verify_roster_saves.TICKING): remaining lifetime (+48) and age (+4A) included."""
+    for k in ("stats", "learned", "name", "lives", "pstats"):
+        r.check(have[k] == want[k], "%s: %s as saved (%s)" % (what, k, have[k]))
+    diff = [i // 2 for i in range(0, 0x108, 2) if have["para"][i:i + 2] != want["para"][i:i + 2]]
+    ticking = set(TICKING) | {0x18, 0x19}     # and poopLevel, which the poop timer raises (seen once after Continue)
+    r.check(set(diff) <= ticking, "%s: PartnerPara as saved (lifetime +48, age +4A) apart from the ticking "
+            "timers (differ: %s)" % (what, ["+%02X" % o for o in diff]))
+
+
+def save_anywhere(r):
+    """Save Anywhere from the field menu (verify_roster_saves.save_anywhere), at an hour the partner is awake. Returns
+    the card's slot 0 payload and the partner as saved, read while the menu still stops game time."""
+    g, f, check, i32 = r.g, r.f, r.check, r.f.i32
+    wake = struct.unpack("<h", g.d.read(PARA + 8, 2))[0]
+    for _ in range(30):
+        g.d.write_bytes(struct.pack("<hh", (wake + 1) % 24, 0), HOUR)
+        g.advance(60)
+        if not g.para_condition & 1:
+            break
+    g.route("6:triangle,40:none")
+    check(f.wait_for(lambda: i32(TRI_STATE) == -1, 10), "field menu open")
+    g.route("6:left,20:none")
+    check(struct.unpack("<h", g.d.read(MENU_CURSOR, 2))[0] == 6, "cursor on Save")
+    g.route("6:cross,30:none")
+    check(f.wait_for(lambda: i32(CURRENT_MENU) == 0x45, 10), "save prompt open")
+    if g.d.read(YES_NO, 1)[0] != 0:
+        g.route("6:up,20:none")
+    g.route("6:cross,30:none")
+    f.wait_for(lambda: i32(CURRENT_MENU) in (-1, 3, 0x42, 0x46), 20)
+    check(i32(CURRENT_MENU) == -1, "save finished without a card error")
+    f.wait_for(lambda: i32(TRI_STATE) == -1, 10)
+    rec = partner_record(g)
+    g.route("6:triangle,40:none")
+    f.wait_for(lambda: g.tamer_state == 0, 10)
+    return card_payload(r.cards), rec
+
+
+def save_log(r):
+    """`content save log`: the save, load and refusal lines."""
+    text = ""
+    for _ in range(1000):
+        part = r.cmd("save log %d" % len(text))
+        if not part:
+            return text
+        if part.startswith("usage:"):
+            raise RuntimeError("no `content save` command: %s" % part.strip())
+        text += part
+    raise RuntimeError("`content save log` never ended")
+
+
+def var_set(r, pack, name, value, timeout=30):
+    """`content var set` (made at the next VBlank): "ok" or the refusal."""
+    got = r.cmd("var set %s %s %d" % (pack, name, value))
+    if not got.startswith("queued"):
+        raise RuntimeError("var set: %s" % got.strip())
+    pat = re.compile(r"^var %s %s = %d (.*)$" % (re.escape(pack), re.escape(name), value), re.M)
+    end = time.time() + timeout
+    while time.time() < end:
+        hits = pat.findall(r.slot_log())
+        if hits:
+            return hits[-1]
+        time.sleep(0.1)
+    raise RuntimeError("the var set was never made")
+
+
+def var_get(r, pack, name):
+    got = r.cmd("var get %s %s" % (pack, name)).strip()
+    return int(got) if re.fullmatch(r"-?\d+", got) else got
+
+
+def read_record(cards):
+    import tomllib
+    p = os.path.join(cards, RECORD)
+    return tomllib.load(open(p, "rb")) if os.path.exists(p) else None
+
+
+def relaunch(r, a, name, state, n):
+    """A new session on the same cards (and the packs r installed), on a fresh port: the earlier fails carried over."""
+    r.g.shutdown()
+    a.port += n
+    r2 = Run(a, name, state, cards=r.cards)
+    r2.fails[:0] = r.fails
+    r2.cleanup = r.cleanup
+    return r2
+
+
+def stand_in_ok(g, t, level):
+    dd = ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + t * DD_STRIDE
+    return 1 <= t <= 61 and t not in SPECIAL_FORMS and g.d.read(dd + 29, 1)[0] == level
+
+
+def moves_on_list(g, t, st):
+    """Each equipped slot of Stats (st) names a move on t's own list (verify_roster_saves.moves_ok)."""
+    dd = g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + t * DD_STRIDE + 35, 16) if g.d.read(0x800A9150, 4) != \
+        struct.pack("<I", 0x3C028013) else g.d.read(DIGIMON_DATA + t * DD_STRIDE + 35, 16)
+    bad = [m for m in st[12:15] if m != 0xFF and not (0x2E <= m < 0x3E and dd[m - 0x2E] != 0xFF)]
+    if st[15] != 0xFF and not (0x2E <= st[15] < 0x3E and 0x3A <= dd[st[15] - 0x2E] < 0x71):
+        bad.append(st[15])
+    return not bad and st[12] != 0xFF
+
+
+def hook_delta(r, c0, name):
+    """content.hook.<name> calls since the counters c0, by backend (dw_hook_count.h)."""
+    pre = "content.hook.%s." % name
+    return {k[len(pre):]: v - c0.get(k, 0) for k, v in r.counters().items() if k.startswith(pre) and v != c0.get(k, 0)}
+
+
+def save_load(a):
+    """The tester as partner is saved (Save Anywhere); the card holds a stock stand-in of its level with its moves on
+    the stand-in's list, and the content record beside the card keys it. The game is relaunched and the card loaded
+    (Continue): the partner is the tester again (bound anew), with the same stats, moves and lifetime, its model and
+    texture resident (the sync partner load, readFile/lookupFileSize, served). --roster: the roster's saves run too,
+    and its block is not judged stale."""
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    agum = disc.read("AGUM.MMD")
+    row = disc.read("ALLTIM.TIM")[AGUMON * ROW:(AGUMON + 1) * ROW]
+    state = SAVE_ANYWHERE + (ROSTER_STATE.split("\n", 1)[1] if a.roster else "")
+    label = "save_load" + (" --roster" if a.roster else "")
+    r = slot_run(a, "save_load", state)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, label)
+        f.enter()
+        v = bind(r, [TESTER])[TESTER]
+        check(force(g, v) and g.partner_type == v, "the partner evolved into the tester (%d)" % g.partner_type)
+        fresh(g)
+        g.advance(60)
+        # The record is written by an override on MemCardSync: a save with native overlay code off, then one with it
+        # on (after a compile pass). The counter names the backend of the caller the override saw. Measured: the save
+        # menu's caller runs interpreted in both (six saves over five minutes with it on never ran from a shard).
+        sums = []
+        for phase, native in (("native code off", False), ("native code on", True)):
+            g.d.cmd("overlay_native_on" if native else "overlay_native_off")
+            if native:
+                g.d.cmd("autocompile_run")
+                g.advance(300)
+            c0 = r.counters()
+            s0, rec = save_anywhere(r)
+            d = hook_delta(r, c0, "memcardsync")
+            print("MEASURE %s: memcardsync %s" % (phase, d), flush=True)
+            check(sum(d.values()) == 1 and struct.unpack_from("<i", s0, 0x1B8)[0] < FIRST_SLOT,
+                  "%s: the save wrote a stand-in, and the MemCardSync override saw its sync once (%s)" % (phase, d))
+            sums.append(struct.unpack_from("<I", s0, 0x4FC)[0])
+        json.dump(dict(record=rec, card_type=struct.unpack_from("<i", s0, 0x1B8)[0]),
+                  open(os.path.join(r.out, "saved.json"), "w"), indent=1)
+        t = struct.unpack_from("<i", s0, 0x1B8)[0]
+        check(stand_in_ok(g, t, 3), "the card names a stock Rookie stand-in, not the slot value (+1B8 = %d)" % t)
+        check(moves_on_list(g, t, s0[0x270:0x290]), "the card's equipped moves are on the stand-in's own list (%s)"
+              % s0[0x27C:0x280].hex())
+        rd = read_record(r.cards)
+        ent = [e for e in (rd or {}).get("save", []) if e.get("slot") == 0
+               and e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0]]
+        check(len(ent) == 1 and ent[0].get("partner", {}).get("key") == TESTER
+              and ent[0]["partner"].get("stand_in") == t and "dw.test 1.0.0" in ent[0].get("packs", []),
+              "the content record beside the card keys slot 0's save (its checksum) to %s, stand-in %d, pack set "
+              "dw.test 1.0.0 (%s)" % (TESTER, t, ent))
+        both = sorted(e.get("checksum") for e in (rd or {}).get("save", []) if e.get("slot") == 0)
+        check(both == sorted(sums) and sums[0] != sums[1], "slot 0 keeps the save before it too (%s), so a write that "
+              "never lands leaves the card's save its keys" % both)
+        r = relaunch(r, a, "save_load_continue", state, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the new session filled the arena")
+        c0 = r.counters()
+        f.enter()
+        bound = [s for s in slot_table(g) if s[1] == 1]
+        check(len(bound) == 1 and g.partner_type == bound[0][0],
+              "the partner is the tester, bound anew (partner %d, bindings %s)" % (g.partner_type, bound))
+        same_partner(r, partner_record(g), rec, "after Continue")
+        pm = component(g, PARTNER_MODEL)
+        check(mmd_same(g, PARTNER_BUFFER, agum) and pm["mmd"] == PARTNER_BUFFER,
+              "the partner's model is resident: AGUM.MMD's header and animations in the partner buffer (%s)" % pm)
+        check(texture_resident(g, pm, row, "partner "), "the partner's texture (Agumon's ALLTIM row) is in VRAM")
+        for kind in ("model", "texture"):   # the partner branch of loadMMD reads into its fixed buffer: no size
+            d = served(r, c0, kind)
+            check(sum(d.values()) >= 1, "content.serve.%s answered the Continue's sync partner load (%s)" % (kind, d))
+        d = hook_delta(r, c0, "loadcheck")
+        print("MEASURE Continue: loadcheck %s" % d, flush=True)
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        check("loaded slot 0" in lg and TESTER in lg, "the load is logged with the key it bound")
+        if a.roster:
+            cnt = r.counters()
+            check(not cnt.get("dw.roster.saves.stale"), "the roster's block is not stale (%s)" % {
+                k: c for k, c in cnt.items() if k.startswith("dw.roster")})
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, label)
+
+
+def saved_cards(a, name):
+    """A copy of save_load's cards (run it first) in <out>/<name>_cards; returns (dir, saved.json)."""
+    src = os.path.join(a.build, "verify_content", "save_load")
+    if not os.path.exists(os.path.join(src, "saved.json")):
+        raise SystemExit("run save_load first: %s has no saved.json" % src)
+    dst = os.path.join(a.build, "verify_content", name + "_cards")
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(os.path.join(src, "cards"), dst)
+    return dst, json.load(open(os.path.join(src, "saved.json")))
+
+
+def stock_reads_card(a):
+    """save_load's card on the stock game: dw.core switched off (the stale off perf --core-off uses, so no arena and
+    no dw.content), no packs. Continue loads the stand-in, a real stock partner with the stats saved and its moves on
+    its own list, and the game walks."""
+    cards, saved = saved_cards(a, "stock_reads_card")
+    cleanup = install_packs(a, {})
+    r = Run(a, "stock_reads_card", PKG("dw.core", "core", on=False), cards=cards)
+    r.cleanup = cleanup
+    g, f, check = r.g, r.f, r.check
+    try:
+        f.enter()
+        lui = struct.unpack("<I", g.d.read(0x800A9150, 4))[0]
+        check(lui == 0x3C028013, "dw.core is off: 0x800A9150 reads the stock lui (%08X)" % lui)
+        rec = partner_record(g)
+        t = rec["type"]
+        check(t == saved["card_type"] and 1 <= t <= 61, "the partner is the card's stand-in %d (is %d)"
+              % (saved["card_type"], t))
+        want = saved["record"]
+        st = bytes.fromhex(rec["stats"])
+        check(rec["stats"][:24] == want["stats"][:24] and rec["stats"][32:] == want["stats"][32:],
+              "Stats as saved, but the move slots")
+        check(moves_on_list(g, t, st), "every equipped move is on %d's own list (%s)" % (t, st[12:16].hex()))
+        diff = [i // 2 for i in range(0, 0x108, 2) if rec["para"][i:i + 2] != want["para"][i:i + 2]]
+        check(set(diff) <= set(TICKING), "PartnerPara (lifetime, age) as saved (differ: %s)" % diff)
+        p = f.pos()
+        f.walk(UP, 1)
+        f.walk(RIGHT, 1)
+        check(f.pos() != p, "the partner and tamer walk: %s -> %s" % (p, f.pos()))
+        log = open(r.log, encoding="utf-8", errors="replace").read()
+        check("dw.content:" not in log, "no dw.content line in the log (the plugin is out of the plan)")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    try:
+        dead = r.alive()
+        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+        return r.finish("stock_reads_card")
+    finally:
+        r.cleanup()
+
+
+def missing_pack(a):
+    """save_load's card with the packs folder empty: Continue is refused with a message naming dw.test and the key,
+    the player is back on the load screen (the card choice, menu 0x14) and the card file's bytes (and the record's)
+    are unchanged."""
+    cards, saved = saved_cards(a, "missing_pack")
+    files = {n: open(os.path.join(cards, n), "rb").read() if os.path.exists(os.path.join(cards, n)) else None
+             for n in ("card1.mcd", RECORD)}
+    cleanup = install_packs(a, {})
+    r = Run(a, "missing_pack", "", cards=cards)
+    r.cleanup = cleanup
+    g, f, check, i32 = r.g, r.f, r.check, r.f.i32
+
+    def attempt(label):
+        """Cross through Continue until the error box (menu 3) has come and gone back to the card choice."""
+        seen, box = [], None
+        end = time.time() + 120
+        while time.time() < end:
+            g.route("6:cross,30:none")
+            time.sleep(0.2)
+            m = i32(CURRENT_MENU)
+            if not seen or seen[-1] != m:
+                seen.append(m)
+            if m == 3 and box is None:
+                box = g.d.read(0x80131144, 32).split(b"\0")[0]    # MEMORY_CARD_ERROR_MESSAGES[2] (main_menu.c:1422)
+                r.shot("refused_box_" + label.replace(" ", "_"))
+                try:                                                # the message: a host OSD toast, not guest VRAM
+                    osd = g.d.cmd("host_osd_shot", path=os.path.join(r.out, "osd_" + label.replace(" ", "_") + ".png"))
+                except Exception as e:
+                    osd = {"error": repr(e)}
+                check(osd.get("ok") and osd.get("width", 0) > 0, "%s: the message is on screen as a host OSD toast "
+                      "(%s)" % (label, osd))
+            if 3 in seen and m == 0x14 or m == -1 and g.partner_type:
+                break
+        print("MENUS %s: %s; the box says %r" % (label, ["0x%X" % m for m in seen], box), flush=True)
+        check(3 in seen and seen[-1] == 0x14, "%s: the load was refused through the game's error box and the player "
+              "is back on the load screen (menus %s)" % (label, ["0x%X" % m for m in seen]))
+
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        for _ in range(12):
+            g.route("6:start,150:none")
+        g.advance(120)
+        g.route("6:down,90:none")
+        for label, native in (("native code off", False), ("native code on", True)):
+            g.d.cmd("overlay_native_on" if native else "overlay_native_off")
+            if native:
+                g.d.cmd("autocompile_run")
+                g.advance(120)
+            c0 = r.counters()
+            attempt(label)
+            d = hook_delta(r, c0, "loadcheck")
+            print("MEASURE %s: loadcheck %s" % (label, d), flush=True)
+            check(sum(d.values()) == 2, "%s: the createSavegameChecksum override saw both of Continue's compares (%s)"
+                  % (label, d))
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        check("dw.test" in lg and TESTER in lg and "refused" in lg, "the refusal names the pack dw.test and the key")
+        log = open(r.log, encoding="utf-8", errors="replace").read()
+        check(re.search(r"dw\.content: .*refused.*dw\.test", log) is not None, "the plan log says it too")
+        check(r.counters().get("content.save.refused", 0) == 2, "content.save.refused counted once a refusal")
+        check(g.partner_type != saved["record"]["type"] and i32(CURRENT_MENU) != -1, "the world was not entered")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    try:
+        dead = r.alive()
+        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+        r.g.shutdown()
+        for n, b in files.items():
+            now = open(os.path.join(cards, n), "rb").read() if os.path.exists(os.path.join(cards, n)) else None
+            check(b is not None and now == b, "%s's bytes are unchanged" % n)
+        return r.finish("missing_pack")
+    finally:
+        r.cleanup()
+
+
+def record_mismatch(a):
+    """save_load's card with its record entries' checksums changed (what a crash between the card write and the record
+    write leaves: the record only knows the saves before): Continue loads the card as it is, the stand-in, binds
+    nothing and says so."""
+    cards, saved = saved_cards(a, "record_mismatch")
+    rec = os.path.join(cards, RECORD)
+    text = open(rec, encoding="utf-8").read()
+    open(rec, "w", encoding="utf-8", newline="\n").write(re.sub(r"(?m)^checksum = (\d+)$",
+                                                               lambda m: "checksum = %d" % (int(m.group(1)) ^ 0x5A5A),
+                                                               text))
+    cleanup = install_packs(a, {"dw.test": TEST_PACK})
+    r = Run(a, "record_mismatch", SAVE_ANYWHERE, cards=cards)
+    r.cleanup = cleanup
+    g, f, check = r.g, r.f, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        f.enter()
+        check(g.partner_type == saved["card_type"], "the partner is the card's stand-in %d (is %d)"
+              % (saved["card_type"], g.partner_type))
+        check(not [s for s in slot_table(g) if s[1]], "nothing is bound")
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        check("matches no entry" in lg and r.counters().get("content.save.record_mismatch", 0) == 1,
+              "the mismatch is reported and counted")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "record_mismatch")
+
+
+def vars_mode(a):
+    """A pack variable set before a save survives the save and a load; one set after the save is not on the card.
+    The per-pack limit (32) refuses the 33rd name, and an unknown pack is refused."""
+    r = slot_run(a, "vars", SAVE_ANYWHERE)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "vars")
+        f.enter()
+        check(var_set(r, "dw.test", "answer", 42) == "ok" and var_get(r, "dw.test", "answer") == 42,
+              "dw.test answer = 42 is set and reads back")
+        for i in range(31):
+            var_set(r, "dw.test", "v%d" % i, i)
+        got = var_set(r, "dw.test", "one_too_many", 1)
+        check(got.startswith("refused") and "32" in got, "the 33rd variable of a pack is refused (%s)" % got)
+        got = var_set(r, "dw.nopack", "x", 1)
+        check(got.startswith("refused"), "a pack that is not loaded is refused (%s)" % got)
+        save_anywhere(r)
+        var_set(r, "dw.test", "answer", 7)
+        check(var_get(r, "dw.test", "answer") == 7, "set to 7 after the save")
+        rd = read_record(r.cards) or {}
+        check(any("dw.test answer 42" in e.get("vars", []) for e in rd.get("save", [])),
+              "the record holds dw.test answer 42 (%s)" % [e.get("vars", [])[:3] for e in rd.get("save", [])])
+        r = relaunch(r, a, "vars_continue", SAVE_ANYWHERE, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the new session filled the arena")
+        f.enter()
+        check(var_get(r, "dw.test", "answer") == 42, "after Continue dw.test answer is 42 again (%s)"
+              % var_get(r, "dw.test", "answer"))
+        check(var_get(r, "dw.test", "v30") == 30, "and v30 is 30")
+        lst = r.cmd("var list")
+        check(lst.startswith("vars 32 "), "32 variables loaded (%s)" % lst.splitlines()[0])
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "vars")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=("parity", "hooks", "overrides", "perf", "chooser_parity", "slots_bind",
                                      "slots_free", "savestate_slots", "exhaust", "slots_evolve", "slot_rows_display",
-                                     "model_partner", "model_enemy", "texture", "model_file"))
+                                     "model_partner", "model_enemy", "texture", "model_file", "save_load",
+                                     "stock_reads_card", "missing_pack", "record_mismatch", "vars"))
     ap.add_argument("--roster", action="store_true")
     ap.add_argument("--baseline", default=None, help="chooser_parity: an earlier run's chooser_parity.json to compare")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
@@ -1511,7 +1925,9 @@ def main():
                 "chooser_parity": chooser_parity, "slots_bind": slots_bind, "slots_free": slots_free,
                 "savestate_slots": savestate_slots, "exhaust": exhaust, "slots_evolve": slots_evolve,
                 "slot_rows_display": slot_rows_display, "model_partner": model_partner, "model_enemy": model_enemy,
-                "texture": texture, "model_file": model_file}[a.mode](a)
+                "texture": texture, "model_file": model_file, "save_load": save_load,
+                "stock_reads_card": stock_reads_card, "missing_pack": missing_pack,
+                "record_mismatch": record_mismatch, "vars": vars_mode}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

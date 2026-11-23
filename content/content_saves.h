@@ -1,0 +1,61 @@
+/* Saves and pack variables (docs/INTERNALS.md 3.6, "Saves and pack variables"; docs/CONTENT.md, Saves and Pack
+ * variables).
+ *
+ * THE CARD. A memory card never names a slot value. At the save (createSavegameChecksum's entry, the two save calls) a
+ * pack Digimon in the partner, pstat 4, pstat 5 or a Battle Mode registration is written as a stock stand-in of its
+ * level, its equipped moves translated into the stand-in's list, so the stock game loads the card as written.
+ *
+ * THE RECORD sits beside the card, <card>.content.toml (card1.mcd -> card1.content.toml). It is keyed by save slot and
+ * by the checksum word the game stored in the payload (+4FC), and holds the pack set the save was made with, the key
+ * of every place a stand-in stands for (with the stand-in and the true move slots), and the pack variables. It is
+ * written at the sync after each save's MemCardWriteFile (a function override on MemCardSync), keeping the slot's
+ * previous entry too: a write that fails or a crash anywhere in between leaves the card holding either save, and each
+ * finds its own entry. No slot value and no variable, and no entry before for that slot: nothing is written.
+ *
+ * THE LOAD (Continue). At the checksum compare (an override on createSavegameChecksum at Continue's two calls) the
+ * stored checksum is looked up: an entry whose partner key's pack is not loaded (or no longer has the key) refuses the
+ * load. The compare is made to fail, so the game takes its own "load failed" path, nothing is copied and the card is
+ * never written; the error box returns to the card choice (an override on setMemoryCardReadError), and a message names
+ * the pack and the key. Otherwise loadSavegame's entry binds each key to a slot (it may differ from the save's) and
+ * puts it back where the payload still holds the recorded stand-in, and loads the variables. A registration stays its
+ * stand-in in RAM (Versus mode reads the card, and its tables hold stock species): its key is carried to every later
+ * save while the record's hash of it still matches. An entry that is missing, or whose places no longer hold the
+ * stand-ins, loads the card as it is and says so.
+ *
+ * PACK VARIABLES live in the arena's variable area (4,096 B): 128 rows of 32 B, at most 32 per pack. A row: u8 pack
+ * (1-based in the registry's load order, which is fixed for the session), u8 name length, u16 0, i32 value, char
+ * name[24] ([a-z0-9_], 1-24 bytes). Guest memory only: savestates and rewind carry them.
+ *
+ * Host state: the session's registry (immutable) and, from a save's checksum call to its sync in the same menu tick,
+ * the keys it wrote stand-ins for (as dw_roster_saves.c holds its pending edition). Nothing here throws. */
+#pragma once
+#include "content_registry.h"
+
+#include <cstdint>
+#include <string>
+
+struct CPUState;
+
+#define CONTENT_VAR_ROW 32u
+#define CONTENT_VAR_ROWS 128u      /* the whole area */
+#define CONTENT_VAR_PER_PACK 32u
+#define CONTENT_VAR_NAME_MAX 24u
+
+/* At activation: the registry, how to bind a pack Digimon key (its value, or -1 with *why), the plan log. Null: inert. */
+void content_saves_activate(const ContentRegistry* reg, int (*bind_key)(const std::string& key, std::string* why),
+                            void (*log)(const std::string&));
+
+/* Pack variables, by pack id and name. Emulation thread for set; get reads guest memory. */
+bool content_var_get(const std::string& pack, const std::string& name, int32_t* value);
+bool content_var_set(const std::string& pack, const std::string& name, int32_t value, std::string* why);
+std::string content_var_list();  /* "vars <n> of <cap>\n" then "<pack> <name> <value>" lines */
+
+/* The hooks (dw_content.cpp wires them). ra: the guest return address of the call. */
+void content_save_remap(uint32_t ra);             /* createSavegameChecksum entry */
+void content_save_record(uint32_t ra);            /* MemCardSync, before it runs */
+int content_load_check(struct CPUState* cpu);     /* createSavegameChecksum override: 1 = refused, $v0 set */
+int content_load_error(struct CPUState* cpu);     /* setMemoryCardReadError override: 1 = handled */
+void content_load_restore(uint32_t payload);      /* loadSavegame entry */
+
+/* The save, load and refusal lines, from byte `from` (the `content save log` command). Any thread. */
+std::string content_save_log(size_t from);

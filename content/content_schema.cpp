@@ -652,6 +652,21 @@ std::string content_checked_str(const ContentValue& root, const ContentType& typ
     return {};
 }
 
+bool content_parse_toml(const std::string& text, ContentValue* root, std::string* err) {
+    if (text.size() > CONTENT_TOML_MAX_BYTES)
+        return *err = "larger than " + std::to_string(CONTENT_TOML_MAX_BYTES / 1024) + " KiB", false;
+    const std::string shape = toml_shape_problem(text);
+    if (!shape.empty()) return *err = shape, false;
+    try {
+        std::istringstream is(text);
+        *root = toml::parse<toml::discard_comments, std::map, std::vector>(is, "record");
+        return true;
+    } catch (const std::exception& e) {
+        const std::string what = e.what();
+        return *err = "not valid TOML: " + what.substr(0, what.find('\n')), false;
+    }
+}
+
 bool content_check_file(const ContentType& type, const std::string& file, const std::string& pack,
                         const std::string& path, const std::string& folder, const std::set<std::string>& files,
                         ContentValue* root, std::vector<ContentProblem>* out) {

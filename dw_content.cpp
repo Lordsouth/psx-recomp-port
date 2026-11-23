@@ -12,7 +12,9 @@
  *     chooser's win, the debug command), writing its rows; at every map load recounts the references and frees the
  *     values nothing names; and gives the native choosers their registry evolution candidates (Ruling M');
  *   - a bound value's model, texture and display rows (content/content_assets.h), its files served when the game
- *     reads them.
+ *     reads them;
+ *   - saves (content/content_saves.h): stand-ins on the card, the content record beside it, the missing-pack refusal,
+ *     and the pack variables.
  *
  * THE PLUGIN RULE. With Digimon World 1.5 in the plan (dw15_live, dw_dw15.c) it allocates nothing and does nothing.
  * On an executable that is not the stock one (CONTENT_STOCK_PROBE) it fills nothing and its hooks return at once.
@@ -24,6 +26,7 @@
  * callback. */
 #include "content/content_assets.h"
 #include "content/content_registry.h"
+#include "content/content_saves.h"
 #include "content/content_slots.h"
 #include "content/content_text.h"
 
@@ -47,6 +50,7 @@ extern "C" {
 
 extern "C" int dw15_live;                /* dw_dw15.c */
 extern "C" int dw_roster_write_rows(void);  /* dw_roster.c: 1 when the roster's patches applied and its rows went in */
+extern "C" int dw_roster_active(void);      /* dw_roster.c: the roster's patches applied, so its save hooks run */
 
 namespace {
 namespace fs = std::filesystem;
@@ -481,6 +485,13 @@ void build_slots(std::string* text) {
     content_slots_set_digimon(&g_slots);
 }
 
+/* A pack Digimon key bound to a slot (content_saves at a load): its value, or -1 with *why. */
+int bind_key(const std::string& key, std::string* why) {
+    const uint32_t e = entry_index_of(key);
+    if (!e) return *why = "not a pack Digimon in this session", -1;
+    return slot_bind(g_slots, e, why);
+}
+
 /* Every override of stock content, applied or refused whole; the lines go to the report. A pack Digimon's overrides
  * apply when its slot is bound. */
 std::vector<std::string> apply_overrides() {
@@ -618,6 +629,7 @@ void content_activate() {
     std::lock_guard<std::mutex> lock(g_mu);
     g_active = g_filled = false;
     content_slots_set_digimon(nullptr);
+    content_saves_activate(nullptr, nullptr, nullptr);
     g_entries.clear();
     g_edges.clear();
     g_reg = {};
@@ -650,6 +662,7 @@ void content_activate() {
         std::string edges;
         build_slots(&edges);
         content_assets_activate(&g_stock, &g_reg, path);
+        content_saves_activate(&g_reg, bind_key, plan_log);
         uint8_t folder[32], cat[40];
         folder_sha256(path, folder);
         const uint64_t h = content_registry_hash(&g_reg);
@@ -707,6 +720,15 @@ void slot_queue_run() {
     std::string out;
     for (const std::string& key : q) {
         std::string why;
+        if (!key.compare(0, 4, "var ")) {  /* "var <pack> <name> <value>" */
+            std::istringstream in(key.substr(4));
+            std::string pack, name;
+            long long value = 0;
+            in >> pack >> name >> value;
+            out += "var " + pack + " " + name + " = " + std::to_string(value) +
+                   (content_var_set(pack, name, (int32_t)value, &why) ? " ok" : " refused: " + why) + "\n";
+            continue;
+        }
         if (!key.compare(0, 6, "place ")) {
             std::istringstream in(key.substr(6));
             std::string from, k;
@@ -957,8 +979,31 @@ std::string evo_command(const std::string& arg) {
            (from < n ? g_evo_answers.substr(from * 2 * EVO_ANSWER, per * 2 * EVO_ANSWER) : std::string()) + "\n";
 }
 
-/* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>]. Replies are cut to the
- * harness's 1 KiB, so long texts page by byte offset. */
+/* `content var get <pack> <name>` reads the variable (guest memory, from the debug thread, as the slot status does);
+ * `content var set <pack> <name> <value>` is queued like a bind and its result logged for `content slot log`;
+ * `content var list` lists them. Part 1's only users of pack variables are this command and the tests. */
+std::string var_command(std::istringstream& in) {
+    std::string verb, pack, name, value;
+    in >> verb >> pack >> name >> value;
+    if (verb == "list") return content_var_list();
+    if (verb == "get" && !name.empty()) {
+        int32_t v = 0;
+        return content_var_get(pack, name, &v) ? std::to_string(v) + "\n" : "unset\n";
+    }
+    if (verb == "set" && !value.empty() && value.size() <= 11 &&
+        value.find_first_not_of("-0123456789") == std::string::npos && pack.size() <= CONTENT_KEY_MAX &&
+        name.size() <= CONTENT_KEY_MAX) {
+        const long long v = std::stoll(value);
+        if (v < INT32_MIN || v > INT32_MAX) return "a value is a 32-bit whole number\n";
+        std::lock_guard<std::mutex> lock(g_slot_mu);
+        g_slot_queue.push_back("var " + pack + " " + name + " " + std::to_string(v));
+        return "queued " + std::to_string(g_slot_queue.size()) + "\n";
+    }
+    return "usage: var [get <pack> <name> | set <pack> <name> <value> | list]\n";
+}
+
+/* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>], slot ..., var ...,
+ * save log [from]. Replies are cut to the harness's 1 KiB, so long texts page by byte offset. */
 int content_command(const char* args, char* reply, int cap) {
     try {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -967,6 +1012,10 @@ int content_command(const char* args, char* reply, int cap) {
         in >> verb;
         if (verb == "slot") {
             std::snprintf(reply, (size_t)cap, "%s", slot_command(in).c_str());
+            return 0;
+        }
+        if (verb == "var") {
+            std::snprintf(reply, (size_t)cap, "%s", var_command(in).c_str());
             return 0;
         }
         in >> arg;
@@ -999,9 +1048,14 @@ int content_command(const char* args, char* reply, int cap) {
             if (out.empty()) out = g_stock.keys.count(arg) ? arg + " is stock content\n" : "unknown key " + arg + "\n";
         } else if (verb == "evo") {
             out = evo_command(arg);
+        } else if (verb == "save" && arg == "log") {
+            std::string from;
+            in >> from;
+            out = content_save_log(from.empty() ? 0 : std::stoul(from));
         } else {
             out = "usage: report [from] | keys [from] | get <key> | evo [+<states> | run | @<from>] | "
-                  "slot [bind <key>... | place <stock type> <key> | place off | log [from]]\n";
+                  "slot [bind <key>... | place <stock type> <key> | place off | log [from]] | "
+                  "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from]\n";
         }
         std::snprintf(reply, (size_t)cap, "%s", out.c_str());
         return 0;
@@ -1011,6 +1065,55 @@ int content_command(const char* args, char* reply, int cap) {
     }
 }
 }  // namespace
+
+/* ---- saves (content/content_saves.h) ----------------------------------------------------------------------------
+ * The save: createSavegameChecksum's entry (the two save calls) writes the stand-ins; a declining override on
+ * MemCardSync (the sync after each save's MemCardWriteFile) writes the record. With the roster on, its own hooks at
+ * the checksum and loadSavegame call the content system's (dw_roster_saves.c), so the roster hashes the payload after
+ * the stand-ins went in and judges it before the keys come back; these two hooks then stand aside. The load: an
+ * override on createSavegameChecksum refuses at Continue's compare, one on setMemoryCardReadError returns that error
+ * box to the card choice, and loadSavegame's entry binds the keys. Overrides are consulted before every backend and by
+ * the interpreter's jal resolution (func_override.h); entry hooks fire in compiled and interpreted bodies alike. */
+namespace {
+#define CONTENT_SAVE_CHECKSUM 0x80112D34u   /* createSavegameChecksum */
+#define CONTENT_LOAD_SAVEGAME 0x80112D84u   /* loadSavegame */
+#define CONTENT_MEMCARD_SYNC 0x800EB980u    /* MemCardSync */
+#define CONTENT_CARD_ERROR 0x80112594u      /* setMemoryCardReadError */
+
+void save_entry(struct CPUState* cpu, uint32_t) {
+    if (g_active && g_filled && !dw_roster_active()) content_save_remap(cpu->gpr[31]);
+}
+
+void load_entry(struct CPUState* cpu, uint32_t) {
+    if (g_active && g_filled && !dw_roster_active()) content_load_restore(cpu->gpr[4]);
+}
+
+int ov_save_sync(struct CPUState* cpu) {
+    const uint32_t ra = cpu->gpr[31];
+    if (ra != 0x80111528u && ra != 0x801120E4u) return 0;  /* every other MemCardSync, the menu's polls among them */
+    DW_HOOK_COUNT("content.hook.memcardsync");
+    if (g_active && g_filled) content_save_record(ra);
+    return 0;
+}
+
+int ov_load_check(struct CPUState* cpu) {
+    const uint32_t ra = cpu->gpr[31];
+    if (ra != 0x80110D98u && ra != 0x80110DC8u) return 0;  /* Continue's two compares only */
+    DW_HOOK_COUNT("content.hook.loadcheck");
+    return g_active && g_filled ? content_load_check(cpu) : 0;
+}
+
+int ov_load_error(struct CPUState* cpu) { return g_active && g_filled ? content_load_error(cpu) : 0; }
+}  // namespace
+
+/* dw_roster_saves.c's hooks call these with the roster on. */
+extern "C" void dw_content_save_remap(uint32_t ra) {
+    if (g_active && g_filled) content_save_remap(ra);
+}
+
+extern "C" void dw_content_load_restore(uint32_t payload) {
+    if (g_active && g_filled) content_load_restore(payload);
+}
 
 int dw_content_ready(void) { return g_active && g_filled; }
 
@@ -1063,6 +1166,15 @@ PSX_MOD_CONSTRUCTOR(dw_content_register) {
     /* loadMapCollisionData's first four words on the stock disc. */
     static const uint32_t g_map_loaded[] = {0x10000009u, 0x00002821u, 0x80830000u, 0x24820001u};
     psx_mod_register_function_override("dw.content:map_loaded", LOAD_MAP_COLLISION, ov_map_loaded, g_map_loaded, 4, 0);
+    /* The first words of createSavegameChecksum, MemCardSync and setMemoryCardReadError on the stock disc. */
+    static const uint32_t g_checksum[] = {0x00041100u, 0x00441022u, 0x00021A00u, 0x3C028013u};
+    static const uint32_t g_sync[] = {0x3C038015u, 0x24635498u, 0x8C620000u, 0x00000000u};
+    static const uint32_t g_card_error[] = {0x24020003u, 0xAF82953Cu, 0xAF849514u};
+    psx_mod_register_function_override("dw.content:load_check", CONTENT_SAVE_CHECKSUM, ov_load_check, g_checksum, 4, 0);
+    psx_mod_register_function_override("dw.content:save_sync", CONTENT_MEMCARD_SYNC, ov_save_sync, g_sync, 4, 0);
+    psx_mod_register_function_override("dw.content:load_error", CONTENT_CARD_ERROR, ov_load_error, g_card_error, 3, 0);
+    psx_mod_register_function_entry_plugin("dw.content", CONTENT_SAVE_CHECKSUM, save_entry);
+    psx_mod_register_function_entry_plugin("dw.content", CONTENT_LOAD_SAVEGAME, load_entry);
     psx_mod_register_activation_plugin("dw.content", content_activate);
     psx_mod_register_function_entry_plugin("dw.content", HEAP_INIT, content_heap_entry);
     psx_mod_register_function_entry_plugin("dw.content", TICK_CONDITIONS, evo_tick);

@@ -72,6 +72,8 @@
  *   Versus mode reads the card without loadSavegame (main_menu.c:4147-4174): an entry hook on countRegisteredDigimon,
  *   called right after the registrations are copied into the VS buffer, puts the 114s back there when the buffer
  *   matches a validated copy.
+ * The content system's saves (dw_content.cpp) rewrite these same fields for pack Digimon (slot values 180-254); with
+ * the roster on they run from save() and load() here, before the hash and after the judgement (see below).
  * No guest or host state is held, so savestates and Rewind have nothing to do. dw.roster runs only with the roster's
  * feature and dw.roster15 only with roster-15 (Digimon World 1.5), so with the feature off everything here is inert.
  */
@@ -220,6 +222,12 @@ static void remap_moves_at(const Edition* e, uint32_t at, uint32_t from, uint32_
         psx_mod_write_byte(at + i, out[i]);
 }
 
+/* dw_content.cpp's saves (content/content_saves.cpp) give a pack Digimon's equipped moves to its stand-in the same
+ * way; the content system runs on the stock edition only. */
+void dw_roster_saves_remap_moves(uint32_t at, uint32_t from, uint32_t to, int fin_too) {
+    remap_moves_at(&k_stock, at, from, to, fin_too);
+}
+
 static void remap_moves(const Edition* e, uint32_t from, uint32_t to) {
     remap_moves_at(e, S0 + P_MOVES, from, to, 1);
 }
@@ -311,9 +319,16 @@ static void restore_regs(const Edition* e, uint32_t p) {
  * the same call chain. */
 static const Edition* g_pending = 0;
 
+/* The content system's saves (dw_content.cpp, content/content_saves.cpp) rewrite +1B8, +27C, pstats 4 and 5 and the
+ * registrations too, all inside covered(). So with the roster on they run from here, not from their own hooks: their
+ * stand-ins are written before this hook hashes the payload, and their keys go back after this hook judged it. */
+extern void dw_content_save_remap(uint32_t ra);
+extern void dw_content_load_restore(uint32_t payload);
+
 static void save(const Edition* e, struct CPUState* cpu) {
     if (cpu->gpr[31] != DW_RA_SLEEP && cpu->gpr[31] != DW_RA_MACHINE)
         return;
+    dw_content_save_remap(cpu->gpr[31]);
     g_pending = e;
     uint8_t regs[5] = {0, 0, 0, 0, 0}, any_reg = 0;
     uint32_t n_regs = 0;
@@ -401,7 +416,7 @@ static void restore(const Edition* e, uint32_t p) {
     restore_regs(e, p);
 }
 
-static void load(const Edition* e, struct CPUState* cpu) {
+static void load_roster(const Edition* e, struct CPUState* cpu) {
     const uint32_t p = cpu->gpr[4];
     /* Both blocks are judged on the payloads as read, before anything changes them; registrations stand alone. */
     const int blk = has_block(p), valid = blk && valid_block(p);
@@ -420,6 +435,11 @@ static void load(const Edition* e, struct CPUState* cpu) {
         restore(e, other);
     restore(e, p);
     psx_mod_counter_add("dw.roster.saves.restored", 1);
+}
+
+static void load(const Edition* e, struct CPUState* cpu) {
+    load_roster(e, cpu);
+    dw_content_load_restore(cpu->gpr[4]);
 }
 
 /* countRegisteredDigimon(a0 = VS__REGISTERED_DIGIMON_BUFFER + player * 40 records), called right after Versus mode

@@ -91,6 +91,9 @@ bool content_check_file(const ContentType& type, const std::string& file, const 
                         const std::string& path, const std::string& folder, const std::set<std::string>& files,
                         ContentValue* root, std::vector<ContentProblem>* out);
 
+/* Text the port wrote itself and reads back (a content record beside a memory card): the same caps as a pack file,
+ * then parsed. False with *err when refused. */
+bool content_parse_toml(const std::string& text, ContentValue* root, std::string* err);
 /* A top-level Str field's value, only when it passes that field's own checks; otherwise empty. */
 std::string content_checked_str(const ContentValue& root, const ContentType& type, const char* key);
 

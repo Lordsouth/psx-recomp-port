@@ -69,6 +69,12 @@ static int roster_on(void) {
     return (psx_mod_read_word(DETECT_LUI_VADDR) & 0xFFFFu) == 0x9F00u;
 }
 
+/* dw_content.cpp asks this at each save and load: with the roster on, dw_roster_saves.c's hooks run the content
+ * system's save code, so its own hooks stand aside. A read of a patched word: no state, savestates need nothing. */
+int dw_roster_active(void) {
+    return roster_on();
+}
+
 static void put(uint32_t off, const unsigned char* b, uint32_t n) {
     uint32_t i;
     for (i = 0; i < n; i++)

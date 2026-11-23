@@ -1163,7 +1163,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
      - slot model names, 75 × 16: 1,200 B;
      - the slot table, 75 × 8: 600 B;
      - the registry hash: 32 B;
-     - pack variables, 1,024 × i32: 4,096 B.
+     - pack variables, 1,024 × i32: 4,096 B (Task 9 reads it as 128 rows of 32 B: a name and an i32 each).
      - Three of these are this spike's own assumptions, not Task 4's: the
        64-bone cap, the 16-byte names and the 1,024 variables. The loader
        must enforce the bone cap.
@@ -1354,7 +1354,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - from 0x8000, in one `%hi` window (0x9F01): DIGIMON_DATA, SKELETONS, MMD_NAMES, ORIGINAL_TYPES, VBALL_SOUND, at 255
     rows;
   - then slot bones (75 × 64 × 2), slot model names (75 × 16), the slot table (75 × 8), the registry hash (32 B), pack
-    variables (1,024 × 4) and the EVL shard scratch (75,264 B = 0x18800 × 6/8). Measured: stock worst type 115,
+    variables (4,096 B: 128 × 32 since Task 9) and the EVL shard scratch (75,264 B = 0x18800 × 6/8). Measured: stock worst type 115,
     8,514 B over 178 models; 1.5 worst type 222 (Gigimon), 14,094 B over 46 models.
 - **The census** is asserted per table and image, every overlay read from the disc's file table (LBAs included):
   `DIGIMON_DATA` 304 (EXE 101, STD 63, BTL 42, VS 39, EVL 30, TRN 10, DOOA 8, MURD 5, TRN2 3, ENDI 2, FISH 1),
@@ -1770,6 +1770,107 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `src/main/anim.c:324-333`). `model_file` (fix round 1): a generated pack's `model.mmd` (AGUM.MMD's bytes copied
   into the build folder) is warned about at load, gets the zeroed skeleton row, is served on an evolution into it,
   and the game runs on. Results and the backends measured are in the Task 8 report.
+
+#### Saves and pack variables (Task 9)
+
+- **What.** `content/content_saves.{h,cpp}`: the stand-ins a card holds, the content record beside it, the
+  missing-pack refusal and the pack variables. `dw_content.cpp` only wires the hooks and the `content var` and
+  `content save log` commands.
+- **The places a card holds a species byte** (GAME.md §9.1, §9.5): `partnerType` (+1B8) with the equipped move slots
+  (+27C, which index the species' own move list), pstat 4 (+3ED, a tournament entry) and pstat 5 (+3EE, Sukamon's
+  backup), and each Battle Mode registration's `digimonId` (+500 + 0x40 × n + 0x1C) with its three move slots. Nothing
+  else in `SavegamePayload` names one; the pending `EVOLUTION_TARGET` is not saved at all (`main_menu.c:88-138`,
+  `writeSavegame` `:5071-5134`), so the record has no entry for it.
+- **The save.** At `createSavegameChecksum`'s entry, filtered to the two save calls (ra 0x801114A4 sleep, 0x80112060
+  save machine, Save Anywhere and the ending, GAME.md §9.2), every place holding a bound slot value gets a stock
+  stand-in of the same level and the key is held. The stand-in is the stock partner (1-61, a real RAISE row, never
+  Numemon, Sukamon, Nanimon or Devimon) of that level whose move list shares the most move ids with the slot species
+  (lowest id on a tie): the roster's rules 3-4 (`gen_roster_mod.py save_stand_ins`), read from the arena rows at the
+  save. The tester gets Agumon (3). Its move slots go through the roster's own translation
+  (`dw_roster_saves_remap_moves`, exported from `dw_roster_saves.c`: kept by move id, else the fresh move, the
+  stand-in's finisher if its own is not shared). The stand-ins stay in `SAVE_FILE` after the write: the partner and
+  pstats are rewritten from the live game at every save, and a registration is meant to stay one (below).
+- **The record** is `<card>.content.toml` beside the card file (`card1.mcd` -> `card1.content.toml`; the path is the
+  bound card's, `memcard_debug_info`, so a `dw15`-style subfolder or card 2 follows). TOML, `format = 1`, one
+  `[[save]]` table per entry: `slot` (the card file's slot digit, `MEMORY_CARD_SLOT`), `checksum` (the word the game
+  stored at +4FC, read after the store), `packs` ("id version", every loaded pack), `partner`, `pstat4`, `pstat5`
+  (`{ key, stand_in, moves }`, moves the partner's four true slots), `registrations` ("index key stand-in slots-hex
+  hash-hex", the hash an FNV-1a of the record's first 0x20 bytes as written) and `vars` ("pack name value"). Read
+  back through `content_parse_toml` (content_schema.h: the pack files' size and shape caps, then toml11); written
+  whole to `.tmp` and renamed over the old file.
+- **When it is written.** At the sync after each save's `MemCardWriteFile` (ra 0x80111528, 0x801120E4), by a function
+  override on `MemCardSync` (`dw.content:save_sync`) that declines, so the stock sync runs after it. Not an exit hook
+  like the roster's: an override is consulted by the dispatcher before every backend and by the interpreter's jal
+  resolution, while an exit hook exists only in a compiled body. Measured: the save menus' caller of the sync runs
+  interpreted with native overlay code off and still interpreted after a compile pass with it on (`save_load`: one
+  `content.hook.memcardsync.interp` each; an earlier run saved eight times over five minutes with it on and never ran
+  from a shard). Writing before the sync runs is safe because each slot keeps its newest older entry beside the new one, so whichever save the card ends
+  up holding (the write failed, or the process died before or after it) finds its own entry; older ones are dropped.
+  A save with no slot value and no variable, in a slot with no entry, writes nothing: with no packs no file appears.
+  A save with nothing in a slot that had entries writes an empty entry, so that save matches one and loads silently.
+- **The refusal.** Continue compares each copy's stored checksum with `createSavegameChecksum(copy)` (ra 0x80110D98
+  copy 0, 0x80110DC8 copy 1; the stored word is loaded before the call, GAME.md §9.2). An override there
+  (`dw.content:load_check`) looks the stored word up; when the entry's partner key cannot be bound in this session
+  (its pack is not loaded, or no longer has it) it answers `stored ^ 1` for that copy and the next, so the game takes
+  its own "load failed" path (`result = 2`, `main_menu.c:3757-3776`): `loadSavegame` never runs, nothing is copied and
+  nothing writes the card. A second override, on `setMemoryCardReadError` (`dw.content:load_error`), sets the same three
+  words as its body but returns the error box to menu 0x14, the card choice that starts the load screen (where
+  cancelling the slot list goes, `main_menu.c:3723`). The message names the pack (with the version the save was made with) and
+  the key: a host OSD toast through `host_osd_push` (runtime `host_osd.h`, linked into the executable like
+  `psx_sha256.h`, so no mod-API addition; one line of 63 characters, "Not loaded: needs pack dw.test
+  (dw.test:digimon/tester)", the key dropped when it does not fit, shown 10 s), and in full on the plan log and
+  `content save log`. Every other compare declines, so the stock body and its entry hooks
+  run. Measured (`missing_pack`): both overrides fired with Continue's caller interpreted (native overlay code off,
+  `content.hook.loadcheck.interp` 2) and from the main dispatch loop after a compile pass with it on (`.other` 2), and
+  the box ("Data Error", error 2) went back to 0x14 both times.
+- **The load.** At `loadSavegame`'s entry (a0 the payload) the variables are cleared (a new game starts with none),
+  then the entry for (`MEMORY_CARD_SLOT`, the payload's stored checksum) is found, and for each place: its pack loaded,
+  the payload still holding the recorded stand-in, the key bound (`slot_bind`, a value that may differ from the
+  save's), the value written, and the partner's own move slots put back. A place that fails any of these keeps its
+  stand-in, with a WARNING and `content.save.stand_in_kept` (the partner never gets here: Continue refused it). The
+  partner holds its binding into the game: `initializePartner(SAVED_STATE.partnerType)` runs before the first map
+  load's sweep (`main.c:3459-3466`). Then the variables, the limits asserted.
+- **Registrations are not rebound.** Versus mode reads the card itself and its tables cover stock species only, and
+  `scan_refs` does not count `SAVE_FILE` (40 registrations could pin 40 slots). So a registration stays its stand-in in
+  RAM too, and its key is carried to every later save while the card's record still matches it: index, stand-in and
+  the hash of its first 0x20 bytes (a registration made again rewrites the stats and name, so the hash changes and the
+  key is dropped, like the roster's tags, GAME.md §15.6).
+- **A record that does not match** (an entry for the slot exists, none has this checksum): the card loads as it is,
+  stand-ins included, with a WARNING and `content.save.record_mismatch`. No key is bound from an entry whose checksum
+  differs, and a matching entry is used only where the payload still holds its stand-in. A slot with no entry is a
+  stock save: silent.
+- **The roster.** `dw_roster_saves.c` hashes the payload at the same checksum call and judges it at the same
+  `loadSavegame` entry, over bytes this rewrites. So with the roster on (`dw_roster_active()`, its patch word read at
+  each call, so a session resumed from a savestate needs nothing) the
+  roster's two hooks call the content system's (`dw_content_save_remap` first, `dw_content_load_restore` last) and the
+  content system's own two entry hooks stand aside: the stand-ins are in before the roster hashes, the keys come back
+  after it judged. The two touch different values (roster species 63-114, slot values 180-254).
+- **Pack variables.** The layout's 4,096 B area (`PACK_VARS`, offset 0xEB80) is 128 rows of 32 B (static_assert):
+  u8 pack (1-based in the registry's load order, fixed for the session, and the arena belongs to one pack set,
+  Ruling K), u8 name length, u16 0, i32 value, char name[24]. Names are `[a-z0-9_]`, 1-24 bytes. Limits: 32 per pack,
+  128 in all (CONTENT_VAR_PER_PACK, CONTENT_VAR_ROWS), refused at a set and asserted at a load (a hand-edited record
+  holding more loads the first and reports the rest, `content.save.var_over_limit`). A pack that is not loaded keeps
+  none (WARNING, `content.save.var_pack_missing`). Guest memory only; the fill does not clear the area, a load does.
+  Part 1 exposes them to `content var get|set|list` (sets queued to the next VBlank, like binds) and the tests only.
+- **Host state.** The registry (immutable) and, from a save's checksum call to its sync in the same menu tick, the
+  keys held for the record (as `dw_roster_saves.c` holds its pending edition). A savestate restored into that window
+  from another session loses them: that save then writes no record, and loads with its stand-ins. Continue's refusal
+  flags live from copy 0's compare to the error box, in one menu tick.
+- **THE INVARIANT.** Three new overrides (`createSavegameChecksum`, `MemCardSync`, `setMemoryCardReadError`, guarded
+  by their first words on the disc) and two entry hooks on functions `game.toml` already lists: no `game.toml`
+  change, no regenerate. `check_hooked` lists 26 functions; no core patch lands in any (`loadSavegame` carries roster
+  patches and has entry hooks only, which fire on both backends).
+- **Tests** (`tools/verify_content.py`, Save Anywhere on, the test pack installed): `save_load` [`--roster`] (the
+  tester saved as partner, once with native overlay code off and once on: the card names Agumon with its moves on
+  Agumon's list, the record keys both saves of slot 0; relaunched and Continued, the partner is the tester bound
+  anew with the same stats, moves, learned moves, lives, pstats and PartnerPara (lifetime and age included), its model
+  (AGUM.MMD header and animations in the partner buffer) and texture (the ALLTIM row in VRAM) resident, the sync
+  partner load served by `readFile` and `readFileSectors`), `stock_reads_card` (that card with `dw.core` stale-off and
+  no packs: the stand-in loads, plays and walks; no `dw.content` line), `missing_pack` (no packs: refused with native
+  code off and on, the box comes and goes back to 0x14, the message names `dw.test` and the key, the card and the
+  record byte for byte unchanged), `record_mismatch` (the record's checksums changed: the stand-in loads, nothing is
+  bound, the mismatch is reported) and `vars` (a variable survives a save and a load, one set after the save does
+  not; the 33rd name and an unknown pack are refused).
 
 ---
 

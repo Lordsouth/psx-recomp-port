@@ -430,12 +430,33 @@ number, only keys.
 
 ## Saves — built in Part 1
 
-- A save records content by key, never only by slot, together with the packs and versions it was made with. It sits
-  beside the memory card. The card itself keeps a stock stand-in of the same level, so it always loads in an unmodded
-  game.
-- Loading a save whose pack is missing never corrupts it. You are told which pack and key are missing. A save whose
-  partner came from a missing pack does not load, and the card is left untouched. What is safe to drop is decided per
-  content type: an item may later become "unknown item", but a partner cannot.
+- **The card holds stock Digimon only.** When you save with a pack Digimon as partner (or in a Battle Mode
+  registration, or remembered by Sukamon or a tournament entry), the memory card gets a stock stand-in of the same
+  level instead: the stock partner whose move list shares the most moves with it (never Numemon, Sukamon, Nanimon or
+  Devimon). Its equipped moves are moved onto the stand-in's own list. So the card always loads in an unmodded game,
+  which then plays on with the stand-in.
+- **The content record** sits beside the card: `card1.mcd` gets `card1.content.toml` in the same folder (card 2:
+  `card2.content.toml`). For each save slot it names the packs and versions the save was made with, the key of every
+  pack Digimon the card holds a stand-in for, and the pack variables. A save is matched to its entry by slot and by the
+  checksum the game writes into the save, so copying the card and the record together keeps them together. The port
+  writes it; do not edit it. A save with no pack Digimon and no variables needs no record, and none is written.
+- **Loading.** Each key is given a slot again (it may be another number than before; a pack never sees numbers) and
+  takes its stand-in's place. The partner keeps its stats, moves and lifetime.
+- **A missing pack.** If the partner's pack is not installed (or no longer has that Digimon), the save does not load:
+  the game shows its "load failed" box, you are back at the card choice, a message names the pack and the key, and
+  the memory card and the record are not changed. Install the pack and the save loads as before. What is safe to drop
+  is decided per content type: a Battle Mode registration, Sukamon's memory or a tournament entry from a missing pack
+  keeps its stand-in and the save loads; an item may later become "unknown item"; a partner cannot.
+- **Removing a pack for good.** The saves that need it stay on the card, unloadable while the pack is gone; nothing
+  deletes or changes them. To keep playing such a save without the pack, load it in the unmodded game, which plays
+  the stand-in; save it there and it becomes an ordinary stock save.
+- **If the record does not match** (the card was saved by another program since, or the game was closed between the
+  card write and the record write), the save loads as the card holds it, with its stand-ins, and the log says so. No
+  key is ever bound from a record entry that does not match. Each slot keeps its previous entry too, so a card write
+  that never lands still finds the keys of the save it holds.
+- **Battle Mode registrations** of a pack Digimon stay their stand-ins in the game too (Versus mode reads the card and
+  shows stock Digimon only). Their keys stay in the record, carried to every later save while the registration is
+  unchanged.
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Memory cards are not affected.
@@ -446,7 +467,18 @@ number, only keys.
 
 Every pack gets its own saved variables: whole numbers by name, kept in the save. No pack needs one of the game's few
 free trigger flags. Part 1 builds and saves them. Item effects (part 7) and map scripts (part 8) are the first content
-that can set and read them.
+that can set and read them; until then only the port's debug command (`content var get|set|list`) and its tests do.
+
+- **A variable** is a signed 32-bit whole number, named by its pack's id and a name of 1-24 characters from `a-z`,
+  `0-9` and `_`. A pack sees only its own.
+- **Limits.** At most **32 variables per pack**, and **128 in all** (the fixed area the game's memory holds them in).
+  Setting a 33rd name for a pack, or a 129th in all, is refused and said so; a value can always be changed. The same
+  limits are checked when a save loads (a record edited by hand to hold more loads the first ones and reports the
+  rest).
+- **Saved** in the content record with the save, loaded with it, cleared by a new game. Save states and rewind carry
+  them.
+- **A removed pack's variables** are not loaded (the log names them), so the next save of that slot no longer holds
+  them.
 
 ## Safety — built in Part 1
 
