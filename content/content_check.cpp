@@ -236,6 +236,7 @@ int main(int argc, char** argv) {
         report.stock_source = source;
         for (const ContentProblem& p : report.problems) std::printf("%s\n", content_problem_text(p).c_str());
         for (const ContentProblem& p : report.conflicts) std::printf("%s\n", content_problem_text(p).c_str());
+        for (const ContentProblem& p : report.warnings) std::printf("warning: %s\n", content_problem_text(p).c_str());
         size_t cap = 1 << 20;
 #ifdef CONTENT_TEST_TYPES
         if (const char* c = std::getenv("CONTENT_REPORT_CAP")) cap = (size_t)std::strtoul(c, nullptr, 10);

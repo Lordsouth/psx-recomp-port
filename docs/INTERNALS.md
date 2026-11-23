@@ -1689,9 +1689,17 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   every call. A static caller's `jal` is a CPS return into the dispatcher (`generated/`), like `loadMap`'s (Task 7).
 - **The bytes.** A `stock:model/<name>` key: the lender's MMD from the disc (`psx_mod_read_disc_file`, its own ISO path
   `\CHDAT\MMD<lender/30>\<NAME>.MMD`). A `stock:texture/<name>` key: that Digimon's ALLTIM row, 9 sectors at
-  `ALLTIM.TIM`'s extent (`psx_mod_disc_file_extent`, `psx_mod_read_disc_sectors`). A file: the pack's file, read at
-  the call (it is part of the plan fingerprint). A read that fails is logged as an ERROR, counted
-  (`content.serve.failed`) and declined.
+  `ALLTIM.TIM`'s extent (`psx_mod_disc_file_extent`, `psx_mod_read_disc_sectors`). A file: the pack's file, read once
+  a session and kept (it is part of the plan fingerprint, so `lookupFileSize` and `readFile` always agree). The field is
+  found by `content_fields`/`content_field` (content_registry.h), the one override-first lookup `fill_slot` uses too, and
+  a file another pack set by override is read from that pack's folder (`content_asset_folder`).
+- **A slot's read is never declined back to the stock body** (fix round 1). Once a path names MMD6-8 or `P<v>`, or
+  ALLTIM at a slot's row, the stock body cannot succeed: `lookupFileSize` would hand `malloc3` an uninitialised size,
+  `readFile` reads nothing, and the async request spins in `tickFileReadQueue` forever inside the evolution scene. So
+  when a slot's own file cannot be served (missing, unreadable, over its limit) the stock Digimon it falls back to is
+  served instead (the model key's lender, else the texture key's Digimon, else Agumon), with an ERROR line and
+  `content.serve.failed`. Only when even that disc read fails is the call declined. The one other decline, an async
+  request with a completion callback (no caller makes one for a model), is an ERROR line too.
 - **Async completion.** Stock sets `*isRunning = 1` when it queues and 0 when `tickFileReadQueue` finishes the CD read
   (`file_queue.c:166-169`), after the completion callback if one was given. The override writes the bytes, clears
   `*isRunning` and queues nothing, so the scene's `while (hasFinishedLoading)` (`evl.c:535`) passes at once. A request
@@ -1709,11 +1717,17 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     row, -1 for Agumon, which would have made the tester's moves fail every EFE list. A lender of 112 or more has no
     stock banner or icon row with the roster off: the arena holds the overlay bytes past the 112-row tables, as stock
     reads them;
-  - for a model file, no lender: bone count 0, an empty banner, icon 1, versus cell 66, original type -1, and
-    `skeleton` reported as not applied yet. The schema has no skeleton field; part 3 brings one;
-  - `VBALL_SOUND[v]` from a `stock:voice/` key; a voice file is not applied yet (part 3). The partner voice needs no
-    row: `loadPartnerSounds` and `loadVLALL` give every type outside 1..65 VLALL chunk 15 (GAME.md §11.1), so a slot
-    reads nothing past a table.
+  - for a model file, no lender: bone count 0 with `SKELETONS[v]` pointing at the slot's zeroed bones row, an empty
+    banner, icon 1, versus cell 66, original type -1, and `skeleton` reported as not applied yet. The schema has no
+    skeleton field; part 3 brings one. The loader and `content_check` warn about a model file (`ContentReport::warnings`,
+    printed as `warning: ...`, never refused, Ruling Q). `model_file` evolves the partner into one: served, the scene
+    finishes, the game runs on; drawing is not judged;
+  - `VBALL_SOUND[v]` from a `stock:voice/` key; a voice file is not applied yet (part 3). The partner (field) voice:
+    `loadPartnerSounds` (0x800C64E0) and `loadVLALL` (0x800E9154) pick VLALL chunk `DIGIMON_VLALL_SOUND_ID[type]` for
+    types 1-65, else 15 (GAME.md §11.1), so stock picks it per species. Two declining overrides
+    (`dw.content:voice_field`, `voice_evolve`) put the voice key's Digimon in the type argument for a bound slot, and
+    the stock body reads that Digimon's chunk (and the VBALL row the bind copied from it anyway). `model_partner`
+    checks the chunk an evolution leaves in `GENERAL_BUFFER`: Agumon's for the tester, against an Agumon control.
   - Not written: `EVOCHART` (part 2).
 - **`getOriginalType`** (0x800D9A3C) holds the one ORIGINAL_TYPES retarget, so it is in `EXCLUDE` (Ruling I) and its
   site is dropped; its override (`dw.content:original_type`, credit 12 cycles, the stock body's length) answers a
@@ -1726,13 +1740,21 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   of 16 colours by 1-16 rows and an image of 1-64 by 1-128 halfwords, inside the file. Those are the bounds of all 180
   stock rows (GAME.md §11.2). `test_content_check.py`: `test_model_fits_the_partner_buffer`,
   `test_texture_is_one_alltim_row` (generated TIMs, no game data).
+- **The cup bracket's portrait.** `STD_renderBracketDigimon` (STD_REL 0x8005D550) takes sheet, cell and palette row
+  (`STD_DIGIMON_SPRITE_CLUT`, 112 rows, not relocated) from `PARTICIPANT_TYPES[id]` (0x80135150), where the partner's
+  own type goes (GAME.md §15.5): for 180 the stock read draws from texture page 0 and a palette byte past the table. A
+  wrap (`dw.content:bracket`, `FO_CREDIT_SELF`) runs the original with the model lender in that byte and puts the slot
+  value back, so the portrait is the lender's, like its banner and icon rows; the cup keeps the slot value. Guarded by
+  the function's first four STD words (the roster's nine bracket words are further in, so it wraps the roster's code
+  too). No core patch lies in 0x8005D550-0x8005D7A8 (checked against the manifest; `check_hooked` looks at main
+  executable patches only). `verify_cups.py --tester`: the partner's quad is Agumon's.
 - **The debug map record** (`content slot place <stock type> <key>`, `content slot place off`; the key must be bound).
   From the next map load on, the map records naming that stock species are rewritten to the key's value at the sweep
   (`content_assets_map_loaded`, before the recount, so the record holds the binding there), and the `MAPHEAD`
   script's `LOAD_DIGIMON` and `SET_DIGIMON` of that species get the value instead: two declining overrides,
   `dw.content:place_load` on `scriptLoadModel` (0x801069C0) and `place_set` on `scriptSetDigimon` (0x800B6118), that
   rewrite the type argument. Host state, set only by the command: a test tool, not a game feature.
-- **`check_hooked`** now reads `content/*.cpp` and `content/*.h` too, and lists 21 functions (7 new overrides); no
+- **`check_hooked`** now reads `content/*.cpp` and `content/*.h` too, and lists 24 functions (10 new overrides); no
   core patch lands in any. The manifest has 350 main_exe patches (was 352).
 - **Tests** (`tools/verify_content.py`): `slot_rows_display` (the display rows against the lender's, from the disc),
   `model_partner` (an evolution into the tester: the async route; the partner buffer equals Agumon's as the game
@@ -1743,9 +1765,11 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   attacks. A placed enemy tester keeps the stock record's four moves, and getOriginalType never saw its value in a 90 s
   fight, so it does not test that call) and `texture` (the stock row in the partner's VRAM area after the
   evolution; a generated pack's `texture.tim`, the same row's bytes copied from the disc into the build folder, in a
-  placed NPC's area). A resident row is matched by the share of its halfwords found in VRAM (at least 90%), not
+  placed NPC's area). A resident row is matched by the share of its halfwords found in VRAM (at least 99%), not
   exactly: a model's animations copy texture blocks inside its own area as they play (`MoveImage`,
-  `src/main/anim.c:324-333`). Results and the backends measured are in the Task 8 report.
+  `src/main/anim.c:324-333`). `model_file` (fix round 1): a generated pack's `model.mmd` (AGUM.MMD's bytes copied
+  into the build folder) is warned about at load, gets the zeroed skeleton row, is served on an evolution into it,
+  and the game runs on. Results and the backends measured are in the Task 8 report.
 
 ---
 

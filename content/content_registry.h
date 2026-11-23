@@ -59,6 +59,7 @@ struct ContentReport {
     std::vector<ContentPackReport> packs;   /* loaded ones in load order, then refused ones by folder */
     std::vector<ContentProblem> problems;   /* everything refused: one line each */
     std::vector<ContentProblem> conflicts;  /* a field two packs override: all named, the later wins */
+    std::vector<ContentProblem> warnings;   /* loaded, but not supported yet: said every time, never refused */
     uint64_t hash = 0;                      /* content_registry_hash */
     bool stock_checked = false;             /* false: no StockCatalog, so stock keys were taken unchecked */
     std::string stock_source;               /* set by the caller after loading: where the catalog came from, when
@@ -73,6 +74,15 @@ int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegist
 
 /* A loaded entry, or stock content a pack overrides; nullptr otherwise (a plain stock key is in StockCatalog). */
 const ContentEntry* content_find(const ContentRegistry* reg, const char* key);
+
+/* An entry's fields by dotted name ("radius", "raise.energy_cap", "evolution.requirements.hp"): its file, then the
+ * overrides other packs set on it, which win. The one lookup every reader of an entry uses. */
+using ContentFields = std::map<std::string, const ContentValue*>;
+ContentFields content_fields(const ContentEntry& e);
+const ContentValue* content_field(const ContentFields& f, const char* name);
+/* The folder, under the packs folder, a file asset `field` of e is read from: the overriding pack's folder when another
+ * pack's override set it (its paths are from that pack's root), else the entry's own folder. "" when none. */
+std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry& e, const char* field);
 
 /* FNV-1a 64 over the load order (ids, versions) and every entry (key, data, overrides). No packs: 0xcbf29ce484222325. */
 uint64_t content_registry_hash(const ContentRegistry* reg);

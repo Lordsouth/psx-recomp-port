@@ -26,6 +26,8 @@ CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
 # content_check reads stock names from this disc (../disc/ from its folder), or the committed list without it
 DISC = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
 
+MODEL_WARN = ("example/digimon/example/digimon.toml:model: 'anims/model.mmd' is loaded and served, but a model file "
+              "has no skeleton until part 3: drawing it is not supported (use a stock:model/ key)")
 DIGIMON_REQUIRED = {"format", "name", "level", "type", "special", "radius", "height", "weight",
                     "moves", "raise", "training_anims", "model", "texture"}
 
@@ -146,6 +148,31 @@ class Generated(unittest.TestCase):
                     f.write(bytes(size))
             code, out, err = run(CHECK, "check", tmp)
         self.assertEqual(code, 0, out + [err])
+        # a model file loads with a warning (Ruling Q: warned, never refused, until part 3 brings skeletons)
+        self.assertEqual(out, ["warning: " + MODEL_WARN])
+        self.assertIn("warning: " + MODEL_WARN, err)
+
+    def test_override_asset_files_from_the_overriding_pack(self):
+        # another pack's file-valued model/texture override is checked in that pack's folder (its root), like a file
+        # of the entry's own: a bad texture refuses the override, a model file is warned about
+        tim = Generated.tim()
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"a": (pack_toml("a"), {"x": digimon()}),
+                              "b": (pack_toml("b", '[[depends]]\nid = "a"\n[override."a:digimon/x"]\n'
+                                                   'model = "m.mmd"\ntexture = "t.tim"\n'), {}),
+                              "c": (pack_toml("c", '[[depends]]\nid = "a"\n[override."a:digimon/x"]\n'
+                                                   'texture = "bad.tim"\n'), {})})
+            for folder, rel, b in (("b", "m.mmd", bytes(64)), ("b", "t.tim", tim), ("c", "bad.tim", bytes(64))):
+                with open(os.path.join(tmp, folder, rel), "wb") as f:
+                    f.write(b)
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out, ["c/pack.toml:override.\"a:digimon/x\".texture: 'bad.tim' is not one ALLTIM row: not a "
+                               "TIM file",
+                               "warning: b/pack.toml:override.\"a:digimon/x\".model: 'm.mmd' is loaded and served, "
+                               "but a model file has no skeleton until part 3: drawing it is not supported (use a "
+                               "stock:model/ key)"])
+        self.assertIn("  override a:digimon/x texture\n", err)
 
     @staticmethod
     def tim(bpp_flag=8, clut_rows=16, w=64, h=128, pad_to=0):
@@ -167,7 +194,9 @@ class Generated(unittest.TestCase):
             return run(CHECK, "check", tmp)[:2]
 
     def test_model_fits_the_partner_buffer(self):
-        self.assertEqual(self.asset_check(model=bytes(0x18800)), (0, []))
+        warn = ("warning: example/digimon/example/digimon.toml:model: 'model.mmd' is loaded and served, but a model "
+                "file has no skeleton until part 3: drawing it is not supported (use a stock:model/ key)")
+        self.assertEqual(self.asset_check(model=bytes(0x18800)), (0, [warn]))
         code, out = self.asset_check(model=bytes(0x18801))
         self.assertEqual((code, out), (1, ["example/digimon/example/digimon.toml:model: 'model.mmd' is 100353 B; a "
                                            "model is 8 B to 100,352 B (0x18800), the partner buffer"]))

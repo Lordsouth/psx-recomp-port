@@ -195,32 +195,42 @@ std::string texture_problem(const fs::path& file) {
     return "";
 }
 
-/* A Digimon's asset files against the game's limits (Task 8): a model must fit the partner buffer, a texture must be
- * one ALLTIM row. Stock keys are the game's own and always fit. */
-void check_assets(const ContentValue& data, const fs::path& dir, const std::string& pack, const std::string& path,
-                  std::vector<ContentProblem>& problems) {
-    const auto file = [&](const char* name) -> std::string {
-        if (!data.is_table() || !data.as_table().count(name)) return "";
-        const ContentValue& v = data.as_table().at(name);
-        return v.is_string() && v.as_string().str.compare(0, 6, "stock:") ? v.as_string().str : "";
-    };
+/* A Digimon's asset file against the game's limits (Task 8): a model must fit the partner buffer, a texture must be
+ * one ALLTIM row. A stock key is the game's own and always fits. A model file is loaded but warned about: it has no
+ * skeleton until part 3. `field` is where a message points ("model", or override."<key>".model in pack.toml); dir is
+ * the folder its path is relative to. */
+void check_asset(const char* name, const ContentValue& v, const fs::path& dir, const std::string& pack,
+                 const std::string& path, const std::string& field, std::vector<ContentProblem>& problems,
+                 std::vector<ContentProblem>& warnings) {
+    if (!v.is_string() || !v.as_string().str.compare(0, 6, "stock:")) return;
+    const std::string& rel = v.as_string().str;
     std::error_code ec;
-    if (const std::string m = file("model"); !m.empty()) {
-        const uintmax_t size = fs::file_size(dir / fs::u8path(m), ec);
+    if (!std::strcmp(name, "model")) {
+        const uintmax_t size = fs::file_size(dir / fs::u8path(rel), ec);
         if (ec || size > CONTENT_MODEL_MAX || size < 8)
-            problems.push_back({pack, path, "model", quoted(m) + " is " + std::to_string(ec ? 0 : size) +
-                                                         " B; a model is 8 B to 100,352 B (0x18800), the "
-                                                         "partner buffer"});
+            return problems.push_back({pack, path, field, quoted(rel) + " is " + std::to_string(ec ? 0 : size) +
+                                                              " B; a model is 8 B to 100,352 B (0x18800), the "
+                                                              "partner buffer"});
+        warnings.push_back({pack, path, field, quoted(rel) + " is loaded and served, but a model file has no skeleton "
+                                                             "until part 3: drawing it is not supported (use a "
+                                                             "stock:model/ key)"});
+    } else if (!std::strcmp(name, "texture")) {
+        const std::string why = texture_problem(dir / fs::u8path(rel));
+        if (!why.empty()) problems.push_back({pack, path, field, quoted(rel) + " is not one ALLTIM row: " + why});
     }
-    if (const std::string t = file("texture"); !t.empty()) {
-        const std::string why = texture_problem(dir / fs::u8path(t));
-        if (!why.empty()) problems.push_back({pack, path, "texture", quoted(t) + " is not one ALLTIM row: " + why});
-    }
+}
+
+void check_assets(const ContentValue& data, const fs::path& dir, const std::string& pack, const std::string& path,
+                  std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
+    if (!data.is_table()) return;
+    for (const char* name : {"model", "texture"})
+        if (data.as_table().count(name))
+            check_asset(name, data.as_table().at(name), dir, pack, path, name, problems, warnings);
 }
 
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
 void read_content(const Pack& p, const fs::path& root, std::vector<ContentEntry>& entries,
-                  std::vector<ContentProblem>& problems) {
+                  std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
     for (const auto& [key, has] : p.folders) {
         const ContentType& t = *key.first;
         const std::string dir = std::string(t.dir) + "/" + key.second + "/";
@@ -236,7 +246,8 @@ void read_content(const Pack& p, const fs::path& root, std::vector<ContentEntry>
             content_check_file(t, path_u8(root / fs::u8path(p.folder + "/" + dir + t.file), &odd), p.folder,
                                dir + t.file, dir, p.files, &data, &problems);
             if (problems.size() == before && !std::strcmp(t.type, "digimon"))
-                check_assets(data, root / fs::u8path(p.folder + "/" + dir), p.folder, dir + t.file, problems);
+                check_assets(data, root / fs::u8path(p.folder + "/" + dir), p.folder, dir + t.file, problems,
+                             warnings);
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
                                    p.folder + "/" + dir.substr(0, dir.size() - 1), std::move(data), {}});
@@ -387,7 +398,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
         launch_bytes += p->content_bytes;
         try {
             std::vector<ContentEntry> mine;
-            read_content(*p, root, mine, problems);
+            read_content(*p, root, mine, problems, report->warnings);
             for (ContentEntry& e : mine) found.push_back(std::move(e));
         } catch (const std::exception& e) {
             problems.push_back({p->folder, "", "", std::string("cannot read: ") + e.what()});
@@ -468,6 +479,9 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                 for (const auto& [field, ref] : lrefs)
                     if (!resolves(ref, entries))
                         problems.push_back({p->folder, "pack.toml", field, "unknown key " + quoted(ref)});
+                if (!std::strcmp(t->type, "digimon") && (l.field == "model" || l.field == "texture"))
+                    check_asset(l.field.c_str(), *l.value, root / fs::u8path(p->folder), p->folder, "pack.toml",
+                                where + "." + l.field, problems, report->warnings);
             }
             if (problems.size() != before) continue;
             ContentEntry& e = entries.emplace(key, ContentEntry{key, t, "stock", "", ContentValue::table_type{}, {}})
@@ -508,6 +522,35 @@ int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegist
     }
     report->hash = content_registry_hash(out);
     return (int)report->problems.size();
+}
+
+namespace {
+void flatten(const ContentValue& t, const std::string& pre, ContentFields* out) {
+    for (const auto& [k, v] : t.as_table()) {
+        if (v.is_table()) flatten(v, pre + k + ".", out);
+        else if (pre.size() || k != "format") (*out)[pre + k] = &v;
+    }
+}
+}  // namespace
+
+ContentFields content_fields(const ContentEntry& e) {
+    ContentFields f;
+    if (e.data.is_table()) flatten(e.data, "", &f);
+    for (const auto& [field, ov] : e.overrides) f[field] = &ov.value;
+    return f;
+}
+
+const ContentValue* content_field(const ContentFields& f, const char* name) {
+    const auto it = f.find(name);
+    return it == f.end() ? nullptr : it->second;
+}
+
+std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry& e, const char* field) {
+    const auto o = e.overrides.find(field);
+    if (o == e.overrides.end()) return e.folder;
+    for (const ContentPack& p : reg.packs)
+        if (p.id == o->second.pack) return p.folder;
+    return "";
 }
 
 const ContentEntry* content_find(const ContentRegistry* reg, const char* key) {
@@ -556,6 +599,7 @@ void content_report_text(const ContentReport* r, char* buf, size_t cap) {
     }
     for (const ContentProblem& p : r->problems) line("problem: " + content_problem_text(p));
     for (const ContentProblem& p : r->conflicts) line("conflict: " + content_problem_text(p));
+    for (const ContentProblem& p : r->warnings) line("warning: " + content_problem_text(p));
     if (skipped) s += "... " + std::to_string(skipped) + " more lines\n";
     const size_t n = s.size() < cap - 1 ? s.size() : cap - 1;
     std::memcpy(buf, s.data(), n);

@@ -34,6 +34,8 @@
                    is resident in an NPC slot; a battle against it runs, and getOriginalType answers its slot value.
   texture          the tester's ALLTIM row (stock key) is in VRAM after it evolves in, and a generated pack's
                    texture.tim (file) is in VRAM when that Digimon is placed on a map.
+  model_file       a generated pack's model.mmd (file): warned at load, zeroed skeleton row, served on an evolution
+                   into it, and the game keeps running (drawing is unsupported until part 3).
 
   py -3.12 tools/verify_content.py parity [--roster] --seed <card dir> --port 7520
 """
@@ -1097,6 +1099,7 @@ def slots_evolve(a):
 NPC_MODELS, PARTNER_MODEL, PARTNER_BUFFER = 0x80137140, 0x801371FC, 0x801878DC   # ModelComponent[5], one, 0x18800 B
 MAP_DIGIMON = 0x8013CB50             # MapDigimonEntity[8], 0xC4 B, int16 typeId at +0
 GABUMON = 17
+FILE_REQUESTS, VLALL_IDS = 0x80154700, 0x80127EFC   # FileRequest[32] (68 B, file_queue.c:13-25); VLALL chunk by type
 PLACE_ROOM, HOME = 106, 112          # a quiet stock screen whose MAPHEAD places one Digimon; the screen to leave to
 ROW = 0x4800                         # one ALLTIM row: 9 sectors
 
@@ -1159,7 +1162,7 @@ def texture_match(g, comp, row):
 def texture_resident(g, comp, row, label=""):
     m = texture_match(g, comp, row)
     print("MEASURE %stexture match %.4f" % (label, m), flush=True)
-    return m >= 0.9
+    return m >= 0.99
 
 
 def mmd_same(g, at, mmd):
@@ -1175,6 +1178,24 @@ def served(r, c0, kind):
     c1 = r.counters()
     pre = "content.serve.%s." % kind
     return {k[len(pre):]: c1[k] - c0.get(k, 0) for k in c1 if k.startswith(pre) and c1[k] != c0.get(k, 0)}
+
+
+def vlall_chunk(disc, t):
+    """The partner-voice chunk the stock game reads for type t: DIGIMON_VLALL_SOUND_ID[t] for 1-65, else 15."""
+    return disc.ex(VLALL_IDS + t, 1)[0] if 1 <= t <= 65 else 15
+
+
+def vlall_read(g, disc):
+    """The VLALL chunks the file queue's slots last asked for: loadVLALL queues 15 sectors at chunk * 15
+    (src/main/sound_async.c:303) and a finished slot keeps its filename and position (CdlLOC, BCD) until reused."""
+    lba, q, out = disc.files["VLALL.VHB"][0], g.d.read(FILE_REQUESTS, 32 * 68), []
+    bcd = lambda b: (b >> 4) * 10 + (b & 15)
+    for i in range(32):
+        e = q[i * 68:(i + 1) * 68]
+        if e[29:58].split(b"\0")[0] == b"VLALL.VHB":
+            sec = (bcd(e[58]) * 60 + bcd(e[59])) * 75 + bcd(e[60]) - 150
+            out.append((sec - lba) / 15)
+    return out
 
 
 def place(r, stock_type, key):
@@ -1220,7 +1241,9 @@ def model_partner(a):
     served at once, the scene finishes, and the partner buffer holds AGUM.MMD byte for byte as the game itself left it
     when Agumon was the partner."""
     from dw_tables import DEFAULT_BIN, Disc
-    agum = Disc(DEFAULT_BIN).read("AGUM.MMD")
+    disc = Disc(DEFAULT_BIN)
+    agum = disc.read("AGUM.MMD")
+    chunk, other_chunk = vlall_chunk(disc, AGUMON), vlall_chunk(disc, FIRST_SLOT)
     r = slot_run(a, "model_partner")
     g, f, check = r.g, r.f, r.check
     try:
@@ -1235,6 +1258,10 @@ def model_partner(a):
         force(g, GABUMON)
         check(g.partner_type == GABUMON and g.d.read(PARTNER_BUFFER, len(agum)) != snap,
               "the partner is Gabumon, another model (%d)" % g.partner_type)
+        got = vlall_read(g, disc)
+        check(got == [vlall_chunk(disc, GABUMON)] and chunk != other_chunk,
+              "the control: the evolution into Gabumon asked for its partner-voice chunk %d (queue: %s)"
+              % (vlall_chunk(disc, GABUMON), got))
         v = bind(r, [TESTER])[TESTER]
         check(v == FIRST_SLOT, "the tester is bound to %s" % v)
         c0 = r.counters()
@@ -1243,10 +1270,13 @@ def model_partner(a):
         have = g.d.read(PARTNER_BUFFER, len(agum))
         check(have == snap, "the partner buffer equals Agumon's, as the game loads AGUM.MMD (%d B)" % len(agum))
         check(mmd_same(g, PARTNER_BUFFER, agum), "its header and animations equal the disc's AGUM.MMD")
+        got = vlall_read(g, disc)
+        check(got == [chunk], "the tester's partner voice is Agumon's chunk %d (stock:voice/agumon), not the default "
+              "%d (queue: %s)" % (chunk, other_chunk, got))
         pm = component(g, PARTNER_MODEL)
         check(pm["mmd"] == PARTNER_BUFFER and pm["model"] == PARTNER_BUFFER + struct.unpack_from("<I", agum, 0)[0],
               "PARTNER_MODEL points into the buffer (%s)" % pm)
-        for kind in ("model_async", "size", "texture"):
+        for kind in ("model_async", "size", "texture", "voice"):
             d = served(r, c0, kind)
             check(sum(d.values()) >= 1, "content.serve.%s answered the evolution's read (%s)" % (kind, d))
         print("MEASURE served on the evolution: %s" % {k: served(r, c0, k) for k in ("model_async", "size",
@@ -1268,6 +1298,65 @@ def model_partner(a):
     except Exception as e:
         check(False, "exception: %r" % (e,))
     return slot_finish(r, "model_partner")
+
+
+def model_file(a):
+    """A generated pack whose Digimon's model is a file (AGUM.MMD's bytes copied from the disc into the build folder,
+    never the repo): the loader warns (no skeleton until part 3); bound, its slot's skeleton pointer is the zeroed slot
+    bones row; the partner evolves into it, the async read is served from the file, the scene finishes and the game
+    keeps running with the 0-bone species as partner. Whether it is drawn is not judged (unsupported until part 3)."""
+    from dw_tables import DEFAULT_BIN, Disc
+    agum = Disc(DEFAULT_BIN).read("AGUM.MMD")
+    src = os.path.join(a.build, "verify_content", "modelfile_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(os.path.join(src, "digimon", "filemodel"))
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.modelfile"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
+    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    with open(os.path.join(src, "digimon", "filemodel", "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(tester.replace('model = "stock:model/agum"', 'model = "model.mmd"')
+                 .replace('name = "Tester"', 'name = "Filemodel"'))
+    with open(os.path.join(src, "digimon", "filemodel", "model.mmd"), "wb") as fh:
+        fh.write(agum)
+    key = "dw.modelfile:digimon/filemodel"
+    try:
+        r = slot_run(a, "model_file", packs={"dw.modelfile": src})
+    except BaseException:
+        shutil.rmtree(src, ignore_errors=True)
+        raise
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "model_file")
+        rep = r.report()
+        check("warning: dw.modelfile/digimon/filemodel/digimon.toml:model: 'model.mmd' is loaded and served, but a "
+              "model file has no skeleton until part 3" in rep and key in rep,
+              "the pack loads with the model-file warning in the report")
+        f.enter()
+        force(g, GABUMON)
+        v = bind(r, [key])[key]
+        check(v == FIRST_SLOT, "the file-model Digimon is bound to %s" % v)
+        if isinstance(v, int):
+            i = v - FIRST_SLOT
+            bones_at = ARENA + L["CONTENT_OFF_SLOT_BONES"] + i * L["CONTENT_STRIDE_SLOT_BONES"]
+            skel = struct.unpack("<I", g.d.read(ARENA + L["CONTENT_OFF_SKELETONS"] + v * 4, 4))[0]
+            bones = struct.unpack("<i", g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + v * DD_STRIDE + 20, 4))[0]
+            check(skel == bones_at and bones == 0 and g.d.read(bones_at, L["CONTENT_STRIDE_SLOT_BONES"]) ==
+                  bytes(L["CONTENT_STRIDE_SLOT_BONES"]),
+                  "its skeleton is the zeroed slot bones row, 0 bones (0x%08X, %d)" % (skel, bones))
+            c0 = r.counters()
+            check(force(g, v) and g.partner_type == v, "the partner evolved into it (%d)" % g.partner_type)
+            check(mmd_same(g, PARTNER_BUFFER, agum), "the partner buffer holds model.mmd's header and animations")
+            d = served(r, c0, "model_async")
+            check(sum(d.values()) == 1, "content.serve.model_async answered it from the file (%s)" % d)
+            check(r.counters().get("content.serve.failed", 0) == 0, "no read fell back (content.serve.failed 0)")
+            g.advance(300)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    try:
+        return slot_finish(r, "model_file")
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
 
 
 def model_enemy(a):
@@ -1404,7 +1493,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=("parity", "hooks", "overrides", "perf", "chooser_parity", "slots_bind",
                                      "slots_free", "savestate_slots", "exhaust", "slots_evolve", "slot_rows_display",
-                                     "model_partner", "model_enemy", "texture"))
+                                     "model_partner", "model_enemy", "texture", "model_file"))
     ap.add_argument("--roster", action="store_true")
     ap.add_argument("--baseline", default=None, help="chooser_parity: an earlier run's chooser_parity.json to compare")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
@@ -1422,7 +1511,7 @@ def main():
                 "chooser_parity": chooser_parity, "slots_bind": slots_bind, "slots_free": slots_free,
                 "savestate_slots": savestate_slots, "exhaust": exhaust, "slots_evolve": slots_evolve,
                 "slot_rows_display": slot_rows_display, "model_partner": model_partner, "model_enemy": model_enemy,
-                "texture": texture}[a.mode](a)
+                "texture": texture, "model_file": model_file}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

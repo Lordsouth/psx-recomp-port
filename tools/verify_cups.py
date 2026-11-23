@@ -9,6 +9,8 @@ back to the field (docs/GAME.md 15).
     py -3.12 tools/verify_cups.py --seed <card dir> --wide | --smooth60          one cup with that option on
     py -3.12 tools/verify_cups.py --seed <card dir> --partner 64                 no mods, the partner made type 64
     py -3.12 tools/verify_cups.py --seed <card dir> --roster 113 --savestate     a state saved and loaded inside the cup
+    py -3.12 tools/verify_cups.py --seed <card dir> --tester                     packs/dw.test installed, the partner
+                                                                                 made the tester (a slot value)
 
 Route: warp to the Arena Lobby (208), talk to Greymon at the desk, pick Grade D (cup 0) for today on the schedule and
 enter, then walk up into the waiting room once it is open, which starts the cup (DG script 213 section 0x36). The
@@ -24,8 +26,10 @@ the GPU commands the game sent (debug server gpu_frame_dump): every 16x16 portra
 (texture page 0x380/0x3C0, palette x 0x120/0x130) decoded to (sheet, cell, palette row), and the partner's quad must be
 the one the fix draws: sheet (type-1)/64, cell (type-1)%64, row from the palette table at min(type, 111). With
 --revert-fix the stock code and table pointers are written back into the loaded overlay first, and the partner's
-quad must then be the stock one (as with no mods) (sheet type/64; for 112 and up the row read past the table). Screenshots are
-artifacts only. Writes build-debug/mods/state.toml.
+quad must then be the stock one (as with no mods) (sheet type/64; for 112 and up the row read past the table). With
+--tester the partner is a content-system slot (180) and its quad must be its model lender's, Agumon's (3), drawn by
+the stock read: dw.content's bracket override runs the portrait with the lender in PARTICIPANT_TYPES (docs/INTERNALS.md
+3.6). Screenshots are artifacts only. Writes build-debug/mods/state.toml.
 """
 import argparse
 import json
@@ -92,6 +96,7 @@ def main():
     ap.add_argument("--roster", type=int, help="Expanded Roster on; the partner is made this species")
     ap.add_argument("--partner", type=int, help="no mods; the partner is made this species")
     ap.add_argument("--revert-fix", action="store_true", help="write the stock bracket code back (the control)")
+    ap.add_argument("--tester", action="store_true", help="packs/dw.test installed; the partner made the tester")
     ap.add_argument("--dw15", action="store_true", help="Digimon World 1.5 under it (roster-15)")
     ap.add_argument("--wide", action="store_true", help="Widescreen 16:9 on")
     ap.add_argument("--smooth60", action="store_true", help="Smooth 60 FPS on")
@@ -106,7 +111,8 @@ def main():
     ap.add_argument("--bin", help="the disc image to read the cup's pool from (default: stock, or 1.5 with --dw15)")
     a = ap.parse_args()
     species = a.roster or a.partner
-    mode = ("roster%d" % a.roster if a.roster else "partner%d" % a.partner if a.partner else "stock") + \
+    mode = ("roster%d" % a.roster if a.roster else "partner%d" % a.partner if a.partner else
+            "tester" if a.tester else "stock") + \
         ("_dw15" if a.dw15 else "") + ("_revert" if a.revert_fix else "") + ("_wide" if a.wide else "") + \
         ("_s60" if a.smooth60 else "") + ("_state" if a.savestate else "") + \
         ("_cup%d" % a.cup if a.cup else "") + ("_refuse" if a.refuse else "") + ("_desk" if a.desk_state else "")
@@ -117,6 +123,11 @@ def main():
     for n in ("card1.mcd", "card2.mcd"):
         if os.path.exists(os.path.join(a.seed, n)):
             shutil.copy(os.path.join(a.seed, n), os.path.join(cards, n))
+    packs = os.path.join(a.build, "mods", "packs")
+    if a.tester:                                     # the test pack, removed again at the end
+        if os.path.isdir(packs) and os.listdir(packs):
+            raise SystemExit("--tester needs an empty packs folder: %s" % packs)
+        shutil.copytree(os.path.join(root, "packs", "dw.test"), os.path.join(packs, "dw.test"))
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write(OFF + (DW15 if a.dw15 else "") + (ROSTER if a.roster else "") + (WIDE if a.wide else "")
                  + (SMOOTH if a.smooth60 else ""))
@@ -371,7 +382,11 @@ def main():
         print("bracket quads (sheet, cell, palette row, xy, palette on its own sheet): %s" % quads, flush=True)
         check(len(quads) >= 8, "%d bracket portraits decoded from the frame's GPU commands" % len(quads))
         stock_code = a.revert_fix or not a.roster
-        if stock_code:
+        drawn = 3 if a.tester else t                 # the tester is drawn as its model lender, Agumon
+        if a.tester:
+            want = (drawn // 64, (drawn - 1) % 64, table[drawn])
+            what = "its model lender's: sheet 3/64, cell 2, row from table[3]"
+        elif stock_code:
             want = (t // 64, (t - 1) % 64, table[t] if t < 112 + 3 else None)
             what = "the stock read: sheet type/64, cell (type-1)%%64, row from table[%d]" % t
         else:
@@ -393,6 +408,16 @@ def main():
                   "the %s edition of the roster runs" % ("1.5" if a.dw15 else "stock"))
         g.warp(LOBBY)
         check(f.screen() == LOBBY, "warped to the Arena Lobby (%d)" % LOBBY)
+        if a.tester:
+            from verify_evoguide import named
+            named(g, "mod_cmd", name="content", args="slot bind dw.test:digimon/tester")
+            log, end = "", time.time() + 30
+            while time.time() < end and "bind " not in log:
+                log = named(g, "mod_cmd", name="content", args="slot log")["reply"]
+                time.sleep(0.2)
+            print("content slot log: %s" % log.strip(), flush=True)
+            check(log.strip() == "bind dw.test:digimon/tester -> 180", "the tester is bound to 180")
+            species = 180
         if species:
             check(make_partner(species), "the partner evolved into %d" % species)
             for _ in range(3):                       # the evolution's last box can still hold the tamer
@@ -445,6 +470,11 @@ def main():
         print("hour after the cup: %s" % (i16s(HOUR, 2),), flush=True)
         shot("win_after")
         judge_bracket(rec, g.partner_type)
+        if a.tester:
+            c = {x["name"]: x["count"] for x in g.d.cmd("mod_counters")["counters"]}
+            n = {k: v for k, v in c.items() if k.startswith("content.serve.bracket.")}
+            check(sum(n.values()) >= 1, "dw.content's bracket override drew the tester's portrait (%s)" % n)
+            check(c.get("content.slot.unbound_ref", 0) == 0, "no reference named an unbound value")
         if not (species or a.wide or a.smooth60):        # a loss, on the plain stock run only
             how = register(CUP + 1, 1)
             check(trig(37) and pstat(3) == CUP + 1, "registered for Grade C by %s" % how)
@@ -504,6 +534,8 @@ def main():
         raise
     finally:
         g.shutdown()
+        if a.tester:
+            shutil.rmtree(packs, ignore_errors=True)
         print("RESULT cups %s: %s" % (mode, "FAIL %s" % fails if fails else "PASS"), flush=True)
     return 1 if fails else 0
 

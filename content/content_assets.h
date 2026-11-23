@@ -5,7 +5,9 @@
  * model and texture bytes are not copied anywhere at a bind: the game's own file reads are answered when it asks for
  * them, by function overrides of the narrowest functions that read (readFile, lookupFileSize, readFileSectors,
  * addFileReadRequestPath). Each declines anything that is not a bound slot species' file, so stock reads take the
- * stock path untouched. getOriginalType answers a bound slot value from the arena the same way.
+ * stock path untouched; a slot's own read is never declined (a stock fallback is served when its file fails).
+ * getOriginalType answers a bound slot value from the arena the same way; the partner-voice loaders take the voice
+ * key's Digimon for a slot; the cup bracket draws a slot's portrait as its model lender's.
  *
  * Host state here is immutable for the session (the catalog and the packs folder) except the debug placement, which
  * only the `content slot place` command sets. Nothing here throws. */
@@ -17,8 +19,9 @@
 #include <string>
 #include <vector>
 
-/* At activation (dw_content.cpp): the stock catalog and the packs folder, read for the rest of the session. */
-void content_assets_activate(const StockCatalog* stock, const std::string& packs_dir);
+/* At activation (dw_content.cpp): the stock catalog, the registry and the packs folder, read for the rest of the
+ * session. */
+void content_assets_activate(const StockCatalog* stock, const ContentRegistry* reg, const std::string& packs_dir);
 
 /* fill_slot's asset rows for value v, from the entry's model, texture and voice fields (each may be nullptr): the
  * model's name row, skeleton and bone count, the voice, and the display rows (STD_GLYPH, STD_ICONS, VS_REMAP,

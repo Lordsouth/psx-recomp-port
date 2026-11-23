@@ -171,28 +171,10 @@ constexpr const char* LATER[][2] = {
     {"voice", "a stock Digimon keeps its own"},
     {"stats", "part 4"}, {"lifespan", "part 4"}, {"egg", "part 4"}, {"starter", "part 4"}, {"chart", "part 2"},
 };
-/* An entry's fields by dotted name ("radius", "raise.energy_cap", "evolution.requirements.hp"): its file, then the
- * overrides other packs set on it. */
-using Fields = std::map<std::string, const ContentValue*>;
-
-void flatten(const ContentValue& t, const std::string& pre, Fields* out) {
-    for (const auto& [k, v] : t.as_table()) {
-        if (v.is_table()) flatten(v, pre + k + ".", out);
-        else if (pre.size() || k != "format") (*out)[pre + k] = &v;
-    }
-}
-
-Fields fields_of(const ContentEntry& e) {
-    Fields f;
-    if (e.data.is_table()) flatten(e.data, "", &f);
-    for (const auto& [field, ov] : e.overrides) f[field] = &ov.value;
-    return f;
-}
-
-const ContentValue* field(const Fields& f, const char* name) {
-    const auto it = f.find(name);
-    return it == f.end() ? nullptr : it->second;
-}
+/* An entry's fields by dotted name, overrides winning (content_registry.h: the one lookup content_assets uses too). */
+using Fields = ContentFields;
+Fields fields_of(const ContentEntry& e) { return content_fields(e); }
+const ContentValue* field(const Fields& f, const char* name) { return content_field(f, name); }
 constexpr const char* LEVELS[] = {"fresh", "in_training", "rookie", "champion", "ultimate"};
 constexpr const char* ATTRS[] = {"data", "vaccine", "virus"};
 constexpr const char* SPECIALS[] = {"fire", "battle", "air", "earth", "ice", "mech", "filth"};
@@ -667,7 +649,7 @@ void content_activate() {
         content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep);
         std::string edges;
         build_slots(&edges);
-        content_assets_activate(&g_stock, path);
+        content_assets_activate(&g_stock, &g_reg, path);
         uint8_t folder[32], cat[40];
         folder_sha256(path, folder);
         const uint64_t h = content_registry_hash(&g_reg);

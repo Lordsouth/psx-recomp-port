@@ -270,7 +270,7 @@ and names the part of the work that reads it.
 | `finisher` | no | move key or stock finisher 58-112 (0x3A-0x70) | The last entry of the same `moves[16]` row. In every stock row that has a finisher, it is the last entry (92 rows, read from the game). `moves` plus the finisher can be 16 at most. |
 | `model` | yes | `.mmd` file of at most 100,352 B (0x18800), or `stock:model/<name>` | What `loadMMD` (0x800A1F68) and the evolution scene's `loadMMDAsync` read. A file must fit the partner buffer, or the folder is refused. A stock model also lends its skeleton and the battle screens' rows (Assets, below). |
 | `texture` | yes | `.tim` file that is one ALLTIM row, or `stock:texture/<name>` | Its row of ALLTIM, as `loadDigimonTexture` (0x800A1D40) reads it: 9 sectors. A file must be a 4-bit TIM with a 16-colour CLUT of 1-16 rows and an image of at most 256 x 128 pixels (64 x 128 in VRAM halfwords), 18,432 B at most, as every stock row is; anything else refuses the folder. |
-| `voice` | no | a file or `stock:voice/<name>` | Its voice: a stock key gives it that Digimon's battle voice (`VBALL_SOUND`). Its partner voice is the game's default for every species past 65 (VLALL chunk 15, GAME.md §11.1). With none, it makes no sound. A voice file of its own comes with part 3: until then it is reported as not applied yet. |
+| `voice` | no | a file or `stock:voice/<name>` | Its voice: a stock key gives it that Digimon's battle voice (`VBALL_SOUND`) and, as a partner, its field voice (VLALL, which the game picks per species for types 1-65 and gives every other species chunk 15, GAME.md §11.1). With none, it makes no sound. A voice file of its own comes with part 3: until then it is reported as not applied yet. |
 | `egg`, `starter` | no | true/false | Not a stock table. Part 4 reads them: it can hatch from an egg, or be a new game's partner. |
 | `[raise]` | yes | see below | `RaiseData` (28 B, `partner.h:6-22`), what a partner needs day to day. |
 | `[training_anims]` | yes | see below | The two training animation tables (`src/trn/trn_reward.c:55`, `src/trn2/trn2_off.c:41`). |
@@ -375,9 +375,16 @@ effect and name (part 3: then `finisher` can name a pack's own finisher); eggs a
   it that Digimon's skeleton, its battle-banner name and cup bracket icon (the bracket rows), its versus portrait with
   the Expanded Roster on, and the type its moves' effects play as (`getOriginalType`). The banner cannot spell a pack
   name: the game draws katakana there and counts half the letters of the name (GAME.md §15.5).
-- **A model file of its own** is served to the game, but it has no skeleton yet: there is no field for one, so such a
-  Digimon has no bones and is not drawn. The mod report lists `skeleton` as not applied yet, and its banner, icon and
-  effect type are empty, icon 1 and none. Part 3's converter brings skeletons. Use a `stock:model/` key until then.
+- **A model file of its own** loads, with a warning from `content_check` and in the mod report, and the game is
+  served its bytes, but drawing it is **not supported until part 3**: there is no field for a skeleton yet, so such a
+  Digimon gets no bones (an empty skeleton). That it becomes the partner through an evolution without crashing was run
+  (`model_file`); how it looks was not judged. Its banner, icon and effect type are empty, icon 1 and none. Use a
+  `stock:model/` key: that is the supported route in Part 1.
+- **A file another pack sets by override** (`[override."<key>"] model = "m.mmd"`) is read from that pack's folder, its
+  path from the pack's root, and checked there like the Digimon's own files.
+- **If a file cannot be read** when the game asks for it (removed, or changed so it no longer fits), the game is given
+  a stock Digimon's instead (the model key's lender, else the texture key's Digimon, else Agumon), and the plan log says
+  so as an ERROR. A file is read once a session: an edit takes effect at the next launch.
 - **Planned (no part yet):** a tool or loader that accepts modern formats (glTF, PNG, WAV) and converts them once,
   never per frame. The files' meaning does not change: a `model` stays a model.
 
