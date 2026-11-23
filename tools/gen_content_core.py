@@ -50,7 +50,8 @@ PARTNER_BUFFER = 0x18800                         # the largest model the partner
 LOW = [
     ("EVO_REQ", 28, N_ROWS), ("RAISE", 28, N_ROWS), ("EVO_GAINS", 14, N_ROWS), ("ITEM_TAKE", 1, N_ROWS),
     ("VS_REMAP", 1, N_ROWS),
-    ("EVO_PATHS", 16, N_ROWS),        # wide: uint8 from[8], to[8], 0xFF-terminated (Task 6); no stock code reads it
+    ("EVO_PATHS", 16, N_ROWS),        # wide: u8 from[8], to[8], 0xFF-terminated, indexed by type: only the native
+                                      # choosers read it (dw_evolution.c); dw_content.cpp fills it
     ("EVOCHART", 8, N_ROWS), ("TRAIN_ANIM", 2, N_ROWS), ("TRN2_ANIM", 2, N_ROWS), ("STD_GLYPH", 14, N_ROWS),
     ("STD_ICONS", 1, N_ROWS),
     ("EVO_PATHS_STOCK", 11, 128),     # stock format, int8 from[5], to[6], rows 0-127: the stock chart reads it (Ruling B)
@@ -148,17 +149,24 @@ WANT = {
     ("EVL", "EVO_GAINS"): 1, ("EVL", "RAISE"): 1, ("TRN", "RAISE"): 3, ("TRN2", "RAISE"): 3,
     ("TRN", "TRAIN_ANIM"): 5, ("TRN2", "TRN2_ANIM"): 3, ("STD", "STD_GLYPH"): 6, ("STD", "STD_ICONS"): 4,
 }
-# Of those, the sites inside EXCLUDE: {(image, table): sites}. Empty while EXCLUDE is.
-WANT_EXCLUDED = {}
+# Of those, the sites inside EXCLUDE: {(image, table): sites}. The four choosers hold 15 EVO_REQ and 3 EVO_PATHS sites;
+# the stock chart's other 6 path sites stay retargeted to the stock-format copy (Ruling B).
+WANT_EXCLUDED = {("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 3}
 
 # Functions a native replacement has taken over (main executable; decomp symbols): [(name, task, why)]. A function's
 # retargets are excluded only in the commit that replaces it, which adds it here and its sites to WANT_EXCLUDED:
-#   Task 6: getFreshEvolutionTarget, getInTrainingEvolutionTarget, getRookieEvolutionTarget, getChampionEvolutionTarget
+#   Task 6: the four evolution choosers (done: dw_evolution.c's function overrides read the arena themselves)
 #   Task 8: whichever model, texture and voice readers it replaces (loadMMD, getEntityModelComponent, loadMMDAsync,
 #           applyMMD, loadDigimonTexture, loadDigimonSounds, readVBALLSection, loadPartnerSounds, loadVLALL are the
 #           candidates the measuring pass names)
 # THE INVARIANT (dw_evolution.c:29-31) is asserted against whatever the list holds: no patch lands inside one.
-EXCLUDE = []
+CHOOSERS = "dw_evolution.c: a dw.content function override reads the wide paths"
+EXCLUDE = [
+    ("getFreshEvolutionTarget", 6, CHOOSERS),
+    ("getInTrainingEvolutionTarget", 6, CHOOSERS),
+    ("getRookieEvolutionTarget", 6, CHOOSERS),
+    ("getChampionEvolutionTarget", 6, CHOOSERS),
+]
 
 # Species ceilings (docs/investigations/2026-11-22-dw15-digimon-import.md, "Byte-size assumptions"): {va: stock word}.
 # Raised to 0xFF, except where EXCLUDE leaves them to the replacement, or CEILING_HELD keeps stock parity. The four
@@ -277,8 +285,9 @@ def images(disc):
     return out
 
 
-def census(disc, ranges):
+def census(disc, ranges, want_excluded=None):
     """-> (sites, counts): sites [(tag, fn, lba, table, lui_va, lui_w, lo_va, lo_w, tgt, excluded)]."""
+    want_excluded = WANT_EXCLUDED if want_excluded is None else want_excluded
     sites = []
     for tag, fn, base, code, lba in images(disc):
         tables = {n: (b, s) for n, (owner, b, s) in STOCK.items() if owner in (None, fn)}
@@ -289,8 +298,8 @@ def census(disc, ranges):
     excluded = Counter((s[0], s[3]) for s in sites if s[9])
     # The census is the contract: a different count means the scanner or the disc changed. Stop and look.
     assert dict(total) == WANT, "site census changed.\n  got:    %s\n  wanted: %s" % (dict(total), WANT)
-    assert dict(excluded) == WANT_EXCLUDED, "excluded sites changed.\n  got:    %s\n  wanted: %s" % (
-        dict(excluded), WANT_EXCLUDED)
+    assert dict(excluded) == want_excluded, "excluded sites changed.\n  got:    %s\n  wanted: %s" % (
+        dict(excluded), want_excluded)
     return sites, total, excluded
 
 
@@ -351,7 +360,65 @@ def build(disc):
         assert not hit, "patch 0x%08X lands inside %s (Task %d's %s)" % (va, hit[2], hit[3], hit[4])
     for (tag, va), (fn, _lba, old, _new) in patches.items():
         assert word_at(disc, fn, va) == old, "%s 0x%08X is not 0x%08X on the disc" % (tag, va, old)
+    CHECKED["dropped"] = check_exclusion(disc, ranges, patches)
+    CHECKED["hooked"] = check_hooked(patches)
     return sites, total, excluded, ranges, patches
+
+
+CHECKED = {}
+
+
+def check_exclusion(disc, ranges, patches):
+    """The dry run: census and retarget with nothing excluded. Every function EXCLUDE names that reads a table would
+    then carry patches, this build keeps none of them, and it drops nothing outside those functions -- so the
+    machinery removes exactly the sites it names. -> the number of patches it drops."""
+    full = retarget(disc, census(disc, [], {})[0])
+    for start, end, name, _task, _why in ranges:
+        would = [va for tag, va in full if tag == "EXE" and start <= va < end]
+        kept = sorted(va for tag, va in patches if tag == "EXE" and start <= va < end)
+        assert would or name == "getFreshEvolutionTarget", "EXCLUDE names %s, which no retarget touches" % name
+        assert not kept, "%s is excluded but still has patches at %s" % (name, ["0x%08X" % v for v in kept])
+    dropped = [k for k in full if k not in patches]
+    stray = sorted(va for tag, va in dropped if tag != "EXE" or not inside(ranges, va))
+    assert not stray, "the exclusion dropped patches outside the excluded functions: %s" % stray
+    return len(dropped)
+
+
+def hooked_functions():
+    """{function start: why} for every function whose body must stay unpatched for its hook to fire: game.toml's exit
+    and replace hooks (the interpreter calls neither, and a shard holding an exit hook cannot link) and every function
+    override a port source registers (psx_mod_register_function_override, its address a literal or a #define)."""
+    with open(os.path.join(ROOT, "game.toml"), "rb") as f:
+        rc = tomllib.load(f)["recompiler"]
+    out = {int(a, 16): "exit hook" for a in rc.get("mod_function_exit_funcs", [])}
+    out.update({int(a, 16): "replace hook" for a in rc.get("mod_function_replace_funcs", [])})
+    src = {}
+    for pat in ("*.c", "*.cpp", "*.h"):
+        for p in glob.glob(os.path.join(ROOT, pat)):
+            with open(p, encoding="utf-8", errors="replace") as f:
+                src[p] = f.read()
+    defines = {m.group(1): int(m.group(2), 16) for t in src.values()
+               for m in re.finditer(r"#define\s+(\w+)\s+(0x[0-9A-Fa-f]+)u?\b", t)}
+    for p, t in src.items():
+        for m in re.finditer(r'psx_mod_register_function_override\(\s*"([^"]+)"\s*,\s*(\w+)', t):
+            a = int(m.group(2), 16) if m.group(2).startswith("0x") else defines.get(m.group(2))
+            assert a, "%s: override %s at %s: address not found" % (os.path.basename(p), m.group(1), m.group(2))
+            out[a] = "function override %s" % m.group(1)
+    return out
+
+
+def check_hooked(patches):
+    """No core patch lands inside a function of hooked_functions(); each runs to the next decomp symbol."""
+    syms = symbols()
+    addrs = [a for a, _ in syms]
+    hooked = hooked_functions()
+    assert sum(1 for w in hooked.values() if w.startswith("function override")) >= 4, hooked
+    for start, why in hooked.items():
+        end = addrs[bisect.bisect_right(addrs, start)]
+        hit = sorted(va for tag, va in patches if tag == "EXE" and start <= va < end)
+        assert not hit, "core patches %s land inside %s (0x%08X, %s)" % (
+            ["0x%08X" % v for v in hit], function_of(syms, start), start, why)
+    return hooked
 
 
 def manifest_text(patches):
@@ -463,6 +530,8 @@ def report(sites, total, excluded, ranges, patches, bound):
     print("ceilings held for stock parity: %s" % ", ".join(
         "0x%08X (%s)" % (va, function_of(syms, va)) for va in CEILING_HELD))
     print("core patches inside a function a game.toml hook names: %s" % (hits or "none"))
+    print("exclusion dry run: %d patches dropped, all inside EXCLUDE; no core patch inside the %d exit-hooked, "
+          "replace-hooked or overridden functions" % (CHECKED["dropped"], len(CHECKED["hooked"])))
     print("patches: %d main_exe, %d disc_user; EVL shard bound: %s" % (
         sum(1 for t, _ in patches if t == "EXE"), sum(1 for t, _ in patches if t != "EXE"), bound))
     return hits

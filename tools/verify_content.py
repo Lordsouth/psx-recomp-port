@@ -352,10 +352,313 @@ def hooks(a):
     return r.finish("hooks")
 
 
+# ---- chooser_parity ------------------------------------------------------------------------------------------------
+P_BASE, P_MOVES, PARA = 0x801557E0, 0x80155800, 0x80138460      # dw_content.cpp's harness writes the same fields
+EVOLUTION_TARGET = 0x80134E50
+STOCK_PATHS, STOCK_REQ = 0x8012B66C, 0x8012ABEC                 # the stock tables only the stock choosers read now
+CHOOSER = {1: "fresh", 2: "in_training", 3: "rookie", 4: "champion"}
+TIMERS = {1: [6, 7, 50], 2: [24, 25, 80], 3: [72, 95, 96, 150], 4: [144, 200, 360]}
+NUMEMON = 11
+
+
+def evo_state(fn, sp, stats, care, weight, disc, happy, battles, timer, moves, raised):
+    """dw_content.cpp's 38-byte state: stats = hp, mp (as stored), off, def, speed, brains."""
+    v = [max(-32768, min(32767, int(x))) for x in list(stats) + [care, weight, disc, happy, battles, timer]]
+    return struct.pack("<BB12h3I", fn, sp, *v, moves & 0xFFFFFFFF, moves >> 32, raised)
+
+
+def chooser_matrix(g, roster, seed=6):
+    """Partner states over every requirement branch of every chooser: each stock (and roster) species of levels 1-4
+    with its own chooser; stats at 0, at the cap and around each candidate's thresholds (HP and MP compare /10), care
+    and weight in and out of range (+-5), each bonus at its threshold, the highest stat for Rookie targets, techniques
+    by learned-move count, raised flags all clear, all set and mixed, evoTimer at the decision hours. Only species
+    whose row is a real one: 1-62 (the stock path table), and the roster's 63-114 with --roster."""
+    import random
+    rng = random.Random(seed)
+    dd = g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"], 255 * DD_STRIDE)
+    paths = g.d.read(ARENA + L["CONTENT_OFF_EVO_PATHS_STOCK"], 128 * 11)
+    reqs = g.d.read(ARENA + L["CONTENT_OFF_EVO_REQ"], 255 * 28)
+    level = lambda t: dd[t * DD_STRIDE + 0x1D]
+    req = lambda t: struct.unpack_from("<13hBB", reqs, t * 28)
+    out = []
+    for sp in range(1, 115 if roster else 63):
+        fn = level(sp)
+        if fn not in CHOOSER:
+            continue
+        to = [t for t in struct.unpack_from("<6b", paths, (sp - 1) * 11 + 5) if t >= 0]
+
+        def rnd_moves(n=None):
+            n = rng.randint(0, 64) if n is None else max(0, min(64, n))
+            return sum(1 << b for b in rng.sample(range(64), n))
+
+        def state(stats, care, weight, disc, happy, battles, techs=None, timer=None, raised=None):
+            out.append(evo_state(fn, sp, stats, care, weight, disc, happy, battles,
+                                 rng.choice(TIMERS[fn]) if timer is None else timer, rnd_moves(techs),
+                                 rng.choice([0, 0xFFFFFFFF, rng.getrandbits(32)]) if raised is None else raised))
+
+        def rnd():
+            return ([rng.randint(0, 9999), rng.randint(0, 9999)] + [rng.randint(0, 999) for _ in range(4)],
+                    rng.randint(0, 30), rng.randint(0, 99), rng.randint(0, 100), rng.randint(0, 100), rng.randint(0, 150))
+
+        for timer in TIMERS[fn]:                                       # the extremes, at every decision hour
+            for raised in (0, 0xFFFFFFFF):
+                state([0] * 6, 0, 0, 0, 0, 0, 0, timer, raised)
+                state([9999, 9999, 999, 999, 999, 999], 99, 99, 100, 100, 999, 64, timer, raised)
+            state([-1, -10, -1, -32768, 32767, -5], -1, -1, -1, -100, -1, 0, timer)
+        for c in to or [None]:
+            r = req(c) if c is not None else None
+            for _ in range(10):
+                stats, care, weight, disc, happy, battles = rnd()
+                techs = None
+                if r:
+                    for i in range(6):                                 # each stat below, at or above its need
+                        if r[1 + i] != -1:
+                            need = r[1 + i] * (10 if i < 2 else 1)
+                            stats[i] = need + rng.choice([-1, 0, 1, 9 if i < 2 else 2, -10 if i < 2 else -3])
+                    if level(c) == 3 and rng.random() < 0.6:           # a Rookie target scores the highest stat
+                        hi = rng.randrange(6)
+                        top = max(stats[j] // (10 if j < 2 else 1) for j in range(6)) + rng.choice([0, 1])
+                        stats[hi] = top * (10 if hi < 2 else 1) + rng.choice([0, 5])
+                    care = r[7] + rng.choice([-1, 0, 1]) if r[7] != -1 else care
+                    weight = r[8] + rng.choice([-6, -5, 0, 5, 6]) if r[8] != -1 else weight
+                    disc = r[9] + rng.choice([-1, 0]) if r[9] != -1 else disc
+                    happy = r[10] + rng.choice([-1, 0]) if r[10] != -1 else happy
+                    battles = r[11] + rng.choice([-1, 0, 1]) if r[11] != -1 else battles
+                    techs = r[12] + rng.choice([-1, 0]) if r[12] != -1 else None
+                state(stats, care, weight, disc, happy, battles, techs)
+        while sum(1 for s in out if s[1] == sp) < 45:                  # a floor of states per species
+            state(*rnd())
+    return out
+
+
+def chooser_run(r, states, batch=130):
+    """-> [(stock v0, native v0, flags, stock cycles)] through dw_content.cpp's harness."""
+    out = []
+    for at in range(0, len(states), batch):
+        part = states[at:at + batch]
+        for k in range(0, len(part), 13):                             # 1 KiB of arguments a message
+            got = r.cmd("evo +" + b"".join(part[k:k + 13]).hex())
+            if not got.startswith("queued"):
+                raise RuntimeError("evo +: %s" % got)
+        r.cmd("evo run")
+        end = time.time() + 120
+        while (got := r.cmd("evo @0")).startswith("busy"):
+            if time.time() > end:
+                raise RuntimeError("the harness never ran (is tickConditions running?)")
+            time.sleep(0.05)
+        n = int(got.split()[1])
+        if n != len(part):
+            raise RuntimeError("asked %d, answered %d" % (len(part), n))
+        blob = ""
+        while len(blob) < 26 * n:
+            blob += r.cmd("evo @%d" % (len(blob) // 26)).split()[2]
+        for i in range(n):
+            out.append(struct.unpack("<IIBI", bytes.fromhex(blob[26 * i:26 * i + 26])))
+    return out
+
+
+def chooser_live(r, matrix, results, poison):
+    """The game's own jal sites: a natural evolution decision with tickConditions interpreted (native overlay code
+    off), then from the rebuilt shard. With `poison` the stock tables only the stock choosers read are 0xFF first, so
+    the stock body would answer -1: a right answer means the replacement ran and the stock body did not."""
+    from verify_roster_training import force, fresh
+    g, check = r.g, r.check
+    p = g.partner_type
+    lv = g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + p * DD_STRIDE + 0x1D, 1)[0]
+    s16 = lambda v: struct.unpack("<i", struct.pack("<I", v))[0]
+    # A state of the partner with a real target whose answer no raised flag changes (the same under four raised
+    # patterns), so the live card's own flags can stay as they are: clearing them would start story scenes. Values a
+    # partner can live with (99 care mistakes or 99 kg stop its idle tick), and evoTimer below Numemon's 96.
+    def livable(x):
+        v = struct.unpack_from("<12h", x, 2)
+        return min(v[:6]) >= 0 and 0 <= v[6] <= 20 and 5 <= v[7] <= 60 and 0 <= v[10] <= 150 and v[11] < 96
+    s, want = None, None
+    for i in [i for i, x in enumerate(matrix) if x[1] == p and x[0] == lv and livable(x)
+              and s16(results[i][0]) not in (-1, NUMEMON)][:24]:
+        variants = [matrix[i][:34] + struct.pack("<I", pat) for pat in (0, 0xFFFFFFFF, 0x12345678, 0x9ABCDEF0)]
+        answers = {s16(x[1]) for x in chooser_run(r, variants)}
+        if answers == {s16(results[i][0])}:
+            s, want = matrix[i], s16(results[i][0])
+            break
+    if not check(s is not None, "a matrix state of the partner (%d, level %d) with a real target no raised flag "
+                 "changes" % (p, lv)):
+        return
+    if poison:
+        g.d.write_bytes(b"\xff" * (62 * 11), STOCK_PATHS)
+        g.d.write_bytes(b"\xff" * (63 * 28), STOCK_REQ)
+        got = chooser_run(r, [s])[0]
+        check(s16(got[0]) in (-1, NUMEMON) and s16(got[1]) == want,
+              "with the stock tables poisoned the stock body answers %d and the replacement still %d"
+              % (s16(got[0]), want))
+    counters = lambda: {k: v for k, v in r.counters().items() if k.startswith("content.")}
+    for label, native in (("interpreted", False), ("rebuilt", True)):
+        g.d.cmd("overlay_native_on" if native else "overlay_native_off")
+        if native:                              # until tickConditions runs from the rebuilt shard
+            t0 = time.time()
+            while time.time() - t0 < r.a.rebuild_timeout:
+                g.d.cmd("autocompile_run")
+                c0 = counters()
+                g.advance(300)
+                c1 = counters()
+                d = lambda k: c1.get(k, 0) - c0.get(k, 0)
+                if d("content.hook.tickConditions.interp") == 0 and d("content.hook.tickConditions.shard"):
+                    break
+                time.sleep(10)
+            print("rebuilt after %ds" % (time.time() - t0), flush=True)
+        if g.partner_type != p:
+            force(g, p)
+        fresh(g)
+        st = struct.unpack_from("<12h", s, 2)
+        for i, at in enumerate([P_BASE + 0x10, P_BASE + 0x12, P_BASE, P_BASE + 2, P_BASE + 4, P_BASE + 6,
+                                PARA + 0x52, PARA + 0x42, PARA + 0x28, PARA + 0x2A, PARA + 0x54]):
+            g.d.write_bytes(struct.pack("<h", st[i]), at)
+        g.d.write_bytes(s[26:34], P_MOVES)
+        g.set("evolution_target", -1)
+        c0 = counters()
+        g.set("evo_timer", st[11])
+        chosen = -1
+        for _ in range(200):
+            g.advance(20)
+            if g.evolution_target != -1:
+                chosen = g.evolution_target
+                break
+        c1 = counters()
+        d = {k: c1.get(k, 0) - c0.get(k, 0) for k in set(c0) | set(c1) if c1.get(k, 0) != c0.get(k, 0)}
+        print("MEASURE live %s: counters %s (partner state %d, tamer state %d)" % (label, json.dumps(d, sort_keys=True), g.partner_state, g.tamer_state), flush=True)
+        name = CHOOSER[lv]
+        calls = {k.rsplit(".", 1)[1]: v for k, v in d.items() if k.startswith("content.chooser.%s." % name)}
+        check(chosen == want, "%s: the game's own decision for %d chose %d (the stock chooser's answer %d)%s"
+              % (label, p, chosen, want, ", stock tables poisoned" if poison else ""))
+        check(sum(calls.values()) > 0, "%s: the %s replacement was consulted from the game's jal: %s" % (label, name, calls))
+        r.live.append(dict(label=label, chosen=chosen, want=want, counters=d))
+        for _ in range(200):                    # let the evolution finish
+            if g.partner_type == chosen and g.tamer_state == 0 and g.partner_state == 1:
+                break
+            g.advance(30)
+            g.route("4:cross,30:none")
+
+
+def chooser_parity(a):
+    """dw_content.cpp's harness calls each chooser for each state with the replacements off (the stock body) and on.
+    --record keeps the stock answers of this build (the baseline: a build whose choosers are the stock bodies over the
+    arena, i.e. before the replacements and the exclusion). Otherwise every native answer must equal that baseline,
+    with roster off also the live stock body; then the game's own decisions, with the stock tables poisoned."""
+    tag = "on" if a.roster else "off"
+    base = a.baseline or os.path.join(a.build, "chooser_baseline_%s.json" % tag)
+    packs = os.path.join(a.build, "mods", "packs")
+    if os.path.isdir(packs) and os.listdir(packs):
+        raise SystemExit("chooser_parity needs an empty packs folder: %s holds %s" % (packs, os.listdir(packs)))
+    r = Run(a, "chooser_parity_" + tag, ROSTER_STATE.split("\n", 1)[1] if a.roster else "")
+    r.a, r.live = a, []
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return r.finish("chooser_parity")
+        f.enter()
+        g.set("evo_timer", 0)
+        fresh_ = __import__("verify_roster_training").fresh
+        fresh_(g)
+        if a.record:
+            matrix = chooser_matrix(g, a.roster)
+        else:
+            if not check(os.path.exists(base), "the baseline %s exists (run --record on the stock build)" % base):
+                return r.finish("chooser_parity")
+            ref = json.load(open(base))
+            check(ref["roster"] == a.roster, "the baseline's roster setting matches")
+            matrix = [bytes.fromhex(s) for s in ref["states"]]
+        print("states: %d over %d species" % (len(matrix), len({s[1] for s in matrix})), flush=True)
+        c0 = r.counters()
+        t0 = time.time()
+        res = chooser_run(r, matrix)
+        print("ran in %.1f s" % (time.time() - t0), flush=True)
+        c1 = r.counters()
+        print("MEASURE harness counters %s" % json.dumps({k: c1[k] - c0.get(k, 0) for k in c1 if k.startswith(
+            "content.") and c1[k] != c0.get(k, 0)}, sort_keys=True), flush=True)
+        by_fn = {fn: [res[i][3] for i, s in enumerate(matrix) if s[0] == fn] for fn in CHOOSER}
+        print("MEASURE stock cycles per call: %s" % json.dumps({CHOOSER[k]: (min(v), sorted(v)[len(v) // 2], max(v))
+                                                                for k, v in by_fn.items() if v}), flush=True)
+        s16 = lambda v: struct.unpack("<i", struct.pack("<I", v))[0]
+        handled = sum(1 for x in res if x[2] & 1)
+        check(handled == len(res), "a replacement handled the native call of every state (%d of %d)" % (handled, len(res)))
+        check(not any(x[2] & 2 for x in res), "no replacement ran with the switch off (the stock half)")
+        check(all(bool(x[2] & 4) == bool(x[2] & 8) for x in res), "evoTimer after the call: stock and native agree")
+        fresh_states = [i for i, s in enumerate(matrix) if s[0] == 1]
+        check(all(res[i][2] & 4 for i in fresh_states), "Fresh zeroes evoTimer (%d states)" % len(fresh_states))
+        if a.record:
+            with open(base, "w") as fh:
+                json.dump(dict(roster=a.roster, states=[s.hex() for s in matrix], stock=[x[0] for x in res],
+                               cycles=[x[3] for x in res]), fh)
+            print("baseline written: %s" % base, flush=True)
+            stock = [x[0] for x in res]
+        else:
+            stock = ref["stock"]
+            bad = [i for i, x in enumerate(res) if x[1] != stock[i]]
+            for i in bad[:20]:
+                print("  MISMATCH state %s: baseline %d, native %d" % (matrix[i].hex(), s16(stock[i]), s16(res[i][1])))
+            check(not bad, "every native answer equals the baseline's stock answer (%d states, %d differ)"
+                  % (len(res), len(bad)))
+            live = [i for i, x in enumerate(res) if x[0] != x[1]]
+            if a.roster:   # the stock bodies now read the stock tables, which have no roster rows: a hybrid, not judged
+                print("MEASURE roster on: %d states where today's stock body (stock tables) differs from native"
+                      % len(live), flush=True)
+            else:
+                check(not live, "roster off: every native answer equals today's stock body too (%d differ)" % len(live))
+            # Ruling B: the wide paths and the stock-format copy agree after the fill.
+            wide = g.d.read(ARENA + L["CONTENT_OFF_EVO_PATHS"], 255 * 16)
+            sfmt = g.d.read(ARENA + L["CONTENT_OFF_EVO_PATHS_STOCK"], 128 * 11)
+            badw = []
+            for t in range(255):
+                row = list(wide[t * 16:t * 16 + 16])
+                if 1 <= t <= 128:
+                    v = struct.unpack_from("<11b", sfmt, (t - 1) * 11)
+                    want = [x for x in v[:5] if x >= 0] + [0xFF] * (8 - len([x for x in v[:5] if x >= 0])) + \
+                           [x for x in v[5:] if x >= 0] + [0xFF] * (8 - len([x for x in v[5:] if x >= 0]))
+                else:
+                    want = [0xFF] * 16
+                if row != want:
+                    badw.append(t)
+            check(not badw, "the wide paths equal the stock-format copy's non-negative ids, in order (rows %s differ)"
+                  % badw[:12])
+            # Fresh's fall-through: no Fresh species falls through, so call it on others. Fresh reads no table, so
+            # today's stock body is the reference with the roster on too.
+            extra = [evo_state(1, sp, [100] * 6, 0, 20, 50, 50, 0, 6, 0, 0) for sp in (0, 2, 3, 62, 114, 200, 254)]
+            got = chooser_run(r, extra)
+            check(all(x[0] == x[1] and s16(x[1]) == -32477 and (x[2] & 12) == 12 for x in got),
+                  "Fresh on 7 other species returns the caller's $v0 as an int16 (-32477) and zeroes evoTimer, as the "
+                  "stock body does (%s)" % sorted({(s16(x[0]), s16(x[1])) for x in got}))
+            # No 127 limit: a wide row naming id 200, whose requirements this state meets, picks it.
+            wrow = ARENA + L["CONTENT_OFF_EVO_PATHS"] + 3 * 16
+            wreq = ARENA + L["CONTENT_OFF_EVO_REQ"] + 200 * 28
+            keep = g.d.read(wrow, 16), g.d.read(wreq, 28)
+            g.d.write_bytes(bytes([0xFF] * 8 + [200] + [0xFF] * 7), wrow)
+            g.d.write_bytes(struct.pack("<13hBB", -1, 0, -1, -1, -1, -1, -1, -1, 20, 0, -1, -1, -1, 0, 0), wreq)
+            got = chooser_run(r, [evo_state(3, 3, [500, 100, 50, 50, 50, 50], 0, 20, 50, 50, 0, 72, 0, 0)])[0]
+            g.d.write_bytes(keep[0], wrow)
+            g.d.write_bytes(keep[1], wreq)
+            check(s16(got[1]) == 200, "no 127 limit: Agumon's Rookie chooser over a wide row naming 200 picks %d"
+                  % s16(got[1]))
+        dist = {}
+        for i, x in enumerate(res):
+            dist.setdefault(CHOOSER[matrix[i][0]], set()).add(s16(stock[i]))
+        print("MEASURE distinct stock answers per chooser: %s" % json.dumps({k: sorted(v) for k, v in dist.items()}),
+              flush=True)
+        chooser_live(r, matrix, [(s, 0) for s in stock], poison=not a.record)
+        dead = r.alive()
+        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    with open(os.path.join(r.out, "chooser_parity.json"), "w") as fh:
+        json.dump(dict(live=r.live), fh, indent=1)
+    return r.finish("chooser_parity" + (" --roster" if a.roster else "") + (" --record" if a.record else ""))
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("parity", "hooks", "overrides", "perf"))
+    ap.add_argument("mode", choices=("parity", "hooks", "overrides", "perf", "chooser_parity"))
     ap.add_argument("--roster", action="store_true")
+    ap.add_argument("--record", action="store_true", help="chooser_parity: write this build's stock answers")
+    ap.add_argument("--baseline", default=None, help="chooser_parity: the --record file (default build/"
+                                                     "chooser_baseline_<on|off>.json)")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
     ap.add_argument("--rebuild-timeout", type=int, default=900)
     ap.add_argument("--seconds", type=int, default=20, help="perf: seconds per sample")
@@ -367,7 +670,8 @@ def main():
     state = os.path.join(a.build, "mods", "state.toml")
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
-        return {"parity": parity, "hooks": hooks, "overrides": overrides, "perf": perf}[a.mode](a)
+        return {"parity": parity, "hooks": hooks, "overrides": overrides, "perf": perf,
+                "chooser_parity": chooser_parity}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

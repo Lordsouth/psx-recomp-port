@@ -147,6 +147,18 @@ int dw_species_raised(uint32_t species) {
     return (addr && (psx_mod_read_byte(addr) & mask)) ? 1 : 0;
 }
 
+/* Sets or clears the flag dw_species_raised reads, through the same mapping. For
+ * tools/verify_content.py chooser_parity, which saves and restores the bytes. */
+void dw_species_set_raised(uint32_t species, int on) {
+    uint8_t mask = 0;
+    const int32_t id = dw_roster_active()
+        ? dw_raised_trigger(species)
+        : (int32_t)((species + DW_STOCK_BASE) & 0xFFFFu);
+    const uint32_t addr = dw_trigger_byte(id, &mask);
+    if (addr)
+        psx_mod_write_byte(addr, (uint8_t)(on ? psx_mod_read_byte(addr) | mask : psx_mod_read_byte(addr) & ~mask));
+}
+
 static int dw_has_digimon_raised(struct CPUState* cpu, uint32_t address) {
     (void)address;
     if (!dw_roster_active())

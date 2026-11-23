@@ -1,16 +1,18 @@
-/* dw_evolution.h -- the evolution chooser as native C, shared by the Native
- * Evolution Engine (dw_evolution.c) and the Evolution Guide (dw_evoguide.c).
+/* dw_evolution.h -- the evolution choosers as native C (dw_evolution.c): the content system's replacements of the
+ * four stock choosers, and the Evolution Guide's model (dw_evoguide.c).
  *
- * dw_evo_model() runs the game's own chooser over the LIVE tables -- found by
- * decoding the instructions the chooser itself uses to address them, so a mod
- * that relocates or rewrites a table is followed -- and records every
- * intermediate value. It reads guest memory only; it writes nothing. */
+ * dw_evo_choose() is the one chooser both use. It reads the partner's live values and the arena's tables (the wide
+ * paths, EVO_REQ, EVO_GAINS, DIGIMON_DATA), records every intermediate value, and writes nothing. */
 #ifndef DW_EVOLUTION_H
 #define DW_EVOLUTION_H
 
 #include <stdint.h>
 
-#define DW_EVO_SLOTS 6
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DW_EVO_SLOTS 8      /* the wide path row: to[8] */
 
 /* EVO_REQ_DATA row fields, in table order (include/dw/evl.h EvoRequirements). */
 enum { DW_REQ_FROM, DW_REQ_HP, DW_REQ_MP, DW_REQ_OFF, DW_REQ_DEF, DW_REQ_SPEED,
@@ -55,6 +57,10 @@ typedef struct {
     int pick_defined;         /* 0: a Fresh fall-through returns a stale register */
 } DwEvoModel;
 
+/* The chooser `which` (1 Fresh, 2 In-Training, 3 Rookie, 4 Champion) for species `current`, over the partner's
+ * live values. v0 is the caller's $v0: Fresh's fall-through returns it as an int16. Returns the pick. */
+int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, uint32_t v0);
+/* The partner's own chooser right now, for the guide. 0 when the arena is not filled this session (1.5). */
 int dw_evo_model(DwEvoModel* m);
 
 /* getFreshEvolutionTarget's mapping; `fallthrough` is returned unchanged for
@@ -63,5 +69,23 @@ int32_t dw_evo_fresh_target(int32_t current, int32_t fallthrough);
 
 /* hasDigimonRaised, as whichever implementation is live (dw_roster_flags.c). */
 int dw_species_raised(uint32_t species);
+void dw_species_set_raised(uint32_t species, int on);
+
+/* The four replacements (dw_evolution.c): function overrides under dw.content. */
+#define DW_FN_FRESH 0x800E2544u      /* getFreshEvolutionTarget */
+#define DW_FN_IN_TRAINING 0x800E2598u
+#define DW_FN_ROOKIE 0x800E2BB4u
+#define DW_FN_CHAMPION 0x800E2F08u
+/* The runtime debug switch: nonzero makes every replacement decline, so the stock body runs
+ * (tools/verify_content.py chooser_parity's stock half). Host state, never saved. */
+extern int dw_evo_native_off;
+/* Calls the replacements handled, for the same test. */
+extern unsigned long dw_evo_native_calls;
+/* dw_content.cpp: the arena is filled and the plugin active this session (never under 1.5). */
+int dw_content_ready(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

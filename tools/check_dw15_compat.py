@@ -127,8 +127,9 @@ HOOK_OWNER = {
                  "dw.newmaps.factory/factory-15", "dw.newmaps.market/market", "dw.newmaps.market/market-15",
                  "dw.vanilla.roster/roster",
                  "dw.vanilla.roster/roster-15"),  # dw_newmaps.c, dw_roster.c  getScript (filter)
-    0x800A8F38: ("dw.newmaps.market/market", "dw.newmaps.market/market-15"),  # dw_market.c  tickConditions (entry):
-                                                                              # starts a bought evolution
+    0x800A8F38: ("dw.newmaps.market/market", "dw.newmaps.market/market-15",  # dw_market.c  tickConditions (entry):
+                 "dw.core/core"),                                          # starts a bought evolution; dw_content.cpp:
+                                                                           # verify_content.py chooser_parity's harness
     # Smooth 60 FPS (dw_smooth60.c): entry hooks and filters only
     0x80091CA8: "dw.smooth60/smooth60",  # VSync (pass point)
     0x800A315C: "dw.smooth60/smooth60",  # renderObjects (pre-render snapshot)

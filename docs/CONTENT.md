@@ -308,6 +308,10 @@ on. An animation id of `0x2E + n` (46 + n) plays the Digimon's move `n`.
 | `into` | 0-6 Digimon keys | `EvolutionPath.to` (`int8[6]`, `evl.h:42`). Loops are allowed, as in the game. |
 | `[evolution.requirements]` | see below | `EvoRequirements` (28 B, `evl.h:45-61`), how the game scores this Digimon as a target (GAME.md §8.9). |
 
+The game no longer chooses evolutions with its own code: the content system's native choosers do, with the stock
+rules and quirks, over paths of up to 8 targets and ids up to 254 (the stock code held ids in an int8, so nothing past
+127 could be chosen). The counts above are still the stock ones; evolution fields of a pack are not applied yet.
+
 Every requirement is optional. A field left out is not checked (the game's -1).
 
 | Field | Range | `EvoRequirements` field |

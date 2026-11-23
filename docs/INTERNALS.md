@@ -927,7 +927,8 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     and `--smooth60` that `dw.smooth60.passes` rose. The launcher offers Software and OpenGL only (`game.toml` has no
     `offer_vulkan`). A scene that does not complete now reports the tamer substate and a screenshot. [run 2026-11-22:
     `spike --renderer software` 7801, `spike` 7802, `spike --smooth60` 7803; the sweep in GAME.md 8.9, all PASS; the
-    first `market --dw15` (7830) failed only `own_line`'s first, too exact row check, which read `ExVeemon`, and
+    first `market --dw15` (7830) failed only `own_line`'s first, too exact row check, which read `ExVeemon
+`, and
     passed whole after (7870).]
     The sweep's two exceptions. `verify_roster_evolution.py` (stock + roster, no market) failed twice (7867, 7871):
     on hdb-rewind, CONTINUE itself goes through Jijimon's opening questions, and `Game.enter_game`'s ten crosses end
@@ -1362,18 +1363,29 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **Exclusions follow the replacements.** A function's retargets are excluded only in the commit that replaces it.
   `EXCLUDE` (decomp symbols; each must end in `jr ra`) is empty in Task 4, and the generator asserts THE INVARIANT
   against whatever it holds; `gen_roster_mod.py` checks its own patches the same way.
-  - **Task 6** adds the four choosers when it registers their replacements, and drops their 18 sites (EVO_REQ 15,
-    EVO_PATHS 3). Until then the choosers read the arena: path reads go to the stock-format copy (Ruling B), the
-    rest to the 255-row tables.
+  - **Task 6** added the four choosers when it registered their replacements and dropped their 18 sites (EVO_REQ 15,
+    EVO_PATHS 3; 36 patch words). Before that the choosers read the arena: path reads went to the stock-format copy
+    (Ruling B), the rest to the 255-row tables. See "Native choosers (Task 6)" below.
   - **Task 8** adds whichever model, texture and voice readers it replaces. Their sites (MMD_NAMES 4 in `loadMMD`
     ×2, `loadMMDAsync` and `applyMMD`; VBALL_SOUND 2 in `loadDigimonSounds` and `readVBALLSection`) are retargeted
     until then.
-  - **Why THE INVARIANT may be outdated, for Task 6 to check.** dw_evolution.c:9-31 says a patched function's
-    compiled body is refused and runs interpreted, so a hook inside that body never fires. But
-    `psxrecomp/runtime/src/dirty_ram_interp.c:3281-3293` now fires `psx_mod_function_entry` and
-    `psx_mod_try_function_replacement` at an interpreted function entry ("Backend-invariant mod_function_entry
-    hooks"), and :3697-3701 does the same on local transfers. So a replacement may run even on a patched function.
-    Not acted on: Task 6 should run its replacement on a patched chooser before relying on either reading.
+  - **THE INVARIANT still holds for replace hooks (Task 6 checked; Task 4 had wondered).** There are three
+    replacement mechanisms, and the interpreter reaches only two of them:
+    - `psx_mod_register_function_replace_plugin` (game.toml `mod_function_replace_funcs`): the call
+      `psx_mod_function_replace` is emitted only into the static compiled body (`code_generator.cpp:3270-3279`).
+      Nothing in `dirty_ram_interp.c` or the overlay ABI calls it, so a patched body, which runs interpreted or from a
+      shard, never fires it. Task 4's review saw exactly that.
+    - `psx_mod_set_function_replacement` (`mod_function_replacements.c`): what `dirty_ram_interp.c:3281-3293` (an
+      interpreted entry) and :3697-3704 (a local transfer) call, as `psx_mod_try_function_replacement`, and what the
+      compiled body of an entry-hooked function calls. It is a different table: nothing in the port registers into
+      it. So the Task 4 note's "a replacement may run even on a patched function" was true of this table only.
+    - `psx_mod_register_function_override` (`func_override.h`): consulted in `psx_dispatch_impl` before every game
+      code backend, and by the interpreter's jal/jalr resolution before it enters compiled, overlay-native or
+      interpreted code (`dirty_ram_interp.c:1801-1830, 2071-2093`). Call-keyed: a j/jr tail transfer into the address
+      does not consult it. Package-gated. This is what Task 6 uses.
+
+    So: a replace hook still needs an unpatched body, an override does not, and `gen_content_core.py` now asserts
+    that no core patch lands in a function that is exit-hooked, replace-hooked or overridden (`check_hooked`).
 - **Ceilings.** The four `slti 0xB4` ones go to 0xFF (`loadMMD` 0x800A1F98, `getEntityModelComponent` 0x800A258C,
   `loadMMDAsync` 0x800A2840, `applyMMD` 0x800A2A70). That is harmless for stock content: every stock type is below
   0xB4, and every caller in the decomp passes an entity's or a partner's type, so only an id of 180 or more, which no
@@ -1382,8 +1394,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   and no row value gives -1 back (GAME.md §6, "Trap: EFE lists"). Raising it would change stock. Slot species get their original type
   when Task 7 or 8 replaces or extends that path.
 - **The roster's gate moved** to the versus select site 0x800F9124, whose first word only the roster rewrites
-  (`lui at,0x9F00`). The old gate, an EVO_REQ lui at 0x800E2610, is now a core retarget that reads 0x9F00 whenever
-  the core is on, roster or not, and Task 6 removes it. `dw_roster_flags.c`, `dw_market.c` and the verify tools
+  (`lui at,0x9F00`). The old gate, an EVO_REQ lui at 0x800E2610, was a core retarget that read 0x9F00 whenever
+  the core was on, roster or not; Task 6 excluded it with the rest of `getInTrainingEvolutionTarget`. `dw_roster_flags.c`, `dw_market.c` and the verify tools
   follow `ROSTER_DETECT_LUI_VADDR`.
 - **Core patches in hooked functions.** Core patches fall in five functions a `game.toml` entry hook names:
   `loadMMD`, `loadMMDAsync` and `getEntityModelComponent` (the roster's 114→115 remap), `loadSavegame` (roster
@@ -1414,6 +1426,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     resident (the layout include names file and base; the roster's baked copies are gone);
   - calls `dw_roster_write_rows()` (`dw_roster.c`): with the roster's patches applied it clears every row past each
     table's stock length, 0xFF-fills the paths past row 61 and writes its rows, as its own arena always held them;
+  - builds the wide paths from the stock-format copy (Task 6, "Native choosers" below);
   - applies the overrides of stock Digimon (below), then stores the hash.
 - **Overrides** (stock Digimon; a pack's own Digimon get rows with slots, Task 7): name (encoded by
   `content_text_to_game`), radius, height, type, level, special, drop item and chance, moves and finisher (the
@@ -1461,6 +1474,78 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   two framework facts follow: a shard containing an exit-hooked function cannot link, and the interpreter never calls
   exit hooks at all, so a patch inside an exit-hooked function would silence that hook. No core or roster patch is
   inside one today (checked over every manifest).
+
+#### Native choosers (Task 6)
+
+- **What.** `dw_evolution.c` replaces `getFreshEvolutionTarget` (0x800E2544), `getInTrainingEvolutionTarget`
+  (0x800E2598), `getRookieEvolutionTarget` (0x800E2BB4) and `getChampionEvolutionTarget` (0x800E2F08). The stock
+  bodies hold every evolution id in an int8 (the path slots, `calculateRequirementScore`'s `target` and `currentBest`),
+  so no id past 127 could be chosen. The replacements read the wide paths and the 255-row arena tables and keep ids
+  in ints. Their rules and quirks are the stock ones (the file's header lists them; GAME.md §12.2 and the
+  `calculateRequirementScore` notes have the game side).
+- **How they run: function overrides, not replace hooks.** Each is a `psx_mod_register_function_override` under
+  `dw.content` ("dw.content:fresh" and so on), armed whenever the plan selects `dw.core`. The dispatcher and the
+  interpreter's jal resolution consult it before any backend runs the body (Task 4 bullet above, "THE INVARIANT still
+  holds for replace hooks"); `tickConditions`, the only caller, calls each by jal. Each override declines, so the
+  stock body runs, unless `dw_content_ready()` (the plugin filled the arena this session: never under 1.5) and the
+  debug switch `dw_evo_native_off` is clear. A residency guard on the body's first four stock words declines it over
+  any other code there too (1.5's `getFreshEvolutionTarget` opens with a jump to its own chooser).
+  - **Credit.** The override tier charges a fixed guest-cycle cost per handled call: the stock body's median over
+    chooser_parity's roster-off states (Fresh 18, In-Training 3,583, Rookie 5,764, Champion 2,098). The stock cost
+    ranges from 1,003 to 9,286 (10,250 with the roster), so a decision can be off by a few thousand cycles, once per
+    evolution decision.
+  - **`game.toml`'s replace entry for 0x800E2544 is left listed with no plugin behind it,** so `generated/` needs no
+    regenerate. `dw.vanilla.evolution` (the old Fresh-only replacement, off by default) stays loadable and does
+    nothing; its 1.5 edition `dw15-native-evolution` is unchanged.
+- **Exclusion.** `gen_content_core.py`'s `EXCLUDE` holds the four, so their 18 sites (EVO_REQ 15, EVO_PATHS 3) are
+  not retargeted: 36 patch words fewer (352 main_exe now). The census per table is unchanged. The other 6
+  `EVO_PATHS` sites (the stock chart) stay retargeted to the stock-format copy, and `calculateRequirementScore`'s
+  three sites stay retargeted although nothing calls it any more. The roster has no patch in the four (its generator
+  asserts it against the same ranges).
+  - **Generator asserts.** `check_exclusion` is the dry run: it censuses and retargets with nothing excluded, and
+    requires that every excluded function that reads a table would have patches, that this build keeps none of
+    them, and that nothing outside them is dropped (36 dropped). `check_hooked` requires that no core patch lands in
+    a function `game.toml` exit-hooks or replace-hooks, or that a port source overrides
+    (`psx_mod_register_function_override`, address literal or `#define`): 13 functions today.
+- **The wide paths** (Ruling B). `dw_content.cpp`'s `fill_wide_paths`, after the roster's rows: row t of the 16-byte
+  table is the stock-format copy's row t-1 (types 1-128), its non-negative `from` and `to` ids in order and 0xFF after
+  them; type 0 and types 129-254 have no path. Stock skips a -1 slot anywhere in a list, so dropping the holes keeps
+  every answer. The stock-format copy itself is unchanged (the chart still reads it), and chooser_parity checks the
+  two agree after the fill. Until Part 2, only the stock-format copy is the source: a pack cannot write paths yet.
+- **The model.** `dw_evo_choose()` is the one chooser: the replacements call it with `$a0` and `$v0`, the Evolution
+  Guide (`dw_evo_model`) with the partner's type and level. The guide shows up to 8 targets. It no longer decodes
+  table bases from the chooser code: the arena is the only place the tables live, and a data patch of a stock row
+  (Evolution Unbound, the roster's wiring) reaches it through the fill. With the arena not filled (1.5) the guide
+  reports nothing, as before.
+- **chooser_parity** (`tools/verify_content.py`). The harness is in `dw_content.cpp` (`content evo`): states are
+  queued over the debug command, and `tickConditions`' next entry (a `dw.content` entry hook, which has a CPU) calls
+  the chooser for each state through `psx_mod_call_guest_uncharged`, as the game's jal does. It calls it twice:
+  once with `dw_evo_native_off` set, so the stock body runs, then with it clear. Each state sets the partner's six
+  stats, care mistakes, weight, discipline, happiness, battles, evoTimer, learned moves and a raised pattern over
+  every species, and the harness restores them afterwards. `$v0` enters as 0x7FFF8123, for Fresh's fall-through.
+  - **The baseline is a build with the replacements off,** not the debug switch alone. Once the four are excluded,
+    their stock bodies read the stock addresses, which hold no roster row (rows 63+ and the roster's sources' paths
+    live only in the arena). So `--record` was run on the build before the exclusion and the overrides, whose
+    choosers were the stock bodies over the arena, and it stored each state's stock answer in
+    `build-debug/chooser_baseline_<off|on>.json` (not in the repo). A run compares every native answer with that file.
+    With the roster off, the stock tables and the arena hold the same bytes, so it also compares with today's stock
+    body through the switch, live. With the roster on, that live comparison is a hybrid and is only counted (1,318
+    of 4,440 differ).
+  - **Matrix.** 2,295 states over the 46 stock species of levels 1-4 (types 1-62, the rows the stock path table
+    has), and 4,440 over 91 with the roster (its 63-114 too). Each candidate's thresholds come from its own EVO_REQ
+    row: each stat below, at and above its need (HP and MP compare /10), the highest stat for Rookie targets, care and
+    weight at and past the +-5 range, each bonus at its threshold, the technique count. Then stats at 0, at the cap and
+    negative, raised flags all clear, all set and mixed, and evoTimer at each decision hour (Numemon's 95/96 among
+    them). A floor of 45 states per species. Extra checks: Fresh on 7 species that fall through returns -32477, the
+    caller's `$v0` as an int16, as the stock body does; and a wide row naming 200 is chosen (no 127 limit).
+  - **The game's own call.** After the matrix, the stock tables only the excluded bodies read (`EVO_PATHS`
+    0x8012B66C, `EVO_REQ` 0x8012ABEC) are filled with 0xFF, so a stock body would answer -1. The harness shows it
+    does (-1) and the replacement does not. The partner is then given a matrix state whose answer no raised flag
+    changes, and the game's natural decision at the hour picks the baseline's answer: once with `tickConditions`
+    interpreted, once from its rebuilt shard. The override's counter moves by one each time.
+  - **Results.** Every state equal, roster off and on; the stock body never handled a native call nor the replacement
+    a stock one. The override's own phase counter reads `.interp` for an interpreted caller and `.other` for a shard
+    caller (the shard's jal leaves through the dispatcher); the entry hook names the caller's backend.
 
 ---
 
@@ -2256,35 +2341,24 @@ stats, the one bonus condition) with the partner's value, the needed value and
 met or not, the groups met out of the three needed, the evolution timer against
 the level's threshold, and the target the chooser would return right now.
 
-**Reading.** The chooser lives in `dw_evolution.c` as `dw_evo_model()`
-(declared in `dw_evolution.h`): the dispatch thresholds 6/24/72/144
-(`partner_impl.c:2111-2122`), getInTraining/Rookie/Champion and
-`calculateRequirementScore` (`evolution.c:690-1036`), quirks included: the
-raised rule compares against the best so far, Rookie and Champion keep the
-stat total of a losing qualifier (GAME.md 12.2), the Rookie chooser falls back
-to Numemon at evoTimer 96, a qualifier with no stat requirement divides by zero
-(no `break` is emitted, so LO reads -1), and a Fresh partner gets
-`getFreshEvolutionTarget`'s mapping, which the native engine's replacement now
-shares (`dw_evo_fresh_target`). `hasDigimonRaised` is
-`dw_species_raised()` in `dw_roster_flags.c`, the one function both the roster's
-replacement and the model call, so the answer follows whichever bank is live.
-Nothing is written to guest memory. Closed, the plugin computes nothing.
+**Reading.** The chooser lives in `dw_evolution.c`: `dw_evo_model()` (declared
+in `dw_evolution.h`) applies the dispatch thresholds 6/24/72/144
+(`partner_impl.c:2111-2122`) and calls `dw_evo_choose()`, the same function the
+content system's native choosers run in the game (§3.6, "Native choosers"), so
+the panel's pick is the game's pick by construction. Its quirks are the stock
+ones: the raised rule compares against the best so far, Rookie and Champion keep
+the stat total of a losing qualifier (GAME.md 12.2), the Rookie chooser falls
+back to Numemon at evoTimer 96, a qualifier with no stat requirement divides by
+zero (no `break` is emitted, so LO reads -1), and a Fresh partner gets
+`getFreshEvolutionTarget`'s mapping. `hasDigimonRaised` is `dw_species_raised()`
+in `dw_roster_flags.c`, the one function the roster's replacement and the
+chooser call, so the answer follows whichever bank is live. Nothing is written to
+guest memory. Closed, the plugin computes nothing.
 
-The four tables are found where the chooser finds them: each base is decoded
-from the `lui`/`addiu` pair the chooser itself executes, so the roster's arena
-copies (§4.1), Evolution Unbound's walls and any later rewrite are read without
-the guide knowing about them:
-
-| Table | Site (`lui`) | In |
-|---|---|---|
-| `EVO_REQ_DATA` | `0x800E26E4` | `calculateRequirementScore` |
-| `EVO_GAINS_DATA` (raised rule) | `0x800E2B18` | `calculateRequirementScore` |
-| `DIGIMON_DATA` (level, +0x1D; names) | `0x800E27A4` | `calculateRequirementScore` |
-| `EVO_PATHS_DATA` | `0x800E2F40` | `getChampionEvolutionTarget` |
-
-A site that is not a `lui` followed by an `addiu` or load off the same
-register, or a base outside RAM and the Expansion-1 arena, makes the panel say
-it is not available rather than guess.
+The tables are the content system's arena (§3.6): the wide paths, `EVO_REQ`,
+`EVO_GAINS` and `DIGIMON_DATA`. The roster's rows, Evolution Unbound's walls
+(data patches of stock rows) and any other rewrite reach them through the fill.
+With the arena not filled this session (1.5) the panel says it is not available.
 
 **Digimon World 1.5: unavailable.** 1.5 runs its own choosers (§4.4, seven
 targets per row, its own tables), which nobody here has transcribed. The gate

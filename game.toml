@@ -49,10 +49,11 @@ mod_function_entry_funcs = ["0x800E56EC", "0x800EEBDC", "0x800A1F68", "0x800A281
 # body that was rejected, so it would silently never run. Leaving the guest
 # image byte-identical is exactly what makes the replacement work.
 #
-# 0x800E2544 = getFreshEvolutionTarget, chosen first precisely because it is
-# the one evolution chooser dw.vanilla.roster does NOT patch: 0x54 bytes,
-# fully decompiled, pure. This entry is the proof of the primitive, not the
-# goal -- the other four choosers need their 42 retarget patches deleted first.
+# 0x800E2544 = getFreshEvolutionTarget: no plugin registers this hook any more.
+# The content system replaces all four evolution choosers with function
+# overrides (dw_evolution.c), which the dispatcher and the interpreter consult
+# before any backend runs the body, interpreted or not; this hook is emitted
+# only into the compiled body. Left listed so generated/ needs no regenerate.
 # 0x800D78BC = handleTileUpdate: the backdrop tile-streaming ladder. It cannot
 # be REPLACED -- it has to call updateTileColumn/updateTileRow to stream, and a
 # plugin cannot call a guest function -- but it only READS the camera, so

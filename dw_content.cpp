@@ -25,6 +25,10 @@
 #include "psx_sha256.h"
 
 #include "content/dw_content_layout.inc"
+#include "dw_evolution.h"
+extern "C" {
+#include "dw_hook_count.h"
+}
 
 #include <algorithm>
 #include <cstdio>
@@ -307,6 +311,26 @@ std::vector<std::string> apply_overrides() {
 }
 
 /* ---- the fill ------------------------------------------------------------------------------------------------- */
+/* The wide paths the native choosers read (Ruling B): row t holds the stock-format copy's row t-1 (int8 from[5],
+ * to[6], rows 0-127 for types 1-128) with its non-negative ids in order and 0xFF after them; type 0 and types 129-254
+ * have no path. Stock skips a -1 slot anywhere in a list, so dropping the holes keeps every answer. A negative id
+ * other than -1 would index before the table in stock: no row the game reaches holds one, and none is carried. */
+void fill_wide_paths() {
+    const uint32_t wide = A + CONTENT_OFF_EVO_PATHS, sfmt = A + CONTENT_OFF_EVO_PATHS_STOCK;
+    for (uint32_t t = 0; t < CONTENT_ROWS_EVO_PATHS; ++t) {
+        uint8_t row[16];
+        std::memset(row, 0xFF, sizeof row);
+        if (t >= 1 && t <= CONTENT_ROWS_EVO_PATHS_STOCK) {
+            const uint32_t src = sfmt + (t - 1) * CONTENT_STRIDE_EVO_PATHS_STOCK;
+            for (uint32_t i = 0, n = 0; i < 5; ++i)
+                if ((int8_t)psx_mod_read_byte(src + i) >= 0) row[n++] = psx_mod_read_byte(src + i);
+            for (uint32_t i = 0, n = 8; i < 6; ++i)
+                if ((int8_t)psx_mod_read_byte(src + 5 + i) >= 0) row[n++] = psx_mod_read_byte(src + 5 + i);
+        }
+        for (uint32_t i = 0; i < 16; ++i) psx_mod_write_byte(wide + t * CONTENT_STRIDE_EVO_PATHS + i, row[i]);
+    }
+}
+
 void fill() {
     for (uint32_t o = 0; o < CONTENT_OFF_SLOT_BONES; o += 4) psx_mod_write_word(A + o, 0);
 #define EXE_TABLE(T, rows) copy_guest(A + CONTENT_OFF_##T, CONTENT_SRC_##T, (rows) * CONTENT_STRIDE_##T)
@@ -328,6 +352,7 @@ void fill() {
     const bool ovl = OVL_TABLE(TRAIN_ANIM) && OVL_TABLE(TRN2_ANIM) && OVL_TABLE(STD_GLYPH) && OVL_TABLE(STD_ICONS);
 #undef OVL_TABLE
     const int roster = dw_roster_write_rows();
+    fill_wide_paths();
     const std::vector<std::string> lines = apply_overrides();
     for (uint32_t i = 0; i < 32; ++i) psx_mod_write_byte(A + CONTENT_OFF_REGISTRY_HASH + i, g_hash[i]);
     g_radius_seen = psx_mod_read_half(STOCK_RADIUS0);
@@ -445,8 +470,114 @@ void content_savestate() {
     }
 }
 
-/* Debug command `content`: report [from], keys [from], get <key>. Replies are cut to the harness's 1 KiB, so long
- * texts page by byte offset. */
+/* ---- chooser_parity's harness (tools/verify_content.py) --------------------------------------------------------
+ * `content evo +<hex>` appends partner states (the harness passes 1 KiB of arguments), `content evo run` hands them to
+ * tickConditions' next entry (a hook with a CPU, on the emulation thread), which calls the chooser for each twice
+ * through the guest's own dispatch, as tickConditions' jal does: first with the replacements switched off
+ * (dw_evo_native_off: the stock body runs), then on. `content evo @<from>` pages the answers: "busy", or "done <n>"
+ * and the answers from <from> on.
+ *   A state, 38 B: u8 chooser (1 Fresh, 2 In-Training, 3 Rookie, 4 Champion), u8 species, i16 hp, mp, off, def, speed,
+ *   brains (as stored), care mistakes, weight, discipline, happiness, battles, evoTimer, u32 learnedMoves[2], u32
+ *   raised pattern (raised_bit).
+ *   An answer, 13 B: u32 stock $v0, u32 native $v0, u8 flags (1 a replacement handled the native call, 2 one handled
+ *   the stock call, 4 the stock call left evoTimer 0, 8 the native one did), u32 guest cycles the stock call ran. */
+constexpr uint32_t TICK_CONDITIONS = 0x800A8F38u;
+constexpr uint32_t P_BASE = 0x801557E0u, P_MOVES = 0x80155800u, PARA = 0x80138460u, SCRIPT_STATE = 0x80134FB8u;
+constexpr uint32_t V0_IN = 0x7FFF8123u;  /* Fresh's fall-through returns the caller's $v0, as an int16: 0x8123 */
+constexpr size_t EVO_STATE = 38, EVO_ANSWER = 13;
+std::mutex g_evo_mu;
+std::vector<uint8_t> g_evo_queue;
+std::string g_evo_answers;
+bool g_evo_busy;
+
+int raised_bit(uint32_t pattern, int32_t s) {
+    if (pattern == 0 || pattern == 0xFFFFFFFFu) return (int)(pattern & 1u);
+    return (int)((((uint32_t)(s + 1) * 2654435761u) ^ pattern) >> 16 & 1u);
+}
+
+void evo_apply(const uint8_t* s) {
+    static const uint32_t at[12] = {P_BASE + 0x10, P_BASE + 0x12, P_BASE, P_BASE + 2, P_BASE + 4, P_BASE + 6,
+                                    PARA + 0x52, PARA + 0x42, PARA + 0x28, PARA + 0x2A, PARA + 0x54, PARA + 0x56};
+    for (int i = 0; i < 12; ++i) psx_mod_write_half(at[i], (uint16_t)(s[2 + 2 * i] | s[3 + 2 * i] << 8));
+    for (int i = 0; i < 8; ++i) psx_mod_write_byte(P_MOVES + i, s[26 + i]);
+}
+
+void evo_tick(struct CPUState* cpu, uint32_t) {
+    if (!g_active || !g_filled) return;
+    DW_HOOK_COUNT("content.hook.tickConditions");  /* which backend runs tickConditions (verify_content.py) */
+    std::vector<uint8_t> q;
+    {
+        std::lock_guard<std::mutex> lock(g_evo_mu);
+        if (!g_evo_busy) return;
+        q = g_evo_queue;
+    }
+    static const uint32_t fn[5] = {0, DW_FN_FRESH, DW_FN_IN_TRAINING, DW_FN_ROOKIE, DW_FN_CHAMPION};
+    const uint32_t trig = psx_mod_read_word(SCRIPT_STATE) + 0xF5u;  /* dw_roster_flags.c: triggers[100] */
+    uint8_t keep_base[0x14], keep_para[0x30], keep_moves[8], keep_trig[100];
+    for (uint32_t i = 0; i < 0x14; ++i) keep_base[i] = psx_mod_read_byte(P_BASE + i);
+    for (uint32_t i = 0; i < 0x30; ++i) keep_para[i] = psx_mod_read_byte(PARA + 0x28 + i);
+    for (uint32_t i = 0; i < 8; ++i) keep_moves[i] = psx_mod_read_byte(P_MOVES + i);
+    for (uint32_t i = 0; i < 100; ++i) keep_trig[i] = psx_mod_read_byte(trig + i);
+    const uint32_t v0_was = cpu->gpr[2];
+    std::string out;
+    for (size_t at = 0; at + EVO_STATE <= q.size(); at += EVO_STATE) {
+        const uint8_t* s = &q[at];
+        const uint32_t pattern = s[34] | s[35] << 8 | s[36] << 16 | (uint32_t)s[37] << 24;
+        for (int32_t sp = -1; sp < (int32_t)CONTENT_N_ROWS; ++sp) dw_species_set_raised((uint32_t)sp, raised_bit(pattern, sp));
+        uint32_t r[2] = {0, 0}, cycles = 0;
+        uint8_t flags = 0;
+        for (int half = 0; half < 2; ++half) {
+            evo_apply(s);
+            dw_evo_native_off = half == 0;
+            const unsigned long n0 = dw_evo_native_calls;
+            cpu->gpr[2] = V0_IN;
+            uint64_t c = 0;
+            int charged = 0;
+            r[half] = s[0] >= 1 && s[0] <= 4
+                ? psx_mod_call_guest_uncharged_counted(cpu, fn[s[0]], cpu->gpr[31], s[1], 0, 0, 0, 0, &charged, &c) : 0;
+            if (dw_evo_native_calls - n0 == 1) flags |= half ? 1 : 2;
+            if (psx_mod_read_half(PARA + 0x56) == 0) flags |= half ? 8 : 4;
+            if (!half) cycles = (uint32_t)c;
+        }
+        dw_evo_native_off = 0;
+        uint8_t a[EVO_ANSWER];
+        for (int i = 0; i < 4; ++i) a[i] = (uint8_t)(r[0] >> 8 * i), a[4 + i] = (uint8_t)(r[1] >> 8 * i),
+                                    a[9 + i] = (uint8_t)(cycles >> 8 * i);
+        a[8] = flags;
+        out += hex(a, EVO_ANSWER);
+    }
+    for (uint32_t i = 0; i < 0x14; ++i) psx_mod_write_byte(P_BASE + i, keep_base[i]);
+    for (uint32_t i = 0; i < 0x30; ++i) psx_mod_write_byte(PARA + 0x28 + i, keep_para[i]);
+    for (uint32_t i = 0; i < 8; ++i) psx_mod_write_byte(P_MOVES + i, keep_moves[i]);
+    for (uint32_t i = 0; i < 100; ++i) psx_mod_write_byte(trig + i, keep_trig[i]);
+    cpu->gpr[2] = v0_was;
+    std::lock_guard<std::mutex> lock(g_evo_mu);
+    g_evo_answers = out;
+    g_evo_queue.clear();
+    g_evo_busy = false;
+}
+
+std::string evo_command(const std::string& arg) {
+    std::lock_guard<std::mutex> lock(g_evo_mu);
+    if (g_evo_busy) return "busy\n";
+    if (arg == "run") {
+        g_evo_answers.clear();
+        g_evo_busy = true;
+        return "running " + std::to_string(g_evo_queue.size() / EVO_STATE) + "\n";
+    }
+    if (!arg.empty() && arg[0] == '+') {
+        if ((arg.size() - 1) % (2 * EVO_STATE)) return "error: a state is 38 bytes\n";
+        for (size_t i = 1; i < arg.size(); i += 2) g_evo_queue.push_back((uint8_t)std::stoul(arg.substr(i, 2), nullptr, 16));
+        return "queued " + std::to_string(g_evo_queue.size() / EVO_STATE) + "\n";
+    }
+    const size_t n = g_evo_answers.size() / (2 * EVO_ANSWER), per = 900 / (2 * EVO_ANSWER);
+    const size_t from = arg.size() > 1 && arg[0] == '@' ? std::stoul(arg.substr(1)) : 0;
+    return "done " + std::to_string(n) + " " +
+           (from < n ? g_evo_answers.substr(from * 2 * EVO_ANSWER, per * 2 * EVO_ANSWER) : std::string()) + "\n";
+}
+
+/* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>]. Replies are cut to the
+ * harness's 1 KiB, so long texts page by byte offset. */
 int content_command(const char* args, char* reply, int cap) {
     try {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -480,8 +611,10 @@ int content_command(const char* args, char* reply, int cap) {
                 for (const auto& [f, ov] : e->overrides) out += "override " + f + " = " + toml::format(ov.value) + " (" + ov.pack + ")\n";
             }
             if (out.empty()) out = g_stock.keys.count(arg) ? arg + " is stock content\n" : "unknown key " + arg + "\n";
+        } else if (verb == "evo") {
+            out = evo_command(arg);
         } else {
-            out = "usage: report [from] | keys [from] | get <key>\n";
+            out = "usage: report [from] | keys [from] | get <key> | evo [+<states> | run | @<from>]\n";
         }
         std::snprintf(reply, (size_t)cap, "%s", out.c_str());
         return 0;
@@ -492,9 +625,12 @@ int content_command(const char* args, char* reply, int cap) {
 }
 }  // namespace
 
+int dw_content_ready(void) { return g_active && g_filled; }
+
 PSX_MOD_CONSTRUCTOR(dw_content_register) {
     psx_mod_register_activation_plugin("dw.content", content_activate);
     psx_mod_register_function_entry_plugin("dw.content", HEAP_INIT, content_heap_entry);
+    psx_mod_register_function_entry_plugin("dw.content", TICK_CONDITIONS, evo_tick);
     psx_mod_register_vblank_plugin("dw.content", content_vblank);
     psx_mod_register_savestate_plugin("dw.content", content_savestate);
     psx_mod_register_command("content", content_command);
