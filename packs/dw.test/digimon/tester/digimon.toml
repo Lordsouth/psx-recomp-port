@@ -1,0 +1,84 @@
+# dw.test:digimon/tester -- a Rookie of the test pack. It borrows Agumon's model, texture and voice by key, evolves from
+# Koromon and into Greymon. Its stats, raise, training and gains numbers are made up.
+format = 1
+
+name = "Tester"
+level = "rookie"
+type = "vaccine"
+special = ["fire", "battle"]
+radius = 90
+height = 240
+weight = 20
+lifespan = 360
+drop_item = 0
+drop_chance = 25
+
+moves = [2, 0, 4, 5, 3]
+finisher = 59
+
+model = "stock:model/agum"
+texture = "stock:texture/agumon"
+voice = "stock:voice/agumon"
+
+egg = false
+starter = false
+
+[stats]
+hp = 900
+mp = 700
+off = 90
+def = 70
+speed = 80
+brains = 60
+
+[raise]
+hunger_hours = [8, 13, 19]
+energy_cap = 32
+energy_threshold = 16
+energy_usage = 6
+poop_timer = 30
+poop_size = 7
+favorite_food = 1
+sleep_cycle = 3
+favored_region = 2
+training_type = 1
+view_x = 10
+view_y = 110
+view_z = -410
+item_take_distance = 12
+
+[training_anims]
+offense = 47
+offense_hit_frame = 11
+mp = 48
+mp_hit_frame = 12
+
+[evolution]
+from = ["stock:digimon/koromon"]
+into = ["stock:digimon/greymon"]
+
+# Reachable in a test: as a Rookie target its six stats are flags (each may be the highest), care mistakes are a
+# minimum of 0 and discipline 0 is always met, so a Koromon weighing 45-55 at the decision hour scores all four groups.
+# Agumon and Gabumon want 10-20, so at that weight neither can score more than three.
+[evolution.requirements]
+previous_form = "stock:digimon/koromon"
+hp = 1
+mp = 1
+off = 1
+def = 1
+speed = 1
+brains = 1
+care_mistakes = 0
+weight = 50
+discipline = 0
+
+[gains]
+hp = 1100
+mp = 900
+off = 110
+def = 90
+speed = 100
+brains = 80
+
+[chart]
+hidden = false

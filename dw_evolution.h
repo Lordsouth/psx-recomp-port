@@ -2,7 +2,8 @@
  * four stock choosers, and the Evolution Guide's model (dw_evoguide.c).
  *
  * dw_evo_choose() is the one chooser both use. It reads the partner's live values and the arena's tables (the wide
- * paths, EVO_REQ, EVO_GAINS, DIGIMON_DATA), records every intermediate value, and writes nothing. */
+ * paths, EVO_REQ, EVO_GAINS, DIGIMON_DATA) and the registry's pack candidates, and records every intermediate value.
+ * It writes nothing, except that the game's own call binds a winning pack Digimon to a slot. */
 #ifndef DW_EVOLUTION_H
 #define DW_EVOLUTION_H
 
@@ -13,6 +14,10 @@ extern "C" {
 #endif
 
 #define DW_EVO_SLOTS 8      /* the wide path row: to[8] */
+#define DW_EVO_EDGES 32     /* registry candidates considered after the wide row (Ruling M') */
+#define DW_EVO_CANDIDATES (DW_EVO_SLOTS + DW_EVO_EDGES)
+/* A pack candidate with no slot bound yet: its target in the model, unique per entry (always below -1). */
+#define DW_EVO_UNBOUND(entry) (-1 - (int32_t)(entry))
 
 /* EVO_REQ_DATA row fields, in table order (include/dw/evl.h EvoRequirements). */
 enum { DW_REQ_FROM, DW_REQ_HP, DW_REQ_MP, DW_REQ_OFF, DW_REQ_DEF, DW_REQ_SPEED,
@@ -24,7 +29,8 @@ enum { DW_BONUS_FROM = 1, DW_BONUS_DISC = 2, DW_BONUS_HAPPY = 4,
        DW_BONUS_BATTLES = 8, DW_BONUS_TECHS = 16 };
 
 typedef struct {
-    int16_t target;
+    int16_t target;           /* the species, or DW_EVO_UNBOUND(entry) for a pack Digimon with no slot yet */
+    uint32_t entry;           /* a pack Digimon's registry entry index (content_slots.h); 0 for stock */
     char name[21];
     uint8_t level;
     int16_t req[DW_REQ_COUNT];
@@ -51,15 +57,18 @@ typedef struct {
     int16_t care, weight, discipline, happiness, battles;
     int8_t techs;
     int n;
-    DwEvoCandidate c[DW_EVO_SLOTS];
-    int16_t pick;             /* the chooser's result right now, -1 none */
+    DwEvoCandidate c[DW_EVO_CANDIDATES];
+    int16_t pick;             /* the chooser's result right now, -1 none; DW_EVO_UNBOUND(entry) when an unbound pack
+                                 Digimon would win (the guide's view: only the game's own call binds it) */
     char pick_name[21];
     int pick_defined;         /* 0: a Fresh fall-through returns a stale register */
 } DwEvoModel;
 
 /* The chooser `which` (1 Fresh, 2 In-Training, 3 Rookie, 4 Champion) for species `current`, over the partner's
- * live values. v0 is the caller's $v0: Fresh's fall-through returns it as an int16. Returns the pick. */
-int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, uint32_t v0);
+ * live values. v0 is the caller's $v0: Fresh's fall-through returns it as an int16. The candidates are the wide row,
+ * then the registry's (dw_content_evo_edges), each species once. With `bind`, a pack Digimon that wins is bound to a
+ * slot and the value returned (-1 if no slot is free, reported); without it nothing is written. Returns the pick. */
+int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, uint32_t v0, int bind);
 /* The partner's own chooser right now, for the guide. 0 when the arena is not filled this session (1.5). */
 int dw_evo_model(DwEvoModel* m);
 
@@ -83,6 +92,23 @@ extern int dw_evo_native_off;
 extern unsigned long dw_evo_native_calls;
 /* dw_content.cpp: the arena is filled and the plugin active this session (never under 1.5). */
 int dw_content_ready(void);
+
+/* A registry evolution candidate (dw_content.cpp). stock: id is a stock or roster species, scored from the arena's
+ * rows. Otherwise a pack Digimon: entry is its registry entry index, id its bound value or -1, and level, name and req
+ * (an EVO_REQ row: req[DW_REQ_*], flags) come from the registry. */
+typedef struct {
+    int32_t id;
+    uint32_t entry;
+    uint8_t stock, level, flags;
+    char name[21];
+    int16_t req[DW_REQ_COUNT];
+} DwEvoEdge;
+/* The registry candidates of species `current`, at most cap; 0 when no pack names it (always, without packs). */
+int dw_content_evo_edges(int32_t current, DwEvoEdge* out, int cap);
+/* Binds a pack Digimon's entry to a slot: the value, or -1 (reported). */
+int dw_content_slot_bind_entry(uint32_t entry);
+/* A reference the port makes between sweeps (content_slots.h): the chooser's pending evolution target. */
+void dw_content_slot_ref(int32_t value, int delta);
 
 #ifdef __cplusplus
 }

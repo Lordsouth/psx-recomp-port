@@ -203,8 +203,8 @@ constexpr ContentField REQUIREMENTS[] = {
     I("techs", false, 0, 32767, "EvoRequirements.techs, include/dw/evl.h:58"),
 };
 constexpr ContentField EVOLUTION[] = {
-    L(R("from", false, "digimon", 0, -1, "EvolutionPath.from int8[5], include/dw/evl.h:41"), 0, 5),
-    L(R("into", false, "digimon", 0, -1, "EvolutionPath.to int8[6], include/dw/evl.h:42"), 0, 6),
+    L(R("from", false, "digimon", 0, -1, "EvolutionPath.from, include/dw/evl.h:41; the native choosers take these as registry candidates (dw_evolution.c), so the stock int8[5] is no limit"), 0, 32),
+    L(R("into", false, "digimon", 0, -1, "EvolutionPath.to, include/dw/evl.h:42; the native choosers take these as registry candidates (dw_evolution.c), so the stock int8[6] is no limit"), 0, 32),
     T("requirements", false, REQUIREMENTS, "EvoRequirements (28 B), include/dw/evl.h:45-61; omitted fields are not checked (-1)"),
 };
 constexpr ContentField GAINS[] = {

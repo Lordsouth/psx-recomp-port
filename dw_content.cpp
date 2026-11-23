@@ -7,7 +7,10 @@
  *   - at initializeHeap's entry (or the first VBlank, for a session resumed from a savestate before it ran): fills
  *     the block's tables with the stock rows, then the Expanded Roster's rows when the roster is on
  *     (dw_roster_write_rows), then the packs' overrides, each merged row checked against the game's limits first;
- *   - after a savestate restore: checks that the block it brought back was filled with this session's packs.
+ *   - after a savestate restore: checks that the block it brought back was filled with this session's packs;
+ *   - rotating slots (content/content_slots.h): binds a pack Digimon to a free byte value when the game needs it (the
+ *     chooser's win, the debug command), writing its rows; at every map load recounts the references and frees the
+ *     values nothing names; and gives the native choosers their registry evolution candidates (Ruling M').
  *
  * THE PLUGIN RULE. With Digimon World 1.5 in the plan (dw15_live, dw_dw15.c) it allocates nothing and does nothing.
  * On an executable that is not the stock one (CONTENT_STOCK_PROBE) it fills nothing and its hooks return at once.
@@ -18,6 +21,7 @@
  * their overlays are not resident at the fill. Nothing here prints but the plan log lines, and no exception leaves a
  * callback. */
 #include "content/content_registry.h"
+#include "content/content_slots.h"
 #include "content/content_text.h"
 
 #include "cpu_state.h"
@@ -31,6 +35,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -157,11 +162,34 @@ constexpr Num NUMS[] = {
     {"training_anims.mp", CONTENT_OFF_TRN2_ANIM, 2, 0, 1, 0},
     {"training_anims.mp_hit_frame", CONTENT_OFF_TRN2_ANIM, 2, 1, 1, 0},
 };
-/* The fields a later task writes: (prefix, owner). */
+/* The fields a later task writes: (prefix, owner). Evolution fields are never here: plan_entry's callers apply them
+ * (the requirements into EVO_REQ, from and into as the chooser's registry edges). */
 constexpr const char* LATER[][2] = {
-    {"model", "Task 8"}, {"texture", "Task 8"}, {"voice", "Task 8"}, {"evolution", "a later task"},
+    {"model", "Task 8"}, {"texture", "Task 8"}, {"voice", "Task 8"},
     {"stats", "part 4"}, {"lifespan", "part 4"}, {"egg", "part 4"}, {"starter", "part 4"}, {"chart", "part 2"},
 };
+/* An entry's fields by dotted name ("radius", "raise.energy_cap", "evolution.requirements.hp"): its file, then the
+ * overrides other packs set on it. */
+using Fields = std::map<std::string, const ContentValue*>;
+
+void flatten(const ContentValue& t, const std::string& pre, Fields* out) {
+    for (const auto& [k, v] : t.as_table()) {
+        if (v.is_table()) flatten(v, pre + k + ".", out);
+        else if (pre.size() || k != "format") (*out)[pre + k] = &v;
+    }
+}
+
+Fields fields_of(const ContentEntry& e) {
+    Fields f;
+    if (e.data.is_table()) flatten(e.data, "", &f);
+    for (const auto& [field, ov] : e.overrides) f[field] = &ov.value;
+    return f;
+}
+
+const ContentValue* field(const Fields& f, const char* name) {
+    const auto it = f.find(name);
+    return it == f.end() ? nullptr : it->second;
+}
 constexpr const char* LEVELS[] = {"fresh", "in_training", "rookie", "champion", "ultimate"};
 constexpr const char* ATTRS[] = {"data", "vaccine", "virus"};
 constexpr const char* SPECIALS[] = {"fire", "battle", "air", "earth", "ice", "mech", "filth"};
@@ -190,15 +218,17 @@ struct Write {
     std::vector<uint8_t> bytes;
 };
 
-/* One stock Digimon's overrides as byte writes, or a refusal. The merged row is checked here: the loader checked
- * each field alone (docs/INTERNALS.md 3.6, Task 3). */
-bool plan_entry(const ContentEntry& e, uint32_t id, std::vector<Write>* w, std::vector<std::string>* later,
+/* Fields of one Digimon as byte writes into the rows of `id`, or a refusal: a stock Digimon's overrides, or a slot's
+ * whole entry. The merged row is checked here: the loader checked each field alone (docs/INTERNALS.md 3.6, Task 3).
+ * Evolution fields are skipped (the callers apply them). */
+bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::vector<std::string>* later,
                 std::string* why) {
     const uint32_t row = A + CONTENT_OFF_DIGIMON_DATA + id * DD_ROW;
     const ContentValue* moves = nullptr;
     const ContentValue* finisher = nullptr;
-    for (const auto& [field, ov] : e.overrides) {
-        const ContentValue& v = ov.value;
+    for (const auto& [field, vp] : fields) {
+        const ContentValue& v = *vp;
+        if (field.compare(0, 10, "evolution.") == 0) continue;
         bool done = false;
         for (const Num& n : NUMS)
             if (field == n.field) {
@@ -271,41 +301,284 @@ bool plan_entry(const ContentEntry& e, uint32_t id, std::vector<Write>* w, std::
     return true;
 }
 
-/* Every override of stock content, applied or refused whole; the lines go to the report. */
+void apply(const std::vector<Write>& w) {
+    for (const Write& x : w)
+        for (size_t i = 0; i < x.bytes.size(); ++i) psx_mod_write_byte(x.addr + (uint32_t)i, x.bytes[i]);
+}
+
+/* ---- slots and the registry's evolution edges (docs/INTERNALS.md 3.6, "Rotating slots") ------------------------- */
+std::vector<const ContentEntry*> g_entries;               /* pack Digimon in key order: entry_index i is [i - 1] */
+std::map<std::string, std::vector<std::string>> g_edges;  /* the chooser's registry candidates by source key */
+SlotTable g_slots;                                        /* the Digimon slot table (content_slots.h) */
+const std::string STOCK_DIGIMON = "stock:digimon/";
+
+uint32_t entry_index_of(const std::string& key) {
+    const auto it = std::lower_bound(g_entries.begin(), g_entries.end(), key,
+                                     [](const ContentEntry* e, const std::string& k) { return e->key < k; });
+    return it != g_entries.end() && (*it)->key == key ? (uint32_t)(it - g_entries.begin()) + 1 : 0;
+}
+
+int stock_id(const std::string& key) {
+    if (key.compare(0, STOCK_DIGIMON.size(), STOCK_DIGIMON)) return -1;
+    const auto& d = g_stock.digimon;
+    const auto it = std::find(d.begin(), d.end(), key.substr(STOCK_DIGIMON.size()));
+    return it == d.end() ? -1 : (int)(it - d.begin());
+}
+
+/* A Digimon key's byte value now: its stock id, its bound slot, or -1. */
+int key_id(const std::string& key) {
+    const int s = stock_id(key);
+    return s >= 0 ? s : slot_of(g_slots, entry_index_of(key));
+}
+
+/* The key the game's species `v` has now ("" for none). */
+std::string key_of(int32_t v) {
+    if (v >= 0 && v < (int32_t)CONTENT_N_STOCK) return (size_t)v < g_stock.digimon.size() ? STOCK_DIGIMON + g_stock.digimon[v] : "";
+    const ContentEntry* e = v > 0 ? slot_entry(g_slots, (uint32_t)v) : nullptr;
+    return e ? e->key : "";
+}
+
+/* EVO_REQ (28 B, include/dw/evl.h:45-61): int16 digimon, hp, mp, offense, defense, speed, brain, care, weight,
+ * discipline, happiness, battles, techs; u8 flags (0x10: care is a maximum, 0x01: battles is a maximum); u8 0. Only
+ * the fields set change the row. HP and MP are stored /10, except for a Rookie target, whose six stats are flags
+ * (GAME.md 8.9). One encoder for a slot's row and for the chooser's registry candidates. */
+void encode_req(const Fields& f, int level, uint8_t row[28]) {
+    static const char* const names[13] = {"previous_form", "hp", "mp", "off", "def", "speed", "brains",
+                                          "care_mistakes", "weight", "discipline", "happiness", "battles", "techs"};
+    const std::string pre = "evolution.requirements.";
+    for (int i = 0; i < 13; ++i) {
+        const ContentValue* v = field(f, (pre + names[i]).c_str());
+        if (!v) continue;
+        int x = i == 0 ? key_id(v->as_string().str) : (int)v->as_integer();
+        if ((i == 1 || i == 2) && level != 3) x /= 10;
+        row[2 * i] = (uint8_t)x, row[2 * i + 1] = (uint8_t)(x >> 8);
+    }
+    if (const ContentValue* v = field(f, (pre + "care_mistakes_is_max").c_str()))
+        row[26] = (uint8_t)(v->as_boolean() ? row[26] | 0x10 : row[26] & ~0x10);
+    if (const ContentValue* v = field(f, (pre + "battles_is_max").c_str()))
+        row[26] = (uint8_t)(v->as_boolean() ? row[26] | 0x01 : row[26] & ~0x01);
+}
+
+int level_of(const Fields& f) {
+    const ContentValue* v = field(f, "level");
+    return v ? index_of(LEVELS, v->as_string().str) + 1 : 0;
+}
+
+/* The game's name bytes as the chooser model shows them (dw_evolution.c read_name): a pair byte is '?'. */
+void display_name(const Fields& f, char out[21]) {
+    uint8_t b[20] = {0};
+    ContentError err;
+    const ContentValue* v = field(f, "name");
+    if (v) content_text_to_game(v->as_string().str.c_str(), b, sizeof b, &err);
+    for (int i = 0; i < 20; ++i) out[i] = b[i] >= 0x20 && b[i] < 0x7F ? (char)b[i] : b[i] ? '?' : 0;
+    out[20] = 0;
+}
+
+void fill_bytes(uint32_t at, uint8_t b, uint32_t n) {
+    for (uint32_t i = 0; i < n; ++i) psx_mod_write_byte(at + i, b);
+}
+
+/* The stock Digimon whose MMD is `name` (stock:model/<name>, the lowercase base name), the lowest id; -1 if none. */
+int model_donor(const std::string& name) {
+    for (uint32_t id = 0; id < CONTENT_N_STOCK; ++id) {
+        const uint32_t p = psx_mod_read_word(A + CONTENT_OFF_MMD_NAMES + id * 4);
+        if (p < 0x80000000u || p >= 0x80200000u) continue;
+        std::string s;
+        for (uint32_t i = 0; i < 16; ++i) {
+            const char c = (char)psx_mod_read_byte(p + i);
+            if (!c) break;
+            s += (char)std::tolower((unsigned char)c);
+        }
+        if (s == name) return (int)id;
+    }
+    return -1;
+}
+
+/* SlotTable::fill for Digimon: every row of value v from entry e. The rows are cleared first, so nothing of an
+ * earlier binding stays. Written: DIGIMON_DATA (name, bone count, radius, height, type, level, special, drop, moves
+ * and finisher), the skeleton and the MMD name (copied from the stock Digimon whose model a stock:model/ key names,
+ * into the slot's own bones and name rows), the original type and the voice (VBALL_SOUND, from a stock:voice/ key),
+ * RAISE and weight, EVO_REQ, EVO_GAINS (target v), the wide path row (its stock from and into; its other targets are
+ * registry edges), ITEM_TAKE_DISTANCE at [v - 1] and the two training animation rows. */
+bool fill_slot(uint32_t v, const ContentEntry& e, std::string* why) {
+    try {
+        const Fields all = fields_of(e);
+        const uint32_t slot = v - g_slots.first;
+        const uint32_t dd = A + CONTENT_OFF_DIGIMON_DATA + v * DD_ROW;
+        fill_bytes(dd, 0, DD_ROW);
+        fill_bytes(dd + 30, 0xFF, 3);   /* special[3] */
+        fill_bytes(dd + 35, 0xFF, 16);  /* moves[16] */
+        fill_bytes(A + CONTENT_OFF_RAISE + v * 28, 0, 28);
+        fill_bytes(A + CONTENT_OFF_RAISE + v * 28, 0xFF, 8);  /* hungerTimes: -1 fills the unused ones */
+        fill_bytes(A + CONTENT_OFF_EVO_GAINS + v * 14, 0, 14);
+        psx_mod_write_half(A + CONTENT_OFF_EVO_GAINS + v * 14 + 12, (uint16_t)v);  /* targetDigimon */
+        psx_mod_write_byte(A + CONTENT_OFF_ITEM_TAKE + v - 1, 10);                 /* CONTENT.md: omitted 10 */
+        fill_bytes(A + CONTENT_OFF_TRAIN_ANIM + v * 2, 0, 2);
+        fill_bytes(A + CONTENT_OFF_TRN2_ANIM + v * 2, 0, 2);
+        fill_bytes(A + CONTENT_OFF_SKELETONS + v * 4, 0, 4);
+        fill_bytes(A + CONTENT_OFF_MMD_NAMES + v * 4, 0, 4);
+        fill_bytes(A + CONTENT_OFF_ORIGINAL_TYPES + v * 2, 0, 2);
+        fill_bytes(A + CONTENT_OFF_VBALL_SOUND + v, 0, 1);
+        fill_bytes(A + CONTENT_OFF_SLOT_BONES + slot * CONTENT_STRIDE_SLOT_BONES, 0, CONTENT_STRIDE_SLOT_BONES);
+        fill_bytes(A + CONTENT_OFF_SLOT_MODEL_NAMES + slot * CONTENT_STRIDE_SLOT_MODEL_NAMES, 0,
+                   CONTENT_STRIDE_SLOT_MODEL_NAMES);
+
+        Fields rest = all;
+        std::vector<std::string> later;
+        const ContentValue* model = field(all, "model");
+        const std::string pre_model = "stock:model/";
+        if (model && !model->as_string().str.compare(0, pre_model.size(), pre_model)) {
+            const int d = model_donor(model->as_string().str.substr(pre_model.size()));
+            const int32_t bones = d < 0 ? -1 : (int32_t)psx_mod_read_word(A + CONTENT_OFF_DIGIMON_DATA + d * DD_ROW + 20);
+            if (d < 0) return *why = "model: no stock Digimon has " + model->as_string().str, false;
+            if (bones < 0 || (uint32_t)bones * 2 > CONTENT_STRIDE_SLOT_BONES)
+                return *why = "model: " + std::to_string(bones) + " bones, more than a slot's 64", false;
+            const uint32_t sb = A + CONTENT_OFF_SLOT_BONES + slot * CONTENT_STRIDE_SLOT_BONES;
+            const uint32_t sn = A + CONTENT_OFF_SLOT_MODEL_NAMES + slot * CONTENT_STRIDE_SLOT_MODEL_NAMES;
+            copy_guest(sb, psx_mod_read_word(A + CONTENT_OFF_SKELETONS + d * 4), (uint32_t)bones * 2);
+            const uint32_t name = psx_mod_read_word(A + CONTENT_OFF_MMD_NAMES + d * 4);
+            for (uint32_t i = 0; i + 1 < CONTENT_STRIDE_SLOT_MODEL_NAMES && psx_mod_read_byte(name + i); ++i)
+                psx_mod_write_byte(sn + i, psx_mod_read_byte(name + i));
+            psx_mod_write_word(A + CONTENT_OFF_SKELETONS + v * 4, sb);
+            psx_mod_write_word(A + CONTENT_OFF_MMD_NAMES + v * 4, sn);
+            psx_mod_write_word(dd + 20, (uint32_t)bones);
+            copy_guest(A + CONTENT_OFF_ORIGINAL_TYPES + v * 2, A + CONTENT_OFF_ORIGINAL_TYPES + d * 2, 2);
+            rest.erase("model");
+        }
+        const ContentValue* voice = field(all, "voice");
+        const std::string pre_voice = "stock:voice/";
+        if (voice && !voice->as_string().str.compare(0, pre_voice.size(), pre_voice)) {
+            const int d = stock_id(STOCK_DIGIMON + voice->as_string().str.substr(pre_voice.size()));
+            if (d < 0) return *why = "voice: no stock Digimon has " + voice->as_string().str, false;
+            copy_guest(A + CONTENT_OFF_VBALL_SOUND + v, A + CONTENT_OFF_VBALL_SOUND + d, 1);
+            rest.erase("voice");
+        }
+        std::vector<Write> w;
+        if (!plan_entry(rest, v, &w, &later, why)) return false;
+        apply(w);
+
+        uint8_t req[28];
+        std::memset(req, 0xFF, 26);
+        req[26] = req[27] = 0;
+        encode_req(all, level_of(all), req);
+        for (uint32_t i = 0; i < 28; ++i) psx_mod_write_byte(A + CONTENT_OFF_EVO_REQ + v * 28 + i, req[i]);
+
+        uint8_t path[16];
+        std::memset(path, 0xFF, sizeof path);
+        for (int half = 0; half < 2; ++half) {
+            const ContentValue* list = field(all, half ? "evolution.into" : "evolution.from");
+            int n = 0;
+            if (list)
+                for (const auto& k : list->as_array()) {
+                    const int id = stock_id(k.as_string().str);
+                    if (id >= 0 && n < 8) path[half * 8 + n++] = (uint8_t)id;
+                }
+        }
+        for (uint32_t i = 0; i < 16; ++i) psx_mod_write_byte(A + CONTENT_OFF_EVO_PATHS + v * 16 + i, path[i]);
+
+        std::string t = "bound " + e.key + " to " + std::to_string(v), seen;
+        for (std::string l : later) {  /* "stats.hp (part 4)" -> "stats (part 4)", each once */
+            const size_t dot = l.find('.'), sp = l.find(' ');
+            if (dot < sp) l.erase(dot, sp - dot);
+            if (seen.find("|" + l + "|") != std::string::npos) continue;
+            seen += "|" + l + "|";
+            t += (seen.size() == l.size() + 2 ? "; not applied yet: " : ", ") + l;
+        }
+        plan_log(t);
+        return true;
+    } catch (const std::exception& ex) {
+        return *why = ex.what(), false;
+    }
+}
+
+/* SlotTable::scan for Digimon: the places that name a species (the reference rule, content_slots.h). */
+constexpr uint32_t PARTNER_TYPE = 0x801557A8u;       /* PARTNER_ENTITY.type, int32 */
+constexpr uint32_t EVOLUTION_TARGET = 0x80134E50u;   /* int16, -1 none */
+constexpr uint32_t MAP_DIGIMON_TABLE = 0x8013CB50u;  /* MapDigimonEntity[8], 0xC4 B, int16 typeId at +0 (-1 none) */
+constexpr uint32_t ENTITY_TABLE = 0x8012F344u;       /* Entity*[10]: [0] partner, [1] Tamer, [2..9] map NPCs */
+constexpr uint32_t LOADED_MODELS = 0x801BE7ECu;      /* LOADED_DIGIMON_MODELS int32[8] (script LOAD_DIGIMON), -1 */
+
+void scan_refs(void (*add)(uint32_t, const char*)) {
+    add(psx_mod_read_word(PARTNER_TYPE), "the partner");
+    add((uint32_t)(int32_t)(int16_t)psx_mod_read_half(EVOLUTION_TARGET), "the pending evolution target");
+    for (uint32_t i = 0; i < 8; ++i)
+        add((uint32_t)(int32_t)(int16_t)psx_mod_read_half(MAP_DIGIMON_TABLE + i * 0xC4), "a map record");
+    for (uint32_t i = 2; i < 10; ++i) {
+        const uint32_t p = psx_mod_read_word(ENTITY_TABLE + i * 4);
+        if (p >= 0x80000000u && p < 0x80200000u) add(psx_mod_read_word(p), "an entity on the map or in battle");
+    }
+    for (uint32_t i = 0; i < 8; ++i) add(psx_mod_read_word(LOADED_MODELS + i * 4), "a script-loaded model");
+}
+
+/* At activation: the pack Digimon (entry indices) and the chooser's registry edges. A source's candidates are the
+ * entries whose evolution.from names it and its own evolution.into, in key order, each once. */
+void build_slots(std::string* text) {
+    g_entries.clear();
+    g_edges.clear();
+    for (const auto& [key, e] : g_reg.entries) {
+        if (std::strcmp(e.type->type, "digimon")) continue;
+        if (e.pack != "stock") g_entries.push_back(&e);
+        const Fields f = fields_of(e);
+        if (const ContentValue* from = field(f, "evolution.from"))
+            for (const auto& s : from->as_array()) g_edges[s.as_string().str].push_back(key);
+        if (const ContentValue* into = field(f, "evolution.into"))
+            for (const auto& t : into->as_array()) g_edges[key].push_back(t.as_string().str);
+    }
+    for (auto& [src, c] : g_edges) {
+        std::sort(c.begin(), c.end());
+        c.erase(std::unique(c.begin(), c.end()), c.end());
+        if (c.size() > DW_EVO_EDGES)
+            *text += src + " has " + std::to_string(c.size()) + " registry evolution candidates; the first " +
+                     std::to_string(DW_EVO_EDGES) + " by key are considered\n";
+    }
+    g_slots = {"Digimon", A + CONTENT_OFF_SLOT_TABLE, CONTENT_N_STOCK, CONTENT_N_SLOTS, g_entries, fill_slot, scan_refs};
+    content_slots_set_digimon(&g_slots);
+}
+
+/* Every override of stock content, applied or refused whole; the lines go to the report. A pack Digimon's overrides
+ * apply when its slot is bound. */
 std::vector<std::string> apply_overrides() {
     std::vector<std::string> lines;
     for (const auto& [key, e] : g_reg.entries) {
         if (e.overrides.empty()) continue;
         std::string who;
         for (const auto& [f, ov] : e.overrides) who += (who.empty() ? "" : ", ") + f + " (" + ov.pack + ")";
-        const std::string pre = "stock:digimon/";
-        if (e.pack != "stock" || key.compare(0, pre.size(), pre) != 0) {
-            lines.push_back("not applied: " + key + ": its rows come with slots (Task 7): " + who);
+        if (e.pack != "stock" || key.compare(0, STOCK_DIGIMON.size(), STOCK_DIGIMON) != 0) {
+            lines.push_back("pack content: " + key + ": applied when its slot is bound: " + who);
             continue;
         }
-        const auto& d = g_stock.digimon;
-        const auto it = std::find(d.begin(), d.end(), key.substr(pre.size()));
-        if (!g_have_stock || it == d.end()) {
+        const int id = stock_id(key);
+        if (!g_have_stock || id < 0) {
             lines.push_back("refused: " + key + ": no stock catalog from the disc to find its row: " + who);
             continue;
         }
         std::vector<Write> w;
         std::vector<std::string> later;
         std::string why;
+        Fields f;
+        for (const auto& [name, ov] : e.overrides) f[name] = &ov.value;
         try {
-            if (!plan_entry(e, (uint32_t)(it - d.begin()), &w, &later, &why)) {
+            if (!plan_entry(f, (uint32_t)id, &w, &later, &why)) {
                 lines.push_back("refused: " + key + ": " + why + "; nothing of it applied: " + who);
                 psx_mod_counter_add("content.override_refused", 1);
                 continue;
             }
+            apply(w);
+            /* Its requirements as a target, over the stock row (level after the overrides). */
+            uint8_t req[28];
+            const uint32_t at = A + CONTENT_OFF_EVO_REQ + (uint32_t)id * 28;
+            for (uint32_t i = 0; i < 28; ++i) req[i] = psx_mod_read_byte(at + i);
+            encode_req(f, psx_mod_read_byte(A + CONTENT_OFF_DIGIMON_DATA + (uint32_t)id * DD_ROW + 29), req);
+            for (uint32_t i = 0; i < 28; ++i) psx_mod_write_byte(at + i, req[i]);
         } catch (const std::exception& ex) {
             lines.push_back("refused: " + key + ": " + ex.what() + ": " + who);
             continue;
         }
-        for (const Write& x : w)
-            for (size_t i = 0; i < x.bytes.size(); ++i) psx_mod_write_byte(x.addr + (uint32_t)i, x.bytes[i]);
         lines.push_back("applied: " + key + ": " + who);
         for (const std::string& l : later) lines.push_back("not applied yet: " + key + " " + l);
+        if (f.count("evolution.from") || f.count("evolution.into"))
+            lines.push_back("note: " + key + " evolution.from and evolution.into add registry candidates; its stock "
+                            "paths stay");
     }
     return lines;
 }
@@ -332,7 +605,8 @@ void fill_wide_paths() {
 }
 
 void fill() {
-    for (uint32_t o = 0; o < CONTENT_OFF_SLOT_BONES; o += 4) psx_mod_write_word(A + o, 0);
+    /* The tables and the slots: a fill (boot, or a block from another pack set) starts with nothing bound. */
+    for (uint32_t o = 0; o < CONTENT_OFF_REGISTRY_HASH; o += 4) psx_mod_write_word(A + o, 0);
 #define EXE_TABLE(T, rows) copy_guest(A + CONTENT_OFF_##T, CONTENT_SRC_##T, (rows) * CONTENT_STRIDE_##T)
     EXE_TABLE(EVO_REQ, CONTENT_N_STOCK);
     EXE_TABLE(RAISE, CONTENT_N_STOCK);
@@ -353,7 +627,22 @@ void fill() {
 #undef OVL_TABLE
     const int roster = dw_roster_write_rows();
     fill_wide_paths();
-    const std::vector<std::string> lines = apply_overrides();
+    std::vector<std::string> lines = apply_overrides();
+    /* The slots: the values stock and the active roster leave unused (spec 2). Today that is 180-254, the slot table's
+     * 75 rows; a value with a row written past the stock count is reserved, never bound. */
+    std::vector<bool> used(CONTENT_N_ROWS, false);
+    std::string reserved;
+    for (uint32_t v = CONTENT_N_STOCK; v < CONTENT_N_ROWS; ++v)
+        for (uint32_t i = 0; i < DD_ROW && !used[v]; ++i)
+            if (psx_mod_read_byte(A + CONTENT_OFF_DIGIMON_DATA + v * DD_ROW + i)) {
+                used[v] = true;
+                reserved += " " + std::to_string(v);
+            }
+    const uint32_t n_free = slot_reset(g_slots, used);
+    lines.push_back("slots: " + std::to_string(n_free) + " free Digimon values (" + std::to_string(CONTENT_N_STOCK) + "-" +
+                    std::to_string(CONTENT_N_STOCK + CONTENT_N_SLOTS - 1) + ")" +
+                    (reserved.empty() ? "" : "; ERROR: rows past the stock count are written, reserved:" + reserved));
+    if (!reserved.empty()) psx_mod_counter_add("content.slot.reserved", 1);
     for (uint32_t i = 0; i < 32; ++i) psx_mod_write_byte(A + CONTENT_OFF_REGISTRY_HASH + i, g_hash[i]);
     g_radius_seen = psx_mod_read_half(STOCK_RADIUS0);
     std::string t = std::string("filled: stock rows") + (roster ? ", the Expanded Roster's rows" : "") +
@@ -382,6 +671,9 @@ void ensure_filled() {
 void content_activate() {
     std::lock_guard<std::mutex> lock(g_mu);
     g_active = g_filled = false;
+    content_slots_set_digimon(nullptr);
+    g_entries.clear();
+    g_edges.clear();
     g_reg = {};
     g_text = g_fill_text = "";
     if (dw15_live) {
@@ -409,6 +701,8 @@ void content_activate() {
         ContentReport rep;
         rep.stock_source = source;
         content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep);
+        std::string edges;
+        build_slots(&edges);
         uint8_t folder[32], cat[40];
         folder_sha256(path, folder);
         const uint64_t h = content_registry_hash(&g_reg);
@@ -417,10 +711,13 @@ void content_activate() {
         psx_sha256_compute(cat, sizeof cat, g_hash);
         std::vector<char> text(16384);
         content_report_text(&rep, text.data(), text.size());
+        std::string report = text.data();
+        if (!report.empty() && report.back() != '\n') report += '\n';
         char hb[24];
         std::snprintf(hb, sizeof hb, "%016llx", (unsigned long long)h);
         g_text = std::string("packs folder: ") + (path[0] ? path : "(none)") + "\n" + source + "\nregistry hash " + hb +
-                 ", folder sha256 " + hex(folder, 32) + ", arena hash " + hex(g_hash, 8) + "\n" + text.data();
+                 ", folder sha256 " + hex(folder, 32) + ", arena hash " + hex(g_hash, 8) + "\n" + report + edges +
+                 std::to_string(g_entries.size()) + " pack Digimon for the slots\n";
         g_active = true;
         plan_log(g_text.substr(0, g_text.size() && g_text.back() == '\n' ? g_text.size() - 1 : g_text.size()));
     } catch (const std::exception& ex) {
@@ -431,12 +728,78 @@ void content_activate() {
 
 void content_heap_entry(struct CPUState*, uint32_t) { ensure_filled(); }
 
+/* ---- the slot sweep and the `content slot` debug command ---------------------------------------------------------
+ * The sweep runs at every map load, after the new map's records are placed (loadMap calls loadMapCollisionData right
+ * after loadMapEntities, src/main/map.c:4072-4081): a function override that always declines, so the stock body runs.
+ * An override is consulted by the dispatcher before every backend, and by the interpreter's jal resolution
+ * (func_override.h); loadMap reaches it by jal. So the old map's records are no longer counted and the new map's are. */
+#define LOAD_MAP_COLLISION 0x800C0A90u  /* loadMapCollisionData (a #define: gen_content_core.py check_hooked reads it) */
+
+int ov_map_loaded(struct CPUState*) {
+    DW_HOOK_COUNT("content.hook.mapload");  /* which backend made the call (verify_content.py slots_free) */
+    if (!g_active || !g_filled) return 0;
+    for (const std::string& l : slot_sweep(g_slots)) plan_log(l);
+    return 0;
+}
+
+/* `content slot bind <key>...` runs on the debug server's thread: the binds are queued and made at the next VBlank, on
+ * the emulation thread, and their results logged for `content slot log`. */
+std::mutex g_slot_mu;
+std::vector<std::string> g_slot_queue;
+std::string g_slot_log;
+
+void slot_queue_run() {
+    std::vector<std::string> q;
+    {
+        std::lock_guard<std::mutex> lock(g_slot_mu);
+        q.swap(g_slot_queue);
+    }
+    std::string out;
+    for (const std::string& key : q) {
+        std::string why;
+        const uint32_t e = entry_index_of(key);
+        const int v = e ? slot_bind(g_slots, e, &why) : -1;
+        out += "bind " + key + (v >= 0 ? " -> " + std::to_string(v) : " refused: " + (e ? why : "not a pack Digimon")) +
+               "\n";
+    }
+    std::lock_guard<std::mutex> lock(g_slot_mu);
+    g_slot_log += out;
+}
+
+std::string slot_command(std::istringstream& in) {
+    std::string verb, arg;
+    in >> verb;
+    if (verb == "bind") {
+        std::lock_guard<std::mutex> lock(g_slot_mu);
+        while (in >> arg) g_slot_queue.push_back(arg);
+        return "queued " + std::to_string(g_slot_queue.size()) + "\n";
+    }
+    if (verb == "log") {
+        in >> arg;
+        std::lock_guard<std::mutex> lock(g_slot_mu);
+        const size_t from = arg.empty() ? 0 : std::stoul(arg);
+        return from < g_slot_log.size() ? g_slot_log.substr(from) : std::string();
+    }
+    if (!verb.empty()) return "usage: slot [bind <key>... | log [from]]\n";
+    uint32_t bound = 0, reserved = 0;
+    for (uint32_t i = 0; i < CONTENT_N_SLOTS; ++i) {
+        const uint32_t row = A + CONTENT_OFF_SLOT_TABLE + i * CONTENT_SLOT_ROW;
+        bound += psx_mod_read_word(row) != 0;
+        reserved += (psx_mod_read_byte(row + 6) & CONTENT_SLOT_RESERVED) != 0;
+    }
+    std::lock_guard<std::mutex> lock(g_slot_mu);
+    return "slots " + std::to_string(CONTENT_N_SLOTS) + " bound " + std::to_string(bound) + " reserved " +
+           std::to_string(reserved) + " entries " + std::to_string(g_entries.size()) + " queued " +
+           std::to_string(g_slot_queue.size()) + "\n";
+}
+
 void content_vblank() {
     if (!g_active) return;
     if (!g_filled) {
         if (psx_mod_game_started()) ensure_filled();
         return;
     }
+    slot_queue_run();
     /* cheats.txt's "Shrink your own collision box" writes the old copy's DIGIMON_DATA[0].radius, which nothing reads
      * any more: carry a change of it into the live row. */
     const uint16_t r = psx_mod_read_half(STOCK_RADIUS0);
@@ -631,7 +994,12 @@ int content_command(const char* args, char* reply, int cap) {
         std::lock_guard<std::mutex> lock(g_mu);
         std::istringstream in(args ? args : "");
         std::string verb, arg;
-        in >> verb >> arg;
+        in >> verb;
+        if (verb == "slot") {
+            std::snprintf(reply, (size_t)cap, "%s", slot_command(in).c_str());
+            return 0;
+        }
+        in >> arg;
         std::string out;
         const auto page = [&](const std::string& s) {
             const size_t from = arg.empty() ? 0 : std::stoul(arg);
@@ -662,7 +1030,8 @@ int content_command(const char* args, char* reply, int cap) {
         } else if (verb == "evo") {
             out = evo_command(arg);
         } else {
-            out = "usage: report [from] | keys [from] | get <key> | evo [+<states> | run | @<from>]\n";
+            out = "usage: report [from] | keys [from] | get <key> | evo [+<states> | run | @<from>] | "
+                  "slot [bind <key>... | log [from]]\n";
         }
         std::snprintf(reply, (size_t)cap, "%s", out.c_str());
         return 0;
@@ -675,7 +1044,55 @@ int content_command(const char* args, char* reply, int cap) {
 
 int dw_content_ready(void) { return g_active && g_filled; }
 
+/* The chooser's registry candidates for species `current` (Ruling M'): the entries whose evolution.from names it and
+ * its own evolution.into, in key order. A stock target carries its id (its rows are the arena's); a pack target its
+ * entry index, its bound value or -1, and its level, name and requirements from the registry. None without packs. */
+int dw_content_evo_edges(int32_t current, DwEvoEdge* out, int cap) {
+    if (!g_active || !g_filled || g_edges.empty()) return 0;
+    try {
+        const auto it = g_edges.find(key_of(current));
+        if (it == g_edges.end()) return 0;
+        int n = 0;
+        for (const std::string& key : it->second) {
+            if (n >= cap) break;
+            DwEvoEdge& e = out[n];
+            std::memset(&e, 0, sizeof e);
+            const int s = stock_id(key);
+            if (s >= 0) {
+                e.id = s, e.stock = 1;
+                ++n;
+                continue;
+            }
+            e.entry = entry_index_of(key);
+            if (!e.entry) continue;
+            const Fields f = fields_of(*g_entries[e.entry - 1]);
+            e.id = slot_of(g_slots, e.entry);
+            e.level = (uint8_t)level_of(f);
+            display_name(f, e.name);
+            uint8_t req[28];
+            std::memset(req, 0xFF, 26);
+            req[26] = req[27] = 0;
+            encode_req(f, e.level, req);
+            for (int i = 0; i < DW_REQ_COUNT; ++i) e.req[i] = (int16_t)(req[2 * i] | req[2 * i + 1] << 8);
+            e.flags = req[26];
+            ++n;
+        }
+        return n;
+    } catch (...) {
+        return 0;
+    }
+}
+
+int dw_content_slot_bind_entry(uint32_t entry) { return g_active && g_filled ? content_slot_bind(entry) : -1; }
+
+void dw_content_slot_ref(int32_t value, int delta) {
+    if (g_active && g_filled && value >= 0 && value < (int32_t)CONTENT_N_ROWS) content_slot_ref((uint8_t)value, delta);
+}
+
 PSX_MOD_CONSTRUCTOR(dw_content_register) {
+    /* loadMapCollisionData's first four words on the stock disc. */
+    static const uint32_t g_map_loaded[] = {0x10000009u, 0x00002821u, 0x80830000u, 0x24820001u};
+    psx_mod_register_function_override("dw.content:map_loaded", LOAD_MAP_COLLISION, ov_map_loaded, g_map_loaded, 4, 0);
     psx_mod_register_activation_plugin("dw.content", content_activate);
     psx_mod_register_function_entry_plugin("dw.content", HEAP_INIT, content_heap_entry);
     psx_mod_register_function_entry_plugin("dw.content", TICK_CONDITIONS, evo_tick);

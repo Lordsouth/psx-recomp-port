@@ -1433,8 +1433,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `DIGIMON_DATA` row), weight and `raise.*` (`RaiseData`, `item_take_distance` at `[id - 1]`), `gains.*` and
   `training_anims.*`. The merged move list is checked first: the row's moves, its finisher (the last entry when it
   is 0x3A-0x70), and what the override sets must fit the 16 bytes, or the whole override of that Digimon is refused
-  and reported. Fields a later task writes (model, texture, voice: Task 8; evolution: Task 6; stats, lifespan, egg,
-  starter: part 4; chart: part 2) are listed as "not applied yet", never taken silently. `overrides`: Agumon's radius
+  and reported. Evolution fields: `requirements` go into the stock `EVO_REQ` row, `from` and `into` become the
+  chooser's registry candidates (Task 7, "Rotating slots" below). Fields a later task writes (model, texture, voice:
+  Task 8; stats, lifespan, egg, starter: part 4; chart: part 2) are listed as "not applied yet", never taken silently. `overrides`: Agumon's radius
   and a name ending in a pair applied, Greymon's 16 moves with his finisher refused.
 - **Savestates.** `dw.core` is `save_compatibility = "isolated"` (Task 5 fix round 1, Ruling K; Task 4 had
   "shared"). The slot namespace follows the plan fingerprint, which holds the packs folder's content hash, so a slot
@@ -1511,9 +1512,11 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   table is the stock-format copy's row t-1 (types 1-128), its non-negative `from` and `to` ids in order and 0xFF after
   them; type 0 and types 129-254 have no path. Stock skips a -1 slot anywhere in a list, so dropping the holes keeps
   every answer. The stock-format copy itself is unchanged (the chart still reads it), and chooser_parity checks the
-  two agree after the fill. Until Part 2, only the stock-format copy is the source: a pack cannot write paths yet.
+  two agree after the fill. A bound slot's row is written by its binding (Task 7); a pack's other evolution edges stay
+  in the registry and reach the chooser as candidates.
 - **The model.** `dw_evo_choose()` is the one chooser: the replacements call it with `$a0` and `$v0`, the Evolution
-  Guide (`dw_evo_model`) with the partner's type and level. The guide shows up to 8 targets. It no longer decodes
+  Guide (`dw_evo_model`) with the partner's type and level. The guide shows the wide row's targets and, since Task 7, the registry's (up to
+  40 in all). It no longer decodes
   table bases from the chooser code: the arena is the only place the tables live, and a data patch of a stock row
   (Evolution Unbound, the roster's wiring) reaches it through the fill. With the arena not filled (1.5) the guide
   reports nothing, as before.
@@ -1562,6 +1565,96 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - **Results.** Every state equal, roster off and on; the stock body never handled a native call nor the replacement
     a stock one. The override's own phase counter reads `.interp` for an interpreted caller and `.other` for a shard
     caller (the shard's jal leaves through the dispatcher); the entry hook names the caller's backend.
+
+#### Rotating slots (Task 7)
+
+- **What.** The byte values stock and the active roster leave unused are slots, each bound to a registry entry (a
+  pack Digimon) while the game needs it. `content/content_slots.{h,cpp}` is the allocator over a `SlotTable`
+  descriptor: where the slot rows live, which values it has, a fill function (what to write when a value is bound) and
+  a scan function (where the game keeps the references). Items and map rows (parts 7-8) get their own descriptor,
+  not new allocator code. `dw_content.cpp` registers the Digimon table.
+- **State in guest memory.** A slot row is 8 B in the arena's slot table (75 rows, values 180-254): u32 `entry_index`
+  (1-based into the pack Digimon in key order; 0 free), u16 `refs`, u8 flags (0x80 reserved), u8 0. The rows a
+  binding writes are in the arena too, so savestates, rewind and netplay carry every binding. Host side there is only
+  what the immutable registry gives: the entry list and the evolution edges (below), rebuilt at activation. No layout
+  change: the slot table, bones (75 × 128 B) and model names (75 × 16 B) were already in Task 4's layout.
+- **Which values.** At the fill, after the roster's rows and the overrides, every value from 180 up with a nonzero
+  `DIGIMON_DATA` row is marked reserved and never bound; the report says `slots: 75 free Digimon values (180-254)`,
+  and names any reserved value as an ERROR (none today: the roster writes up to 114). The fill clears the slot table,
+  so a boot, or a block refilled from another pack set, starts with nothing bound.
+- **A binding** (`content_slot_bind`, `fill_slot`) clears and writes every row of the value:
+  - `DIGIMON_DATA`: name, bone count, radius, height, type, level, special, drop item and chance, moves and finisher
+    (through the overrides' `plan_entry`, so the merged-move check is the same);
+  - skeleton and MMD name: for a `stock:model/<name>` key, the lowest stock id whose `MMD_NAMES` string is that name
+    lends its bone list and name, copied into the slot's own bones and name rows; `SKELETONS[v]` and `MMD_NAMES[v]`
+    point at them, and the bone count and `ORIGINAL_TYPES` row are the lender's;
+  - `VBALL_SOUND` from a `stock:voice/` key's Digimon;
+  - `RAISE` and weight, `EVO_GAINS` (target = v), `EVO_REQ`, the wide path row (its stock `from` and `into` ids, up to
+    8 each), `ITEM_TAKE_DISTANCE` at [v - 1] (default 10), `TRAIN_ANIM` and `TRN2_ANIM`.
+  - Not written: the battle banner glyphs and cup icons (`STD_GLYPH`, `STD_ICONS`), the chart (`EVOCHART`, part 2),
+    `VS_REMAP`. A pack's own model or voice file and every texture are Task 8's; until then such a binding reports
+    "not applied yet". The `ORIGINAL_TYPES` row is read by nothing while `getOriginalType`'s `slti 0xB1` is held at
+    stock (Task 4); it goes live when Task 8 or the EFE work replaces that path.
+  - A second bind of a bound entry returns its value. The plan log says `bound <key> to <v>`.
+- **The reference rule.** `refs(v)` is the number of places in guest memory naming v, and it is *recounted*, never
+  kept by paired +1/-1 events: one hook instead of ten, and nothing to drift over a missed unload, a savestate or
+  rewind. The places (`scan_refs`):
+  - the partner's species, `PARTNER_ENTITY.type` (0x801557A8);
+  - each map record of the current map, `MAP_DIGIMON_TABLE[0..7].typeId` (0x8013CB50, 0xC4 B, -1 none);
+  - each entity on the map or in battle, `ENTITY_TABLE[2..9]->type`: the battle participants are these and the
+    partner;
+  - each script-loaded model, `LOADED_DIGIMON_MODELS[0..7]` (0x801BE7EC; `LOAD_DIGIMON`). `SET_DIGIMON` succeeds only
+    on a map record of the same type (`scriptSetDigimon`), so a map record covers it;
+  - the pending evolution target, `EVOLUTION_TARGET` (0x80134E50).
+- **The sweep** recounts and frees every bound value with no reference. It runs at every map load, after the new
+  map's records are placed and before its collision: `loadMap` calls `loadMapCollisionData` (0x800C0A90) right after
+  `loadMapEntities` (`src/main/map.c:4072-4081`), and `dw.content:map_loaded` is a function override on it that always
+  declines, so the stock body runs. An override is consulted by the dispatcher before every backend and by the
+  interpreter's jal resolution (Task 6 above). `loadMap` has no core patch and runs from its static body, whose jal
+  is a CPS return into the dispatcher (`generated/`: `cpu->pc = 0x800C0A90u; return;`), so it reaches the override
+  too. So the old map's records are no longer counted and the new map's are, and a binding whose last reference
+  ended mid-map stays until the next map load: a model in flight is never invalidated. A freed value's rows stay
+  as they were until it is bound again. No `game.toml` entry is needed (no regenerate), and `check_hooked` now lists
+  it among the overridden functions (14).
+  - The map's `MAPHEAD` section runs `LOAD_DIGIMON` and `SET_DIGIMON` after `loadMap` returns (GAME.md §3.2), so a
+    model a script loads on arrival is not yet counted at that map's sweep. Nothing in Part 1 can make a script name
+    a slot; part 8's map scripts must bind by key when they run.
+  - `content_slot_ref(v, delta)` adjusts `refs` for a reference the port itself makes between sweeps: the chooser's
+    win (below) refs the pending target. The next sweep's recount replaces it.
+  - **The assert.** A place naming a value in the slot range that is not bound breaks the rule: the sweep logs it
+    and counts `content.slot.unbound_ref`, every build (the check costs one compare). The slot tests require it 0.
+- **Exhaustion** is a loud error: when no value is free the bind is refused (-1), the plan log says `ERROR: all 75
+  Digimon slots are bound; <key> is not bound and nothing was overwritten`, and `content.slot.exhausted` counts it.
+  A bound value is never reused. The chooser then picks nothing (no evolution) rather than another target.
+- **1.5.** Under dw15 the plugin is inert before it allocates, and the overrides are package-gated under `dw.core`,
+  which gives way: no slot binds, no sweep runs.
+- **The registry's evolution edges (Ruling M').** Pack evolution data stays in the registry, and the native chooser
+  reads it:
+  - at activation `build_slots` makes, for every source key, the candidate keys: each entry (pack Digimon or stock
+    override) whose merged `evolution.from` names the source, and the source's own merged `evolution.into`, sorted by
+    key, each once; more than 32 is reported in the activation text;
+  - `dw_evo_choose` takes the species' wide row first, then `dw_content_evo_edges` (In-Training, Rookie and Champion
+    only: the Fresh chooser is a fixed mapping), skipping any species already a candidate (a repeat would add its
+    stats to the Rookie and Champion mean twice). A stock target among them is scored from the arena's rows; a pack
+    Digimon from the registry: level, name, and requirements encoded by `encode_req`, the same encoder that writes a
+    slot's `EVO_REQ` row (HP and MP /10 except for a Rookie target, whose stats are flags; `previous_form` is a stock
+    id, a bound value or -1);
+  - a pack Digimon is never raised for the raised rule (the card's flags are by byte value). Stock
+    `setDigimonRaised` sets nothing for a type of 63 or more (GAME.md §8.9), and the roster's replacement maps no
+    species past 145 to a flag (`dw_raised_trigger`), so evolving into a slot writes no trigger;
+  - the game's own call (`replace`, `bind` = 1) binds a winning unbound pack Digimon on the spot, refs it as the
+    pending target and returns the value; `tickConditions` stores it in `EVOLUTION_TARGET`. The Evolution Guide calls
+    the same chooser with `bind` = 0: it shows the same candidates and pick, an unbound one as
+    `DW_EVO_UNBOUND(entry)` (-1 - entry), and writes nothing;
+  - a stock override's `evolution.requirements.*` is written into that Digimon's `EVO_REQ` row at the fill; its
+    `from` and `into` add candidates, the stock paths stay;
+  - `content_schema`'s caps for `evolution.from` and `into` are 32 (were the stock 5 and 6).
+  - With no packs there are no edges and `dw_content_evo_edges` returns at once: `chooser_parity` is unchanged.
+- **Debug command** `content slot` (counts), `content slot bind <key>...` (queued, made at the next VBlank on the
+  emulation thread) and `content slot log [from]` (the results, paged).
+- **Tests** (`tools/verify_content.py`, the test pack `packs/dw.test` copied into `<exe>/mods/packs` for the run):
+  `slots_bind`, `slots_free`, `savestate_slots`, `exhaust` (a 76-Digimon pack generated in the run's folder) and
+  `slots_evolve`; results in the Task 7 report.
 
 ---
 

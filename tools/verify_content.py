@@ -17,6 +17,13 @@
              core on with native overlay code off (before the rebuild), core on with it (after).
   chooser_parity  [--roster] every evolution chooser's native answer against the stock body's over 2,000+ partner
              states, then the game's own decisions on both backends (docs/INTERNALS.md 3.6, "Native choosers").
+  Rotating slots (docs/INTERNALS.md 3.6, "Rotating slots"), with packs/dw.test copied into build/mods/packs:
+  slots_bind       binding the tester fills every row, each equal to its digimon.toml encoded here from the disc.
+  slots_free       the partner holds its slot over a map load; changed away, the next map load frees it.
+  savestate_slots  a slot bound after a savestate is unbound when it loads; binding again gives the same rows.
+  exhaust          a generated 76-Digimon pack: 75 bind, the 76th is refused loudly and nothing changes.
+  slots_evolve     Koromon at the decision hour picks the tester through a registry edge and binds it (Ruling M');
+                   the Evolution Guide shows it first, binding nothing.
 
   py -3.12 tools/verify_content.py parity [--roster] --seed <card dir> --port 7520
 """
@@ -694,9 +701,377 @@ def chooser_parity(a):
     return r.finish("chooser_parity" + (" --roster" if a.roster else ""))
 
 
+# ---- rotating slots (docs/INTERNALS.md 3.6, "Rotating slots") ---------------------------------------------------------
+TEST_PACK = os.path.join(ROOT, "packs", "dw.test")
+TESTER = "dw.test:digimon/tester"
+SLOTS = L["CONTENT_OFF_SLOT_TABLE"] + ARENA
+FIRST_SLOT, N_SLOTS = L["CONTENT_N_STOCK"], L["CONTENT_N_SLOTS"]
+PARTNER_TYPE, EVO_TARGET = 0x801557A8, 0x80134E50
+KOROMON = 2
+# Every per-species table a bind writes: (name, rows of one value as (offset, length) from the value).
+SLOT_TABLES = ["DIGIMON_DATA", "RAISE", "EVO_GAINS", "EVO_REQ", "EVO_PATHS", "TRAIN_ANIM", "TRN2_ANIM", "SKELETONS",
+               "MMD_NAMES", "ORIGINAL_TYPES", "VBALL_SOUND"]
+
+
+def install_packs(a, packs):
+    """packs: {folder name: source dir}, copied into <build>/mods/packs; returns the cleanup."""
+    root = os.path.join(a.build, "mods", "packs")
+    if os.path.isdir(root) and os.listdir(root):
+        raise SystemExit("this mode needs an empty packs folder: %s holds %s" % (root, os.listdir(root)))
+    for name, src in packs.items():
+        shutil.copytree(src, os.path.join(root, name))
+
+    def cleanup():
+        shutil.rmtree(root, ignore_errors=True)
+    return cleanup
+
+
+def slot_rows(g, v):
+    """Every row a bind writes for value v, plus its slot table row, bones and model name: {name: bytes}."""
+    out = {t: g.d.read(ARENA + L["CONTENT_OFF_" + t] + v * L["CONTENT_STRIDE_" + t], L["CONTENT_STRIDE_" + t])
+           for t in SLOT_TABLES}
+    out["ITEM_TAKE"] = g.d.read(ARENA + L["CONTENT_OFF_ITEM_TAKE"] + v - 1, 1)
+    i = v - FIRST_SLOT
+    for t in ("SLOT_BONES", "SLOT_MODEL_NAMES", "SLOT_TABLE"):
+        out[t] = g.d.read(ARENA + L["CONTENT_OFF_" + t] + i * L["CONTENT_STRIDE_" + t], L["CONTENT_STRIDE_" + t])
+    return out
+
+
+def slot_table(g):
+    """[(value, entry_index, refs, flags)] for all 75 rows."""
+    b = g.d.read(SLOTS, N_SLOTS * 8)
+    return [(FIRST_SLOT + i,) + struct.unpack_from("<IHB", b, i * 8) for i in range(N_SLOTS)]
+
+
+def bind(r, keys, timeout=30):
+    """`content slot bind` (made at the next VBlank): {key: value or the refusal text}."""
+    at = len(r.slot_log())
+    for k in range(0, len(keys), 20):                          # 1 KiB of arguments a message
+        got = r.cmd("slot bind " + " ".join(keys[k:k + 20]))
+        if not got.startswith("queued"):
+            raise RuntimeError("slot bind: %s" % got)
+    end = time.time() + timeout
+    while time.time() < end:
+        lines = r.slot_log()[at:].splitlines()
+        if len(lines) >= len(keys):
+            out = {}
+            for ln in lines:
+                m = re.match(r"bind (\S+) (?:-> (\d+)|refused: (.*))$", ln)
+                out[m.group(1)] = int(m.group(2)) if m.group(2) else m.group(3)
+            return out
+        time.sleep(0.1)
+    raise RuntimeError("the binds were never made (%s)" % r.slot_log()[at:])
+
+
+def slot_log(r):
+    text = ""
+    for _ in range(1000):
+        part = r.cmd("slot log %d" % len(text))
+        if not part:
+            return text
+        if part.startswith("usage:"):
+            raise RuntimeError("no `content slot` command: %s" % part.strip())
+        text += part
+    raise RuntimeError("`content slot log` never ended")
+
+
+Run.slot_log = slot_log
+
+
+def expected_tester(disc, v):
+    """The tester's rows at value v, encoded here from its digimon.toml and the disc (independent of the plugin):
+    docs/CONTENT.md's field table, include/dw/params.h, partner.h and evl.h."""
+    import tomllib
+    t = tomllib.load(open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), "rb"))
+    levels = ["fresh", "in_training", "rookie", "champion", "ultimate"]
+    specials = ["fire", "battle", "air", "earth", "ice", "mech", "filth"]
+    level = levels.index(t["level"]) + 1
+    agumon = disc.ex(L["CONTENT_SRC_DIGIMON_DATA"] + AGUMON * DD_STRIDE, DD_STRIDE)  # the model's owner (AGUM.MMD)
+    bones = struct.unpack_from("<i", agumon, 20)[0]
+    sp = [specials.index(s) for s in t["special"]] + [0xFF] * (3 - len(t["special"]))
+    moves = t["moves"] + [t["finisher"]]
+    dd = (t["name"].encode().ljust(20, b"\0") + struct.pack("<ihhBB3BBB", bones, t["radius"], t["height"],
+          ["data", "vaccine", "virus"].index(t["type"]) + 1, level, *sp, t["drop_item"], t["drop_chance"])
+          + bytes(moves + [0xFF] * (16 - len(moves))) + b"\0")
+    ra = t["raise"]
+    raise_ = (bytes([h & 0xFF for h in ra["hunger_hours"]] + [0xFF] * (8 - len(ra["hunger_hours"])))
+              + struct.pack("<BBBBhBBBBBBBBhhh", ra["energy_cap"], ra["energy_threshold"], ra["energy_usage"], 0,
+                            ra["poop_timer"], 0, 0, ra["poop_size"], ra["favorite_food"], ra["sleep_cycle"],
+                            ra["favored_region"], ra["training_type"], t["weight"], ra["view_x"], ra["view_y"],
+                            ra["view_z"]))
+    gn = t["gains"]
+    gains = struct.pack("<7h", gn["hp"], gn["mp"], gn["off"], gn["def"], gn["speed"], gn["brains"], v)
+    rq = t["evolution"]["requirements"]
+    names = ["previous_form", "hp", "mp", "off", "def", "speed", "brains", "care_mistakes", "weight", "discipline",
+             "happiness", "battles", "techs"]
+    stock = {"stock:digimon/koromon": KOROMON, "stock:digimon/greymon": GREYMON}
+    vals = []
+    for i, n in enumerate(names):
+        x = rq.get(n, -1)
+        if i == 0 and x != -1:
+            x = stock[x]
+        elif i in (1, 2) and x != -1 and level != 3:
+            x //= 10
+        vals.append(x)
+    flags = (0x10 if rq.get("care_mistakes_is_max") else 0) | (0x01 if rq.get("battles_is_max") else 0)
+    req = struct.pack("<13hBB", *vals, flags, 0)
+    fr = [stock[k] for k in t["evolution"]["from"]]
+    to = [stock[k] for k in t["evolution"]["into"]]
+    path = bytes(fr + [0xFF] * (8 - len(fr)) + to + [0xFF] * (8 - len(to)))
+    ta = t["training_anims"]
+    i = v - FIRST_SLOT
+    bones_at = ARENA + L["CONTENT_OFF_SLOT_BONES"] + i * L["CONTENT_STRIDE_SLOT_BONES"]
+    name_at = ARENA + L["CONTENT_OFF_SLOT_MODEL_NAMES"] + i * L["CONTENT_STRIDE_SLOT_MODEL_NAMES"]
+    skel = struct.unpack("<I", disc.ex(L["CONTENT_SRC_SKELETONS"] + AGUMON * 4, 4))[0]
+    mmd = struct.unpack("<I", disc.ex(L["CONTENT_SRC_MMD_NAMES"] + AGUMON * 4, 4))[0]
+    return {
+        "DIGIMON_DATA": dd, "RAISE": raise_, "EVO_GAINS": gains, "EVO_REQ": req, "EVO_PATHS": path,
+        "TRAIN_ANIM": bytes([ta["offense"], ta["offense_hit_frame"]]), "TRN2_ANIM": bytes([ta["mp"], ta["mp_hit_frame"]]),
+        "SKELETONS": struct.pack("<I", bones_at), "MMD_NAMES": struct.pack("<I", name_at),
+        "ORIGINAL_TYPES": disc.ex(L["CONTENT_SRC_ORIGINAL_TYPES"] + AGUMON * 2, 2),
+        "VBALL_SOUND": disc.ex(L["CONTENT_SRC_VBALL_SOUND"] + AGUMON, 1),
+        "ITEM_TAKE": bytes([ra["item_take_distance"]]),
+        "SLOT_BONES": disc.ex(skel, bones * 2).ljust(L["CONTENT_STRIDE_SLOT_BONES"], b"\0"),
+        "SLOT_MODEL_NAMES": disc.ex(mmd, 16).split(b"\0")[0].ljust(L["CONTENT_STRIDE_SLOT_MODEL_NAMES"], b"\0"),
+    }
+
+
+def slot_run(a, name, state="", packs=None):
+    cleanup = install_packs(a, packs or {"dw.test": TEST_PACK})
+    try:
+        r = Run(a, name, state)
+    except BaseException:
+        cleanup()
+        raise
+    r.cleanup = cleanup
+    return r
+
+
+def slot_finish(r, label):
+    try:
+        bad = r.counters().get("content.slot.unbound_ref", 0)
+        r.check(bad == 0, "no reference named an unbound value (content.slot.unbound_ref %d)" % bad)
+        dead = r.alive()
+        r.check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    try:
+        return r.finish(label)
+    finally:
+        r.cleanup()
+
+
+def slots_bind(a):
+    """Binding the test Digimon fills every row; its DIGIMON_DATA row (and every other) equals the encoding of its
+    digimon.toml, computed here from the file and the disc. A second bind gives the same value."""
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    r = slot_run(a, "slots_bind")
+    g, check = r.g, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "slots_bind")
+        rep = r.report()
+        check("1 pack Digimon for the slots" in rep and "slots: 75 free Digimon values (180-254)" in rep,
+              "the report: one pack Digimon, 75 free values 180-254")
+        check(all(e == 0 and f == 0 for _v, e, _r, f in slot_table(g)), "nothing is bound before the first bind")
+        got = bind(r, [TESTER, "dw.test:digimon/nope"])
+        v = got[TESTER]
+        check(v == FIRST_SLOT, "the tester is bound to the first free value (%s)" % v)
+        check(isinstance(got["dw.test:digimon/nope"], str), "an unknown key is refused (%s)" % got["dw.test:digimon/nope"])
+        if isinstance(v, int):
+            row = slot_table(g)[v - FIRST_SLOT]
+            check(row[1:] == (1, 0, 0), "its slot row: entry 1, refs 0, flags 0 (%s)" % (row[1:],))
+            want, have = expected_tester(disc, v), slot_rows(g, v)
+            for t in want:
+                check(have[t] == want[t], "%s row of %d equals the encoding of digimon.toml%s"
+                      % (t, v, "" if have[t] == want[t] else " (have %s, want %s)" % (have[t].hex(), want[t].hex())))
+            again = bind(r, [TESTER])[TESTER]
+            check(again == v and sum(1 for x in slot_table(g) if x[1]) == 1, "a second bind gives the same value (%s)"
+                  % again)
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            check("bound %s to %d" % (TESTER, v) in log, "the plan log says it was bound")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "slots_bind")
+
+
+def slots_free(a):
+    """The reference rule: the partner holds its slot across a map load; once the partner changes away the slot stays
+    bound until the next map load, which frees it. Counts the backend that ran the map-load sweep."""
+    r = slot_run(a, "slots_free")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "slots_free")
+        f.enter()
+        if g.partner_type != AGUMON:          # the tester borrows AGUM.MMD: the resident model must be that one
+            force(g, AGUMON)
+        check(g.partner_type == AGUMON, "the partner is Agumon (%d)" % g.partner_type)
+        fresh(g)
+        v = bind(r, [TESTER])[TESTER]
+        check(v == FIRST_SLOT, "the tester is bound to %s" % v)
+        c0 = r.counters()
+        g.d.write_bytes(struct.pack("<i", v), PARTNER_TYPE)      # the partner becomes the tester
+        g.advance(30)
+        g.warp(112 if g.current_screen != 112 else 106)
+        row = slot_table(g)[v - FIRST_SLOT]
+        check(row[1] == 1 and row[2] >= 1, "a map load with the tester as partner keeps it bound (entry %d, refs %d)"
+              % row[1:3])
+        g.d.write_bytes(struct.pack("<i", AGUMON), PARTNER_TYPE)  # the partner changes away
+        g.advance(30)
+        row = slot_table(g)[v - FIRST_SLOT]
+        check(row[1] == 1, "with nothing naming it, the slot stays bound until the next map load (entry %d)" % row[1])
+        g.warp(112 if g.current_screen != 112 else 106)
+        row = slot_table(g)[v - FIRST_SLOT]
+        c1 = r.counters()
+        d = {k: c1.get(k, 0) - c0.get(k, 0) for k in c1 if k.startswith("content.") and c1[k] != c0.get(k, 0)}
+        print("MEASURE counters over the two map loads: %s" % json.dumps(d, sort_keys=True), flush=True)
+        check(row[1] == 0 and row[2] == 0, "the next map load frees it (entry %d, refs %d)" % row[1:3])
+        check(d.get("content.slot.freed", 0) == 1, "one value freed (content.slot.freed %d)" % d.get("content.slot.freed", 0))
+        sweeps = sum(n for k, n in d.items() if k.startswith("content.hook.mapload."))
+        check(sweeps >= 2, "the sweep ran at each map load (%d calls: %s)" % (sweeps, {k.rsplit(".", 1)[1]: n for k, n
+              in d.items() if k.startswith("content.hook.mapload.")}))
+        log = open(r.log, encoding="utf-8", errors="replace").read()
+        check("freed Digimon value %d (%s)" % (v, TESTER) in log, "the plan log says it was freed")
+        again = bind(r, [TESTER])[TESTER]
+        check(again == v, "the freed value is bound again first (%s)" % again)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "slots_free")
+
+
+def savestate_slots(a):
+    """A slot bound after a savestate was made is unbound when that state loads; binding again gives the same rows."""
+    r = slot_run(a, "savestate_slots")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "savestate_slots")
+        f.enter()
+        g.savestate("save", 7)
+        before = slot_rows(g, FIRST_SLOT)
+        v = bind(r, [TESTER])[TESTER]
+        check(v == FIRST_SLOT, "bound after the save: %s" % v)
+        first = slot_rows(g, v)
+        g.savestate("load", 7)
+        g.advance(10)
+        check(all(e == 0 for _v, e, _r, _f in slot_table(g)), "after the load nothing is bound")
+        check(slot_rows(g, FIRST_SLOT) == before, "and value %d's rows are the saved ones again" % FIRST_SLOT)
+        check(r.counters().get("content.savestate_other_packs", 0) == 0, "the same pack set: no refill")
+        again = bind(r, [TESTER])[TESTER]
+        second = slot_rows(g, again) if isinstance(again, int) else {}
+        diff = [t for t in first if second.get(t) != first[t]]
+        check(again == v and not diff, "binding again gives value %s and identical rows%s"
+              % (again, "" if not diff else " (%s differ)" % diff))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "savestate_slots")
+
+
+def exhaust(a):
+    """A throwaway pack of 76 Digimon, generated here: 75 bind, the 76th is refused loudly and nothing is
+    overwritten."""
+    src = os.path.join(a.build, "verify_content", "exhaust_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    os.makedirs(os.path.join(src, "digimon"))
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.exhaust"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
+    keys = []
+    for i in range(76):
+        os.makedirs(os.path.join(src, "digimon", "e%02d" % i))
+        with open(os.path.join(src, "digimon", "e%02d" % i, "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(tester.replace('name = "Tester"', 'name = "Exhaust %02d"' % i))
+        keys.append("dw.exhaust:digimon/e%02d" % i)
+    r = slot_run(a, "exhaust", packs={"dw.exhaust": src})
+    g, check = r.g, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "exhaust")
+        check("76 pack Digimon for the slots" in r.report(), "the report: 76 pack Digimon")
+        got = bind(r, keys[:75])
+        check([got[k] for k in keys[:75]] == list(range(FIRST_SLOT, FIRST_SLOT + 75)),
+              "75 bind, to 180-254 in key order")
+        check([e for _v, e, _r, _f in slot_table(g)] == list(range(1, 76)), "every slot row is bound, entries 1-75")
+        snap = g.d.read(ARENA, L["CONTENT_OFF_REGISTRY_HASH"])
+        last = bind(r, keys[75:])[keys[75]]
+        check(isinstance(last, str) and "ERROR: all 75 Digimon slots are bound" in last,
+              "the 76th is refused: %s" % last)
+        check(r.counters().get("content.slot.exhausted", 0) == 1, "and counted (content.slot.exhausted)")
+        log = open(r.log, encoding="utf-8", errors="replace").read()
+        check("ERROR: all 75 Digimon slots are bound; %s is not bound" % keys[75] in log, "and said on the plan log")
+        after = g.d.read(ARENA, L["CONTENT_OFF_REGISTRY_HASH"])
+        changed = [o for o in range(0, len(snap), 4) if snap[o:o + 4] != after[o:o + 4]]
+        check(not changed, "nothing in the arena's tables or slots changed (%d words; first %s)"
+              % (len(changed), ["0x%05X" % o for o in changed[:6]]))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+    return slot_finish(r, "exhaust")
+
+
+def slots_evolve(a):
+    """Ruling M': a stock In-Training partner (Koromon) meeting the tester's requirements at the decision hour picks
+    the tester through a registry edge, and its slot is bound at that moment. Before the hour the Evolution Guide shows
+    the tester as the pick with nothing bound. The scene is not played (its model is Task 8's): a savestate made just
+    before the hour is loaded back."""
+    r = slot_run(a, "slots_evolve", '[[feature]]\npackage_id = "dw.evoguide"\nid = "evoguide"\nenabled = true\n')
+    g, f, check = r.g, r.f, r.check
+    from verify_evoguide import guide, wait_fresh_model
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "slots_evolve")
+        f.enter()
+        g.set("evo_timer", 0)
+        force(g, KOROMON)
+        check(g.partner_type == KOROMON, "the partner is Koromon (%d)" % g.partner_type)
+        fresh(g)
+        g.set("evo_timer", 0)
+        for at, val in ((P_BASE + 0x10, 900), (P_BASE + 0x12, 600), (P_BASE, 60), (P_BASE + 2, 50), (P_BASE + 4, 40),
+                        (P_BASE + 6, 30), (PARA + 0x52, 0), (PARA + 0x42, 50), (PARA + 0x28, 50), (PARA + 0x2A, 50),
+                        (PARA + 0x54, 0)):
+            g.d.write_bytes(struct.pack("<h", val), at)
+        guide(g, "open")
+        s = wait_fresh_model(g)
+        cands = [guide(g, "t %d" % i) for i in range(s["n"])]
+        print("MEASURE the guide: pick %d, candidates %s" % (s["pick"], [(c["t"], c["name"], c["pts"], c["score"])
+                                                              for c in cands]), flush=True)
+        tester = [c for c in cands if c["name"] == "Tester"]
+        check([c["t"] for c in cands[:2]] == [3, 17] and len(tester) == 1 and tester[0]["t"] < -1,
+              "the guide lists Koromon's stock targets, then the tester, unbound (%s)" % [c["t"] for c in cands])
+        check(tester and s["pick"] == tester[0]["t"] and tester[0]["pts"] == 4,
+              "the guide's pick is the tester, all four groups met (pick %d)" % s["pick"])
+        check(all(e == 0 for _v, e, _r, _f in slot_table(g)), "the guide bound nothing")
+        guide(g, "close")
+        g.savestate("save", 6)
+        g.set("evolution_target", -1)
+        g.set("evo_timer", 24)
+        chosen, row = -1, None
+        for _ in range(200):
+            g.advance(10)
+            t = struct.unpack("<h", g.d.read(EVO_TARGET, 2))[0]
+            if t != -1:
+                chosen, row = t, slot_table(g)[0]
+                break
+        check(chosen == FIRST_SLOT, "the game's own decision at the hour chose value %d (the tester's slot)" % chosen)
+        check(row is not None and row[1:3] == (1, 1),
+              "the tester was bound at that moment, refs 1 for the pending evolution target (%s)" % (row,))
+        c = r.counters()
+        check(c.get("content.chooser.handled.in_training", 0) >= 1, "the native In-Training chooser decided")
+        g.savestate("load", 6)
+        g.advance(10)
+        check(all(e == 0 for _v, e, _r, _f in slot_table(g)), "the savestate from before the hour: nothing bound")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "slots_evolve")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("parity", "hooks", "overrides", "perf", "chooser_parity"))
+    ap.add_argument("mode", choices=("parity", "hooks", "overrides", "perf", "chooser_parity", "slots_bind",
+                                     "slots_free", "savestate_slots", "exhaust", "slots_evolve"))
     ap.add_argument("--roster", action="store_true")
     ap.add_argument("--baseline", default=None, help="chooser_parity: an earlier run's chooser_parity.json to compare")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
@@ -711,7 +1086,8 @@ def main():
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
         return {"parity": parity, "hooks": hooks, "overrides": overrides, "perf": perf,
-                "chooser_parity": chooser_parity}[a.mode](a)
+                "chooser_parity": chooser_parity, "slots_bind": slots_bind, "slots_free": slots_free,
+                "savestate_slots": savestate_slots, "exhaust": exhaust, "slots_evolve": slots_evolve}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)
@@ -727,6 +1103,7 @@ content_system = "1.0"
 [override."stock:digimon/agumon"]
 radius = 77
 name = "%s"
+evolution.requirements.weight = 33
 
 [override."stock:digimon/greymon"]
 moves = [%s]
@@ -778,6 +1155,10 @@ def overrides(a):
               in rep, "Greymon's 16 moves with his finisher kept: refused whole, and said so")
         row = g.d.read(dd + AGUMON * DD_STRIDE, DD_STRIDE)
         check(struct.unpack_from("<h", row, 24)[0] == 77, "Agumon's live radius is 77")
+        req = g.d.read(ARENA + L["CONTENT_OFF_EVO_REQ"] + AGUMON * 28, 28)
+        stock_req = disc.ex(L["CONTENT_SRC_EVO_REQ"] + AGUMON * 28, 28)
+        check(struct.unpack_from("<h", req, 16)[0] == 33 and req[:16] + req[18:] == stock_req[:16] + stock_req[18:],
+              "Agumon's EVO_REQ row: weight 33 from evolution.requirements, the rest stock (%s)" % req.hex())
         check(row[:20] == (name + bytes(20))[:20], "Agumon's live name is %s (%s)" % (name.hex(), row[:20].hex()))
         stock = disc.ex(L["CONTENT_SRC_DIGIMON_DATA"] + GREYMON * DD_STRIDE, DD_STRIDE)
         check(g.d.read(dd + GREYMON * DD_STRIDE, DD_STRIDE) == stock, "Greymon's live row is the stock row")

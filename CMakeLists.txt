@@ -50,6 +50,7 @@ set(_dw_codegen_setup
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_content.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_schema.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_registry.cpp"
+                          "${CMAKE_CURRENT_SOURCE_DIR}/content/content_slots.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_stock.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_text.cpp")
 if(PSX_RECOMP_UI)

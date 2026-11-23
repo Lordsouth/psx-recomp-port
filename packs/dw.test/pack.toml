@@ -1,0 +1,9 @@
+# The port's test pack (docs/CONTENT.md; tools/verify_content.py copies it into <game folder>/mods/packs for its runs).
+# It holds no game data: every asset is a stock key. Debug builds only.
+format = 1
+id = "dw.test"
+name = "Test pack"
+version = "1.0.0"
+author = "DigimonWorldVanilla"
+content_system = "1.0"
+load_after = []

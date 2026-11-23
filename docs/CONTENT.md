@@ -230,9 +230,11 @@ radius = 90
   `moves` on a Digimon that keeps its finisher, or a `finisher` on one with 16 moves, refuses that Digimon's whole
   override, and the mod report says why.
 - In the game today, overrides of stock Digimon write `name`, `radius`, `height`, `type`, `level`, `special`,
-  `drop_item`, `drop_chance`, `moves`, `finisher`, `weight`, `raise`, `gains` and `training_anims`. The mod report lists
-  any other field it was given as not applied yet: `model`, `texture` and `voice`, `evolution`, `stats`, `lifespan`,
-  `egg`, `starter` and `chart` come with later parts. An override of a pack's own Digimon applies once slots exist.
+  `drop_item`, `drop_chance`, `moves`, `finisher`, `weight`, `raise`, `gains`, `training_anims` and
+  `evolution.requirements`; `evolution.from` and `evolution.into` add evolution candidates (see `[evolution]`). The mod
+  report lists any other field it was given as not applied yet: `model`, `texture` and `voice`, `stats`, `lifespan`,
+  `egg`, `starter` and `chart` come with later parts. An override of a pack's own Digimon applies when that Digimon is
+  given a slot (Slots, below).
 - One bad field refuses that whole `[override."<key>"]` table; the pack's other overrides and content still load.
   So does a key that does not resolve, or one of a type that cannot be overridden yet (only `digimon` today).
 - Two packs overriding the same field of the same content are both reported, every time, in one line that names them
@@ -304,15 +306,33 @@ on. An animation id of `0x2E + n` (46 + n) plays the Digimon's move `n`.
 
 | Field | Range | Where |
 |---|---|---|
-| `from` | 0-5 Digimon keys | `EvolutionPath.from` (`int8[5]`, `evl.h:41`). |
-| `into` | 0-6 Digimon keys | `EvolutionPath.to` (`int8[6]`, `evl.h:42`). Loops are allowed, as in the game. |
+| `from` | 0-32 Digimon keys | The Digimon that can evolve into this one. The stock table has `EvolutionPath.from` (`int8[5]`, `evl.h:41`); a pack's list is read by the port and has no such limit. |
+| `into` | 0-32 Digimon keys | The Digimon this one can evolve into. The stock table has `EvolutionPath.to` (`int8[6]`, `evl.h:42`); a pack's list has no such limit. Loops are allowed, as in the game. |
 | `[evolution.requirements]` | see below | `EvoRequirements` (28 B, `evl.h:45-61`), how the game scores this Digimon as a target (GAME.md §8.9). |
 
 The game no longer chooses evolutions with its own code: the content system's native choosers do, with the stock
-rules and quirks, over paths of up to 8 targets and ids up to 254 (the stock code held ids in an int8, so nothing past
-127 could be chosen). The counts above are still the stock ones; evolution fields of a pack are not applied yet.
+rules and quirks, over ids up to 254 (the stock code held ids in an int8, so nothing past 127 could be chosen).
 
-Every requirement is optional. A field left out is not checked (the game's -1).
+**How a pack's evolutions are chosen.** When a Digimon reaches an evolution hour, its candidates are its stock targets
+first, in the game's order, then the pack candidates in key order: every Digimon whose `from` names it, and its own
+`into`. Each Digimon is a candidate once. Every candidate is scored by the game's own rules, a pack Digimon by its
+`[evolution.requirements]`, and the winner is picked as the game picks. A pack Digimon that wins is given a slot at
+that moment (Slots, below). Up to 32 pack candidates are considered for one Digimon, the first 32 in key order; the
+mod report says when a Digimon has more. Things to know:
+
+- **A Fresh Digimon evolves by the game's fixed rule** (Botamon into Koromon and so on), never by scores, so naming a
+  Fresh Digimon in `from` has no effect.
+- **A tie keeps the earlier candidate.** The In-Training chooser takes the highest score, so a pack candidate must
+  score more than every stock target. The Rookie and Champion choosers compare the mean of the stats each qualifying
+  candidate asks for, as the game does.
+- **A pack Digimon is never "already raised"** for the raised rule (GAME.md §8.9): the card keeps raised flags by
+  number, and a slot's number is not the same in the next session.
+- **An override of a stock Digimon** (`[override."stock:digimon/koromon".evolution]`): `requirements` fields change
+  that Digimon's row as a target; `from` and `into` add candidates and the stock paths stay.
+
+Every requirement is optional. A field left out is the game's -1. For most fields that means "not checked", with two
+exceptions the game's rules make: a weight of -1 is met only within 5 of -1, so write `weight` for any Digimon that
+should be reachable; and for a Rookie target a stat left out is never the "marked" highest stat (below).
 
 | Field | Range | `EvoRequirements` field |
 |---|---|---|
@@ -371,6 +391,19 @@ the game needs it: as the partner, on a map, in a battle, or named by a script o
 180-254, which is 75 at once. With at most a handful of Digimon alive at once, running out cannot happen in normal
 play. If it ever does, it is a loud error, never a silent reuse. Slots are the port's business: a pack never names a
 number, only keys.
+
+*Built in Part 1 (Digimon):*
+- **When a slot is given.** Today: when a pack Digimon wins an evolution decision. Maps, scripts and menus that name
+  pack Digimon come with parts 7-8.
+- **What it holds.** Every per-species row the game reads for that number: the `DIGIMON_DATA` row, the skeleton and
+  model name (from the stock Digimon a `stock:model/` key names), the voice (from a `stock:voice/` key), raise data,
+  evolution requirements and paths, gains, the item-take distance and the training animations. A model or voice file
+  of the pack's own, and every texture, are served by later steps of Part 1.
+- **When it is given back.** At the next map load after nothing names it any more: not the partner, not a Digimon on
+  the map or in a battle, not a script's loaded model, not a pending evolution. So a Digimon is never taken away in the
+  middle of a scene.
+- **Save states and rewind** carry the slots with everything else: load an older state and the slots are as they were
+  then.
 
 ## Saves — built in Part 1
 

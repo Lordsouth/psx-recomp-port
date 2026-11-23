@@ -94,6 +94,7 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file content/dw_content_layout.inc --project-file dw_content.cpp --project-file dw_hook_count.h \
   --project-file content/content_schema.cpp --project-file content/content_schema.h \
   --project-file content/content_registry.cpp --project-file content/content_registry.h \
+  --project-file content/content_slots.cpp --project-file content/content_slots.h \
   --project-file content/content_stock.cpp --project-file content/content_stock.h \
   --project-file content/content_text.cpp --project-file content/content_text.h \
   --project-file content/content_check.cpp --project-file content/content_disc.cpp \
