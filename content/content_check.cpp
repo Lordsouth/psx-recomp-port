@@ -5,7 +5,9 @@
  *   content_check new <dir> <pack-id>    a template pack with one complete Digimon
  *   content_check stock-keys             every stock key: docs/CONTENT.md's appendix
  * check and stock-keys take --disc <bin>; default ../disc/ from this executable's folder, else the committed names
- * content_check_test also has: text      stdin UTF-8 to the game's bytes, as hex (content_text.h) */
+ * content_check_test also has: text      stdin UTF-8 to the game's bytes, as hex (content_text.h)
+ *                               record <in> <out>  a content record read (content_record.h), then written to <out> */
+#include "content_record.h"
 #include "content_registry.h"
 #include "content_text.h"
 
@@ -213,6 +215,15 @@ int main(int argc, char** argv) {
         if (n < 0) return std::printf("%s\n", err.message.c_str()), 1;
         for (int i = 0; i < n; ++i) std::printf(i ? " %02x" : "%02x", out[i]);
         return std::printf("\n"), 0;
+    }
+    if (argc == 4 && std::string(argv[1]) == "record") {  /* a content record read, then written to argv[3] */
+        std::ifstream in(fs::u8path(argv[2]), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::vector<RecordEntry> entries;
+        std::string err;
+        if (!content_record_parse(text, &entries, &err)) return std::printf("unreadable: %s\n", err.c_str()), 1;
+        std::ofstream(fs::u8path(argv[3]), std::ios::binary) << content_record_text(entries);
+        return std::printf("entries %zu\n", entries.size()), 0;
     }
 #endif
     /* --disc <bin> may follow check and stock-keys */

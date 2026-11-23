@@ -1070,7 +1070,7 @@ int content_command(const char* args, char* reply, int cap) {
  * The save: createSavegameChecksum's entry (the two save calls) writes the stand-ins; a declining override on
  * MemCardSync (the sync after each save's MemCardWriteFile) writes the record. With the roster on, its own hooks at
  * the checksum and loadSavegame call the content system's (dw_roster_saves.c), so the roster hashes the payload after
- * the stand-ins went in and judges it before the keys come back; these two hooks then stand aside. The load: an
+ * the stand-ins went in and judges it before the keys come back; these hooks then stand aside (Versus mode's too). The load: an
  * override on createSavegameChecksum refuses at Continue's compare, one on setMemoryCardReadError returns that error
  * box to the card choice, and loadSavegame's entry binds the keys. Overrides are consulted before every backend and by
  * the interpreter's jal resolution (func_override.h); entry hooks fire in compiled and interpreted bodies alike. */
@@ -1079,6 +1079,7 @@ namespace {
 #define CONTENT_LOAD_SAVEGAME 0x80112D84u   /* loadSavegame */
 #define CONTENT_MEMCARD_SYNC 0x800EB980u    /* MemCardSync */
 #define CONTENT_CARD_ERROR 0x80112594u      /* setMemoryCardReadError */
+#define CONTENT_COUNT_REGS 0x8011341Cu      /* countRegisteredDigimon: Versus mode's copied registrations */
 
 void save_entry(struct CPUState* cpu, uint32_t) {
     if (g_active && g_filled && !dw_roster_active()) content_save_remap(cpu->gpr[31]);
@@ -1086,6 +1087,11 @@ void save_entry(struct CPUState* cpu, uint32_t) {
 
 void load_entry(struct CPUState* cpu, uint32_t) {
     if (g_active && g_filled && !dw_roster_active()) content_load_restore(cpu->gpr[4]);
+}
+
+void versus_entry(struct CPUState* cpu, uint32_t) {
+    DW_HOOK_COUNT("content.hook.versus");
+    if (g_active && g_filled && !dw_roster_active()) content_versus(cpu->gpr[4]);
 }
 
 int ov_save_sync(struct CPUState* cpu) {
@@ -1113,6 +1119,10 @@ extern "C" void dw_content_save_remap(uint32_t ra) {
 
 extern "C" void dw_content_load_restore(uint32_t payload) {
     if (g_active && g_filled) content_load_restore(payload);
+}
+
+extern "C" void dw_content_versus(uint32_t buffer) {
+    if (g_active && g_filled) content_versus(buffer);
 }
 
 int dw_content_ready(void) { return g_active && g_filled; }
@@ -1175,6 +1185,7 @@ PSX_MOD_CONSTRUCTOR(dw_content_register) {
     psx_mod_register_function_override("dw.content:load_error", CONTENT_CARD_ERROR, ov_load_error, g_card_error, 3, 0);
     psx_mod_register_function_entry_plugin("dw.content", CONTENT_SAVE_CHECKSUM, save_entry);
     psx_mod_register_function_entry_plugin("dw.content", CONTENT_LOAD_SAVEGAME, load_entry);
+    psx_mod_register_function_entry_plugin("dw.content", CONTENT_COUNT_REGS, versus_entry);
     psx_mod_register_activation_plugin("dw.content", content_activate);
     psx_mod_register_function_entry_plugin("dw.content", HEAP_INIT, content_heap_entry);
     psx_mod_register_function_entry_plugin("dw.content", TICK_CONDITIONS, evo_tick);

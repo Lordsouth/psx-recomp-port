@@ -95,6 +95,7 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file content/content_assets.cpp --project-file content/content_assets.h \
   --project-file content/content_schema.cpp --project-file content/content_schema.h \
   --project-file content/content_registry.cpp --project-file content/content_registry.h \
+  --project-file content/content_record.cpp --project-file content/content_record.h \
   --project-file content/content_saves.cpp --project-file content/content_saves.h \
   --project-file content/content_slots.cpp --project-file content/content_slots.h \
   --project-file content/content_stock.cpp --project-file content/content_stock.h \

@@ -721,6 +721,93 @@ class Text(unittest.TestCase):
         self.assertEqual(self.text(b"\xc0\xaf"), (1, "not valid UTF-8"))  # an overlong '/'
 
 
+def record_text(entries):
+    """content_record_text's canonical text (content/content_record.cpp), written here independently."""
+    q = lambda s: '"%s"' % s.replace("\\", "\\\\").replace('"', '\\"')
+    t = ("# The content record of the memory card beside it, written by the port (docs/CONTENT.md, Saves).\n"
+         "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
+         "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\nformat = 2\n")
+    for e in entries:
+        t += "\n[[save]]\nslot = %d\nchecksum = %d\npayload = \"%08x\"\n" % (e["slot"], e["checksum"], e["payload"])
+        t += "packs = [%s]\n" % ", ".join(q(p) for p in e["packs"])
+        for name in ("partner", "pstat4", "pstat5"):
+            p = e.get(name)
+            if p:
+                t += "%s = { key = %s, stand_in = %d%s }\n" % (
+                    name, q(p["key"]), p["stand_in"],
+                    ", moves = [%s]" % ", ".join(str(m) for m in p["moves"]) if p.get("moves") else "")
+        if e.get("regs"):
+            t += "registrations = [%s]\n" % ", ".join(q("%d %s %d %s %08x" % r) for r in e["regs"])
+        if e.get("vars"):
+            t += "vars = [%s]\n" % ", ".join(q(v) for v in e["vars"])
+    return t
+
+
+class Record(unittest.TestCase):
+    """The content record beside a memory card (content/content_record.h), through content_check_test's record
+    command: read, then written back."""
+
+    def roundtrip(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "card1.content.toml"), os.path.join(d, "out.toml")
+            with open(src, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            t0 = time.time()
+            code, out, _ = run(CHECK_TEST, "record", src, dst)
+            took = time.time() - t0
+            back = read(dst) if os.path.exists(dst) else None
+        return code, out, back, took
+
+    def worst_card(self):
+        """Fifteen slots of two entries each, every field at its cap: 64 packs with 64-character ids and the longest
+        versions, 128-character keys, 40 registrations, 128 variables with 64-character pack ids and 24-character
+        names, the largest values."""
+        pid = lambda i: ("p%02d." % i + "x" * 64)[:64]
+        key = lambda i: (pid(i % 64) + ":digimon/" + "k%03d" % i + "y" * 128)[:128]
+        out = []
+        for slot in range(15):
+            for gen in range(2):
+                out.append(dict(
+                    slot=slot, checksum=0xFFFFFFFF - slot * 2 - gen, payload=0x80000000 + slot * 2 + gen,
+                    packs=["%s 999999999.999999999.999999999" % pid(i) for i in range(64)],
+                    partner=dict(key=key(1), stand_in=255, moves=[0x2E, 0x3D, 0xFF, 0x3A]),
+                    pstat4=dict(key=key(2), stand_in=61), pstat5=dict(key=key(3), stand_in=3),
+                    regs=[(i, key(i + 4), 255, "2e3dff", 0xFFFFFFFF - i) for i in range(40)],
+                    vars=["%s %s %d" % (pid(i % 64), ("v%03d" % i + "z" * 24)[:24], -2147483648) for i in range(128)]))
+        return out
+
+    def test_worst_full_card_round_trips(self):
+        text = record_text(self.worst_card())
+        code, out, back, took = self.roundtrip(text)
+        print("\nworst full card record: %d bytes, read and written in %.2f s" % (len(text.encode()), took))
+        self.assertEqual((code, out), (0, ["entries 30"]))
+        self.assertEqual(back, text)                     # every field kept, byte for byte
+        self.assertLess(len(text.encode()), 1024 * 1024)  # CONTENT_RECORD_MAX_BYTES
+
+    def test_small_record_round_trips(self):
+        e = dict(slot=0, checksum=103672, payload=0x1234abcd, packs=["dw.test 1.0.0"],
+                 partner=dict(key="dw.test:digimon/tester", stand_in=3, moves=[46, 255, 255, 51]),
+                 regs=[(0, "dw.test:digimon/tester", 3, "2effff", 0xc4cce979)], vars=["dw.test answer 42"])
+        text = record_text([e])
+        self.assertEqual(self.roundtrip(text)[:3], (0, ["entries 1"], text))
+
+    def test_unreadable_records_are_refused_whole(self):
+        good = record_text(self.worst_card()[:2])
+        cases = {
+            "not TOML": "this is [not toml\n",
+            "an older format": good.replace("format = 2", "format = 1"),
+            "an entry with no payload": good.replace('payload = "80000000"\n', "", 1),
+            "a bad registration": good.replace("2e3dff", "2e3d", 1),
+            "a slot past 14": good.replace("slot = 0\n", "slot = 15\n", 1),
+            "past the byte cap": good + "#" * (1024 * 1024),
+        }
+        for what, text in cases.items():
+            code, out, back, _ = self.roundtrip(text)
+            self.assertEqual(code, 1, what)
+            self.assertTrue(out and out[0].startswith("unreadable: "), (what, out))
+            self.assertIsNone(back, what)                # nothing of it taken
+
+
 class Schema(unittest.TestCase):
     def test_digimon_schema_lists_required(self):
         code, out, err = run(CHECK, "schema", "digimon")

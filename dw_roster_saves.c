@@ -324,6 +324,7 @@ static const Edition* g_pending = 0;
  * stand-ins are written before this hook hashes the payload, and their keys go back after this hook judged it. */
 extern void dw_content_save_remap(uint32_t ra);
 extern void dw_content_load_restore(uint32_t payload);
+extern void dw_content_versus(uint32_t buffer);
 
 static void save(const Edition* e, struct CPUState* cpu) {
     if (cpu->gpr[31] != DW_RA_SLEEP && cpu->gpr[31] != DW_RA_MACHINE)
@@ -384,6 +385,7 @@ static void save(const Edition* e, struct CPUState* cpu) {
 static void after_write(struct CPUState* cpu) {
     if (cpu->gpr[31] != DW_RA_SLEEP_SYNC && cpu->gpr[31] != DW_RA_MACHINE_SYNC)
         return;
+    DW_HOOK_COUNT("roster.hook.memcardsync");  /* the exit fires (verify_content.py save_load --roster) */
     const Edition* e = g_pending;
     g_pending = 0;
     if (!e)                                                  /* no roster save ran: the roster is off */
@@ -477,7 +479,11 @@ static void load_stock(struct CPUState* cpu, uint32_t address) {
 }
 static void load_dw15(struct CPUState* cpu, uint32_t address) { (void)address; load(&k_dw15, cpu); }
 static void sync_any(struct CPUState* cpu, uint32_t address) { (void)address; after_write(cpu); }
-static void versus_stock(struct CPUState* cpu, uint32_t address) { (void)address; versus(&k_stock, cpu); }
+static void versus_stock(struct CPUState* cpu, uint32_t address) {
+    (void)address;
+    versus(&k_stock, cpu);                /* judged on the buffer as copied (its 114 mask compares it whole) */
+    dw_content_versus(cpu->gpr[4]);       /* then the content system binds its registrations' keys */
+}
 static void versus_dw15(struct CPUState* cpu, uint32_t address) { (void)address; versus(&k_dw15, cpu); }
 
 PSX_MOD_CONSTRUCTOR(dw_roster_saves_register) {

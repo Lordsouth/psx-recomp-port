@@ -5,12 +5,15 @@
  * pack Digimon in the partner, pstat 4, pstat 5 or a Battle Mode registration is written as a stock stand-in of its
  * level, its equipped moves translated into the stand-in's list, so the stock game loads the card as written.
  *
- * THE RECORD sits beside the card, <card>.content.toml (card1.mcd -> card1.content.toml). It is keyed by save slot and
- * by the checksum word the game stored in the payload (+4FC), and holds the pack set the save was made with, the key
+ * THE RECORD sits beside the card, <card>.content.toml (card1.mcd -> card1.content.toml; its format and caps:
+ * content_record.h). It is keyed by save slot, by the checksum word the game stored in the payload (+4FC) and by an
+ * FNV-1a of the payload (a byte sum alone collides), and holds the pack set the save was made with, the key
  * of every place a stand-in stands for (with the stand-in and the true move slots), and the pack variables. It is
  * written at the sync after each save's MemCardWriteFile (a function override on MemCardSync), keeping the slot's
  * previous entry too: one write that fails, or a crash anywhere in between, leaves the card holding either save, and
- * each finds its own entry. No slot value and no variable, and no entry before for that slot: nothing is written.
+ * each finds its own entry. No slot value and no variable, and no entry before for that slot: nothing is written. A
+ * record that cannot be read is never written over (the other slots' keys are in it), and refuses every Continue on
+ * its card until it is moved away.
  *
  * THE LOAD (Continue). At the checksum compare (an override on createSavegameChecksum at Continue's two calls) the
  * stored checksum is looked up: an entry whose partner key's pack is not loaded (or no longer has the key) refuses the
@@ -18,9 +21,10 @@
  * never written; the error box returns to the card choice (an override on setMemoryCardReadError), and a message names
  * the pack and the key. Otherwise loadSavegame's entry binds each key to a slot (it may differ from the save's) and
  * puts it back where the payload still holds the recorded stand-in, and loads the variables. A registration stays its
- * stand-in in RAM (Versus mode reads the card, and its tables hold stock species): its key is carried to every later
- * save while the record's hash of it still matches. An entry that is missing, or whose places no longer hold the
- * stand-ins, loads the card as it is and says so.
+ * stand-in in the main game (SAVE_FILE is not a reference the sweep counts): its key is carried to every later save
+ * while the record's hash of it still matches, and Versus mode, which reads the card itself, gets the key bound on
+ * demand once it has copied the registrations (countRegisteredDigimon's entry, content_versus). An entry that is
+ * missing, or whose places no longer hold the stand-ins, loads the card as it is and says so.
  *
  * PACK VARIABLES live in the arena's variable area (4,096 B): 128 rows of 32 B, at most 32 per pack. A row: u8 pack
  * (1-based in the registry's load order, which is fixed for the session), u8 name length, u16 0, i32 value, char
@@ -56,6 +60,7 @@ void content_save_record(uint32_t ra);            /* MemCardSync, before it runs
 int content_load_check(struct CPUState* cpu);     /* createSavegameChecksum override: 1 = refused, $v0 set */
 int content_load_error(struct CPUState* cpu);     /* setMemoryCardReadError override: 1 = handled */
 void content_load_restore(uint32_t payload);      /* loadSavegame entry */
+void content_versus(uint32_t buffer);             /* countRegisteredDigimon entry: Versus mode's copied registrations */
 
 /* The save, load and refusal lines, from byte `from` (the `content save log` command). Any thread. */
 std::string content_save_log(size_t from);

@@ -45,6 +45,9 @@
                    card's bytes unchanged.
   record_mismatch  save_load's card, its record's checksums changed (a crash before the record write): the card loads
                    as it is, the stand-in, and the mismatch is reported.
+  record_unreadable  save_load's card with an unreadable record: Continue refused, nothing changed; a record broken
+                   mid-game is not written over by a save.
+  versus           [--roster] save_load's card in Versus mode: its registration of the tester is bound on demand.
   vars             a pack variable survives a save and a load; the per-pack limit and unknown packs are refused.
 
   py -3.12 tools/verify_content.py parity [--roster] --seed <card dir> --port 7520
@@ -1661,6 +1664,8 @@ def save_load(a):
         disc = struct.unpack("<h", g.d.read(PARA + 0x28, 2))[0]
         reg = struct.pack("<7h", hp, mp, off, de, spd, brn, disc) + p[0x68:0x76] + bytes([v]) + sts[12:15]
         g.d.write_bytes(reg, 0x80131B2C + 0x500)
+        if a.roster:                    # slot 1: Machinedramon, 114, which the roster writes to the card as 115 and
+            g.d.write_bytes(reg[:0x1C] + bytes([114, 0x2E, 0xFF, 0xFF]), 0x80131B2C + 0x500 + 0x40)  # puts back after
         # The record is written by an override on MemCardSync: a save with native overlay code off, then one with it
         # on (after a compile pass). The counter names the backend of the caller the override saw. Measured: the save
         # menu's caller runs interpreted in both (six saves over five minutes with it on never ran from a shard).
@@ -1676,6 +1681,15 @@ def save_load(a):
             print("MEASURE %s: memcardsync %s" % (phase, d), flush=True)
             check(sum(d.values()) == 1 and struct.unpack_from("<i", s0, 0x1B8)[0] < FIRST_SLOT,
                   "%s: the save wrote a stand-in, and the MemCardSync override saw its sync once (%s)" % (phase, d))
+            if a.roster:
+                c1 = r.counters()
+                ex = {k[len("roster.hook.memcardsync."):]: v - c0.get(k, 0) for k, v in c1.items()
+                      if k.startswith("roster.hook.memcardsync.") and v != c0.get(k, 0)}
+                ids = [g.d.read(0x80131B2C + off + 0x500 + 0x40 + 0x1C, 1)[0] for off in (0, 0xF00)]
+                print("MEASURE %s: the roster's MemCardSync exit %s" % (phase, ex), flush=True)
+                check(sum(ex.values()) == 1 and s0[0x540 + 0x1C] == 115 and ids == [114, 114],
+                      "%s: the roster's MemCardSync exit hook fired once (%s): the card holds 115, both SAVE_FILE "
+                      "copies 114 again (%s)" % (phase, ex, ids))
             sums.append(struct.unpack_from("<I", s0, 0x4FC)[0])
         json.dump(dict(record=rec, card_type=struct.unpack_from("<i", s0, 0x1B8)[0]),
                   open(os.path.join(r.out, "saved.json"), "w"), indent=1)
@@ -1869,14 +1883,15 @@ def missing_pack(a):
 
 
 def record_mismatch(a):
-    """save_load's card with its record entries' checksums changed (what a crash between the card write and the record
-    write leaves: the record only knows the saves before): Continue loads the card as it is, the stand-in, binds
-    nothing and says so."""
+    """save_load's card with its record entries' payload hashes changed and their checksums kept: an entry for another
+    save whose byte sum is the same (the checksum alone collides), as a crash before the record write would leave it
+    an entry for an older save. Continue loads the card as it is, the stand-in, binds nothing, refuses nothing and says
+    so."""
     cards, saved = saved_cards(a, "record_mismatch")
     rec = os.path.join(cards, RECORD)
     text = open(rec, encoding="utf-8").read()
-    open(rec, "w", encoding="utf-8", newline="\n").write(re.sub(r"(?m)^checksum = (\d+)$",
-                                                               lambda m: "checksum = %d" % (int(m.group(1)) ^ 0x5A5A),
+    open(rec, "w", encoding="utf-8", newline="\n").write(re.sub(r'(?m)^payload = "([0-9a-f]{8})"$',
+                                                               lambda m: 'payload = "%08x"' % (int(m.group(1), 16) ^ 1),
                                                                text))
     cleanup = install_packs(a, {"dw.test": TEST_PACK})
     r = Run(a, "record_mismatch", SAVE_ANYWHERE, cards=cards)
@@ -1895,6 +1910,115 @@ def record_mismatch(a):
     except Exception as e:
         check(False, "exception: %r" % (e,))
     return slot_finish(r, "record_mismatch")
+
+
+def record_unreadable(a):
+    """save_load's card with its record made unreadable: Continue is refused (whether the save needs a pack cannot be
+    told) and nothing changes. Then, with the record readable, Continue; the record is broken on disk mid-game and the
+    next save leaves it byte for byte as it is (the other slots' keys are in it), with an ERROR."""
+    cards, saved = saved_cards(a, "record_unreadable")
+    rec = os.path.join(cards, RECORD)
+    good = open(rec, "rb").read()
+    bad = good + b"\n[[save]\nthis is not toml\n"
+    open(rec, "wb").write(bad)
+    card = open(os.path.join(cards, "card1.mcd"), "rb").read()
+    cleanup = install_packs(a, {"dw.test": TEST_PACK})
+    r = Run(a, "record_unreadable", SAVE_ANYWHERE, cards=cards)
+    r.cleanup = cleanup
+    g, f, check, i32 = r.g, r.f, r.check, r.f.i32
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        for _ in range(12):
+            g.route("6:start,150:none")
+        g.advance(120)
+        g.route("6:down,90:none")
+        seen, end = [], time.time() + 120
+        while time.time() < end:
+            g.route("6:cross,30:none")
+            time.sleep(0.2)
+            m = i32(CURRENT_MENU)
+            if not seen or seen[-1] != m:
+                seen.append(m)
+            if 3 in seen and m == 0x14 or m == -1 and g.partner_type:
+                break
+        lg = save_log(r)
+        check(3 in seen and seen[-1] == 0x14 and "cannot be read" in lg,
+              "Continue was refused: the record cannot be read (menus %s)" % ["0x%X" % m for m in seen])
+        r = relaunch(r, a, "record_unreadable_save", SAVE_ANYWHERE, 1)
+        g, f, check = r.g, r.f, r.check
+        check(open(rec, "rb").read() == bad and open(os.path.join(cards, "card1.mcd"), "rb").read() == card,
+              "the refused load changed neither the card nor the record")
+        open(rec, "wb").write(good)
+        check(r.wait_filled(), "the new session filled the arena")
+        f.enter()
+        check(g.partner_type >= FIRST_SLOT, "with the record readable the tester loads (%d)" % g.partner_type)
+        open(rec, "wb").write(bad)
+        c0 = r.counters()
+        save_anywhere(r)
+        check(open(rec, "rb").read() == bad, "the save left the unreadable record byte for byte as it was")
+        check(r.counters().get("content.save.unrecorded", 0) - c0.get("content.save.unrecorded", 0) == 1
+              and "is left as it is" in save_log(r), "and said so (ERROR, content.save.unrecorded)")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "record_unreadable")
+
+
+VS_BUFFER_PTR, VS_PLAYER_INDEX, TITLE_CURSOR = 0x801346D4, 0x8013505C, 0x801316B8
+
+
+def versus(a):
+    """save_load's card in Versus mode (Battle Mode), the test pack installed: when player 1's card is read, its
+    registration 0 (the tester's stand-in on the card) is bound on demand and the copied buffer names the tester's slot
+    value with its own move slots. The harness drives pad 1 only, so player 2's buffer is a copy of player 1's and the
+    menu is sent on to the fighter select (menu 0x38), which is shot. [--roster]: the roster's Versus hook runs first."""
+    cards, saved = saved_cards(a, "versus")
+    state = ROSTER_STATE.split("\n", 1)[1] if a.roster else ""
+    label = "versus" + (" --roster" if a.roster else "")
+    cleanup = install_packs(a, {"dw.test": TEST_PACK})
+    r = Run(a, "versus", state, cards=cards)
+    r.cleanup = cleanup
+    g, f, check, i32 = r.g, r.f, r.check, r.f.i32
+    entry = [e for e in (read_record(cards) or {}).get("save", []) if e.get("slot") == 0][-1]
+    reg0 = [x for x in entry.get("registrations", []) if x.startswith("0 ")][0].split()
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        for _ in range(12):
+            g.route("6:start,150:none")
+        for _ in range(3):
+            g.route("6:down,40:none")
+        check(g.d.read(TITLE_CURSOR, 1)[0] == 3, "title cursor on Battle Mode")
+        for _ in range(40):
+            if i32(CURRENT_MENU) & 0xFFFF == 0x32 and g.d.read(VS_PLAYER_INDEX, 1)[0] == 1:
+                break
+            g.route("6:cross,60:none")
+        check(i32(CURRENT_MENU) & 0xFFFF == 0x32 and g.d.read(VS_PLAYER_INDEX, 1)[0] == 1,
+              "player 1's card was read: Versus mode asks player 2 for a card")
+        vsb = struct.unpack("<I", g.d.read(VS_BUFFER_PTR, 4))[0]
+        vsb = vsb if 0x80000000 <= vsb < 0x80200000 else VS_BUFFER_PTR
+        rec0 = g.d.read(vsb, 0x40)
+        bound = [s_ for s_ in slot_table(g) if s_[1] == 1]
+        name = g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + rec0[0x1C] * DD_STRIDE, 20).split(b"\0")[0]
+        print("VERSUS slot 0: id %d moves %s; bound %s; species name %r" % (rec0[0x1C], rec0[0x1D:0x20].hex(), bound,
+                                                                           name), flush=True)
+        check(len(bound) == 1 and rec0[0x1C] == bound[0][0] and name == b"Tester",
+              "registration 0 is the tester, bound on demand (id %d, bound %s, name %r)" % (rec0[0x1C], bound, name))
+        check(rec0[0x1D:0x20].hex() == reg0[3], "with its own move slots (%s, recorded %s)"
+              % (rec0[0x1D:0x20].hex(), reg0[3]))
+        check("versus: slot 0's registrations 0 " + TESTER in save_log(r), "the binding is logged")
+        g.d.write_bytes(g.d.read(vsb, 0xA00), vsb + 0xA00)        # player 2: the same card's registrations
+        g.d.write_bytes(struct.pack("<i", 0x38), 0x80135068)       # TARGET_MENU: on to the fighter select
+        g.advance(600)
+        r.shot("versus_select")
+        for _ in range(2):                                         # 1 vs 1: player 1's fighter list, portraits drawn
+            g.route("6:cross,60:none")
+            g.advance(120)
+        r.shot("versus_fighters")
+        dead = r.alive()
+        check(dead is None, "the fighter select runs with the tester in both lists%s" % ("" if dead is None else
+                                                                                      ": " + dead))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, label)
 
 
 def vars_mode(a):
@@ -1939,7 +2063,8 @@ def main():
     ap.add_argument("mode", choices=("parity", "hooks", "overrides", "perf", "chooser_parity", "slots_bind",
                                      "slots_free", "savestate_slots", "exhaust", "slots_evolve", "slot_rows_display",
                                      "model_partner", "model_enemy", "texture", "model_file", "save_load",
-                                     "stock_reads_card", "missing_pack", "record_mismatch", "vars"))
+                                     "stock_reads_card", "missing_pack", "record_mismatch", "record_unreadable",
+                                     "versus", "vars"))
     ap.add_argument("--roster", action="store_true")
     ap.add_argument("--baseline", default=None, help="chooser_parity: an earlier run's chooser_parity.json to compare")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
@@ -1959,7 +2084,8 @@ def main():
                 "slot_rows_display": slot_rows_display, "model_partner": model_partner, "model_enemy": model_enemy,
                 "texture": texture, "model_file": model_file, "save_load": save_load,
                 "stock_reads_card": stock_reads_card, "missing_pack": missing_pack,
-                "record_mismatch": record_mismatch, "vars": vars_mode}[a.mode](a)
+                "record_mismatch": record_mismatch, "record_unreadable": record_unreadable, "versus": versus,
+                "vars": vars_mode}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

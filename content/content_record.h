@@ -1,0 +1,58 @@
+/* The content record's file format (docs/INTERNALS.md 3.6, "Saves and pack variables"): what content_saves.cpp writes
+ * beside a memory card, <card>.content.toml. Host code only (no guest memory), so content_check_test round-trips it
+ * offline (tools/test_content_check.py). Nothing here throws.
+ *
+ *   format = 2
+ *   [[save]]                     one entry per save, at most CONTENT_RECORD_PER_SLOT per slot
+ *   slot = <0-14>                the card file's slot digit
+ *   checksum = <u32>             the checksum word the game stored in the payload (+4FC)
+ *   payload = "<8 hex>"          FNV-1a of the payload as written (content_saves.cpp payload_hash): with the checksum,
+ *                                what an entry matches; a byte sum alone collides
+ *   packs = ["<id> <version>"]   the packs loaded when it was made
+ *   partner = { key = "<key>", stand_in = <id>, moves = [<4 slots>] }
+ *   pstat4 = { key, stand_in }   pstat5 = { key, stand_in }
+ *   registrations = ["<index> <key> <stand-in> <3 slots hex> <hash hex>"]
+ *   vars = ["<pack> <name> <value>"]
+ *
+ * THE CAPS. Fifteen slots of CONTENT_RECORD_PER_SLOT worst-case entries (64 packs of 64-character ids, a partner and two
+ * pstats with 128-character keys, 40 registrations, 128 variables) fit both caps; a file past them is unreadable, and
+ * an unreadable record is never written over (content_saves.cpp). */
+#pragma once
+#include "content_schema.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#define CONTENT_RECORD_FORMAT 2
+#define CONTENT_RECORD_PER_SLOT 2
+#define CONTENT_RECORD_MAX_BYTES (1024 * 1024)  /* the worst full card is about 0.8 MiB */
+#define CONTENT_RECORD_FILE_ITEMS 8192           /* the worst full card is 7,591 */
+
+struct RecordPlace {
+    std::string key;     /* empty: the place held no slot value */
+    int stand_in = -1;
+    std::vector<int> moves;  /* the partner's four equipped slots, or a registration's three */
+};
+struct RecordReg {
+    int index = -1;
+    RecordPlace p;
+    uint32_t hash = 0;   /* FNV-1a of the registration's first 0x20 bytes as written */
+};
+struct RecordEntry {
+    int slot = -1;
+    uint32_t checksum = 0, payload = 0;
+    std::vector<std::string> packs;
+    RecordPlace partner, pstat4, pstat5;
+    std::vector<RecordReg> regs;
+    std::vector<std::string> vars;
+    bool empty() const {
+        return partner.key.empty() && pstat4.key.empty() && pstat5.key.empty() && regs.empty() && vars.empty();
+    }
+};
+
+/* The record's text, entries in order. */
+std::string content_record_text(const std::vector<RecordEntry>& entries);
+/* Parses a record's text: true with *out, or false with *err when any of it cannot be read (past a cap, not TOML,
+ * another format, an entry missing a field or holding a bad one): then nothing of it is taken. */
+bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out, std::string* err);
