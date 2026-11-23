@@ -25,8 +25,9 @@
   slots_evolve     Koromon at the decision hour picks the tester through a registry edge and binds it (Ruling M');
                    the Evolution Guide shows it first, binding nothing.
   Slot species on screen (docs/INTERNALS.md 3.6, "Models, textures and voices"):
-  slot_rows_display  binding the tester writes the rows that draw and name it (STD_GLYPH, STD_ICONS, VS_REMAP,
-                   ORIGINAL_TYPES), each equal to the model lender's encoded here from the disc.
+  slot_rows_display  [--roster] binding the tester writes the rows that draw and name it (STD_GLYPH, STD_ICONS,
+                   VS_REMAP, ORIGINAL_TYPES), each equal to the model lender's encoded here from the disc. VS_REMAP is
+                   read, and written nonzero, only with the roster on.
   model_partner    the partner evolves into the tester: the async read is served, the evolution finishes and the
                    partner buffer holds AGUM.MMD exactly as the game loads it for Agumon.
   model_enemy      a debug map record places the tester on a stock screen, native overlay code off and on: its model
@@ -1109,13 +1110,15 @@ def original_answer(disc, t):
     return t if row < 0 else row
 
 
-def expected_display(disc, v):
-    """The rows that draw and name the tester at v (roster off): the model lender's (stock:model/agum -> Agumon)
-    battle-banner glyphs and cup icon from STD_REL.BIN, its VS_REMAP row (the fill writes none with the roster off: 0)
-    and its original type as stock getOriginalType answers it."""
+def expected_display(disc, v, roster):
+    """The rows that draw and name the tester at v: the model lender's (stock:model/agum -> Agumon) battle-banner
+    glyphs and cup icon from STD_REL.BIN (the roster keeps stock rows below 112), its VS_REMAP row (the fill writes
+    none with the roster off: 0; the roster's remap keeps every type up to 65 as itself, roster_cups.vs_remap) and its
+    original type as stock getOriginalType answers it."""
     glyph, icons = stock_bytes("STD_GLYPH", disc), stock_bytes("STD_ICONS", disc)
     return {"STD_GLYPH": glyph[AGUMON * 14:AGUMON * 14 + 14], "STD_ICONS": icons[AGUMON:AGUMON + 1],
-            "VS_REMAP": b"\0", "ORIGINAL_TYPES": struct.pack("<h", original_answer(disc, AGUMON))}
+            "VS_REMAP": bytes([AGUMON if roster else 0]),
+            "ORIGINAL_TYPES": struct.pack("<h", original_answer(disc, AGUMON))}
 
 
 def tim_image(row):
@@ -1194,22 +1197,22 @@ def slot_rows_display(a):
     """Binding the tester writes the rows that draw and name it, each equal to the model lender's from the disc."""
     from dw_tables import DEFAULT_BIN, Disc
     disc = Disc(DEFAULT_BIN)
-    r = slot_run(a, "slot_rows_display")
+    r = slot_run(a, "slot_rows_display", ROSTER_STATE.split("\n", 1)[1] if a.roster else "")
     g, check = r.g, r.check
     try:
         if not check(r.wait_filled(), "dw.content filled the arena"):
-            return slot_finish(r, "slot_rows_display")
+            return slot_finish(r, "slot_rows_display" + (" --roster" if a.roster else ""))
         v = bind(r, [TESTER])[TESTER]
         check(v == FIRST_SLOT, "the tester is bound to %s" % v)
         if isinstance(v, int):
-            for t, want in expected_display(disc, v).items():
+            for t, want in expected_display(disc, v, a.roster).items():
                 at = ARENA + L["CONTENT_OFF_" + t] + v * L["CONTENT_STRIDE_" + t]
                 have = g.d.read(at, len(want))
                 check(have == want, "%s row of %d equals the model lender's%s" % (
                     t, v, "" if have == want else " (have %s, want %s)" % (have.hex(), want.hex())))
     except Exception as e:
         check(False, "exception: %r" % (e,))
-    return slot_finish(r, "slot_rows_display")
+    return slot_finish(r, "slot_rows_display" + (" --roster" if a.roster else ""))
 
 
 def model_partner(a):
