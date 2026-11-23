@@ -9,8 +9,8 @@
  * by the checksum word the game stored in the payload (+4FC), and holds the pack set the save was made with, the key
  * of every place a stand-in stands for (with the stand-in and the true move slots), and the pack variables. It is
  * written at the sync after each save's MemCardWriteFile (a function override on MemCardSync), keeping the slot's
- * previous entry too: a write that fails or a crash anywhere in between leaves the card holding either save, and each
- * finds its own entry. No slot value and no variable, and no entry before for that slot: nothing is written.
+ * previous entry too: one write that fails, or a crash anywhere in between, leaves the card holding either save, and
+ * each finds its own entry. No slot value and no variable, and no entry before for that slot: nothing is written.
  *
  * THE LOAD (Continue). At the checksum compare (an override on createSavegameChecksum at Continue's two calls) the
  * stored checksum is looked up: an entry whose partner key's pack is not loaded (or no longer has the key) refuses the

@@ -452,8 +452,8 @@ number, only keys.
   the stand-in; save it there and it becomes an ordinary stock save.
 - **If the record does not match** (the card was saved by another program since, or the game was closed between the
   card write and the record write), the save loads as the card holds it, with its stand-ins, and the log says so. No
-  key is ever bound from a record entry that does not match. Each slot keeps its previous entry too, so a card write
-  that never lands still finds the keys of the save it holds.
+  key is ever bound from a record entry that does not match. Each slot keeps its previous entry too, so after a card write
+  that never lands the save the card still holds finds its keys.
 - **Battle Mode registrations** of a pack Digimon stay their stand-ins in the game too (Versus mode reads the card and
   shows stock Digimon only). Their keys stay in the record, carried to every later save while the registration is
   unchanged.

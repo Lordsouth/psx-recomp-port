@@ -1630,8 +1630,11 @@ def save_load(a):
     """The tester as partner is saved (Save Anywhere); the card holds a stock stand-in of its level with its moves on
     the stand-in's list, and the content record beside the card keys it. The game is relaunched and the card loaded
     (Continue): the partner is the tester again (bound anew), with the same stats, moves and lifetime, its model and
-    texture resident (the sync partner load, readFile/lookupFileSize, served). --roster: the roster's saves run too,
-    and its block is not judged stale."""
+    texture resident (the sync partner load, readFile/readFileSectors, served). Before the saves pstat 4 is the
+    tester (a tournament entry, script_interp.c:1811, as verify_roster_saves' "t" spec writes it), pstat 5 too (with
+    --roster: a roster species, 68), and a Battle Mode registration of the tester sits in slot 0: the card holds
+    stand-ins at all of them, the record keys them (the registration in both saves: the second carries it by hash), and
+    Continue puts the pstats back. --roster: the roster's saves run too; its block (pstat 5) is restored, not stale."""
     from dw_tables import DEFAULT_BIN, Disc
     disc = Disc(DEFAULT_BIN)
     agum = disc.read("AGUM.MMD")
@@ -1648,6 +1651,16 @@ def save_load(a):
         check(force(g, v) and g.partner_type == v, "the partner evolved into the tester (%d)" % g.partner_type)
         fresh(g)
         g.advance(60)
+        st = struct.unpack("<I", g.d.read(SCRIPT_STATE, 4))[0] + 0xF5 + 100      # pstats
+        p5 = 68 if a.roster else v
+        g.d.write_bytes(bytes([0x95, 0x16, v, p5]), st + 2)                     # pstats 2-4: a tournament entry; 5
+        p = g.d.read(PARTNER_TYPE, 0x80)                                        # registerBattleData's record, slot 0
+        sts = p[0x38:0x58]                                                      # (verify_roster_saves.register)
+        hp, mp = struct.unpack_from("<hh", sts, 0x10)
+        off, de, spd, brn = struct.unpack_from("<4h", sts, 0)
+        disc = struct.unpack("<h", g.d.read(PARA + 0x28, 2))[0]
+        reg = struct.pack("<7h", hp, mp, off, de, spd, brn, disc) + p[0x68:0x76] + bytes([v]) + sts[12:15]
+        g.d.write_bytes(reg, 0x80131B2C + 0x500)
         # The record is written by an override on MemCardSync: a save with native overlay code off, then one with it
         # on (after a compile pass). The counter names the backend of the caller the override saw. Measured: the save
         # menu's caller runs interpreted in both (six saves over five minutes with it on never ran from a shard).
@@ -1677,6 +1690,20 @@ def save_load(a):
               and ent[0]["partner"].get("stand_in") == t and "dw.test 1.0.0" in ent[0].get("packs", []),
               "the content record beside the card keys slot 0's save (its checksum) to %s, stand-in %d, pack set "
               "dw.test 1.0.0 (%s)" % (TESTER, t, ent))
+        check(s0[0x3ED] == t and (s0[0x3EE] == t or a.roster) and stand_in_ok(g, s0[0x500 + 0x1C], 3),
+              "the card holds stand-ins at pstat 4 (%d), pstat 5 (%d) and the registration (%d)"
+              % (s0[0x3ED], s0[0x3EE], s0[0x500 + 0x1C]))
+        if a.roster:
+            check(s0[0x3EE] != 68, "pstat 5 (68, a roster species) went to the card as the roster's stand-in %d"
+                  % s0[0x3EE])
+        e0 = ent[0] if ent else {}
+        check(e0.get("pstat4", {}).get("key") == TESTER and (a.roster or e0.get("pstat5", {}).get("key") == TESTER),
+              "the record keys pstat 4%s to the tester (%s, %s)" % ("" if a.roster else " and pstat 5",
+                                                                    e0.get("pstat4"), e0.get("pstat5")))
+        regs0 = [[x for x in e.get("registrations", []) if x.startswith("0 " + TESTER + " ")]
+                 for e in (rd or {}).get("save", []) if e.get("slot") == 0]
+        check(len(regs0) == 2 and all(len(x) == 1 for x in regs0), "both saves' entries key registration 0 to the "
+              "tester (the second carried it by the record's hash: it stayed a stand-in in RAM) (%s)" % regs0)
         both = sorted(e.get("checksum") for e in (rd or {}).get("save", []) if e.get("slot") == 0)
         check(both == sorted(sums) and sums[0] != sums[1], "slot 0 keeps the save before it too (%s), so a write that "
               "never lands leaves the card's save its keys" % both)
@@ -1689,6 +1716,10 @@ def save_load(a):
         check(len(bound) == 1 and g.partner_type == bound[0][0],
               "the partner is the tester, bound anew (partner %d, bindings %s)" % (g.partner_type, bound))
         same_partner(r, partner_record(g), rec, "after Continue")
+        st = struct.unpack("<I", g.d.read(SCRIPT_STATE, 4))[0] + 0xF5 + 100
+        ps = g.d.read(st + 4, 2)
+        check(ps[0] == g.partner_type and ps[1] == (68 if a.roster else g.partner_type),
+              "pstat 4 and pstat 5 are back (%d, %d)" % (ps[0], ps[1]))
         pm = component(g, PARTNER_MODEL)
         check(mmd_same(g, PARTNER_BUFFER, agum) and pm["mmd"] == PARTNER_BUFFER,
               "the partner's model is resident: AGUM.MMD's header and animations in the partner buffer (%s)" % pm)
@@ -1703,7 +1734,8 @@ def save_load(a):
         check("loaded slot 0" in lg and TESTER in lg, "the load is logged with the key it bound")
         if a.roster:
             cnt = r.counters()
-            check(not cnt.get("dw.roster.saves.stale"), "the roster's block is not stale (%s)" % {
+            check(not cnt.get("dw.roster.saves.stale") and cnt.get("dw.roster.saves.restored", 0) >= 1,
+                  "the roster's block was restored, not judged stale (%s)" % {
                 k: c for k, c in cnt.items() if k.startswith("dw.roster")})
     except Exception as e:
         check(False, "exception: %r" % (e,))

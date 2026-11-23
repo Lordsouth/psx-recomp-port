@@ -1805,9 +1805,14 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   interpreted with native overlay code off and still interpreted after a compile pass with it on (`save_load`: one
   `content.hook.memcardsync.interp` each; an earlier run saved eight times over five minutes with it on and never ran
   from a shard). Writing before the sync runs is safe because each slot keeps its newest older entry beside the new one, so whichever save the card ends
-  up holding (the write failed, or the process died before or after it) finds its own entry; older ones are dropped.
+  up holding after one failed or interrupted write (the write failed, or the process died before or after it) finds
+  its own entry; older ones are dropped. Two failed writes in a row to one slot leave only the two newest entries, so
+  the save the card still holds then has none (it loads with its stand-ins, reported as a mismatch); keeping the
+  entry whose checksum the card image holds would close that, not done in Part 1.
   A save with no slot value and no variable, in a slot with no entry, writes nothing: with no packs no file appears.
   A save with nothing in a slot that had entries writes an empty entry, so that save matches one and loads silently.
+  New Game's file creation (menu 0x11, not a filtered call) writes no entry, so over a slot that had entries its first
+  Continue reports a harmless mismatch.
 - **The refusal.** Continue compares each copy's stored checksum with `createSavegameChecksum(copy)` (ra 0x80110D98
   copy 0, 0x80110DC8 copy 1; the stored word is loaded before the call, GAME.md §9.2). An override there
   (`dw.content:load_check`) looks the stored word up; when the entry's partner key cannot be bound in this session
