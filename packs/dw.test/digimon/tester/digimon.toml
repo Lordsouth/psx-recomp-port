@@ -1,5 +1,5 @@
-# dw.test:digimon/tester -- a Rookie of the test pack. It borrows Agumon's model, texture and voice by key, evolves from
-# Koromon and into Greymon. Its stats, raise, training and gains numbers are made up.
+# dw.test:digimon/tester -- a Rookie of the test pack. It borrows Agumon's model, texture, voice and move list by key
+# and id, evolves from Koromon and into Greymon. Its stats, raise, training and gains numbers are made up.
 format = 1
 
 name = "Tester"
@@ -13,7 +13,9 @@ lifespan = 360
 drop_item = 0
 drop_chance = 25
 
-moves = [2, 0, 4, 5, 3]
+# Agumon's move list in Agumon's order: an equipped move plays the model's animation 0x2E + its slot in this list,
+# so with a borrowed model each slot must be the lender's (the finisher lands on slot 7, Agumon's finisher animation).
+moves = [2, 0, 4, 5, 3, 43, 41]
 finisher = 59
 
 model = "stock:model/agum"
@@ -59,7 +61,8 @@ into = ["stock:digimon/greymon"]
 
 # Reachable in a test: as a Rookie target its six stats are flags (each may be the highest), care mistakes are a
 # minimum of 0 and discipline 0 is always met, so a Koromon weighing 45-55 at the decision hour scores all four groups.
-# Agumon and Gabumon want 10-20, so at that weight neither can score more than three.
+# Agumon and Gabumon want 10-20, so at that weight neither can score more than three; with the Expanded Roster on,
+# ToyAgumon wants 49-59 and wins a tie (it comes first), so a test weighs Koromon 45-48.
 [evolution.requirements]
 previous_form = "stock:digimon/koromon"
 hp = 1

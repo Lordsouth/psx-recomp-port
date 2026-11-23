@@ -1930,6 +1930,54 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   fighter list is shot); `save_load --roster` also proves the roster's exit hook; `test_content_check.py` `Record`
   round-trips a worst full card and refuses six kinds of unreadable record whole.
 
+
+#### The end-to-end proof (Task 10)
+
+- **What.** The test pack `packs/dw.test` (one Rookie, `dw.test:digimon/tester`: Agumon's model, texture, voice and
+  move list by key and id, from Koromon, into Greymon) taken through the whole path in the running game: loaded,
+  chosen and evolved into by the game's own chooser with the scene played, evolved out of, fought with, saved. It is
+  the worked example in CONTENT.md (shown word for word; `test_content_check.py` holds the doc to the files).
+- **No glue was needed.** Every step of the path already worked on Task 9's binary; nothing in `content/`,
+  `dw_content.cpp` or `dw_evolution.c` changed. The two things the end-to-end runs exposed were in the data and the
+  harness:
+  - **The move list's order.** An equipped move is an animation id, `0x2E +` its slot in the species' `moves`, and the
+    drawn model plays its own animation of that id (GAME.md §11.2). The tester's list was Agumon's first five moves
+    with the finisher in slot 5, so its finisher would draw Agumon's slot-5 animation (move 43's). It fired and won
+    anyway; the list is now Agumon's whole list in Agumon's order, finisher in slot 7, and the `content_check new`
+    template (and its fixture) the same. CONTENT.md tells modders to keep a stock model's own order.
+  - **The harness.** A walk after an evolution could cross an exit; `keeps_running` now checks control, ticking frames
+    and a completed warp.
+- **The handoff across a played scene** (the open item from Task 7): `evolve_in` writes nothing from the decision on.
+  The native In-Training chooser binds the tester at the hour and refs it as the pending target (refs 1); the game
+  sets the tamer and partner states itself and plays EVL to its end; the async model read is served once
+  (`content.serve.model_async`); afterwards `EVOLUTION_TARGET` is -1, the partner's type is the slot value, the
+  partner buffer equals Agumon's byte for byte, and the next map load's sweep counts the partner's type, so the slot
+  stays bound with `unbound_ref` 0.
+- **Evolving out** (`evolve_out`): the native Rookie chooser takes Greymon from the slot's own path row, with the
+  stats shaped to Greymon's live `EVO_REQ` row and `evo_timer` 72 (below 96, where a choice of nobody is Numemon).
+  EVL shatters Agumon's model into the arena's shard scratch: every value of EVL's write pointer (`0x8013520C`) seen
+  lies in 0x9F00FB80-0x9F022180, the write trace (whose control is that pointer's own writes) sees
+  `EVL_buildShardSet` write nothing into the stock array 0x80066274-0x80067994, and no arena byte outside the scratch,
+  the slot table and the variables changes. The trace does not see writes to mod memory, so the arena's side is judged
+  by the pointer and the bytes. The next map load frees the slot.
+- **The fight** (`fight`): the tester, partner by a real scene, in the battle room: its seven moves (equipped three at
+  a time) and the finisher (slot 3, the square button) all play, `getOriginalType` answers 180 from the partner's
+  casts, the enemies fall, control returns on the room. The banner draws Agumon's glyphs (Ruling P). A placed enemy
+  tester is not fought: a map record carries its own moves (Task 8), so the enemy side of `getOriginalType` waits for
+  part 8's records.
+- **Refusal** (`bad_folder`): a second folder naming `stock:move/nope` is refused as
+  `dw.test/digimon/broken/digimon.toml:moves[1]: unknown key 'stock:move/nope'`; the tester loads and binds.
+- **The roster** (`roster_parity`): rows 0-179 of every per-species table with the pack installed equal a roster run
+  with no packs (`ITEM_TAKE`, read at [type - 1], to 178), bound or not, and `verify_roster_evolution.py` passes with
+  the pack in the folder.
+- **Every mode, roster off and on.** `--roster` now adds the roster to any mode's plan (`Run`), so the slot, asset,
+  save and Versus modes run both ways. `stock_reads_card` has no roster run (it switches `dw.core` off, which the
+  roster needs); `hooks` and `roster_parity` always run with it.
+- **Debug builds only.** Nothing copies the test pack into a build: the harness installs it into `<exe>/mods/packs`
+  for one run and removes it. `packs/` is not a `--project-dir` of the setup package, and `verify_setup_package.py`
+  fails a package carrying any `packs/` or `mods/packs/` path, or a repo test pack holding anything but `.toml`
+  files with stock-key assets.
+
 ---
 
 ## 4. Mod packages

@@ -49,6 +49,19 @@
                    mid-game is not written over by a save.
   versus           [--roster] save_load's card in Versus mode: its registration of the tester is bound on demand.
   vars             a pack variable survives a save and a load; the per-pack limit and unknown packs are refused.
+  The end to end proof (docs/CONTENT.md, "The test pack"), with packs/dw.test:
+  load             the report lists dw.test:digimon/tester with no problem or refusal.
+  bad_folder       a copy of the pack with a second folder naming an unknown move: refused with file and field; the
+                   tester still loads and binds.
+  evolve_in        Koromon meets the tester's requirements at the decision hour: the native chooser binds it and the
+                   game plays the scene to its end (no force, no savestate); model, name, control, the binding held.
+  evolve_out       the tester evolves into Greymon by the native Rookie chooser: the shards stay in the arena's
+                   scratch, Greymon's model loads, the next map load frees the slot.
+  fight            the tester fights in the battle room: every move and the finisher play, getOriginalType answers its
+                   value, the battle is won and control returns.
+  roster_parity    roster on with the pack: every species keeps its rows 0-179 (against a roster run with no packs),
+                   bound or not; verify_roster_evolution.py passes with the pack installed.
+  --roster turns the Expanded Roster on for every mode (stock_reads_card has none: it switches dw.core off).
 
   py -3.12 tools/verify_content.py parity [--roster] --seed <card dir> --port 7520
 """
@@ -138,6 +151,8 @@ class Run:
             if not seed_cards(a.seed, cards):
                 raise SystemExit("No memory card to seed from at %s" % a.seed)
         self.cards = cards
+        if getattr(a, "roster", False) and 'id = "dw.vanilla.roster"' not in state:   # --roster: every mode
+            state += ROSTER_STATE.split("\n", 1)[1]
         with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
             fh.write("format_version = 2\n" + state)
         self.log = os.path.join(self.out, "game.log")
@@ -224,6 +239,8 @@ class Run:
 
     def finish(self, label):
         self.g.shutdown()
+        if getattr(self.a, "roster", False) and "--roster" not in label:
+            label += " --roster"
         print("RESULT %s: %s" % (label, "FAIL %s" % self.fails if self.fails else "PASS"), flush=True)
         return 1 if self.fails else 0
 
@@ -1070,8 +1087,8 @@ def slots_evolve(a):
         fresh(g)
         g.set("evo_timer", 0)
         for at, val in ((P_BASE + 0x10, 900), (P_BASE + 0x12, 600), (P_BASE, 60), (P_BASE + 2, 50), (P_BASE + 4, 40),
-                        (P_BASE + 6, 30), (PARA + 0x52, 0), (PARA + 0x42, 50), (PARA + 0x28, 50), (PARA + 0x2A, 50),
-                        (PARA + 0x54, 0)):
+                        (P_BASE + 6, 30), (PARA + 0x52, 0), (PARA + 0x42, 46), (PARA + 0x28, 50), (PARA + 0x2A, 50),
+                        (PARA + 0x54, 0)):          # weight 46: the tester's 45-55, not the roster ToyAgumon's 49-59
             g.d.write_bytes(struct.pack("<h", val), at)
         guide(g, "open")
         s = wait_fresh_model(g)
@@ -1079,8 +1096,10 @@ def slots_evolve(a):
         print("MEASURE the guide: pick %d, candidates %s" % (s["pick"], [(c["t"], c["name"], c["pts"], c["score"])
                                                               for c in cands]), flush=True)
         tester = [c for c in cands if c["name"] == "Tester"]
-        check([c["t"] for c in cands[:2]] == [3, 17] and len(tester) == 1 and tester[0]["t"] < -1,
-              "the guide lists Koromon's stock targets, then the tester, unbound (%s)" % [c["t"] for c in cands])
+        stock = [c["t"] for c in cands if c["t"] >= 0]
+        check((a.roster or stock == [3, 17]) and stock and len(tester) == 1 and tester[0]["t"] < -1
+              and cands[-1] == tester[0],
+              "the guide lists Koromon's own targets, then the tester, unbound (%s)" % [c["t"] for c in cands])
         check(tester and s["pick"] == tester[0]["t"] and tester[0]["pts"] == 4,
               "the guide's pick is the tester, all four groups met (pick %d)" % s["pick"])
         check(all(e == 0 for _v, e, _r, _f in slot_table(g)), "the guide bound nothing")
@@ -1771,6 +1790,8 @@ def stock_reads_card(a):
     """save_load's card on the stock game: dw.core switched off (the stale off perf --core-off uses, so no arena and
     no dw.content), no packs. Continue loads the stand-in, a real stock partner with the stats saved and its moves on
     its own list, and the game walks."""
+    if a.roster:
+        raise SystemExit("stock_reads_card has no --roster run: the roster needs dw.core, which this mode switches off")
     cards, saved = saved_cards(a, "stock_reads_card")
     cleanup = install_packs(a, {})
     r = Run(a, "stock_reads_card", PKG("dw.core", "core", on=False), cards=cards)
@@ -2071,13 +2092,477 @@ def vars_mode(a):
     return slot_finish(r, "vars")
 
 
+# ---- the end-to-end proof (Task 10): the test pack loads, evolves in and out, fights; a broken folder is refused ------
+from field_drive import IS_SCRIPT_PAUSED, PARTNER_STATS, PARTNER_ANIM   # noqa: E402
+from verify_roster_training import idle   # noqa: E402
+
+SCRATCH_TOP = 0x8013520C             # EVL's shard write pointer (MAIN_D_8013520C, src/evl/evl.c:1031,1114)
+STOCK_SHARDS, BONE_ORDER = 0x80066274, 0x80067994   # EVL's stock shard array and what follows it (GAME.md 12.2)
+SHARD_PC = (0x80061D84, 0x800621CC)  # EVL_buildShardSet (config/us/symbols_evl.txt)
+SHARDS = (ARENA + L["CONTENT_OFF_EVL_SHARDS"], ARENA + L["CONTENT_OFF_EVL_SHARDS"] + L["CONTENT_STRIDE_EVL_SHARDS"])
+ARENA_SIZE = 0x28000
+
+
+def report_ok(r, keys):
+    """The content report lists every key and says 0 problems; returns the report."""
+    rep = r.report()
+    r.check(all(("  %s\n" % k) in rep for k in keys) and " 0 problem(s)" in rep and "refused" not in rep
+            and "problem:" not in rep, "the report lists %s with no refusal or problem" % ", ".join(keys))
+    return rep
+
+
+def load(a):
+    """The test pack as a modder ships it: the report lists dw.test:digimon/tester, no problem, no refusal, and the
+    pack gives the slots one Digimon."""
+    r = slot_run(a, "load")
+    check = r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "load")
+        rep = report_ok(r, [TESTER])
+        print(rep, flush=True)
+        check("content: 1 pack(s), 1 loaded, 0 problem(s), 0 conflict(s)" in rep, "one pack, loaded, no conflict")
+        check("1 pack Digimon for the slots" in rep, "the slots have the tester")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "load")
+
+
+def bad_folder(a):
+    """A copy of the test pack (in the build folder, never the repo) with a second folder whose move list names an
+    unknown move: that folder is refused, naming its file and field, and the tester still loads and binds."""
+    src = os.path.join(a.build, "verify_content", "badfolder_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    shutil.copytree(TEST_PACK, src)
+    os.makedirs(os.path.join(src, "digimon", "broken"))
+    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    broken = re.sub(r"(?m)^moves = \[(\d+), ", r'moves = [\1, "stock:move/nope", ', tester)
+    assert broken != tester
+    with open(os.path.join(src, "digimon", "broken", "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(broken.replace('name = "Tester"', 'name = "Broken"'))
+    try:
+        r = slot_run(a, "bad_folder", packs={"dw.test": src})
+    except BaseException:
+        shutil.rmtree(src, ignore_errors=True)
+        raise
+    check = r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "bad_folder")
+        rep = r.report()
+        print(rep, flush=True)
+        want = "problem: dw.test/digimon/broken/digimon.toml:moves[1]: unknown key 'stock:move/nope'"
+        check(want in rep, "the broken folder is refused with its file and field (%s)" % want)
+        check(("  %s\n" % TESTER) in rep and "dw.test:digimon/broken" not in rep,
+              "the tester is listed, the broken folder is not")
+        check("1 pack Digimon for the slots" in rep, "the slots have the tester only")
+        got = bind(r, [TESTER, "dw.test:digimon/broken"])
+        check(got[TESTER] == FIRST_SLOT, "the tester binds to %s" % got[TESTER])
+        check(isinstance(got["dw.test:digimon/broken"], str), "the broken one does not bind (%s)"
+              % got["dw.test:digimon/broken"])
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    try:
+        return slot_finish(r, "bad_folder")
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+
+
+def scene_to(r, target, budget=300):
+    """Play an evolution the game has started to its end, writing nothing: wait for the partner to become `target`,
+    then press through the scene's boxes until the player has control (tamer 0, partner 1, no script running)."""
+    g, f = r.g, r.f
+    end = time.time() + budget
+    while time.time() < end:
+        if g.partner_type == target and idle(g) and f.i32(IS_SCRIPT_PAUSED) == 1:
+            return True
+        if g.partner_type == target:
+            g.route("4:cross,30:none")
+        else:
+            g.advance(30)
+    return False
+
+
+def keeps_running(r, label):
+    """Control has returned and the game runs on: the player has control, frames tick, and a warp (a map load, the
+    slot sweep's moment) completes. Not a walk: from where a scene ends a walk can cross an exit."""
+    g = r.g
+    f0 = g.d.frame()
+    ok = idle(g)
+    g.advance(60)
+    r.check(ok and g.d.frame() > f0, "%s: the player has control and frames tick (%d -> %d)" % (label, f0, g.d.frame()))
+    to = HOME if g.current_screen != HOME else PLACE_ROOM
+    g.warp(to)
+    r.check(g.current_screen == to and idle(g), "%s: a warp to %d completes with control" % (label, to))
+
+
+def evolve_in(a):
+    """The stock In-Training partner (Koromon), its stats poked to meet the tester's requirements, reaches the
+    decision hour: the game's own native In-Training chooser picks the tester through its registry edge and binds it,
+    and the game plays the evolution scene to its end with nothing written by this tool (no force, no savestate). The
+    partner is then the bound value, its buffer holds AGUM.MMD exactly as the game loads it for Agumon (the async model
+    path), its species name is the tester's, the game runs on, and a map load keeps the binding (the handoff from
+    EVOLUTION_TARGET to the partner's type)."""
+    from dw_tables import DEFAULT_BIN, Disc
+    agum = Disc(DEFAULT_BIN).read("AGUM.MMD")
+    r = slot_run(a, "evolve_in")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "evolve_in")
+        f.enter()
+        g.set("evo_timer", 0)
+        if g.partner_type != AGUMON:          # setup: Agumon's model as the game loads it, the reference
+            force(g, AGUMON)
+        check(g.partner_type == AGUMON, "setup: the partner is Agumon (%d)" % g.partner_type)
+        snap = g.d.read(PARTNER_BUFFER, len(agum))
+        g.set("evo_timer", 0)
+        force(g, KOROMON)                     # setup: a stock In-Training partner
+        check(g.partner_type == KOROMON and g.d.read(PARTNER_BUFFER, len(agum)) != snap,
+              "setup: the partner is Koromon, another model (%d)" % g.partner_type)
+        fresh(g)
+        g.set("evo_timer", 0)
+        for at, val in ((P_BASE + 0x10, 900), (P_BASE + 0x12, 600), (P_BASE, 60), (P_BASE + 2, 50), (P_BASE + 4, 40),
+                        (P_BASE + 6, 30), (PARA + 0x52, 0), (PARA + 0x42, 46), (PARA + 0x28, 50), (PARA + 0x2A, 50),
+                        (PARA + 0x54, 0)):          # weight 46: the tester's 45-55, not the roster ToyAgumon's 49-59
+            g.d.write_bytes(struct.pack("<h", val), at)
+        check(all(e == 0 for _v, e, _r, _f in slot_table(g)), "nothing is bound before the hour")
+        c0 = r.counters()
+        g.set("evolution_target", -1)
+        g.set("evo_timer", 24)
+        chosen = -1
+        for _ in range(300):
+            g.advance(10)
+            chosen = struct.unpack("<h", g.d.read(EVO_TARGET, 2))[0]
+            if chosen != -1:
+                break
+        row = slot_table(g)[0]
+        check(chosen == FIRST_SLOT, "the game's own decision at the hour chose value %d (the tester's slot)" % chosen)
+        check(row[1:3] == (1, 1), "the tester was bound then, refs 1 for the pending target (%s)" % (row,))
+        c1 = r.counters()
+        d = {k: c1[k] - c0.get(k, 0) for k in c1 if k.startswith("content.chooser.") and c1[k] != c0.get(k, 0)}
+        check(d.get("content.chooser.handled.in_training", 0) >= 1, "the native In-Training chooser decided (%s)" % d)
+        played = scene_to(r, FIRST_SLOT)
+        check(played, "the game played the evolution scene to its end (partner %d, tamer %d, partner state %d)"
+              % (g.partner_type, g.tamer_state, g.partner_state))
+        g.advance(60)
+        check(g.partner_type == FIRST_SLOT, "the partner is the bound value %d (%d)" % (FIRST_SLOT, g.partner_type))
+        tgt = struct.unpack("<h", g.d.read(EVO_TARGET, 2))[0]
+        check(tgt == -1, "EVOLUTION_TARGET is spent (%d)" % tgt)
+        have = g.d.read(PARTNER_BUFFER, len(agum))
+        check(have == snap, "the partner buffer equals Agumon's, as the game loads AGUM.MMD (%d B)" % len(agum))
+        check(mmd_same(g, PARTNER_BUFFER, agum), "its header and animations equal the disc's AGUM.MMD")
+        pm = component(g, PARTNER_MODEL)
+        check(pm["mmd"] == PARTNER_BUFFER, "PARTNER_MODEL points at the buffer (%s)" % pm)
+        d = served(r, c0, "model_async")
+        check(sum(d.values()) == 1, "the scene's async model read was served once (content.serve.model_async %s)" % d)
+        name = g.digimon_record(g.partner_type)["name"]
+        check(name == "Tester", "the partner's species name is the tester's (%r)" % name)
+        keeps_running(r, "after the scene")
+        row = slot_table(g)[0]
+        check(g.partner_type == FIRST_SLOT and row[1] == 1 and row[2] >= 1,
+              "a map load after the scene keeps it bound: the partner's type holds the slot (entry %d, refs %d)"
+              % row[1:3])
+        r.shot("evolve_in")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "evolve_in")
+
+
+def tester_partner(r):
+    """Setup: the tester bound and made the partner by a real evolution scene (the target supplied, as force does);
+    returns its value or None."""
+    g, f, check = r.g, r.f, r.check
+    f.enter()
+    g.set("evo_timer", 0)
+    if g.partner_type != AGUMON:
+        force(g, AGUMON)
+    v = bind(r, [TESTER])[TESTER]
+    check(v == FIRST_SLOT, "setup: the tester is bound to %s" % v)
+    ok = isinstance(v, int) and force(g, v) and g.partner_type == v
+    check(ok, "setup: the partner evolved into the tester (%d)" % g.partner_type)
+    g.set("evo_timer", 0)
+    return v if ok else None
+
+
+def disc_mmd(disc, t):
+    """Species t's model file, by its stock MMD_NAMES row."""
+    at = struct.unpack("<I", disc.ex(L["CONTENT_SRC_MMD_NAMES"] + 4 * t, 4))[0]
+    return disc.read(disc.ex(at, 16).split(b"\0")[0].decode() + ".MMD")
+
+
+def arena_fixed(g):
+    """The arena bytes nothing may write while a stock species evolves: the tables, the bones and names, the
+    registry hash, and what follows the shard scratch (the slot table and the pack variables move on their own)."""
+    return (g.d.read(ARENA, L["CONTENT_OFF_SLOT_TABLE"]),
+            g.d.read(ARENA + L["CONTENT_OFF_REGISTRY_HASH"], L["CONTENT_OFF_PACK_VARS"] - L["CONTENT_OFF_REGISTRY_HASH"]),
+            g.d.read(SHARDS[1], ARENA + ARENA_SIZE - SHARDS[1]))
+
+
+def evolve_out(a):
+    """The tester, the partner by a real evolution, its stats shaped to Greymon's live requirements, reaches the
+    decision hour: the game's own native Rookie chooser picks Greymon from the tester's bound path row and plays the
+    scene. EVL breaks the tester's (Agumon's) model into shards in the arena's shard scratch: every write pointer seen
+    stays inside it, EVL_buildShardSet writes nothing into the stock shard array or past it, and no arena byte outside
+    the scratch, the slot table and the variables changes. Greymon's model is resident, the game runs on, and the next
+    map load frees the tester's slot (nothing names it)."""
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    grey = disc_mmd(disc, GREYMON)
+    r = slot_run(a, "evolve_out")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "evolve_out")
+        v = tester_partner(r)
+        if v is None:
+            return slot_finish(r, "evolve_out")
+        req = dict(zip(("prev", "hp", "mp", "off", "def", "speed", "brain", "care", "weight", "discipline",
+                        "happiness", "battles", "techs", "flags"),
+                       struct.unpack("<13hBB", g.d.read(ARENA + L["CONTENT_OFF_EVO_REQ"] + GREYMON * 28, 28))))
+        print("MEASURE Greymon's requirements, live: %s" % req, flush=True)
+        fresh(g)
+        g.set("evo_timer", 0)
+        # Meet them: every stat at its requirement (hp, mp are stored /10 for a Champion), care mistakes and battles
+        # at theirs (meets a minimum and a maximum alike), weight on it, discipline and happiness full.
+        for k, fld in (("hp", "hp"), ("mp", "mp")):
+            g.set(fld, max(req[k], 1) * 10)
+        for k, fld in (("off", "off"), ("def", "def"), ("speed", "speed"), ("brain", "brain")):
+            g.set(fld, max(req[k], 1))
+        for fld, val in (("care_mistakes", max(req["care"], 0)), ("weight", max(req["weight"], 0)),
+                         ("discipline", 100), ("happiness", 100), ("battles", max(req["battles"], 0))):
+            g.set(fld, val)
+        fixed = arena_fixed(g)
+        g.d.cmd("wtrace_disarm_all")
+        g.d.cmd("wtrace_reset")
+        g.d.cmd("wtrace_arm", lo="0x%08X" % STOCK_SHARDS, hi="0x%08X" % BONE_ORDER)
+        g.d.cmd("wtrace_arm", lo="0x%08X" % SHARDS[0], hi="0x%08X" % (ARENA + ARENA_SIZE))
+        g.d.cmd("wtrace_arm", lo="0x%08X" % SCRATCH_TOP, hi="0x%08X" % (SCRATCH_TOP + 4))   # the trace's control
+        top0 = struct.unpack("<I", g.d.read(SCRATCH_TOP, 4))[0]
+        c0 = r.counters()
+        g.set("evolution_target", -1)
+        g.set("evo_timer", 72)               # Rookie decides at 72; at 96 a choice of nobody would be Numemon
+        chosen, tops = -1, set()
+        end = time.time() + 300
+        while time.time() < end:
+            t = struct.unpack("<h", g.d.read(EVO_TARGET, 2))[0]
+            if t != -1 and chosen == -1:
+                chosen = t
+            top = struct.unpack("<I", g.d.read(SCRATCH_TOP, 4))[0]
+            if top != top0:
+                tops.add(top)
+            if g.partner_type == GREYMON and idle(g) and f.i32(IS_SCRIPT_PAUSED) == 1:
+                break
+            if g.partner_type == GREYMON:
+                g.route("4:cross,30:none")
+            else:
+                g.advance(5)
+        check(chosen == GREYMON, "the game's own decision chose Greymon from the tester's path row (%d)" % chosen)
+        c1 = r.counters()
+        d = {k: c1[k] - c0.get(k, 0) for k in c1 if k.startswith("content.chooser.") and c1[k] != c0.get(k, 0)}
+        check(d.get("content.chooser.handled.rookie", 0) >= 1, "the native Rookie chooser decided (%s)" % d)
+        check(g.partner_type == GREYMON and idle(g), "the game played the scene to its end (partner %d)"
+              % g.partner_type)
+        print("MEASURE shard write pointer: %d values, %s" % (len(tops), ["0x%08X" % x for x in sorted(tops)][-4:]),
+              flush=True)
+        check(tops and all(SHARDS[0] <= x <= SHARDS[1] for x in tops) and max(tops) > SHARDS[0],
+              "every shard write pointer seen lies in the arena's scratch 0x%08X-0x%08X" % SHARDS)
+
+        def dump(lo, hi):
+            return g.d.cmd("wtrace_dump", addr_lo="0x%08X" % lo, addr_hi="0x%08X" % hi, count=4096,
+                           pc_lo="0x%08X" % SHARD_PC[0], pc_hi="0x%08X" % SHARD_PC[1])["entries"]
+        inside, past, stock = dump(*SHARDS), dump(SHARDS[1], ARENA + ARENA_SIZE), dump(STOCK_SHARDS, BONE_ORDER)
+        ptr = dump(SCRATCH_TOP, SCRATCH_TOP + 4)
+        g.d.cmd("wtrace_disarm_all")
+        print("MEASURE EVL_buildShardSet writes traced: scratch %d, past it %d, stock array %d, its pointer %d"
+              % (len(inside), len(past), len(stock), len(ptr)), flush=True)
+        check(ptr and not stock, "the trace saw EVL_buildShardSet move its pointer (%d writes) and write nothing into "
+              "the stock shard array or what follows it (%d)" % (len(ptr), len(stock)))
+        # The write trace does not see mod memory (0x9F000000 is not main RAM: 0 writes were traced inside the
+        # scratch, where the pointer above shows them), so the arena's side is judged by the pointer and the bytes.
+        now = arena_fixed(g)
+        check(now == fixed, "no arena byte outside the scratch, the slot table and the variables changed (%s)"
+              % [n for n, (x, y) in zip(("tables", "hash", "tail"), zip(now, fixed)) if x != y])
+        check(mmd_same(g, PARTNER_BUFFER, grey), "Greymon's model is resident in the partner buffer")
+        keeps_running(r, "after the scene")
+        row = slot_table(g)[v - FIRST_SLOT]
+        check(row[1] == 0, "the next map load frees the tester's slot (entry %d, refs %d)" % row[1:3])
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "evolve_out")
+
+
+def fight(a):
+    """The tester, the partner by a real evolution, fights a stock enemy in the battle room. Each of its seven moves
+    (three equipped at a time) and its finisher (the square button when the meter is full) play, the enemy
+    takes damage, getOriginalType answers the tester's value, the enemy falls, the battle ends and control returns on
+    the room. The battle banner shows the model lender's glyphs (Ruling P), not judged here."""
+    r = slot_run(a, "fight")
+    g, f, check = r.g, r.f, r.check
+    h16 = lambda at: struct.unpack("<h", g.d.read(at, 2))[0]
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "fight")
+        v = tester_partner(r)
+        if v is None:
+            return slot_finish(r, "fight")
+        moves = list(g.d.read(g.digimon_base() + v * DD_STRIDE + 35, 16))
+        normal = [i for i, m in enumerate(moves) if m != 0xFF and not 0x3A <= m <= 0x70]
+        fin = [i for i, m in enumerate(moves) if 0x3A <= m <= 0x70]
+        check(len(normal) >= 3 and len(fin) == 1, "the tester's live move list: %s" % moves)
+        anims = [0x2E + i for i in normal]   # an equipped move is its animation, 0x2E + its slot in the list
+        fin_anim = 0x2E + fin[0]
+        sets = [(anims * 2)[k:k + 3] for k in range(0, len(anims), 3)]   # three at a time, every move once
+
+        def equip(s):
+            g.d.write_bytes(bytes([34, 33, 33, 0] + s + [fin_anim]), PARTNER_STATS + 8)
+
+        g.d.write_bytes(struct.pack("<4h", 400, 400, 400, 500), PARTNER_STATS)
+        equip(sets[0])
+        g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), PARTNER_MAX_HP)
+        c0 = r.counters()
+        started = r.battle()
+        check(started, "a battle starts in room %d with the tester as partner" % BATTLE_ROOM)
+        room = f.screen()
+        if started:
+            enemies = f.enemies()
+            check(g.partner_type == v and enemies, "the tester fights %s" % [f.npc(s)["type"] for s in enemies])
+            seen, last, low, phase = {}, None, {}, 0
+            t0 = time.time()
+            while time.time() - t0 < 360 and f.gstate() in BATTLE:
+                anim = g.d.read(PARTNER_ANIM, 1)[0]
+                if anim != last and anim in anims + [fin_anim]:
+                    seen[anim] = seen.get(anim, 0) + 1
+                last = anim
+                done = all(seen.get(x) for x in anims + [fin_anim])
+                if phase + 1 < len(sets) and all(seen.get(x) for x in sets[phase]):
+                    phase += 1
+                    equip(sets[phase])
+                g.d.write_bytes(struct.pack("<hh", 9999, 9999), PARTNER_MAX_HP + 4)
+                for s in enemies:
+                    hp = h16(NPC_BASE + NPC_SIZE * s + 0x4C)
+                    low[s] = min(low.get(s, 9000), hp)
+                    if not done and hp < 5000:
+                        g.d.write_bytes(struct.pack("<h", 9000), NPC_BASE + NPC_SIZE * s + 0x4C)
+                    elif done and hp > 1:
+                        g.d.write_bytes(struct.pack("<h", 1), NPC_BASE + NPC_SIZE * s + 0x4C)
+                g.route("2:square,2:none", poll_s=0.02)    # the finisher, whenever its meter is full
+            print("MEASURE casts by animation %s (moves %s, finisher %d); lowest enemy HP %s"
+                  % (seen, anims, fin_anim, low), flush=True)
+            for i, x in zip(normal, anims):
+                check(seen.get(x, 0) >= 1, "move %d (slot %d, animation %d) played" % (moves[i], i, x))
+            check(seen.get(fin_anim, 0) >= 1, "the finisher %d (animation %d) played" % (moves[fin[0]], fin_anim))
+            check(low and min(low.values()) < 9000, "the enemy took damage (lowest HP %s)" % low)
+            d = served(r, c0, "original_type")
+            check(sum(d.values()) >= 1, "getOriginalType answered the tester's value (%s)" % d)
+            end = time.time() + 180
+            while time.time() < end and not (f.gstate() == 0 and g.tamer_state == 0 and f.i32(IS_SCRIPT_PAUSED) == 1):
+                g.route("4:cross,20:none")
+            check(f.gstate() == 0 and g.tamer_state == 0 and f.screen() == room,
+                  "the battle ended, won, and control returned on room %d (state %d, tamer %d, room %d)"
+                  % (room, f.gstate(), g.tamer_state, f.screen()))
+            check(g.partner_type == v, "the partner is still the tester (%d)" % g.partner_type)
+            r.shot("after_fight")
+            keeps_running(r, "after the battle")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "fight")
+
+
+ROSTER_ROW_TABLES = EXE_TABLES + list(OVL_TABLES) + ["VS_REMAP", "EVO_PATHS"]
+
+
+def species_rows(g):
+    """Rows 0-179 of every per-species table in the arena, as the readers see them: {table: bytes}."""
+    out = {}
+    for t in ROSTER_ROW_TABLES:
+        # ITEM_TAKE is read at [type - 1]: its row 179 is value 180's, a slot's
+        s, n = L["CONTENT_STRIDE_" + t], {"EVO_PATHS_STOCK": 128, "ITEM_TAKE": 179}.get(t, 180)
+        out[t] = g.d.read(ARENA + L["CONTENT_OFF_" + t], n * s)
+    return out
+
+
+def roster_parity(a):
+    """The roster on, with the test pack: every roster and stock species keeps its rows 0-179 (equal to a roster run
+    with no packs), before and after the tester is bound, and verify_roster_evolution.py (the roster's own chooser
+    picks 114, Machinedramon's model streams) passes with the pack installed."""
+    a.roster = True
+    from dw_tables import DEFAULT_BIN, Disc
+    port, fails = a.port, []
+    base = Run(a, "roster_parity_base", "")
+    try:
+        ok = base.check(base.wait_filled(), "the base run (roster, no packs) filled the arena")
+        want = species_rows(base.g) if ok else None
+        fails += base.fails
+    finally:
+        base.finish("roster_parity (the base run)")
+    a.port = port + 1
+    r = slot_run(a, "roster_parity")
+    r.fails[:0] = fails
+    g, check = r.g, r.check
+    mmd = os.path.join(a.build, "verify_content", "MUGE.MMD")
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena") or want is None:
+            return slot_finish(r, "roster_parity")
+        rep = report_ok(r, [TESTER])
+        check("the Expanded Roster's rows" in rep, "the roster's rows went in")
+        have = species_rows(g)
+        bad = {t: [i for i in range(len(want[t]) // L["CONTENT_STRIDE_" + t]) if
+                   have[t][i * L["CONTENT_STRIDE_" + t]:(i + 1) * L["CONTENT_STRIDE_" + t]] !=
+                   want[t][i * L["CONTENT_STRIDE_" + t]:(i + 1) * L["CONTENT_STRIDE_" + t]]] for t in want}
+        bad = {t: rows_[:8] for t, rows_ in bad.items() if rows_}
+        check(not bad, "with the pack, every species keeps its rows 0-179 in %d tables%s"
+              % (len(want), "" if not bad else " (differ: %s)" % bad))
+        v = bind(r, [TESTER])[TESTER]
+        check(v == FIRST_SLOT, "the tester binds to %s with the roster on" % v)
+        check(species_rows(g) == want, "binding it changes no row 0-179")
+        want_t = expected_tester(Disc(DEFAULT_BIN), v)["DIGIMON_DATA"]
+        check(slot_rows(g, v)["DIGIMON_DATA"] == want_t, "its DIGIMON_DATA row equals the encoding of digimon.toml")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    # verify_roster_evolution.py with the pack still installed: its own fresh port, the roster state, MUGE.MMD from
+    # the disc written to the build folder (never the repo).
+    rc = None
+    try:
+        n = r.counters().get("content.slot.unbound_ref", 0)
+        check(n == 0, "no reference named an unbound value (content.slot.unbound_ref %d)" % n)
+        dead = r.alive()
+        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+        r.g.shutdown()
+        open(mmd, "wb").write(Disc(DEFAULT_BIN).read("MUGE.MMD"))
+        with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
+            fh.write(ROSTER_STATE)
+        out = os.path.join(a.build, "verify_content", "roster_parity_evolution")
+        shutil.rmtree(out, ignore_errors=True)
+        os.makedirs(os.path.join(out, "cards"))
+        seed_cards(a.seed, os.path.join(out, "cards"))
+        p = subprocess.run([sys.executable, os.path.join(HERE, "verify_roster_evolution.py"), "--port",
+                            str(port + 2), "--mmd", mmd, "--cards", os.path.join(out, "cards"), "--out", out],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800,
+                           env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+        text = p.stdout + p.stderr
+        open(os.path.join(out, "run.txt"), "w", encoding="utf-8").write(text)
+        rc = p.returncode
+        print("\n".join(ln for ln in text.splitlines() if "VERDICT" in ln or "roster active" in ln), flush=True)
+        check(rc == 0 and "-> MATCH" in text, "verify_roster_evolution.py passes with the test pack (exit %s)" % rc)
+    except Exception as e:
+        check(False, "verify_roster_evolution.py: %r" % (e,))
+    finally:
+        if os.path.exists(mmd):
+            os.remove(mmd)
+    print("RESULT roster_parity: %s" % ("FAIL %s" % r.fails if r.fails else "PASS"), flush=True)
+    r.cleanup()
+    return 1 if r.fails else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=("parity", "hooks", "overrides", "perf", "chooser_parity", "slots_bind",
                                      "slots_free", "savestate_slots", "exhaust", "slots_evolve", "slot_rows_display",
                                      "model_partner", "model_enemy", "texture", "model_file", "save_load",
                                      "stock_reads_card", "missing_pack", "record_mismatch", "record_unreadable",
-                                     "versus", "vars"))
+                                     "versus", "vars", "load", "evolve_in", "evolve_out", "fight", "bad_folder",
+                                     "roster_parity"))
     ap.add_argument("--roster", action="store_true")
     ap.add_argument("--baseline", default=None, help="chooser_parity: an earlier run's chooser_parity.json to compare")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
@@ -2098,7 +2583,8 @@ def main():
                 "texture": texture, "model_file": model_file, "save_load": save_load,
                 "stock_reads_card": stock_reads_card, "missing_pack": missing_pack,
                 "record_mismatch": record_mismatch, "record_unreadable": record_unreadable, "versus": versus,
-                "vars": vars_mode}[a.mode](a)
+                "vars": vars_mode, "load": load, "evolve_in": evolve_in, "evolve_out": evolve_out, "fight": fight,
+                "bad_folder": bad_folder, "roster_parity": roster_parity}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

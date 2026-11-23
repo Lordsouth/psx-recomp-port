@@ -371,6 +371,9 @@ effect and name (part 3: then `finisher` can name a pack's own finisher); eggs a
 - **How the game gets them (Part 1).** Nothing is copied when a Digimon is given a slot. When the game reads its model
   or texture, the read is answered from the pack's file, or from the game's own file a stock key names, read from the
   player's disc. A stock Digimon's reads are never touched.
+- **Moves and a borrowed model.** An equipped move plays the model's animation `0x2E +` that move's slot in `moves`, and the
+  finisher's too. With a `stock:model/` key, list the moves in the lender's own order, so each slot plays the lender's
+  animation for it: the template and the test pack use Agumon's list, finisher last.
 - **What a stock model lends.** `stock:model/<name>` lends the model of the lowest stock id that uses that file, and with
   it that Digimon's skeleton, its battle-banner name and cup bracket icon (the bracket rows), its versus portrait with
   the Expanded Roster on, and the type its moves' effects play as (`getOriginalType`). The banner cannot spell a pack
@@ -573,8 +576,9 @@ lifespan = 360                # hours
 drop_item = 0                 # a stock item id or an item key
 drop_chance = 50              # percent
 
-# Stock move ids or move keys. With the finisher, 16 at most.
-moves = [2, 0, 4, 5, 3]
+# Stock move ids or move keys. With the finisher, 16 at most. A move plays the model's animation for its
+# slot here, so with a stock model keep that Digimon's order: these are Agumon's.
+moves = [2, 0, 4, 5, 3, 43, 41]
 finisher = 59
 
 # Each is a file in this folder or a stock asset key.
@@ -639,6 +643,133 @@ brains = 100
 [chart]
 hidden = false
 ```
+
+## The test pack: a modded Digimon, end to end — built in Part 1
+
+The port's own test pack, `packs/dw.test` in the repo, is the worked example of a pack Digimon that loads, evolves in
+and out, fights and saves. It holds no game data: its model, texture and voice are stock keys, and its move list is
+Agumon's, in Agumon's order. It is a debug tool: `tools/verify_content.py` copies it into a debug build's
+`mods/packs/` for one run and removes it after, and no package ships it (`tools/verify_setup_package.py` fails a
+package that carries any packs folder, or a test pack holding anything but stock keys).
+
+`dw.test/pack.toml`:
+
+```toml
+# The port's test pack (docs/CONTENT.md; tools/verify_content.py copies it into <game folder>/mods/packs for its runs).
+# It holds no game data: every asset is a stock key. Debug builds only.
+format = 1
+id = "dw.test"
+name = "Test pack"
+version = "1.0.0"
+author = "DigimonWorldVanilla"
+content_system = "1.0"
+load_after = []
+```
+
+`dw.test/digimon/tester/digimon.toml`:
+
+```toml
+# dw.test:digimon/tester -- a Rookie of the test pack. It borrows Agumon's model, texture, voice and move list by key
+# and id, evolves from Koromon and into Greymon. Its stats, raise, training and gains numbers are made up.
+format = 1
+
+name = "Tester"
+level = "rookie"
+type = "vaccine"
+special = ["fire", "battle"]
+radius = 90
+height = 240
+weight = 20
+lifespan = 360
+drop_item = 0
+drop_chance = 25
+
+# Agumon's move list in Agumon's order: an equipped move plays the model's animation 0x2E + its slot in this list,
+# so with a borrowed model each slot must be the lender's (the finisher lands on slot 7, Agumon's finisher animation).
+moves = [2, 0, 4, 5, 3, 43, 41]
+finisher = 59
+
+model = "stock:model/agum"
+texture = "stock:texture/agumon"
+voice = "stock:voice/agumon"
+
+egg = false
+starter = false
+
+[stats]
+hp = 900
+mp = 700
+off = 90
+def = 70
+speed = 80
+brains = 60
+
+[raise]
+hunger_hours = [8, 13, 19]
+energy_cap = 32
+energy_threshold = 16
+energy_usage = 6
+poop_timer = 30
+poop_size = 7
+favorite_food = 1
+sleep_cycle = 3
+favored_region = 2
+training_type = 1
+view_x = 10
+view_y = 110
+view_z = -410
+item_take_distance = 12
+
+[training_anims]
+offense = 47
+offense_hit_frame = 11
+mp = 48
+mp_hit_frame = 12
+
+[evolution]
+from = ["stock:digimon/koromon"]
+into = ["stock:digimon/greymon"]
+
+# Reachable in a test: as a Rookie target its six stats are flags (each may be the highest), care mistakes are a
+# minimum of 0 and discipline 0 is always met, so a Koromon weighing 45-55 at the decision hour scores all four groups.
+# Agumon and Gabumon want 10-20, so at that weight neither can score more than three; with the Expanded Roster on,
+# ToyAgumon wants 49-59 and wins a tie (it comes first), so a test weighs Koromon 45-48.
+[evolution.requirements]
+previous_form = "stock:digimon/koromon"
+hp = 1
+mp = 1
+off = 1
+def = 1
+speed = 1
+brains = 1
+care_mistakes = 0
+weight = 50
+discipline = 0
+
+[gains]
+hp = 1100
+mp = 900
+off = 110
+def = 90
+speed = 100
+brains = 80
+
+[chart]
+hidden = false
+```
+
+What the port proves with it, in the running game (`tools/verify_content.py <mode>`, each with the Expanded Roster off
+and on):
+
+| Mode | What it shows |
+|---|---|
+| `load` | The mod report lists `dw.test:digimon/tester`, no problem, no refusal. |
+| `bad_folder` | A second folder whose `moves` names an unknown move is refused with its file and field (`dw.test/digimon/broken/digimon.toml:moves[1]: unknown key 'stock:move/nope'`); the tester still loads and takes a slot. |
+| `evolve_in` | A Koromon partner whose stats meet the tester's requirements reaches the decision hour. The game's own chooser picks the tester, gives it a slot, and plays the evolution scene to its end. The partner is then the tester: Agumon's model, the name "Tester", and the game runs on. |
+| `evolve_out` | The tester, its stats shaped to Greymon's requirements, evolves into Greymon by the game's own chooser. The old model breaks into shards inside the port's own scratch, Greymon's model loads, and the next map frees the tester's slot. |
+| `fight` | The tester fights in a stock battle room: all seven moves and the finisher play, the enemy falls, and the player has control again. The battle banner shows the model lender's name (Agumon's): the banner draws katakana (Assets). |
+| `save_load`, `missing_pack`, `versus` | Saving and loading it, a save that needs a pack that is gone, and a Battle Mode registration of it (Saves). |
+| `roster_parity` | With the Expanded Roster on and the pack installed, every roster and stock Digimon keeps its rows, and the roster's own evolution check passes. |
 
 ## Appendix: stock keys — built in Part 1
 

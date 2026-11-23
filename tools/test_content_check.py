@@ -561,7 +561,7 @@ class Loader(unittest.TestCase):
     def test_budget_bytes(self):
         pad = "#" * 1000 + "\n"
         code, out, _ = load({"big": (pack_toml("big"), {"d%d" % i: digimon() + pad * 200 for i in range(3)})})
-        self.assertEqual(out, ["big: its TOML files total more than 512 KiB (592 KiB); nothing in it is read"])
+        self.assertEqual(out, ["big: its TOML files total more than 512 KiB (593 KiB); nothing in it is read"])
 
     @unittest.skipUnless(os.name == "nt", "a lone surrogate in a file name is a Windows (NTFS) case")
     def test_odd_file_name(self):
@@ -837,6 +837,15 @@ class Template(unittest.TestCase):
             for rel in ("pack.toml", os.path.join("digimon", "example", "digimon.toml")):
                 self.assertTrue(filecmp.cmp(os.path.join(pack, rel), os.path.join(good, rel), shallow=False), rel)
                 self.assertIn(read(os.path.join(pack, rel)), read(os.path.join(ROOT, "docs", "CONTENT.md")), "docs/CONTENT.md must show %s exactly as content_check new writes it" % rel)
+
+    def test_test_pack_is_the_worked_example(self):
+        """docs/CONTENT.md shows packs/dw.test word for word, and the pack loads with no problem."""
+        doc = read(os.path.join(ROOT, "docs", "CONTENT.md"))
+        for rel in ("pack.toml", os.path.join("digimon", "tester", "digimon.toml")):
+            self.assertIn(read(os.path.join(ROOT, "packs", "dw.test", rel)), doc,
+                          "docs/CONTENT.md must show packs/dw.test/%s exactly" % rel)
+        code, out, err = run(CHECK, "check", os.path.join(ROOT, "packs"))
+        self.assertEqual(code, 0, out + [err])
 
     def test_new_refuses_reserved_id(self):
         with tempfile.TemporaryDirectory() as tmp:

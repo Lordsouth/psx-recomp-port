@@ -22,6 +22,11 @@ Hidden Glade's, the Abandoned Factory's and the Black Market's map files, must m
            file that is actually in the package. This is the check that would
            have caught the bug, in about a second.
 
+  packs    No packs folder ships (packs/, mods/packs/): the content test pack
+           packs/dw.test is debug only, copied into a debug build's mods/packs by
+           tools/verify_content.py for one run. Its repo copy must hold stock
+           keys only, no game data.
+
   build    (--build) Configure and compile the recompiler FROM THE STAGED TREE
            in a scratch directory. Slower, and the only thing that proves the
            package builds rather than merely looks complete.
@@ -293,6 +298,34 @@ def check_mod_payloads(package, root, present):
     return bad
 
 
+def check_test_pack(present, repo=ROOT):
+    """-> problems with the content test pack (docs/CONTENT.md, tools/verify_content.py).
+
+    packs/dw.test is a debug-only tool: the harness copies it into a debug build's mods/packs for one run and removes
+    it after. No package may carry it, nor any packs folder (the player's packs folder is theirs). The repo copy must
+    hold keys only, no game data: .toml files whose model, texture and voice are stock keys.
+    """
+    import tomllib
+    bad = ["pack folder in the package  %s" % rel for rel in sorted(present)
+           if rel.startswith(("packs/", "mods/packs/")) or "/dw.test/" in rel]
+    base = os.path.join(repo, "packs", "dw.test")
+    if not os.path.isdir(base):
+        return bad + ["no test pack at %s" % base]
+    for dirpath, _dirs, files in os.walk(base):
+        for name in files:
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, repo).replace(os.sep, "/")
+            if not name.endswith(".toml"):
+                bad.append("test pack holds a file that is not TOML (game data?)  %s" % rel)
+                continue
+            with open(path, "rb") as f:
+                doc = tomllib.load(f)
+            for field in ("model", "texture", "voice"):
+                if field in doc and not str(doc[field]).startswith("stock:"):
+                    bad.append("test pack %s is not a stock key  %s: %r" % (field, rel, doc[field]))
+    return bad
+
+
 def check_project_sources(package, root, present):
     """-> problems with the game-side sources the staged CMakeLists.txt names.
 
@@ -333,7 +366,8 @@ def check_project_sources(package, root, present):
             if ("/" not in inc or sub) and inc.endswith((".h", ".inc")):
                 if inc in present:
                     todo.append(inc)
-                elif sub or not re.match(r"^(psx|mod_|cpu_|host_|pgxp|recomp_|interrupts|render_)", inc):
+                elif sub or not (re.match(r"^(psx|mod_|cpu_|host_|pgxp|recomp_|interrupts|render_)", inc) or
+                                 any(r + "/" + inc in present for r in DEFAULT_ROOTS)):   # a framework header
                     bad.append("project include not in the package  %s  <- %s" % (inc, rel))
     if "DEVELOPING.md" not in present:
         bad.append("DEVELOPING.md is not in the package")
@@ -420,7 +454,16 @@ def main():
         else:
             print("OK: every game-side source and project header is in the package and in DEVELOPING.md's list.")
 
-        rc = 1 if (gone or missing or payloads or srcs) else 0
+        tests = check_test_pack(present)
+        print("\nchecked that the content test pack (packs/dw.test, debug only) is not in the package")
+        if tests:
+            print("FAIL: the test pack or a packs folder would ship, or the test pack holds more than keys")
+            for b in tests:
+                print("   " + b)
+        else:
+            print("OK: no packs folder in the package; packs/dw.test holds stock keys only.")
+
+        rc = 1 if (gone or missing or payloads or srcs or tests) else 0
 
         if args.build:
             print("\nbuilding the recompiler from the staged tree ...")

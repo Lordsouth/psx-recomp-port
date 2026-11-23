@@ -13,8 +13,9 @@ lifespan = 360                # hours
 drop_item = 0                 # a stock item id or an item key
 drop_chance = 50              # percent
 
-# Stock move ids or move keys. With the finisher, 16 at most.
-moves = [2, 0, 4, 5, 3]
+# Stock move ids or move keys. With the finisher, 16 at most. A move plays the model's animation for its
+# slot here, so with a stock model keep that Digimon's order: these are Agumon's.
+moves = [2, 0, 4, 5, 3, 43, 41]
 finisher = 59
 
 # Each is a file in this folder or a stock asset key.
