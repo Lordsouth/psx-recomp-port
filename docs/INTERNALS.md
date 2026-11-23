@@ -1523,33 +1523,40 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   once with `dw_evo_native_off` set, so the stock body runs, then with it clear. Each state sets the partner's six
   stats, care mistakes, weight, discipline, happiness, battles, evoTimer, learned moves and a raised pattern over
   every species, and the harness restores them afterwards. `$v0` enters as 0x7FFF8123, for Fresh's fall-through.
-  - **The baseline is a build with the replacements off,** not the debug switch alone. Once the four are excluded,
-    their stock bodies read the stock addresses, which hold no roster row (rows 63+ and the roster's sources' paths
-    live only in the arena). So `--record` was run on the build before the exclusion and the overrides, whose
-    choosers were the stock bodies over the arena, and it stored each state's stock answer in
-    `build-debug/chooser_baseline_<off|on>.json` (not in the repo). A run compares every native answer with that file.
-    With the roster off, the stock tables and the arena hold the same bytes, so it also compares with today's stock
-    body through the switch, live; without the file it falls back to that alone. With the roster on, that live
-    comparison is a hybrid and is only counted (1,318 of 4,440 differ), and the file is required. `--record`
-    refuses unless `getInTrainingEvolutionTarget`'s EVO_REQ lui (0x800E2610) reads the arena's 0x9F00, so today's
-    build cannot overwrite the baseline with hybrid answers.
+  - **The stock half is exact, roster on or off (Task 6 fix round 1).**
+    - Once the four are excluded, their stock bodies read the stock addresses (`EVO_PATHS` 0x8012B66C, `EVO_REQ`
+      0x8012ABEC). Those hold no roster row: rows 63+ and the roster's sources' paths live only in the arena.
+    - So for the stock call only, the harness lays the rows that call reads over the stock addresses
+      (`lay_stock_rows`): the path row of the species (from the arena's stock-format copy) and the `EVO_REQ` row of
+      each target in it. It restores the bytes after the call. This is data only, inside the synchronous batch.
+    - The stock body then reads exactly what the shipped build's retargeted body read, so the switch alone gives the
+      reference, with nothing recorded and nothing in `build-debug/`.
+    - Rows past a stock table's end overwrite what follows it in the executable. From row 96 up, `EVO_REQ` reaches the
+      stock path table, so a state whose target row overlaps its own path row would not be exact. The harness flags
+      such a state; none occurs in either matrix.
+    - What each half covers: the stock half, every state whose ids the int8 stock code can index (all matrix states:
+      ids below 128); the native half, those plus the id-200 row, which no stock-format row can name.
+    - The first form of this test compared with answers recorded on the build before the exclusion
+      (`--record`, now removed). The new stock half reproduces those recordings exactly: 2,295 and 4,440 states, 0
+      differ (fix round 1).
   - **Matrix.** 2,295 states over the 46 stock species of levels 1-4 (types 1-62, the rows the stock path table
     has), and 4,440 over 91 with the roster (its 63-114 too). Each candidate's thresholds come from its own EVO_REQ
     row: each stat below, at and above its need (HP and MP compare /10), the highest stat for Rookie targets, care and
     weight at and past the +-5 range, each bonus at its threshold, the technique count. Then stats at 0, at the cap and
     negative, raised flags all clear, all set and mixed, and evoTimer at each decision hour (Numemon's 95/96 among
     them). A floor of 45 states per species. Extra checks: Fresh on 7 species that fall through returns -32477, the
-    caller's `$v0` as an int16, as the stock body does; a wide row naming 200 is chosen (no 127 limit); and, roster
-    off, a qualifier with no stat requirement. No scored stock row is like that (only the In-Training rows 2, 16, 30,
-    44, which Fresh never scores), so one is written into both the arena's and the stock `EVO_REQ` row of Agumon's
-    first Rookie target (5) and native is compared with today's stock body over 60 states. With the count zero the
+    caller's `$v0` as an int16, as the stock body does; a wide row naming 200 is chosen (no 127 limit); and a
+    qualifier with no stat requirement. No scored stock row is like that (only the In-Training rows 2, 16, 30, 44,
+    which Fresh never scores), so one is written into the arena's `EVO_REQ` row of Agumon's first Rookie target (5),
+    and native is compared with the stock body over 60 states. With the count zero the
     carried total is always 0 (a win resets both), so LO = +1 never arises.
   - **The game's own call, each chooser.** After the matrix, the stock tables only the excluded bodies read
     (`EVO_PATHS` 0x8012B66C, `EVO_REQ` 0x8012ABEC) are filled with 0xFF, so a stock In-Training, Rookie or Champion
-    body would answer -1; the harness shows it does and the replacement does not. Then the partner is made a Fresh,
+    body would answer -1; the harness shows it does (its stock half with the rows not laid) and the replacement does
+    not. Then the partner is made a Fresh,
     an In-Training, a Rookie and a Champion in turn (forced evolutions), given a matrix state whose answer four raised
     patterns do not change, with the card's own raised flags put back before each decision (each evolution raises
-    its target), and the game's natural decision at the hour must pick the baseline's answer: with `tickConditions`
+    its target), and the game's natural decision at the hour must pick the stock body's answer: with `tickConditions`
     interpreted, then from its rebuilt shard. `content.chooser.handled.<chooser>` (counted only when the override
     returns 1, so the guest resumed at `$ra` and the body never ran) must move by one each time.
   - **Results.** Every state equal, roster off and on; the stock body never handled a native call nor the replacement

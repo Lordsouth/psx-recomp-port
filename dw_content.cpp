@@ -474,13 +474,16 @@ void content_savestate() {
  * `content evo +<hex>` appends partner states (the harness passes 1 KiB of arguments), `content evo run` hands them to
  * tickConditions' next entry (a hook with a CPU, on the emulation thread), which calls the chooser for each twice
  * through the guest's own dispatch, as tickConditions' jal does: first with the replacements switched off
- * (dw_evo_native_off: the stock body runs), then on. `content evo @<from>` pages the answers: "busy", or "done <n>"
+ * (dw_evo_native_off: the stock body runs, over the arena's rows laid on the stock tables, lay_stock_rows), then on.
+ * `content evo @<from>` pages the answers: "busy", or "done <n>"
  * and the answers from <from> on.
- *   A state, 38 B: u8 chooser (1 Fresh, 2 In-Training, 3 Rookie, 4 Champion), u8 species, i16 hp, mp, off, def, speed,
+ *   A state, 38 B: u8 chooser (1 Fresh, 2 In-Training, 3 Rookie, 4 Champion; +0x80: the stock half reads the stock
+ *   tables as they are, lay_stock_rows skipped), u8 species, i16 hp, mp, off, def, speed,
  *   brains (as stored), care mistakes, weight, discipline, happiness, battles, evoTimer, u32 learnedMoves[2], u32
  *   raised pattern (raised_bit).
  *   An answer, 13 B: u32 stock $v0, u32 native $v0, u8 flags (1 a replacement handled the native call, 2 one handled
- *   the stock call, 4 the stock call left evoTimer 0, 8 the native one did), u32 guest cycles the stock call ran. */
+ *   the stock call, 4 the stock call left evoTimer 0, 8 the native one did, 0x10 the stock half was not exact:
+ *   lay_stock_rows), u32 guest cycles the stock call ran. */
 constexpr uint32_t TICK_CONDITIONS = 0x800A8F38u;
 constexpr uint32_t P_BASE = 0x801557E0u, P_MOVES = 0x80155800u, PARA = 0x80138460u, SCRIPT_STATE = 0x80134FB8u;
 constexpr uint32_t V0_IN = 0x7FFF8123u;  /* Fresh's fall-through returns the caller's $v0, as an int16: 0x8123 */
@@ -500,6 +503,47 @@ void evo_apply(const uint8_t* s) {
                                     PARA + 0x52, PARA + 0x42, PARA + 0x28, PARA + 0x2A, PARA + 0x54, PARA + 0x56};
     for (int i = 0; i < 12; ++i) psx_mod_write_half(at[i], (uint16_t)(s[2 + 2 * i] | s[3 + 2 * i] << 8));
     for (int i = 0; i < 8; ++i) psx_mod_write_byte(P_MOVES + i, s[26 + i]);
+}
+
+/* The stock half's tables. The stock chooser bodies are unpatched (gen_content_core.py EXCLUDE), so they read the
+ * stock addresses, which have no roster row; the build that shipped them read the arena. So for the call only, the
+ * rows the call reads are copied from the arena over the stock addresses: the path row of `species` (stock format,
+ * the arena's EVO_PATHS_STOCK copy) and the EVO_REQ row of each target in it. Data only, restored right after; nothing
+ * else runs inside this synchronous batch. Rows past a stock table's end overwrite what follows it in the executable
+ * (EVO_REQ row 96 and up reaches the stock path table): returns false when a target's EVO_REQ row overlaps the path
+ * row, and the stock half of that state is not exact. Ids above 127 have no stock-format row. */
+struct Laid {
+    int n = 0;
+    struct { uint32_t at, len; uint8_t keep[28]; } r[7];
+};
+
+void lay(Laid* l, uint32_t dst, uint32_t src, uint32_t len) {
+    auto& e = l->r[l->n++];
+    e.at = dst, e.len = len;
+    for (uint32_t i = 0; i < len; ++i) e.keep[i] = psx_mod_read_byte(dst + i);
+    copy_guest(dst, src, len);
+}
+
+bool lay_stock_rows(uint32_t species, int which, Laid* l) {
+    if (which < 2 || which > 4 || species < 1 || species > CONTENT_ROWS_EVO_PATHS_STOCK) return true;
+    const uint32_t row = (species - 1) * CONTENT_STRIDE_EVO_PATHS_STOCK;
+    const uint32_t path = CONTENT_SRC_EVO_PATHS_STOCK + row, path_src = A + CONTENT_OFF_EVO_PATHS_STOCK + row;
+    bool exact = true;
+    for (uint32_t i = 0; i < 6; ++i) {
+        const int8_t t = (int8_t)psx_mod_read_byte(path_src + 5 + i);
+        if (t < 0) continue;
+        const uint32_t req = CONTENT_SRC_EVO_REQ + (uint32_t)t * CONTENT_STRIDE_EVO_REQ;
+        if (req < path + CONTENT_STRIDE_EVO_PATHS_STOCK && path < req + CONTENT_STRIDE_EVO_REQ) exact = false;
+        lay(l, req, A + CONTENT_OFF_EVO_REQ + (uint32_t)t * CONTENT_STRIDE_EVO_REQ, CONTENT_STRIDE_EVO_REQ);
+    }
+    lay(l, path, path_src, CONTENT_STRIDE_EVO_PATHS_STOCK);
+    return exact;
+}
+
+void unlay_stock_rows(Laid* l) {
+    for (int k = l->n - 1; k >= 0; --k)
+        for (uint32_t i = 0; i < l->r[k].len; ++i) psx_mod_write_byte(l->r[k].at + i, l->r[k].keep[i]);
+    l->n = 0;
 }
 
 void evo_tick(struct CPUState* cpu, uint32_t) {
@@ -526,15 +570,19 @@ void evo_tick(struct CPUState* cpu, uint32_t) {
         for (int32_t sp = -1; sp < (int32_t)CONTENT_N_ROWS; ++sp) dw_species_set_raised((uint32_t)sp, raised_bit(pattern, sp));
         uint32_t r[2] = {0, 0}, cycles = 0;
         uint8_t flags = 0;
+        const int which = s[0] & 0x7F;
         for (int half = 0; half < 2; ++half) {
             evo_apply(s);
             dw_evo_native_off = half == 0;
+            Laid laid;
+            if (half == 0 && !(s[0] & 0x80) && !lay_stock_rows(s[1], which, &laid)) flags |= 0x10;
             const unsigned long n0 = dw_evo_native_calls;
             cpu->gpr[2] = V0_IN;
             uint64_t c = 0;
             int charged = 0;
-            r[half] = s[0] >= 1 && s[0] <= 4
-                ? psx_mod_call_guest_uncharged_counted(cpu, fn[s[0]], cpu->gpr[31], s[1], 0, 0, 0, 0, &charged, &c) : 0;
+            r[half] = which >= 1 && which <= 4
+                ? psx_mod_call_guest_uncharged_counted(cpu, fn[which], cpu->gpr[31], s[1], 0, 0, 0, 0, &charged, &c) : 0;
+            if (half == 0) unlay_stock_rows(&laid);
             if (dw_evo_native_calls - n0 == 1) flags |= half ? 1 : 2;
             if (psx_mod_read_half(PARA + 0x56) == 0) flags |= half ? 8 : 4;
             if (!half) cycles = (uint32_t)c;
