@@ -159,7 +159,7 @@ constexpr Num NUMS[] = {
 };
 /* The fields a later task writes: (prefix, owner). */
 constexpr const char* LATER[][2] = {
-    {"model", "Task 8"}, {"texture", "Task 8"}, {"voice", "Task 8"}, {"evolution", "Task 6"},
+    {"model", "Task 8"}, {"texture", "Task 8"}, {"voice", "Task 8"}, {"evolution", "a later task"},
     {"stats", "part 4"}, {"lifespan", "part 4"}, {"egg", "part 4"}, {"starter", "part 4"}, {"chart", "part 2"},
 };
 constexpr const char* LEVELS[] = {"fresh", "in_training", "rookie", "champion", "ultimate"};

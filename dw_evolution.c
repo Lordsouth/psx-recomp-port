@@ -62,8 +62,9 @@
 /* Guest cycles charged per handled call (func_override.h, CYCLE ACCOUNTING): the stock body's median over
  * chooser_parity's roster-off states (tools/verify_content.py prints min / median / max; Fresh 18 / 18 / 56,
  * In-Training 2918 / 3583 / 4288, Rookie 3578 / 5764 / 8915, Champion 1003 / 2098 / 4285).
- * ponytail: one figure per chooser; the stock cost varies with the path's length and the bonus checks, so a call can be
- * off by up to ~3,000 cycles (under 0.2 ms of guest time) once per evolution decision. */
+ * ponytail: one figure per chooser; the stock cost varies with the path's length and the bonus checks (with the roster
+ * on, In-Training ran 7,182-8,759 and Champion up to 10,007), so a call can be off by up to ~8,000 cycles (about
+ * 0.24 ms of guest time), once per evolution decision. A per-call estimate is the upgrade if timing parity matters. */
 #define CREDIT_FRESH 18
 #define CREDIT_IN_TRAINING 3583
 #define CREDIT_ROOKIE 5764
@@ -302,6 +303,8 @@ static int replace(struct CPUState* cpu, int which) {
         psx_mod_write_half(PARA + PARA_TIMER, 0);
     cpu->gpr[2] = (uint32_t)(int32_t)(int16_t)pick;
     dw_evo_native_calls++;
+    psx_mod_counter_add(which == 1 ? "content.chooser.handled.fresh" : which == 2 ? "content.chooser.handled.in_training"
+                        : which == 3 ? "content.chooser.handled.rookie" : "content.chooser.handled.champion", 1);
     return 1;
 }
 

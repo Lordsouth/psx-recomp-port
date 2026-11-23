@@ -1492,15 +1492,15 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   any other code there too (1.5's `getFreshEvolutionTarget` opens with a jump to its own chooser).
   - **Credit.** The override tier charges a fixed guest-cycle cost per handled call: the stock body's median over
     chooser_parity's roster-off states (Fresh 18, In-Training 3,583, Rookie 5,764, Champion 2,098). The stock cost
-    ranges from 1,003 to 9,286 (10,250 with the roster), so a decision can be off by a few thousand cycles, once per
-    evolution decision.
+    ranges from 1,003 to 9,286 cycles a call roster off, and with the roster In-Training runs 7,182-8,759 and
+    Champion up to 10,007, so a decision can be off by up to about 8,000 cycles (0.24 ms), once per decision.
   - **`game.toml`'s replace entry for 0x800E2544 is left listed with no plugin behind it,** so `generated/` needs no
     regenerate. `dw.vanilla.evolution` (the old Fresh-only replacement, off by default) stays loadable and does
     nothing; its 1.5 edition `dw15-native-evolution` is unchanged.
 - **Exclusion.** `gen_content_core.py`'s `EXCLUDE` holds the four, so their 18 sites (EVO_REQ 15, EVO_PATHS 3) are
   not retargeted: 36 patch words fewer (352 main_exe now). The census per table is unchanged. The other 6
   `EVO_PATHS` sites (the stock chart) stay retargeted to the stock-format copy, and `calculateRequirementScore`'s
-  three sites stay retargeted although nothing calls it any more. The roster has no patch in the four (its generator
+  retargets (8 patch words: its EVO_REQ, EVO_GAINS and DIGIMON_DATA sites) stay although nothing calls it any more. The roster has no patch in the four (its generator
   asserts it against the same ranges).
   - **Generator asserts.** `check_exclusion` is the dry run: it censuses and retargets with nothing excluded, and
     requires that every excluded function that reads a table would have patches, that this build keeps none of
@@ -1529,20 +1529,29 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     choosers were the stock bodies over the arena, and it stored each state's stock answer in
     `build-debug/chooser_baseline_<off|on>.json` (not in the repo). A run compares every native answer with that file.
     With the roster off, the stock tables and the arena hold the same bytes, so it also compares with today's stock
-    body through the switch, live. With the roster on, that live comparison is a hybrid and is only counted (1,318
-    of 4,440 differ).
+    body through the switch, live; without the file it falls back to that alone. With the roster on, that live
+    comparison is a hybrid and is only counted (1,318 of 4,440 differ), and the file is required. `--record`
+    refuses unless `getInTrainingEvolutionTarget`'s EVO_REQ lui (0x800E2610) reads the arena's 0x9F00, so today's
+    build cannot overwrite the baseline with hybrid answers.
   - **Matrix.** 2,295 states over the 46 stock species of levels 1-4 (types 1-62, the rows the stock path table
     has), and 4,440 over 91 with the roster (its 63-114 too). Each candidate's thresholds come from its own EVO_REQ
     row: each stat below, at and above its need (HP and MP compare /10), the highest stat for Rookie targets, care and
     weight at and past the +-5 range, each bonus at its threshold, the technique count. Then stats at 0, at the cap and
     negative, raised flags all clear, all set and mixed, and evoTimer at each decision hour (Numemon's 95/96 among
     them). A floor of 45 states per species. Extra checks: Fresh on 7 species that fall through returns -32477, the
-    caller's `$v0` as an int16, as the stock body does; and a wide row naming 200 is chosen (no 127 limit).
-  - **The game's own call.** After the matrix, the stock tables only the excluded bodies read (`EVO_PATHS`
-    0x8012B66C, `EVO_REQ` 0x8012ABEC) are filled with 0xFF, so a stock body would answer -1. The harness shows it
-    does (-1) and the replacement does not. The partner is then given a matrix state whose answer no raised flag
-    changes, and the game's natural decision at the hour picks the baseline's answer: once with `tickConditions`
-    interpreted, once from its rebuilt shard. The override's counter moves by one each time.
+    caller's `$v0` as an int16, as the stock body does; a wide row naming 200 is chosen (no 127 limit); and, roster
+    off, a qualifier with no stat requirement. No scored stock row is like that (only the In-Training rows 2, 16, 30,
+    44, which Fresh never scores), so one is written into both the arena's and the stock `EVO_REQ` row of Agumon's
+    first Rookie target (5) and native is compared with today's stock body over 60 states. With the count zero the
+    carried total is always 0 (a win resets both), so LO = +1 never arises.
+  - **The game's own call, each chooser.** After the matrix, the stock tables only the excluded bodies read
+    (`EVO_PATHS` 0x8012B66C, `EVO_REQ` 0x8012ABEC) are filled with 0xFF, so a stock In-Training, Rookie or Champion
+    body would answer -1; the harness shows it does and the replacement does not. Then the partner is made a Fresh,
+    an In-Training, a Rookie and a Champion in turn (forced evolutions), given a matrix state whose answer four raised
+    patterns do not change, with the card's own raised flags put back before each decision (each evolution raises
+    its target), and the game's natural decision at the hour must pick the baseline's answer: with `tickConditions`
+    interpreted, then from its rebuilt shard. `content.chooser.handled.<chooser>` (counted only when the override
+    returns 1, so the guest resumed at `$ra` and the body never ran) must move by one each time.
   - **Results.** Every state equal, roster off and on; the stock body never handled a native call nor the replacement
     a stock one. The override's own phase counter reads `.interp` for an interpreted caller and `.other` for a shard
     caller (the shard's jal leaves through the dispatcher); the entry hook names the caller's backend.
