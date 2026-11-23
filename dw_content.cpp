@@ -497,17 +497,26 @@ constexpr uint32_t EVOLUTION_TARGET = 0x80134E50u;   /* int16, -1 none */
 constexpr uint32_t MAP_DIGIMON_TABLE = 0x8013CB50u;  /* MapDigimonEntity[8], 0xC4 B, int16 typeId at +0 (-1 none) */
 constexpr uint32_t ENTITY_TABLE = 0x8012F344u;       /* Entity*[10]: [0] partner, [1] Tamer, [2..9] map NPCs */
 constexpr uint32_t LOADED_MODELS = 0x801BE7ECu;      /* LOADED_DIGIMON_MODELS int32[8] (script LOAD_DIGIMON), -1 */
+constexpr uint32_t SCRIPT_STATE_PTR = 0x80134FB8u;   /* ScriptState*: smth[212], cards[33], triggers[100], pstats */
+constexpr uint32_t PSTATS = 212 + 33 + 100;          /* include/dw/script.h:158-164 */
 
-void scan_refs(void (*add)(uint32_t, const char*)) {
-    add(psx_mod_read_word(PARTNER_TYPE), "the partner");
-    add((uint32_t)(int32_t)(int16_t)psx_mod_read_half(EVOLUTION_TARGET), "the pending evolution target");
+void scan_refs(void (*add)(uint32_t, const char*, bool)) {
+    add(psx_mod_read_word(PARTNER_TYPE), "the partner", true);
+    add((uint32_t)(int32_t)(int16_t)psx_mod_read_half(EVOLUTION_TARGET), "the pending evolution target", true);
     for (uint32_t i = 0; i < 8; ++i)
-        add((uint32_t)(int32_t)(int16_t)psx_mod_read_half(MAP_DIGIMON_TABLE + i * 0xC4), "a map record");
+        add((uint32_t)(int32_t)(int16_t)psx_mod_read_half(MAP_DIGIMON_TABLE + i * 0xC4), "a map record", true);
     for (uint32_t i = 2; i < 10; ++i) {
         const uint32_t p = psx_mod_read_word(ENTITY_TABLE + i * 4);
-        if (p >= 0x80000000u && p < 0x80200000u) add(psx_mod_read_word(p), "an entity on the map or in battle");
+        if (p >= 0x80000000u && p < 0x80200000u) add(psx_mod_read_word(p), "an entity on the map or in battle", true);
     }
-    for (uint32_t i = 0; i < 8; ++i) add(psx_mod_read_word(LOADED_MODELS + i * 4), "a script-loaded model");
+    for (uint32_t i = 0; i < 8; ++i) add(psx_mod_read_word(LOADED_MODELS + i * 4), "a script-loaded model", true);
+    /* The pstats that keep a species byte: 4 the tournament entry (script_interp.c:1811), 5 Sukamon's backup, which
+     * the cure evolves back into (partner_impl.c:2130, partner.c:1153), and 103 and 200, which the stock scripts'
+     * STORE_DIGIMON_TYPE writes (every DG and MAPHEAD section decoded: 103 x45, 200 x3, 5 x1) for 07-text names. */
+    const uint32_t st = psx_mod_read_word(SCRIPT_STATE_PTR);
+    if (st >= 0x80000000u && st < 0x80200000u)
+        for (uint32_t p : {4u, 5u, 103u, 200u})  /* 103 and 200 are script scratch too: they hold, never assert */
+            add(psx_mod_read_byte(st + PSTATS + p), p < 100 ? "a pstat holding a species" : "a script pstat", p < 100);
 }
 
 /* At activation: the pack Digimon (entry indices) and the chooser's registry edges. A source's candidates are the

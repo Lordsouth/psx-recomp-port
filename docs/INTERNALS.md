@@ -1418,7 +1418,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   178 models; the in-game key set equals `content_check stock-keys`, 840 keys).
 - **The fill** runs at `initializeHeap`'s entry, or at the first VBlank of a session resumed before it ran. It first
   checks `CONTENT_STOCK_PROBE` (otherwise inert for the session), then:
-  - zeroes the tables (everything before the slot area; slots, pack variables and the shard scratch are left alone);
+  - zeroes the tables and, since Task 7, the slot table, bones and names (nothing is bound after a fill); pack
+    variables and the shard scratch are left alone;
   - copies 180 rows from each executable table's stock address in guest RAM, after the manifests' patches (what
     carries the roster's own edits of stock rows), so rows past a short table's end hold the bytes the stock game
     reads there; the stock-format path copy takes its 128 rows the same way;
@@ -1605,14 +1606,22 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     partner;
   - each script-loaded model, `LOADED_DIGIMON_MODELS[0..7]` (0x801BE7EC; `LOAD_DIGIMON`). `SET_DIGIMON` succeeds only
     on a map record of the same type (`scriptSetDigimon`), so a map record covers it;
-  - the pending evolution target, `EVOLUTION_TARGET` (0x80134E50).
+  - the pending evolution target, `EVOLUTION_TARGET` (0x80134E50);
+  - the pstats that keep a species byte: 4 (the tournament entry, `script_interp.c:1811`) and 5 (Sukamon's backup,
+    which the cure evolves back into: `partner_impl.c:2130`, `partner.c:1153`), and 103 and 200, the only pstats the
+    stock scripts' `STORE_DIGIMON_TYPE` writes (every DG and MAPHEAD section decoded with `dis_script`: 103 45 times,
+    200 three times, 5 once), read back by `07` text. Pstats sit at `*0x80134FB8 + 345`. 103 and 200 are script
+    scratch too, so they hold a binding but are not checked (below); a stale value there or in 4 and 5 can hold a
+    slot until it is overwritten, never free one early.
 - **The sweep** recounts and frees every bound value with no reference. It runs at every map load, after the new
   map's records are placed and before its collision: `loadMap` calls `loadMapCollisionData` (0x800C0A90) right after
   `loadMapEntities` (`src/main/map.c:4072-4081`), and `dw.content:map_loaded` is a function override on it that always
   declines, so the stock body runs. An override is consulted by the dispatcher before every backend and by the
-  interpreter's jal resolution (Task 6 above). `loadMap` has no core patch and runs from its static body, whose jal
-  is a CPS return into the dispatcher (`generated/`: `cpu->pc = 0x800C0A90u; return;`), so it reaches the override
-  too. So the old map's records are no longer counted and the new map's are, and a binding whose last reference
+  interpreter's jal resolution (Task 6 above). `loadMap` has no core patch. Its compiled body's jal is a CPS return
+  into the dispatcher (`generated/`: `cpu->pc = 0x800C0A90u; return;`), so that caller reaches the override too.
+  Measured (`slots_free`): two map loads with native overlay code off and two with it on all counted
+  `content.hook.mapload.other`, the main dispatch loop's phase; an interpreted caller counts `.interp` (Task 6), so
+  `loadMap` ran from its compiled body both times. So the old map's records are no longer counted and the new map's are, and a binding whose last reference
   ended mid-map stays until the next map load: a model in flight is never invalidated. A freed value's rows stay
   as they were until it is bound again. No `game.toml` entry is needed (no regenerate), and `check_hooked` now lists
   it among the overridden functions (14).
@@ -1621,8 +1630,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     a slot; part 8's map scripts must bind by key when they run.
   - `content_slot_ref(v, delta)` adjusts `refs` for a reference the port itself makes between sweeps: the chooser's
     win (below) refs the pending target. The next sweep's recount replaces it.
-  - **The assert.** A place naming a value in the slot range that is not bound breaks the rule: the sweep logs it
-    and counts `content.slot.unbound_ref`, every build (the check costs one compare). The slot tests require it 0.
+  - **The assert.** A strict place (all but pstats 103 and 200) naming a value in the slot range that is not bound
+    breaks the rule: the sweep logs it and counts `content.slot.unbound_ref`, every build (the check costs one
+    compare). The slot tests require it 0.
 - **Exhaustion** is a loud error: when no value is free the bind is refused (-1), the plan log says `ERROR: all 75
   Digimon slots are bound; <key> is not bound and nothing was overwritten`, and `content.slot.exhausted` counts it.
   A bound value is never reused. The chooser then picks nothing (no evolution) rather than another target.

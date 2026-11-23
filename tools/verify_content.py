@@ -936,6 +936,21 @@ def slots_free(a):
         check("freed Digimon value %d (%s)" % (v, TESTER) in log, "the plan log says it was freed")
         again = bind(r, [TESTER])[TESTER]
         check(again == v, "the freed value is bound again first (%s)" % again)
+        # Which backend makes the sweep's call: native overlay code off (patched pages interpreted), then on (after a
+        # compile pass). The override's counter names the phase at the dispatcher (dw_hook_count.h).
+        for label, native in (("native code off", False), ("native code on", True)):
+            g.d.cmd("overlay_native_on" if native else "overlay_native_off")
+            if native:
+                g.d.cmd("autocompile_run")
+                g.advance(120)
+            c0 = r.counters()
+            for _ in range(2):
+                g.warp(112 if g.current_screen != 112 else 106)
+            c1 = r.counters()
+            d = {k.rsplit(".", 1)[1]: c1.get(k, 0) - c0.get(k, 0) for k in c1
+                 if k.startswith("content.hook.mapload.") and c1[k] != c0.get(k, 0)}
+            print("MEASURE sweep calls, %s: %s" % (label, json.dumps(d, sort_keys=True)), flush=True)
+            check(sum(d.values()) == 2, "%s: the sweep ran at both map loads (%s)" % (label, d))
     except Exception as e:
         check(False, "exception: %r" % (e,))
     return slot_finish(r, "slots_free")

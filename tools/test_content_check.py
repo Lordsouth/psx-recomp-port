@@ -387,6 +387,16 @@ class Loader(unittest.TestCase):
             "c": digimon(into='["cyc:digimon/nope"]')})})
         self.assertEqual(out, ["cyc/digimon/c/digimon.toml:evolution.into[0]: unknown key 'cyc:digimon/nope'"])
 
+    def test_evolution_lists_hold_32(self):
+        # Ruling M': the native choosers read from and into as registry candidates, so the caps are 32, not 5 and 6
+        keys = lambda n: "[%s]" % ", ".join(['"stock:digimon/agumon"'] * n)
+        code, out, _ = load({"e": (pack_toml("e"), {"a": digimon(**{"into": keys(32), "from": keys(32)})})})
+        self.assertEqual((code, out), (0, []))
+        for field in ("into", "from"):
+            code, out, _ = load({"e": (pack_toml("e"), {"a": digimon(**{field: keys(33)})})})
+            self.assertEqual(code, 1, out)
+            self.assertEqual([line.split(": ")[0] for line in out], ["e/digimon/a/digimon.toml:evolution." + field], out)
+
     def test_unknown_stock_asset(self):
         code, out, _ = load({"s": (pack_toml("s"), {"a": digimon(model='"stock:model/nope"',
                                                                  texture='"stock:texture/nope"')})})

@@ -400,7 +400,8 @@ number, only keys.
   evolution requirements and paths, gains, the item-take distance and the training animations. A model or voice file
   of the pack's own, and every texture, are served by later steps of Part 1.
 - **When it is given back.** At the next map load after nothing names it any more: not the partner, not a Digimon on
-  the map or in a battle, not a script's loaded model, not a pending evolution. So a Digimon is never taken away in the
+  the map or in a battle, not a script's loaded model or stored species (Sukamon's memory of what it was, a tournament
+  entry), not a pending evolution. So a Digimon is never taken away in the
   middle of a scene.
 - **Save states and rewind** carry the slots with everything else: load an older state and the slots are as they were
   then.

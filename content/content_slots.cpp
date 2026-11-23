@@ -20,10 +20,10 @@ const SlotTable* g_scan;          /* the table slot_sweep is counting (the scan 
 std::vector<uint32_t> g_counts;
 std::vector<std::string> g_lines;
 
-void count(uint32_t v, const char* where) {
+void count(uint32_t v, const char* where, bool strict) {
     if (!in_range(*g_scan, v)) return;
     ++g_counts[v - g_scan->first];
-    if (entry_at(*g_scan, v) == 0) {
+    if (strict && entry_at(*g_scan, v) == 0) {
         g_lines.push_back(std::string("a reference to unbound ") + g_scan->what + " value " + std::to_string(v) +
                           " (" + where + "): the reference rule is broken");
         psx_mod_counter_add("content.slot.unbound_ref", 1);

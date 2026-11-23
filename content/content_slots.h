@@ -14,8 +14,8 @@
  * recounted from guest memory at every sweep, never kept by paired +1/-1 events, so it cannot drift over a missed
  * unload, a savestate or rewind. A sweep frees every bound value with no reference. Between sweeps a binding is
  * never freed, so a model in flight is never invalidated; content_slot_ref adjusts refs for a reference the port itself
- * makes between sweeps (the chooser's pending evolution target), and the next sweep's recount replaces it. A reference
- * to a value that is not bound is a broken rule: the sweep reports and counts it.
+ * makes between sweeps (the chooser's pending evolution target), and the next sweep's recount replaces it. A strict
+ * reference to a value that is not bound is a broken rule: the sweep reports and counts it.
  *
  * Exhaustion is a loud error: reported on the plan log, counted, and the bind refused (-1). A bound value is never
  * reused. Nothing here throws. */
@@ -36,8 +36,10 @@ struct SlotTable {
     std::vector<const ContentEntry*> entries; /* entry_index i names entries[i - 1] */
     /* Writes every table row of entry e at value v; false with *why when it cannot. */
     bool (*fill)(uint32_t v, const ContentEntry& e, std::string* why);
-    /* Calls add once for every place in guest memory that names a value, with a name for the place. */
-    void (*scan)(void (*add)(uint32_t value, const char* where));
+    /* Calls add once for every place in guest memory that names a value, with a name for the place. strict: the place
+     * only ever holds this table's values, so naming an unbound one breaks the rule; a place that may hold other
+     * numbers too (script scratch) only holds a binding. */
+    void (*scan)(void (*add)(uint32_t value, const char* where, bool strict));
 };
 
 /* The table's rows cleared, and the values `used` names (by value) marked reserved. Returns the free values' count. */
