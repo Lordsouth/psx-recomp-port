@@ -107,3 +107,6 @@
 /* The stock-executable probe: a word no package patches, holding this on the stock executable only. */
 #define CONTENT_STOCK_PROBE 0x800BC3F0u
 #define CONTENT_STOCK_PROBE_WORD 0x3C028012u
+/* VS_REMAP's stock rows (the core's Versus portrait words): each type as itself, but this one as that cell. */
+#define CONTENT_VS_SPECIAL 115u
+#define CONTENT_VS_SPECIAL_CELL 66u

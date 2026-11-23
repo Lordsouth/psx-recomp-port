@@ -582,6 +582,10 @@ void fill() {
               CONTENT_N_STOCK * CONTENT_STRIDE_##T)
     const bool ovl = OVL_TABLE(TRAIN_ANIM) && OVL_TABLE(TRN2_ANIM) && OVL_TABLE(STD_GLYPH) && OVL_TABLE(STD_ICONS);
 #undef OVL_TABLE
+    /* VS_REMAP: the core's Versus portrait words read the type through it (gen_content_core.py, Ruling V). Its stock
+     * rows give every stock type its own cell (115 as 66, the same quad); the roster writes its own rows over them. */
+    for (uint32_t t = 0; t < CONTENT_N_STOCK; ++t)
+        psx_mod_write_byte(A + CONTENT_OFF_VS_REMAP + t, (uint8_t)(t == CONTENT_VS_SPECIAL ? CONTENT_VS_SPECIAL_CELL : t));
     const int roster = dw_roster_write_rows();
     fill_wide_paths();
     std::vector<std::string> lines = apply_overrides();

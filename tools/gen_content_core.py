@@ -341,6 +341,41 @@ def word_at(disc, fn, va):
     return struct.unpack_from("<I", disc.read(fn), va - OVL_BASES[fn])[0]
 
 
+# The Versus portrait (Ruling V): both renderers of a fighter's portrait read the type through the arena's VS_REMAP
+# first (roster_cups.vs_words: the words the roster used to patch in, now the core's), so a slot species draws its
+# model lender's cell (content_assets_fill writes its row) whether the roster is on or off. With the roster off the
+# fill writes the stock rows: each type as itself, but 115, whose special case the new words drop, as 66, the same
+# quad (check_vs_stock_rows).
+VS_SPECIAL, VS_SPECIAL_CELL = 0x73, 66
+VS_TABLES = {"select": (None, 0x8012F528), "plate": ("VS_REL.BIN", 0x8006FA28)}   # DIGIMON_SPRITE_CLUT, VS_'s copy
+
+
+def vs_remap_patches(disc, patches):
+    import roster_cups
+    for site, va in roster_cups.VS_SITES.items():
+        fn = VS_TABLES[site][0]
+        tag = "EXE" if fn is None else fn.split("_")[0]
+        new = roster_cups.vs_words(site, LAYOUT["VS_REMAP"][0])
+        for i, (old, w) in enumerate(zip(roster_cups.VS_STOCK[site], new)):
+            if old == w:
+                continue
+            key = (tag, va + 4 * i)
+            assert key not in patches, "the Versus portrait word 0x%08X is retargeted already" % key[1]
+            patches[key] = (fn, None if fn is None else disc.files[fn][0], old, w)
+
+
+def check_vs_stock_rows(disc):
+    """The stock rows are exact: the old code draws type t with palette byte CLUT[t] and, but for 115's fixed cell
+    (u, v 0xE0), the cell ((t - 3) % 32 * 32, (t - 3) / 8 * 32) as bytes (vs_select.c:797-805, vs_scene.c:1344-1350); the
+    new code draws remap[t] with no special case. Every remap row is t but 115's, and 66 gives 115's palette byte and
+    cell in both tables."""
+    cell = lambda t: (((t - 3) % 32 * 32) & 0xFF, ((t - 3) // 8 * 32) & 0xFF)
+    for site, (fn, va) in VS_TABLES.items():
+        tab = disc.ex(va, 256) if fn is None else disc.read(fn)[va - OVL_BASES[fn]:va - OVL_BASES[fn] + 256]
+        assert tab[VS_SPECIAL] == tab[VS_SPECIAL_CELL] and cell(VS_SPECIAL_CELL) == (0xE0, 0xE0), \
+            "Versus %s: type 66 does not draw 115's quad (palette %d/%d)" % (site, tab[VS_SPECIAL], tab[VS_SPECIAL_CELL])
+
+
 def build(disc):
     ranges = excluded_ranges(disc.exe)
     sites, total, excluded = census(disc, ranges)
@@ -359,6 +394,8 @@ def build(disc):
     new_lui, new_lo = retarget_hilo(lui, lo, ARENA + LAYOUT["EVL_SHARDS"][0], "EVL shard scratch")
     patches[("EVL", EVL_SHARD_LUI)] = (evl, disc.files[evl][0], lui, new_lui)
     patches[("EVL", EVL_SHARD_LO)] = (evl, disc.files[evl][0], lo, new_lo)
+    vs_remap_patches(disc, patches)
+    check_vs_stock_rows(disc)
     # THE INVARIANT: nothing lands inside a function a later task replaces.
     for (tag, va), _p in patches.items():
         hit = tag == "EXE" and inside(ranges, va)
@@ -510,7 +547,10 @@ def layout_text(std_icons_lui):
               "#define CONTENT_STD_ICONS_LUI 0x%08Xu" % std_icons_lui,
               "/* The stock-executable probe: a word no package patches, holding this on the stock executable only. */",
               "#define CONTENT_STOCK_PROBE 0x%08Xu" % STOCK_PROBE,
-              "#define CONTENT_STOCK_PROBE_WORD 0x%08Xu" % STOCK_PROBE_WORD, ""]
+              "#define CONTENT_STOCK_PROBE_WORD 0x%08Xu" % STOCK_PROBE_WORD,
+              "/* VS_REMAP's stock rows (the core's Versus portrait words): each type as itself, but this one as that cell. */",
+              "#define CONTENT_VS_SPECIAL %du" % VS_SPECIAL,
+              "#define CONTENT_VS_SPECIAL_CELL %du" % VS_SPECIAL_CELL, ""]
     return "\n".join(lines)
 
 

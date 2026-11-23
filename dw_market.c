@@ -60,7 +60,8 @@
 #define GAMETIME_RUNNING  0x80134E20u /* i8 IS_GAMETIME_RUNNING, nonzero, */
 #define FADE_PROTECTION   0x80134CB8u /* i32, not 1 */
 #define PARA_VIRUS_BAR    0x8013847Eu /* PARTNER_PARA.virusBar (i16, +0x1E) */
-#define ROSTER_LUI        0x800F9124u /* dw_roster.c's gate (ROSTER_DETECT_LUI_VADDR): 0x9F00 while the roster is on */
+#define ROSTER_DETECT     0x8011D364u /* dw_roster.c's gate (ROSTER_DETECT_VADDR, MMD_NAMES[114]): */
+#define ROSTER_DETECT_WORD 0x80133EDCu /* this while the roster is on (gen_market.py asserts both) */
 #define STOCK_LEVEL_BASE  0x8012CED1u /* &DIGIMON_DATA[0].level on stock, */
 #define CORE_LEVEL_BASE   (CONTENT_ARENA_BASE + CONTENT_OFF_DIGIMON_DATA + DD_LEVEL) /* ... in dw.core's arena copy */
 #define DW15_LEVEL_BASE   0x801F431Du /* ... and on Digimon World 1.5, which moved the table (gen_market.py asserts it) */
@@ -105,7 +106,7 @@ static int next_level_list(uint8_t level, uint8_t* out, int max) {
     const uint32_t lv = level_base();
     int ndeny = sizeof k_market_deny_stock, n = 0;
     const uint8_t* deny = k_market_deny_stock;
-    uint32_t bound = (psx_mod_read_word(ROSTER_LUI) & 0xFFFFu) == 0x9F00u ? N_SPECIES : MARKET_STOCK_BOUND;
+    uint32_t bound = psx_mod_read_word(ROSTER_DETECT) == ROSTER_DETECT_WORD ? N_SPECIES : MARKET_STOCK_BOUND;
     if (lv == DW15_LEVEL_BASE) {
         const int r15 = psx_mod_read_word(ROSTER15_GATE) == ROSTER15_LIVE;
         deny = r15 ? k_market_deny_dw15_roster : k_market_deny_dw15;

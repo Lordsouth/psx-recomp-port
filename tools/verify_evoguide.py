@@ -41,7 +41,7 @@ from gen_roster_mod import ARENA, OFF_EVO_REQ, OFF_EVO_GAINS, OFF_EVO_PATHS  # n
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DDATA, DSTRIDE = 0x8012CEB4, 0x34
 STOCK_REQ, STOCK_GAINS, STOCK_PATHS = 0x8012ABEC, 0x8012B2D0, 0x8012B66C
-DETECT_LUI = 0x800F9124            # dw_roster.c: reads 0x9F00 when the roster is on
+ROSTER_DETECT, ROSTER_DETECT_WORD = 0x8011D364, 0x80133EDC   # dw_roster.c's gate (ROSTER_DETECT_VADDR): MMD_NAMES[114], which only the roster rewrites
 SCRIPT_STATE_PTR = 0x80134FB8
 PARTNER, BASE, MOVES, PARA = 0x801557A8, 0x801557E0, 0x80155800, 0x80138460
 GATE_EXE = 0x800ED2A0              # 0x8013 stock, 0x801F on 1.5 (cheats.txt)
@@ -87,7 +87,7 @@ class Mem:
 
 def py_model(g):
     m = Mem(g)
-    roster = m.u16(DETECT_LUI) == 0x9F00
+    roster = m.u32(ROSTER_DETECT) == ROSTER_DETECT_WORD
     req_b = ARENA + OFF_EVO_REQ if roster else STOCK_REQ
     gains_b = ARENA + OFF_EVO_GAINS if roster else STOCK_GAINS
     paths_b = ARENA + OFF_EVO_PATHS if roster else STOCK_PATHS
@@ -421,7 +421,7 @@ def phase_roster(a):
     g, out = launch(a, "roster", [ROSTER, GUIDE])
     try:
         print("partner", enter(g), flush=True)
-        check(Mem(g).u16(DETECT_LUI) == 0x9F00, "roster active")
+        check(Mem(g).u32(ROSTER_DETECT) == ROSTER_DETECT_WORD, "roster active")
         check(force(g, 5), "setup: forced Agumon -> Greymon (5), partner %d" % g.partner_type)
         guide(g, "open")
         wait_fresh_model(g)

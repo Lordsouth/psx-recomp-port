@@ -42,7 +42,7 @@ from dwgame import Game, DIGIMON_DATA, DIGIMON_STRIDE      # noqa: E402
 from dwdbg import Dead, Wedge                              # noqa: E402
 from field_drive import (Field, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_STATS, PARTNER_MAX_HP,
                          PARTNER_ANIM, PSTAT_BASE)         # noqa: E402
-from verify_roster_training import ROSTER_STATE, DETECT_LUI, force, fresh, idle, seed_cards   # noqa: E402
+from verify_roster_training import ROSTER_STATE, roster_live, force, fresh, idle, seed_cards   # noqa: E402
 
 MACHINEDRAMON, SUKAMON, ALL_RANGE_BEAM = 114, 39, 25
 DD_MOVES = 35                       # DIGIMON_DATA.moves[16]
@@ -228,13 +228,13 @@ def main():
 
     try:
         f.enter()
-        detect = struct.unpack("<H", g.d.read(DETECT_LUI, 2))[0]
+        detect = roster_live(g)
         if a.dw15:      # roster-15 has no retarget patches, so the plugin's fill and hooks must stay off
             text = open(log, errors="replace").read()
-            if not check("roster-15" in text and "arena 9F000000 filled" not in text and detect != 0x9F00,
-                         "roster-15 active, the roster plugin's fill off (detect word 0x%04X)" % detect):
+            if not check("roster-15" in text and "arena 9F000000 filled" not in text and not detect,
+                         "roster-15 active, the roster plugin's fill off (roster gate %s)" % detect):
                 return 2
-        elif not check(detect == 0x9F00, "roster on in the active plan"):
+        elif not check(detect, "roster on in the active plan"):
             return 2
         to_machinedramon(MACHINEDRAMON if a.mode == "beam" else a.from_type)
         moves = list(g.d.read(f.species + g.partner_type * DIGIMON_STRIDE + DD_MOVES, 16))

@@ -119,7 +119,7 @@ MAP_SCRIPT_BUFFER = 0x801B9ED8              # the screen's DG script, 0x4000 B (
 TEXT_LINES = (0x801BE174, 0x540)            # TEXTBOX_LINES_BUFFER: the boxes' rows, 64 B each
 GAINS = {"stock": 0x8012B2D0, "roster": ARENA + OFF_EVO_GAINS, "dw15": 0x8008BA20,     # EVOLUTION_STATS_GAINS, 14 B
          "dw15_roster": 0x8008BA20}
-ROSTER_LUI = 0x800F9124                     # dw_roster.c's detect gate: 0x9F00 once its relocation is live
+ROSTER_DETECT, ROSTER_DETECT_WORD = 0x8011D364, 0x80133EDC   # dw_roster.c's gate (ROSTER_DETECT_VADDR): MMD_NAMES[114], which only the roster rewrites
 BASE, PARA = 0x801557E0, 0x80138460         # PARTNER_ENTITY's Stats.base (off def speed brain, +0x10 hp, +0x12 mp); PARA
 EVOITEM, PARTNER_STATE, TAMER_STATE = 0x80134E52, 0x80134C5B, 0x80134C91
 TAMER_LEVEL, SYNC_BIT = TAMER + 0x38, 0x80134E30   # TAMER_ENTITY.tamerLevel; SOME_SCRIPT_SYNC_BIT
@@ -153,7 +153,8 @@ class Spike:
         if a.dw15:
             self.setup = "dw15_roster" if struct.unpack("<I", g.d.read(ROSTER15_GATE[0], 4))[0] == ROSTER15_GATE[1] else "dw15"
         else:
-            self.setup = "roster" if self.u16(ROSTER_LUI) == 0x9F00 else "stock"
+            self.setup = "roster" if struct.unpack("<I", self.g.d.read(ROSTER_DETECT, 4))[0] == ROSTER_DETECT_WORD \
+                else "stock"
         check(self.setup == ("dw15" if a.dw15 else "stock" if not a.roster else "roster") + ("_roster" if a.dw15 and a.roster else ""),
               "the running setup is %s (gains table %#x)" % (self.setup, GAINS[self.setup]))
 
@@ -1119,7 +1120,7 @@ class Route:
                 time.sleep(0.3)
             print("PARTNER %s: species %d (level %d), partner state %d, tamer state %d, EVOLUTION_TARGET %d" % (
                 what, f.i32(PARTNER), lv(f.i32(PARTNER)), g.partner_state, g.tamer_state, g.evolution_target), flush=True)
-        check(g.d.read(ROSTER_LUI, 2) != b"\x00\x9f", "the Expanded Roster is off")
+        check(struct.unpack("<I", g.d.read(ROSTER_DETECT, 4))[0] != ROSTER_DETECT_WORD, "the Expanded Roster is off")
         g.set("script_sync_bit", 1)
         g.set("evolution_target", t)
         g.set_atomic(("tamer_state", 6), ("tamer_substate", 0))

@@ -969,8 +969,11 @@ def main():
     c_src = open(os.path.join(ROOT, "dw_market.c"), encoding="utf-8").read()
     page = re.search(r"#define MARKET_PAGE (\d+)", c_src)
     assert page and int(page.group(1)) == PAGE, "dw_market.c's MARKET_PAGE must equal PAGE (%d)" % PAGE
-    detect = re.search(r"#define ROSTER_DETECT_LUI_VADDR (0x[0-9A-F]+)u", open(os.path.join(ROOT, "dw_roster_data.inc")).read())
-    assert detect and "#define ROSTER_LUI        %su" % detect.group(1) in c_src, "dw_market.c's ROSTER_LUI is dw_roster's gate"
+    inc = open(os.path.join(ROOT, "dw_roster_data.inc")).read()
+    detect = re.search(r"#define ROSTER_DETECT_VADDR (0x[0-9A-F]+)u", inc)
+    word = re.search(r"#define ROSTER_DETECT_WORD (0x[0-9A-F]+)u", inc)
+    assert detect and word and "#define ROSTER_DETECT     %su" % detect.group(1) in c_src \
+        and "#define ROSTER_DETECT_WORD %su" % word.group(1) in c_src, "dw_market.c's ROSTER_DETECT is dw_roster's gate"
     assert files["MMM.DAT"] == (F.MMM_LBA, F.MMM_SECTORS * 2048)
     for s in range(FIRST_SECTOR, lay[-1][1] + sectors(lay[-1][2])):
         assert not any(sector(f, F.MMM_LBA + s)), "MMM.DAT sector %d is not zero" % s

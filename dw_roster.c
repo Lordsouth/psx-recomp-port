@@ -55,18 +55,16 @@ static const struct { uint32_t off, stride, stock; } k_tails[] = {
     {OFF_TRN2_ANIM, STRIDE_TRAIN_ANIM, 68}, {CONTENT_OFF_STD_GLYPH, 14, 112}, {CONTENT_OFF_STD_ICONS, 1, 112},
 };
 
-/* Feature-detection: the versus select site's lui. When the manifest
- * applied, its immediate reads 0x9F00 (gen_roster_mod.py asserts it). */
-#define DETECT_LUI_VADDR ROSTER_DETECT_LUI_VADDR
-
 /* ---- authored entries (values researched from the game's own tables;
  * docs/GAME.md 12.2). ------------------------------------------------------ */
 #include "dw_roster_data.inc"
 
 #define ROSTER_ARENA CONTENT_ARENA_BASE
 
+/* Feature-detection: MMD_NAMES[114], a word only the roster's manifest rewrites (gen_roster_mod.py asserts dw.core
+ * does not). The versus select site's lui was the gate until dw.core took those words over (Ruling V). */
 static int roster_on(void) {
-    return (psx_mod_read_word(DETECT_LUI_VADDR) & 0xFFFFu) == 0x9F00u;
+    return psx_mod_read_word(ROSTER_DETECT_VADDR) == ROSTER_DETECT_WORD;
 }
 
 /* dw_content.cpp asks this at each save and load: with the roster on, dw_roster_saves.c's hooks run the content

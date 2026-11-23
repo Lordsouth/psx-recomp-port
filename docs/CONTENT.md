@@ -457,8 +457,8 @@ number, only keys.
 - **Battle Mode registrations** of a pack Digimon are the pack Digimon again in Versus mode: when it reads your card,
   each one's key gets a slot (its pack must be installed; otherwise the stand-in fights). In the main game they stay
   their stand-ins, and their keys stay in the record, carried to every later save while the registration is
-  unchanged. With the Expanded Roster on, its fighter-list portrait is the one of the stock Digimon whose model it
-  borrows; with the roster off that portrait is not drawn correctly yet.
+  unchanged. Its fighter-list portrait is the one of the stock Digimon whose model it borrows, with the Expanded
+  Roster on or off.
 - **A record the port cannot read** (damaged, or edited by hand into something it does not accept) is never written
   over: saves on that card keep working but record nothing new, and Continue on it is refused with a message until you
   move the file away (then the card loads as it holds itself, with its stand-ins).

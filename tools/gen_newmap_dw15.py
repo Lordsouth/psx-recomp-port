@@ -167,10 +167,10 @@ def market_checks(disc, exe, van):
     level = lambda e: ((word(e, lui) & 0xFFFF) << 16) + struct.unpack("<h", ram(e, lui + 4, 2))[0]
     if (level(vexe), level(exe)) != (d["STOCK_LEVEL_BASE"], d["DW15_LEVEL_BASE"]):
         problems.append("the level lui/addiu reads 0x%08X / 0x%08X" % (level(vexe), level(exe)))
-    if word(exe, d["ROSTER_LUI"]) & 0xFFFF == 0x9F00:
-        problems.append("1.5's word at ROSTER_LUI reads as the stock roster's gate")
+    if word(exe, d["ROSTER_DETECT"]) == d["ROSTER_DETECT_WORD"]:
+        problems.append("1.5's word at ROSTER_DETECT reads as the stock roster's gate")
     code = {"TICK_CONDITIONS", "TAMER_SET_STATE", "PARTNER_SET_STATE", "LEVEL_LUI", "STOCK_LEVEL_BASE", "DW15_LEVEL_BASE",
-            "ROSTER_LUI", "ROSTER15_GATE", "ROSTER15_LIVE", "PSTATS"}   # above, gen_market.py (roster-15), read/writePStat
+            "ROSTER_DETECT", "ROSTER_DETECT_WORD", "ROSTER15_GATE", "ROSTER15_LIVE", "PSTATS"}   # above, gen_market.py (roster-15), read/writePStat
     gp, mem = 0x8013BB2C, (0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B, 0x09)   # $gp (dw_decomp main.yaml)
     text = [(x, word(vexe, x)) for x in range(vexe.t_addr, vexe.end, 4)]
     for name, a in sorted(d.items()):

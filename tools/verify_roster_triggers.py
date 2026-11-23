@@ -40,7 +40,7 @@ SCRIPT_STATE_PTR = 0x80134FB8
 TRIGGERS_OFFSET = 0xF5
 TRIGGER_MAX = 799
 STOCK_SPECIES, STOCK_BASE, BANK_BASE = 63, 0x200, 0x2CD
-DETECT_LUI = 0x800F9124
+ROSTER_DETECT, ROSTER_DETECT_WORD = 0x8011D364, 0x80133EDC   # dw_roster.c's gate (ROSTER_DETECT_VADDR): MMD_NAMES[114], which only the roster rewrites
 
 
 def main():
@@ -95,7 +95,7 @@ def main():
     rc = 0
     try:
         print("partner", g.enter_game(), flush=True)
-        if struct.unpack("<H", g.d.read(DETECT_LUI, 2))[0] != 0x9F00:
+        if struct.unpack("<I", g.d.read(ROSTER_DETECT, 4))[0] != ROSTER_DETECT_WORD:
             print("ABORT: the roster mod is not in the active plan")
             return 2
         old_id = STOCK_BASE + a.species

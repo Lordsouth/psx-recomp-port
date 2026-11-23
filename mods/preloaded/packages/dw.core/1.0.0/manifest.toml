@@ -2195,6 +2195,97 @@ replace = "18 80 42 24"
 [[patch]]
 feature = "core"
 target = "main_exe"
+address = 0x800F9124
+expected = "13 80 02 3c"
+replace = "00 9f 01 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F9128
+expected = "28 f5 42 24"
+replace = "21 08 31 00"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F912C
+expected = "21 10 51 00"
+replace = "e0 46 31 90"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F9130
+expected = "00 00 42 90"
+replace = "13 80 02 3c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F9134
+expected = "20 01 04 24"
+replace = "28 f5 42 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F9138
+expected = "af 4a 02 0c"
+replace = "21 10 51 00"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F913C
+expected = "e0 01 45 20"
+replace = "00 00 42 90"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F9140
+expected = "73 00 01 24"
+replace = "20 01 04 24"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F9144
+expected = "07 00 21 16"
+replace = "af 4a 02 0c"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F9148
+expected = "0e 00 42 a6"
+replace = "e0 01 45 20"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F914C
+expected = "30 00 62 92"
+replace = "0e 00 42 a6"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F9150
+expected = "e0 00 06 24"
+replace = "04 00 00 10"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
+address = 0x800F9154
+expected = "00 11 02 00"
+replace = "00 00 00 00"
+
+[[patch]]
+feature = "core"
+target = "main_exe"
 address = 0x800F94B4
 expected = "13 80 02 3c"
 replace = "01 9f 02 3c"
@@ -5573,6 +5664,110 @@ target = "disc_user"
 offset = 303654256
 expected = "c6 25 42 24"
 replace = "fa 1b 42 24"
+
+# VS_REL.BIN 0x800574A0 -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303681984
+expected = "07 80 02 3c"
+replace = "00 9f 01 3c"
+
+# VS_REL.BIN 0x800574A4 -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303681988
+expected = "28 fa 42 24"
+replace = "21 08 32 00"
+
+# VS_REL.BIN 0x800574A8 -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303681992
+expected = "21 10 52 00"
+replace = "e0 46 32 90"
+
+# VS_REL.BIN 0x800574AC -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303681996
+expected = "00 00 42 90"
+replace = "07 80 02 3c"
+
+# VS_REL.BIN 0x800574B0 -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303682000
+expected = "20 01 04 24"
+replace = "28 fa 42 24"
+
+# VS_REL.BIN 0x800574B4 -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303682004
+expected = "af 4a 02 0c"
+replace = "21 10 52 00"
+
+# VS_REL.BIN 0x800574B8 -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303682008
+expected = "e0 01 45 20"
+replace = "00 00 42 90"
+
+# VS_REL.BIN 0x800574BC -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303682012
+expected = "73 00 01 24"
+replace = "20 01 04 24"
+
+# VS_REL.BIN 0x800574C0 -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303682016
+expected = "04 00 41 16"
+replace = "af 4a 02 0c"
+
+# VS_REL.BIN 0x800574C4 -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303682020
+expected = "0e 00 02 a6"
+replace = "e0 01 45 20"
+
+# VS_REL.BIN 0x800574C8 -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303682024
+expected = "e0 00 06 24"
+replace = "0e 00 02 a6"
+
+# VS_REL.BIN 0x800574CC -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303682028
+expected = "10 00 00 10"
+replace = "01 00 00 10"
+
+# VS_REL.BIN 0x800574D0 -> arena
+[[patch]]
+feature = "core"
+target = "disc_user"
+offset = 303682032
+expected = "21 28 c0 00"
+replace = "00 00 00 00"
 
 # VS_REL.BIN 0x80058100 -> arena
 [[patch]]

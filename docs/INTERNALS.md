@@ -852,8 +852,9 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
   - `next_level_list(level, out, max)`: the species with `DIGIMON_DATA` level == level, in id order, below the running
     setup's bound and not in the deny list (`dw_market.inc`, generated: ids only). The bound is `MARKET_STOCK_BOUND` 63
     plus `k_market_allow` (64, 65) with the roster off, and every id below 0xB4 once its relocation is live, detected as
-    `dw_roster.c` does (the low half of the word at `ROSTER_DETECT_LUI_VADDR` 0x800F9124, the versus select site only the roster rewrites, reads 0x9F00; the generator
-    asserts the address). Why 63 and not Task 2's 61: a partner's type indexes `EVO_PATHS_DATA` (62 rows, [type - 1], read
+    `dw_roster.c` does (the word at `ROSTER_DETECT_VADDR` 0x8011D364, `MMD_NAMES[114]`, which only the roster rewrites,
+    holds `ROSTER_DETECT_WORD` 0x80133EDC; the generator asserts both; until Task 9's Ruling V it was the versus select
+    site's lui). Why 63 and not Task 2's 61: a partner's type indexes `EVO_PATHS_DATA` (62 rows, [type - 1], read
     at levels 2-4) and `EVO_REQ_DATA` (63, [type]); RAISE and gains have 66, ITEM_TAKE 67, the training anims 68, and
     `EVO_CHART_BOXES` (the 61-row table 4.1 calls `EVOCHART_ICONS`) is read by the chart's cursor, not by the partner's
     type. So types 1-62 are covered; Task 2's 1-60 left out MegaSeadramon (61), which stock Seadramon reaches naturally.
@@ -1398,7 +1399,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **The roster's gate moved** to the versus select site 0x800F9124, whose first word only the roster rewrites
   (`lui at,0x9F00`). The old gate, an EVO_REQ lui at 0x800E2610, was a core retarget that read 0x9F00 whenever
   the core was on, roster or not; Task 6 excluded it with the rest of `getInTrainingEvolutionTarget`. `dw_roster_flags.c`, `dw_market.c` and the verify tools
-  follow `ROSTER_DETECT_LUI_VADDR`.
+  follow `ROSTER_DETECT_LUI_VADDR`. Since Task 9 (Ruling V) dw.core owns the versus select site's words, so the gate
+  is `MMD_NAMES[114]` (0x8011D364, `ROSTER_DETECT_VADDR`/`ROSTER_DETECT_WORD`), the roster's 114 model pointer:
+  `dw_roster.c` reads it, `dw_roster_flags.c` calls `dw_roster_active()`, `dw_market.c` and the verify tools compare
+  the word; `gen_roster_mod.py` asserts dw.core patches none of it.
 - **Core patches in hooked functions.** Core patches fall in five functions a `game.toml` entry hook names:
   `loadMMD`, `loadMMDAsync` and `getEntityModelComponent` (the roster's 114→115 remap), `loadSavegame` (roster
   saves) and `tickConditions` (market). The interpreter fires entry hooks on a patched page too
@@ -1712,7 +1716,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - for a stock model, the lowest stock id `d` using that file lends: its bone list (copied into the slot's bones;
     `SKELETONS[v]` points at them) and bone count; `STD_GLYPH[d]` (the battle-banner name, GAME.md §15.5),
     `STD_ICONS[d]` (the bracket's projectile icon, which follows no rule a pack field could give) and `VS_REMAP[d]`
-    (the roster's versus portrait cell; 0 and unread with the roster off); and `ORIGINAL_TYPES[v]` = what stock
+    (the versus portrait cell: the roster's, or since Task 9's Ruling V the fill's stock rows, `d` itself); and `ORIGINAL_TYPES[v]` = what stock
     `getOriginalType(d)` returns (`d` itself when its row is negative, -1 above 0xB0). Task 7 had copied the raw
     row, -1 for Agumon, which would have made the tester's moves fail every EFE list. A lender of 112 or more has no
     stock banner or icon row with the roster off: the arena holds the overlay bytes past the 112-row tables, as stock
@@ -1860,15 +1864,20 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   gets its key bound and its value and own move slots written into the buffer (`content_versus`; a missing pack keeps
   the stand-in). Versus loads no map, so nothing sweeps it away while it plays; the next map load frees it. With the
   roster on, the roster's own hook there runs first (its 114 mask compares the buffer whole) and calls this after.
-  - **The portrait with the roster off** is not covered: the fighter list's portrait, `VS__renderSelectDigimonPlayer`
-    (0x800F87E0, main executable), reads `DIGIMON_SPRITE_CLUT[68]` and the sprite sheet's cell by the id
-    (`vs_select.c:793-805`) in the same function that names the moves from `DIGIMON_DATA` by it (`:844`, a dw.core
-    retarget at 0x800F94B4/B8), and `VS_renderFighterNamePlate` (VS_REL 0x8005734C, `vs_scene.c:1336-1350`) the same
-    with `VS_DIGIMON_SPRITE_CLUT[68]`. A slot value reads past those tables. The roster fixes both with its guarded
-    patches through `VS_REMAP` (Task 8 writes the slot's row from its model lender, so with the roster on the portrait
-    is the lender's). With it off, the only narrow route, a wrap with the lender's id, would sit on a function with core
-    patches inside (THE INVARIANT, `check_hooked`); moving the roster's two VS remaps into dw.core is the real fix, left
-    to the controller.
+  - **The portrait (fix round 2, Ruling V): dw.core owns the Versus portrait remap.** Both renderers of a fighter's
+    portrait, `VS__renderSelectDigimonPlayer` (main executable, the 13 words at 0x800F9124, `vs_select.c:793-805`) and
+    `VS_renderFighterNamePlate` (VS_REL, the 13 words at 0x800574A0, `vs_scene.c:1336-1350`), read the sprite cell and
+    the 68-entry palette tables by the id, so a slot value read past them. The roster's guarded words that map the
+    type through the arena's `VS_REMAP` first (`roster_cups.vs_words`) are now dw.core's
+    (`gen_content_core.py vs_remap_patches`, 13 main-executable and 13 VS_REL patches), and the roster patches none of
+    them. Neither function is replaced, hooked or overridden (dw.core already patched the select function at
+    0x800F94B4), so `check_hooked` stays green. The fill writes `VS_REMAP`'s stock rows before the roster's: each type
+    as itself, but 115 as 66 (`CONTENT_VS_SPECIAL`, `CONTENT_VS_SPECIAL_CELL`), since the new words drop the stock
+    115 case; `check_vs_stock_rows` asserts that 66 gives 115's palette byte (0 in both tables) and its fixed cell
+    (u, v 0xE0), so with no packs and the roster off every stock type draws as before. With the roster on its own rows
+    (`k_vs_remap`) overwrite them, exactly as when the roster carried the words. A bound slot's row is its model
+    lender's (Task 8), so the tester shows Agumon's portrait roster on or off (`versus [--roster]`: the frame's GPU
+    commands draw cell 0 with Agumon's palette row). The roster's gate moved with it (above, "The roster's gate").
 - **A record that does not match** (an entry for the slot exists, none has this checksum and payload hash): the card
   loads as it is, stand-ins included, with a WARNING and `content.save.record_mismatch`, and nothing is refused. No key
   is bound from an entry that does not match, and a matching entry is used only where the payload still holds its
@@ -2232,8 +2241,9 @@ the same: every stock entry unchanged, only roster ids added.
 
 **Versus portraits.** A roster partner registered on the save screen reaches versus mode, whose two portrait
 renderers (`VS__renderSelectDigimonPlayer` in the EXE at 0x800F9124, `VS_renderFighterNamePlate` in `VS_REL.BIN` at
-0x800574A0) take the cell from type-3 and the palette from 68-entry tables. With the roster both first map the type
-through a 180-byte table in the arena at `0x32C0` (ids only, `vs_remap`): types up to 65 unchanged, Machinedramon (114
+0x800574A0) take the cell from type-3 and the palette from 68-entry tables. Both first map the type through a 180-byte
+table in the arena (`VS_REMAP`; since Task 9's Ruling V the 13 words per site are dw.core's and the table holds the
+stock rows when the roster is off, 3.6 "Saves and pack variables"). The roster's rows (ids only, `vs_remap`): types up to 65 unchanged, Machinedramon (114
 and the stock 115) to the sheet's Machinedramon cell, every other roster species to its `CUP_ANALOGUE` look-alike's
 portrait. The name beside it is the fighter's own. 13 words per site; the type-115 special case is skipped, since cell
 63 drawn as 66 is the same quad with an in-table palette. On 1.5 (no arena; both sites are byte-identical to stock

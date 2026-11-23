@@ -1128,12 +1128,12 @@ def original_answer(disc, t):
 
 def expected_display(disc, v, roster):
     """The rows that draw and name the tester at v: the model lender's (stock:model/agum -> Agumon) battle-banner
-    glyphs and cup icon from STD_REL.BIN (the roster keeps stock rows below 112), its VS_REMAP row (the fill writes
-    none with the roster off: 0; the roster's remap keeps every type up to 65 as itself, roster_cups.vs_remap) and its
+    glyphs and cup icon from STD_REL.BIN (the roster keeps stock rows below 112), its VS_REMAP row (the fill's stock
+    rows and the roster's remap both keep every type up to 65 as itself, roster_cups.vs_remap; Ruling V) and its
     original type as stock getOriginalType answers it."""
     glyph, icons = stock_bytes("STD_GLYPH", disc), stock_bytes("STD_ICONS", disc)
     return {"STD_GLYPH": glyph[AGUMON * 14:AGUMON * 14 + 14], "STD_ICONS": icons[AGUMON:AGUMON + 1],
-            "VS_REMAP": bytes([AGUMON if roster else 0]),
+            "VS_REMAP": bytes([AGUMON]),
             "ORIGINAL_TYPES": struct.pack("<h", original_answer(disc, AGUMON))}
 
 
@@ -2013,6 +2013,19 @@ def versus(a):
             g.route("6:cross,60:none")
             g.advance(120)
         r.shot("versus_fighters")
+        # The portrait (Ruling V): dw.core's words read the type through VS_REMAP, whose row for the tester is its
+        # model lender's (Agumon, 3), roster on or off. Judged from the frame's GPU commands as verify_versus.py does:
+        # the tester's place draws Agumon's cell (3 - 3 = 0) with Agumon's palette row, DIGIMON_SPRITE_CLUT[3].
+        from verify_versus import portraits
+        clut = g.d.read(0x8012F528, 68)
+        quads, end = [], time.time() + 20
+        while time.time() < end and not quads:
+            quads = portraits(g.d.cmd("gpu_frame_dump", frame=g.d.frame() - 1, count=20000).get("entries", []))
+            time.sleep(0.2)
+        cells = sorted(set(q[:2] for q in quads))
+        print("VERSUS fighter screen portraits (cell, palette row): %s" % cells, flush=True)
+        check((0, clut[AGUMON]) in cells, "the tester's portrait is its model lender's, Agumon's: cell 0, palette row "
+              "%d (seen %s)" % (clut[AGUMON], cells))
         dead = r.alive()
         check(dead is None, "the fighter select runs with the tester in both lists%s" % ("" if dead is None else
                                                                                       ": " + dead))

@@ -82,17 +82,11 @@
 #define DW_BANK_SPECIES_MAX \
     (DW_STOCK_SPECIES + (DW_TRIGGER_MAX - DW_BANK_BASE) + 1u)   /* 146 */
 
-/* dw_roster.c's feature-detection site (ROSTER_DETECT_LUI_VADDR): the versus select
- * site's first word, lui at,0x9F00 once the roster manifest has applied. */
-#define DW_ROSTER_DETECT_LUI 0x800F9124u
-#define DW_ROSTER_ARENA_HI 0x9F00u
+/* dw_roster.c's feature detection: the roster manifest has applied. */
+int dw_roster_active(void);
 
 #define DW_RAM_BASE 0x80000000u
 #define DW_RAM_SIZE 0x00200000u
-
-static int dw_roster_active(void) {
-    return psx_mod_read_half(DW_ROSTER_DETECT_LUI) == DW_ROSTER_ARENA_HI;
-}
 
 /* Trigger id for a species, or -1 when the species has no flag. */
 static int32_t dw_raised_trigger(uint32_t species) {

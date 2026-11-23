@@ -61,7 +61,11 @@ from field_drive import Field, TAMER, HOUR, MAP_COLLISION, IS_SCRIPT_PAUSED  # n
 
 ARENA = 0x9F000000
 OFF_TRAIN_ANIM, OFF_TRN2_ANIM = 0x4200, 0x4400
-DETECT_LUI = 0x800F9124             # roster retarget site; imm reads 0x9F00 when on
+ROSTER_DETECT, ROSTER_DETECT_WORD = 0x8011D364, 0x80133EDC   # dw_roster.c's gate (ROSTER_DETECT_VADDR): MMD_NAMES[114], which only the roster rewrites
+
+
+def roster_live(g):
+    return struct.unpack("<I", g.d.read(ROSTER_DETECT, 4))[0] == ROSTER_DETECT_WORD
 OFF_STAT = 0x801557E0
 TAMER_STATE = 0x80134C91
 OFFENSE_SECTION = 0x53
@@ -273,9 +277,9 @@ def main():
     rc = 0
     try:
         f.enter()
-        on = struct.unpack("<H", g.d.read(DETECT_LUI, 2))[0] == 0x9F00
-        if not check(on != a.no_roster, "roster %s in the active plan (retarget site reads 0x%04X)"
-                     % ("off" if a.no_roster else "on", struct.unpack("<H", g.d.read(DETECT_LUI, 2))[0])):
+        on = roster_live(g)
+        if not check(on != a.no_roster, "roster %s in the active plan (its gate word reads 0x%08X)"
+                     % ("off" if a.no_roster else "on", struct.unpack("<I", g.d.read(ROSTER_DETECT, 4))[0])):
             return 2
         print("card partner: type %d %s" % (g.partner_type, g.digimon_record(g.partner_type)["name"]), flush=True)
         for row, t in plan:

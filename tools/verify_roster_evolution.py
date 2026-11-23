@@ -61,7 +61,7 @@ from field_drive import Field                               # noqa: E402
 
 from gen_roster_mod import ARENA, OFF_EVO_REQ as OFF_REQ, OFF_EVO_PATHS as OFF_PATHS   # noqa: E402  dw.core's layout
 SREQ, SPATH = 28, 11
-DETECT_LUI = 0x800F9124          # roster retarget site; imm reads 0x9F00 when on
+ROSTER_DETECT, ROSTER_DETECT_WORD = 0x8011D364, 0x80133EDC   # dw_roster.c's gate (ROSTER_DETECT_VADDR): MMD_NAMES[114], which only the roster rewrites
 STOCK_MAX = 62                   # ids above this are roster-authored
 REQF = ["digimon", "hp", "mp", "offense", "defense", "speed", "brain", "care",
         "weight", "discipline", "happiness", "battles", "techs"]
@@ -234,9 +234,9 @@ def main():
         # enter_game's ten crosses end inside them. Field.enter presses on until the player is in control.
         Field(g, None).enter()
         print("partner", g.partner_type, flush=True)
-        lui = struct.unpack("<H", g.d.read(DETECT_LUI, 2))[0]
-        print("roster active:", lui == 0x9F00, flush=True)
-        if lui != 0x9F00:
+        live = struct.unpack("<I", g.d.read(ROSTER_DETECT, 4))[0] == ROSTER_DETECT_WORD
+        print("roster active:", live, flush=True)
+        if not live:
             print("ABORT: the roster mod is not in the active plan")
             return 2
 
