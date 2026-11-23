@@ -24,6 +24,15 @@
   exhaust          a generated 76-Digimon pack: 75 bind, the 76th is refused loudly and nothing changes.
   slots_evolve     Koromon at the decision hour picks the tester through a registry edge and binds it (Ruling M');
                    the Evolution Guide shows it first, binding nothing.
+  Slot species on screen (docs/INTERNALS.md 3.6, "Models, textures and voices"):
+  slot_rows_display  binding the tester writes the rows that draw and name it (STD_GLYPH, STD_ICONS, VS_REMAP,
+                   ORIGINAL_TYPES), each equal to the model lender's encoded here from the disc.
+  model_partner    the partner evolves into the tester: the async read is served, the evolution finishes and the
+                   partner buffer holds AGUM.MMD exactly as the game loads it for Agumon.
+  model_enemy      a debug map record places the tester on a stock screen, native overlay code off and on: its model
+                   is resident in an NPC slot; a battle against it runs, and getOriginalType answers its slot value.
+  texture          the tester's ALLTIM row (stock key) is in VRAM after it evolves in, and a generated pack's
+                   texture.tim (file) is in VRAM when that Digimon is placed on a map.
 
   py -3.12 tools/verify_content.py parity [--roster] --seed <card dir> --port 7520
 """
@@ -752,7 +761,7 @@ def bind(r, keys, timeout=30):
             raise RuntimeError("slot bind: %s" % got)
     end = time.time() + timeout
     while time.time() < end:
-        lines = r.slot_log()[at:].splitlines()
+        lines = [ln for ln in r.slot_log()[at:].splitlines() if ln.startswith("bind ")]
         if len(lines) >= len(keys):
             out = {}
             for ln in lines:
@@ -828,7 +837,7 @@ def expected_tester(disc, v):
         "DIGIMON_DATA": dd, "RAISE": raise_, "EVO_GAINS": gains, "EVO_REQ": req, "EVO_PATHS": path,
         "TRAIN_ANIM": bytes([ta["offense"], ta["offense_hit_frame"]]), "TRN2_ANIM": bytes([ta["mp"], ta["mp_hit_frame"]]),
         "SKELETONS": struct.pack("<I", bones_at), "MMD_NAMES": struct.pack("<I", name_at),
-        "ORIGINAL_TYPES": disc.ex(L["CONTENT_SRC_ORIGINAL_TYPES"] + AGUMON * 2, 2),
+        "ORIGINAL_TYPES": struct.pack("<h", original_answer(disc, AGUMON)),
         "VBALL_SOUND": disc.ex(L["CONTENT_SRC_VBALL_SOUND"] + AGUMON, 1),
         "ITEM_TAKE": bytes([ra["item_take_distance"]]),
         "SLOT_BONES": disc.ex(skel, bones * 2).ljust(L["CONTENT_STRIDE_SLOT_BONES"], b"\0"),
@@ -1030,8 +1039,8 @@ def exhaust(a):
 def slots_evolve(a):
     """Ruling M': a stock In-Training partner (Koromon) meeting the tester's requirements at the decision hour picks
     the tester through a registry edge, and its slot is bound at that moment. Before the hour the Evolution Guide shows
-    the tester as the pick with nothing bound. The scene is not played (its model is Task 8's): a savestate made just
-    before the hour is loaded back."""
+    the tester as the pick with nothing bound. The scene is not played here (model_partner plays one): a savestate made
+    just before the hour is loaded back."""
     r = slot_run(a, "slots_evolve", '[[feature]]\npackage_id = "dw.evoguide"\nid = "evoguide"\nenabled = true\n')
     g, f, check = r.g, r.f, r.check
     from verify_evoguide import guide, wait_fresh_model
@@ -1083,10 +1092,316 @@ def slots_evolve(a):
     return slot_finish(r, "slots_evolve")
 
 
+# ---- slot species on screen (docs/INTERNALS.md 3.6, "Models, textures and voices") ----------------------------------
+NPC_MODELS, PARTNER_MODEL, PARTNER_BUFFER = 0x80137140, 0x801371FC, 0x801878DC   # ModelComponent[5], one, 0x18800 B
+MAP_DIGIMON = 0x8013CB50             # MapDigimonEntity[8], 0xC4 B, int16 typeId at +0
+GABUMON = 17
+PLACE_ROOM, HOME = 106, 112          # a quiet stock screen whose MAPHEAD places one Digimon; the screen to leave to
+ROW = 0x4800                         # one ALLTIM row: 9 sectors
+
+
+def original_answer(disc, t):
+    """What stock getOriginalType(t) returns (src/main/effect_common.c:320): -1 above 0xB0, else the row, or t when
+    the row is negative."""
+    if t > 0xB0:
+        return -1
+    row = struct.unpack("<h", disc.ex(L["CONTENT_SRC_ORIGINAL_TYPES"] + 2 * t, 2))[0]
+    return t if row < 0 else row
+
+
+def expected_display(disc, v):
+    """The rows that draw and name the tester at v (roster off): the model lender's (stock:model/agum -> Agumon)
+    battle-banner glyphs and cup icon from STD_REL.BIN, its VS_REMAP row (the fill writes none with the roster off: 0)
+    and its original type as stock getOriginalType answers it."""
+    glyph, icons = stock_bytes("STD_GLYPH", disc), stock_bytes("STD_ICONS", disc)
+    return {"STD_GLYPH": glyph[AGUMON * 14:AGUMON * 14 + 14], "STD_ICONS": icons[AGUMON:AGUMON + 1],
+            "VS_REMAP": b"\0", "ORIGINAL_TYPES": struct.pack("<h", original_answer(disc, AGUMON))}
+
+
+def tim_image(row):
+    """(w, h, pixel bytes) of an ALLTIM row: a 4-bit TIM with its CLUT (GAME.md 11.2)."""
+    flag, o = struct.unpack_from("<I", row, 4)[0], 8
+    if flag & 8:
+        o += struct.unpack_from("<I", row, o)[0]
+    _bl, _x, _y, w, h = struct.unpack_from("<IHHHH", row, o)
+    return w, h, row[o + 12:o + 12 + w * h * 2]
+
+
+def vram(g, x, y, w, h):
+    out = b""
+    for r in range(h):
+        hx = g.d.cmd("vram_peek", x=x, y=y + r, w=w, h=1)["hex"]
+        out += b"".join(struct.pack("<H", int(hx[i:i + 4], 16)) for i in range(0, len(hx), 4))
+    return out
+
+
+def component(g, at):
+    """A ModelComponent (include/dw/model.h): useCount, modelPtr, animTablePtr, mmdPtr, pixelPage, clutPage,
+    pixelOffsetX, pixelOffsetY, modelId, digiType."""
+    return dict(zip(("use", "model", "anim", "mmd", "page", "clut", "ox", "oy", "id", "type"),
+                    struct.unpack("<4IHHBBhh", g.d.read(at, 26))))
+
+
+def texture_match(g, comp, row):
+    """The share of the row's pixel halfwords found where uploadModelTexture puts them for this component
+    (src/main/model.c:3557). Not all: a model's animations copy texture blocks inside its area as they play (the
+    stream's texture-copy instruction, a MoveImage, src/main/anim.c:324-333), so a resident row matches nearly everywhere and
+    another species' row does not."""
+    w, h, px = tim_image(row)
+    x, y = (comp["page"] % 16) * 64 + comp["ox"], (comp["page"] // 16) * 256 + comp["oy"]
+    have = vram(g, x, y, w, h)
+    return sum(have[i:i + 2] == px[i:i + 2] for i in range(0, len(px), 2)) / (len(px) // 2)
+
+
+def texture_resident(g, comp, row, label=""):
+    m = texture_match(g, comp, row)
+    print("MEASURE %stexture match %.4f" % (label, m), flush=True)
+    return m >= 0.9
+
+
+def mmd_same(g, at, mmd):
+    """The resident model at `at` has the file's header and animation section. Its TMD half is mapped in place
+    (GsMapModelingData, updateTMDTextureData), so it is compared whole only against the same file loaded by the game."""
+    _tmd, anim = struct.unpack_from("<II", mmd, 0)
+    have = g.d.read(at, len(mmd))
+    return have[:8] == mmd[:8] and have[anim:] == mmd[anim:]
+
+
+def served(r, c0, kind):
+    """content.serve.<kind> calls since the counters c0, by backend."""
+    c1 = r.counters()
+    pre = "content.serve.%s." % kind
+    return {k[len(pre):]: c1[k] - c0.get(k, 0) for k in c1 if k.startswith(pre) and c1[k] != c0.get(k, 0)}
+
+
+def place(r, stock_type, key):
+    """`content slot place <stock type> <key>` (made at the next VBlank): the reply logged, "-> <value>" or a
+    refusal."""
+    got = r.cmd("slot place %d %s" % (stock_type, key))
+    if not got.startswith("queued"):
+        raise RuntimeError("slot place: %s" % got)
+    pat = re.compile(r"^place %d %s (.*)$" % (stock_type, re.escape(key)), re.M)
+    end = time.time() + 30
+    while time.time() < end:
+        hits = pat.findall(r.slot_log())
+        if hits:
+            return hits[-1]
+        time.sleep(0.1)
+    raise RuntimeError("the placement was never made")
+
+
+def slot_rows_display(a):
+    """Binding the tester writes the rows that draw and name it, each equal to the model lender's from the disc."""
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    r = slot_run(a, "slot_rows_display")
+    g, check = r.g, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "slot_rows_display")
+        v = bind(r, [TESTER])[TESTER]
+        check(v == FIRST_SLOT, "the tester is bound to %s" % v)
+        if isinstance(v, int):
+            for t, want in expected_display(disc, v).items():
+                at = ARENA + L["CONTENT_OFF_" + t] + v * L["CONTENT_STRIDE_" + t]
+                have = g.d.read(at, len(want))
+                check(have == want, "%s row of %d equals the model lender's%s" % (
+                    t, v, "" if have == want else " (have %s, want %s)" % (have.hex(), want.hex())))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "slot_rows_display")
+
+
+def model_partner(a):
+    """The partner evolves into the tester. The evolution's async read (loadMMDAsync, addFileReadRequestPath) is
+    served at once, the scene finishes, and the partner buffer holds AGUM.MMD byte for byte as the game itself left it
+    when Agumon was the partner."""
+    from dw_tables import DEFAULT_BIN, Disc
+    agum = Disc(DEFAULT_BIN).read("AGUM.MMD")
+    r = slot_run(a, "model_partner")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "model_partner")
+        f.enter()
+        if g.partner_type != AGUMON:
+            force(g, AGUMON)
+        check(g.partner_type == AGUMON, "the partner is Agumon (%d)" % g.partner_type)
+        snap = g.d.read(PARTNER_BUFFER, len(agum))
+        check(mmd_same(g, PARTNER_BUFFER, agum), "Agumon's resident model has AGUM.MMD's header and animations")
+        force(g, GABUMON)
+        check(g.partner_type == GABUMON and g.d.read(PARTNER_BUFFER, len(agum)) != snap,
+              "the partner is Gabumon, another model (%d)" % g.partner_type)
+        v = bind(r, [TESTER])[TESTER]
+        check(v == FIRST_SLOT, "the tester is bound to %s" % v)
+        c0 = r.counters()
+        done = force(g, v)
+        check(done and g.partner_type == v, "the evolution into the tester finished (partner %d)" % g.partner_type)
+        have = g.d.read(PARTNER_BUFFER, len(agum))
+        check(have == snap, "the partner buffer equals Agumon's, as the game loads AGUM.MMD (%d B)" % len(agum))
+        check(mmd_same(g, PARTNER_BUFFER, agum), "its header and animations equal the disc's AGUM.MMD")
+        pm = component(g, PARTNER_MODEL)
+        check(pm["mmd"] == PARTNER_BUFFER and pm["model"] == PARTNER_BUFFER + struct.unpack_from("<I", agum, 0)[0],
+              "PARTNER_MODEL points into the buffer (%s)" % pm)
+        for kind in ("model_async", "size", "texture"):
+            d = served(r, c0, kind)
+            check(sum(d.values()) >= 1, "content.serve.%s answered the evolution's read (%s)" % (kind, d))
+        print("MEASURE served on the evolution: %s" % {k: served(r, c0, k) for k in ("model_async", "size",
+                                                                                   "texture", "model")}, flush=True)
+        # The async route on both backends: native overlay code off (patched pages interpreted), then on (after a
+        # compile pass). The override's counter names the phase at the dispatcher (dw_hook_count.h).
+        for label, native in (("native code off", False), ("native code on", True)):
+            g.d.cmd("overlay_native_on" if native else "overlay_native_off")
+            if native:
+                g.d.cmd("autocompile_run")
+                g.advance(120)
+            force(g, GABUMON)
+            c0 = r.counters()
+            check(force(g, v) and g.partner_type == v and g.d.read(PARTNER_BUFFER, len(agum)) == snap,
+                  "%s: the evolution into the tester finished with Agumon's model resident" % label)
+            d = served(r, c0, "model_async")
+            print("MEASURE %s: model_async %s" % (label, d), flush=True)
+            check(sum(d.values()) == 1, "%s: content.serve.model_async answered it once (%s)" % (label, d))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "model_partner")
+
+
+def model_enemy(a):
+    """A debug map record places the tester on a stock screen (screen 106's record 0's species becomes the tester's
+    value in the map record, LOAD_DIGIMON and SET_DIGIMON), with native overlay code off and then on. Its model is
+    resident in an NPC model slot. Then the tester fights as the partner (its type written over Agumon's, whose model,
+    skeleton and texture it borrows) in the battle room, and getOriginalType answers its slot value when it attacks.
+    A placed enemy tester keeps the stock record's moves, and getOriginalType never saw its value in a 90 s fight, so
+    it is not the one tested. The battle room's wild Digimon pull the Tamer into a fight on arrival, so it is only entered last."""
+    from dw_tables import DEFAULT_BIN, Disc
+    agum = Disc(DEFAULT_BIN).read("AGUM.MMD")
+    r = slot_run(a, "model_enemy")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "model_enemy")
+        f.enter()
+        fresh(g)
+        g.warp(PLACE_ROOM)
+        stock = struct.unpack("<h", g.d.read(MAP_DIGIMON, 2))[0]
+        g.warp(HOME)
+        check(0 < stock < FIRST_SLOT, "screen %d's record 0 is stock species %d" % (PLACE_ROOM, stock))
+        v = bind(r, [TESTER])[TESTER]
+        check(v == FIRST_SLOT, "the tester is bound to %s" % v)
+        got = place(r, stock, TESTER)
+        check(got == "-> %d" % v, "species %d's records on the next maps are the tester's (%s)" % (stock, got))
+        for label, native in (("native code off", False), ("native code on", True)):
+            g.d.cmd("overlay_native_on" if native else "overlay_native_off")
+            if native:
+                g.d.cmd("autocompile_run")
+                g.advance(120)
+            again = bind(r, [TESTER])[TESTER]    # the last map load freed it: nothing on HOME names it
+            check(again == v, "%s: the tester is bound to %s again" % (label, again))
+            c0 = r.counters()
+            g.warp(PLACE_ROOM)
+            recs = [struct.unpack("<h", g.d.read(MAP_DIGIMON + i * 0xC4, 2))[0] for i in range(8)]
+            check(v in recs, "%s: a map record of screen %d is the tester (%s)" % (label, PLACE_ROOM, recs))
+            comps = [component(g, NPC_MODELS + i * 0x1C) for i in range(5)]
+            mine = [c for c in comps if c["type"] == v and c["use"] > 0]
+            check(len(mine) == 1 and mmd_same(g, mine[0]["mmd"], agum),
+                  "%s: an NPC model slot holds the tester, AGUM.MMD's header and animations (%s)" % (label, mine))
+            check(v in r.entity_types(), "%s: an entity on the map is the tester (%s)" % (label, r.entity_types()))
+            row = slot_table(g)[v - FIRST_SLOT]
+            check(row[1] == 1 and row[2] >= 1,
+                  "%s: the record holds the binding (entry %d, refs %d)" % ((label,) + tuple(row[1:3])))
+            for kind in ("model", "size", "texture"):
+                d = served(r, c0, kind)
+                check(sum(d.values()) >= 1, "%s: content.serve.%s answered the load (%s)" % (label, kind, d))
+            print("MEASURE %s served: %s" % (label, {k: served(r, c0, k) for k in ("model", "size", "texture")}),
+                  flush=True)
+            g.warp(HOME)
+        r.cmd("slot place off")
+        if g.partner_type != AGUMON:
+            force(g, AGUMON)
+        check(bind(r, [TESTER])[TESTER] == v, "the tester is bound to %d again" % v)
+        g.d.write_bytes(struct.pack("<i", v), PARTNER_TYPE)      # Agumon's model is the tester's: no reload needed
+        g.d.cmd("overlay_native_off")        # the battle overlay interpreted (native code on: an earlier run, report)
+        c0 = r.counters()
+        check(r.battle(), "a battle starts in the battle room with the tester as partner")
+        check(g.partner_type == v and v in r.entity_types(), "the tester is in the battle (%s)" % r.entity_types())
+        end, d = time.time() + 90, {}
+        while time.time() < end and not d:
+            g.advance(30)
+            d = served(r, c0, "original_type")
+        pre = "content.hook.original_type."
+        print("MEASURE getOriginalType calls this session, any value: %s"
+              % {k[len(pre):]: n for k, n in r.counters().items() if k.startswith(pre)}, flush=True)
+        check(sum(d.values()) >= 1, "getOriginalType answered the tester's value when it attacked (%s)" % d)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "model_enemy")
+
+
+def texture(a):
+    """The tester's texture (stock:texture/agumon) is resident in the partner's VRAM area after it evolves in, and a
+    generated pack's texture.tim, the same row's bytes copied from the disc into the build folder (never the repo), is
+    resident in an NPC's area when that Digimon is placed on a map."""
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    row = disc.read("ALLTIM.TIM")[AGUMON * ROW:(AGUMON + 1) * ROW]
+    src = os.path.join(a.build, "verify_content", "texfile_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(os.path.join(src, "digimon", "filetex"))
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.texfile"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
+    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    with open(os.path.join(src, "digimon", "filetex", "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(tester.replace('texture = "stock:texture/agumon"', 'texture = "texture.tim"')
+                 .replace('name = "Tester"', 'name = "Filetex"'))
+    with open(os.path.join(src, "digimon", "filetex", "texture.tim"), "wb") as fh:
+        fh.write(row)
+    try:
+        r = slot_run(a, "texture", packs={"dw.test": TEST_PACK, "dw.texfile": src})
+    except BaseException:
+        shutil.rmtree(src, ignore_errors=True)
+        raise
+    g, f, check = r.g, r.f, r.check
+    filetex = "dw.texfile:digimon/filetex"
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "texture")
+        f.enter()
+        if g.partner_type == AGUMON:
+            force(g, GABUMON)
+        check(texture_match(g, component(g, PARTNER_MODEL), row) < 0.5, "the partner's area does not hold the row yet")
+        v = bind(r, [TESTER])[TESTER]
+        check(force(g, v) and g.partner_type == v, "the partner evolved into the tester (%d)" % g.partner_type)
+        check(texture_resident(g, component(g, PARTNER_MODEL), row, "partner "),
+              "the tester's ALLTIM row (stock:texture/agumon) is in the partner's VRAM area")
+        fresh(g)
+        g.warp(PLACE_ROOM)
+        stock = struct.unpack("<h", g.d.read(MAP_DIGIMON, 2))[0]
+        g.warp(HOME)
+        w = bind(r, [filetex])[filetex]
+        check(isinstance(w, int) and w != v, "the file-texture Digimon is bound to %s" % w)
+        c0 = r.counters()
+        got = place(r, stock, filetex)
+        g.warp(PLACE_ROOM)
+        mine = [c for c in (component(g, NPC_MODELS + i * 0x1C) for i in range(5)) if c["type"] == w and c["use"]]
+        check(len(mine) == 1 and texture_resident(g, mine[0], row, "NPC "),
+              "texture.tim is in the placed Digimon's VRAM area (%s, %s)" % (got, mine))
+        d = served(r, c0, "texture")
+        check(sum(d.values()) >= 1, "content.serve.texture answered it (%s)" % d)
+        r.cmd("slot place off")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    try:
+        return slot_finish(r, "texture")
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=("parity", "hooks", "overrides", "perf", "chooser_parity", "slots_bind",
-                                     "slots_free", "savestate_slots", "exhaust", "slots_evolve"))
+                                     "slots_free", "savestate_slots", "exhaust", "slots_evolve", "slot_rows_display",
+                                     "model_partner", "model_enemy", "texture"))
     ap.add_argument("--roster", action="store_true")
     ap.add_argument("--baseline", default=None, help="chooser_parity: an earlier run's chooser_parity.json to compare")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
@@ -1102,7 +1417,9 @@ def main():
     try:
         return {"parity": parity, "hooks": hooks, "overrides": overrides, "perf": perf,
                 "chooser_parity": chooser_parity, "slots_bind": slots_bind, "slots_free": slots_free,
-                "savestate_slots": savestate_slots, "exhaust": exhaust, "slots_evolve": slots_evolve}[a.mode](a)
+                "savestate_slots": savestate_slots, "exhaust": exhaust, "slots_evolve": slots_evolve,
+                "slot_rows_display": slot_rows_display, "model_partner": model_partner, "model_enemy": model_enemy,
+                "texture": texture}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

@@ -232,8 +232,9 @@ radius = 90
 - In the game today, overrides of stock Digimon write `name`, `radius`, `height`, `type`, `level`, `special`,
   `drop_item`, `drop_chance`, `moves`, `finisher`, `weight`, `raise`, `gains`, `training_anims` and
   `evolution.requirements`; `evolution.from` and `evolution.into` add evolution candidates (see `[evolution]`). The mod
-  report lists any other field it was given as not applied yet: `model`, `texture` and `voice`, `stats`, `lifespan`,
-  `egg`, `starter` and `chart` come with later parts. An override of a pack's own Digimon applies when that Digimon is
+  report lists any other field it was given as not applied yet: a stock Digimon keeps its own `model`, `texture` and
+  `voice` (its loads take the stock path untouched), and `stats`, `lifespan`, `egg`, `starter` and `chart` come with
+  later parts. An override of a pack's own Digimon applies when that Digimon is
   given a slot (Slots, below).
 - One bad field refuses that whole `[override."<key>"]` table; the pack's other overrides and content still load.
   So does a key that does not resolve, or one of a type that cannot be overridden yet (only `digimon` today).
@@ -267,9 +268,9 @@ and names the part of the work that reads it.
 | `stats` | no | `hp`, `mp` 1-9999; `off`, `def`, `speed`, `brains` 1-999 | Not a stock table. Part 4 reads it for eggs and starters. The caps are the game's (`EVL_clampBaseStats`, `src/evl/evl.c:1534-1554`). |
 | `moves` | yes | 1-16 move keys or stock moves 0-121 | `DigimonPara.moves[16]` (`params.h:30`). Stock moves are `MOVE_DATA`'s 122 rows (`src/main/item.c:124`). |
 | `finisher` | no | move key or stock finisher 58-112 (0x3A-0x70) | The last entry of the same `moves[16]` row. In every stock row that has a finisher, it is the last entry (92 rows, read from the game). `moves` plus the finisher can be 16 at most. |
-| `model` | yes | `.mmd` file or `stock:model/<name>` | What `loadMMD` (0x800A1F68) reads. |
-| `texture` | yes | `.tim` file or `stock:texture/<name>` | Its row of ALLTIM, as `loadDigimonTexture` (0x800A1D40) reads it. |
-| `voice` | no | a file or `stock:voice/<name>` | Its voice. With none, it makes no sound. |
+| `model` | yes | `.mmd` file of at most 100,352 B (0x18800), or `stock:model/<name>` | What `loadMMD` (0x800A1F68) and the evolution scene's `loadMMDAsync` read. A file must fit the partner buffer, or the folder is refused. A stock model also lends its skeleton and the battle screens' rows (Assets, below). |
+| `texture` | yes | `.tim` file that is one ALLTIM row, or `stock:texture/<name>` | Its row of ALLTIM, as `loadDigimonTexture` (0x800A1D40) reads it: 9 sectors. A file must be a 4-bit TIM with a 16-colour CLUT of 1-16 rows and an image of at most 256 x 128 pixels (64 x 128 in VRAM halfwords), 18,432 B at most, as every stock row is; anything else refuses the folder. |
+| `voice` | no | a file or `stock:voice/<name>` | Its voice: a stock key gives it that Digimon's battle voice (`VBALL_SOUND`). Its partner voice is the game's default for every species past 65 (VLALL chunk 15, GAME.md §11.1). With none, it makes no sound. A voice file of its own comes with part 3: until then it is reported as not applied yet. |
 | `egg`, `starter` | no | true/false | Not a stock table. Part 4 reads them: it can hatch from an egg, or be a new game's partner. |
 | `[raise]` | yes | see below | `RaiseData` (28 B, `partner.h:6-22`), what a partner needs day to day. |
 | `[training_anims]` | yes | see below | The two training animation tables (`src/trn/trn_reward.c:55`, `src/trn2/trn2_off.c:41`). |
@@ -362,8 +363,21 @@ effect and name (part 3: then `finisher` can name a pack's own finisher); eggs a
   the folder, matched by exact name. The extension must match the field: `.mmd` for models, `.tim` for textures.
 - The formats are the game's own: MMD models with their animations, TIM textures, EFE effects, the game's voice banks
   and, later, its map files.
-- The loader will check the game's real limits: the model must fit the partner buffer and have at most 64 bones, and
-  the evolution scene's scratch must hold it. *Not checked yet, by `content_check` or the loader.*
+- `content_check` and the game's loader check the files against the game's limits: a `model` file must fit the
+  partner buffer (8 B to 100,352 B), and a `texture` file must be one ALLTIM row (the `texture` row of the field table). One
+  that does not refuses the folder: `my.pack/digimon/x/digimon.toml:texture: 'texture.tim' is not one ALLTIM row: its
+  CLUT is not 16 colours by 1 to 16 rows`. *Not checked yet:* the evolution scene's scratch (GAME.md), and the
+  64-bone cap of a model file's skeleton, which a file cannot give yet (below).
+- **How the game gets them (Part 1).** Nothing is copied when a Digimon is given a slot. When the game reads its model
+  or texture, the read is answered from the pack's file, or from the game's own file a stock key names, read from the
+  player's disc. A stock Digimon's reads are never touched.
+- **What a stock model lends.** `stock:model/<name>` lends the model of the lowest stock id that uses that file, and with
+  it that Digimon's skeleton, its battle-banner name and cup bracket icon (the bracket rows), its versus portrait with
+  the Expanded Roster on, and the type its moves' effects play as (`getOriginalType`). The banner cannot spell a pack
+  name: the game draws katakana there and counts half the letters of the name (GAME.md §15.5).
+- **A model file of its own** is served to the game, but it has no skeleton yet: there is no field for one, so such a
+  Digimon has no bones and is not drawn. The mod report lists `skeleton` as not applied yet, and its banner, icon and
+  effect type are empty, icon 1 and none. Part 3's converter brings skeletons. Use a `stock:model/` key until then.
 - **Planned (no part yet):** a tool or loader that accepts modern formats (glTF, PNG, WAV) and converts them once,
   never per frame. The files' meaning does not change: a `model` stays a model.
 
@@ -395,10 +409,11 @@ number, only keys.
 *Built in Part 1 (Digimon):*
 - **When a slot is given.** Today: when a pack Digimon wins an evolution decision. Maps, scripts and menus that name
   pack Digimon come with parts 7-8.
-- **What it holds.** Every per-species row the game reads for that number: the `DIGIMON_DATA` row, the skeleton and
-  model name (from the stock Digimon a `stock:model/` key names), the voice (from a `stock:voice/` key), raise data,
-  evolution requirements and paths, gains, the item-take distance and the training animations. A model or voice file
-  of the pack's own, and every texture, are served by later steps of Part 1.
+- **What it holds.** Every per-species row the game reads for that number: the `DIGIMON_DATA` row, the skeleton,
+  model name, battle-banner name, bracket icon, versus portrait and effect type (from the stock Digimon a
+  `stock:model/` key names), the voice (from a `stock:voice/` key), raise data, evolution requirements and paths,
+  gains, the item-take distance and the training animations. Its model and texture are read when the game loads them
+  (Assets). Not yet: its evolution chart box (part 2) and a voice file of its own (part 3).
 - **When it is given back.** At the next map load after nothing names it any more: not the partner, not a Digimon on
   the map or in a battle, not a script's loaded model or stored species (Sukamon's memory of what it was, a tournament
   entry), not a pending evolution. So a Digimon is never taken away in the

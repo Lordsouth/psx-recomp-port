@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -140,10 +141,49 @@ class Generated(unittest.TestCase):
             pack = copy_good(tmp, lambda t: t.replace('"stock:model/agum"', '"anims/model.mmd"')
                                              .replace("hidden = false", 'hidden = false\nicon = "icon.tim"'))
             os.makedirs(os.path.join(pack, "digimon", "example", "anims"))
-            for rel in ("anims/model.mmd", "icon.tim"):
-                open(os.path.join(pack, "digimon", "example", rel), "wb").close()
+            for rel, size in (("anims/model.mmd", 16), ("icon.tim", 0)):
+                with open(os.path.join(pack, "digimon", "example", rel), "wb") as f:
+                    f.write(bytes(size))
             code, out, err = run(CHECK, "check", tmp)
         self.assertEqual(code, 0, out + [err])
+
+    @staticmethod
+    def tim(bpp_flag=8, clut_rows=16, w=64, h=128, pad_to=0):
+        """A generated TIM shaped like an ALLTIM row (4-bit, a 16-colour CLUT, w x h halfwords), zero pixels."""
+        clut = struct.pack("<IHHHH", 12 + 16 * clut_rows * 2, 0, 480, 16, clut_rows) + bytes(16 * clut_rows * 2)
+        img = struct.pack("<IHHHH", 12 + w * h * 2, 320, 0, w, h) + bytes(w * h * 2)
+        b = struct.pack("<II", 0x10, bpp_flag) + clut + img
+        return b + bytes(max(0, pad_to - len(b)))
+
+    def asset_check(self, model=None, texture=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            edit = lambda t: (t.replace('"stock:model/agum"', '"model.mmd"') if model is not None else t)
+            pack = copy_good(tmp, lambda t: edit(t).replace('"stock:texture/agumon"', '"texture.tim"')
+                             if texture is not None else edit(t))
+            for rel, b in (("model.mmd", model), ("texture.tim", texture)):
+                if b is not None:
+                    with open(os.path.join(pack, "digimon", "example", rel), "wb") as f:
+                        f.write(b)
+            return run(CHECK, "check", tmp)[:2]
+
+    def test_model_fits_the_partner_buffer(self):
+        self.assertEqual(self.asset_check(model=bytes(0x18800)), (0, []))
+        code, out = self.asset_check(model=bytes(0x18801))
+        self.assertEqual((code, out), (1, ["example/digimon/example/digimon.toml:model: 'model.mmd' is 100353 B; a "
+                                           "model is 8 B to 100,352 B (0x18800), the partner buffer"]))
+
+    def test_texture_is_one_alltim_row(self):
+        self.assertEqual(self.asset_check(texture=self.tim()), (0, []))
+        self.assertEqual(self.asset_check(texture=self.tim(pad_to=0x4800)), (0, []))
+        self.assertEqual(self.asset_check(texture=self.tim(clut_rows=1, w=62, h=120)), (0, []))
+        pre = "example/digimon/example/digimon.toml:texture: 'texture.tim' is not one ALLTIM row: "
+        for b, why in ((self.tim(pad_to=0x4801), "more than one ALLTIM row (18,432 B)"),
+                       (bytes(64), "not a TIM file"),
+                       (self.tim(bpp_flag=9), "not a 4-bit TIM with a CLUT, as every ALLTIM row is"),
+                       (self.tim(clut_rows=17), "its CLUT is not 16 colours by 1 to 16 rows"),
+                       (self.tim(w=65), "its image is not at most 256 x 128 pixels, or the file ends inside it"),
+                       (self.tim()[:-2], "its image is not at most 256 x 128 pixels, or the file ends inside it")):
+            self.assertEqual(self.asset_check(texture=b), (1, [pre + why]), why)
 
     def test_symlink_walk(self):
         """The fingerprint's walk: a file symlink counts, a folder symlink is skipped."""

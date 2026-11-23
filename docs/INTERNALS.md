@@ -1366,9 +1366,11 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - **Task 6** added the four choosers when it registered their replacements and dropped their 18 sites (EVO_REQ 15,
     EVO_PATHS 3; 36 patch words). Before that the choosers read the arena: path reads went to the stock-format copy
     (Ruling B), the rest to the 255-row tables. See "Native choosers (Task 6)" below.
-  - **Task 8** adds whichever model, texture and voice readers it replaces. Their sites (MMD_NAMES 4 in `loadMMD`
-    ×2, `loadMMDAsync` and `applyMMD`; VBALL_SOUND 2 in `loadDigimonSounds` and `readVBALLSection`) are retargeted
-    until then.
+  - **Task 8** added `getOriginalType` and dropped its one site (ORIGINAL_TYPES 1; 2 patch words): its override
+    answers a bound slot value, and the stock body reads the stock table for every other (below, "Models, textures
+    and voices"). It replaced no model, texture or voice reader: their unpatched callees that read are overridden
+    instead, so the MMD_NAMES sites (4: `loadMMD` ×2, `loadMMDAsync`, `applyMMD`) and VBALL_SOUND sites (2:
+    `loadDigimonSounds`, `readVBALLSection`) stay retargeted.
   - **THE INVARIANT still holds for replace hooks (Task 6 checked; Task 4 had wondered).** There are three
     replacement mechanisms, and the interpreter reaches only two of them:
     - `psx_mod_register_function_replace_plugin` (game.toml `mod_function_replace_funcs`): the call
@@ -1391,8 +1393,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   0xB4, and every caller in the decomp passes an entity's or a partner's type, so only an id of 180 or more, which no
   stock content has, takes the other branch [decomp].
 - **`getOriginalType`'s `slti 0xB1` is held at stock.** Stock returns -1 for 177-179, whose rows hold 66, 5 and 12,
-  and no row value gives -1 back (GAME.md §6, "Trap: EFE lists"). Raising it would change stock. Slot species get their original type
-  when Task 7 or 8 replaces or extends that path.
+  and no row value gives -1 back (GAME.md §6, "Trap: EFE lists"). Raising it would change stock. Slot species get
+  their original type from Task 8's override instead; the ceiling word stays stock.
 - **The roster's gate moved** to the versus select site 0x800F9124, whose first word only the roster rewrites
   (`lui at,0x9F00`). The old gate, an EVO_REQ lui at 0x800E2610, was a core retarget that read 0x9F00 whenever
   the core was on, roster or not; Task 6 excluded it with the rest of `getInTrainingEvolutionTarget`. `dw_roster_flags.c`, `dw_market.c` and the verify tools
@@ -1435,8 +1437,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `training_anims.*`. The merged move list is checked first: the row's moves, its finisher (the last entry when it
   is 0x3A-0x70), and what the override sets must fit the 16 bytes, or the whole override of that Digimon is refused
   and reported. Evolution fields: `requirements` go into the stock `EVO_REQ` row, `from` and `into` become the
-  chooser's registry candidates (Task 7, "Rotating slots" below). Fields a later task writes (model, texture, voice:
-  Task 8; stats, lifespan, egg, starter: part 4; chart: part 2) are listed as "not applied yet", never taken silently. `overrides`: Agumon's radius
+  chooser's registry candidates (Task 7, "Rotating slots" below). Fields a later task writes (stats, lifespan, egg,
+  starter: part 4; chart: part 2), and a stock Digimon's model, texture and voice, which keep the stock path (Task 8),
+  are listed as "not applied yet", never taken silently. `overrides`: Agumon's radius
   and a name ending in a pair applied, Greymon's 16 moves with his finisher refused.
 - **Savestates.** `dw.core` is `save_compatibility = "isolated"` (Task 5 fix round 1, Ruling K; Task 4 had
   "shared"). The slot namespace follows the plan fingerprint, which holds the packs folder's content hash, so a slot
@@ -1588,14 +1591,12 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     (through the overrides' `plan_entry`, so the merged-move check is the same);
   - skeleton and MMD name: for a `stock:model/<name>` key, the lowest stock id whose `MMD_NAMES` string is that name
     lends its bone list and name, copied into the slot's own bones and name rows; `SKELETONS[v]` and `MMD_NAMES[v]`
-    point at them, and the bone count and `ORIGINAL_TYPES` row are the lender's;
+    point at them, and the bone count is the lender's (`ORIGINAL_TYPES`: Task 8 below);
   - `VBALL_SOUND` from a `stock:voice/` key's Digimon;
   - `RAISE` and weight, `EVO_GAINS` (target = v), `EVO_REQ`, the wide path row (its stock `from` and `into` ids, up to
     8 each), `ITEM_TAKE_DISTANCE` at [v - 1] (default 10), `TRAIN_ANIM` and `TRN2_ANIM`.
-  - Not written: the battle banner glyphs and cup icons (`STD_GLYPH`, `STD_ICONS`), the chart (`EVOCHART`, part 2),
-    `VS_REMAP`. A pack's own model or voice file and every texture are Task 8's; until then such a binding reports
-    "not applied yet". The `ORIGINAL_TYPES` row is read by nothing while `getOriginalType`'s `slti 0xB1` is held at
-    stock (Task 4); it goes live when Task 8 or the EFE work replaces that path.
+  - Not written: the chart (`EVOCHART`, part 2). Task 8 moved the model, voice and display rows into
+    `content_assets_fill` and serves the model and texture files ("Models, textures and voices" below).
   - A second bind of a bound entry returns its value. The plan log says `bound <key> to <v>`.
 - **The reference rule.** `refs(v)` is the number of places in guest memory naming v, and it is *recounted*, never
   kept by paired +1/-1 events: one hook instead of ten, and nothing to drift over a missed unload, a savestate or
@@ -1665,6 +1666,86 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **Tests** (`tools/verify_content.py`, the test pack `packs/dw.test` copied into `<exe>/mods/packs` for the run):
   `slots_bind`, `slots_free`, `savestate_slots`, `exhaust` (a 76-Digimon pack generated in the run's folder) and
   `slots_evolve`; results in the Task 7 report.
+
+#### Models, textures and voices (Task 8)
+
+- **What.** `content/content_assets.{h,cpp}`: everything a bound slot species needs to be drawn and named, on the field
+  and in battle. Nothing is copied at a bind; the game's own reads are answered when it makes them.
+- **Where the reads are answered: the four callees that read, not the loaders.** `loadMMD`, `loadMMDAsync`,
+  `applyMMD` and `getEntityModelComponent` carry the core's MMD_NAMES retargets and raised ceilings (Task 4), so an
+  override or replace hook there would break THE INVARIANT (`check_hooked`). The reads they make go through four
+  functions no patch touches, each overridden (`dw.content:read_file`, `file_size`, `read_sectors`, `read_async`):
+  - `readFile` (0x800A3410) and `lookupFileSize` (0x800A32CC): `loadMMD`'s model and its size (NPC, Tamer, partner);
+  - `readFileSectors` (0x800A361C): the texture, from `loadDigimonTexture` and `loadMMDAsync`;
+  - `addFileReadRequestPath` (0x800E3938): `loadMMDAsync`'s model (the evolution scene and the egg); its size comes
+    from `lookupFileSize`, and `applyMMD` copies it into the partner buffer, so `applyMMD` reads nothing itself (its
+    NPC branch reads `.TMD`/`.MTN` files, but both callers pass 3).
+  Each declines anything but a bound slot species' file, so stock reads take the stock path untouched:
+  - a model path `CHDAT\MMD<v/30>\<name>.MMD` is a slot's only when its folder digit is 6-8 (types 180-254; stock gives
+    0-5) and `<name>` is the name row of a bound value in that range;
+  - a texture read is a slot's only when the file is `ALLTIM.TIM`, 9 sectors at a multiple of 9 whose quotient is a
+    bound value.
+  All four are entered by `jal` only (every image scanned: no `j` to any of them), so the call-keyed override sees
+  every call. A static caller's `jal` is a CPS return into the dispatcher (`generated/`), like `loadMap`'s (Task 7).
+- **The bytes.** A `stock:model/<name>` key: the lender's MMD from the disc (`psx_mod_read_disc_file`, its own ISO path
+  `\CHDAT\MMD<lender/30>\<NAME>.MMD`). A `stock:texture/<name>` key: that Digimon's ALLTIM row, 9 sectors at
+  `ALLTIM.TIM`'s extent (`psx_mod_disc_file_extent`, `psx_mod_read_disc_sectors`). A file: the pack's file, read at
+  the call (it is part of the plan fingerprint). A read that fails is logged as an ERROR, counted
+  (`content.serve.failed`) and declined.
+- **Async completion.** Stock sets `*isRunning = 1` when it queues and 0 when `tickFileReadQueue` finishes the CD read
+  (`file_queue.c:166-169`), after the completion callback if one was given. The override writes the bytes, clears
+  `*isRunning` and queues nothing, so the scene's `while (hasFinishedLoading)` (`evl.c:535`) passes at once. A request
+  with a callback is declined (`content.serve.async_callback`): no caller makes one for a model. Without the override
+  the evolution into a slot never finished: the queue's `CdSearchFile` finds no `MMD6` folder and retries forever
+  (GAME.md §11.2; `model_partner` before Task 8).
+- **The rows a bind writes** (`content_assets_fill`, called by `fill_slot`):
+  - `MMD_NAMES[v]` points at the slot's name row: the lender's name for a stock model (so the path's name is the
+    lender's), `P<v>` for a pack file, which no disc file has;
+  - for a stock model, the lowest stock id `d` using that file lends: its bone list (copied into the slot's bones;
+    `SKELETONS[v]` points at them) and bone count; `STD_GLYPH[d]` (the battle-banner name, GAME.md §15.5),
+    `STD_ICONS[d]` (the bracket's projectile icon, which follows no rule a pack field could give) and `VS_REMAP[d]`
+    (the roster's versus portrait cell; 0 and unread with the roster off); and `ORIGINAL_TYPES[v]` = what stock
+    `getOriginalType(d)` returns (`d` itself when its row is negative, -1 above 0xB0). Task 7 had copied the raw
+    row, -1 for Agumon, which would have made the tester's moves fail every EFE list. A lender of 112 or more has no
+    stock banner or icon row with the roster off: the arena holds the overlay bytes past the 112-row tables, as stock
+    reads them;
+  - for a model file, no lender: bone count 0, an empty banner, icon 1, versus cell 66, original type -1, and
+    `skeleton` reported as not applied yet. The schema has no skeleton field; part 3 brings one;
+  - `VBALL_SOUND[v]` from a `stock:voice/` key; a voice file is not applied yet (part 3). The partner voice needs no
+    row: `loadPartnerSounds` and `loadVLALL` give every type outside 1..65 VLALL chunk 15 (GAME.md §11.1), so a slot
+    reads nothing past a table.
+  - Not written: `EVOCHART` (part 2).
+- **`getOriginalType`** (0x800D9A3C) holds the one ORIGINAL_TYPES retarget, so it is in `EXCLUDE` (Ruling I) and its
+  site is dropped; its override (`dw.content:original_type`, credit 12 cycles, the stock body's length) answers a
+  bound slot value with `ORIGINAL_TYPES[v]` and declines every other value. The stock body then reads the stock table
+  at 0x8012A84C, whose rows 0-179 are the arena's: the fill copies them from there after the manifests' patches (the
+  roster's 114 = 115 included) and nothing writes those rows after. Its `slti 0xB1` stays stock, so 177-179 still get
+  -1. Its callers (EXE `effect_common.c`, BTL, STD and VS effect code) all `jal` it.
+- **Validation (Task 3's loader, so `content_check` too).** A `model` file must be 8 B to 100,352 B (0x18800, the
+  partner buffer); a `texture` file must be one ALLTIM row: at most 18,432 B, a TIM with flag 8 (4-bit, CLUT), a CLUT
+  of 16 colours by 1-16 rows and an image of 1-64 by 1-128 halfwords, inside the file. Those are the bounds of all 180
+  stock rows (GAME.md §11.2). `test_content_check.py`: `test_model_fits_the_partner_buffer`,
+  `test_texture_is_one_alltim_row` (generated TIMs, no game data).
+- **The debug map record** (`content slot place <stock type> <key>`, `content slot place off`; the key must be bound).
+  From the next map load on, the map records naming that stock species are rewritten to the key's value at the sweep
+  (`content_assets_map_loaded`, before the recount, so the record holds the binding there), and the `MAPHEAD`
+  script's `LOAD_DIGIMON` and `SET_DIGIMON` of that species get the value instead: two declining overrides,
+  `dw.content:place_load` on `scriptLoadModel` (0x801069C0) and `place_set` on `scriptSetDigimon` (0x800B6118), that
+  rewrite the type argument. Host state, set only by the command: a test tool, not a game feature.
+- **`check_hooked`** now reads `content/*.cpp` and `content/*.h` too, and lists 21 functions (7 new overrides); no
+  core patch lands in any. The manifest has 350 main_exe patches (was 352).
+- **Tests** (`tools/verify_content.py`): `slot_rows_display` (the display rows against the lender's, from the disc),
+  `model_partner` (an evolution into the tester: the async route; the partner buffer equals Agumon's as the game
+  loads it, byte for byte; then once more with native overlay code off and once with it on), `model_enemy` (the debug
+  map record on screen 106, a quiet screen whose `MAPHEAD` places one Digimon, native overlay code off and on; then
+  the tester fights as the partner, its type written over Agumon's, whose model it borrows, in the battle room, 166,
+  entered last because its wild Digimon pull the Tamer into a fight on arrival: `getOriginalType` answers 180 when it
+  attacks. A placed enemy tester keeps the stock record's four moves, and getOriginalType never saw its value in a 90 s
+  fight, so it does not test that call) and `texture` (the stock row in the partner's VRAM area after the
+  evolution; a generated pack's `texture.tim`, the same row's bytes copied from the disc into the build folder, in a
+  placed NPC's area). A resident row is matched by the share of its halfwords found in VRAM (at least 90%), not
+  exactly: a model's animations copy texture blocks inside its own area as they play (`MoveImage`,
+  `src/main/anim.c:324-333`). Results and the backends measured are in the Task 8 report.
 
 ---
 

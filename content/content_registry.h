@@ -18,6 +18,11 @@
 #define CONTENT_LAUNCH_MAX_TOML (4 * 1024 * 1024)
 #define CONTENT_LAUNCH_MAX_PACKS 64
 
+/* A Digimon's asset files (docs/CONTENT.md): a model must fit the partner buffer (gen_content_core.py PARTNER_BUFFER),
+ * a texture is one ALLTIM row, 9 sectors, what loadDigimonTexture reads. */
+#define CONTENT_MODEL_MAX 0x18800u
+#define CONTENT_TEXTURE_ROW 0x4800u
+
 struct ContentPack {
     std::string id, version, folder;
 };

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 
 namespace fs = std::filesystem;
 
@@ -171,6 +172,52 @@ void read_pack(Pack& p, const fs::path& root, const std::map<std::string, uintma
     p.ok = problems.size() == before;
 }
 
+/* Why a Digimon's texture file is not one ALLTIM row, or "" (docs/CONTENT.md): loadDigimonTexture reads 9 sectors and
+ * uploads them as a TIM into one model's VRAM area. Every stock row is a 4-bit TIM with a 16-colour CLUT of 1-16 rows
+ * and an image of at most 64 x 128 halfwords (read from the disc), which is what that area holds. */
+std::string texture_problem(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::vector<uint8_t> b(CONTENT_TEXTURE_ROW + 1);
+    in.read((char*)b.data(), (std::streamsize)b.size());
+    const size_t n = (size_t)in.gcount();
+    if (n > CONTENT_TEXTURE_ROW) return "more than one ALLTIM row (18,432 B)";
+    const auto u16 = [&](size_t at) { return at + 2 <= n ? (uint32_t)(b[at] | b[at + 1] << 8) : 0u; };
+    const auto u32 = [&](size_t at) { return u16(at) | u16(at + 2) << 16; };
+    if (u32(0) != 0x10) return "not a TIM file";
+    if (u32(4) != 8) return "not a 4-bit TIM with a CLUT, as every ALLTIM row is";
+    const uint32_t clut = u32(8);
+    if (u16(16) != 16 || u16(18) < 1 || u16(18) > 16 || clut != 12 + u16(16) * u16(18) * 2u)
+        return "its CLUT is not 16 colours by 1 to 16 rows";
+    const size_t px = 8 + clut;
+    if (u16(px + 8) < 1 || u16(px + 8) > 64 || u16(px + 10) < 1 || u16(px + 10) > 128 ||
+        u32(px) != 12 + u16(px + 8) * u16(px + 10) * 2u || px + u32(px) > n)
+        return "its image is not at most 256 x 128 pixels, or the file ends inside it";
+    return "";
+}
+
+/* A Digimon's asset files against the game's limits (Task 8): a model must fit the partner buffer, a texture must be
+ * one ALLTIM row. Stock keys are the game's own and always fit. */
+void check_assets(const ContentValue& data, const fs::path& dir, const std::string& pack, const std::string& path,
+                  std::vector<ContentProblem>& problems) {
+    const auto file = [&](const char* name) -> std::string {
+        if (!data.is_table() || !data.as_table().count(name)) return "";
+        const ContentValue& v = data.as_table().at(name);
+        return v.is_string() && v.as_string().str.compare(0, 6, "stock:") ? v.as_string().str : "";
+    };
+    std::error_code ec;
+    if (const std::string m = file("model"); !m.empty()) {
+        const uintmax_t size = fs::file_size(dir / fs::u8path(m), ec);
+        if (ec || size > CONTENT_MODEL_MAX || size < 8)
+            problems.push_back({pack, path, "model", quoted(m) + " is " + std::to_string(ec ? 0 : size) +
+                                                         " B; a model is 8 B to 100,352 B (0x18800), the "
+                                                         "partner buffer"});
+    }
+    if (const std::string t = file("texture"); !t.empty()) {
+        const std::string why = texture_problem(dir / fs::u8path(t));
+        if (!why.empty()) problems.push_back({pack, path, "texture", quoted(t) + " is not one ALLTIM row: " + why});
+    }
+}
+
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
 void read_content(const Pack& p, const fs::path& root, std::vector<ContentEntry>& entries,
                   std::vector<ContentProblem>& problems) {
@@ -188,6 +235,8 @@ void read_content(const Pack& p, const fs::path& root, std::vector<ContentEntry>
             bool odd = false;
             content_check_file(t, path_u8(root / fs::u8path(p.folder + "/" + dir + t.file), &odd), p.folder,
                                dir + t.file, dir, p.files, &data, &problems);
+            if (problems.size() == before && !std::strcmp(t.type, "digimon"))
+                check_assets(data, root / fs::u8path(p.folder + "/" + dir), p.folder, dir + t.file, problems);
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
                                    p.folder + "/" + dir.substr(0, dir.size() - 1), std::move(data), {}});

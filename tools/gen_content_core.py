@@ -150,15 +150,18 @@ WANT = {
     ("TRN", "TRAIN_ANIM"): 5, ("TRN2", "TRN2_ANIM"): 3, ("STD", "STD_GLYPH"): 6, ("STD", "STD_ICONS"): 4,
 }
 # Of those, the sites inside EXCLUDE: {(image, table): sites}. The four choosers hold 15 EVO_REQ and 3 EVO_PATHS sites;
-# the stock chart's other 6 path sites stay retargeted to the stock-format copy (Ruling B).
-WANT_EXCLUDED = {("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 3}
+# the stock chart's other 6 path sites stay retargeted to the stock-format copy (Ruling B). getOriginalType holds the
+# one ORIGINAL_TYPES site.
+WANT_EXCLUDED = {("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 3, ("EXE", "ORIGINAL_TYPES"): 1}
 
 # Functions a native replacement has taken over (main executable; decomp symbols): [(name, task, why)]. A function's
 # retargets are excluded only in the commit that replaces it, which adds it here and its sites to WANT_EXCLUDED:
 #   Task 6: the four evolution choosers (done: dw_evolution.c's function overrides read the arena themselves)
-#   Task 8: whichever model, texture and voice readers it replaces (loadMMD, getEntityModelComponent, loadMMDAsync,
-#           applyMMD, loadDigimonTexture, loadDigimonSounds, readVBALLSection, loadPartnerSounds, loadVLALL are the
-#           candidates the measuring pass names)
+#   Task 8: getOriginalType (done: content_assets.cpp's override answers a bound slot value and declines every other,
+#           so the stock body runs on the stock table, whose rows are the arena's: the fill copies them from there and
+#           nothing writes ORIGINAL_TYPES rows 0-179 after). The model and texture loaders are not replaced: their
+#           unpatched callees that read (readFile, lookupFileSize, readFileSectors, addFileReadRequestPath) are
+#           overridden instead, so loadMMD, loadMMDAsync, applyMMD and getEntityModelComponent keep their retargets.
 # THE INVARIANT (dw_evolution.c:29-31) is asserted against whatever the list holds: no patch lands inside one.
 CHOOSERS = "dw_evolution.c: a dw.content function override reads the wide paths"
 EXCLUDE = [
@@ -166,6 +169,7 @@ EXCLUDE = [
     ("getInTrainingEvolutionTarget", 6, CHOOSERS),
     ("getRookieEvolutionTarget", 6, CHOOSERS),
     ("getChampionEvolutionTarget", 6, CHOOSERS),
+    ("getOriginalType", 8, "content_assets.cpp: an override answers bound slot values"),
 ]
 
 # Species ceilings (docs/investigations/2026-11-22-dw15-digimon-import.md, "Byte-size assumptions"): {va: stock word}.
@@ -181,7 +185,8 @@ CEILINGS = {
 }
 # getOriginalType returns -1 for 177-179 on stock (type > 0xB0), but their ORIGINAL_DIGIMON_TYPES rows hold 66, 5 and
 # 12, and no row value gives -1 back (a negative one returns the type). Raising the bound would change what stock
-# 177-179 get, so it waits for slot species, which can bring their own rule. {va: rows 177-179 as asserted}
+# 177-179 get, so it stays: slot species have their own rule (Task 8: getOriginalType is excluded and its override
+# answers a bound slot value from the arena). {va: rows 177-179 as asserted}
 CEILING_HELD = {0x800D9A44: [66, 5, 12]}
 
 # The evolution shatter's scratch (gen_roster_mod.py's history: EVL_buildShardSet writes 6 B per counted vertex or
@@ -393,7 +398,7 @@ def hooked_functions():
     out = {int(a, 16): "exit hook" for a in rc.get("mod_function_exit_funcs", [])}
     out.update({int(a, 16): "replace hook" for a in rc.get("mod_function_replace_funcs", [])})
     src = {}
-    for pat in ("*.c", "*.cpp", "*.h"):
+    for pat in ("*.c", "*.cpp", "*.h", "content/*.cpp", "content/*.h"):
         for p in glob.glob(os.path.join(ROOT, pat)):
             with open(p, encoding="utf-8", errors="replace") as f:
                 src[p] = f.read()

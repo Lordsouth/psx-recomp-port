@@ -1621,20 +1621,6 @@ replace = "03 1c 42 24"
 [[patch]]
 feature = "core"
 target = "main_exe"
-address = 0x800D9A58
-expected = "13 80 02 3c"
-replace = "01 9f 02 3c"
-
-[[patch]]
-feature = "core"
-target = "main_exe"
-address = 0x800D9A60
-expected = "4c a8 42 24"
-replace = "d0 bb 42 24"
-
-[[patch]]
-feature = "core"
-target = "main_exe"
 address = 0x800D9AC0
 expected = "13 80 02 3c"
 replace = "01 9f 02 3c"

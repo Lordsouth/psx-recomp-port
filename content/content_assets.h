@@ -1,0 +1,34 @@
+/* What a bound slot species needs to be drawn and named (docs/INTERNALS.md 3.6, "Models, textures and voices";
+ * docs/CONTENT.md, digimon.toml's model, texture and voice).
+ *
+ * At a bind, content_assets_fill writes the rows that name a model, a voice and what the battle screens draw. The
+ * model and texture bytes are not copied anywhere at a bind: the game's own file reads are answered when it asks for
+ * them, by function overrides of the narrowest functions that read (readFile, lookupFileSize, readFileSectors,
+ * addFileReadRequestPath). Each declines anything that is not a bound slot species' file, so stock reads take the
+ * stock path untouched. getOriginalType answers a bound slot value from the arena the same way.
+ *
+ * Host state here is immutable for the session (the catalog and the packs folder) except the debug placement, which
+ * only the `content slot place` command sets. Nothing here throws. */
+#pragma once
+#include "content_registry.h"
+#include "content_stock.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+/* At activation (dw_content.cpp): the stock catalog and the packs folder, read for the rest of the session. */
+void content_assets_activate(const StockCatalog* stock, const std::string& packs_dir);
+
+/* fill_slot's asset rows for value v, from the entry's model, texture and voice fields (each may be nullptr): the
+ * model's name row, skeleton and bone count, the voice, and the display rows (STD_GLYPH, STD_ICONS, VS_REMAP,
+ * ORIGINAL_TYPES) from the stock Digimon whose model it borrows. False with *why when a stock key names nothing; the
+ * fields it cannot apply yet are added to *later. */
+bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentValue* texture, const ContentValue* voice,
+                         std::string* why, std::vector<std::string>* later);
+
+/* The debug map record (`content slot place`): from the next map load on, species `from`'s map records,
+ * LOAD_DIGIMON and SET_DIGIMON become value `to`. from < 0: off. Emulation thread only. */
+void content_assets_place(int32_t from, int32_t to);
+/* The map-load sweep calls this first, so a placed record counts at that sweep. */
+void content_assets_map_loaded();

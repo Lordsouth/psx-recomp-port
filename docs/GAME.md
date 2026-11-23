@@ -1543,7 +1543,9 @@ Nine VAB slots with fixed SPU addresses and RAM headers (`src/main/sound.c:22-56
 
 ### 11.2 MMD models
 
-- `loadMMD(type, modelType)` (`src/main/model.c:3356-3453`): type must be below 0xB4. modelType 0 is an NPC (slots in 5.5, on the heap), 2 the tamer, 3 the partner. The path is `CHDAT\MMD<type/30>\<name>.MMD` with the name from `PTR_DIGIMON_FILE_NAMES` (`0x8011D19C`), though only the basename matters.
+- `loadMMD(type, modelType)` (`src/main/model.c:3356-3453`): type must be below 0xB4. modelType 0 is an NPC (slots in 5.5, on the heap), 2 the tamer, 3 the partner. The path is `CHDAT\MMD<type/30>\<name>.MMD` with the name from `PTR_DIGIMON_FILE_NAMES` (`0x8011D19C`), though only the basename matters for `loadMMD`: `readFile` and `lookupFileSize` go through `lookupFileTable` (2.2).
+- The folder does matter on the async path. `loadMMDAsync` (the evolution scene, `src/evl/evl.c:408`, and the egg, `src/dooa/dooa.c:1074`) queues the full path with `addFileReadRequestPath`, and the queue looks it up with `CdSearchFile` (`src/main/file_queue.c:128-138`); `applyMMD` then copies what it read (`src/main/model.c:3724`). Only types 0-179 give a folder the disc has (MMD0-MMD5). A type of 180 or more gives MMD6-8: `CdSearchFile` fails, the request stays in state 2 and is retried every tick, and the scene waits forever with the partner unchanged [run 2026-11-23: `tools/verify_content.py model_partner` before Task 8, a forced evolution into 180 left the partner Gabumon]. The content system answers that read itself (INTERNALS 3.6, "Models, textures and voices").
+- Texture rows (ALLTIM.TIM, read from the disc): all 180 are 4-bit TIMs with a 16-colour CLUT of 1-16 rows and an image of at most 64 x 128 halfwords (168 rows 16 x 16 and 64 x 128, 16,928 B); the largest TIM is 16,928 B of the 18,432 B row, the rest zeros [disc]. `uploadModelTexture` ignores the TIM's own coordinates and loads it into the model's area (`src/main/model.c:3557-3578`).
 - A file is u32 TMD offset, u32 animation table offset, then both (`src/main/model.c:3415-3416`). The table holds u32 offsets by animation id, 0 empty [Horizon]. Texture: `ALLTIM.TIM` sector type*9, 9 sectors, 0x4800 bytes (`src/main/model.c:3301`). Largest stock files are ETEM 97,812 and HOUO 97,496 bytes; the boss's HKAB is 95,960, MUGE 78,588 (`src/main/file_table_us.c`). There are 178 MMD rows against 180 types, unexplained. Horizon's `mmd.py` reports a byte round trip on all 178, not reproduced [Horizon].
 - Animation stream (`src/main/anim.c:303-347`): an instruction's high nibble is 0 keyframe, 1 loop start, 2 loop end, 3 texture copy, 4 sound. Layout: frame count, poses of 9 i16 per bone, then code<<12|frame, ending 0 [Horizon]. Skeletons are `DIGIMON_SKELETONS` (`0x8011CE60`), `{s8 object, s8 parent}` per bone [Horizon]; a partner has 34 bone slots (`src/main/main.c:3309-3310`).
 - Animation ids read in code: 0, 1 idle; 2, 3, 4 walks; 8 eat; 9 sleep; 0x0A toilet (`src/main/partner.c`); 0x0E..0x13 condition emotes (`src/main/partner.c:1036-1060`); 0x21, 0x22 battle idle (`src/main/btl.c:189-207`); 0x24 run, as in the enemies' run-off after a win (`src/btl/battle_main.c:940-963`); 0x2E+n move n of the species' list. A move also needs the species on that move's EFE list, or the animation plays and costs MP with no attack (`src/btl/battle_effect.c:4660-4678`, `src/btl/battle_main.c:2526-2530`) [inferred].
@@ -1886,6 +1888,19 @@ palette row comes from `STD_DIGIMON_SPRITE_CLUT` (0x8007A49C, 112 entries) and t
 `STD_BRACKET_PROJECTILE_ICONS` (0x8007A50C, 112 entries, `:3623-3650`), so types 112 and up read past both. 112
 (WaruSeadramon) has a portrait, cell 47, and the byte past the palette table happens to be 0, a fitting row; 113 and
 114 have none. The Expanded Roster's fix is in INTERNALS 4.1.
+
+**The projectile icon has no rule.** `STD_BRACKET_PROJECTILE_ICONS` follows neither the finisher (finishers 92, 93,
+104 and 108 each have two icons among their users) nor the first special (every special has several icons), so a new
+species can only borrow a row [disc: rows 0-111 against `DIGIMON_DATA`'s moves and specials].
+
+**The name banner is katakana, and its length is wrong in the USA build.** The battle-intro name (`STD_renderIntroName`)
+and the bracket's names draw glyphs from `STD_INTRO_DIGIMON_NAMES` (0x80079CBC, 112 rows of 14 bytes) in the USA build
+too; only EU spells the name from `DIGIMON_DATA` (`src/std/std_main.c:2129-2170`, `:3250-3290`). The rows are katakana
+indices: Agumon is `00 1F 0A 34 15`, A, the dakuten 0x1F drawn over the next glyph (0x25 is the handakuten), KU, MO,
+N; 0x3D separates the parts of a compound name (MetalGreymon is `33 18 07 3D 1F 0A 0D 01 34 15`) [disc]. The number of
+glyphs drawn is `strlen(DIGIMON_DATA name) / 2` (`:2069`, `:2111`, `:3229`), a Shift-JIS character count, so with
+ASCII names the USA banner draws half the letter count: three glyphs for "Agumon" [code]. A Latin name cannot be
+encoded into these rows; a new species borrows one.
 
 ### 15.6 Versus mode
 

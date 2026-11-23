@@ -1,0 +1,389 @@
+/* What a bound slot species needs to be drawn and named (content_assets.h; docs/INTERNALS.md 3.6, "Models, textures
+ * and voices").
+ *
+ * WHERE THE READS ARE ANSWERED (decomp src/main/model.c, file.c, file_queue.c). The game builds a species' model path
+ * as "CHDAT\MMD<type/30>\<name>.MMD", name from MMD_NAMES[type], and its texture as 9 sectors of ALLTIM.TIM at
+ * type * 9:
+ *   - loadMMD (NPC, partner, Tamer): loadDigimonTexture -> readFileSectors; lookupFileSize, then readFile;
+ *   - loadMMDAsync (the evolution scene, the egg): readFileSectors, then addFileReadRequestPath, whose queue finds the
+ *     file by its ISO path (CdSearchFile), and lookupFileSize for the size applyMMD copies;
+ *   - applyMMD reads nothing for the partner (it copies what loadMMDAsync read); its NPC branch reads .TMD/.MTN
+ *     files no caller asks for (both callers pass 3).
+ * So the overrides sit on those four callees, which no core patch touches, rather than on the four loaders, which
+ * carry the core's MMD_NAMES retargets and ceilings. Every one declines unless the read is a bound slot species':
+ *   - a model path whose folder digit is 6-8 (only types 180-254 give one) and whose name is a bound value's name row
+ *     in that range (the stock lender's name for a stock:model key, "P<value>" for a pack file);
+ *   - ALLTIM.TIM, 9 sectors at value * 9, value bound.
+ * The read is instant. The async request's one completion flag, *isRunning, is cleared as the queue clears it after
+ * the CD read (tickFileReadQueue), and nothing is queued. A request with a completion callback is declined: no caller
+ * makes one for a model.
+ *
+ * The bytes: a stock:model key reads the lender's MMD from the disc (psx_mod_read_disc_file, its own ISO path), a
+ * stock:texture key the lender's ALLTIM row (9 sectors at its extent), a file the pack's file. */
+#include "content_assets.h"
+#include "content_slots.h"
+
+#include "cpu_state.h"
+#include "mod_plugins.h"
+
+#include "dw_content_layout.inc"
+#include "../dw_evolution.h"
+extern "C" {
+#include "../dw_hook_count.h"
+}
+
+#include <cctype>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+
+namespace {
+namespace fs = std::filesystem;
+
+constexpr uint32_t A = CONTENT_ARENA_BASE;
+constexpr uint32_t ROW = CONTENT_TEXTURE_ROW;     /* one ALLTIM row (content_registry.h) */
+constexpr uint32_t MODEL_MAX = CONTENT_MODEL_MAX;  /* the partner buffer */
+constexpr uint32_t MAP_DIGIMON_TABLE = 0x8013CB50u;  /* MapDigimonEntity[8], 0xC4 B, int16 typeId at +0 */
+const std::string STOCK_MODEL = "stock:model/", STOCK_TEXTURE = "stock:texture/", STOCK_VOICE = "stock:voice/";
+
+const StockCatalog* g_stock;
+std::string g_packs;
+int32_t g_place_from = -1, g_place_to = -1;  /* debug only (content_assets_place) */
+
+void log_line(const std::string& s) {
+    std::printf("dw.content: %s\n", s.c_str());
+    std::fflush(stdout);
+}
+
+void fill_bytes(uint32_t at, uint8_t b, uint32_t n) {
+    for (uint32_t i = 0; i < n; ++i) psx_mod_write_byte(at + i, b);
+}
+
+void copy_guest(uint32_t dst, uint32_t src, uint32_t n) {
+    for (uint32_t i = 0; i < n; ++i) psx_mod_write_byte(dst + i, psx_mod_read_byte(src + i));
+}
+
+void write_guest(uint32_t at, const std::vector<uint8_t>& b) {
+    size_t i = 0;
+    if (!(at & 3))
+        for (; i + 4 <= b.size(); i += 4)
+            psx_mod_write_word(at + (uint32_t)i, b[i] | b[i + 1] << 8 | b[i + 2] << 16 | (uint32_t)b[i + 3] << 24);
+    for (; i < b.size(); ++i) psx_mod_write_byte(at + (uint32_t)i, b[i]);
+}
+
+std::string guest_str(uint32_t at, size_t max) {
+    std::string s;
+    for (size_t i = 0; i < max; ++i) {
+        const char c = (char)psx_mod_read_byte(at + (uint32_t)i);
+        if (!c) break;
+        s += c;
+    }
+    return s;
+}
+
+bool is(const ContentValue* v, const std::string& prefix) {
+    return v && v->is_string() && !v->as_string().str.compare(0, prefix.size(), prefix);
+}
+
+/* A stock Digimon's id by its key name (stock:texture/<name>, stock:voice/<name>), or -1. */
+int stock_digimon(const std::string& name) {
+    if (!g_stock) return -1;
+    for (size_t i = 0; i < g_stock->digimon.size(); ++i)
+        if (g_stock->digimon[i] == name) return (int)i;
+    return -1;
+}
+
+/* The stock Digimon whose MMD is `name` (stock:model/<name>, the lowercase base name), the lowest id; -1 if none. */
+int model_donor(const std::string& name) {
+    for (uint32_t id = 0; id < CONTENT_N_STOCK; ++id) {
+        const uint32_t p = psx_mod_read_word(A + CONTENT_OFF_MMD_NAMES + id * 4);
+        if (p < 0x80000000u || p >= 0x80200000u) continue;
+        std::string s = guest_str(p, 16);
+        for (char& c : s) c = (char)std::tolower((unsigned char)c);
+        if (s == name) return (int)id;
+    }
+    return -1;
+}
+
+/* What stock getOriginalType(t) returns (src/main/effect_common.c:320): -1 above 0xB0, else its row, or t itself when
+ * the row is negative. */
+int16_t original_answer(uint32_t t) {
+    if (t > 0xB0) return -1;
+    const int16_t row = (int16_t)psx_mod_read_half(A + CONTENT_OFF_ORIGINAL_TYPES + t * 2);
+    return row < 0 ? (int16_t)t : row;
+}
+
+uint32_t name_row(uint32_t v) {
+    return A + CONTENT_OFF_SLOT_MODEL_NAMES + (v - CONTENT_N_STOCK) * CONTENT_STRIDE_SLOT_MODEL_NAMES;
+}
+
+/* An entry's top-level field: another pack's override, else its file. */
+const ContentValue* top(const ContentEntry& e, const char* name) {
+    const auto o = e.overrides.find(name);
+    if (o != e.overrides.end()) return &o->second.value;
+    if (!e.data.is_table()) return nullptr;
+    const auto& t = e.data.as_table();
+    const auto it = t.find(name);
+    return it == t.end() ? nullptr : &it->second;
+}
+
+bool read_pack_file(const ContentEntry& e, const std::string& rel, std::vector<uint8_t>* out) {
+    std::ifstream in(fs::u8path(g_packs + "/" + e.folder + "/" + rel), std::ios::binary);
+    if (!in) return false;
+    out->assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+}
+
+/* Value v's model bytes. Emulation thread (the disc reads). */
+bool model_bytes(uint32_t v, std::vector<uint8_t>* out) try {
+    const ContentEntry* e = content_slot_entry((uint8_t)v);
+    const ContentValue* m = e ? top(*e, "model") : nullptr;
+    if (!m || !m->is_string()) return false;
+    const std::string& s = m->as_string().str;
+    bool ok;
+    if (is(m, STOCK_MODEL)) {
+        const int d = model_donor(s.substr(STOCK_MODEL.size()));
+        const std::string path = d < 0 ? "" : "\\CHDAT\\MMD" + std::to_string(d / 30) + "\\" +
+                                                  guest_str(psx_mod_read_word(A + CONTENT_OFF_MMD_NAMES + d * 4), 16) +
+                                                  ".MMD";
+        uint32_t size = 0;
+        ok = d >= 0 && psx_mod_read_disc_file(path.c_str(), nullptr, 0, &size) && size;
+        if (ok) {
+            out->resize(size);
+            ok = psx_mod_read_disc_file(path.c_str(), out->data(), size, &size) != 0;
+        }
+    } else {
+        ok = read_pack_file(*e, s, out);
+    }
+    ok = ok && !out->empty() && out->size() <= MODEL_MAX;
+    if (!ok) {
+        psx_mod_counter_add("content.serve.failed", 1);
+        log_line("ERROR: value " + std::to_string(v) + " (" + e->key + "): its model " + s +
+                 " could not be read or is over 0x18800 B; the game's own read runs");
+    }
+    return ok;
+} catch (...) {
+    return false;
+}
+
+/* Value v's ALLTIM row, ROW bytes (a shorter file is zero-padded, as the sectors past a TIM are). */
+bool texture_bytes(uint32_t v, std::vector<uint8_t>* out) try {
+    const ContentEntry* e = content_slot_entry((uint8_t)v);
+    const ContentValue* t = e ? top(*e, "texture") : nullptr;
+    if (!t || !t->is_string()) return false;
+    const std::string& s = t->as_string().str;
+    bool ok;
+    if (is(t, STOCK_TEXTURE)) {
+        const int d = stock_digimon(s.substr(STOCK_TEXTURE.size()));
+        uint32_t lba = 0, size = 0;
+        out->assign(ROW, 0);
+        ok = d >= 0 && psx_mod_disc_file_extent("\\CHDAT\\ALLTIM.TIM", &lba, &size) &&
+             (uint32_t)(d + 1) * ROW <= size && psx_mod_read_disc_sectors(lba + (uint32_t)d * 9, 9, out->data());
+    } else {
+        ok = read_pack_file(*e, s, out) && out->size() <= ROW;
+        out->resize(ROW, 0);
+    }
+    if (!ok) {
+        psx_mod_counter_add("content.serve.failed", 1);
+        log_line("ERROR: value " + std::to_string(v) + " (" + e->key + "): its texture " + s +
+                 " could not be read; the game's own read runs");
+    }
+    return ok;
+} catch (...) {
+    return false;
+}
+
+/* The bound slot value a model path names ("CHDAT\MMD<v/30>\<name>.MMD"), or -1. */
+int slot_model_path(uint32_t path) try {
+    if (!dw_content_ready()) return -1;
+    const std::string p = guest_str(path, 64);
+    if (p.size() < 16 || p.compare(0, 9, "CHDAT\\MMD") || p[9] < '6' || p[9] > '8' || p[10] != '\\' ||
+        p.compare(p.size() - 4, 4, ".MMD"))
+        return -1;
+    const std::string name = p.substr(11, p.size() - 15);
+    const uint32_t lo = (uint32_t)(p[9] - '0') * 30;
+    for (uint32_t v = lo < CONTENT_N_STOCK ? CONTENT_N_STOCK : lo; v < lo + 30 && v < CONTENT_N_ROWS; ++v)
+        if (content_slot_entry((uint8_t)v) && guest_str(name_row(v), CONTENT_STRIDE_SLOT_MODEL_NAMES) == name)
+            return (int)v;
+    return -1;
+} catch (...) {
+    return -1;
+}
+
+/* readFile(char* path, void* buffer) (0x800A3410, src/main/file.c:80). */
+int ov_read_file(struct CPUState* cpu) {
+    const int v = slot_model_path(cpu->gpr[4]);
+    std::vector<uint8_t> b;
+    if (v < 0 || !model_bytes((uint32_t)v, &b)) return 0;
+    write_guest(cpu->gpr[5], b);
+    cpu->gpr[2] = 0;
+    DW_HOOK_COUNT("content.serve.model");
+    return 1;
+}
+
+/* lookupFileSize(char* path) (0x800A32CC, src/main/file.c:44). */
+int ov_file_size(struct CPUState* cpu) {
+    const int v = slot_model_path(cpu->gpr[4]);
+    std::vector<uint8_t> b;
+    if (v < 0 || !model_bytes((uint32_t)v, &b)) return 0;
+    cpu->gpr[2] = (uint32_t)b.size();
+    DW_HOOK_COUNT("content.serve.size");
+    return 1;
+}
+
+/* addFileReadRequestPath(char* path, u8* buffer, u8* isRunning, callback, param) (0x800E3938,
+ * src/main/file_queue.c:191). */
+int ov_read_async(struct CPUState* cpu) {
+    const int v = slot_model_path(cpu->gpr[4]);
+    if (v < 0) return 0;
+    if (cpu->gpr[7]) {
+        psx_mod_counter_add("content.serve.async_callback", 1);
+        return 0;
+    }
+    std::vector<uint8_t> b;
+    if (!model_bytes((uint32_t)v, &b)) return 0;
+    write_guest(cpu->gpr[5], b);
+    if (cpu->gpr[6]) psx_mod_write_byte(cpu->gpr[6], 0);  /* *isRunning: the queue's "done" (file_queue.c:166-169) */
+    cpu->gpr[2] = 0;
+    DW_HOOK_COUNT("content.serve.model_async");
+    return 1;
+}
+
+/* readFileSectors(char* path, void* buffer, int offset, int sectors) (0x800A361C, src/main/file.c:134). */
+int ov_read_sectors(struct CPUState* cpu) try {
+    const uint32_t off = cpu->gpr[6], v = off / 9;
+    if (!dw_content_ready() || cpu->gpr[7] != 9 || off % 9 || v < CONTENT_N_STOCK || v >= CONTENT_N_ROWS ||
+        !content_slot_entry((uint8_t)v))
+        return 0;
+    std::string name = guest_str(cpu->gpr[4], 64);
+    const size_t slash = name.rfind('\\');
+    if (slash != std::string::npos) name = name.substr(slash + 1);
+    std::vector<uint8_t> b;
+    if (name != "ALLTIM.TIM" || !texture_bytes(v, &b)) return 0;
+    write_guest(cpu->gpr[5], b);
+    cpu->gpr[2] = 0;
+    DW_HOOK_COUNT("content.serve.texture");
+    return 1;
+} catch (...) {
+    return 0;
+}
+
+/* getOriginalType(int type) (0x800D9A3C, src/main/effect_common.c:320). Excluded from the core's retargets
+ * (gen_content_core.py EXCLUDE): for every value but a bound slot the stock body runs, and its ORIGINAL_DIGIMON_TYPES
+ * rows are the arena's (the fill copies them from there). A bound slot gets its arena row, which content_assets_fill
+ * set to the lender's stock answer. */
+int ov_original_type(struct CPUState* cpu) {
+    DW_HOOK_COUNT("content.hook.original_type");  /* every call, by backend (verify_content.py model_enemy) */
+    const uint32_t t = cpu->gpr[4];
+    if (!dw_content_ready() || t < CONTENT_N_STOCK || t >= CONTENT_N_ROWS || !content_slot_entry((uint8_t)t)) return 0;
+    cpu->gpr[2] = (uint32_t)(int32_t)(int16_t)psx_mod_read_half(A + CONTENT_OFF_ORIGINAL_TYPES + t * 2);
+    DW_HOOK_COUNT("content.serve.original_type");
+    return 1;
+}
+
+/* The debug placement: scriptLoadModel(int modelId) and scriptSetDigimon(u8 type, u8 slot, u8 autotalk), the MAPHEAD
+ * script's LOAD_DIGIMON and SET_DIGIMON (src/main/script_interp.c:2561, src/main/overworld.c:1093). They decline after
+ * rewriting the type argument. */
+int ov_place_arg(struct CPUState* cpu) {
+    if (g_place_from >= 0 && (cpu->gpr[4] & 0xFFu) == (uint32_t)g_place_from) cpu->gpr[4] = (uint32_t)g_place_to;
+    return 0;
+}
+
+#define FN_READ_FILE 0x800A3410u        /* readFile (#defines: gen_content_core.py check_hooked reads them) */
+#define FN_FILE_SIZE 0x800A32CCu        /* lookupFileSize */
+#define FN_READ_SECTORS 0x800A361Cu     /* readFileSectors */
+#define FN_READ_ASYNC 0x800E3938u       /* addFileReadRequestPath */
+#define FN_ORIGINAL_TYPE 0x800D9A3Cu    /* getOriginalType */
+#define FN_SCRIPT_LOAD_MODEL 0x801069C0u  /* scriptLoadModel */
+#define FN_SCRIPT_SET_DIGIMON 0x800B6118u /* scriptSetDigimon */
+}  // namespace
+
+void content_assets_activate(const StockCatalog* stock, const std::string& packs_dir) {
+    g_stock = stock;
+    g_packs = packs_dir;
+    g_place_from = g_place_to = -1;
+}
+
+bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentValue* texture, const ContentValue* voice,
+                         std::string* why, std::vector<std::string>* later) {
+    const uint32_t slot = v - CONTENT_N_STOCK;
+    const uint32_t sb = A + CONTENT_OFF_SLOT_BONES + slot * CONTENT_STRIDE_SLOT_BONES, sn = name_row(v);
+    fill_bytes(A + CONTENT_OFF_SKELETONS + v * 4, 0, 4);
+    fill_bytes(A + CONTENT_OFF_VBALL_SOUND + v, 0, 1);
+    fill_bytes(A + CONTENT_OFF_STD_GLYPH + v * CONTENT_STRIDE_STD_GLYPH, 0, CONTENT_STRIDE_STD_GLYPH);
+    fill_bytes(sb, 0, CONTENT_STRIDE_SLOT_BONES);
+    fill_bytes(sn, 0, CONTENT_STRIDE_SLOT_MODEL_NAMES);
+    psx_mod_write_word(A + CONTENT_OFF_MMD_NAMES + v * 4, sn);
+    /* With no stock lender: an empty banner, projectile icon 1 (a drawable cell), the roster's unknown versus cell 66
+     * and no original type (EFE lists then skip its moves' effects, as stock does for 177-179). */
+    psx_mod_write_byte(A + CONTENT_OFF_STD_ICONS + v, 1);
+    psx_mod_write_byte(A + CONTENT_OFF_VS_REMAP + v, 66);
+    psx_mod_write_half(A + CONTENT_OFF_ORIGINAL_TYPES + v * 2, 0xFFFFu);
+    if (is(model, STOCK_MODEL)) {
+        const std::string& s = model->as_string().str;
+        const int d = model_donor(s.substr(STOCK_MODEL.size()));
+        if (d < 0) return *why = "model: no stock Digimon has " + s, false;
+        const uint32_t dd = A + CONTENT_OFF_DIGIMON_DATA + (uint32_t)d * CONTENT_STRIDE_DIGIMON_DATA;
+        const int32_t bones = (int32_t)psx_mod_read_word(dd + 20);
+        if (bones < 0 || (uint32_t)bones * 2 > CONTENT_STRIDE_SLOT_BONES)
+            return *why = "model: " + std::to_string(bones) + " bones, more than a slot's 64", false;
+        copy_guest(sb, psx_mod_read_word(A + CONTENT_OFF_SKELETONS + d * 4), (uint32_t)bones * 2);
+        const std::string name = guest_str(psx_mod_read_word(A + CONTENT_OFF_MMD_NAMES + d * 4), 15);
+        for (size_t i = 0; i < name.size(); ++i) psx_mod_write_byte(sn + (uint32_t)i, (uint8_t)name[i]);
+        psx_mod_write_word(A + CONTENT_OFF_SKELETONS + v * 4, sb);
+        psx_mod_write_word(A + CONTENT_OFF_DIGIMON_DATA + v * CONTENT_STRIDE_DIGIMON_DATA + 20, (uint32_t)bones);
+        copy_guest(A + CONTENT_OFF_STD_GLYPH + v * CONTENT_STRIDE_STD_GLYPH,
+                   A + CONTENT_OFF_STD_GLYPH + d * CONTENT_STRIDE_STD_GLYPH, CONTENT_STRIDE_STD_GLYPH);
+        copy_guest(A + CONTENT_OFF_STD_ICONS + v, A + CONTENT_OFF_STD_ICONS + d, 1);
+        copy_guest(A + CONTENT_OFF_VS_REMAP + v, A + CONTENT_OFF_VS_REMAP + d, 1);
+        psx_mod_write_half(A + CONTENT_OFF_ORIGINAL_TYPES + v * 2, (uint16_t)original_answer((uint32_t)d));
+    } else if (model) {
+        const std::string name = "P" + std::to_string(v);  /* never a disc name: the path is answered here */
+        for (size_t i = 0; i < name.size(); ++i) psx_mod_write_byte(sn + (uint32_t)i, (uint8_t)name[i]);
+        later->push_back("skeleton (a .mmd model brings none yet: part 3)");
+    }
+    if (is(texture, STOCK_TEXTURE) && stock_digimon(texture->as_string().str.substr(STOCK_TEXTURE.size())) < 0)
+        return *why = "texture: no stock Digimon has " + texture->as_string().str, false;
+    if (is(voice, STOCK_VOICE)) {
+        const int d = stock_digimon(voice->as_string().str.substr(STOCK_VOICE.size()));
+        if (d < 0) return *why = "voice: no stock Digimon has " + voice->as_string().str, false;
+        copy_guest(A + CONTENT_OFF_VBALL_SOUND + v, A + CONTENT_OFF_VBALL_SOUND + d, 1);
+    } else if (voice) {
+        later->push_back("voice (a voice file: part 3)");
+    }
+    return true;
+}
+
+void content_assets_place(int32_t from, int32_t to) {
+    g_place_from = from < 0 ? -1 : from;
+    g_place_to = to;
+}
+
+void content_assets_map_loaded() {
+    if (g_place_from < 0) return;
+    for (uint32_t i = 0; i < 8; ++i)
+        if ((int16_t)psx_mod_read_half(MAP_DIGIMON_TABLE + i * 0xC4) == g_place_from)
+            psx_mod_write_half(MAP_DIGIMON_TABLE + i * 0xC4, (uint16_t)g_place_to);
+}
+
+PSX_MOD_CONSTRUCTOR(content_assets_register) {
+    /* Each function's first four words on the stock disc. A handled read costs no guest time: the brief's instant
+     * read. getOriginalType's body is about a dozen instructions. */
+    static const uint32_t g_read_file[] = {0x27BDFFD0u, 0xAFBF0014u, 0xAFB00010u, 0x00801021u};
+    static const uint32_t g_file_size[] = {0x27BDFFD0u, 0x00802821u, 0xAFBF0010u, 0x0C028C7Eu};
+    static const uint32_t g_read_sectors[] = {0x27BDFFC8u, 0xAFBF001Cu, 0xAFB20018u, 0xAFB10014u};
+    static const uint32_t g_read_async[] = {0x27BDFFD8u, 0x8FA20038u, 0xAFBF0020u, 0xAFA20010u};
+    static const uint32_t g_original_type[] = {0x04800004u, 0x00000000u, 0x288100B1u, 0x14200003u};
+    static const uint32_t g_load_model[] = {0x27BDFFE8u, 0xAFBF0010u, 0x00002821u, 0x10000011u};
+    static const uint32_t g_set_digimon[] = {0x27BDFFD0u, 0xAFBF002Cu, 0xAFB60028u, 0x000510C0u};
+    psx_mod_register_function_override("dw.content:read_file", FN_READ_FILE, ov_read_file, g_read_file, 4, 0);
+    psx_mod_register_function_override("dw.content:file_size", FN_FILE_SIZE, ov_file_size, g_file_size, 4, 0);
+    psx_mod_register_function_override("dw.content:read_sectors", FN_READ_SECTORS, ov_read_sectors, g_read_sectors, 4,
+                                       0);
+    psx_mod_register_function_override("dw.content:read_async", FN_READ_ASYNC, ov_read_async, g_read_async, 4, 0);
+    psx_mod_register_function_override("dw.content:original_type", FN_ORIGINAL_TYPE, ov_original_type,
+                                       g_original_type, 4, 12);
+    psx_mod_register_function_override("dw.content:place_load", FN_SCRIPT_LOAD_MODEL, ov_place_arg, g_load_model, 4, 0);
+    psx_mod_register_function_override("dw.content:place_set", FN_SCRIPT_SET_DIGIMON, ov_place_arg, g_set_digimon, 4,
+                                       0);
+}
