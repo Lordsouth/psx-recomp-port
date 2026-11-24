@@ -377,8 +377,12 @@ effect and name (part 3: then `finisher` can name a pack's own finisher); eggs a
   finisher's too. With a `stock:model/` key, list the moves in the lender's own order, so each slot plays the lender's
   animation for it: the template and the test pack use Agumon's list, finisher last.
   A model's animation table ends at its own Digimon's move list (Agumon's has 8 moves, so its table stops at slot 7;
-  GAME.md §11.2), so a slot past the lender's list has no animation of its own: the game reads past the table there.
-  A pack Digimon on a stock model can use only as many moves as the lender has.
+  GAME.md §11.2), so a slot past the lender's list has no animation of its own: the game would read past the table
+  there. So a Digimon can use only as many moves as its model has animations for (a stock model: as many as the
+  lender has; a stock Digimon's override of `moves`: as many as its own model has). The port drops the moves past
+  that, keeps the finisher last, and says so: a `warning:` line in the mod report for a stock Digimon, a `WARNING`
+  in the log when a pack Digimon is given a slot. `content_check --disc` warns the same way when you check the pack;
+  without a disc it cannot read the models and does not check it.
 - **What a stock model lends.** `stock:model/<name>` lends the model of the lowest stock id that uses that file, and with
   it that Digimon's skeleton, its battle-banner name and cup bracket icon (the bracket rows), its versus portrait with
   the Expanded Roster on, and the type its moves' effects play as (`getOriginalType`). The banner cannot spell a pack
@@ -450,7 +454,8 @@ number, only keys.
   writes it; do not edit it. A save with no pack Digimon and no variables needs no record, and none is written.
 - **Loading.** Each key is given a slot again (it may be another number than before; a pack never sees numbers) and
   takes its stand-in's place. The partner keeps its stats, moves and lifetime.
-- **A missing pack.** If the partner's pack is not installed (or no longer has that Digimon), the save does not load:
+- **A missing pack.** If the partner's pack is not installed (or no longer has that Digimon), or it is but the partner
+  cannot be given its rows (another pack's override makes them invalid, say more than 16 moves), the save does not load:
   the game shows its "load failed" box, you are back at the card choice, a message names the pack and the key, and
   the memory card and the record are not changed. Install the pack and the save loads as before. What is safe to drop
   is decided per content type: a Battle Mode registration, Sukamon's memory or a tournament entry from a missing pack
@@ -467,9 +472,15 @@ number, only keys.
   their stand-ins, and their keys stay in the record, carried to every later save while the registration is
   unchanged. Its fighter-list portrait is the one of the stock Digimon whose model it borrows, with the Expanded
   Roster on or off.
-- **A record the port cannot read** (damaged, or edited by hand into something it does not accept) is never written
-  over: saves on that card keep working but record nothing new, and Continue on it is refused with a message until you
-  move the file away (then the card loads as it holds itself, with its stand-ins).
+- **The record's backup.** Each record write keeps the record before it as `card1.content.toml.bak`. If the record
+  cannot be read (a power cut while saving, say) and its backup can, the port moves the bad file aside to
+  `card1.content.toml.unreadable` (never overwriting it), puts the backup back and tells you: only the save written last
+  is missing from it, so that one save loads with its stand-ins.
+- **A record the port cannot read, with no readable backup** (damaged, or edited by hand into something it does not
+  accept) is never written over. Continue on that card is refused with a message until you move the file away (then
+  the card loads as it holds itself, with its stand-ins). A save made meanwhile writes its own keys to
+  `card1.content.toml.slot<N>.toml`; after moving the bad record away, rename that file to `card1.content.toml` to
+  load that save with its pack Digimon. Keep the `.bak`, `.unreadable` and `.slot<N>.toml` files with the card.
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each

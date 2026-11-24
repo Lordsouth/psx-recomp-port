@@ -1193,13 +1193,19 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
      - The owner accepted this: it is unavoidable for an always-on fixed
        arena.
      - The CHANGELOG must say so when Part 1 ships.
-   - **`identity = "contents"` keeps isolated savestates working.**
-     Isolated save states need a verified content plan, and
-     `mod_runtime.cpp` applies `netplay_resources_verified` to that plan
-     too.
-     - A path-only folder on the always-on core would refuse save states
-       for every isolated package (roster, new maps).
-     - The content-hashed folder is what keeps those slots working.
+   - **`identity = "contents"` keeps pack sets apart in isolated savestates.**
+     An isolated package's slots are named by the plan's
+     `savestate_fingerprint` (psxrecomp `0ef82339`, §8): the fingerprint,
+     with a resource that has no verified identity entered by its declared id
+     rather than its path. The packs folder enters by its content hash, so a
+     state made under one pack set is never offered under another.
+     - Before that commit an isolated plan refused to start with any
+       path-only resource in it, and `dw.core` is always on and isolated:
+       ticking Bezel Artwork and picking an image stopped the game from
+       launching (final review C1, reproduced at Part 1's tip and not at its
+       base). Now such a resource neither blocks the session nor renames a
+       slot when the game folder moves. Bezel Artwork is also `host_only`
+       now (psxrecomp `2e265c69`), so it leaves the fingerprint entirely.
    - **Alternative.** Because the loader checks `shard_demand` anyway, a
      smaller scratch would fit 0x20000. It would turn away ordinary large
      models, so this design keeps the full bound.
@@ -1423,7 +1429,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `identity = "contents"` walk, asset bytes included). Disc reads work at activation (`parity`: 180 Digimon, 122 moves,
   178 models; the in-game key set equals `content_check stock-keys`, 840 keys).
 - **The fill** runs at `initializeHeap`'s entry, or at the first VBlank of a session resumed before it ran. It first
-  checks `CONTENT_STOCK_PROBE` (otherwise inert for the session), then:
+  checks `CONTENT_STOCK_PROBE`: a changed word at `initializeHeap` means another executable (inert for the session); at
+  a VBlank it only means the executable is not loaded yet, and a later call decides (final review I2). Then:
   - zeroes the tables and, since Task 7, the slot table, bones and names (nothing is bound after a fill); pack
     variables and the shard scratch are left alone;
   - copies 180 rows from each executable table's stock address in guest RAM, after the manifests' patches (what
@@ -1452,7 +1459,13 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   session without it and loads again once the same pack is back). Every player's slot paths moved once with this
   (accepted, Ruling D). The savestate callback stays as the backstop for what filename isolation does not cover
   (hand-copied files, explicit blob loads): a restored block whose stored hash is not this session's is refilled
-  with this session's rows, reported on the plan log and counted (`content.savestate_other_packs`).
+  with this session's rows, reported on the plan log and counted (`content.savestate_other_packs`). A state from
+  before the executable loaded (rewind keeps them from every boot) brings the unfilled block: the callback marks it
+  unfilled and the fill runs again when the re-booted game reaches `initializeHeap` (not at a VBlank, so never over
+  a half-loaded executable); `verify_content.py boot_state` (`content.hook.heap` counts the hook). Before the final
+  review's I2 such a restore made the plugin inert for the session, and the game booted on the zeroed block. An
+  exception after the block is allocated now plays on with no packs (an empty registry, the stock fill) instead of
+  leaving it unfilled, and an activation resets the stock catalog and hash first.
 - **The radius cheat** writes the old copy's `DIGIMON_DATA[0].radius` (0x8012CECC, now read by nothing); its gate
   moved to the probe, and every VBlank the plugin carries a change of that word into the live row.
 - **Debug command** `content`: `report [from]` (activation and fill text, paged by byte offset: replies stop at 1 KiB),
@@ -2005,22 +2018,43 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     loader warn, never refuse, and `SKELETONS[v]` points at the zeroed slot bones row.
   - **T.** A Battle Mode registration of a pack Digimon is bound on demand when Versus reads the card, so it fights as
     itself (pack installed); in the main game it stays its stand-in, its key carried in the record.
-  - **V.** `dw.core` owns the 13 Versus portrait words, reading the arena `VS_REMAP` (a slot gets its lender's row),
-    roster on or off; the roster dropped its duplicates.
+  - **V.** `dw.core` owns the 13 + 13 Versus portrait words (13 at each of the two renderers, the fighter select and
+    the name plate), reading the arena `VS_REMAP` (a slot gets its lender's row), roster on or off; the roster dropped
+    its duplicates.
   - **The missing-pack refusal.** A save whose partner's key no longer resolves is refused at Continue: the game's
     "load failed" box, back at the card choice, an OSD message naming the pack and key, the card and record untouched.
     A registration, Sukamon's memory or a tournament entry from a missing pack keeps its stand-in instead.
+  - **A partner that cannot be bound is refused the same way** (final review I4). At Continue's compare the partner's
+    key is bound as the load would bind it; a refusal (another pack's override past 16 moves, no model donor, every
+    slot bound) refuses the load with the bind's reason in the message and the OSD, so it never loads as its
+    stand-in to be lost at the next save. A bind of a refused load is freed by the next sweep. A record mismatch on a
+    slot whose entry named a partner with the save's species as its stand-in is now told on the OSD too.
+    Covering run: `verify_content.py partner_unbound`.
+  - **The record is durable** (final review I3; `content_record_save` / `content_record_load`, offline tests in
+    `tools/test_content_check.py` `RecordFile`). A write goes to `<record>.tmp`, flushed to the disk (`_commit` /
+    `fsync`), and is moved over the record; before that the current record, when it reads, is copied the same way to
+    `<record>.bak`, the record before the last write. When the record cannot be read (a power loss cut it short) and
+    the `.bak` can, the bad file is moved aside to `<record>.unreadable` (then `-2`, `-3`), never written over, the
+    `.bak` is put back in its place and the player told: only the save written last is not in it, so that one slot
+    loads as its stand-in with the mismatch told. Only when both are unreadable is every Continue on the card refused,
+    as before; a save made then writes its own entry to `<record>.slot<N>.toml` (a one-entry record the player can
+    rename into place) instead of dropping its keys. Covering run: `verify_content.py record_unreadable`.
 - **Moves and a borrowed model (the port side of GAME.md §11.2).** A stock model's animation table holds exactly
   `0x2E +` its own species' move count entries ([disc], eight files). A slot species plays its lender's table, so its
   move slot n plays the lender's animation `0x2E + n`, and a slot past the lender's list reads past the table into
-  the first animation's bytes (not an entry of 0). Only the lender's move count is usable; CONTENT.md says so.
-  `content_check` does not check a pack's move count against its lender yet (the moves cap is 16 with the finisher).
+  the first animation's bytes (not an entry of 0). So the move count is checked against the model (final review I1):
+  `content_mmd_move_slots` (`content_stock.cpp`, shared by the game and `content_check`) counts a model's table entries
+  less 0x2E, and `plan_entry` drops the moves past them from the written row, the finisher kept last, with a warning:
+  in the mod report for a stock override (its own model), in the plan log and `content.moves_dropped` at a bind (the
+  model field's lender, or a pack file). `content_check --disc` warns the same way; without a disc it cannot read the
+  models and says nothing. The 16-entry refusal comes first. Covering runs: `verify_content.py moves_drop` (a 10-move
+  Digimon and an 8-move Agumon override keep 7 and the finisher; the tester keeps its 8) and `fight`.
 - **Inert leftovers, kept on purpose.** `game.toml`'s replace entry for 0x800E2544 (no plugin behind it, so
   `generated/` needs no regenerate) and `dw.vanilla.evolution`, off by default and doing nothing on the stock disc
   since the native choosers (above, "Native choosers"); its 1.5 edition `dw15-native-evolution` is unchanged. Whether
   to remove them is left to part 6, which rewrites 1.5's hand-written manifest part.
 - **The Part 1 sweep (2026-11-24, build-debug at the Task 11 tree, `hdb-rewind` card, one game at a time, a fresh port
-  each; full table, with ports, in `.superpowers/sdd/2026-11-22-content-foundation/task-11-report.md`).** All pass:
+  each; the per-run table with ports was kept in the task's own notes, outside the repo).** All pass:
   - every `verify_content.py` mode roster off and on (`stock_reads_card` off only; `hooks`, `roster_parity` with the
     roster; `perf` once);
   - `verify_roster_evolution`, `_saves` (save, on), `_battles` (beam, suka), `_training` (all), `_moves`,
@@ -2063,7 +2097,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 >
 > **After Part 1** the roster writes into the core: `roster` carries 45 patches (evolution wiring, slot 114, the item
 > un-gate, cup and versus code) and no relocation, `roster-15` 409; its rows go into the core's 255-row tables at
-> `dw.content`'s fill, and it gives up its 13 Versus portrait words to `dw.core` (Ruling V, §3.6 "Saves and pack
+> `dw.content`'s fill, and it gives up its 13 + 13 Versus portrait words to `dw.core` (Ruling V, §3.6 "Saves and pack
 > variables"). Its gate is `MMD_NAMES[114]` 0x8011D364 (`ROSTER_DETECT_VADDR`), the one word only the roster rewrites;
 > `verify_market.py`, `verify_evoguide.py` and the `verify_roster_*` tools read it. Its feature text no longer says it
 > relocates the tables. The header count below is from before the move.
@@ -3891,9 +3925,41 @@ A stale release-template test (psxrecomp `cc558fdf`, found by the content system
 local-only (#575), so the test failed on every tree since, upstream's master included. It now asserts the gate is
 absent; the OpenBIOS gate stays pinned by `test_configures_a_full_build`. Test only; the template is unchanged.
 
+An unregistered test (psxrecomp `767cd485`, found by the content system's final fix wave): `a98f35a5` added
+`tools/tests/test_mod_user_folders.py` and registered it nowhere, so `check_test_registration.cmake` failed every
+configure of the runtime test build. It is now `mod_user_folders_test`. Test registration only.
+
+An isolated scope takes an unverified resource by its declared id (psxrecomp `0ef82339`, the content system's final
+review C1, §3.6 "The packs folder"): `ModResolution::savestate_fingerprint` is the plan fingerprint with a resource
+that has no verified size/SHA-256 or content identity entered as `<format>:unverified` (its id is on the line)
+instead of its resolved path, and `mod_runtime_savestate_scope` uses it when the plan has such a resource. Before, an
+active isolated package refused to start the session beside any path-only resource, which the always-on, isolated
+`dw.core` turned into "a picked bezel image stops the game launching". With every resource verified it equals the
+fingerprint, so no existing slot moves; a contents-identified folder still enters by its hash; netplay keeps its
+stricter rule. Generic; `mod_packages_test` (same mods under two roots share it, another pack set does not, all
+verified equals the fingerprint) and `mod_runtime_test` (the scope is established beside a picked file, the same
+under another root, another with other packs: psxrecomp `d3c9d57b`) cover it.
+
+Bezel Artwork is host-only (psxrecomp `2e265c69`): its plugin is `netplay = "host_only"` (format 11), as it only
+draws the picked image in the host's margins, so the feature and its image leave the plan fingerprint.
+`builtin_mod_manifests_test` checks it.
+
+`MOD_PACKAGES.md` describes the settled resolver (psxrecomp `870e4e96`, docs only): the requirements-and-editions fixed
+point and conflicts on the effective selection (`40aacc8b`), and the feature-manifest sample at format 14.
+
 ---
 
 ## 9. Known issues and open work
+
+* **An untraced stall in a glyph-pack market run** (Part 1, Task 5 run 7573). With a debug pack renaming Greymon and
+  Devimon with two-byte glyphs, `verify_market.py market --case stages` once stalled in the evolution into 65 at
+  tamer state 20 with an empty box; the same step passed in Task 5's 7545, 7572 and 7574, in Task 11's three
+  reproductions of that setup (9450, 9453, 9456) and in the Part 1 sweep's `market` runs without a pack. Not traced:
+  it has not come back on any binary since. Rerun that setup if a market evolution ever stalls again.
+* **The debug connection sometimes fails a harness run** (Part 1: about 4 of 95 game runs in Task 11, and some in
+  Tasks 9-10): a launch whose debug server never answers within 120 s, or a connect timeout (10060) mid-run. Each
+  passed when run again on a new port with nothing changed. The harness has no retry on purpose, so a real hang is
+  never masked; the debug server's accept loop has not been looked at.
 
 * ~~A battle can halt at its result box after a one-off write of the partner's whole
   stat and HP/MP blocks.~~ **CLOSED 2026-11-15: a test-harness fault, not the port and

@@ -26,7 +26,8 @@ World 1.5: the content system steps aside while 1.5 is ticked.
 - **Your saves.** The memory card only ever holds stock Digimon: a pack Digimon is
   saved as a stock stand-in of the same level, and a small `card1.content.toml`
   beside the card remembers which pack Digimon it is, so the card still loads in an
-  unmodded game. If the partner's pack is missing, that save does not load: the game
+  unmodded game. It is flushed to disk on every save and keeps the one before as a
+  `.bak`, which takes over if a power cut damages it. If the partner's pack is missing, that save does not load: the game
   says which pack and Digimon it needs, and changes nothing. Put the pack back and it
   loads again.
 - **Save states made before this version no longer load** (once; the game's memory
@@ -36,9 +37,10 @@ World 1.5: the content system steps aside while 1.5 is ticked.
   the same selection is back.
 - **Known limits.** A pack Digimon's battle banner shows the name of the Digimon
   whose model it borrows (the banner draws katakana, not letters). A model file of
-  its own is loaded but not drawn yet. A pack Digimon on a borrowed model can use
-  only as many moves as the lender has. A refused save-state slot says only "Load
-  failed slot N", not why.
+  its own is loaded but not drawn yet. A Digimon can use only as many moves as its
+  model has animations for (on a borrowed model, the lender's count): the port drops
+  the moves past that, keeps the finisher, and warns, and `content_check --disc`
+  warns the same. A refused save-state slot says only "Load failed slot N", not why.
 - In Versus mode, a Battle Mode registration of a pack Digimon fights as itself (its
   pack installed), with the lender's portrait, Expanded Roster on or off.
 
