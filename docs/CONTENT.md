@@ -20,7 +20,8 @@ game's own pack loader, so today it checks:
 - overrides, and two packs overriding the same field;
 - that the game's font can draw every name.
 
-Not checked yet: the model limits (bones, the partner buffer, the evolution scene's scratch; see Assets).
+Model files are checked against the partner buffer and texture files against the ALLTIM row (see Assets). Not checked
+yet: the evolution scene's scratch and a model file's bone cap.
 
 The content system's version is **1.0**. With no packs in the folder, the game behaves exactly as the stock game
 does.

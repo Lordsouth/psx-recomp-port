@@ -2039,9 +2039,11 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     are the core's `CONTENT_OFF_TRAIN_ANIM` / `CONTENT_OFF_TRN2_ANIM` now, taken from `gen_roster_mod`. Every session
     had completed with a gain; only that read was wrong.
   - `verify_roster_triggers.py` enters with `Field.enter` (`enter_game` stopped in Jijimon's questions on `hdb-rewind`).
-  - `verify_roster_moves.py`: DGHA01's wild Digimon now reach the tamer while he arrives, so the fight is already on
-    when the tool looks; it waited for the intro (state 2) and caught the ending instead. "The fight is on" is now
-    state 1 on two reads 0.5 s apart.
+  - `verify_roster_moves.py`: a battle is already under way when the tool looks (two probes: state 1 before its
+    approach loop ran), so it waited for the intro (state 2) and caught the ending instead. "The fight is on" is now
+    state 1 on two reads 0.5 s apart. What starts the battle that early (a wild Digimon's chase or the settle loop's
+    own presses) is not traced; the harness's warp and win paths changed since the tool last passed (e.g. `3073b71`,
+    `8c26de1`).
   - `verify_evoguide.py --phase idle` copies the unticked run's slot under the ticked plan's name (Ruling K above).
   - `verify_disc_patches.find_disc` reads the image a `.cue` names (§7.3), which also fixed `gen_qol_mods.py --check`.
 
@@ -2058,8 +2060,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 > the roster's rows when its patches applied (the arena's stock overlay rows come from the disc, so the roster's baked
 > copies are gone). The history below is kept for why each table and site exists.
 >
-> **After Part 1** the roster writes into the core: `roster` carries 47 patches (evolution wiring, slot 114, the item
-> un-gate, cup and versus code) and no relocation, `roster-15` 411; its rows go into the core's 255-row tables at
+> **After Part 1** the roster writes into the core: `roster` carries 45 patches (evolution wiring, slot 114, the item
+> un-gate, cup and versus code) and no relocation, `roster-15` 409; its rows go into the core's 255-row tables at
 > `dw.content`'s fill, and it gives up its 13 Versus portrait words to `dw.core` (Ruling V, §3.6 "Saves and pack
 > variables"). Its gate is `MMD_NAMES[114]` 0x8011D364 (`ROSTER_DETECT_VADDR`), the one word only the roster rewrites;
 > `verify_market.py`, `verify_evoguide.py` and the `verify_roster_*` tools read it. Its feature text no longer says it
