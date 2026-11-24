@@ -1,6 +1,8 @@
 # Part 2: the evolution chart and the move pages — design
 
-Status: written 2026-11-24 from the owner's design conversation of that day. It is part 2 of
+Status: approved 2026-11-24. The owner delegated the decision ("make the best decision on my behalf"; aims: a
+memorable experience for players, seamless modding), and the two improvements marked *Approval-time call* were added
+then. Written 2026-11-24 from the owner's design conversation of that day. It is part 2 of
 `docs/superpowers/specs/2026-11-22-moddable-digimon-design.md` (cited as "the spec"), whose sections 4 and 5, its
 section 3 "raised flags" line and its section 13 "hide from lists" line this document makes concrete. The spec's
 intent, goals, anti-goals and locked foundation still bind.
@@ -106,6 +108,12 @@ Decided in conversation (2026-11-24). The how was the builder's call except wher
 - **Icons:** unraised shows an empty box, as stock. Raised shows the stock icon (page 1), the folder's `[chart] icon`,
   or a generated fallback that is plainly a placeholder (for the roster's species, which have no chart icons, and for
   pack Digimon without one). The port never picks a donor's icon by itself.
+- *Approval-time call:* **real icons for the roster's species.** 52 placeholders on a player's chart is a poor
+  experience. Task 1 also looks on the stock disc for per-species small art the game already has (for example the
+  card game's Digimon art, or battle or menu portraits). If it exists for a species, the port builds that species' 16×16
+  chart icon from the player's own disc at launch, cached in the user's data folder and never shipped. The placeholder
+  stays only for species with no such art. The placeholder itself carries the Digimon's name initials so it is still
+  readable.
 - **`[chart] icon = "stock:texture/<name>"`** (already published in CONTENT.md, read by nothing until now).
   *Builder's call:* it means that stock Digimon's chart icon, a modder's explicit choice. A name with no chart icon
   (above 62) gets the placeholder and a warning in the mod report, never a refusal, so no pack that loaded in Part 1
@@ -154,7 +162,14 @@ Decided in conversation (2026-11-24). The how was the builder's call except wher
 - With fake moves added, page 2 appears, pages turn, a fake move can be learned and shown, survives save and load, and
   cannot be equipped. With none, there is no page 2.
 
-### 6. Parity and checks
+### 6. Modder visibility
+
+*Approval-time call:* `content_check` and the in-game mod report print, for each Digimon, where it lands on the chart
+(page and level column, or "hidden"), where its icon comes from (its file, a stock icon, disc art, or the
+placeholder), and its raised-flag storage (stock trigger, roster trigger, or the per-save set). A modder sees the
+result without launching the game. The `content new` template's example Digimon gains a complete `[chart]` table.
+
+### 7. Parity and checks
 
 - With no packs and the roster off, the chart and the move screen are compared against stock in the game: same frames
   for the chart's page and detail views and the move grid, same results from the harness for cursor, raised and
@@ -166,7 +181,8 @@ Decided in conversation (2026-11-24). The how was the builder's call except wher
 
 In the game with `dw.1_5`, record 1.5's chart (pages, page button place and control, how a page looks) and its Tech
 screen's second page (layout, how it is reached, how it turns). Write the result into `docs/GAME.md` with proof tags.
-Pages 2+ of the chart and the move pages follow it.
+Pages 2+ of the chart and the move pages follow it. Also find which per-species small art the stock disc holds
+(section 1's roster icons) and record where it lives and which species it covers.
 
 ## Left to the builder
 
