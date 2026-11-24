@@ -231,12 +231,15 @@ int slurp(const fs::path& p, std::string* out) {
     return in.eof() || !in.fail() ? 1 : -1;
 }
 
-/* f renamed to <f>.unreadable (-2, -3... when taken), never written over: it may be all that is left of some keys.
- * The new name, or "" with *err when it could not be moved. */
+/* f renamed to <f>.unreadable (-2 ... -999 when taken), never written over: it may be all that is left of some keys.
+ * The new name, or "" with *err when it could not be moved (every name taken: then nothing is moved). */
 std::string move_aside(const std::string& f, std::string* err) {
     fs::path aside = fs::u8path(f + ".unreadable");
     std::error_code ec;
-    for (int n = 2; fs::exists(aside, ec) && n < 1000; ++n) aside = fs::u8path(f + ".unreadable-" + std::to_string(n));
+    for (int n = 2; fs::exists(aside, ec); ++n) {
+        if (n > 999) return *err = "no free name: " + f + ".unreadable to .unreadable-999 are all taken", std::string();
+        aside = fs::u8path(f + ".unreadable-" + std::to_string(n));
+    }
     fs::rename(fs::u8path(f), aside, ec);
     if (ec) return *err = ec.message(), std::string();
     const auto u = aside.u8string();
