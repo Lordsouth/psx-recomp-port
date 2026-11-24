@@ -62,6 +62,7 @@ constexpr uint32_t STOCK_RADIUS0 = CONTENT_SRC_DIGIMON_DATA + 24;  /* the old co
 
 bool g_active;      /* the block is ours and the executable is not known to be another one */
 bool g_filled;
+bool g_wait_heap;   /* a restored state from before the executable loaded: fill at initializeHeap, not a VBlank */
 uint16_t g_radius_seen;
 ContentRegistry g_reg;
 StockCatalog g_stock;
@@ -637,9 +638,13 @@ void fill() {
     g_fill_text = t;
 }
 
-void ensure_filled() {
+/* at_heap: initializeHeap's entry, where the executable is loaded, so a changed probe word means another executable
+ * and the plugin is inert for the session. At a VBlank a changed word only means it is not loaded yet (a boot, or a
+ * savestate or rewind from before it loaded): a later call decides. */
+void ensure_filled(bool at_heap) {
     if (!g_active || g_filled) return;
     if (psx_mod_read_word(CONTENT_STOCK_PROBE) != CONTENT_STOCK_PROBE_WORD) {
+        if (!at_heap) return;
         g_active = false;
         plan_log("not the stock executable (probe word changed): inert for this session");
         return;
@@ -654,7 +659,9 @@ void ensure_filled() {
 
 void content_activate() {
     std::lock_guard<std::mutex> lock(g_mu);
-    g_active = g_filled = false;
+    g_active = g_filled = g_wait_heap = g_have_stock = false;
+    g_stock = {};
+    std::memset(g_hash, 0, sizeof g_hash);
     content_slots_set_digimon(nullptr);
     content_saves_activate(nullptr, nullptr, nullptr);
     g_entries.clear();
@@ -708,12 +715,26 @@ void content_activate() {
         g_active = true;
         plan_log(g_text.substr(0, g_text.size() && g_text.back() == '\n' ? g_text.size() - 1 : g_text.size()));
     } catch (const std::exception& ex) {
-        g_text = std::string("the packs could not be loaded: ") + ex.what() + "\n";
+        /* The block is allocated and dw.core's patches read it from the first table read on: the stock fill still
+         * runs, with no packs (a save naming a pack Digimon is then refused as from a missing pack). */
+        g_text = std::string("the packs could not be loaded: ") + ex.what() + "; playing with no packs\n";
+        g_reg = {};
+        std::string none;
+        build_slots(&none);
+        content_assets_activate(&g_stock, &g_reg, "");
+        content_saves_activate(&g_reg, bind_key, plan_log);
+        static const char marker[] = "dw.content: no packs, activation failed";
+        psx_sha256_compute((const uint8_t*)marker, sizeof marker - 1, g_hash);
+        g_active = true;
         plan_log(g_text);
     }
 }
 
-void content_heap_entry(struct CPUState*, uint32_t) { ensure_filled(); }
+void content_heap_entry(struct CPUState*, uint32_t) {
+    psx_mod_counter_add("content.hook.heap", 1);  /* verify_content.py boot_state: the re-boot reached it */
+    g_wait_heap = false;
+    ensure_filled(true);
+}
 
 /* ---- the slot sweep and the `content slot` debug command ---------------------------------------------------------
  * The sweep runs at every map load, after the new map's records are placed (loadMap calls loadMapCollisionData right
@@ -815,7 +836,7 @@ std::string slot_command(std::istringstream& in) {
 void content_vblank() {
     if (!g_active) return;
     if (!g_filled) {
-        if (psx_mod_game_started()) ensure_filled();
+        if (psx_mod_game_started() && !g_wait_heap) ensure_filled(false);
         return;
     }
     slot_queue_run();
@@ -830,16 +851,19 @@ void content_vblank() {
 
 /* A restored block brings its own rows and hash. The restore cannot be refused from here (the callback runs after it),
  * so a block from a different pack set, or one never filled, is refilled with this session's rows and reported:
- * the game never runs on the other set's rows. */
+ * the game never runs on the other set's rows. A state from before the executable loaded (rewind keeps boot-time
+ * states) brings the unfilled block: it is filled again when the game reaches initializeHeap. */
 void content_savestate() {
     if (!g_active) return;
     if (psx_mod_read_word(CONTENT_STOCK_PROBE) != CONTENT_STOCK_PROBE_WORD) {
-        g_active = false;
+        g_filled = false;
+        g_wait_heap = true;
         return;
     }
     uint8_t h[32];
     for (uint32_t i = 0; i < 32; ++i) h[i] = psx_mod_read_byte(A + CONTENT_OFF_REGISTRY_HASH + i);
     g_filled = true;
+    g_wait_heap = false;
     g_radius_seen = psx_mod_read_half(STOCK_RADIUS0);  /* the restored old copy's word is the baseline for the cheat */
     if (!std::memcmp(h, g_hash, 32)) return;
     psx_mod_counter_add("content.savestate_other_packs", 1);
