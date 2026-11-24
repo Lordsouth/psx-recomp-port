@@ -137,6 +137,7 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
             t += list_text("registrations", regs);
         }
         if (!e.vars.empty()) t += list_text("vars", e.vars);
+        if (!e.raised.empty()) t += list_text("raised", e.raised);
     }
     return t;
 }
@@ -147,8 +148,9 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
     try {
         std::vector<RecordEntry> got;
         const Table& t = root.as_table();
-        if (whole(need(t, "format"), "format", 1, 1 << 20) != CONTENT_RECORD_FORMAT)
-            throw std::runtime_error("format " + std::to_string(t.at("format").as_integer()) + ", not " +
+        const long long format = whole(need(t, "format"), "format", 1, 1 << 20);
+        if (format != CONTENT_RECORD_FORMAT && format != 2)  /* 2: before raised */
+            throw std::runtime_error("format " + std::to_string(format) + ", not 2 or " +
                                      std::to_string(CONTENT_RECORD_FORMAT));
         const auto saves = t.find("save");
         if (saves != t.end()) {
@@ -164,6 +166,9 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
                 e.payload = parse_hex(pl.as_string().str, 8);
                 e.packs = strings(m, "packs");
                 e.vars = strings(m, "vars");
+                e.raised = strings(m, "raised");
+                for (const std::string& k : e.raised)
+                    if (k.empty() || k.size() > CONTENT_KEY_MAX) throw std::runtime_error("raised holds a non-key");
                 e.partner = place(m, "partner");
                 e.pstat4 = place(m, "pstat4");
                 e.pstat5 = place(m, "pstat5");

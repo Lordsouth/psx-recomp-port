@@ -258,6 +258,10 @@ struct Pending {
     std::vector<Reg> regs;
 };
 Pending g_pending;
+/* The loaded save's raised keys this session cannot set (their pack is missing): carried into every later save's
+ * entry, so they come back with the pack. ponytail: host state, so a savestate or rewind keeps the list of the save
+ * loaded last; moving it into the arena is the upgrade if a state from another save ever matters. */
+std::vector<std::string> g_raised_kept;
 
 /* A bound slot value at a place, as its stand-in: the key held. */
 Place take(uint32_t v, uint32_t s) {
@@ -287,6 +291,7 @@ void content_saves_activate(const ContentRegistry* reg, int (*bind_key)(const st
     g_bind = bind_key;
     g_log = log;
     g_pending = {};
+    g_raised_kept.clear();
     g_refusing = g_error_menu = false;
     std::lock_guard<std::mutex> lock(g_mu);
     g_text.clear();
@@ -393,6 +398,16 @@ void content_save_record(uint32_t ra) {
             e.vars.push_back(g_reg->packs[p - 1].id + " " + var_name(i) + " " +
                              std::to_string((int32_t)psx_mod_read_word(var_row(i) + 4)));
     }
+    e.raised = dw_content_raised_keys();
+    e.raised.insert(e.raised.end(), g_raised_kept.begin(), g_raised_kept.end());
+    std::sort(e.raised.begin(), e.raised.end());
+    e.raised.erase(std::unique(e.raised.begin(), e.raised.end()), e.raised.end());
+    if (e.raised.size() > (size_t)CONTENT_RECORD_RAISED_MAX) {  /* more than one record list holds */
+        say("ERROR: slot " + std::to_string(e.slot) + "'s save has " + std::to_string(e.raised.size()) +
+            " raised Digimon; the record keeps the first " + std::to_string(CONTENT_RECORD_RAISED_MAX) + " by key");
+        psx_mod_counter_add("content.save.raised_over_limit", 1);
+        e.raised.resize((size_t)CONTENT_RECORD_RAISED_MAX);
+    }
     const int card = card_now();
     const std::string path = record_path(card);
     const Record rec = read_record(path);
@@ -426,7 +441,7 @@ void content_save_record(uint32_t ra) {
     if (!e.pstat4.key.empty()) what += " pstat 4 " + e.pstat4.key + ";";
     if (!e.pstat5.key.empty()) what += " pstat 5 " + e.pstat5.key + ";";
     if (!e.regs.empty()) what += " " + std::to_string(e.regs.size()) + " registrations;";
-    what += " " + std::to_string(e.vars.size()) + " variables";
+    what += " " + std::to_string(e.vars.size()) + " variables; " + std::to_string(e.raised.size()) + " raised";
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)e.checksum);
     std::string why;
@@ -493,7 +508,9 @@ int content_load_error(struct CPUState* cpu) {
 void content_load_restore(uint32_t p) {
     if (!g_reg) return;
     g_refusing = g_error_menu = false;
-    vars_clear();  /* a new game or another save: only this save's variables */
+    vars_clear();  /* a new game or another save: only this save's variables and raised keys */
+    dw_content_raised_clear();
+    g_raised_kept.clear();
     if (p != S0 && p != S1) return;
     const int slot = (int)psx_mod_read_word(MEMORY_CARD_SLOT);
     const uint32_t checksum = psx_mod_read_word(p + P_CHECKSUM);
@@ -568,11 +585,23 @@ void content_load_restore(uint32_t p) {
         ++n;
     }
     if (dropped) psx_mod_counter_add("content.save.var_pack_missing", dropped);
+    /* Raised keys: one this session cannot set (its pack is missing) never blocks the load and is kept for the next
+     * save's entry. */
+    uint32_t raised = 0;
+    for (const std::string& k : e->raised) {
+        if (dw_content_raise_key(k)) {
+            ++raised;
+            continue;
+        }
+        g_raised_kept.push_back(k);
+        say("WARNING: raised " + k + " is kept in the record, not set: no such Digimon in this session");
+    }
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)checksum);
     say("loaded slot " + std::to_string(slot) + " (checksum " + cs +
         (from_bak ? "; its entry from the record's backup" : "") + "):" + done + " " + std::to_string(n) +
-        " variables; " + std::to_string(e->regs.size()) + " registrations keep their stand-ins until Versus mode reads "
+        " variables; " + std::to_string(raised) + " raised (" + std::to_string(g_raised_kept.size()) + " kept); " +
+        std::to_string(e->regs.size()) + " registrations keep their stand-ins until Versus mode reads "
         "them");
     psx_mod_counter_add("content.save.loaded", 1);
 }

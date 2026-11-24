@@ -49,6 +49,12 @@
                    mid-game is not written over by a save.
   versus           [--roster] save_load's card in Versus mode: its registration of the tester is bound on demand.
   vars             a pack variable survives a save and a load; the per-pack limit and unknown packs are refused.
+  Raised flags by key (spec 3), with packs/dw.test:
+  raised           [--roster] evolved into, the tester's slot reads raised (by key too); roster off, Panjyamon (63) too,
+                   through the set, its trigger band untouched; both listed in the record and raised after Continue.
+  raised_missing_pack  a save with the tester raised (partner Greymon) loads with no packs, its next save keeps the key;
+                   with the pack back the tester is raised.
+  raised_savestate a savestate from before the raise brings back "not raised", one from after it "raised".
   The end to end proof (docs/CONTENT.md, "The test pack"), with packs/dw.test:
   load             the report lists dw.test:digimon/tester with no problem or refusal.
   bad_folder       a copy of the pack with a second folder naming an unknown move: refused with file and field; the
@@ -2515,6 +2521,150 @@ def vars_mode(a):
     return slot_finish(r, "vars")
 
 
+# ---- raised flags (Part 2, Task 3; spec 3): pack Digimon and stock 63-65 kept by key in the per-save raised set ------
+PANJYAMON, STOCK_63 = 63, "stock:digimon/panjyamon"
+
+
+def raised(r, what):
+    """`content raised <key | species>`: 1 or 0, what hasDigimonRaised answers for it (dw_species_raised; a key
+    through its species or its place in the set), else the reply as it came."""
+    got = r.cmd("raised %s" % what).strip()
+    return int(got) if got in ("0", "1") else got
+
+
+def trigger_band(g):
+    """triggers 0x23F-0x241, where stock hasDigimonRaised would look for 63-65: Jijimon's announcements of Agumon..."""
+    st = struct.unpack("<I", g.d.read(SCRIPT_STATE, 4))[0] + 0xF5
+    return g.d.read(st + 0x23F // 8, 2)
+
+
+def newest_entry(cards, slot=0):
+    es = [e for e in (read_record(cards) or {}).get("save", []) if e.get("slot") == slot]
+    return es[-1] if es else {}
+
+
+def repack(r, a, name, state, packs, n):
+    """relaunch with another packs folder: the earlier fails carried over."""
+    r.g.shutdown()
+    r.cleanup()
+    a.port += n
+    cleanup = install_packs(a, packs)
+    try:
+        r2 = Run(a, name, state, cards=r.cards)
+    except BaseException:
+        cleanup()
+        raise
+    r2.fails[:0] = r.fails
+    r2.cleanup = cleanup
+    return r2
+
+
+def raised_mode(a):
+    """The partner evolves into the tester (setDigimonRaised on its slot value): hasDigimonRaised answers 1 for the
+    slot and its key. Roster off, first into Panjyamon (63): raised through the set by key, its trigger band (Jijimon's
+    announcements) untouched. Saved, the record's entry lists the keys; relaunched and Continued, both are still 1."""
+    state = SAVE_ANYWHERE + (ROSTER_STATE.split("\n", 1)[1] if a.roster else "")
+    label = "raised" + (" --roster" if a.roster else "")
+    r = slot_run(a, "raised", state)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, label)
+        f.enter()
+        band = trigger_band(g)
+        check(raised(r, TESTER) == 0, "the tester is not raised yet (%s)" % raised(r, TESTER))
+        if not a.roster:
+            check(raised(r, PANJYAMON) == 0, "nor Panjyamon (%s)" % raised(r, PANJYAMON))
+            check(force(g, PANJYAMON), "the partner evolved into Panjyamon (%d)" % g.partner_type)
+            check(raised(r, PANJYAMON) == 1 and raised(r, STOCK_63) == 1, "hasDigimonRaised(63) answers 1, by key "
+                  "too (%s, %s)" % (raised(r, PANJYAMON), raised(r, STOCK_63)))
+            check(trigger_band(g) == band, "triggers 0x23F-0x241 (Jijimon's announcements) are untouched (%s, %s)"
+                  % (band.hex(), trigger_band(g).hex()))
+        v = bind(r, [TESTER])[TESTER]
+        check(force(g, v) and g.partner_type == v, "the partner evolved into the tester (%d)" % g.partner_type)
+        check(raised(r, v) == 1 and raised(r, TESTER) == 1, "hasDigimonRaised(%s) answers 1, by key too (%s, %s)"
+              % (v, raised(r, v), raised(r, TESTER)))
+        s0, _rec = save_anywhere(r)
+        e = newest_entry(r.cards)
+        want = {TESTER} | (set() if a.roster else {STOCK_63})
+        check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and want <= set(e.get("raised", [])),
+              "the save's record entry lists %s as raised (%s)" % (sorted(want), e.get("raised")))
+        r = relaunch(r, a, "raised_continue", state, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the new session filled the arena")
+        f.enter()
+        v = g.partner_type
+        check(v >= FIRST_SLOT and raised(r, v) == 1 and raised(r, TESTER) == 1, "after Continue the tester (%d) is "
+              "still raised (%s, %s)" % (v, raised(r, v), raised(r, TESTER)))
+        if not a.roster:
+            check(raised(r, PANJYAMON) == 1, "and Panjyamon (%s)" % raised(r, PANJYAMON))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, label)
+
+
+def raised_savestate(a):
+    """The set lives in the arena, so a savestate carries it: a state from before the tester was raised brings back
+    "not raised", one from after it "raised"."""
+    r = slot_run(a, "raised_savestate")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "raised_savestate")
+        f.enter()
+        g.savestate("save", 7)
+        v = bind(r, [TESTER])[TESTER]
+        check(force(g, v) and raised(r, TESTER) == 1, "the tester (%s) evolved in and is raised (%s)"
+              % (v, raised(r, TESTER)))
+        g.savestate("save", 8)
+        g.savestate("load", 7)
+        g.advance(10)
+        check(raised(r, TESTER) == 0, "the state from before: not raised (%s)" % raised(r, TESTER))
+        g.savestate("load", 8)
+        g.advance(10)
+        check(raised(r, TESTER) == 1 and raised(r, g.partner_type) == 1, "the state from after: raised, its slot "
+              "%d too (%s, %s)" % (g.partner_type, raised(r, TESTER), raised(r, g.partner_type)))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "raised_savestate")
+
+
+def raised_missing_pack(a):
+    """The tester is raised, then the partner becomes Greymon and the game is saved. Relaunched with no packs, Continue
+    loads (the partner is stock): the raised key is not refused, and the next save's entry still lists it. With the
+    pack back, Continue has the tester raised again."""
+    r = slot_run(a, "raised_missing_pack", SAVE_ANYWHERE)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "raised_missing_pack")
+        f.enter()
+        v = bind(r, [TESTER])[TESTER]
+        check(force(g, v) and force(g, GREYMON), "the partner evolved into the tester (%s), then Greymon (%d)"
+              % (v, g.partner_type))
+        save_anywhere(r)
+        check(TESTER in newest_entry(r.cards).get("raised", []), "the record lists the tester as raised (%s)"
+              % newest_entry(r.cards).get("raised"))
+        r = repack(r, a, "raised_missing_pack_none", SAVE_ANYWHERE, {}, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the session with no packs filled the arena")
+        f.enter()
+        check(g.partner_type == GREYMON and not r.counters().get("content.save.refused"),
+              "Continue loaded, not refused: the partner is Greymon (%d)" % g.partner_type)
+        s0, _rec = save_anywhere(r)
+        e = newest_entry(r.cards)
+        check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and TESTER in e.get("raised", []),
+              "the save made without the pack still lists %s as raised (%s)" % (TESTER, e.get("raised")))
+        r = repack(r, a, "raised_missing_pack_back", SAVE_ANYWHERE, {"dw.test": TEST_PACK}, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the session with the pack back filled the arena")
+        f.enter()
+        check(raised(r, TESTER) == 1, "with the pack back the tester is raised (%s)" % raised(r, TESTER))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "raised_missing_pack")
+
+
 # ---- the end-to-end proof (Task 10): the test pack loads, evolves in and out, fights; a broken folder is refused ------
 from field_drive import IS_SCRIPT_PAUSED, PARTNER_STATS, PARTNER_ANIM   # noqa: E402
 from verify_roster_training import idle   # noqa: E402
@@ -3010,7 +3160,8 @@ def main():
                                      "stock_reads_card", "missing_pack", "record_mismatch", "record_unreadable",
                                      "versus", "vars", "load", "evolve_in", "evolve_out", "fight", "bad_folder",
                                      "roster_parity", "partner_unbound", "moves_drop", "boot_state", "refusal_state",
-                                     "activation_fail", "unreadable_pack"))
+                                     "activation_fail", "unreadable_pack", "raised", "raised_missing_pack",
+                                     "raised_savestate"))
     ap.add_argument("--roster", action="store_true")
     ap.add_argument("--baseline", default=None, help="chooser_parity: an earlier run's chooser_parity.json to compare")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
@@ -3034,7 +3185,8 @@ def main():
                 "vars": vars_mode, "load": load, "evolve_in": evolve_in, "evolve_out": evolve_out, "fight": fight,
                 "bad_folder": bad_folder, "roster_parity": roster_parity, "partner_unbound": partner_unbound,
                 "moves_drop": moves_drop, "boot_state": boot_state, "refusal_state": refusal_state,
-                "activation_fail": activation_fail, "unreadable_pack": unreadable_pack}[a.mode](a)
+                "activation_fail": activation_fail, "unreadable_pack": unreadable_pack, "raised": raised_mode,
+                "raised_missing_pack": raised_missing_pack, "raised_savestate": raised_savestate}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

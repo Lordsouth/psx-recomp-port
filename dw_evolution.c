@@ -106,11 +106,12 @@ int32_t dw_evo_fresh_target(int32_t current, int32_t fallthrough) {
     return v;
 }
 
-/* hasDigimonRaised(EVOLUTION_STATS_GAINS[t].targetDigimon), as the stock code asks it. A pack Digimon is never raised:
- * the card's raised flags are by byte value, and a slot's value is not the same in the next session. */
+/* hasDigimonRaised(EVOLUTION_STATS_GAINS[t].targetDigimon), as the stock code asks it. A pack Digimon, bound or not,
+ * by its key's place in the per-save raised set (the card's flags are by byte value, and a slot's value is not the
+ * same in the next session). */
 static int raised_of(const DwEvoCandidate* c) {
     if (c->entry)
-        return 0;
+        return dw_key_raised(c->entry);
     return dw_species_raised((uint32_t)(int32_t)rd16(GAINS + (uint32_t)c->target * CONTENT_STRIDE_EVO_GAINS + GAINS_TARGET));
 }
 

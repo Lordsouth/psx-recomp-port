@@ -79,6 +79,14 @@ int32_t dw_evo_fresh_target(int32_t current, int32_t fallthrough);
 /* hasDigimonRaised, as whichever implementation is live (dw_roster_flags.c). */
 int dw_species_raised(uint32_t species);
 void dw_species_set_raised(uint32_t species, int on);
+/* The per-save raised set (dw_content.cpp, spec 3), by registry_index: a pack Digimon's slot entry index
+ * (content_slots.h), or stock 63-65's bit (dw_content_raised_index). Out of range or no arena: 0, nothing set. */
+int dw_key_raised(uint32_t registry_index);
+void dw_key_set_raised(uint32_t registry_index, int on);
+/* The set's index for a species whose flag the set keeps: a slot value (180-254: its entry, 0 when unbound) and, with
+ * the roster off, stock 63-65. -1 for every other species, which keeps its trigger, and when the arena is not filled
+ * this session (1.5, dw.core off): then everything is as before. */
+int dw_content_raised_index(uint32_t species);
 
 /* The four replacements (dw_evolution.c): function overrides under dw.content. */
 #define DW_FN_FRESH 0x800E2544u      /* getFreshEvolutionTarget */

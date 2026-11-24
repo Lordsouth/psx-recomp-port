@@ -59,6 +59,12 @@
  * refuses the compiled body, and the replacement hook -- which lives inside
  * that body -- would never run.
  *
+ * THE CONTENT SYSTEM'S SET (Part 2, spec 3). A slot value (180-254: a pack Digimon this session) and, with the roster
+ * off, stock 63-65 keep their flag by key in the per-save raised set (dw_content.cpp, dw_content_raised_index), not
+ * in a trigger: a slot value names another Digimon next session, and 63-65's stock band 0x23F-0x241 is Jijimon's
+ * announcements. So both hooks also act with the roster off for those species, and only those; every other species,
+ * and everything when the arena is not filled (1.5, dw.core off), is as above. One owner per hooked function: this.
+ *
  * KNOWN MIGRATION WRINKLE, worth stating plainly. A save made before this fix
  * has story flags already set by the old aliasing. This does not clear them:
  * those announcements stay skipped, and the species raised under the old
@@ -113,49 +119,51 @@ static uint32_t dw_trigger_byte(int32_t id, uint8_t* mask) {
 }
 
 static int dw_set_digimon_raised(struct CPUState* cpu, uint32_t address) {
-    int32_t id;
-    uint32_t addr;
-    uint8_t mask = 0;
     (void)address;
-    if (!dw_roster_active())
+    if (!dw_roster_active() && dw_content_raised_index(cpu->gpr[4]) < 0)
         return 0;                          /* vanilla: run the stock body */
-    id = dw_raised_trigger(cpu->gpr[4]);   /* $a0 = species */
-    addr = dw_trigger_byte(id, &mask);
-    if (addr)
-        psx_mod_write_byte(addr, (uint8_t)(psx_mod_read_byte(addr) | mask));
+    dw_species_set_raised(cpu->gpr[4], 1); /* $a0 = species */
     cpu->gpr[2] = 0;                       /* void in the decompilation */
     cpu->pc = cpu->gpr[31];
     return 1;
 }
 
-/* hasDigimonRaised as the game answers it right now: this file's bank with
- * the roster on, else the stock isTriggerSet((species + 0x200) & 0xFFFF)
- * (0x800FF824 -> 0x8010643C, which returns 1 or 0). Read-only; the
- * Evolution Guide's chooser model (dw_evolution.c) shares it. */
+/* hasDigimonRaised as the game answers it right now: the content system's set
+ * for its species, else this file's bank with the roster on, else the stock
+ * isTriggerSet((species + 0x200) & 0xFFFF) (0x800FF824 -> 0x8010643C, which
+ * returns 1 or 0). Read-only; the Evolution Guide's chooser model
+ * (dw_evolution.c) shares it. */
 int dw_species_raised(uint32_t species) {
     uint8_t mask = 0;
-    const int32_t id = dw_roster_active()
+    const int key = dw_content_raised_index(species);
+    const int32_t id = key >= 0 ? -1 : dw_roster_active()
         ? dw_raised_trigger(species)
         : (int32_t)((species + DW_STOCK_BASE) & 0xFFFFu);
     const uint32_t addr = dw_trigger_byte(id, &mask);
+    if (key >= 0)
+        return dw_key_raised((uint32_t)key);
     return (addr && (psx_mod_read_byte(addr) & mask)) ? 1 : 0;
 }
 
-/* Sets or clears the flag dw_species_raised reads, through the same mapping. For
- * tools/verify_content.py chooser_parity, which saves and restores the bytes. */
+/* Sets or clears the flag dw_species_raised reads, through the same mapping: the
+ * set hook, and tools/verify_content.py chooser_parity, which saves and restores
+ * the bytes. */
 void dw_species_set_raised(uint32_t species, int on) {
     uint8_t mask = 0;
-    const int32_t id = dw_roster_active()
+    const int key = dw_content_raised_index(species);
+    const int32_t id = key >= 0 ? -1 : dw_roster_active()
         ? dw_raised_trigger(species)
         : (int32_t)((species + DW_STOCK_BASE) & 0xFFFFu);
     const uint32_t addr = dw_trigger_byte(id, &mask);
-    if (addr)
+    if (key >= 0)
+        dw_key_set_raised((uint32_t)key, on);
+    else if (addr)
         psx_mod_write_byte(addr, (uint8_t)(on ? psx_mod_read_byte(addr) | mask : psx_mod_read_byte(addr) & ~mask));
 }
 
 static int dw_has_digimon_raised(struct CPUState* cpu, uint32_t address) {
     (void)address;
-    if (!dw_roster_active())
+    if (!dw_roster_active() && dw_content_raised_index(cpu->gpr[4]) < 0)
         return 0;
     cpu->gpr[2] = (uint32_t)dw_species_raised(cpu->gpr[4]);
     cpu->pc = cpu->gpr[31];

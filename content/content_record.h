@@ -2,7 +2,7 @@
  * beside a memory card, <card>.content.toml. Host code only (no guest memory), so content_check_test round-trips it
  * offline (tools/test_content_check.py). Nothing here throws.
  *
- *   format = 2
+ *   format = 3                   a format 2 record (before raised) reads as entries with none; other formats do not
  *   [[save]]                     one entry per save, at most CONTENT_RECORD_PER_SLOT per slot
  *   slot = <0-14>                the card file's slot digit
  *   checksum = <u32>             the checksum word the game stored in the payload (+4FC)
@@ -13,10 +13,12 @@
  *   pstat4 = { key, stand_in }   pstat5 = { key, stand_in }
  *   registrations = ["<index> <key> <stand-in> <3 slots hex> <hash hex>"]
  *   vars = ["<pack> <name> <value>"]
+ *   raised = ["<key>"]           the pack Digimon (and stock 63-65) the save has raised, sorted, at most
+ *                                CONTENT_RECORD_RAISED_MAX; a key whose pack is missing is kept as it is
  *
  * THE CAPS. Fifteen slots of CONTENT_RECORD_PER_SLOT worst-case entries (64 packs of 64-character ids, a partner and two
- * pstats with 128-character keys, 40 registrations, 128 variables) fit both caps; a file past them is unreadable, and
- * an unreadable record is never written over (content_saves.cpp). */
+ * pstats with 128-character keys, 40 registrations, 128 variables, 256 raised keys) fit both caps; a file past them is
+ * unreadable, and an unreadable record is never written over (content_saves.cpp). */
 #pragma once
 #include "content_schema.h"
 
@@ -24,10 +26,11 @@
 #include <string>
 #include <vector>
 
-#define CONTENT_RECORD_FORMAT 2
+#define CONTENT_RECORD_FORMAT 3
 #define CONTENT_RECORD_PER_SLOT 4                /* the newest save and the three before it */
-#define CONTENT_RECORD_MAX_BYTES (2 * 1024 * 1024)  /* the worst full card is about 1.6 MiB */
-#define CONTENT_RECORD_FILE_ITEMS 16384             /* the worst full card is 15,182 */
+#define CONTENT_RECORD_MAX_BYTES (4 * 1024 * 1024)  /* the worst full card is about 3.5 MiB */
+#define CONTENT_RECORD_FILE_ITEMS 32768             /* the worst full card is 30,542 */
+#define CONTENT_RECORD_RAISED_MAX CONTENT_TOML_ITEMS  /* 256: the most one TOML list may hold */
 
 struct RecordPlace {
     std::string key;     /* empty: the place held no slot value */
@@ -46,8 +49,10 @@ struct RecordEntry {
     RecordPlace partner, pstat4, pstat5;
     std::vector<RecordReg> regs;
     std::vector<std::string> vars;
+    std::vector<std::string> raised;  /* keys */
     bool empty() const {
-        return partner.key.empty() && pstat4.key.empty() && pstat5.key.empty() && regs.empty() && vars.empty();
+        return partner.key.empty() && pstat4.key.empty() && pstat5.key.empty() && regs.empty() && vars.empty() &&
+               raised.empty();
     }
 };
 

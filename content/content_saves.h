@@ -8,7 +8,8 @@
  * THE RECORD sits beside the card, <card>.content.toml (card1.mcd -> card1.content.toml; its format and caps:
  * content_record.h). It is keyed by save slot, by the checksum word the game stored in the payload (+4FC) and by an
  * FNV-1a of the payload (a byte sum alone collides), and holds the pack set the save was made with, the key
- * of every place a stand-in stands for (with the stand-in and the true move slots), and the pack variables. It is
+ * of every place a stand-in stands for (with the stand-in and the true move slots), the pack variables and the raised
+ * keys (the arena's raised set, dw_content.cpp; one this session cannot set is kept for the next save). It is
  * written at the sync after each save's MemCardWriteFile (a function override on MemCardSync), keeping the slot's
  * three entries before it too: up to three card writes in a row that fail, or a crash anywhere in between, leave the
  * card holding one of those saves, and each finds its own entry (a fourth loses the oldest). No slot value and no variable, and no entry before for that slot: nothing is written. A
@@ -37,6 +38,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct CPUState;
 
@@ -65,6 +67,12 @@ int content_load_check(struct CPUState* cpu);     /* createSavegameChecksum over
 int content_load_error(struct CPUState* cpu);     /* setMemoryCardReadError override: 1 = handled */
 void content_load_restore(uint32_t payload);      /* loadSavegame entry */
 void content_versus(uint32_t buffer);             /* countRegisteredDigimon entry: Versus mode's copied registrations */
+
+/* The per-save raised set by key (dw_content.cpp; the bits: dw_evolution.h dw_key_raised). Guest memory. */
+std::vector<std::string> dw_content_raised_keys();       /* the keys set, for a save's record entry */
+bool dw_content_raise_key(const std::string& key);       /* false: no such Digimon in this session (a missing pack) */
+void dw_content_raised_clear();                          /* a load or new game: only that save's keys */
+int dw_content_key_raised(const std::string& key);       /* hasDigimonRaised for a Digimon key: 1 or 0 */
 
 /* The save, load and refusal lines, from byte `from` (the `content save log` command). Any thread. */
 std::string content_save_log(size_t from);

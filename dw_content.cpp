@@ -563,6 +563,27 @@ int bind_key(const std::string& key, std::string* why) {
     return slot_bind(g_slots, e, why);
 }
 
+/* ---- the per-save raised set (spec 3; dw_evolution.h dw_key_raised) ---------------------------------------------
+ * One bit a key in the arena (gen_content_core.py RAISED_SET), so savestates and rewind carry it: bit i is the pack
+ * Digimon of slot entry index i (key order, fixed for the session), then stock 63-65, which the roster off keeps here,
+ * never in their trigger band (it aliases Jijimon's announcements). Cleared at the fill and at every load or new game;
+ * a save's record entry lists the keys (content_saves.cpp). */
+constexpr uint32_t RAISED = A + CONTENT_OFF_RAISED_SET;
+constexpr uint32_t RAISED_STOCK = 1 + CONTENT_LAUNCH_MAX_PACKS * CONTENT_PACK_MAX_FOLDERS;  /* stock 63's bit */
+constexpr uint32_t RAISED_BITS = CONTENT_ROWS_RAISED_SET * 8;
+static_assert(RAISED_STOCK + 3 <= RAISED_BITS, "the set holds every entry a launch can load, then stock 63-65");
+
+void raised_clear() {
+    for (uint32_t i = 0; i < CONTENT_ROWS_RAISED_SET; ++i) psx_mod_write_byte(RAISED + i, 0);
+}
+
+/* A Digimon key's bit: stock 63-65 or a pack Digimon; 0 for any other key. */
+uint32_t raised_index(const std::string& key) {
+    const int s = stock_id(key);
+    if (s >= 63 && s <= 65) return RAISED_STOCK + (uint32_t)(s - 63);
+    return s < 0 ? entry_index_of(key) : 0;
+}
+
 /* Every override of stock content, applied or refused whole; the lines go to the report. A pack Digimon's overrides
  * apply when its slot is bound. */
 std::vector<std::string> apply_overrides() {
@@ -644,6 +665,7 @@ void fill_wide_paths() {
 void fill() {
     /* The tables and the slots: a fill (boot, or a block from another pack set) starts with nothing bound. */
     for (uint32_t o = 0; o < CONTENT_OFF_REGISTRY_HASH; o += 4) psx_mod_write_word(A + o, 0);
+    raised_clear();  /* its bits name this pack set's entries */
 #define EXE_TABLE(T, rows) copy_guest(A + CONTENT_OFF_##T, CONTENT_SRC_##T, (rows) * CONTENT_STRIDE_##T)
     EXE_TABLE(EVO_REQ, CONTENT_N_STOCK);
     EXE_TABLE(RAISE, CONTENT_N_STOCK);
@@ -1083,6 +1105,8 @@ void evo_tick(struct CPUState* cpu, uint32_t) {
     for (uint32_t i = 0; i < 0x30; ++i) keep_para[i] = psx_mod_read_byte(PARA + 0x28 + i);
     for (uint32_t i = 0; i < 8; ++i) keep_moves[i] = psx_mod_read_byte(P_MOVES + i);
     for (uint32_t i = 0; i < 100; ++i) keep_trig[i] = psx_mod_read_byte(trig + i);
+    std::vector<uint8_t> keep_raised(CONTENT_ROWS_RAISED_SET);  /* dw_species_set_raised writes 63-65 there */
+    for (uint32_t i = 0; i < CONTENT_ROWS_RAISED_SET; ++i) keep_raised[i] = psx_mod_read_byte(RAISED + i);
     const uint32_t v0_was = cpu->gpr[2];
     std::string out;
     for (size_t at = 0; at + EVO_STATE <= q.size(); at += EVO_STATE) {
@@ -1119,6 +1143,7 @@ void evo_tick(struct CPUState* cpu, uint32_t) {
     for (uint32_t i = 0; i < 0x30; ++i) psx_mod_write_byte(PARA + 0x28 + i, keep_para[i]);
     for (uint32_t i = 0; i < 8; ++i) psx_mod_write_byte(P_MOVES + i, keep_moves[i]);
     for (uint32_t i = 0; i < 100; ++i) psx_mod_write_byte(trig + i, keep_trig[i]);
+    for (uint32_t i = 0; i < CONTENT_ROWS_RAISED_SET; ++i) psx_mod_write_byte(RAISED + i, keep_raised[i]);
     cpu->gpr[2] = v0_was;
     std::lock_guard<std::mutex> lock(g_evo_mu);
     g_evo_answers = out;
@@ -1213,6 +1238,10 @@ int content_command(const char* args, char* reply, int cap) {
                 for (const auto& [f, ov] : e->overrides) out += "override " + f + " = " + toml::format(ov.value) + " (" + ov.pack + ")\n";
             }
             if (out.empty()) out = g_stock.keys.count(arg) ? arg + " is stock content\n" : "unknown key " + arg + "\n";
+        } else if (verb == "raised" && !arg.empty()) {  /* hasDigimonRaised for a species, or for a Digimon key */
+            const bool number = arg.size() <= 3 && arg.find_first_not_of("0123456789") == std::string::npos;
+            out = std::to_string(number ? dw_species_raised((uint32_t)std::stoul(arg)) : dw_content_key_raised(arg));
+            out += "\n";
         } else if (verb == "evo") {
             out = evo_command(arg);
         } else if (verb == "save" && arg == "log") {
@@ -1230,7 +1259,8 @@ int content_command(const char* args, char* reply, int cap) {
                 out = content_save_flags(false);
             }
         } else {
-            out = "usage: report [from] | keys [from] | get <key> | evo [+<states> | run | @<from>] | "
+            out = "usage: report [from] | keys [from] | get <key> | raised <species | key> | "
+                  "evo [+<states> | run | @<from>] | "
                   "slot [bind <key>... | place <stock type> <key> | place off | log [from]] | "
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set]\n";
         }
@@ -1347,6 +1377,62 @@ int dw_content_slot_bind_entry(uint32_t entry) { return g_active && g_filled ? c
 
 void dw_content_slot_ref(int32_t value, int delta) {
     if (g_active && g_filled && value >= 0 && value < (int32_t)CONTENT_N_ROWS) content_slot_ref((uint8_t)value, delta);
+}
+
+/* The raised set (above): guest memory only, so the hooks' path holds no string, allocation or exception. */
+int dw_key_raised(uint32_t i) {
+    if (!g_active || !g_filled || !i || i >= RAISED_BITS) return 0;
+    return psx_mod_read_byte(RAISED + i / 8) >> (i & 7) & 1;
+}
+
+void dw_key_set_raised(uint32_t i, int on) {
+    if (!g_active || !g_filled || !i || i >= RAISED_BITS) return;
+    const uint8_t b = psx_mod_read_byte(RAISED + i / 8), m = (uint8_t)(1u << (i & 7));
+    psx_mod_write_byte(RAISED + i / 8, (uint8_t)(on ? b | m : b & ~m));
+}
+
+int dw_content_raised_index(uint32_t s) {
+    if (!g_active || !g_filled) return -1;
+    if (s >= 63 && s <= 65 && !dw_roster_active()) return (int)(RAISED_STOCK + s - 63);
+    if (s < CONTENT_N_STOCK || s >= CONTENT_N_ROWS) return -1;
+    /* the slot row's entry index; 0: unbound */
+    return (int)psx_mod_read_word(A + CONTENT_OFF_SLOT_TABLE + (s - CONTENT_N_STOCK) * CONTENT_SLOT_ROW);
+}
+
+int dw_content_key_raised(const std::string& key) {
+    const int s = stock_id(key);
+    return s >= 0 ? dw_species_raised((uint32_t)s) : dw_key_raised(entry_index_of(key));
+}
+
+/* content_saves.cpp's side: the keys set, a key set by name (false: no such Digimon this session), the clear. */
+std::vector<std::string> dw_content_raised_keys() {
+    std::vector<std::string> out;
+    if (!g_active || !g_filled) return out;
+    for (uint32_t i = 1; i < RAISED_BITS; ++i) {
+        if (!(i & 7) && !psx_mod_read_byte(RAISED + i / 8)) {
+            i += 7;
+            continue;
+        }
+        if (!dw_key_raised(i)) continue;
+        if (i >= RAISED_STOCK) {  /* no disc catalog: no stock name, so the bit is not listed */
+            const size_t s = 63 + (i - RAISED_STOCK);
+            if (s < g_stock.digimon.size()) out.push_back(STOCK_DIGIMON + g_stock.digimon[s]);
+        } else if (i <= g_entries.size()) {
+            out.push_back(g_entries[i - 1]->key);
+        }
+    }
+    return out;
+}
+
+bool dw_content_raise_key(const std::string& key) {
+    const uint32_t i = raised_index(key);
+    if (!i || !g_active || !g_filled) return false;
+    dw_key_set_raised(i, 1);
+    return true;
+}
+
+void dw_content_raised_clear() {
+    if (g_active && g_filled) raised_clear();
 }
 
 PSX_MOD_CONSTRUCTOR(dw_content_register) {

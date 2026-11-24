@@ -43,6 +43,10 @@ ARENA, ARENA_SIZE = 0x9F000000, 0x28000          # INTERNALS 3.6 decision 4: one
 N_ROWS, N_STOCK = 255, 180
 N_SLOTS = N_ROWS - N_STOCK
 PARTNER_BUFFER = 0x18800                         # the largest model the partner buffer holds
+# The per-save raised set, one bit a key: bit 0 unused, bits 1..16384 a pack Digimon's slot entry index (at most
+# content_registry.h's CONTENT_LAUNCH_MAX_PACKS x CONTENT_PACK_MAX_FOLDERS entries load; dw_content.cpp asserts it),
+# then stock 63-65. A load-time limit, the same block for every pack set.
+RAISED_BITS = 1 + 64 * 256 + 3
 
 # ---- the layout -------------------------------------------------------------------------------------------------
 # (name, row bytes, rows). The roster's small tables come first, below 0x8000, so their %hi stays 0x9F00: the roster's
@@ -67,6 +71,7 @@ REST = [
     ("REGISTRY_HASH", 32, 1),
     ("PACK_VARS", 4, 1024),           # Task 9
     ("EVL_SHARDS", PARTNER_BUFFER * 6 // 8, 1),   # see shard_bound()
+    ("RAISED_SET", 1, (RAISED_BITS + 7) // 8),     # Part 2 Task 3: last, so no offset before it moves
 ]
 
 
