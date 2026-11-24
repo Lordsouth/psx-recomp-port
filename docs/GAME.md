@@ -19,6 +19,8 @@ It describes layouts and rules and gives single values where a rule needs them. 
 | `[Vice]` | From Vicen04's repo, not rechecked. |
 | `[inferred]` | Worked out from other facts, not read directly. |
 | `[not run]` | Read in code but never exercised in the game. |
+| `[decomp]` | Read in the decompilation; the same as a bare `src/` path, written out where a section mixes sources. |
+| `[run, read from frames]` | Seen in a run's screenshots or by hand over the debug harness, but not asserted by any test. |
 
 A tag covers the sentence in front of it. A claim that a check refuted is not written as fact; section 12.4 lists the ones most likely to be repeated. Outside pages were read through a summarising model, so anything that mattered was rechecked against the decomp or the disc, and the rest carries its project's tag.
 
@@ -1973,49 +1975,54 @@ paged chart and move pages. Positions are pixels of the 320x240 frame. The 1.5 f
 `dw.1_5` ticked on the `hdb-rewind` card (partner Veemon; of triggers 512-799 only 0x280, energy, and 0x2D4, 1.5's
 raised flag for Veemon, are set), driven over the debug harness, first by hand (port 10101) and then recorded by
 `tools/verify_chart.py --mode measure15` (ports 10102, 10103) [run 2026-11-24, frames from the `screenshot` command].
-GAME.md had no menu section before this one.
+In this section a plain `[run]` is asserted by that tool; `[run, read from frames]` was read from the screenshots or
+seen by hand and is not asserted; `[run, printed]` is printed by the tool but not checked. GAME.md had no menu section
+before this one.
 
 ### 16.1 The stock chart
 
 - **Reaching it.** Field menu item 3 (Player), then Right to the Chart tab: `PLAYER_MENU_STATE` (`0x80134D37`) 1,
   `MENU_STATE` (`0x80134D34`) 1. X gives the grid the cursor (`MENU_STATE` 2); Triangle gives it back to the tab row;
-  X on a raised box opens the detail box (`MENU_STATE` 3) and Triangle closes it (`src/main/game_menu.c:1873-2040`).
+  X on a raised box opens the detail box (`MENU_STATE` 3) and Triangle closes it (`src/main/game_menu.c:1873-2040`)
+  [decomp].
 - **Grid.** Cursor `CHART_SELECTED_COLUMN` (`0x80134D42`, 0-8) and `CHART_SELECTED_ROW` (`0x80134D44`). Columns 0 and
   1 (Baby, In-Training) step by 2 rows (rows 0, 2, 4, 6); column 2 (Rookie) has rows 0-8; 3-6 (Champion) 0-7, 0-6,
   0-6, 0-6; 7-8 (Ultimate) 0-7, 0-6 (`:1925-1958`). That is 4 + 4 + 9 + 29 + 15 = 61 boxes, `EVO_CHART_BOXES`' 61
   rows {i16 x, i16 y, u8 u, v, clut, pad} (`:853`); the draw loops run to 0x3E. Cursor x is `0x1C + 0x25c` for
   columns 0-2, `0x8B + 0x18(c-3)` for 3-6 and `0xF8 + 0x18(c-7)` for 7-8; y is `0x2B + 0x13 row`; a box sits at cursor
-  x + 2 (`:1969-1987`). The cursor frame is 22x20 px, at (27, 42) on box (0, 0) [run].
+  x + 2 (`:1969-1987`) [decomp]. The cursor frame is 22x20 px, at (27, 42) on box (0, 0) [run, read from frames].
 - **Ids.** `CHART_SELECTED_DIGIMON` (`0x80134D40`) is the matching row's index + 1; since row i is species i + 1, it
   doubles as the species. A box draws its icon, and opens its detail box, only when `hasDigimonRaised(i + 1)`
-  (`:1989`, `:3394-3395`); the icon blinks (u + 16) while selected.
+  (`:1989`, `:3394-3395`); the icon blinks (u + 16) while selected [decomp].
 
 ### 16.2 1.5's chart: four pages and a page button
 
-- **Page 1 is the stock chart**, box for box: the same 61 boxes at the same places, the same cursor x and y, ids 1-61,
-  icons only for raised species (all 61 drew with triggers 512-799 set in RAM, none on the card as it is) [run]. 1.5's
-  table at `0x801215D4` holds the stock 61 rows; its rows 61-139 are parked at (-146, -67) except row 113 at (621, 62)
-  with a last byte of 2 [run: read from RAM]. Pages 2-4 do not come from that table; where they come from was not
-  located.
+- **Page 1 is the stock chart**, box for box: the same 61 boxes, ids 1-61, and the stock rows per column but one
+  (below) [run]; at the same places, with icons only for raised species (all 61 drew with triggers 512-799 set in RAM,
+  none on the card as it is) [run, read from frames]. 1.5's table at `0x801215D4` holds the stock 61 rows; its rows
+  61-139 are parked at (-146, -67) except row 113 at (621, 62) with a last byte of 2 [run, read from RAM by hand]. Pages
+  2-4 do not come from that table; where they come from was not located.
 - **One cursor difference on page 1:** column 4 (the second Champion column) has 7 boxes, and the decomp stops its
   cursor at row 6 (`src/main/game_menu.c:1948-1956`; no stock run compared), but 1.5 lets it down to row 7, under the
   last box, where no box is (id 385) [run].
 - **The page button.** A two-line label, "GO TO" over "PAGE n" (n the next page; "PAGE 1" on page 4), under the Baby
-  column. Its cursor frame is 38x20 px at (22, 199)-(59, 218), wider than a box's frame. The cursor reaches it by
-  moving Down past the last box of column 0; it is cursor row 8 on every page (on page 1 Down from row 6). From it, Up
-  goes to the last box of column 0 and Right to the last box of column 1 ((1, 6) on page 1); Left and Down stay (Up
-  and Right were tested on page 1 only). While on it `CHART_SELECTED_DIGIMON` reads 385, the "no box" value. Its text
-  is white with a dark outline, at (24, 201)-(56, 215) on every page.
-- **Turning.** X on the button turns to the next page, 1 -> 2 -> 3 -> 4 -> 1, and the cursor stays on the button.
-  There is no way back but round. L1, R1, L2, R2, Select, Start, Square and Circle do nothing. The page is a byte at
-  `0x801228E0` (0-3), found by a RAM diff across one turn [run].
-- **Keeping the page.** Triangle to the tab row and X back keeps the page and the cursor. Another tab and back, or
-  closing and reopening the menu (it opens on the Player tab), comes back on page 1 with the cursor at (0, 0); the byte
-  itself is not cleared on close (it read 1 after closing on page 2) [run].
+  column. Its cursor frame is 38x20 px at (22, 199)-(59, 218), wider than a box's frame; its text is white with a dark
+  outline, at (24, 201)-(56, 215) on every page [run, read from frames]. The cursor reaches it by moving Down past the
+  last box of column 0; it is cursor row 8 on every page (on page 1 Down from row 6), and while on it
+  `CHART_SELECTED_DIGIMON` reads 385, the "no box" value [run]. From it, Up goes to the last box of column 0 and Right
+  to the last box of column 1, (1, 6) [run, page 1 only]; Left and Down stay [run, read from frames].
+- **Turning.** X on the button turns to the next page, 1 -> 2 -> 3 -> 4 -> 1, and the cursor stays on the button; L1,
+  R1, L2, R2, Select and Start do not turn it (checked on page 1); the page is a byte at `0x801228E0` (0-3) [run]. There
+  is no way back but round. Square and Circle do nothing either, and the byte was found by a RAM diff across one turn
+  [run, read from frames].
+- **Keeping the page.** Triangle to the tab row and X back keeps the page; another tab and back comes back on page 1
+  with the cursor at (0, 0) [run]. The first keeps the cursor too; closing and reopening the menu (it opens on the
+  Player tab) also comes back on page 1, though the byte itself is not cleared on close (it read 1 after closing on
+  page 2) [run, read from frames].
 - **How a page looks.** Each level is a coloured band as on page 1 (Baby pink, In-Training purple, Rookie blue,
   Champion green, Ultimate orange), boxes top-aligned in it. In every band the columns are 24 px apart, between bands
-  37 px; rows are 19 px apart and the first cursor frame top is y 42 on every page. Cursor frame left x by column, and
-  rows per column [run, cursor walked over every cell]:
+  37 px; rows are 19 px apart and the first cursor frame top is y 42 on every page. Cursor frame left x by column [run,
+  read from frames] and rows per column [run, cursor walked over every cell]:
 
 | Page | Bands (columns) | Frame left x, columns 0-8 | Rows per column |
 |---|---|---|---|
@@ -2026,9 +2033,11 @@ GAME.md had no menu section before this one.
 
   Page 1's x are the stock formula's (cursor x - 1). On pages 2-4 columns 0 and 1 step by one row, not two. On every
   page a box's 16x16 grey interior starts 3 px right of and 1 px below its cursor frame (page 1: box (30, 43), frame
-  (27, 42)), inside an 18x18 border as stock draws it (`renderBorderBox(x - 1, y - 1, 0x12, 0x12, ...)`, `:3412`).
+  (27, 42)), inside an 18x18 border as stock draws it (`renderBorderBox(x - 1, y - 1, 0x12, 0x12, ...)`, `:3412`)
+  [run, read from frames].
 - **Bands.** As `renderBorderBox(x, y, w, h)` rectangles, read from the frames (fill colour as drawn, border 1 px
-  outside it). Page 1's match stock's five calls exactly (`:3416-3425`), so the reading method holds:
+  outside it) [run, read from frames]. Page 1's match stock's five calls exactly (`:3416-3425`), so the reading method
+  holds:
 
 | Page | Bands: x, y, w, h (fill) |
 |---|---|
@@ -2043,42 +2052,50 @@ GAME.md had no menu section before this one.
   used); Champion 12 (two columns used). Page 3 is 64 empty boxes. Page 4 holds four boxes with ids 216-219, each
   named Angewomon (level 5) in 1.5's table, in the Ultimate band's first column; the red band is empty and 1.5's table
   has no species above level 5. Glimmeta (183, level 5) has no box. Empty boxes resolve to ids 223-383 counting down
-  (one, id 240, reads "Renamon"): fillers, not species.
-- **Raised.** Page 2 draws every icon and opens every detail box on a card where none of those species' flags is set,
-  and still does with Veemon's flag (0x2D4) cleared. Page 4's Angewomon boxes draw nothing and refuse X even with
-  every trigger 512-799 set [run]. What 1.5 tests for pages 2-4 was not found: there is no MIPS disassembler in the
-  toolchain, and the bits `0x262 + species` would name for these ids lie past the 800 triggers and read 0.
+  (one, id 240, reads "Renamon"): fillers, not species [run, printed]. That the id-383 box draws an icon is [run,
+  read from frames].
+- **Raised.** On the card as it is, X on page 2's Pabumon opens its detail box and X on page 4's first Angewomon is
+  refused [run]. Page 2 draws every icon and opens every detail box although none of those species' flags is set, and
+  still does with Veemon's flag (0x2D4) cleared; page 4's Angewomon boxes draw nothing and refuse X even with every
+  trigger 512-799 set [run, read from frames]. What 1.5 tests for pages 2-4 was not found: there is no MIPS
+  disassembler in the toolchain, and the bits `0x262 + species` would name for these ids lie past the 800 triggers
+  and read 0.
 - **Detail box.** X on a page-2 Digimon opens 1.5's "Tree" box: from-boxes left, into-boxes right, joined by lines,
-  level and name along the bottom [run].
-- The "X Select" hint is hidden on page 2, where the Rookie band covers its place, and shown on 1, 3 and 4.
+  level and name along the bottom [run, read from frames].
+- The "X Select" hint is hidden on page 2, where the Rookie band covers its place, and shown on 1, 3 and 4 [run, read
+  from frames].
 
 ### 16.3 1.5's Tech screen and its second page
 
 - **Stock.** Field menu item 2 (Digimon), Right to the Tech tab (`DIGIMON_MENU_STATE` `0x80134D36` 1), X: the grid
   has the cursor at `MENU_STATE` 6. `MOVE_SELECT_BOX_X` (`0x80134D3A`) runs 0x73-0xF1 in steps of 0x12 (8 columns),
   `MOVE_SELECT_BOX_Y` (`0x80134D38`) 0x6F-0xC9 in steps of 0xF (7 rows, one per element); X equips or unequips, Square
-  opens Tech help (`MENU_STATE` 7) (`src/main/game_menu.c:1740-1806`). The cursor frame is 16x16 px at (box x + 1,
-  box y) [run].
+  opens Tech help (`MENU_STATE` 7) (`src/main/game_menu.c:1740-1806`) [decomp]. On 1.5 the grid has the cursor at
+  `MENU_STATE` 6 and Right stops at column 8 (0xF1) [run]. The cursor frame is 16x16 px at (box x + 1, box y) [run,
+  read from frames].
 - **1.5 adds a page label**, "Page n", under the "Techs" heading at the left (text at (18, 119)-(61, 129), in the
-  heading's yellow). Left from column 1, on any row, puts the cursor on it: `MOVE_SELECT_BOX` reads (-71, 166), the
-  grid frame goes away and the label blinks white and yellow. The row it came from is kept at `0x801223F2` (i16, the
-  box y). Up and Down there do nothing; Right goes back to column 1 on the kept row.
+  heading's yellow); while selected the grid frame goes away and the label blinks white and yellow [run, read from
+  frames]. Left from column 1 puts the cursor on it: `MOVE_SELECT_BOX` reads (-71, 166), and the row it came from is
+  kept at `0x801223F2` (i16, the box y); Right goes back to column 1 on the kept row [run, from row 4]. That it works
+  from any row, and that Up and Down there do nothing, is [run, read from frames].
 - **Turning.** X on the label toggles page 1 and page 2; the page is `0x801223F0` (0, 1) and `0x801223F4` holds the
-  number shown (1, 2), both found by a RAM diff across one toggle. L1, R1, L2, R2, Select, Start and Circle do nothing
-  on the grid [run].
+  number shown (1, 2); L1, R1, L2 and R2 do not turn it [run]. Both bytes were found by a RAM diff across one toggle,
+  and Select, Start and Circle do nothing on the grid either [run, read from frames].
 - **Page 2's layout** is page 1's: the same 8x7 grid, column numbers and element rows, the same Techset panel above
   and the same TECH DATA panel (it moves to the side away from the cursor, on both pages). On this card every page-2
-  cell is empty. What fills it, where 1.5 keeps the learned bits for its new techniques and whether one can be
-  equipped were not measured: no card here has learned a 1.5 technique. Static evidence only: 1.5 hooks `equipMove`,
-  `getEquippedSlot`, `hasMove`, `learnMove`, `renderDigimonMovesSelected` and `renderDigimonMoveBox`, listed with the
-  care-mistakes and font hooks under "Second tech page, care-mistakes display, fonts" in
-  `docs/investigations/2026-11-22-dw15-digimon-import.md` [code]; which hook does what was not read.
+  cell is empty [run, read from frames]. What fills it, where 1.5 keeps the learned bits for its new techniques and
+  whether one can be equipped were not measured: no card here has learned a 1.5 technique. Static evidence only: 1.5
+  hooks `equipMove`, `getEquippedSlot`, `hasMove`, `learnMove`, `renderDigimonMovesSelected` and
+  `renderDigimonMoveBox`, listed with the care-mistakes and font hooks under "Second tech page, care-mistakes
+  display, fonts" in `docs/investigations/2026-11-22-dw15-digimon-import.md` [code]; which hook does what was not
+  read.
 
 ### 16.4 Per-species small art on the stock disc
 
 Read from the stock image with `tools/extract_disc_file.py`'s reader; `tools/verify_chart.py --mode discart` prints the
-coverage below [disc 2026-11-24]. Stock 1-61 already have chart icons in `\ETCDAT\ETCTIM.BIN`; what matters for new
-chart pages is the roster's 63-114.
+coverage below [disc 2026-11-24]. Stock 1-61 already have chart icons, drawn from texture page 0x18, VRAM (512, 256)
+(`src/main/game_menu.c:3406`) [decomp], where the sixth TIM of `\ETCDAT\ETCTIM.BIN` (offset 41,280) is placed
+[disc]; that it is the one loaded there is [inferred]. What matters for new chart pages is the roster's 63-114.
 
 | Art | File and place | Format | Species it covers |
 |---|---|---|---|

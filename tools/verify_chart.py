@@ -4,8 +4,11 @@
 Mode `measure15` is the record of how Digimon World 1.5's chart pages and its second Tech page were measured for
 Part 2 (docs/GAME.md 16): with only `dw.1_5` ticked it opens the chart, walks the cursor over every cell of every
 page, reading the cursor and the box id the game resolves, turns the pages with the page button, and does the same
-for the Tech screen's page label. The values it checks are the ones GAME.md 16 states; a change in 1.5 or in the
-port's menus fails here first. Screenshots go to --out (keep it outside the repo).
+for the Tech screen's page label. It asserts only the facts GAME.md 16 tags plain [run]: cursor rows per column on
+each page, the page button's row and "no box" id, Up and Right from it (page 1), page turning and its wrap, the 61
+page-1 ids and column 4's extra row, the detail box refused (pages 1, 4) or opened (page 2) at (0, 0), keeping the
+page, and the Tech label's place, kept row and toggle. Box contents are printed and saved (chart15.json), not
+checked; geometry and colours are read from the screenshots it saves to --out (keep that outside the repo).
 
 Mode `discart` is the record of GAME.md 16.4: it reads the stock disc (read only) and prints which species have
 16x16 bracket portraits (STDTIM.BIN), versus portraits (16TAISEN.TIM), flat sprites (ALLTIM.TIM) and card art
@@ -60,6 +63,9 @@ def main():
         ap.error("--out is required for measure15")
     out = os.path.abspath(a.out)
     shutil.rmtree(out, ignore_errors=True)
+    if not os.path.exists(os.path.join(a.seed, "card1.mcd")):
+        print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
+        return 2
     os.makedirs(os.path.join(out, "cards", "dw15"))
     for n in ("card1.mcd", "card2.mcd"):
         if os.path.exists(os.path.join(a.seed, n)):
@@ -293,6 +299,7 @@ def discart(path):
         len(portraits), [t for t in range(1, 113) if t not in portraits]))
     print("STDTIM sheet 1 cells with art past 47 (not portraits; 113 and 114 would land on 48, 49): %s" %
           [c for c in range(48, 64) if cell(1, c)])
+    # 0x80052AE0 is where STD_REL and VS_REL load (GAME.md 10.2), so an overlay address minus it is a file offset.
     clut_rows = rel[0x8007A49C - 0x80052AE0:][:112]
     print("STD_DIGIMON_SPRITE_CLUT rows used: %s" % sorted(set(clut_rows)))
     flat = []
@@ -308,8 +315,8 @@ def discart(path):
     vcells = [c for c in range(64) if any(nib(vs, vio, vw // 2, (c % 8) * 32 + x, (c // 8) * 32 + y)
                                           for y in range(32) for x in range(32))]
     print("16TAISEN versus portraits: %d of 64 cells drawn (types 3-65 in cells 0-62, Machinedramon in 63)" % len(vcells))
-    t_addr = struct.unpack_from("<I", exe, 0x18)[0]
-    ids = [exe[0x8012FFD8 - t_addr + 0x800 + 4 * i] for i in range(66)]
+    t_addr = struct.unpack_from("<I", exe, 0x18)[0]          # PS-X EXE header: t_addr, the load address of the text
+    ids = [exe[0x8012FFD8 - t_addr + 0x800 + 4 * i] for i in range(66)]   # + 0x800: the header precedes the text
     print("CARD.ALL: %d TIMs; CARD_DATA ids in 1-61: %d, in 63-114: %s" % (
         sum(1 for i in range(66) if struct.unpack_from("<I", card, i * 28672)[0] == 0x10),
         len({i for i in ids if 1 <= i <= 61}), sorted({i for i in ids if 63 <= i <= 114})))
