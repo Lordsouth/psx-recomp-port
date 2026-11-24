@@ -231,6 +231,18 @@ int slurp(const fs::path& p, std::string* out) {
     return in.eof() || !in.fail() ? 1 : -1;
 }
 
+/* f renamed to <f>.unreadable (-2, -3... when taken), never written over: it may be all that is left of some keys.
+ * The new name, or "" with *err when it could not be moved. */
+std::string move_aside(const std::string& f, std::string* err) {
+    fs::path aside = fs::u8path(f + ".unreadable");
+    std::error_code ec;
+    for (int n = 2; fs::exists(aside, ec) && n < 1000; ++n) aside = fs::u8path(f + ".unreadable-" + std::to_string(n));
+    fs::rename(fs::u8path(f), aside, ec);
+    if (ec) return *err = ec.message(), std::string();
+    const auto u = aside.u8string();
+    return std::string(u.begin(), u.end());
+}
+
 /* A file text as entries: true, or false with *err. */
 bool parse_file(int got, const std::string& text, std::vector<RecordEntry>* out, std::string* err) {
     if (got < 0) return *err = "it cannot be read", false;
@@ -255,19 +267,10 @@ bool content_record_load(const std::string& path, std::vector<RecordEntry>* out,
         if (fs::exists(bak)) *err += "; its backup " + path + ".bak cannot be read either (" + berr + ")";
         return false;
     }
-    /* The bad file is moved aside, never written over (it may be all that is left of some keys). A missing one (a put
-     * back that did not finish) has nothing to move. */
-    std::string a;
-    if (got) {
-        fs::path aside = fs::u8path(path + ".unreadable");
-        std::error_code ec;
-        for (int n = 2; fs::exists(aside, ec) && n < 1000; ++n)
-            aside = fs::u8path(path + ".unreadable-" + std::to_string(n));
-        fs::rename(main, aside, ec);
-        if (ec) return *err += "; it could not be moved aside to use its backup: " + ec.message(), false;
-        const auto u = aside.u8string();
-        a = std::string(u.begin(), u.end());
-    }
+    /* The bad file is moved aside. A missing one (a put back that did not finish) has nothing to move. */
+    std::string a, mv;
+    if (got && (a = move_aside(path, &mv)).empty())
+        return *err += "; it could not be moved aside to use its backup: " + mv, false;
     std::string why;
     if (!replace_durable(main, btext, &why)) return *err += "; its backup could not be put back: " + why, false;
     *out = std::move(back);
@@ -290,10 +293,18 @@ bool content_record_save(const std::string& path, const std::vector<RecordEntry>
     std::string old;
     std::vector<RecordEntry> old_entries;
     std::string old_err;
-    /* The current record, when it reads, becomes the backup first: the record before this write. */
-    if (slurp(main, &old) == 1 && parse_file(1, old, &old_entries, &old_err) &&
-        !replace_durable(fs::u8path(path + ".bak"), old, why))
-        return *why = "its backup could not be written (" + *why + ")", false;
+    /* The current record, when it reads, becomes the backup first: the record before this write. A backup that does
+     * not read is moved aside, never written over (Task 9's rule holds for it too). */
+    if (slurp(main, &old) == 1 && parse_file(1, old, &old_entries, &old_err)) {
+        const std::string bak = path + ".bak";
+        std::string btext, berr;
+        std::vector<RecordEntry> bentries;
+        const int bgot = slurp(fs::u8path(bak), &btext);
+        if (bgot && !parse_file(bgot, btext, &bentries, &berr) && move_aside(bak, &berr).empty())
+            return *why = "its unreadable backup could not be moved aside (" + berr + ")", false;
+        if (!replace_durable(fs::u8path(bak), old, why))
+            return *why = "its backup could not be written (" + *why + ")", false;
+    }
     return replace_durable(main, t, why);
 } catch (const std::exception& ex) {
     return *why = ex.what(), false;

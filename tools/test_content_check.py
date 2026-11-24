@@ -837,6 +837,11 @@ class RecordFile(unittest.TestCase):
             self.assertEqual(read(rec), read(b))
             self.assertEqual(read(rec + ".bak"), read(a))
             self.assertFalse(os.path.exists(rec + ".tmp"))
+            # an unreadable backup (both were bad and the record was replaced by hand) is moved aside, not written over
+            self.write(rec + ".bak", "this is [not toml\n")
+            self.assertEqual(run(CHECK_TEST, "record-save", a, rec)[:2], (0, ["saved 1"]))
+            self.assertEqual((read(rec), read(rec + ".bak")), (read(a), read(b)))
+            self.assertEqual(read(rec + ".bak.unreadable"), "this is [not toml\n")
 
     def test_truncated_record_falls_back_to_bak(self):
         with tempfile.TemporaryDirectory() as d:

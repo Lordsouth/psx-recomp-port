@@ -2033,7 +2033,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - **The record is durable** (final review I3; `content_record_save` / `content_record_load`, offline tests in
     `tools/test_content_check.py` `RecordFile`). A write goes to `<record>.tmp`, flushed to the disk (`_commit` /
     `fsync`), and is moved over the record; before that the current record, when it reads, is copied the same way to
-    `<record>.bak`, the record before the last write. When the record cannot be read (a power loss cut it short) and
+    `<record>.bak`, the record before the last write (a `.bak` that does not read is moved aside to
+    `<record>.bak.unreadable` first, never written over). When the record cannot be read (a power loss cut it short) and
     the `.bak` can, the bad file is moved aside to `<record>.unreadable` (then `-2`, `-3`), never written over, the
     `.bak` is put back in its place and the player told: only the save written last is not in it, so that one slot
     loads as its stand-in with the mismatch told. Only when both are unreadable is every Continue on the card refused,

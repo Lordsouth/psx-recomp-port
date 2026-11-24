@@ -65,5 +65,6 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
 bool content_record_load(const std::string& path, std::vector<RecordEntry>* out, std::string* err, std::string* note);
 /* Writes entries to path: a text past the caps is not written (it could not be read back). The text goes to
  * <path>.tmp, flushed to the disk, and is moved over path; before that the current file, when it reads, is copied to
- * <path>.bak the same way. A crash or power loss leaves the old record or the new one, and the .bak the one before. */
+ * <path>.bak the same way (a .bak that does not read is first moved aside to <path>.bak.unreadable, never written
+ * over). A crash or power loss leaves the old record or the new one, and the .bak the one before. */
 bool content_record_save(const std::string& path, const std::vector<RecordEntry>& entries, std::string* why);
