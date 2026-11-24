@@ -67,6 +67,12 @@
   moves_drop       moves past the model's animation table are dropped at the fill and the bind (the finisher kept
                    last) and warned about; the tester keeps all its moves; content_check --disc says the same.
   boot_state       a savestate from before the executable loaded, loaded in the world: refilled at initializeHeap.
+  The edges the final review left open:
+  refusal_state    a savestate load resets the Continue refusal state and the pending save (injected: the window is
+                   shorter than a frame).
+  activation_fail  a failed activation plays with no packs; a failed fallback leaves dw.content inert with an ERROR, the
+                   arena still filled (DW_CONTENT_FAULT, a test seam).
+  unreadable_pack  an unreadable file, then folder, in a pack: the game starts, that pack is refused, dw.test loads.
   --roster turns the Expanded Roster on for every mode (stock_reads_card has none: it switches dw.core off).
 
   py -3.12 tools/verify_content.py parity [--roster] --seed <card dir> --port 7520
@@ -1911,20 +1917,34 @@ def missing_pack(a):
 
 def record_mismatch(a):
     """save_load's card with its record entries' payload hashes changed and their checksums kept: an entry for another
-    save whose byte sum is the same (the checksum alone collides), as a crash before the record write would leave it
-    an entry for an older save. Continue loads the card as it is, the stand-in, binds nothing, refuses nothing and says
-    so."""
+    save whose byte sum is the same (the checksum alone collides), as a crash before the record write, or two failed
+    card writes in a row, leave it. First its .bak still holds the save's entry: Continue finds it there, read only,
+    and the tester loads; no file in the card folder changes. Then the .bak is changed the same way: Continue loads the
+    card as it is, the stand-in, binds nothing, refuses nothing and says so."""
     cards, saved = saved_cards(a, "record_mismatch")
     rec = os.path.join(cards, RECORD)
     text = open(rec, encoding="utf-8").read()
-    open(rec, "w", encoding="utf-8", newline="\n").write(re.sub(r'(?m)^payload = "([0-9a-f]{8})"$',
-                                                               lambda m: 'payload = "%08x"' % (int(m.group(1), 16) ^ 1),
-                                                               text))
+    bad = re.sub(r'(?m)^payload = "([0-9a-f]{8})"$', lambda m: 'payload = "%08x"' % (int(m.group(1), 16) ^ 1), text)
+    open(rec, "w", encoding="utf-8", newline="\n").write(bad)
+    open(rec + ".bak", "w", encoding="utf-8", newline="\n").write(text)   # the record as written: the save's entry
+    before = files_of(cards)
     cleanup = install_packs(a, {"dw.test": TEST_PACK})
-    r = Run(a, "record_mismatch", SAVE_ANYWHERE, cards=cards)
+    r = Run(a, "record_mismatch_bak", SAVE_ANYWHERE, cards=cards)
     r.cleanup = cleanup
     g, f, check = r.g, r.f, r.check
     try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        f.enter()
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        check(g.partner_type >= FIRST_SLOT and "loaded slot 0" in lg and "record's backup" in lg,
+              "the record has no entry for the save but its .bak has: the tester loads from it (%d)" % g.partner_type)
+        r = relaunch(r, a, "record_mismatch", SAVE_ANYWHERE, 1)
+        g, f, check = r.g, r.f, r.check
+        now = files_of(cards)
+        check(now == before, "reading the .bak changed no file in the card folder (%s)"
+              % sorted(set(now) ^ set(before) | {n for n in now if now[n] != before.get(n)}))
+        open(rec + ".bak", "w", encoding="utf-8", newline="\n").write(bad)
         check(r.wait_filled(), "dw.content filled the arena")
         f.enter()
         check(g.partner_type == saved["card_type"], "the partner is the card's stand-in %d (is %d)"
@@ -1966,11 +1986,10 @@ def continue_until_refused(r):
 
 
 def record_unreadable(a):
-    """save_load's card (two saves: its record and the record before the last write, <record>.bak) with both made
-    unreadable: Continue is refused (whether the save needs a pack cannot be told) and no file in the card folder
-    changes. Then a power loss: the record cut short, its .bak good: Continue is not refused; the cut record is moved
-    aside untouched and the .bak put back (the save written last is not in it, so it loads as its stand-in, and the
-    mismatch is told). Last, with the record readable, Continue; the record and its .bak are broken on disk mid-game,
+    """save_load's card (two saves: its record and <record>.bak, the same record refreshed once the write landed) with
+    both made unreadable: Continue is refused (whether the save needs a pack cannot be told) and no file in the card
+    folder changes. Then a power loss: the record cut short, its .bak good: Continue is not refused; the cut record is
+    moved aside untouched and the .bak put back (the save written last is in it, so the tester loads). Last, with the record readable, Continue; the record and its .bak are broken on disk mid-game,
     and the next save leaves both byte for byte as they are (the other slots' keys are in them) and writes this save's
     keys to a file of their own, with an ERROR."""
     cards, saved = saved_cards(a, "record_unreadable")
@@ -2008,9 +2027,9 @@ def record_unreadable(a):
         check(open(rec, "rb").read() == good_bak and "put back" in lg
               and r.counters().get("content.save.record_restored", 0) >= 1,
               "its backup was put back in its place, and said so")
-        check(g.partner_type == saved["card_type"] and "matches no entry" in lg,
-              "the save written last is not in the backup: it loads as its stand-in %d, and the mismatch is told (%d)"
-              % (saved["card_type"], g.partner_type))
+        check(g.partner_type >= FIRST_SLOT and "matches no entry" not in lg,
+              "the backup is the record as last written, the save written last in it: the tester loads (%d)"
+              % g.partner_type)
         r = relaunch(r, a, "record_unreadable_save", SAVE_ANYWHERE, 1)
         g, f, check = r.g, r.f, r.check
         open(rec, "wb").write(good)
@@ -2106,6 +2125,10 @@ def moves_drop(a):
     text = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
     text = re.sub(r"(?m)^moves = .*$", "moves = [%s]" % ", ".join(str(m) for m in agumon7 + [1, 6, 7]), text)
     open(os.path.join(src, "digimon", "ten", "digimon.toml"), "w", encoding="utf-8").write(text)
+    os.makedirs(os.path.join(src, "digimon", "junk"))     # a model file whose animation table cannot be read
+    open(os.path.join(src, "digimon", "junk", "digimon.toml"), "w", encoding="utf-8").write(
+        re.sub(r'(?m)^model = .*$', 'model = "model.mmd"', text))
+    open(os.path.join(src, "digimon", "junk", "model.mmd"), "wb").write(bytes(8))
     fin = tomllib.load(open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), "rb"))["finisher"]
     want = bytes(agumon7 + [fin] + [0xFF] * 8)
     cc = subprocess.run([os.path.join(a.build, "content_check.exe"), "check", os.path.dirname(src), "--disc",
@@ -2117,8 +2140,10 @@ def moves_drop(a):
     try:
         check(cc.returncode == 0 and "warning: dw.drop:digimon/ten: moves: its model has animations for 8 moves, but "
               "it lists 10 and the finisher" in cc.stdout and "warning: stock:digimon/agumon: moves: its model has "
-              "animations for 8 moves, but it lists 8 and the finisher" in cc.stdout,
-              "content_check --disc warns for both, and refuses neither")
+              "animations for 8 moves, but it lists 8 and the finisher" in cc.stdout
+              and "warning: dw.drop:digimon/junk: moves: the move count of its model cannot be read; no moves are "
+              "dropped" in cc.stdout,
+              "content_check --disc warns for the three, and refuses none")
         if not check(r.wait_filled(), "dw.content filled the arena"):
             return slot_finish(r, "moves_drop")
         rep = r.report()
@@ -2137,6 +2162,16 @@ def moves_drop(a):
         log = open(r.log, encoding="utf-8", errors="replace").read()
         check("WARNING: dw.drop:digimon/ten: moves: its model has animations for 8 moves; dropped 1, 6, 7" in log,
               "the plan log names the dropped moves")
+        c0 = r.counters()
+        j = bind(r, ["dw.drop:digimon/junk"])["dw.drop:digimon/junk"]
+        unknown = "WARNING: dw.drop:digimon/junk: moves: the move count of its model cannot be read; no moves are dropped"
+        log = open(r.log, encoding="utf-8", errors="replace").read()
+        check(isinstance(j, int) and dd(j) == bytes(agumon7 + [1, 6, 7, fin] + [0xFF] * 5),
+              "the Digimon whose model's move count cannot be read is bound (%s) with every move it lists (%s)"
+              % (j, dd(j).hex() if isinstance(j, int) else ""))
+        check(unknown in log and unknown in r.report(), "the plan log and the mod report name it")
+        check(r.counters().get("content.moves_unknown", 0) - c0.get("content.moves_unknown", 0) == 1,
+              "content.moves_unknown counted it")
     except Exception as e:
         check(False, "exception: %r" % (e,))
     return slot_finish(r, "moves_drop")
@@ -2182,6 +2217,145 @@ def boot_state(a):
         return r.finish("boot_state")
     finally:
         r.cleanup()
+
+
+def refusal_state(a):
+    """A savestate loaded between a Continue refusal and its error box, or inside a save, takes none of that state with
+    it: the refusal flags and the pending save are reset at every savestate load. The window is shorter than a frame,
+    so the state is injected (`content save flags set`) after a savestate is made, and the savestate is loaded."""
+    cleanup = install_packs(a, {})
+    r = Run(a, "refusal_state", "")
+    r.cleanup = cleanup
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        g.savestate("save", 5)
+        got = r.cmd("save flags set").strip()
+        check(got == "refusing 1 error_menu 1 pending 1", "the refusal state is set (%s)" % got)
+        g.savestate("load", 5)
+        g.advance(30)
+        got = r.cmd("save flags").strip()
+        check(got == "refusing 0 error_menu 0 pending 0", "the savestate load reset it (%s)" % got)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    try:
+        dead = r.alive()
+        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+        return r.finish("refusal_state")
+    finally:
+        r.cleanup()
+
+
+def activation_fail(a):
+    """A failed activation (DW_CONTENT_FAULT, a test seam: nothing in a packs folder throws there), with packs/dw.test
+    installed. The load failing: dw.content plays with no packs. Its fallback failing too: nothing escapes the
+    activation, the report says ERROR and dw.content is inert (no packs, slots or saves) but still fills the arena with
+    the stock rows, so dw.core's patches never read an unfilled block. Both times the world is entered."""
+    fails, ok = [], 1
+    for n, (fault, says) in enumerate((("activate", "playing with no packs"), ("fallback", "ERROR"))):
+        a.port += n
+        cleanup = install_packs(a, {"dw.test": TEST_PACK})
+        try:
+            r = Run(a, "activation_fail_" + fault, "", env={"DW_CONTENT_FAULT": fault})
+        except BaseException:
+            cleanup()
+            raise
+        r.cleanup = cleanup
+        r.fails[:0] = fails
+        g, f, check = r.g, r.f, r.check
+        try:
+            check(r.wait_filled(), "%s: dw.content filled the arena" % fault)
+            rep = r.report()
+            print("REPORT %s\n%s" % (fault, rep), flush=True)
+            check(says in rep and "dw.test:digimon/tester" not in rep, "%s: the report says %r and loads no pack"
+                  % (fault, says))
+            if fault == "fallback":
+                check("inert" in rep, "fallback: dw.content is inert")
+            f.enter()
+            check(1 <= g.partner_type < FIRST_SLOT, "%s: the world is entered (partner %d)" % (fault, g.partner_type))
+            dd3 = g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + AGUMON * DD_STRIDE, DD_STRIDE)
+            check(dd3 == g.d.read(DIGIMON_DATA + AGUMON * DD_STRIDE, DD_STRIDE),
+                  "%s: the arena's Agumon row is the stock row" % fault)
+        except Exception as e:
+            check(False, "%s: exception: %r" % (fault, e))
+        try:
+            dead = r.alive()
+            check(dead is None, "%s: the game is still running%s" % (fault, "" if dead is None else ": " + dead))
+            fails = list(r.fails)
+            ok = r.finish("activation_fail_" + fault)
+        finally:
+            r.cleanup()
+    return ok
+
+
+LOCK = None
+
+
+def hold_exclusive(path):
+    """Opens path (a file or a folder) with no sharing, as another program can: no one else can read or list it until
+    the handle is closed (close_handle)."""
+    global LOCK
+    import ctypes
+    from ctypes import wintypes
+    if LOCK is None:
+        LOCK = ctypes.WinDLL("kernel32", use_last_error=True)
+        LOCK.CreateFileW.restype = wintypes.HANDLE
+        LOCK.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                     wintypes.DWORD, wintypes.HANDLE]
+    h = LOCK.CreateFileW(path, 0x80000000, 0, None, 3, 0x02000000 if os.path.isdir(path) else 0, None)
+    if h in (None, wintypes.HANDLE(-1).value):
+        raise RuntimeError("cannot open %s exclusively (%d)" % (path, ctypes.get_last_error()))
+    return h
+
+
+def unreadable_pack(a):
+    """One unreadable file, then one unreadable folder, in mods/packs (held open with no sharing, as another program
+    can) no longer stops the launch: the plan resolves, the pack holding it is refused with a report line naming it,
+    and the other pack, packs/dw.test, loads."""
+    src = os.path.join(a.build, "verify_content", "unreadable_src", "dw.lock")
+    shutil.rmtree(os.path.dirname(src), ignore_errors=True)
+    shutil.copytree(TEST_PACK, src)
+    pt = os.path.join(src, "pack.toml")
+    open(pt, "w", encoding="utf-8").write(re.sub(r'(?m)^id = .*$', 'id = "dw.lock"', open(pt, encoding="utf-8").read()))
+    os.makedirs(os.path.join(src, "notes"))
+    open(os.path.join(src, "notes", "readme.txt"), "w").write("held open\n")
+    fails, ok = [], 1
+    for n, held in enumerate(("notes/readme.txt", "notes")):
+        a.port += n
+        cleanup = install_packs(a, {"dw.test": TEST_PACK, "dw.lock": src})
+        h = hold_exclusive(os.path.join(a.build, "mods", "packs", "dw.lock", held))
+        try:
+            r = Run(a, "unreadable_pack_" + held.replace("/", "_"), "")
+        except Exception as e:
+            LOCK.CloseHandle(h)
+            cleanup()
+            fails.append("%s: the game did not start: %r" % (held, e))
+            print("FAIL " + fails[-1], flush=True)
+            continue
+        r.fails[:0] = fails
+        check = r.check
+        try:
+            check(r.wait_filled(), "%s: the game started and dw.content filled the arena" % held)
+            rep = r.report()
+            print("REPORT %s\n%s" % (held, rep), flush=True)
+            check(re.search(r"(?m)^pack dw\.test 1\.0\.0 ", rep) is not None and "  " + TESTER + "\n" in rep,
+                  "%s: dw.test loads" % held)
+            check("refused pack dw.lock" in rep and re.search(r"(?m)^problem: dw\.lock/%s: .*cannot be read"
+                                                              % re.escape(held), rep) is not None,
+                  "%s: dw.lock is refused, the line naming it" % held)
+        except Exception as e:
+            check(False, "%s: exception: %r" % (held, e))
+        try:
+            dead = r.alive()
+            check(dead is None, "%s: the game is still running%s" % (held, "" if dead is None else ": " + dead))
+            fails = list(r.fails)
+            ok = r.finish("unreadable_pack_" + held.replace("/", "_"))
+        finally:
+            LOCK.CloseHandle(h)
+            cleanup()
+    if fails and not ok:
+        print("RESULT unreadable_pack: FAIL %s" % fails, flush=True)
+    return 1 if fails else ok
 
 
 VS_BUFFER_PTR, VS_PLAYER_INDEX, TITLE_CURSOR = 0x801346D4, 0x8013505C, 0x801316B8
@@ -2323,6 +2497,9 @@ def load(a):
         print(rep, flush=True)
         check("content: 1 pack(s), 1 loaded, 0 problem(s), 0 conflict(s)" in rep, "one pack, loaded, no conflict")
         check("1 pack Digimon for the slots" in rep, "the slots have the tester")
+        head = next((ln for ln in rep.splitlines() if ln.startswith("content: ")), "")
+        check("; stock keys using stock keys from the disc (" in head,
+              "the mod report's head line names the stock source (%s)" % head)
     except Exception as e:
         check(False, "exception: %r" % (e,))
     return slot_finish(r, "load")
@@ -2783,7 +2960,8 @@ def main():
                                      "model_partner", "model_enemy", "texture", "model_file", "save_load",
                                      "stock_reads_card", "missing_pack", "record_mismatch", "record_unreadable",
                                      "versus", "vars", "load", "evolve_in", "evolve_out", "fight", "bad_folder",
-                                     "roster_parity", "partner_unbound", "moves_drop", "boot_state"))
+                                     "roster_parity", "partner_unbound", "moves_drop", "boot_state", "refusal_state",
+                                     "activation_fail", "unreadable_pack"))
     ap.add_argument("--roster", action="store_true")
     ap.add_argument("--baseline", default=None, help="chooser_parity: an earlier run's chooser_parity.json to compare")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
@@ -2806,7 +2984,8 @@ def main():
                 "record_mismatch": record_mismatch, "record_unreadable": record_unreadable, "versus": versus,
                 "vars": vars_mode, "load": load, "evolve_in": evolve_in, "evolve_out": evolve_out, "fight": fight,
                 "bad_folder": bad_folder, "roster_parity": roster_parity, "partner_unbound": partner_unbound,
-                "moves_drop": moves_drop, "boot_state": boot_state}[a.mode](a)
+                "moves_drop": moves_drop, "boot_state": boot_state, "refusal_state": refusal_state,
+                "activation_fail": activation_fail, "unreadable_pack": unreadable_pack}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

@@ -9,6 +9,7 @@
  *                               record <in> <out>  a content record read (content_record.h), then written to <out>
  *                               record-load <path>  the game's read of a record file, its .bak included
  *                               record-save <in> <path>  a record text read, then saved as the game saves it
+ *                               record-side <in> <path>  the same, written as the side file beside an unreadable record
  * check with a disc also warns of a move list longer than its model has animations for (check_move_slots). */
 #include "content_record.h"
 #include "content_registry.h"
@@ -291,6 +292,15 @@ int main(int argc, char** argv) {
         return std::printf("entries %zu\n", entries.size()), 0;
     }
     if (argc == 4 && std::string(argv[1]) == "record-save") {  /* a record text read, then saved to argv[3] */
+        std::ifstream in(fs::u8path(argv[2]), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::vector<RecordEntry> entries;
+        std::string err;
+        if (!content_record_parse(text, &entries, &err)) return std::printf("unreadable: %s\n", err.c_str()), 1;
+        if (!content_record_save(argv[3], entries, &err)) return std::printf("not saved: %s\n", err.c_str()), 1;
+        return std::printf("saved %zu\n", entries.size()), 0;
+    }
+    if (argc == 4 && std::string(argv[1]) == "record-side") {  /* a record text read, then written as a side file */
         std::ifstream in(fs::u8path(argv[2]), std::ios::binary);
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         std::vector<RecordEntry> entries;

@@ -50,6 +50,10 @@ def raw(path):
         return f.read()
 
 
+def files_in(d):
+    return {n: raw(os.path.join(d, n)) for n in sorted(os.listdir(d))}
+
+
 def check(case, exe=CHECK):
     return run(exe, "check", os.path.join(FIX, case))
 
@@ -826,22 +830,63 @@ class RecordFile(unittest.TestCase):
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
 
-    def test_save_keeps_the_record_before_as_bak(self):
+    def test_save_refreshes_bak_once_the_record_landed(self):
         with tempfile.TemporaryDirectory() as d:
             rec, a, b = os.path.join(d, "card1.content.toml"), os.path.join(d, "a.toml"), os.path.join(d, "b.toml")
             self.write(a, record_text([self.entry(0, 1)]))
             self.write(b, record_text([self.entry(0, 1), self.entry(1, 2)]))
             self.assertEqual(run(CHECK_TEST, "record-save", a, rec)[:2], (0, ["saved 1"]))
-            self.assertFalse(os.path.exists(rec + ".bak"))      # no record before the first write
+            self.assertEqual((read(rec), read(rec + ".bak")), (read(a), read(a)))  # the backup is the newest record
             self.assertEqual(run(CHECK_TEST, "record-save", b, rec)[:2], (0, ["saved 2"]))
-            self.assertEqual(read(rec), read(b))
-            self.assertEqual(read(rec + ".bak"), read(a))
-            self.assertFalse(os.path.exists(rec + ".tmp"))
+            self.assertEqual((read(rec), read(rec + ".bak")), (read(b), read(b)))
+            self.assertFalse(os.path.exists(rec + ".tmp") or os.path.exists(rec + ".bak.tmp"))
             # an unreadable backup (both were bad and the record was replaced by hand) is moved aside, not written over
             self.write(rec + ".bak", "this is [not toml\n")
             self.assertEqual(run(CHECK_TEST, "record-save", a, rec)[:2], (0, ["saved 1"]))
-            self.assertEqual((read(rec), read(rec + ".bak")), (read(a), read(b)))
+            self.assertEqual((read(rec), read(rec + ".bak")), (read(a), read(a)))
             self.assertEqual(read(rec + ".bak.unreadable"), "this is [not toml\n")
+            # an unreadable record is never written over by a save either
+            self.write(rec, "this is [not toml either\n")
+            code, out, _ = run(CHECK_TEST, "record-save", b, rec)
+            self.assertEqual(code, 1, out)
+            self.assertEqual((read(rec), read(rec + ".bak")), ("this is [not toml either\n", read(a)))
+
+    def test_move_aside_with_no_free_name_writes_nothing(self):
+        """move_aside takes <record>.unreadable, then -2 .. -999; with every name taken it moves and writes nothing."""
+        with tempfile.TemporaryDirectory() as d:
+            rec, a = os.path.join(d, "card1.content.toml"), os.path.join(d, "a.toml")
+            self.write(rec + ".bak", record_text([self.entry(0, 1)]))
+            self.write(rec, "format = 2\n[[save]]\nslot = 0\n")          # cut short; its .bak reads
+            names = [rec + ".unreadable"] + [rec + ".unreadable-%d" % n for n in range(2, 1000)]
+            for i, n in enumerate(names):
+                self.write(n, "taken %d\n" % i)
+            before = files_in(d)
+            code, out, _ = run(CHECK_TEST, "record-load", rec)
+            self.assertEqual(code, 1, out)
+            self.assertTrue(out[0].startswith("unreadable: ") and "no free name" in out[0], out)
+            self.assertEqual(files_in(d), before)                          # nothing moved, nothing written over
+            os.remove(names[500])                                          # one name free again: it is used
+            code, out, _ = run(CHECK_TEST, "record-load", rec)
+            self.assertEqual((code, out[-1]), (0, "entries 1"), out)
+            self.assertEqual(read(names[500]), "format = 2\n[[save]]\nslot = 0\n")
+
+    def test_side_file_is_never_written_over(self):
+        """The side file beside an unreadable record (.slot<N>.toml): one already there that differs or does not read
+        is moved aside first; the same keys again leave it as it is; no .bak is made beside it."""
+        with tempfile.TemporaryDirectory() as d:
+            side, a, b = (os.path.join(d, "card1.content.toml.slot0.toml"), os.path.join(d, "a.toml"),
+                          os.path.join(d, "b.toml"))
+            self.write(a, record_text([self.entry(0, 1)]))
+            self.write(b, record_text([self.entry(0, 2)]))
+            self.assertEqual(run(CHECK_TEST, "record-side", a, side)[:2], (0, ["saved 1"]))
+            self.assertEqual(run(CHECK_TEST, "record-side", a, side)[:2], (0, ["saved 1"]))
+            self.assertEqual(sorted(os.listdir(d)), ["a.toml", "b.toml", "card1.content.toml.slot0.toml"])
+            self.assertEqual(run(CHECK_TEST, "record-side", b, side)[:2], (0, ["saved 1"]))
+            self.assertEqual((read(side), read(side + ".unreadable")), (read(b), read(a)))   # the other keys kept
+            self.write(side, "this is [not toml\n")
+            self.assertEqual(run(CHECK_TEST, "record-side", a, side)[:2], (0, ["saved 1"]))
+            self.assertEqual((read(side), read(side + ".unreadable-2")), (read(a), "this is [not toml\n"))
+            self.assertFalse([n for n in os.listdir(d) if n.endswith(".bak")])
 
     def test_truncated_record_falls_back_to_bak(self):
         with tempfile.TemporaryDirectory() as d:
@@ -857,17 +902,17 @@ class RecordFile(unittest.TestCase):
                 short = raw(rec)
                 code, out, _ = run(CHECK_TEST, "record-load", rec)
                 self.assertEqual(code, 0, (cut, out))
-                self.assertEqual(out[-1], "entries 1", cut)      # the backup's entries: the record before the last write
+                self.assertEqual(out[-1], "entries 2", cut)      # the backup's entries: the record as last written
                 self.assertTrue(out[0].startswith("note: the content record ") and "moved to" in out[0], out)
                 aside = sorted(n for n in os.listdir(d) if ".unreadable" in n)[-1]
                 self.assertEqual(raw(os.path.join(d, aside)), short, cut)  # moved aside untouched
                 self.assertEqual(read(rec), read(rec + ".bak"), cut)                    # the backup put back
-                self.assertEqual(run(CHECK_TEST, "record-load", rec)[:2], (0, ["entries 1"]))
+                self.assertEqual(run(CHECK_TEST, "record-load", rec)[:2], (0, ["entries 2"]))
                 self.write(rec, whole)
             self.assertEqual(len([n for n in os.listdir(d) if ".unreadable" in n]), 3)  # none written over
             os.remove(rec)                                        # a put-back cut short: the backup comes back
             code, out, _ = run(CHECK_TEST, "record-load", rec)
-            self.assertEqual((code, out[-1]), (0, "entries 1"), out)
+            self.assertEqual((code, out[-1]), (0, "entries 2"), out)
             self.assertEqual(read(rec), read(rec + ".bak"))
 
     def test_both_unreadable_is_refused_and_nothing_changes(self):
@@ -896,6 +941,17 @@ class MoveSlots(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out, ["warning: s:digimon/a: moves: its model has animations for 8 moves, but it lists 10 and "
                                "the finisher; the game drops the moves past 7 and keeps the finisher last"])
+
+    def test_unreadable_count_is_warned(self):
+        """A model file whose animation table cannot be read: the moves stay as listed, and that is said."""
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"s": (pack_toml("s"), {"a": digimon(model='"model.mmd"')})})
+            with open(os.path.join(tmp, "s", "digimon", "a", "model.mmd"), "wb") as f:
+                f.write(bytes(8))
+            code, out, err = run(CHECK, "check", tmp, "--disc", DISC)
+        self.assertEqual(code, 0, err)
+        self.assertIn("warning: s:digimon/a: moves: the move count of its model cannot be read; no moves are dropped",
+                      out)
 
     def test_the_lenders_count_is_fine(self):
         code, out, err = load({"s": (pack_toml("s"), {"a": digimon()})})  # Agumon's 7 and the finisher

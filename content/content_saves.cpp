@@ -592,6 +592,12 @@ void content_versus(uint32_t buf) {
     if (!done.empty()) say("versus: slot " + std::to_string(slot) + "'s registrations" + done);
 }
 
+std::string content_save_flags(bool set) {
+    if (set) g_refusing = g_error_menu = g_pending.on = true;
+    return "refusing " + std::to_string(g_refusing) + " error_menu " + std::to_string(g_error_menu) + " pending " +
+           std::to_string(g_pending.on) + "\n";
+}
+
 std::string content_save_log(size_t from) {
     std::lock_guard<std::mutex> lock(g_mu);
     return from < g_text.size() ? g_text.substr(from) : std::string();

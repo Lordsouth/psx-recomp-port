@@ -42,11 +42,13 @@ extern "C" {
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <stdexcept>
 
 extern "C" int dw15_live;                /* dw_dw15.c */
 extern "C" int dw_roster_write_rows(void);  /* dw_roster.c: 1 when the roster's patches applied and its rows went in */
@@ -681,7 +683,10 @@ void content_activate() {
         plan_log(b);
         return;
     }
+    /* A test seam (verify_content.py activation_fail): nothing a player can put in the packs folder throws here. */
+    const char* fault = std::getenv("DW_CONTENT_FAULT");  /* "activate": the load throws; "fallback": its fallback too */
     try {
+        if (fault) throw std::runtime_error(std::string("DW_CONTENT_FAULT=") + fault);
         std::string err, source;
         g_have_stock = content_stock_from_iso(disc_sector, nullptr, &g_stock, &err) == 0;
         source = g_have_stock ? "stock keys from the disc (" + std::to_string(g_stock.digimon.size()) + " Digimon, " +
@@ -720,6 +725,7 @@ void content_activate() {
         g_text = std::string("the packs could not be loaded: ") + ex.what() + "; playing with no packs\n";
         g_reg = {};
         std::string none;
+        if (fault && !std::strcmp(fault, "fallback")) throw std::runtime_error("DW_CONTENT_FAULT=fallback");
         build_slots(&none);
         content_assets_activate(&g_stock, &g_reg, "");
         content_saves_activate(&g_reg, bind_key, plan_log);
@@ -1054,7 +1060,7 @@ std::string var_command(std::istringstream& in) {
 }
 
 /* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>], slot ..., var ...,
- * save log [from]. Replies are cut to the harness's 1 KiB, so long texts page by byte offset. */
+ * save log [from], save flags [set]. Replies are cut to the harness's 1 KiB, so long texts page by byte offset. */
 int content_command(const char* args, char* reply, int cap) {
     try {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -1103,10 +1109,14 @@ int content_command(const char* args, char* reply, int cap) {
             std::string from;
             in >> from;
             out = content_save_log(from.empty() ? 0 : std::stoul(from));
+        } else if (verb == "save" && arg == "flags") {
+            std::string set;
+            in >> set;
+            out = content_save_flags(set == "set");
         } else {
             out = "usage: report [from] | keys [from] | get <key> | evo [+<states> | run | @<from>] | "
                   "slot [bind <key>... | place <stock type> <key> | place off | log [from]] | "
-                  "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from]\n";
+                  "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set]\n";
         }
         std::snprintf(reply, (size_t)cap, "%s", out.c_str());
         return 0;

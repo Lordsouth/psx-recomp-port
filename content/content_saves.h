@@ -64,3 +64,7 @@ void content_versus(uint32_t buffer);             /* countRegisteredDigimon entr
 
 /* The save, load and refusal lines, from byte `from` (the `content save log` command). Any thread. */
 std::string content_save_log(size_t from);
+/* `content save flags [set]`: the refusal and pending-save state, "refusing <0|1> error_menu <0|1> pending <0|1>".
+ * set: all three on, as between a refusal and its error box (verify_content.py refusal_state: no play reaches that
+ * window at a frame boundary). */
+std::string content_save_flags(bool set);
