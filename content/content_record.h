@@ -56,3 +56,14 @@ std::string content_record_text(const std::vector<RecordEntry>& entries);
 /* Parses a record's text: true with *out, or false with *err when any of it cannot be read (past a cap, not TOML,
  * another format, an entry missing a field or holding a bad one): then nothing of it is taken. */
 bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out, std::string* err);
+
+/* The record file at path (UTF-8): true with its entries (none when there is no file), or false with *err when it
+ * cannot be read and neither can its backup, <path>.bak. When it cannot be read and the backup can, it is moved aside
+ * to <path>.unreadable (-2, -3... when taken), never written over, the backup is put back in its place (flushed) and
+ * *note says so: only the save written last is not in it. A missing file beside a readable backup (that put-back cut
+ * short) gets the backup back the same way. */
+bool content_record_load(const std::string& path, std::vector<RecordEntry>* out, std::string* err, std::string* note);
+/* Writes entries to path: a text past the caps is not written (it could not be read back). The text goes to
+ * <path>.tmp, flushed to the disk, and is moved over path; before that the current file, when it reads, is copied to
+ * <path>.bak the same way. A crash or power loss leaves the old record or the new one, and the .bak the one before. */
+bool content_record_save(const std::string& path, const std::vector<RecordEntry>& entries, std::string* why);

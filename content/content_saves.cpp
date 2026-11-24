@@ -154,8 +154,9 @@ using Place = RecordPlace;
 using Reg = RecordReg;
 using Entry = RecordEntry;
 
-/* What a record file holds: ok with its entries (none when there is no file), or not ok when it cannot be read; then
- * it is never written over and no save on that card loads until it is moved away. */
+/* What a record file holds: ok with its entries (none when there is no file), or not ok when neither it nor its
+ * backup can be read (content_record_load); then it is never written over and no save on that card loads until it is
+ * moved away. */
 struct Record {
     bool ok = true;
     std::string err;
@@ -177,37 +178,20 @@ int card_now() { return psx_mod_read_word(MEMORY_CARD_ID) == 0x10u ? 1 : 0; }
 
 Record read_record(const std::string& path) {
     Record r;
-    std::error_code ec;
-    if (path.empty() || !fs::exists(fs::u8path(path), ec)) return r;
-    std::ifstream in(fs::u8path(path), std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (!in.eof() && in.fail()) r.err = "it cannot be read";
-    else if (!content_record_parse(text, &r.entries, &r.err)) r.entries.clear();
-    else return r;
-    r.ok = false;
-    psx_mod_counter_add("content.save.record_unreadable", 1);
+    std::string note;
+    r.ok = content_record_load(path, &r.entries, &r.err, &note);
+    if (!note.empty()) {  /* the main file was unreadable and its backup was put back */
+        say("WARNING: " + note);
+        host_osd_push("Content record restored from its backup", 10000);
+        psx_mod_counter_add("content.save.record_restored", 1);
+    }
+    if (!r.ok) psx_mod_counter_add("content.save.record_unreadable", 1);
     return r;
 }
 
-/* Written whole beside it, flushed and closed, then moved over the old file: a crash leaves the old record or the new
- * one. A text past the record's own caps is not written (it could not be read back). */
+/* Flushed to the disk and moved over the old file, which becomes <record>.bak (content_record_save). */
 bool write_record(const std::string& path, const std::vector<Entry>& entries, std::string* why) {
-    const std::string t = content_record_text(entries);
-    std::vector<Entry> back;
-    if (!content_record_parse(t, &back, why) || back.size() != entries.size())
-        return *why = "it would not read back (" + *why + ")", false;
-    const fs::path to = fs::u8path(path), tmp = fs::u8path(path + ".tmp");
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out.write(t.data(), (std::streamsize)t.size());
-        out.flush();
-        out.close();
-        if (out.fail()) return *why = "the file could not be written", false;
-    }
-    std::error_code ec;
-    fs::rename(tmp, to, ec);
-    if (ec) return *why = "the file could not be replaced: " + ec.message(), false;
-    return true;
+    return content_record_save(path, entries, why);
 }
 
 /* FNV-1a of the payload at p as the card holds it, over +000..+4E0 (what the checksum also sums, but for the spare
@@ -398,12 +382,17 @@ void content_save_record(uint32_t ra) {
     const std::vector<Entry>& all = rec.entries;
     const bool had = std::any_of(all.begin(), all.end(), [&](const Entry& x) { return x.slot == e.slot; });
     if (rec.ok && e.empty() && !had) return;  /* nothing the stock card cannot say, nothing said before: no record */
-    if (!rec.ok) {  /* never written over: the other slots' keys are in it */
-        say("ERROR: the content record " + path + " cannot be read (" + rec.err + "): it is left as it is, and slot " +
-            std::to_string(e.slot) + "'s keys are not recorded (it holds stand-ins); move the file away to start a new "
-            "record");
-        host_osd_push("Content record unreadable: keys not saved", 10000);
-        psx_mod_counter_add("content.save.unrecorded", 1);
+    if (!rec.ok) {  /* never written over: the other slots' keys are in it. This save's go to a file of their own */
+        const std::string side = path + ".slot" + std::to_string(e.slot) + ".toml";
+        std::string why;
+        const bool kept = write_record(side, {e}, &why);
+        say("ERROR: the content record " + path + " cannot be read (" + rec.err + "): it is left as it is. Slot " +
+            std::to_string(e.slot) + "'s keys " + (kept ? "are written to " + side + " instead: move the unreadable "
+            "record away and rename that file to " + path + " to load this save with its pack Digimon"
+            : "could not be written to " + side + " either (" + why + "): it holds stand-ins"));
+        host_osd_push(kept ? "Content record unreadable: keys saved aside" : "Content record unreadable: keys not saved",
+                      10000);
+        psx_mod_counter_add(kept ? "content.save.recorded_aside" : "content.save.unrecorded", 1);
         return;
     }
     if (path.empty()) {

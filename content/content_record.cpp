@@ -2,8 +2,17 @@
 #include "content_record.h"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <sstream>
 #include <stdexcept>
+
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 std::string hex8(uint32_t v) {
@@ -179,4 +188,113 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
         *err = ex.what();
         return false;
     }
+}
+
+/* ---- the file (content_record_load, content_record_save) ------------------------------------------------------- */
+namespace {
+namespace fs = std::filesystem;
+
+/* Every byte to p, flushed to the disk before it is closed: a rename after it never exposes a short file. */
+bool write_durable(const fs::path& p, const std::string& bytes) {
+#ifdef _WIN32
+    FILE* f = _wfopen(p.c_str(), L"wb");
+#else
+    FILE* f = std::fopen(p.c_str(), "wb");
+#endif
+    if (!f) return false;
+    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size() && std::fflush(f) == 0;
+#ifdef _WIN32
+    ok = ok && _commit(_fileno(f)) == 0;
+#else
+    ok = ok && fsync(fileno(f)) == 0;
+#endif
+    return std::fclose(f) == 0 && ok;
+}
+
+/* bytes to `to` by way of <to>.tmp: `to` holds the old bytes or the new ones, never part of them. */
+bool replace_durable(const fs::path& to, const std::string& bytes, std::string* why) {
+    fs::path tmp = to;
+    tmp += ".tmp";
+    if (!write_durable(tmp, bytes)) return *why = "the file could not be written", false;
+    std::error_code ec;
+    fs::rename(tmp, to, ec);
+    if (ec) return *why = "the file could not be replaced: " + ec.message(), false;
+    return true;
+}
+
+/* 0: no file; 1: read; -1: cannot be read. */
+int slurp(const fs::path& p, std::string* out) {
+    std::error_code ec;
+    if (!fs::exists(p, ec)) return 0;
+    std::ifstream in(p, std::ios::binary);
+    out->assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return in.eof() || !in.fail() ? 1 : -1;
+}
+
+/* A file text as entries: true, or false with *err. */
+bool parse_file(int got, const std::string& text, std::vector<RecordEntry>* out, std::string* err) {
+    if (got < 0) return *err = "it cannot be read", false;
+    if (!content_record_parse(text, out, err)) return out->clear(), false;
+    return true;
+}
+}  // namespace
+
+bool content_record_load(const std::string& path, std::vector<RecordEntry>* out, std::string* err,
+                         std::string* note) try {
+    out->clear();
+    note->clear();
+    if (path.empty()) return true;
+    const fs::path main = fs::u8path(path), bak = fs::u8path(path + ".bak");
+    std::string text, btext, berr;
+    const int got = slurp(main, &text);
+    if (got && parse_file(got, text, out, err)) return true;
+    std::vector<RecordEntry> back;
+    const bool bak_ok = slurp(bak, &btext) == 1 && parse_file(1, btext, &back, &berr);
+    if (!got && !bak_ok) return true;  /* no record (or only a broken backup of one moved away): a new one */
+    if (!bak_ok) {
+        if (fs::exists(bak)) *err += "; its backup " + path + ".bak cannot be read either (" + berr + ")";
+        return false;
+    }
+    /* The bad file is moved aside, never written over (it may be all that is left of some keys). A missing one (a put
+     * back that did not finish) has nothing to move. */
+    std::string a;
+    if (got) {
+        fs::path aside = fs::u8path(path + ".unreadable");
+        std::error_code ec;
+        for (int n = 2; fs::exists(aside, ec) && n < 1000; ++n)
+            aside = fs::u8path(path + ".unreadable-" + std::to_string(n));
+        fs::rename(main, aside, ec);
+        if (ec) return *err += "; it could not be moved aside to use its backup: " + ec.message(), false;
+        const auto u = aside.u8string();
+        a = std::string(u.begin(), u.end());
+    }
+    std::string why;
+    if (!replace_durable(main, btext, &why)) return *err += "; its backup could not be put back: " + why, false;
+    *out = std::move(back);
+    *note = got ? "the content record " + path + " could not be read (" + *err + "): it was moved to " + a +
+                      " and its backup, the record before its last write, put back in its place; the save written "
+                      "last may load with stand-ins"
+                : "the content record " + path + " was missing beside its backup: the backup was put back";
+    err->clear();
+    return true;
+} catch (const std::exception& ex) {
+    return *err = ex.what(), false;
+}
+
+bool content_record_save(const std::string& path, const std::vector<RecordEntry>& entries, std::string* why) try {
+    const std::string t = content_record_text(entries);
+    std::vector<RecordEntry> back;
+    if (!content_record_parse(t, &back, why) || back.size() != entries.size())
+        return *why = "it would not read back (" + *why + ")", false;
+    const fs::path main = fs::u8path(path);
+    std::string old;
+    std::vector<RecordEntry> old_entries;
+    std::string old_err;
+    /* The current record, when it reads, becomes the backup first: the record before this write. */
+    if (slurp(main, &old) == 1 && parse_file(1, old, &old_entries, &old_err) &&
+        !replace_durable(fs::u8path(path + ".bak"), old, why))
+        return *why = "its backup could not be written (" + *why + ")", false;
+    return replace_durable(main, t, why);
+} catch (const std::exception& ex) {
+    return *why = ex.what(), false;
 }
