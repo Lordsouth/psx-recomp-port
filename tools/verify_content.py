@@ -2336,8 +2336,7 @@ def folder_hash(root, marked):
 def unreadable_pack(a):
     """One unreadable file, then one unreadable folder, in mods/packs (held open with no sharing, as another program
     can) no longer stops the launch: the plan resolves, the pack holding it is refused with a report line naming it,
-    and the other pack, packs/dw.test, loads. Last a file that opens but reads short (a byte-range lock): the launch
-    goes on too. Each time the arena's folder hash (dw_content.cpp folder_sha256) is the framework's formula with that
+    and the other pack, packs/dw.test, loads. Last a file that opens but reads short (a byte-range lock): the same. Each time the arena's folder hash (dw_content.cpp folder_sha256) is the framework's formula with that
     entry marked unreadable (folder_hash), as psxrecomp's mod_packages_test checks the framework's own."""
     import msvcrt
     src = os.path.join(a.build, "verify_content", "unreadable_src", "dw.lock")
@@ -2362,7 +2361,7 @@ def unreadable_pack(a):
             msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 10)
             release = lambda f=f: (msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 10), f.close())
         label = "unreadable_pack_" + held.replace("/", "_") + ("_locked" if how == "locked" else "")
-        held = held + (" (bytes locked)" if how == "locked" else "")
+        entry, held = held, held + (" (bytes locked)" if how == "locked" else "")
         try:
             r = Run(a, label, "")
         except Exception as e:
@@ -2379,10 +2378,9 @@ def unreadable_pack(a):
             print("REPORT %s\n%s" % (held, rep), flush=True)
             check(re.search(r"(?m)^pack dw\.test 1\.0\.0 ", rep) is not None and "  " + TESTER + "\n" in rep,
                   "%s: dw.test loads" % held)
-            if how == "held":
-                check("refused pack dw.lock" in rep and re.search(r"(?m)^problem: dw\.lock/%s: .*cannot be read"
-                                                                  % re.escape(held), rep) is not None,
-                      "%s: dw.lock is refused, the line naming it" % held)
+            check("refused pack dw.lock" in rep and re.search(r"(?m)^problem: dw\.lock/%s: .*cannot be read"
+                                                              % re.escape(entry), rep) is not None,
+                  "%s: dw.lock is refused, the line naming it" % held)
             got = re.search(r"folder sha256 ([0-9a-f]{64})", rep)
             check(got is not None and got.group(1) == want, "%s: the arena's folder hash is the framework's formula "
                   "with the entry unreadable (%s, want %s)" % (held, got and got.group(1), want))

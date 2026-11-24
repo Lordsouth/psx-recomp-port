@@ -443,6 +443,28 @@ def report_packs(err):
 class Loader(unittest.TestCase):
     """The pack loader (content_load): keys, dependencies, order, overrides, the font, budgets."""
 
+    @unittest.skipUnless(os.name == "nt", "a byte-range lock that fails another handle's read is Windows behaviour")
+    def test_file_that_reads_short_refuses_only_its_pack(self):
+        """A file that opens but cannot be read to its size (another program's byte-range lock) is unreadable, as the
+        framework's folder hash and folder_sha256 count it: its pack is refused with a problem line, the rest load."""
+        import msvcrt
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"a": (pack_toml("a"), {"x": digimon()}), "b": (pack_toml("b"), {"y": digimon()})})
+            note = os.path.join(tmp, "b", "notes.txt")
+            with open(note, "w") as f:
+                f.write("held open\n")
+            with open(note, "r+b") as f:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 10)
+                try:
+                    code, out, err = run(CHECK, "check", tmp)
+                finally:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 10)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out, ["b/notes.txt: cannot be read (another program may hold it open); nothing in this pack is "
+                               "read"])
+        self.assertIn("refused pack b", err)
+        self.assertEqual(report_packs(err), [("a", "1.0.0")])
+
     def test_bad_folders(self):
         code, out, err = load({"bf": (pack_toml("bf"), {"a": digimon(), "b": digimon(name='"Bmon"'),
                                                         "bad": digimon(moves='[2, "stock:move/nope"]')})})

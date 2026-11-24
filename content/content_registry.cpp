@@ -177,6 +177,17 @@ void read_pack(Pack& p, const fs::path& root, const std::map<std::string, uintma
     p.ok = problems.size() == before;
 }
 
+/* A file that opens and reads to its size: what the framework's folder hash (mod_packages.cpp folder_content_sha256)
+ * and folder_sha256 count as readable. A byte-range lock another program holds fails the read, not the open. */
+bool reads_whole(const fs::path& file, uintmax_t size) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return false;
+    std::vector<char> buf(1 << 16);
+    while (size && in.read(buf.data(), (std::streamsize)std::min<uintmax_t>(size, buf.size())))
+        size -= (uintmax_t)in.gcount();
+    return !size;
+}
+
 /* Why a Digimon's texture file is not one ALLTIM row, or "" (docs/CONTENT.md): loadDigimonTexture reads 9 sectors and
  * uploads them as a TIM into one model's VRAM area. Every stock row is a 4-bit TIM with a 16-colour CLUT of 1-16 rows
  * and an image of at most 64 x 128 halfwords (read from the disc), which is what that area holds. */
@@ -304,7 +315,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
             p.files.insert(rel.substr(slash + 1));
             std::error_code size_ec;
             sizes[rel] = it->file_size(size_ec);
-            if (size_ec || !std::ifstream(it->path(), std::ios::binary).is_open()) unreadable(rel, slash);
+            if (size_ec || !reads_whole(it->path(), sizes[rel])) unreadable(rel, slash);
         }
         if (ec) return problems.push_back({"", packs_dir, "", "cannot list: " + ec.message()});
     }
