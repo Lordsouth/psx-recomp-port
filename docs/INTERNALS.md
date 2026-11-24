@@ -3961,6 +3961,34 @@ point and conflicts on the effective selection (`40aacc8b`), and the feature-man
   Tasks 9-10): a launch whose debug server never answers within 120 s, or a connect timeout (10060) mid-run. Each
   passed when run again on a new port with nothing changed. The harness has no retry on purpose, so a real hang is
   never masked; the debug server's accept loop has not been looked at.
+* **Content system edges left open by the Part 1 final review** (2026-11-24, set aside as rare or minor):
+  - **Two failed card writes in a row lose a slot's older keys.** The record keeps one earlier entry per slot
+    (`content/content_saves.cpp:404-411`) and still reads, so `.bak` is never consulted; the next save rotates the
+    old keys out. Fix: search `.bak` read-only when the record has no match, or keep more entries per slot.
+  - **`.bak` is the record before the last write.** After a power-loss fallback the newest save loads as its
+    stand-in, and saving that slot makes it permanent. Fix: refresh `.bak` once the main file has landed.
+  - **One unreadable file or unlistable folder in `mods/packs` stops the launch**
+    (`psxrecomp/runtime/src/mod_packages.cpp` `folder_content_sha256`; dw.core is always on). The error names the
+    file. Fix: hash such an entry as `<path>\0unreadable\n` and let the loader refuse that pack; cap the bytes hashed.
+  - **Rare edges in the fix wave:** the failed-activation fallback (`dw_content.cpp` `content_activate`) calls three
+    setup functions again and a throw from one escapes; `move_aside` gives up at `.unreadable-999` and would
+    overwrite that file; an existing unreadable `.slot<N>.toml` side file is overwritten; a model whose move count
+    cannot be read drops no moves and warns nothing.
+  - **The isolated save-state scope takes an unhashed resource by its declared id** (psxrecomp 0ef82339, for the
+    Bezel Artwork launch failure). Any isolated package with a path-only resource now shares slots across different
+    picked files instead of refusing to start; no looser than the shared scope before Part 1.
+  - **No generator fully enforces THE INVARIANT** (no guarded patch inside a replaced function): `check_hooked` covers
+    dw.core's main-executable patches only, `gen_roster_mod.py` its EXCLUDE ranges, the other generators nothing, and
+    overlay overrides are not covered. It holds today by scan. Fix: one check in `check_mod_collisions.py` over every
+    manifest against overrides and exit/replace hooks.
+  - **`docs/CONTENT.md` lists "hide from lists" under Part 1**; no field implements it (planned with Part 2's chart).
+  - **Per-save "raised" flags for pack Digimon have no owner in any part's plan** (spec §3); Part 1 treats a pack
+    Digimon as never raised.
+  - **`rep.stock_source` is set before `content_load` resets the report** (`dw_content.cpp`), so the mod report's head
+    line loses the stock source; `g_text` repeats it.
+  - **`g_refusing`, `g_error_menu` and `g_pending` survive a savestate load** (`content_saves.cpp`): a state loaded
+    between a refusal and its error box would send the next real card error to the card choice. Fix: reset them in
+    `content_savestate`.
 
 * ~~A battle can halt at its result box after a one-off write of the partner's whole
   stat and HP/MP blocks.~~ **CLOSED 2026-11-15: a test-harness fault, not the port and
