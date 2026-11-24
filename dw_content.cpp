@@ -325,6 +325,7 @@ void apply(const std::vector<Write>& w) {
 std::vector<const ContentEntry*> g_entries;               /* pack Digimon in key order: entry_index i is [i - 1] */
 std::map<std::string, std::vector<std::string>> g_edges;  /* the chooser's registry candidates by source key */
 SlotTable g_slots;                                        /* the Digimon slot table (content_slots.h) */
+bool g_slots_ready;    /* build_slots made g_slots this activation: its fill and scan are set, its entries live */
 const std::string STOCK_DIGIMON = "stock:digimon/";
 
 uint32_t entry_index_of(const std::string& key) {
@@ -520,6 +521,7 @@ void build_slots(std::string* text) {
                      std::to_string(DW_EVO_EDGES) + " by key are considered\n";
     }
     g_slots = {"Digimon", A + CONTENT_OFF_SLOT_TABLE, CONTENT_N_STOCK, CONTENT_N_SLOTS, g_entries, fill_slot, scan_refs};
+    g_slots_ready = true;
     content_slots_set_digimon(&g_slots);
 }
 
@@ -646,9 +648,10 @@ void fill() {
                 used[v] = true;
                 reserved += " " + std::to_string(v);
             }
-    const uint32_t n_free = slot_reset(g_slots, used);
+    const uint32_t n_free = g_slots_ready ? slot_reset(g_slots, used) : 0;  /* none when dw.content is inert */
     lines.push_back("slots: " + std::to_string(n_free) + " free Digimon values (" + std::to_string(CONTENT_N_STOCK) + "-" +
                     std::to_string(CONTENT_N_STOCK + CONTENT_N_SLOTS - 1) + ")" +
+                    (g_slots_ready ? "" : ", dw.content is inert") +
                     (reserved.empty() ? "" : "; ERROR: rows past the stock count are written, reserved:" + reserved));
     if (!reserved.empty()) psx_mod_counter_add("content.slot.reserved", 1);
     for (uint32_t i = 0; i < 32; ++i) psx_mod_write_byte(A + CONTENT_OFF_REGISTRY_HASH + i, g_hash[i]);
@@ -682,7 +685,7 @@ void ensure_filled(bool at_heap) {
 
 void content_activate() {
     std::lock_guard<std::mutex> lock(g_mu);
-    g_active = g_filled = g_wait_heap = g_have_stock = false;
+    g_active = g_filled = g_wait_heap = g_have_stock = g_slots_ready = false;
     g_stock = {};
     std::memset(g_hash, 0, sizeof g_hash);
     content_slots_set_digimon(nullptr);
@@ -744,20 +747,51 @@ void content_activate() {
                  std::to_string(g_entries.size()) + " pack Digimon for the slots\n";
         g_active = true;
         plan_log(g_text.substr(0, g_text.size() && g_text.back() == '\n' ? g_text.size() - 1 : g_text.size()));
-    } catch (const std::exception& ex) {
-        /* The block is allocated and dw.core's patches read it from the first table read on: the stock fill still
-         * runs, with no packs (a save naming a pack Digimon is then refused as from a missing pack). */
-        g_text = std::string("the packs could not be loaded: ") + ex.what() + "; playing with no packs\n";
-        g_reg = {};
-        std::string none;
-        if (fault && !std::strcmp(fault, "fallback")) throw std::runtime_error("DW_CONTENT_FAULT=fallback");
-        build_slots(&none);
-        content_assets_activate(&g_stock, &g_reg, "");
-        content_saves_activate(&g_reg, bind_key, plan_log);
+    } catch (...) {
+        const char* what = "an unknown error";
+        try {
+            throw;
+        } catch (const std::exception& ex) {
+            what = ex.what();
+        } catch (...) {
+        }
+        /* The block is allocated and dw.core's patches read it from the first table read on, so the stock fill must
+         * still run at initializeHeap (g_active on, whatever follows). First what cannot throw: no slots, no saves,
+         * no asset files, the no-packs hash. Then the no-packs registry and slots, and a save naming a pack Digimon is
+         * refused as from a missing pack. If that fails too, nothing escapes: dw.content stays inert (no packs, slots
+         * or saves) with an ERROR, and only the stock fill runs. */
+        g_entries.clear();
+        g_edges.clear();
+        g_slots.entries.clear();
+        g_slots_ready = false;
+        content_slots_set_digimon(nullptr);
+        content_saves_activate(nullptr, nullptr, nullptr);
+        content_assets_activate(&g_stock, &g_reg, std::string());
         static const char marker[] = "dw.content: no packs, activation failed";
         psx_sha256_compute((const uint8_t*)marker, sizeof marker - 1, g_hash);
         g_active = true;
-        plan_log(g_text);
+        try {
+            g_text = std::string("the packs could not be loaded: ") + what + "; playing with no packs\n";
+            g_reg = {};
+            std::string none;
+            if (fault && !std::strcmp(fault, "fallback")) throw std::runtime_error("DW_CONTENT_FAULT=fallback");
+            build_slots(&none);
+            content_saves_activate(&g_reg, bind_key, plan_log);
+        } catch (...) {
+            g_slots_ready = false;
+            content_slots_set_digimon(nullptr);
+            content_saves_activate(nullptr, nullptr, nullptr);
+            try {
+                g_text = std::string("ERROR: the packs could not be loaded (") + what + ") and the no-packs fallback "
+                         "failed too: dw.content is inert (no packs, slots or saves); the arena still gets the stock "
+                         "rows\n";
+            } catch (...) {
+            }
+        }
+        try {
+            plan_log(g_text.substr(0, g_text.size() && g_text.back() == '\n' ? g_text.size() - 1 : g_text.size()));
+        } catch (...) {
+        }
     }
 }
 
@@ -778,7 +812,8 @@ int ov_map_loaded(struct CPUState*) {
     DW_HOOK_COUNT("content.hook.mapload");  /* which backend made the call (verify_content.py slots_free) */
     if (!g_active || !g_filled) return 0;
     content_assets_map_loaded();
-    for (const std::string& l : slot_sweep(g_slots)) plan_log(l);
+    if (g_slots_ready)
+        for (const std::string& l : slot_sweep(g_slots)) plan_log(l);
     return 0;
 }
 
