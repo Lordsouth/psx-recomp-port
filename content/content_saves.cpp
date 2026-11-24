@@ -218,6 +218,19 @@ const Entry* find_entry(const std::vector<Entry>& es, int slot, uint32_t p) {
     return nullptr;
 }
 
+/* The entry of the save at p in a record that reads (rec.ok): the record's own, else one its .bak holds, read only
+ * (two failed card writes in a row rotate a slot's older entry out of the record). One lookup for the refusal, the
+ * load and Versus mode, so they never disagree. */
+bool find_save(const std::vector<Entry>& es, const std::string& path, int slot, uint32_t p, Entry* out,
+               bool* from_bak = nullptr) {
+    if (from_bak) *from_bak = false;
+    if (const Entry* e = find_entry(es, slot, p)) return *out = *e, true;
+    std::vector<Entry> bak;
+    const Entry* e = content_record_load_backup(path, &bak) ? find_entry(bak, slot, p) : nullptr;
+    if (e && from_bak) *from_bak = true;
+    return e ? (*out = *e, true) : false;
+}
+
 /* A move slot as the record holds it, before it goes into guest memory: an index into a move list (0x2E..0x3D) or
  * empty (0xFF). */
 bool move_slot(int m) { return (m >= 0x2E && m <= 0x3D) || m == 0xFF; }
@@ -441,7 +454,8 @@ int content_load_check(struct CPUState* cpu) {
         const uint32_t p = S0 + copy * 0xF00u;
         const std::string path = record_path(card_now());
         const Record rec = read_record(path);
-        const Entry* e = rec.ok ? find_entry(rec.entries, slot, p) : nullptr;
+        Entry found;
+        const Entry* e = rec.ok && find_save(rec.entries, path, slot, p, &found) ? &found : nullptr;
         std::string toast, why;
         if (!rec.ok) {  /* whether this save needs a pack cannot be told */
             why = "the content record " + path + " cannot be read (" + rec.err + "); move it away to load the card as "
@@ -495,7 +509,9 @@ void content_load_restore(uint32_t p) {
         return;
     }
     const std::vector<Entry>& all = rec.entries;
-    const Entry* e = find_entry(all, slot, p);
+    Entry found;
+    bool from_bak = false;
+    const Entry* e = find_save(all, path, slot, p, &found, &from_bak) ? &found : nullptr;
     if (!e) {
         if (std::any_of(all.begin(), all.end(), [&](const Entry& x) { return x.slot == slot; })) {
             say("WARNING: slot " + std::to_string(slot) + "'s save matches no entry of its content record (saved "
@@ -558,7 +574,8 @@ void content_load_restore(uint32_t p) {
     if (dropped) psx_mod_counter_add("content.save.var_pack_missing", dropped);
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)checksum);
-    say("loaded slot " + std::to_string(slot) + " (checksum " + cs + "):" + done + " " + std::to_string(n) +
+    say("loaded slot " + std::to_string(slot) + " (checksum " + cs +
+        (from_bak ? "; its entry from the record's backup" : "") + "):" + done + " " + std::to_string(n) +
         " variables; " + std::to_string(e->regs.size()) + " registrations keep their stand-ins until Versus mode reads "
         "them");
     psx_mod_counter_add("content.save.loaded", 1);
@@ -574,7 +591,8 @@ void content_versus(uint32_t buf) {
         say("ERROR: the content record " + path + " cannot be read (" + rec.err + "): Versus mode shows the stand-ins");
         return;
     }
-    const Entry* e = find_entry(rec.entries, slot, p);
+    Entry found;
+    const Entry* e = find_save(rec.entries, path, slot, p, &found) ? &found : nullptr;
     if (!e || e->regs.empty()) return;
     std::string done;
     for (const Reg& g : e->regs) {
