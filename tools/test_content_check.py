@@ -730,6 +730,15 @@ class StockKeys(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertIn("cannot read", err)
 
+    def test_chart_placement_needs_the_disc(self):
+        # the stock chart's cells and levels are read from the disc: the committed names cannot place anything
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = no_disc_copy(tmp)
+            write_packs(os.path.join(tmp, "packs"), {"s": (pack_toml("s"), {"a": digimon()})})
+            code, out, err = run(exe, "check", os.path.join(tmp, "packs"), cwd=tmp)
+        self.assertEqual(code, 0, out + [err])
+        self.assertIn("\ns:digimon/a: chart: placed only with your disc\n", err)
+
     @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s to compare the committed list with" % DISC)
     def test_disc_and_committed_list_agree(self):
         # the C++ disc reader and the generator both give exactly the committed names
@@ -1045,7 +1054,7 @@ def mon(level, chart=""):
 
 @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s: the chart's stock cells and levels come from it" % DISC)
 class Chart(unittest.TestCase):
-    """content_chart_layout (content/content_chart.h): page 0 is the stock chart, pages 1+ the roster, stock 63-65 once
+    """content_chart_layout (content/content_chart.h): page 0 is the stock chart, pages 1+ the roster, stock 62-65 once
     raised and pack Digimon, by level. content_check_test chart-layout prints 'page column row key icon' per box."""
 
     def layout(self, packs=None, *flags, files=()):
@@ -1131,6 +1140,28 @@ class Chart(unittest.TestCase):
         self.assertNotIn("p:digimon/h", keys)
         self.assertEqual(boxes[-1], (1, 0, 0, "p:digimon/v", "placeholder"))
 
+    def test_non_rookie_column_holds_8(self):
+        # past column 0 a Rookie column holds 9, any other band's 8: the 9th Champion starts the next column
+        mons = dict([("a", mon("rookie"))] + [("c%d" % i, mon("champion")) for i in range(9)])
+        boxes, _ = self.layout({"p": (pack_toml("p"), mons)})
+        self.assertEqual([b[:3] for b in boxes if b[3].startswith("p:digimon/c")],
+                         [(1, 1, r) for r in range(8)] + [(1, 2, 0)])
+
+    def test_another_packs_override_hides_a_pack_digimon(self):
+        packs = {"p": (pack_toml("p"), {"x": mon("rookie"), "y": mon("rookie")}),
+                 "q": (pack_toml("q", 'load_after = ["p"]\n[override."p:digimon/x"]\nchart.hidden = true\n'), {})}
+        keys = [b[3] for b in self.layout(packs)[0]]
+        self.assertNotIn("p:digimon/x", keys)
+        self.assertIn("p:digimon/y", keys)
+
+    def test_two_packs_set_hidden_load_order_decides(self):
+        hide = '[override."stock:digimon/agumon"]\nchart.hidden = %s\n'
+        # ties load by id (a, then b: b wins); load_after puts a last (a wins)
+        for after, shown in (("", True), ('load_after = ["b"]\n', False)):
+            packs = {"a": (pack_toml("a", after + hide % "true"), {}), "b": (pack_toml("b", hide % "false"), {})}
+            keys = [b[3] for b in self.layout(packs)[0]]
+            self.assertEqual("stock:digimon/agumon" in keys, shown, after)
+
     def test_stock_63_65_only_when_raised_with_roster_off(self):
         self.assertEqual(len(self.layout()[0]), 61)
         boxes, _ = self.layout(None, "--raised", "stock:digimon/gigadramon,stock:digimon/koromon")
@@ -1139,7 +1170,7 @@ class Chart(unittest.TestCase):
         self.assertEqual([b[3] for b in boxes].count("stock:digimon/gigadramon"), 1)
         self.assertEqual(len(boxes), 61 + 52)
 
-    def test_species_62_on_page_2_when_raised_or_roster_on(self):
+    def test_species_62_placed_only_with_a_level(self):
         # Ruling R8: 62 goes on pages 2+ like 63-65. Its stock row is an empty stub (level 0, no model), so it needs a
         # level from a pack to be placed; without one it is never placed, raised or not.
         were = "stock:digimon/weregarurumon"
@@ -1166,13 +1197,15 @@ class Chart(unittest.TestCase):
         self.assertEqual(icon["stock:digimon/botamon"], "stock")  # a stock icon wins over disc art
         self.assertEqual(icon["stock:digimon/panjyamon"], "disc_art")
         self.assertEqual(icon["stock:digimon/gigadramon"], "placeholder")
-        self.assertEqual([w.split(": chart.icon: ")[0] for w in warnings],
-                         ["warning: p:digimon/g", "warning: p:digimon/w"])
+        # said where the icon is set, as the loader's other warnings are
+        self.assertEqual([w.split(": ")[1] for w in warnings],
+                         ["p/digimon/g/digimon.toml:chart.icon", "p/digimon/w/digimon.toml:chart.icon"])
 
     def test_content_check_prints_placement(self):
         packs = {"p": (pack_toml("p", '[override."stock:digimon/agumon"]\nradius = 90\n'
                                       '[override."stock:digimon/weregarurumon"]\nlevel = "ultimate"\n'
-                                      '[override."stock:digimon/panjyamon"]\nradius = 90\n'),
+                                      '[override."stock:digimon/panjyamon"]\nradius = 90\n'
+                                      'chart.icon = "stock:texture/gigadramon"\n'),
                        {"v": mon("champion", 'icon = "icon.tim"\n'), "h": mon("rookie", "hidden = true\n"),
                         "g": mon("rookie", 'icon = "stock:texture/gigadramon"\n')})}
         with tempfile.TemporaryDirectory() as tmp:
@@ -1182,7 +1215,14 @@ class Chart(unittest.TestCase):
             code, out, err = run(CHECK, "check", tmp)
         self.assertEqual(code, 0, out + [err])
         self.assertEqual(out, [line for line in out if line.startswith("warning: ")])
-        self.assertIn("warning: p:digimon/g: chart.icon: ", "\n".join(out))
+        # the loader's warnings, keyed by where the icon is set: on stdout and in the mod report
+        warns = ["warning: p/digimon/g/digimon.toml:chart.icon: 'stock:texture/gigadramon' has no stock chart icon "
+                 "(stock Digimon 1-61 have one); the placeholder is drawn",
+                 "warning: p/pack.toml:override.\"stock:digimon/panjyamon\".chart.icon: 'stock:texture/gigadramon' "
+                 "has no stock chart icon (stock Digimon 1-61 have one); the placeholder is drawn"]
+        self.assertEqual(sorted(out), sorted(warns))
+        for w in warns:
+            self.assertIn(w, err)
         for line in ("p:digimon/g: chart: page 2 column 1", "p:digimon/g: chart icon: the placeholder",
                      "p:digimon/v: chart: page 2 column 2", "p:digimon/v: chart icon: the file p/digimon/v/icon.tim",
                      "p:digimon/v: raised flag: the per-save set", "p:digimon/h: chart: hidden",

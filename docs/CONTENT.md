@@ -236,8 +236,8 @@ radius = 90
   `evolution.requirements`; `evolution.from` and `evolution.into` add evolution candidates (see `[evolution]`). The mod
   report lists any other field it was given as not applied yet: a stock Digimon keeps its own `model`, `texture` and
   `voice` (its loads take the stock path untouched), and `stats`, `lifespan`, `egg` and `starter` come with later
-  parts. `chart.icon` and `chart.hidden` are read by the chart's layout (see `[chart]`). An override of a pack's own Digimon applies when that Digimon is
-  given a slot (Slots, below).
+  parts. `chart.icon` and `chart.hidden` are read by the chart's layout (see `[chart]`). An override of a pack's own
+  Digimon applies when that Digimon is given a slot (Slots, below).
 - One bad field refuses that whole `[override."<key>"]` table; the pack's other overrides and content still load.
   So does a key that does not resolve, or one of a type that cannot be overridden yet (only `digimon` today).
 - Two packs overriding the same field of the same content are both reported, every time, in one line that names them
@@ -283,12 +283,12 @@ and names the part of the work that reads it.
 **`[chart]`.** Page 1 of the evolution chart is the stock chart. The pages after it hold the Expanded Roster's
 species (with the roster on), Panjyamon, Gigadramon and MetalEtemon once the save has raised them (with it off), and
 WereGarurumon (62) the same way once it has a level (its stock row is an empty stub, so only an override gives it one),
-then
-pack Digimon in load order, in the level bands page 1 has (Baby, In-Training, Rookie, Champion, Ultimate). Each band
-starts a new column; a column holds 9 Rookies or 8 of any other level (8 in the first column, above the page button),
-and a page holds 9 columns. `hidden = true` takes a Digimon off the chart, and a hidden stock Digimon leaves its page-1
-box empty; it still exists for everything else. `icon` is a `.tim` file in the folder, or `stock:texture/<name>`: the
-stock chart icon of stock Digimon 1-61. Any other name, `stock:texture/weregarurumon` included, gets the placeholder and a warning, never a refusal. Without
+then pack Digimon in load order, in the level bands page 1 has (Baby, In-Training, Rookie, Champion, Ultimate). Each
+band starts a new column; a column holds 9 Rookies or 8 of any other level (8 in the first column, above the page
+button), and a page holds 9 columns. `hidden = true` takes a Digimon off the chart, and a hidden stock Digimon leaves
+its page-1 box empty; it still exists for everything else. `icon` is a `.tim` file in the folder, or
+`stock:texture/<name>`: the stock chart icon of stock Digimon 1-61. Any other name, `stock:texture/weregarurumon`
+included, gets the placeholder and a warning in the mod report (where the icon is set), never a refusal. Without
 `icon`, a stock Digimon keeps its own icon, a roster species shows art built from your disc where the disc has some,
 and anything else shows the placeholder. `content_check` prints, for each Digimon, its page and column (with the
 roster off), its icon's source and where its raised flag is kept; the game's mod report prints the same for its own

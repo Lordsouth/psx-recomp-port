@@ -2109,6 +2109,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   column 0, whose row 8 is 1.5's page button). `content_chart_lines` gives the placement, icon-source and raised-flag
   lines that `content_check check` writes with the mod report and `dw_content.cpp`'s fill adds to the game's (with
   the live roster setting; nothing raised at the fill). `content_check_test chart-layout` prints the boxes.
+- Warnings: the loader adds one to the report for a `stock:texture/` chart icon with no stock chart icon
+  (`content_chart_stock_icon`), keyed by the file or override that sets it. `content_chart_lines` warns of a page-0
+  box whose stock cell matches no cursor cell (another executable), which the layout leaves out.
 - The stock cells and levels are game data, so they are read from the player's disc: `StockCatalog` gains
   `digimon_level` (`DIGIMON_DATA` +29) and `chart_boxes` (the 61 rows of `EVO_CHART_BOXES` `0x80124544`), and
   `content_load` keeps a copy of the catalog in the registry (`ContentRegistry::stock`, not hashed). With the

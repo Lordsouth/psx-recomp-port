@@ -27,7 +27,7 @@ struct ChartBox {
 };
 struct ChartInputs {
     bool roster_on;
-    std::function<bool(const std::string& key)> raised; /* asked only for stock 63-65 with the roster off */
+    std::function<bool(const std::string& key)> raised; /* asked only for stock 62-65 with the roster off */
     std::function<bool(int species)> disc_art;          /* a stock species the player's disc has small art for */
 };
 
@@ -42,7 +42,11 @@ int content_chart_rows(int level, int column);
 std::vector<ChartBox> content_chart_layout(const ContentRegistry& reg, const ChartInputs& in);
 bool content_chart_hidden(const ContentRegistry& reg, const std::string& key);
 
+/* Whether a stock:texture/<name> key names a stock Digimon with a stock chart icon (ids 1-CHART_STOCK_ICONS). The
+ * loader warns of a [chart] icon that does not (the placeholder is drawn), keyed where it is set. */
+bool content_chart_stock_icon(const StockCatalog& stock, const std::string& texture_key);
+
 /* For content_check and the in-game mod report: for each Digimon in the registry, where it lands on the chart, where
- * its icon comes from and where its raised flag is kept, then a "warning: " line for each stock:texture/ icon that
- * has no stock chart icon (the placeholder is drawn). */
+ * its icon comes from and where its raised flag is kept, then a "warning: " line for each page-0 box whose stock
+ * cell matches no cursor cell (an executable other than the stock one; the box is left out of the layout). */
 std::vector<std::string> content_chart_lines(const ContentRegistry& reg, const ChartInputs& in);

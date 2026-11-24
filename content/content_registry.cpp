@@ -1,6 +1,8 @@
 /* content_registry.h: the pack loader. */
 #include "content_registry.h"
 
+#include "content_chart.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -534,6 +536,26 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
             if (by.size() > 1)
                 report->conflicts.push_back({folder_of[by.back()], "pack.toml", "override.\"" + key + "\"." + field,
                                              "set by " + join(by) + "; " + by.back() + " wins"});
+    /* A chart icon naming a stock Digimon with no stock chart icon: the placeholder is drawn, said where it is set. */
+    for (const auto& [key, e] : entries) {
+        if (!stock || std::strcmp(e.type->type, "digimon")) continue;
+        const ContentFields f = content_fields(e);
+        const ContentValue* v = content_field(f, "chart.icon");
+        if (!v || !v->is_string() || v->as_string().str.compare(0, 14, "stock:texture/") ||
+            content_chart_stock_icon(*stock, v->as_string().str))
+            continue;
+        const std::string msg = quoted(v->as_string().str) + " has no stock chart icon (stock Digimon 1-" +
+                                std::to_string(CHART_STOCK_ICONS) + " have one); the placeholder is drawn";
+        const auto o = e.overrides.find("chart.icon");
+        if (o != e.overrides.end())
+            report->warnings.push_back({folder_of[o->second.pack], "pack.toml",
+                                        "override.\"" + (key.size() > 48 ? key.substr(0, 45) + "..." : key) +
+                                            "\".chart.icon", msg});
+        else
+            report->warnings.push_back({e.folder.substr(0, e.folder.find('/')),
+                                        e.folder.substr(e.folder.find('/') + 1) + "/" + e.type->file, "chart.icon",
+                                        msg});
+    }
 
     for (const auto& [key, e] : entries)
         if (e.pack != "stock") reports[e.pack].contents.push_back(key);

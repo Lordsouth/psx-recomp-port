@@ -695,6 +695,8 @@ void fill() {
             lines.push_back(std::string("chart, with the Expanded Roster ") + (roster ? "on" : "off") +
                             " (page 1 is the stock chart):");
         lines.insert(lines.end(), chart.begin(), chart.end());
+    } catch (const std::exception& ex) {
+        lines.push_back(std::string("chart: the placement lines failed: ") + ex.what());
     } catch (...) {
         lines.push_back("chart: the placement lines failed");
     }

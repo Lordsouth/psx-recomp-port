@@ -16,7 +16,8 @@
  *                                 entry (content_record_lookup): "record", "backup" or "missing"
  *                               chart-layout <packs-dir> [--roster] [--raised <key>,...] [--disc-art <id>,...]
  *                                 [--disc <bin>]  content_chart_layout: "page column row key icon" per box, then
- *                                 the chart's warning lines (--disc-art: the species the disc art predicate answers)
+ *                                 the load's and the chart's warnings (--disc-art: the species the disc art
+ *                                 predicate answers)
  * check with a disc also warns of a move list longer than its model has animations for (check_move_slots), and puts
  * each Digimon's chart placement with the mod report (content_chart_lines). */
 #include "content_chart.h"
@@ -321,6 +322,7 @@ int main(int argc, char** argv) {
         static const char* const ICON[] = {"stock", "file", "disc_art", "placeholder"};
         for (const ChartBox& b : boxes)
             std::printf("%d %d %d %s %s\n", b.page, b.column, b.row, b.key.c_str(), ICON[(int)b.icon]);
+        for (const ContentProblem& p : report.warnings) std::printf("warning: %s\n", content_problem_text(p).c_str());
         for (const std::string& l : content_chart_lines(reg, in))
             if (!l.compare(0, 9, "warning: ")) std::printf("%s\n", l.c_str());
         return report.problems.empty() ? 0 : 1;

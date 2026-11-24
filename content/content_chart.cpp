@@ -49,20 +49,16 @@ void stock_cell(std::pair<int, int> xy, int* column, int* row) {
     }
 }
 
-/* Ruling R7: a [chart] icon file; a stock:texture/ icon of a species with a stock chart icon, else the placeholder and
- * a warning; a stock species' own stock icon, else its disc art; else the placeholder. species is -1 for a pack's. */
+/* Ruling R7: a [chart] icon file; a stock:texture/ icon of a species with a stock chart icon, else the placeholder (the
+ * loader warns); a stock species' own stock icon, else its disc art; else the placeholder. species is -1 for a pack's. */
 ChartIcon icon_of(const ContentRegistry& reg, const std::string& key, int species, const ChartInputs& in,
-                  std::string* ref, std::string* warning) {
+                  std::string* ref) {
     const StockCatalog& st = reg.stock;
     ref->clear();
     if (const ContentValue* v = field_of(reg, key, "chart.icon"); v && v->is_string()) {
         const std::string& s = v->as_string().str;
         if (!s.compare(0, STOCK_TEXTURE.size(), STOCK_TEXTURE)) {
-            const int id = stock_index(st, s, STOCK_TEXTURE);
-            if (id >= 1 && id <= CHART_STOCK_ICONS) return *ref = s, ChartIcon::Stock;
-            if (warning)
-                *warning = "warning: " + key + ": chart.icon: '" + s + "' has no stock chart icon (stock Digimon 1-" +
-                           std::to_string(CHART_STOCK_ICONS) + " have one); the placeholder is drawn";
+            if (content_chart_stock_icon(st, s)) return *ref = s, ChartIcon::Stock;
             return ChartIcon::Placeholder;
         }
         return *ref = content_asset_folder(reg, *content_find(&reg, key.c_str()), "chart.icon") + "/" + s,
@@ -75,6 +71,11 @@ ChartIcon icon_of(const ContentRegistry& reg, const std::string& key, int specie
     return ChartIcon::Placeholder;
 }
 }  // namespace
+
+bool content_chart_stock_icon(const StockCatalog& stock, const std::string& texture_key) {
+    const int id = stock_index(stock, texture_key, STOCK_TEXTURE);
+    return id >= 1 && id <= CHART_STOCK_ICONS;
+}
 
 int content_chart_rows(int level, int column) { return level == 3 && column != 0 ? 9 : 8; }
 
@@ -89,14 +90,14 @@ std::vector<ChartBox> content_chart_layout(const ContentRegistry& reg, const Cha
     if (!have_disc(st)) return out;
     const auto box = [&](const std::string& key, int species, int page, int column, int row) {
         ChartBox b{key, page, column, row, ChartIcon::Placeholder, ""};
-        b.icon = icon_of(reg, key, species, in, &b.icon_ref, nullptr);
+        b.icon = icon_of(reg, key, species, in, &b.icon_ref);
         out.push_back(b);
     };
     for (int s = 1; s <= CHART_STOCK_BOXES; ++s) {
         const std::string key = STOCK_DIGIMON + st.digimon[s];
         int column, row;
         stock_cell(st.chart_boxes[s - 1], &column, &row);
-        if (!content_chart_hidden(reg, key)) box(key, s, 0, column, row);
+        if (column >= 0 && !content_chart_hidden(reg, key)) box(key, s, 0, column, row);  /* no cell: lines warn */
     }
     std::vector<std::pair<std::string, int>> band[6];  /* by level: (key, stock species or -1) */
     const auto add = [&](const std::string& key, int species) {
@@ -144,14 +145,13 @@ std::vector<std::string> content_chart_lines(const ContentRegistry& reg, const C
                             : roster && !in.roster_on                           ? "shown with the Expanded Roster on"
                                                                                 : "none: not raisable";
         out.push_back(key + ": chart: " + where);
-        std::string ref, warning;
-        const ChartIcon icon = icon_of(reg, key, s, in, &ref, &warning);
+        std::string ref;
+        const ChartIcon icon = icon_of(reg, key, s, in, &ref);
         out.push_back(key + ": chart icon: " +
                       (icon == ChartIcon::File    ? "the file " + ref
                        : icon == ChartIcon::Stock ? "the stock icon of " + ref.substr(STOCK_TEXTURE.size())
                        : icon == ChartIcon::DiscArt ? std::string("art from your disc")
                                                     : std::string("the placeholder")));
-        if (!warning.empty()) warnings.push_back(warning);
         out.push_back(key + ": raised flag: " +
                       (e.pack != "stock"                ? std::string("the per-save set")
                        : s >= 1 && s < ROSTER_FIRST     ? "stock trigger " + std::to_string(RAISED_TRIGGER + s)
@@ -159,6 +159,16 @@ std::vector<std::string> content_chart_lines(const ContentRegistry& reg, const C
                        : roster && s <= STOCK_RAISED_LAST ? std::string("the per-save set")
                        : roster ? std::string("the Expanded Roster's trigger, when it is on")
                                 : std::string("none: not raisable")));
+    }
+    /* Not the stock executable's table: a page-0 box no cursor cell matches is left out, and said. */
+    for (int s = 1; have_disc(st) && s <= CHART_STOCK_BOXES; ++s) {
+        int column, row;
+        stock_cell(st.chart_boxes[s - 1], &column, &row);
+        if (column < 0)
+            warnings.push_back("warning: chart: " + STOCK_DIGIMON + st.digimon[s] + ": its stock chart box (" +
+                               std::to_string(st.chart_boxes[s - 1].first) + ", " +
+                               std::to_string(st.chart_boxes[s - 1].second) +
+                               ") matches no cursor cell, so it is left off page 1 (not the stock executable?)");
     }
     out.insert(out.end(), warnings.begin(), warnings.end());
     return out;
