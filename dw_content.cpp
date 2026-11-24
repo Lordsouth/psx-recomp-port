@@ -128,16 +128,30 @@ void folder_sha256(const std::string& dir, uint8_t out[32]) {
     std::sort(files.begin(), files.end());
     std::vector<char> buf(1 << 16);
     for (const auto& [rel, path] : files) {
-        if (path.empty()) {
+        /* A file that cannot be opened or read in full now is the same entry: what was hashed of it is taken back. */
+        const psx_sha256_ctx before = c;
+        bool readable = !path.empty();
+        if (readable) {
+            std::ifstream in(path, std::ios::binary);
+            std::error_code size_ec;
+            const uint64_t size = fs::file_size(path, size_ec);
+            readable = in && !size_ec;
+            uint64_t left = size;
+            if (readable) {
+                const std::string head = rel + '\0' + std::to_string(size) + '\n';
+                psx_sha256_update(&c, (const uint8_t*)head.data(), head.size());
+                while (left && in.read(buf.data(), (std::streamsize)std::min<uint64_t>(left, buf.size()))) {
+                    psx_sha256_update(&c, (const uint8_t*)buf.data(), (size_t)in.gcount());
+                    left -= (uint64_t)in.gcount();
+                }
+            }
+            readable = readable && !left;
+        }
+        if (!readable) {
+            c = before;
             const std::string head = rel + '\0' + "unreadable\n";
             psx_sha256_update(&c, (const uint8_t*)head.data(), head.size());
-            continue;
         }
-        const std::string head = rel + '\0' + std::to_string((uint64_t)fs::file_size(path, ec)) + '\n';
-        psx_sha256_update(&c, (const uint8_t*)head.data(), head.size());
-        std::ifstream in(path, std::ios::binary);
-        while (in.read(buf.data(), (std::streamsize)buf.size()) || in.gcount() > 0)
-            psx_sha256_update(&c, (const uint8_t*)buf.data(), (size_t)in.gcount());
     }
     psx_sha256_final(&c, out);
 }

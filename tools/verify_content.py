@@ -72,7 +72,8 @@
                    shorter than a frame).
   activation_fail  a failed activation plays with no packs; a failed fallback leaves dw.content inert with an ERROR, the
                    arena still filled (DW_CONTENT_FAULT, a test seam).
-  unreadable_pack  an unreadable file, then folder, in a pack: the game starts, that pack is refused, dw.test loads.
+  unreadable_pack  an unreadable file, then folder, in a pack: the game starts, that pack is refused, dw.test loads;
+                   a file that reads short: the game starts. The arena's folder hash is the framework's formula.
   --roster turns the Expanded Roster on for every mode (stock_reads_card has none: it switches dw.core off).
 
   py -3.12 tools/verify_content.py parity [--roster] --seed <card dir> --port 7520
@@ -2308,10 +2309,37 @@ def hold_exclusive(path):
     return h
 
 
+def folder_hash(root, marked):
+    """The packs folder's content hash as the framework takes it (mod_packages.cpp folder_content_sha256): every
+    regular file in sorted relative-path order as "<path>\0<size>\n<bytes>", and the entry `marked` (a file or a
+    folder, not descended into) as "<path>\0unreadable\n"."""
+    import hashlib
+    items = []
+    for dp, dirs, names in os.walk(root):
+        rel = os.path.relpath(dp, root).replace(os.sep, "/")
+        rel = "" if rel == "." else rel + "/"
+        for d in list(dirs):
+            if rel + d == marked:
+                items.append((rel + d, None))
+                dirs.remove(d)
+        items += [(rel + n, None if rel + n == marked else os.path.join(dp, n)) for n in names]
+    h = hashlib.sha256()
+    for rel, path in sorted(items):
+        if path is None:
+            h.update(rel.encode() + b"\0unreadable\n")
+        else:
+            b = open(path, "rb").read()
+            h.update(rel.encode() + b"\0" + str(len(b)).encode() + b"\n" + b)
+    return h.hexdigest()
+
+
 def unreadable_pack(a):
     """One unreadable file, then one unreadable folder, in mods/packs (held open with no sharing, as another program
     can) no longer stops the launch: the plan resolves, the pack holding it is refused with a report line naming it,
-    and the other pack, packs/dw.test, loads."""
+    and the other pack, packs/dw.test, loads. Last a file that opens but reads short (a byte-range lock): the launch
+    goes on too. Each time the arena's folder hash (dw_content.cpp folder_sha256) is the framework's formula with that
+    entry marked unreadable (folder_hash), as psxrecomp's mod_packages_test checks the framework's own."""
+    import msvcrt
     src = os.path.join(a.build, "verify_content", "unreadable_src", "dw.lock")
     shutil.rmtree(os.path.dirname(src), ignore_errors=True)
     shutil.copytree(TEST_PACK, src)
@@ -2321,14 +2349,24 @@ def unreadable_pack(a):
     os.makedirs(os.path.join(src, "notes"))
     open(os.path.join(src, "notes", "readme.txt"), "w").write("held open\n")
     fails, ok = [], 1
-    for n, held in enumerate(("notes/readme.txt", "notes")):
-        a.port += n
+    packs = os.path.join(a.build, "mods", "packs")
+    for n, (held, how) in enumerate((("notes/readme.txt", "held"), ("notes", "held"), ("notes/readme.txt", "locked"))):
+        a.port += min(n, 1)
         cleanup = install_packs(a, {"dw.test": TEST_PACK, "dw.lock": src})
-        h = hold_exclusive(os.path.join(a.build, "mods", "packs", "dw.lock", held))
+        want = folder_hash(packs, "dw.lock/" + held)
+        if how == "held":
+            h = hold_exclusive(os.path.join(packs, "dw.lock", held))
+            release = lambda h=h: LOCK.CloseHandle(h)
+        else:
+            f = open(os.path.join(packs, "dw.lock", held), "r+b")
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 10)
+            release = lambda f=f: (msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 10), f.close())
+        label = "unreadable_pack_" + held.replace("/", "_") + ("_locked" if how == "locked" else "")
+        held = held + (" (bytes locked)" if how == "locked" else "")
         try:
-            r = Run(a, "unreadable_pack_" + held.replace("/", "_"), "")
+            r = Run(a, label, "")
         except Exception as e:
-            LOCK.CloseHandle(h)
+            release()
             cleanup()
             fails.append("%s: the game did not start: %r" % (held, e))
             print("FAIL " + fails[-1], flush=True)
@@ -2341,18 +2379,22 @@ def unreadable_pack(a):
             print("REPORT %s\n%s" % (held, rep), flush=True)
             check(re.search(r"(?m)^pack dw\.test 1\.0\.0 ", rep) is not None and "  " + TESTER + "\n" in rep,
                   "%s: dw.test loads" % held)
-            check("refused pack dw.lock" in rep and re.search(r"(?m)^problem: dw\.lock/%s: .*cannot be read"
-                                                              % re.escape(held), rep) is not None,
-                  "%s: dw.lock is refused, the line naming it" % held)
+            if how == "held":
+                check("refused pack dw.lock" in rep and re.search(r"(?m)^problem: dw\.lock/%s: .*cannot be read"
+                                                                  % re.escape(held), rep) is not None,
+                      "%s: dw.lock is refused, the line naming it" % held)
+            got = re.search(r"folder sha256 ([0-9a-f]{64})", rep)
+            check(got is not None and got.group(1) == want, "%s: the arena's folder hash is the framework's formula "
+                  "with the entry unreadable (%s, want %s)" % (held, got and got.group(1), want))
         except Exception as e:
             check(False, "%s: exception: %r" % (held, e))
         try:
             dead = r.alive()
             check(dead is None, "%s: the game is still running%s" % (held, "" if dead is None else ": " + dead))
             fails = list(r.fails)
-            ok = r.finish("unreadable_pack_" + held.replace("/", "_"))
+            ok = r.finish(label)
         finally:
-            LOCK.CloseHandle(h)
+            release()
             cleanup()
     if fails and not ok:
         print("RESULT unreadable_pack: FAIL %s" % fails, flush=True)

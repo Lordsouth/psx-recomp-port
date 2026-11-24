@@ -3980,6 +3980,14 @@ A folder holding more than `PSX_MOD_FOLDER_HASH_MAX_BYTES` (1 GiB of readable fi
 the resolve with an error naming it, before a byte is hashed. Generic; `mod_packages_test` holds a file and a folder
 open with no sharing on Windows, and crosses the cap.
 
+A file that reads short is an unreadable entry too (psxrecomp `a83fc018`, fix round 1): `bf568d9b` still failed the
+resolve ("cannot read") on a file that opened and then read short (another program's byte-range lock) or one that
+could not be opened or sized when it was hashed (changed since the listing). Each is now `<path>\0unreadable\n`: the
+hash context is copied before each file and put back, the marker hashed instead; the byte cap is the only per-folder
+hard failure left. `folder_sha256` (the port's arena hash) does the same, and `verify_content.py unreadable_pack`
+checks it against the formula with a held file, a held folder and a byte-locked file (the launch goes on each time).
+Generic; `mod_packages_test` locks a file's bytes and checks the folder hash against the formula.
+
 ---
 
 ## 9. Known issues and open work
