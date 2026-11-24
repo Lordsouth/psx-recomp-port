@@ -2101,7 +2101,8 @@ def moves_drop(a):
     agumon7 = [2, 0, 4, 5, 3, 43, 41]
     open(os.path.join(src, "pack.toml"), "w", encoding="utf-8").write(
         'format = 1\nid = "dw.drop"\nversion = "1.0.0"\ncontent_system = "1.0"\n\n[override."stock:digimon/agumon"]\n'
-        'moves = [%s]\n' % ", ".join(str(m) for m in agumon7 + [1]))
+        'model = "stock:model/mame"\nmoves = [%s]\n' % ", ".join(str(m) for m in agumon7 + [1]))  # MAME.MMD holds
+    # 14, but a stock Digimon keeps its own model, so Agumon's 8 still bound the list
     text = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
     text = re.sub(r"(?m)^moves = .*$", "moves = [%s]" % ", ".join(str(m) for m in agumon7 + [1, 6, 7]), text)
     open(os.path.join(src, "digimon", "ten", "digimon.toml"), "w", encoding="utf-8").write(text)

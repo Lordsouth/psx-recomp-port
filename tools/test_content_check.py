@@ -908,6 +908,14 @@ class MoveSlots(unittest.TestCase):
         self.assertEqual(out, ["warning: stock:digimon/agumon: moves: its model has animations for 8 moves, but it "
                                "lists 8 and the finisher; the game drops the moves past 7 and keeps the finisher last"])
 
+    def test_stock_override_counts_its_own_model_not_the_override(self):
+        """A stock Digimon keeps its own model, so an override's model (MAME.MMD holds 14) does not raise its count."""
+        ov = '[override."stock:digimon/agumon"]\nmodel = "stock:model/mame"\nmoves = [2, 0, 4, 5, 3, 43, 41, 1]\n'
+        code, out, err = load({"s": (pack_toml("s", ov), {})})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, ["warning: stock:digimon/agumon: moves: its model has animations for 8 moves, but it "
+                               "lists 8 and the finisher; the game drops the moves past 7 and keeps the finisher last"])
+
 
 class Schema(unittest.TestCase):
     def test_digimon_schema_lists_required(self):

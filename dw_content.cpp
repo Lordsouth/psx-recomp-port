@@ -537,7 +537,7 @@ std::vector<std::string> apply_overrides() {
         for (const auto& [name, ov] : e.overrides) f[name] = &ov.value;
         try {
             const int slots = f.count("moves") || f.count("finisher")
-                                  ? content_lender_move_slots(id, &e, field(f, "model")) : -1;
+                                  ? content_lender_move_slots(id, &e, nullptr) : -1;  /* it keeps its own model */
             if (!plan_entry(f, (uint32_t)id, &w, &later, &why, slots, &dropped)) {
                 lines.push_back("refused: " + key + ": " + why + "; nothing of it applied: " + who);
                 psx_mod_counter_add("content.override_refused", 1);

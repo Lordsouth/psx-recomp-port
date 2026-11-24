@@ -216,7 +216,8 @@ static void check_move_slots(const std::string& bin, const StockCatalog& st, con
         }
         std::vector<uint8_t> bytes;
         const std::string sm = "stock:model/";
-        const std::string m = model && model->is_string() ? model->as_string().str : "";
+        /* A stock Digimon keeps its own model, whatever an override names. */
+        const std::string m = id < 0 && model && model->is_string() ? model->as_string().str : "";
         int mi = -1;
         if (!m.compare(0, sm.size(), sm)) {
             for (size_t i = 0; i < st.models.size(); ++i)
