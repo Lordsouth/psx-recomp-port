@@ -2572,6 +2572,21 @@ def trigger_band(g):
     return g.d.read(st + 0x23F // 8, 2)
 
 
+MEMORY_CARD_ID = 0x80135044          # 0: card 1, 0x10: card 2 (main_menu.c's saves write MEMORY_CARD_ID)
+
+
+def tomllib_load(path):
+    import tomllib
+    return tomllib.load(open(path, "rb")) if os.path.exists(path) else None
+
+
+def card_payload_of(path):
+    """card_payload for any card file: slot 0's payload."""
+    card = open(path, "rb").read()
+    blk = next(i for i in range(1, 16) if card[i * 128 + 10:i * 128 + 26] == b"BASLUS-01032DMR0")
+    return card[blk * 0x2000 + 0x200:blk * 0x2000 + 0x200 + 0xF00]
+
+
 def newest_entry(cards, slot=0):
     es = [e for e in (read_record(cards) or {}).get("save", []) if e.get("slot") == slot]
     return es[-1] if es else {}
@@ -2582,10 +2597,12 @@ def raised_keys(e):
     return {"%s:digimon/%s" % (s.split()[0], n) for s in e.get("raised", []) for n in s.split()[1:]}
 
 
-def repack(r, a, name, state, packs, n):
-    """relaunch with another packs folder: the earlier fails carried over."""
+def repack(r, a, name, state, packs, n, between=None):
+    """relaunch with another packs folder: the earlier fails carried over. between() runs with no game running."""
     r.g.shutdown()
     r.cleanup()
+    if between:
+        between()
     a.port += n
     cleanup = install_packs(a, packs)
     try:
@@ -2703,12 +2720,28 @@ def raised_missing_pack(a):
         save_anywhere(r)
         check(TESTER in raised_keys(newest_entry(r.cards)), "the record lists the tester as raised (%s)"
               % newest_entry(r.cards).get("raised"))
-        r = repack(r, a, "raised_missing_pack_none", SAVE_ANYWHERE, {}, 1)
+        cards = r.cards                     # card 2 a copy of card 1 (the run's own copies, never the seed's)
+        r = repack(r, a, "raised_missing_pack_none", SAVE_ANYWHERE, {}, 1,
+                   between=lambda: shutil.copy2(os.path.join(cards, "card1.mcd"), os.path.join(cards, "card2.mcd")))
         g, f, check = r.g, r.f, r.check
         check(r.wait_filled(), "the session with no packs filled the arena")
         f.enter()
         check(g.partner_type == GREYMON and not r.counters().get("content.save.refused"),
               "Continue loaded, not refused: the partner is Greymon (%d)" % g.partner_type)
+        # Continued from card 1, saved to card 2: the key comes from card 1's record, the stamp's card (round 2).
+        card1_files = {n: open(os.path.join(cards, n), "rb").read() for n in os.listdir(cards)
+                       if n.startswith("card1.content.toml")}
+        g.d.write_bytes(struct.pack("<I", 0x10), MEMORY_CARD_ID)
+        save_anywhere(r)
+        g.d.write_bytes(struct.pack("<I", 0), MEMORY_CARD_ID)
+        e2 = [x for x in (tomllib_load(os.path.join(cards, "card2.content.toml")) or {}).get("save", [])
+              if x.get("slot") == 0]
+        sum2 = struct.unpack_from("<I", card_payload_of(os.path.join(cards, "card2.mcd")), 0x4FC)[0]
+        check(e2 and e2[-1].get("checksum") == sum2 and TESTER in raised_keys(e2[-1]),
+              "saved to card 2, its new entry lists %s from card 1's record (%s)"
+              % (TESTER, e2[-1].get("raised") if e2 else None))
+        check(card1_files == {n: open(os.path.join(cards, n), "rb").read() for n in os.listdir(cards)
+                              if n.startswith("card1.content.toml")}, "card 1's record files are unchanged")
         s0, _rec = save_anywhere(r)
         e = newest_entry(r.cards)
         check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and TESTER in raised_keys(e),
