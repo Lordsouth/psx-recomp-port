@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <vector>
@@ -227,6 +228,36 @@ bool find_save(const std::vector<Entry>& es, const std::string& path, int slot, 
     return found;
 }
 
+/* ---- the stamp (Ruling R11) --------------------------------------------------------------------------------------
+ * The record entry this game came from (the save loaded, or the last one written), in the arena so savestates, rewind
+ * and new sessions carry it: word 0 = 1 | card << 8 | slot << 16 (0: none), word 1 the checksum, word 2 the payload
+ * hash. A save copies the raised strings of packs this session cannot set from that entry, as the record on disk
+ * holds it (record, then .bak). Once the entry has rotated out of the record (four a slot), they are gone. */
+constexpr uint32_t STAMP = A + CONTENT_OFF_SAVE_STAMP;
+
+void stamp_set(int card, const Entry& e) {
+    psx_mod_write_word(STAMP, 1u | (uint32_t)card << 8 | (uint32_t)e.slot << 16);
+    psx_mod_write_word(STAMP + 4, e.checksum);
+    psx_mod_write_word(STAMP + 8, e.payload);
+}
+
+void stamp_clear() { psx_mod_write_word(STAMP, 0); }
+
+/* The stamped entry's raised strings, when the stamp names an entry of this card that is still recorded. */
+std::vector<std::string> stamped_raised(const std::vector<Entry>& es, const std::string& path, int card) {
+    const uint32_t w = psx_mod_read_word(STAMP);
+    Entry got;
+    bool bak = false;
+    std::string err;
+    if (!(w & 1) || (int)(w >> 8 & 0xFF) != card) return {};
+    if (content_record_lookup(path, es, (int)(w >> 16 & 0xFF), psx_mod_read_word(STAMP + 4),
+                              psx_mod_read_word(STAMP + 8), &got, &bak, &err))
+        return got.raised;
+    say("WARNING: the record entry this game came from is no longer in " + path + (err.empty() ? "" : " (" + err + ")") +
+        ": raised Digimon of packs not loaded are not carried into this save");
+    return {};
+}
+
 /* A move slot as the record holds it, before it goes into guest memory: an index into a move list (0x2E..0x3D) or
  * empty (0xFF). */
 bool move_slot(int m) { return (m >= 0x2E && m <= 0x3D) || m == 0xFF; }
@@ -258,10 +289,6 @@ struct Pending {
     std::vector<Reg> regs;
 };
 Pending g_pending;
-/* The loaded save's raised keys this session cannot set (their pack is missing): carried into every later save's
- * entry, so they come back with the pack. ponytail: host state, so a savestate or rewind keeps the list of the save
- * loaded last; moving it into the arena is the upgrade if a state from another save ever matters. */
-std::vector<std::string> g_raised_kept;
 
 /* A bound slot value at a place, as its stand-in: the key held. */
 Place take(uint32_t v, uint32_t s) {
@@ -291,7 +318,6 @@ void content_saves_activate(const ContentRegistry* reg, int (*bind_key)(const st
     g_bind = bind_key;
     g_log = log;
     g_pending = {};
-    g_raised_kept.clear();
     g_refusing = g_error_menu = false;
     std::lock_guard<std::mutex> lock(g_mu);
     g_text.clear();
@@ -398,20 +424,32 @@ void content_save_record(uint32_t ra) {
             e.vars.push_back(g_reg->packs[p - 1].id + " " + var_name(i) + " " +
                              std::to_string((int32_t)psx_mod_read_word(var_row(i) + 4)));
     }
-    e.raised = dw_content_raised_keys();
-    e.raised.insert(e.raised.end(), g_raised_kept.begin(), g_raised_kept.end());
-    std::sort(e.raised.begin(), e.raised.end());
-    e.raised.erase(std::unique(e.raised.begin(), e.raised.end()), e.raised.end());
-    if (e.raised.size() > (size_t)CONTENT_RECORD_RAISED_MAX) {  /* more than one record list holds */
-        say("ERROR: slot " + std::to_string(e.slot) + "'s save has " + std::to_string(e.raised.size()) +
-            " raised Digimon; the record keeps the first " + std::to_string(CONTENT_RECORD_RAISED_MAX) + " by key");
-        psx_mod_counter_add("content.save.raised_over_limit", 1);
-        e.raised.resize((size_t)CONTENT_RECORD_RAISED_MAX);
-    }
     const int card = card_now();
     const std::string path = record_path(card);
     const Record rec = read_record(path);
     const std::vector<Entry>& all = rec.entries;
+    /* Raised: one string per pack from the arena's set, and the strings of packs this session cannot set (missing,
+     * or stock with no disc catalog) carried from the entry of the save this game came from (the stamp). */
+    std::map<std::string, std::string> raised;
+    for (const std::string& k : dw_content_raised_keys()) {
+        const size_t colon = k.find(':'), slash = k.find('/');
+        std::string& s = raised[k.substr(0, colon)];
+        s += (s.empty() ? k.substr(0, colon) : std::string()) + " " + k.substr(slash + 1);
+    }
+    if (rec.ok)
+        for (const std::string& s : stamped_raised(all, path, card)) {
+            const std::string pack = s.substr(0, s.find(' '));
+            if (!raised.count(pack) && (pack == "stock" ? g_reg->stock.digimon.empty() : !pack_index(pack)))
+                raised[pack] = s;
+        }
+    for (const auto& kv : raised) e.raised.push_back(kv.second);
+    if (e.raised.size() > (size_t)CONTENT_RECORD_RAISED_MAX) {  /* 256 packs: more than one record list holds */
+        say("ERROR: slot " + std::to_string(e.slot) + "'s save has raised Digimon of " +
+            std::to_string(e.raised.size()) + " packs; the record keeps the first " +
+            std::to_string(CONTENT_RECORD_RAISED_MAX) + " by pack id");
+        psx_mod_counter_add("content.save.raised_over_limit", 1);
+        e.raised.resize((size_t)CONTENT_RECORD_RAISED_MAX);
+    }
     const bool had = std::any_of(all.begin(), all.end(), [&](const Entry& x) { return x.slot == e.slot; });
     if (rec.ok && e.empty() && !had) return;  /* nothing the stock card cannot say, nothing said before: no record */
     if (!rec.ok) {  /* never written over: the other slots' keys are in it. This save's go to a file of their own */
@@ -441,7 +479,7 @@ void content_save_record(uint32_t ra) {
     if (!e.pstat4.key.empty()) what += " pstat 4 " + e.pstat4.key + ";";
     if (!e.pstat5.key.empty()) what += " pstat 5 " + e.pstat5.key + ";";
     if (!e.regs.empty()) what += " " + std::to_string(e.regs.size()) + " registrations;";
-    what += " " + std::to_string(e.vars.size()) + " variables; " + std::to_string(e.raised.size()) + " raised";
+    what += " " + std::to_string(e.vars.size()) + " variables; raised of " + std::to_string(e.raised.size()) + " packs";
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)e.checksum);
     std::string why;
@@ -451,6 +489,7 @@ void content_save_record(uint32_t ra) {
         psx_mod_counter_add("content.save.unrecorded", 1);
         return;
     }
+    stamp_set(card, e);  /* this game now comes from the entry just written */
     say("saved slot " + std::to_string(e.slot) + " (checksum " + cs + "):" + what + "; record " + path);
     psx_mod_counter_add("content.save.recorded", 1);
 }
@@ -510,7 +549,7 @@ void content_load_restore(uint32_t p) {
     g_refusing = g_error_menu = false;
     vars_clear();  /* a new game or another save: only this save's variables and raised keys */
     dw_content_raised_clear();
-    g_raised_kept.clear();
+    stamp_clear();  /* a new game, or a save with no entry, came from no entry */
     if (p != S0 && p != S1) return;
     const int slot = (int)psx_mod_read_word(MEMORY_CARD_SLOT);
     const uint32_t checksum = psx_mod_read_word(p + P_CHECKSUM);
@@ -585,22 +624,30 @@ void content_load_restore(uint32_t p) {
         ++n;
     }
     if (dropped) psx_mod_counter_add("content.save.var_pack_missing", dropped);
-    /* Raised keys: one this session cannot set (its pack is missing) never blocks the load and is kept for the next
-     * save's entry. */
-    uint32_t raised = 0;
-    for (const std::string& k : e->raised) {
-        if (dw_content_raise_key(k)) {
-            ++raised;
-            continue;
+    /* Raised: a key this session cannot set never blocks the load. A pack that is not loaded keeps its string in the
+     * record, and the stamp lets the next save copy it from this entry. */
+    uint32_t raised = 0, kept = 0;
+    for (const std::string& r : e->raised) {
+        std::istringstream in(r);
+        std::string pack, name;
+        uint32_t unset = 0;
+        in >> pack;
+        while (in >> name) {
+            const bool set = dw_content_raise_key(pack + ":digimon/" + name);
+            raised += set, unset += !set;
         }
-        g_raised_kept.push_back(k);
-        say("WARNING: raised " + k + " is kept in the record, not set: no such Digimon in this session");
+        kept += unset;
+        if (unset)
+            say("WARNING: " + std::to_string(unset) + " raised Digimon of " + pack + " are not set: no such Digimon in "
+                "this session" + (pack == "stock" || pack_index(pack) ? "" : " (the pack is not loaded: carried into "
+                "the next save)"));
     }
+    stamp_set(card_now(), *e);
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)checksum);
     say("loaded slot " + std::to_string(slot) + " (checksum " + cs +
         (from_bak ? "; its entry from the record's backup" : "") + "):" + done + " " + std::to_string(n) +
-        " variables; " + std::to_string(raised) + " raised (" + std::to_string(g_raised_kept.size()) + " kept); " +
+        " variables; " + std::to_string(raised) + " raised (" + std::to_string(kept) + " kept); " +
         std::to_string(e->regs.size()) + " registrations keep their stand-ins until Versus mode reads "
         "them");
     psx_mod_counter_add("content.save.loaded", 1);

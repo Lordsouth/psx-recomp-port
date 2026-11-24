@@ -136,12 +136,12 @@ static int dw_set_digimon_raised(struct CPUState* cpu, uint32_t address) {
 int dw_species_raised(uint32_t species) {
     uint8_t mask = 0;
     const int key = dw_content_raised_index(species);
-    const int32_t id = key >= 0 ? -1 : dw_roster_active()
-        ? dw_raised_trigger(species)
-        : (int32_t)((species + DW_STOCK_BASE) & 0xFFFFu);
-    const uint32_t addr = dw_trigger_byte(id, &mask);
+    int32_t id;
+    uint32_t addr;
     if (key >= 0)
         return dw_key_raised((uint32_t)key);
+    id = dw_roster_active() ? dw_raised_trigger(species) : (int32_t)((species + DW_STOCK_BASE) & 0xFFFFu);
+    addr = dw_trigger_byte(id, &mask);
     return (addr && (psx_mod_read_byte(addr) & mask)) ? 1 : 0;
 }
 
@@ -151,13 +151,15 @@ int dw_species_raised(uint32_t species) {
 void dw_species_set_raised(uint32_t species, int on) {
     uint8_t mask = 0;
     const int key = dw_content_raised_index(species);
-    const int32_t id = key >= 0 ? -1 : dw_roster_active()
-        ? dw_raised_trigger(species)
-        : (int32_t)((species + DW_STOCK_BASE) & 0xFFFFu);
-    const uint32_t addr = dw_trigger_byte(id, &mask);
-    if (key >= 0)
+    int32_t id;
+    uint32_t addr;
+    if (key >= 0) {
         dw_key_set_raised((uint32_t)key, on);
-    else if (addr)
+        return;
+    }
+    id = dw_roster_active() ? dw_raised_trigger(species) : (int32_t)((species + DW_STOCK_BASE) & 0xFFFFu);
+    addr = dw_trigger_byte(id, &mask);
+    if (addr)
         psx_mod_write_byte(addr, (uint8_t)(on ? psx_mod_read_byte(addr) | mask : psx_mod_read_byte(addr) & ~mask));
 }
 

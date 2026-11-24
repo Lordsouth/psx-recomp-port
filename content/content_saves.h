@@ -9,7 +9,8 @@
  * content_record.h). It is keyed by save slot, by the checksum word the game stored in the payload (+4FC) and by an
  * FNV-1a of the payload (a byte sum alone collides), and holds the pack set the save was made with, the key
  * of every place a stand-in stands for (with the stand-in and the true move slots), the pack variables and the raised
- * keys (the arena's raised set, dw_content.cpp; one this session cannot set is kept for the next save). It is
+ * keys (the arena's raised set, dw_content.cpp; a missing pack's keys are carried from the entry the arena's stamp
+ * names, the save this game came from). It is
  * written at the sync after each save's MemCardWriteFile (a function override on MemCardSync), keeping the slot's
  * three entries before it too: up to three card writes in a row that fail, or a crash anywhere in between, leave the
  * card holding one of those saves, and each finds its own entry (a fourth loses the oldest). No slot value and no variable, and no entry before for that slot: nothing is written. A

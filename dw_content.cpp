@@ -573,8 +573,13 @@ constexpr uint32_t RAISED_STOCK = 1 + CONTENT_LAUNCH_MAX_PACKS * CONTENT_PACK_MA
 constexpr uint32_t RAISED_BITS = CONTENT_ROWS_RAISED_SET * 8;
 static_assert(RAISED_STOCK + 3 <= RAISED_BITS, "the set holds every entry a launch can load, then stock 63-65");
 
-void raised_clear() {
+/* keep_stock: stock 63-65's bits stay (a refill for another pack set: they name no entry). */
+void raised_clear(bool keep_stock) {
+    const uint8_t last = psx_mod_read_byte(RAISED + RAISED_STOCK / 8);
+    const uint8_t stock = (uint8_t)(7u << (RAISED_STOCK & 7));
+    static_assert((RAISED_STOCK & 7) + 3 <= 8, "stock 63-65's bits share one byte");
     for (uint32_t i = 0; i < CONTENT_ROWS_RAISED_SET; ++i) psx_mod_write_byte(RAISED + i, 0);
+    if (keep_stock) psx_mod_write_byte(RAISED + RAISED_STOCK / 8, (uint8_t)(last & stock));
 }
 
 /* A Digimon key's bit: stock 63-65 or a pack Digimon; 0 for any other key. */
@@ -665,7 +670,7 @@ void fill_wide_paths() {
 void fill() {
     /* The tables and the slots: a fill (boot, or a block from another pack set) starts with nothing bound. */
     for (uint32_t o = 0; o < CONTENT_OFF_REGISTRY_HASH; o += 4) psx_mod_write_word(A + o, 0);
-    raised_clear();  /* its bits name this pack set's entries */
+    raised_clear(true);  /* the pack bits name this pack set's entries; stock 63-65 stay the save's */
 #define EXE_TABLE(T, rows) copy_guest(A + CONTENT_OFF_##T, CONTENT_SRC_##T, (rows) * CONTENT_STRIDE_##T)
     EXE_TABLE(EVO_REQ, CONTENT_N_STOCK);
     EXE_TABLE(RAISE, CONTENT_N_STOCK);
@@ -1035,9 +1040,11 @@ std::mutex g_evo_mu;
 std::vector<uint8_t> g_evo_queue;
 std::string g_evo_answers;
 bool g_evo_busy;
-constexpr uint32_t DW_HAS_DIGIMON_RAISED = 0x800FF824u;  /* hasDigimonRaised (dw_roster_flags.c hooks it) */
+constexpr uint32_t DW_HAS_DIGIMON_RAISED = 0x800FF824u;  /* hasDigimonRaised (dw_roster_flags.c hooks both) */
+constexpr uint32_t DW_SET_DIGIMON_RAISED = 0x800FF7F8u;  /* setDigimonRaised */
+constexpr uint32_t GUEST_SET = 0x100u;                   /* a queued species with this added: the set call */
 std::vector<uint32_t> g_guest_raised;  /* species queued for a guest call at tickConditions' next entry */
-std::string g_guest_raised_log;        /* "<species> <answer>" lines */
+std::string g_guest_raised_log;        /* "<species> <answer>" lines; "set <species>" for a set call */
 
 int raised_bit(uint32_t pattern, int32_t s) {
     if (pattern == 0 || pattern == 0xFFFFFFFFu) return (int)(pattern & 1u);
@@ -1099,10 +1106,13 @@ void evo_tick(struct CPUState* cpu, uint32_t) {
     {
         std::lock_guard<std::mutex> lock(g_evo_mu);
         /* `content raised guest <species>`: hasDigimonRaised called through the guest's own dispatch (its hook) */
-        for (const uint32_t s : g_guest_raised)
-            g_guest_raised_log += std::to_string(s) + " " +
-                std::to_string(psx_mod_call_guest_uncharged(cpu, DW_HAS_DIGIMON_RAISED, cpu->gpr[31], s, 0, 0, 0, 0,
-                                                            nullptr)) + "\n";
+        for (const uint32_t s : g_guest_raised) {
+            const bool set = s & GUEST_SET;
+            const uint32_t v = psx_mod_call_guest_uncharged(cpu, set ? DW_SET_DIGIMON_RAISED : DW_HAS_DIGIMON_RAISED,
+                                                            cpu->gpr[31], s & 0xFFu, 0, 0, 0, 0, nullptr);
+            g_guest_raised_log += set ? "set " + std::to_string(s & 0xFFu) + "\n"
+                                      : std::to_string(s) + " " + std::to_string(v) + "\n";
+        }
         g_guest_raised.clear();
         if (!g_evo_busy) return;
         q = g_evo_queue;
@@ -1247,14 +1257,17 @@ int content_command(const char* args, char* reply, int cap) {
                 for (const auto& [f, ov] : e->overrides) out += "override " + f + " = " + toml::format(ov.value) + " (" + ov.pack + ")\n";
             }
             if (out.empty()) out = g_stock.keys.count(arg) ? arg + " is stock content\n" : "unknown key " + arg + "\n";
-        } else if (verb == "raised" && arg == "guest") {  /* guest <species>: queued; guest alone: the answers */
+        } else if (verb == "raised" && arg == "guest") {  /* guest [set] <species>: queued; guest alone: the log */
             std::string s;
             in >> s;
+            const bool set = s == "set";
+            if (set) in >> s;
             std::lock_guard<std::mutex> evo_lock(g_evo_mu);
-            if (s.empty() || s.size() > 3 || s.find_first_not_of("0123456789") != std::string::npos) {
+            if (s.empty() || s.size() > 3 || s.find_first_not_of("0123456789") != std::string::npos ||
+                std::stoul(s) > 0xFF) {
                 out = g_guest_raised_log;
             } else {
-                g_guest_raised.push_back((uint32_t)std::stoul(s));
+                g_guest_raised.push_back((uint32_t)std::stoul(s) | (set ? GUEST_SET : 0u));
                 out = "queued\n";
             }
         } else if (verb == "raised" && !arg.empty()) {  /* hasDigimonRaised for a species, or for a Digimon key */
@@ -1433,9 +1446,11 @@ std::vector<std::string> dw_content_raised_keys() {
             continue;
         }
         if (!dw_key_raised(i)) continue;
-        if (i >= RAISED_STOCK) {  /* no disc catalog: no stock name, so the bit is not listed */
+        if (i >= RAISED_STOCK) {
             const size_t s = 63 + (i - RAISED_STOCK);
             if (s < g_stock.digimon.size()) out.push_back(STOCK_DIGIMON + g_stock.digimon[s]);
+            else plan_log("WARNING: stock species " + std::to_string(s) + " is raised, but with no stock catalog from "
+                          "the disc it has no name, so this save's record cannot list it");
         } else if (i <= g_entries.size()) {
             out.push_back(g_entries[i - 1]->key);
         }
@@ -1451,7 +1466,7 @@ bool dw_content_raise_key(const std::string& key) {
 }
 
 void dw_content_raised_clear() {
-    if (g_active && g_filled) raised_clear();
+    if (g_active && g_filled) raised_clear(false);
 }
 
 PSX_MOD_CONSTRUCTOR(dw_content_register) {

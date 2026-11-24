@@ -1,6 +1,7 @@
 /* The content record's file format (content_record.h). */
 #include "content_record.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -123,7 +124,10 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
     std::string t = "# The content record of the memory card beside it, written by the port (docs/CONTENT.md, Saves).\n"
                     "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
                     "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\n"
-                    "format = " + std::to_string(CONTENT_RECORD_FORMAT) + "\n";
+                    "format = ";
+    const bool raised =
+        std::any_of(entries.begin(), entries.end(), [](const RecordEntry& e) { return !e.raised.empty(); });
+    t += std::to_string(raised ? CONTENT_RECORD_FORMAT : 2) + "\n";  /* 2 without raised: older ports read it */
     for (const RecordEntry& e : entries) {
         t += "\n[[save]]\nslot = " + std::to_string(e.slot) + "\nchecksum = " + std::to_string(e.checksum) +
              "\npayload = \"" + hex8(e.payload) + "\"\n";
@@ -167,8 +171,15 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
                 e.packs = strings(m, "packs");
                 e.vars = strings(m, "vars");
                 e.raised = strings(m, "raised");
-                for (const std::string& k : e.raised)
-                    if (k.empty() || k.size() > CONTENT_KEY_MAX) throw std::runtime_error("raised holds a non-key");
+                for (const std::string& r : e.raised) {  /* "<pack> <name> <name> ...": a pack (or stock), names */
+                    std::istringstream rs(r);
+                    std::string pack, name;
+                    bool ok = (rs >> pack) && (pack == "stock" || content_pack_id_valid(pack));
+                    int n = 0;
+                    for (; rs >> name; ++n) ok = ok && name.size() <= CONTENT_NAME_MAX && content_name_valid(name);
+                    if (!ok || !n)
+                        throw std::runtime_error("raised '" + r.substr(0, 80) + "' is not a pack and its names");
+                }
                 e.partner = place(m, "partner");
                 e.pstat4 = place(m, "pstat4");
                 e.pstat5 = place(m, "pstat5");

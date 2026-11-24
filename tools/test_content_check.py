@@ -774,7 +774,8 @@ def record_text(entries):
     q = lambda s: '"%s"' % s.replace("\\", "\\\\").replace('"', '\\"')
     t = ("# The content record of the memory card beside it, written by the port (docs/CONTENT.md, Saves).\n"
          "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
-         "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\nformat = 3\n")
+         "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\nformat = %d\n"
+         % (3 if any(e.get("raised") for e in entries) else 2))
     for e in entries:
         t += "\n[[save]]\nslot = %d\nchecksum = %d\npayload = \"%08x\"\n" % (e["slot"], e["checksum"], e["payload"])
         t += "packs = [%s]\n" % ", ".join(q(p) for p in e["packs"])
@@ -811,9 +812,12 @@ class Record(unittest.TestCase):
     def worst_card(self):
         """Fifteen slots of four entries each (CONTENT_RECORD_PER_SLOT), every field at its cap: 64 packs with 64-character ids and the longest
         versions, 128-character keys, 40 registrations, 128 variables with 64-character pack ids and 24-character
-        names, the largest values, 256 raised keys (CONTENT_RECORD_RAISED_MAX)."""
+        names, the largest values, and every Digimon a launch can load raised: 64 pack strings of 256 48-character
+        names (the registry's maximum) and the three stock ones."""
         pid = lambda i: ("p%02d." % i + "x" * 64)[:64]
         key = lambda i: (pid(i % 64) + ":digimon/" + "k%03d" % i + "y" * 128)[:128]
+        raised = ["%s %s" % (pid(p), " ".join(("n%03d" % n + "z" * 48)[:48] for n in range(256))) for p in range(64)]
+        raised.append("stock gigadramon metaletemon panjyamon")
         out = []
         for slot in range(15):
             for gen in range(4):
@@ -824,7 +828,7 @@ class Record(unittest.TestCase):
                     pstat4=dict(key=key(2), stand_in=61), pstat5=dict(key=key(3), stand_in=3),
                     regs=[(i, key(i + 4), 255, "2e3dff", 0xFFFFFFFF - i) for i in range(40)],
                     vars=["%s %s %d" % (pid(i % 64), ("v%03d" % i + "z" * 24)[:24], -2147483648) for i in range(128)],
-                    raised=sorted(key(i) for i in range(256))))
+                    raised=raised))
         return out
 
     def test_worst_full_card_round_trips(self):
@@ -833,7 +837,7 @@ class Record(unittest.TestCase):
         print("\nworst full card record: %d bytes, read and written in %.2f s" % (len(text.encode()), took))
         self.assertEqual((code, out), (0, ["entries 60"]))
         self.assertEqual(back, text)                         # every field kept, byte for byte
-        self.assertLess(len(text.encode()), 4 * 1024 * 1024)  # CONTENT_RECORD_MAX_BYTES
+        self.assertLess(len(text.encode()), 48 * 1024 * 1024)  # CONTENT_RECORD_MAX_BYTES
 
     def test_small_record_round_trips(self):
         e = dict(slot=0, checksum=103672, payload=0x1234abcd, packs=["dw.test 1.0.0"],
@@ -843,20 +847,32 @@ class Record(unittest.TestCase):
         self.assertEqual(self.roundtrip(text)[:3], (0, ["entries 1"], text))
 
     def test_raised_keys_round_trip(self):
-        """An entry's raised keys (pack Digimon and stock 63-65) read and are written back as they were; a format 2
-        record (before raised) still reads, as entries with none."""
+        """An entry's raised Digimon, one string per pack (stock 63-65 as "stock"), read and are written back as they
+        were, format 3; a record with none is written as format 2 (older ports read it), and format 2 reads."""
         e = dict(slot=0, checksum=103672, payload=0x1234abcd, packs=["dw.test 1.0.0"],
-                 raised=["dw.test:digimon/tester", "stock:digimon/panjyamon"])
+                 raised=["dw.test tester", "stock panjyamon"])
         text = record_text([e])
+        self.assertIn("format = 3\n", text)
         self.assertEqual(self.roundtrip(text)[:3], (0, ["entries 1"], text))
         old = record_text([dict(e, raised=[], vars=["dw.test answer 42"])])
-        self.assertEqual(self.roundtrip(old.replace("format = 3", "format = 2"))[:3], (0, ["entries 1"], old))
+        self.assertIn("format = 2\n", old)
+        self.assertEqual(self.roundtrip(old)[:3], (0, ["entries 1"], old))
+
+    def test_raised_by_pack_has_no_key_cap(self):
+        """Ruling R10: every Digimon a launch can load raised in one save (64 packs of 256, and stock) is 65 list items,
+        each pack's names in one string; it reads and is written back byte for byte."""
+        raised = ["p%02d.pack %s" % (p, " ".join("d%03d" % n for n in range(256))) for p in range(64)]
+        raised.append("stock gigadramon metaletemon panjyamon")
+        e = dict(slot=3, checksum=1, payload=2, packs=["p00.pack 1.0.0"], raised=raised)
+        text = record_text([e])
+        self.assertEqual(self.roundtrip(text)[:3], (0, ["entries 1"], text))
+        self.assertEqual(sum(len(r.split()) - 1 for r in raised), 64 * 256 + 3)
 
     def test_raised_key_of_missing_pack_is_kept(self):
-        """A raised key names a pack the record cannot know is installed: it is kept as it is. Another save recorded
+        """A raised string names a pack the record cannot know is installed: it is kept as it is. Another save recorded
         beside it (content_record_add, then the durable write) leaves that entry's raised list unchanged."""
         e = dict(slot=1, checksum=9, payload=0xf, packs=["dw.gone 2.0.0"],
-                 raised=["dw.gone:digimon/ghost", "dw.test:digimon/tester", "stock:digimon/gigadramon"])
+                 raised=["dw.gone ghost spook", "dw.test tester", "stock gigadramon"])
         with tempfile.TemporaryDirectory() as d:
             rec = os.path.join(d, "card1.content.toml")
             with open(rec, "w", encoding="utf-8", newline="\n") as f:
@@ -864,8 +880,7 @@ class Record(unittest.TestCase):
             self.assertEqual(run(CHECK_TEST, "record-add", rec, "0", "1", "a")[:2], (0, ["saved 2"]))
             text = read(rec)
         self.assertIn('[[save]]\nslot = 1\nchecksum = 9\npayload = "0000000f"\npacks = ["dw.gone 2.0.0"]\n'
-                      'raised = ["dw.gone:digimon/ghost", "dw.test:digimon/tester", "stock:digimon/gigadramon"]\n',
-                      text)
+                      'raised = ["dw.gone ghost spook", "dw.test tester", "stock gigadramon"]\n', text)
 
     def test_unreadable_records_are_refused_whole(self):
         good = record_text(self.worst_card()[:2])
@@ -873,11 +888,12 @@ class Record(unittest.TestCase):
             "not TOML": "this is [not toml\n",
             "an older format": good.replace("format = 3", "format = 1"),
             "a newer format": good.replace("format = 3", "format = 4"),
-            "an empty raised key": re.sub(r'raised = \["[^"]*"', 'raised = [""', good, count=1),
+            "a raised pack with no name": good.replace('"stock gigadramon metaletemon panjyamon"', '"stock"', 1),
+            "a raised name that is not a name": good.replace("stock gigadramon", "stock Giga-dramon", 1),
             "an entry with no payload": good.replace('payload = "80000000"\n', "", 1),
             "a bad registration": good.replace("2e3dff", "2e3d", 1),
             "a slot past 14": good.replace("slot = 0\n", "slot = 15\n", 1),
-            "past the byte cap": good + "#" * (4 * 1024 * 1024),
+            "past the byte cap": good + "#" * (48 * 1024 * 1024),
         }
         for what, text in cases.items():
             code, out, back, _ = self.roundtrip(text)

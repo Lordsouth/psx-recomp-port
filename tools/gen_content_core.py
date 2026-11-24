@@ -72,6 +72,7 @@ REST = [
     ("PACK_VARS", 4, 1024),           # Task 9
     ("EVL_SHARDS", PARTNER_BUFFER * 6 // 8, 1),   # see shard_bound()
     ("RAISED_SET", 1, (RAISED_BITS + 7) // 8),     # Part 2 Task 3: last, so no offset before it moves
+    ("SAVE_STAMP", 4, 4),             # the loaded save's record identity (content_saves.cpp): flags, checksum, payload
 ]
 
 
