@@ -1035,6 +1035,9 @@ std::mutex g_evo_mu;
 std::vector<uint8_t> g_evo_queue;
 std::string g_evo_answers;
 bool g_evo_busy;
+constexpr uint32_t DW_HAS_DIGIMON_RAISED = 0x800FF824u;  /* hasDigimonRaised (dw_roster_flags.c hooks it) */
+std::vector<uint32_t> g_guest_raised;  /* species queued for a guest call at tickConditions' next entry */
+std::string g_guest_raised_log;        /* "<species> <answer>" lines */
 
 int raised_bit(uint32_t pattern, int32_t s) {
     if (pattern == 0 || pattern == 0xFFFFFFFFu) return (int)(pattern & 1u);
@@ -1095,6 +1098,12 @@ void evo_tick(struct CPUState* cpu, uint32_t) {
     std::vector<uint8_t> q;
     {
         std::lock_guard<std::mutex> lock(g_evo_mu);
+        /* `content raised guest <species>`: hasDigimonRaised called through the guest's own dispatch (its hook) */
+        for (const uint32_t s : g_guest_raised)
+            g_guest_raised_log += std::to_string(s) + " " +
+                std::to_string(psx_mod_call_guest_uncharged(cpu, DW_HAS_DIGIMON_RAISED, cpu->gpr[31], s, 0, 0, 0, 0,
+                                                            nullptr)) + "\n";
+        g_guest_raised.clear();
         if (!g_evo_busy) return;
         q = g_evo_queue;
     }
@@ -1238,6 +1247,16 @@ int content_command(const char* args, char* reply, int cap) {
                 for (const auto& [f, ov] : e->overrides) out += "override " + f + " = " + toml::format(ov.value) + " (" + ov.pack + ")\n";
             }
             if (out.empty()) out = g_stock.keys.count(arg) ? arg + " is stock content\n" : "unknown key " + arg + "\n";
+        } else if (verb == "raised" && arg == "guest") {  /* guest <species>: queued; guest alone: the answers */
+            std::string s;
+            in >> s;
+            std::lock_guard<std::mutex> evo_lock(g_evo_mu);
+            if (s.empty() || s.size() > 3 || s.find_first_not_of("0123456789") != std::string::npos) {
+                out = g_guest_raised_log;
+            } else {
+                g_guest_raised.push_back((uint32_t)std::stoul(s));
+                out = "queued\n";
+            }
         } else if (verb == "raised" && !arg.empty()) {  /* hasDigimonRaised for a species, or for a Digimon key */
             const bool number = arg.size() <= 3 && arg.find_first_not_of("0123456789") == std::string::npos;
             out = std::to_string(number ? dw_species_raised((uint32_t)std::stoul(arg)) : dw_content_key_raised(arg));
@@ -1259,7 +1278,7 @@ int content_command(const char* args, char* reply, int cap) {
                 out = content_save_flags(false);
             }
         } else {
-            out = "usage: report [from] | keys [from] | get <key> | raised <species | key> | "
+            out = "usage: report [from] | keys [from] | get <key> | raised <species | key | guest [species]> | "
                   "evo [+<states> | run | @<from>] | "
                   "slot [bind <key>... | place <stock type> <key> | place off | log [from]] | "
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set]\n";

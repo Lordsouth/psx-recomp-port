@@ -50,8 +50,8 @@
   versus           [--roster] save_load's card in Versus mode: its registration of the tester is bound on demand.
   vars             a pack variable survives a save and a load; the per-pack limit and unknown packs are refused.
   Raised flags by key (spec 3), with packs/dw.test:
-  raised           [--roster] evolved into, the tester's slot reads raised (by key too); roster off, Panjyamon (63) too,
-                   through the set, its trigger band untouched; both listed in the record and raised after Continue.
+  raised           [--roster] evolved into, the tester's slot reads raised (by key, and the game's own call); Panjyamon (63)
+                   too (roster off by the set, on by its bank), its trigger band untouched; raised after Continue.
   raised_missing_pack  a save with the tester raised (partner Greymon) loads with no packs, its next save keeps the key;
                    with the pack back the tester is raised.
   raised_savestate a savestate from before the raise brings back "not raised", one from after it "raised".
@@ -2532,6 +2532,20 @@ def raised(r, what):
     return int(got) if got in ("0", "1") else got
 
 
+def guest_raised(r, species, timeout=20):
+    """hasDigimonRaised(species) called through the guest's dispatch (its hook) at tickConditions' next entry."""
+    n = r.cmd("raised guest").count("\n")
+    if r.cmd("raised guest %d" % species).strip() != "queued":
+        return "not queued"
+    end = time.time() + timeout
+    while time.time() < end:
+        lines = r.cmd("raised guest").splitlines()
+        if len(lines) > n and lines[-1].startswith("%d " % species):
+            return int(lines[-1].split()[1])
+        r.g.advance(10)
+    return "no answer"
+
+
 def trigger_band(g):
     """triggers 0x23F-0x241, where stock hasDigimonRaised would look for 63-65: Jijimon's announcements of Agumon..."""
     st = struct.unpack("<I", g.d.read(SCRIPT_STATE, 4))[0] + 0xF5
@@ -2561,8 +2575,9 @@ def repack(r, a, name, state, packs, n):
 
 def raised_mode(a):
     """The partner evolves into the tester (setDigimonRaised on its slot value): hasDigimonRaised answers 1 for the
-    slot and its key. Roster off, first into Panjyamon (63): raised through the set by key, its trigger band (Jijimon's
-    announcements) untouched. Saved, the record's entry lists the keys; relaunched and Continued, both are still 1."""
+    slot and its key, through the debug read and the game's own call (its hook). First into Panjyamon (63): roster off,
+    raised through the set by key; roster on, in the roster's bank; its stock trigger band (Jijimon's announcements)
+    untouched either way. Saved, the record's entry lists the keys; relaunched and Continued, they are still 1."""
     state = SAVE_ANYWHERE + (ROSTER_STATE.split("\n", 1)[1] if a.roster else "")
     label = "raised" + (" --roster" if a.roster else "")
     r = slot_run(a, "raised", state)
@@ -2575,15 +2590,23 @@ def raised_mode(a):
         check(raised(r, TESTER) == 0, "the tester is not raised yet (%s)" % raised(r, TESTER))
         if not a.roster:
             check(raised(r, PANJYAMON) == 0, "nor Panjyamon (%s)" % raised(r, PANJYAMON))
-            check(force(g, PANJYAMON), "the partner evolved into Panjyamon (%d)" % g.partner_type)
-            check(raised(r, PANJYAMON) == 1 and raised(r, STOCK_63) == 1, "hasDigimonRaised(63) answers 1, by key "
-                  "too (%s, %s)" % (raised(r, PANJYAMON), raised(r, STOCK_63)))
-            check(trigger_band(g) == band, "triggers 0x23F-0x241 (Jijimon's announcements) are untouched (%s, %s)"
-                  % (band.hex(), trigger_band(g).hex()))
+        check(force(g, PANJYAMON), "the partner evolved into Panjyamon (%d)" % g.partner_type)
+        check(raised(r, PANJYAMON) == 1 and raised(r, STOCK_63) == 1, "hasDigimonRaised(63) answers 1, by key "
+              "too (%s, %s)" % (raised(r, PANJYAMON), raised(r, STOCK_63)))
+        got = guest_raised(r, PANJYAMON)
+        check(got == 1, "the game's own call of hasDigimonRaised(63) answers 1 (%s)" % got)
+        check(trigger_band(g) == band, "triggers 0x23F-0x241 (Jijimon's announcements) are untouched (%s, %s)"
+              % (band.hex(), trigger_band(g).hex()))
+        if a.roster:                        # a roster species: its flag stays in the roster's bank, 0x2CD + 0
+            st = struct.unpack("<I", g.d.read(SCRIPT_STATE, 4))[0] + 0xF5
+            check(g.d.read(st + 0x2CD // 8, 1)[0] >> (0x2CD & 7) & 1, "with the roster on, Panjyamon's flag is "
+                  "the roster bank's trigger 0x2CD")
         v = bind(r, [TESTER])[TESTER]
         check(force(g, v) and g.partner_type == v, "the partner evolved into the tester (%d)" % g.partner_type)
         check(raised(r, v) == 1 and raised(r, TESTER) == 1, "hasDigimonRaised(%s) answers 1, by key too (%s, %s)"
               % (v, raised(r, v), raised(r, TESTER)))
+        got = guest_raised(r, v)
+        check(got == 1, "the game's own call of hasDigimonRaised(%s) answers 1 (%s)" % (v, got))
         s0, _rec = save_anywhere(r)
         e = newest_entry(r.cards)
         want = {TESTER} | (set() if a.roster else {STOCK_63})
@@ -2596,8 +2619,9 @@ def raised_mode(a):
         v = g.partner_type
         check(v >= FIRST_SLOT and raised(r, v) == 1 and raised(r, TESTER) == 1, "after Continue the tester (%d) is "
               "still raised (%s, %s)" % (v, raised(r, v), raised(r, TESTER)))
-        if not a.roster:
-            check(raised(r, PANJYAMON) == 1, "and Panjyamon (%s)" % raised(r, PANJYAMON))
+        got = guest_raised(r, v)
+        check(got == 1, "and the game's own call of hasDigimonRaised(%d) answers 1 (%s)" % (v, got))
+        check(raised(r, PANJYAMON) == 1, "and Panjyamon (%s)" % raised(r, PANJYAMON))
     except Exception as e:
         check(False, "exception: %r" % (e,))
     return slot_finish(r, label)

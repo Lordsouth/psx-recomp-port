@@ -873,7 +873,7 @@ class Record(unittest.TestCase):
             "not TOML": "this is [not toml\n",
             "an older format": good.replace("format = 3", "format = 1"),
             "a newer format": good.replace("format = 3", "format = 4"),
-            "an empty raised key": good.replace('raised = ["', 'raised = ["", "', 1),
+            "an empty raised key": re.sub(r'raised = \["[^"]*"', 'raised = [""', good, count=1),
             "an entry with no payload": good.replace('payload = "80000000"\n', "", 1),
             "a bad registration": good.replace("2e3dff", "2e3d", 1),
             "a slot past 14": good.replace("slot = 0\n", "slot = 15\n", 1),
