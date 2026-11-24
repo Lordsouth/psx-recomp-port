@@ -1997,14 +1997,15 @@ GAME.md had no menu section before this one.
   table at `0x801215D4` holds the stock 61 rows; its rows 61-139 are parked at (-146, -67) except row 113 at (621, 62)
   with a last byte of 2 [run: read from RAM]. Pages 2-4 do not come from that table; where they come from was not
   located.
-- **One cursor difference on page 1:** column 4 (the second Champion column) has 7 boxes, and stock stops its cursor
-  at row 6 (`src/main/game_menu.c:1948-1956`), but 1.5 lets it down to row 7, under the last box, where no box is (id
-  385) [run].
+- **One cursor difference on page 1:** column 4 (the second Champion column) has 7 boxes, and the decomp stops its
+  cursor at row 6 (`src/main/game_menu.c:1948-1956`; no stock run compared), but 1.5 lets it down to row 7, under the
+  last box, where no box is (id 385) [run].
 - **The page button.** A two-line label, "GO TO" over "PAGE n" (n the next page; "PAGE 1" on page 4), under the Baby
   column. Its cursor frame is 38x20 px at (22, 199)-(59, 218), wider than a box's frame. The cursor reaches it by
   moving Down past the last box of column 0; it is cursor row 8 on every page (on page 1 Down from row 6). From it, Up
-  goes to the last box of column 0 and Right to the last box of column 1 ((1, 6) on page 1); Left and Down stay.
-  While on it `CHART_SELECTED_DIGIMON` reads 385, the "no box" value.
+  goes to the last box of column 0 and Right to the last box of column 1 ((1, 6) on page 1); Left and Down stay (Up
+  and Right were tested on page 1 only). While on it `CHART_SELECTED_DIGIMON` reads 385, the "no box" value. Its text
+  is white with a dark outline, at (24, 201)-(56, 215) on every page.
 - **Turning.** X on the button turns to the next page, 1 -> 2 -> 3 -> 4 -> 1, and the cursor stays on the button.
   There is no way back but round. L1, R1, L2, R2, Select, Start, Square and Circle do nothing. The page is a byte at
   `0x801228E0` (0-3), found by a RAM diff across one turn [run].
@@ -2023,7 +2024,19 @@ GAME.md had no menu section before this one.
 | 3 | Champion 8 | 64, 88, 112, 136, 160, 184, 208, 232 | 8 each |
 | 4 | Ultimate 4, then a red band 4 | 57, 81, 105, 129, 166, 190, 214, 238 | 8 each |
 
-  Page 1's x are the stock formula's (cursor x - 1). On pages 2-4 columns 0 and 1 step by one row, not two.
+  Page 1's x are the stock formula's (cursor x - 1). On pages 2-4 columns 0 and 1 step by one row, not two. On every
+  page a box's 16x16 grey interior starts 3 px right of and 1 px below its cursor frame (page 1: box (30, 43), frame
+  (27, 42)), inside an 18x18 border as stock draws it (`renderBorderBox(x - 1, y - 1, 0x12, 0x12, ...)`, `:3412`).
+- **Bands.** As `renderBorderBox(x, y, w, h)` rectangles, read from the frames (fill colour as drawn, border 1 px
+  outside it). Page 1's match stock's five calls exactly (`:3416-3425`), so the reading method holds:
+
+| Page | Bands: x, y, w, h (fill) |
+|---|---|
+| 1 | Baby 21, 39, 34, 159 (#a1566b); In-Training 58, 39, 34, 159 (#662551); Rookie 95, 39, 34, 176 (#074a7b); Champion 132, 39, 106, 159 (#077a3d); Ultimate 241, 39, 56, 159 (#aa5d25) |
+| 2 | Baby 26, 39, 34, 159; In-Training 63, 39, 34, 159; Rookie 100, 39, 106, 176; Champion 209, 39, 82, 159 (page 1's colours) |
+| 3 | Champion 58, 39, 202, 159 |
+| 4 | Ultimate 51, 39, 106, 159; red band 160, 39, 106, 159 (#a23029) |
+
 - **What is on them.** Ids are species ids (Veemon 114, Renamon 197), not box indexes; on page 1 the two coincide.
   Page 2 holds 37 named Digimon: Baby 5 (Pabumon 192, Chicomon 196, Pichimon 200, Leafmon 205, Jyarimon 221), plus a
   box with id 383, no `DIGIMON_DATA` name, that still draws a small icon; In-Training 6; Rookie 14 (two columns
@@ -2034,8 +2047,7 @@ GAME.md had no menu section before this one.
 - **Raised.** Page 2 draws every icon and opens every detail box on a card where none of those species' flags is set,
   and still does with Veemon's flag (0x2D4) cleared. Page 4's Angewomon boxes draw nothing and refuse X even with
   every trigger 512-799 set [run]. What 1.5 tests for pages 2-4 was not found: there is no MIPS disassembler in the
-  toolchain, and the bits `0x262 + species` would name for these ids lie past the 800 triggers and read 0
-  [not located].
+  toolchain, and the bits `0x262 + species` would name for these ids lie past the 800 triggers and read 0.
 - **Detail box.** X on a page-2 Digimon opens 1.5's "Tree" box: from-boxes left, into-boxes right, joined by lines,
   level and name along the bottom [run].
 - The "X Select" hint is hidden on page 2, where the Rookie band covers its place, and shown on 1, 3 and 4.
@@ -2057,7 +2069,10 @@ GAME.md had no menu section before this one.
 - **Page 2's layout** is page 1's: the same 8x7 grid, column numbers and element rows, the same Techset panel above
   and the same TECH DATA panel (it moves to the side away from the cursor, on both pages). On this card every page-2
   cell is empty. What fills it, where 1.5 keeps the learned bits for its new techniques and whether one can be
-  equipped were not measured: no card here has learned a 1.5 technique [not measured].
+  equipped were not measured: no card here has learned a 1.5 technique. Static evidence only: 1.5 hooks `equipMove`,
+  `getEquippedSlot`, `hasMove`, `learnMove`, `renderDigimonMovesSelected` and `renderDigimonMoveBox`, listed with the
+  care-mistakes and font hooks under "Second tech page, care-mistakes display, fonts" in
+  `docs/investigations/2026-11-22-dw15-digimon-import.md` [code]; which hook does what was not read.
 
 ### 16.4 Per-species small art on the stock disc
 
@@ -2068,8 +2083,9 @@ chart pages is the roster's 63-114.
 | Art | File and place | Format | Species it covers |
 |---|---|---|---|
 | Bracket portraits (15.5) | `\STDDAT\STDTIM.BIN`, its first two TIMs (offsets 0 and 33,312) | 4-bit, 256x256 px each, 16 CLUT rows; one 32x32 cell per species holding four 16x16 frames (2x2); the palette row per type is `STD_DIGIMON_SPRITE_CLUT`, at `STD_REL.BIN` +0x279BC (0x8007A49C) | 1-112 in full colour: sheet 0 cells 0-63 are types 1-64, sheet 1 cells 0-47 types 65-112. Type 64's portrait is sheet 0 cell 63 (the stock code reads sheet 1, 15.5). Sheet 1 cells 48-51 hold effect icons, not portraits; none for 113 or 114 |
-| Flat sprites | `\CHDAT\ALLTIM.TIM`, the type's row (0x4800 B each), image pixels x 224-255, y 96-127 | four 16x16 frames of the 4-bit 256x128 texture, drawn with CLUT row 15 (`renderFlatDigimon`: u 0xE0/0xF0, v +0x60/+0x70, clut + 0x3C0, `src/main/model.c:2736-2763`) | Every row 1-115 and 117: two-tone silhouettes on a filled square, a virtual-pet look, not colour. Rows 113 (Meteormon) and 114 (the empty stub) are byte-identical; the roster's 114 is Machinedramon, whose model and texture are row 115's, which has its own. Row 62 (WereGarurumon) is byte-identical to row 0 (the tamer). Rows 116 (a 248x120 image), 118, 119, 121, 122 and 123 have none |
+| Flat sprites | `\CHDAT\ALLTIM.TIM`, the type's row (0x4800 B each), image pixels x 224-255, y 96-127 | four 16x16 frames of the 4-bit 256x128 texture, drawn with CLUT row 15 (`renderFlatDigimon`: u 0xE0/0xF0, v +0x60/+0x70, clut + 0x3C0, `src/main/model.c:2736-2763`) | Every row 1-115 and 117: two-tone silhouettes on a filled square, a virtual-pet look, not colour. Rows 113 (Meteormon) and 114 (the empty stub) are byte-identical; the roster's 114 is Machinedramon, loaded as 115 (`loadMMD` 114 -> 115, INTERNALS 4.1), and row 115 has its own. Row 62 (WereGarurumon) is byte-identical to row 0 (the tamer). Rows 116 (a 248x120 image), 118, 119, 121, 122 and 123 have none |
+| Versus portraits | `\STDDAT\16TAISEN.TIM` (one TIM, loaded at VRAM 896, 0) | 4-bit, 256x256 px, 5 CLUT rows; the same 32x32 cells of four 16x16 frames as the bracket sheets; cell = type - 3, and type 0x73 (115) draws cell 63; palette row from `VS_DIGIMON_SPRITE_CLUT` (68 B, `VS_REL.BIN` +0x1CF48, 0x8006FA28) (`VS_renderFighterNamePlate`, `src/vs/vs_scene.c:1341-1350`) | Colour portraits for types 3-65 in cells 0-62 and Machinedramon in cell 63, all 64 cells drawn. `TAISEN1.TIM` (frames, buttons) and `TAISEN_F.TIM` (fonts, stage select) hold no per-species art |
 | Card art | `\CARD\CARD.ALL`, 66 TIMs every 28,672 B (`loadCardImage`: 14 sectors from id x 14, `src/main/game_menu.c:2380-2385`) | 8-bit, 150x180 px, 256-colour CLUT | `CARD_DATA[66].digimonId` (`0x8012FFD8`): 45 of 1-61, and of 63-114 only 66, 67, 68, 69, 70, 76, 80, 84, 92, 109, 110, 111. A whole card; a chart icon would be a downscale |
 
-So for the roster's 52: colour portraits for 63-112 (50), from STDTIM; 113 (Meteormon) and Machinedramon only the
-two-tone flat sprites (rows 113 and 115). The versus portraits (`16TAISEN.TIM`, `TAISEN*.TIM`) were not opened.
+So for the roster's 52: colour portraits for 63-112 (50) from STDTIM, and for Machinedramon from 16TAISEN's cell 63;
+Meteormon (113) has only its two-tone flat sprites (row 113).

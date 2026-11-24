@@ -8,7 +8,8 @@ for the Tech screen's page label. The values it checks are the ones GAME.md 16 s
 port's menus fails here first. Screenshots go to --out (keep it outside the repo).
 
 Mode `discart` is the record of GAME.md 16.4: it reads the stock disc (read only) and prints which species have
-16x16 bracket portraits (STDTIM.BIN), flat sprites (ALLTIM.TIM) and card art (CARD.ALL). It writes nothing.
+16x16 bracket portraits (STDTIM.BIN), versus portraits (16TAISEN.TIM), flat sprites (ALLTIM.TIM) and card art
+(CARD.ALL). It writes nothing.
 
     py -3.12 tools/verify_chart.py --mode measure15 --seed <card dir> --out <scratch dir> --port 10110
     py -3.12 tools/verify_chart.py --mode discart --bin "disc/Digimon World (USA).bin"
@@ -272,8 +273,8 @@ def discart(path):
         walk(f, root["lba"], root["size"], "", found)
         files = {n: (lba, size) for n, lba, size in found}
         get = lambda name: read_extent(f, *files[name])
-        std, alltim, card, rel, exe = (get(n) for n in ("/STDDAT/STDTIM.BIN", "/CHDAT/ALLTIM.TIM", "/CARD/CARD.ALL",
-                                                         "/STD_REL.BIN", "/SLUS_010.32"))
+        std, alltim, card, rel, exe, vs = (get(n) for n in ("/STDDAT/STDTIM.BIN", "/CHDAT/ALLTIM.TIM", "/CARD/CARD.ALL",
+                                                             "/STD_REL.BIN", "/SLUS_010.32", "/STDDAT/16TAISEN.TIM"))
     nib = lambda b, base, stride, x, y: (b[base + y * stride + x // 2] >> (4 * (x & 1))) & 15
 
     def tim(b, o):
@@ -303,6 +304,10 @@ def discart(path):
     print("ALLTIM flat sprites (image at least 256x128, art in x 224-255, y 96-127): %d rows; missing in 1-125: %s; "
           "rows 113 == 114: %s; 0 == 62: %s" % (len(flat), [t for t in range(1, 126) if t not in flat],
                                                 rows(113) == rows(114), rows(0) == rows(62)))
+    vio, vw, _, _ = tim(vs, 0)                             # versus: cell type - 3, and 115 draws cell 63
+    vcells = [c for c in range(64) if any(nib(vs, vio, vw // 2, (c % 8) * 32 + x, (c // 8) * 32 + y)
+                                          for y in range(32) for x in range(32))]
+    print("16TAISEN versus portraits: %d of 64 cells drawn (types 3-65 in cells 0-62, Machinedramon in 63)" % len(vcells))
     t_addr = struct.unpack_from("<I", exe, 0x18)[0]
     ids = [exe[0x8012FFD8 - t_addr + 0x800 + 4 * i] for i in range(66)]
     print("CARD.ALL: %d TIMs; CARD_DATA ids in 1-61: %d, in 63-114: %s" % (
