@@ -1937,9 +1937,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   move list by key and id, from Koromon, into Greymon) taken through the whole path in the running game: loaded,
   chosen and evolved into by the game's own chooser with the scene played, evolved out of, fought with, saved. It is
   the worked example in CONTENT.md (shown word for word; `test_content_check.py` holds the doc to the files).
-- **No glue was needed.** Every step of the path already worked on Task 9's binary; nothing in `content/`,
-  `dw_content.cpp` or `dw_evolution.c` changed. The two things the end-to-end runs exposed were in the data and the
-  harness:
+- **No glue was needed.** Every step of the path already worked on Task 9's binary; no runtime code changed (the one
+  `content/` change is `content_check.cpp`'s `new` template, its move list below). The two things the end-to-end runs
+  exposed were in the data and the harness:
   - **The move list's order.** An equipped move is an animation id, `0x2E +` its slot in the species' `moves`, and the
     drawn model plays its own animation of that id (GAME.md §11.2). The tester's list was Agumon's first five moves
     with the finisher in slot 5, so its finisher would draw Agumon's slot-5 animation (move 43's). It fired and won
@@ -1979,6 +1979,72 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   killed run does not ship; and `verify_setup_package.py` fails a package carrying any `packs/` or `mods/packs/` path,
   or a repo test pack holding anything but `.toml` files with stock-key assets.
 
+#### Part 1: what is built, the rulings to know, the sweep (Task 11)
+
+- **Built.** The always-on `dw.core` (one fixed 0x28000 B block at 0x9F000000, every species table at 255 rows), the
+  `dw.content` plugin that fills it, the pack loader and `content_check` (same sources), stock keys, native evolution
+  choosers over wide paths with registry edges, rotating slots 180-254, slot species drawn, named and voiced from a
+  stock lender, content records beside the card, pack variables, and the test pack proved end to end. The roster is
+  data on top of the core (§4.1). Nothing is loaded from a pack but data.
+- **Owner rulings a player or modder will notice** (the ledger's letters):
+  - **D.** Every savestate made before Part 1 stops loading once (the block size changed `mod_memory_used`); memory
+    cards are unaffected. Said in the CHANGELOG.
+  - **K.** `dw.core` is `save_compatibility = "isolated"`: a savestate slot belongs to one pack set (the packs
+    folder's content hash is in the plan fingerprint), so another pack set's slots are not offered. The hash check
+    and refill in the arena stays as the backstop for a hand-copied file. A refused slot shows only the framework's
+    generic "Load failed slot N"; there is no message naming the pack set.
+    **Wider than the pack set:** the namespace is the complete plan fingerprint and `dw.core` is always active, so
+    every mod selection now has its own slots, where before only a plan with an isolated package (roster, new maps,
+    1.5) did. Measured in the sweep: the same stock plan with the Evolution Guide ticked names its slots
+    `state_800A4240_mods_b4910d4eb7a07a36_slot*`, unticked `..._mods_074b731f1a2b93df_...`. `verify_evoguide.py
+    --phase idle`, which loads an unticked run's slot under the ticked plan, now copies it in under the ticked plan's
+    name.
+  - **P.** A slot species' battle banner is its model lender's row: the USA banner draws katakana glyph indices
+    (`strlen/2` glyphs), so a pack name cannot be encoded into it. Pack banners come with part 3.
+  - **Q.** A file-valued `model` is served but not drawn until part 3 (no skeleton field yet): `content_check` and the
+    loader warn, never refuse, and `SKELETONS[v]` points at the zeroed slot bones row.
+  - **T.** A Battle Mode registration of a pack Digimon is bound on demand when Versus reads the card, so it fights as
+    itself (pack installed); in the main game it stays its stand-in, its key carried in the record.
+  - **V.** `dw.core` owns the 13 Versus portrait words, reading the arena `VS_REMAP` (a slot gets its lender's row),
+    roster on or off; the roster dropped its duplicates.
+  - **The missing-pack refusal.** A save whose partner's key no longer resolves is refused at Continue: the game's
+    "load failed" box, back at the card choice, an OSD message naming the pack and key, the card and record untouched.
+    A registration, Sukamon's memory or a tournament entry from a missing pack keeps its stand-in instead.
+- **Moves and a borrowed model (the port side of GAME.md §11.2).** A stock model's animation table holds exactly
+  `0x2E +` its own species' move count entries ([disc], eight files). A slot species plays its lender's table, so its
+  move slot n plays the lender's animation `0x2E + n`, and a slot past the lender's list reads past the table into
+  the first animation's bytes (not an entry of 0). Only the lender's move count is usable; CONTENT.md says so.
+  `content_check` does not check a pack's move count against its lender yet (the moves cap is 16 with the finisher).
+- **Inert leftovers, kept on purpose.** `game.toml`'s replace entry for 0x800E2544 (no plugin behind it, so
+  `generated/` needs no regenerate) and `dw.vanilla.evolution`, off by default and doing nothing on the stock disc
+  since the native choosers (above, "Native choosers"); its 1.5 edition `dw15-native-evolution` is unchanged. Whether
+  to remove them is left to part 6, which rewrites 1.5's hand-written manifest part.
+- **The Part 1 sweep (2026-11-24, build-debug at the Task 11 tree, `hdb-rewind` card, one game at a time, a fresh port
+  each; full table, with ports, in `.superpowers/sdd/2026-11-22-content-foundation/task-11-report.md`).** All pass:
+  - every `verify_content.py` mode roster off and on (`stock_reads_card` off only; `hooks`, `roster_parity` with the
+    roster; `perf` once);
+  - `verify_roster_evolution`, `_saves` (save, on), `_battles` (beam, suka), `_training` (all), `_moves`,
+    `_triggers`, `verify_roster15` and the 1.5 inert probe (`dw.core` gives way);
+  - `verify_market.py` walk, fights, boss, market (roster off and on, the `stages` case included), `verify_factory.py
+    walk`, glade `run1`; `verify_evoguide.py` stock, roster, idle, dw15; `verify_market.py fights --smooth60` (Smooth 60
+    passes counted) and `walk --wide` (21:9 edges);
+  - gates: every generator's `--check` that has its inputs here, `check_mod_collisions`, `check_dw15_compat`,
+    `verify_disc_patches`, `verify_setup_package` on a fresh stage, `test_content_check.py`; psxrecomp
+    `test_bundled_release_layout.py` after `cc558fdf` (§8). `gen_vice_mod.py` needs the Vice disc and
+    `gen_aot_captures.py` the extracted overlay blobs; neither is here, and neither output is committed.
+  - Four runs stopped on the debug connection (a launch that never answered, or a mid-run connect timeout), not on a
+    check; each passed when run again on a new port with nothing changed. No retry was added.
+- **Harness fixes the sweep needed** (tools only; the game was not changed):
+  - `verify_roster_training.py` read the training tables at the roster's old arena offsets (0x4200, 0x4400); they
+    are the core's `CONTENT_OFF_TRAIN_ANIM` / `CONTENT_OFF_TRN2_ANIM` now, taken from `gen_roster_mod`. Every session
+    had completed with a gain; only that read was wrong.
+  - `verify_roster_triggers.py` enters with `Field.enter` (`enter_game` stopped in Jijimon's questions on `hdb-rewind`).
+  - `verify_roster_moves.py`: DGHA01's wild Digimon now reach the tamer while he arrives, so the fight is already on
+    when the tool looks; it waited for the intro (state 2) and caught the ending instead. "The fight is on" is now
+    state 1 on two reads 0.5 s apart.
+  - `verify_evoguide.py --phase idle` copies the unticked run's slot under the ticked plan's name (Ruling K above).
+  - `verify_disc_patches.find_disc` reads the image a `.cue` names (§7.3), which also fixed `gen_qol_mods.py --check`.
+
 ---
 
 ## 4. Mod packages
@@ -1991,6 +2057,13 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 > Task 5 `dw_roster.c` neither allocates nor fills: `dw.content`'s fill calls `dw_roster_write_rows()`, which writes
 > the roster's rows when its patches applied (the arena's stock overlay rows come from the disc, so the roster's baked
 > copies are gone). The history below is kept for why each table and site exists.
+>
+> **After Part 1** the roster writes into the core: `roster` carries 47 patches (evolution wiring, slot 114, the item
+> un-gate, cup and versus code) and no relocation, `roster-15` 411; its rows go into the core's 255-row tables at
+> `dw.content`'s fill, and it gives up its 13 Versus portrait words to `dw.core` (Ruling V, §3.6 "Saves and pack
+> variables"). Its gate is `MMD_NAMES[114]` 0x8011D364 (`ROSTER_DETECT_VADDR`), the one word only the roster rewrites;
+> `verify_market.py`, `verify_evoguide.py` and the `verify_roster_*` tools read it. Its feature text no longer says it
+> relocates the tables. The header count below is from before the move.
 
 **1 feature, 246 patches, 1 manifest-declared plugin** (`dw.roster`) **plus a
 second plugin source** (`dw_roster_flags.c`) that reaches the game through
@@ -3637,6 +3710,9 @@ different executables.
 |---|---|
 | `gen_content_core.py` | `dw.core` (the species-table relocation at 255 rows) + `content/dw_content_layout.inc` (needs the 1.5 image for the shard bound, and numpy through `gen_market.py`; `--check`) |
 | `gen_roster_mod.py` | `dw.vanilla.roster` + the plugin's data include, against the core's layout (`--check`) |
+| `gen_stock_keys.py` | `content/content_stock_names.inc`, the committed USA name list `content_check` falls back to and CONTENT.md's appendix (§3.6; `--check`) |
+| `gen_market.py`, `gen_factory.py` | the Black Market and Abandoned Factory packages and their includes (§3.5, §3.4; need cv2/numpy; `--check`) |
+| `gen_overlay_map.py`, `gen_aot_captures.py` | `overlay_map.jsonl`, then `aot_captures.json`, play-free overlay captures (untracked dev outputs; `gen_aot_captures.py --check` needs the map and the extracted overlay blobs in `overlays/`) |
 | `gen_trainer.py` | `dw.vanilla.trainer` |
 | `gen_qol_mods.py`, `gen_gameplay_mods.py` | the QoL and gameplay packages |
 | `gen_save_anywhere.py`, `gen_text_speed.py`, `gen_walk_speed.py` | Save Anywhere, Text Speed and Run Speed, imported by `gen_qol_mods.py`. Run alone they only verify; `--out` writes a standalone test manifest |
@@ -3662,7 +3738,9 @@ sandbox memory card seeded from `saves/`; none of them touches your own saves.
 | `ws_sweep.py` | does the widescreen backdrop cover the frame **while walking**? Stops every 12 frames in four directions. Aspect-agnostic |
 | `scan_painted_extent.py` | which maps' tile art goes flat black at an edge, and what clamp would hide it? Offline, reads the disc only; a proposal, not a verdict (§5.0g) |
 | `verify_roster_evolution.py` | does the game's own chooser pick a roster species from requirements, and does its model actually stream? |
-| `verify_roster_triggers.py` | do the roster's raised flags land clear of the game's story flags? Reads the bits either side of an evolution |
+| `verify_roster_triggers.py` | do the roster's raised flags land clear of the game's story flags? Reads the bits either side of an evolution. Enters with `Field.enter` (`--cards` a copy of the `hdb-rewind` card; `enter_game` ended in Jijimon's opening questions) |
+| `verify_content.py` | the content system (§3.6): `parity`, `chooser_parity`, `hooks`, `overrides`, `perf`; slots, models, saves, Versus and pack variables; the end-to-end test pack modes (`load`, `bad_folder`, `evolve_in`, `evolve_out`, `fight`, `roster_parity`). `--roster` adds the Expanded Roster to any mode; the docstring lists every mode |
+| `content_check` | offline: `check` loads a packs folder with the game's own loader; `new`, `schema`, `stock-keys` (CONTENT.md "Tools"); `tools/test_content_check.py` is its test |
 | `verify_roster_training.py` | is the relocated training table what a gym actually reads? |
 | `verify_model.py` | are a model file's bytes resident in guest RAM? |
 | `scan_trigger_ids.py` | which trigger ids do the disc scripts use? Run before widening any guard that writes one |
@@ -3718,6 +3796,11 @@ second argument. Without it those patches fail; they are never skipped.
 ```
 py -3.12 tools/verify_disc_patches.py [stock.bin [patched.bin]]
 ```
+
+With no argument it takes the disc the launcher remembers (`build-debug/disc.cfg`), else `disc/Digimon World (USA).bin`.
+The launcher may remember the `.cue`; `find_disc` then reads the image the cue's `FILE` line names (it used to open the
+82-byte cue as the image and stop, and `gen_qol_mods.py --check`, which reads the EVL guards through the same
+`find_disc`, failed on an empty read; found in the content system's Part 1 sweep).
 
 ### 7.4 Packaging safety
 
@@ -3798,6 +3881,12 @@ removes every such folder from the stage. The release packagers stage their cata
 `package_setup_host.sh`, `package_release_macos.sh` and `package_release.ps1` copy `mods/` themselves and run the
 script on their copy, failing closed (psxrecomp `75bbbb10` for the last two). Generic; `tools/tests/test_mod_user_folders.py`
 runs the real `stage_mods` on an exe dir with a leftover folder and pins the three call sites after their copies.
+
+A stale release-template test (psxrecomp `cc558fdf`, found by the content system's Part 1 sweep, §3.6):
+`test_bundled_release_layout.py::test_links_committed_bios_backends` still asserted the template's
+`BIOS backends linked: .*SCPH1001` gate, which psxrecomp `771ded81` removed on purpose when SCPH-1001 became
+local-only (#575), so the test failed on every tree since, upstream's master included. It now asserts the gate is
+absent; the OpenBIOS gate stays pinned by `test_configures_a_full_build`. Test only; the template is unchanged.
 
 ---
 

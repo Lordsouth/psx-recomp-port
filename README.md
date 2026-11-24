@@ -351,6 +351,29 @@ memory every frame, so where the two overlap the cheat wins.
 
 ---
 
+## Content packs
+
+You can add new Digimon to the game from plain folders, with no code and no game
+data of your own to ship. A pack is a folder holding a `pack.toml` and one folder
+per Digimon (its stats, moves, evolution rules and which stock model, texture and
+voice it borrows). Put it in `mods\packs\` in your game folder and start the game:
+the game's own evolution rules can choose your Digimon, and it fights, evolves on
+and saves like any other. There is nothing to tick in **Mods**, and with no packs the
+game is exactly the original.
+
+- **Start here:** [docs/CONTENT.md](docs/CONTENT.md) explains every field, has a
+  complete example to copy, and lists every stock key you can borrow from.
+- **Check a pack** with `content_check check <folder holding your packs>`: it runs the
+  game's own loader and prints one line per problem, naming the file and field.
+  `content_check new my.pack my.pack` writes a template to start from.
+- **Saves stay safe:** the memory card only ever holds stock Digimon (a pack Digimon
+  is saved as a stand-in, and a `card1.content.toml` beside the card remembers it),
+  so a card always loads without the pack. A save whose partner needs a missing pack
+  does not load until the pack is back, and nothing is changed.
+- **Not yet:** models of a pack's own (they load but are not drawn), a pack
+  Digimon's own battle-banner name (it shows the lender's), items and maps (later
+  parts of the plan in CONTENT.md). Not on Digimon World 1.5.
+
 ## If something goes wrong
 
 **"Python was not found"** — Python isn't installed, or you missed the "Add

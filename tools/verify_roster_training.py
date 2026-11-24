@@ -59,8 +59,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game                                    # noqa: E402
 from field_drive import Field, TAMER, HOUR, MAP_COLLISION, IS_SCRIPT_PAUSED  # noqa: E402
 
-ARENA = 0x9F000000
-OFF_TRAIN_ANIM, OFF_TRN2_ANIM = 0x4200, 0x4400
+from gen_roster_mod import ARENA, OFF_TRAIN_ANIM, OFF_TRN2_ANIM   # noqa: E402  dw.core's layout (they moved there)
 ROSTER_DETECT, ROSTER_DETECT_WORD = 0x8011D364, 0x80133EDC   # dw_roster.c's gate (ROSTER_DETECT_VADDR): MMD_NAMES[114], which only the roster rewrites
 
 

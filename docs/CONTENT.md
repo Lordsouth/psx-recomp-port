@@ -8,8 +8,9 @@ The design behind it is `docs/superpowers/specs/2026-11-22-moddable-digimon-desi
 of it is `docs/INTERNALS.md` §3.6.
 
 **What is built.** Each section says either **Built in Part 1** or **Planned, part N** (the spec's order of work).
-Part 1 is the foundation and is being built now. `content_check check` runs the game's own pack loader, so today it
-checks:
+Part 1, the foundation, is built: the game reads the packs folder at launch, and a pack Digimon is given a slot, drawn,
+evolved into and out of, fought with and saved (the test pack below shows it end to end). `content_check check` runs the
+game's own pack loader, so today it checks:
 
 - which folders are packs, and each pack's budget;
 - every `pack.toml` and `digimon.toml` against the schema below: fields, types, ranges and format versions;
@@ -34,8 +35,8 @@ does.
    `my.pack/digimon/example/digimon.toml:level: expected one of: fresh, in_training, rookie, champion, ultimate`. A
    line for two packs overriding the same field follows. The exit code is 0 when nothing is refused; an override
    conflict alone does not change it. The mod report, the same one the game writes, goes to the error stream.
-4. Put the pack folder in **`<game folder>/mods/packs/`**. No manifest or package is needed. *(Built in Part 1: the
-   folder exists from Part 1, and the game reads packs once the loader lands.)*
+4. Put the pack folder in **`<game folder>/mods/packs/`**. No manifest or package is needed. The game reads the folder
+   when it starts, so restart it after a change.
 
 `content_check schema digimon` (or `pack`) prints the JSON Schema for a file. Editors that understand JSON Schema can
 then check a pack as you type. The schema is generated from the same table the port validates against.
@@ -374,6 +375,9 @@ effect and name (part 3: then `finisher` can name a pack's own finisher); eggs a
 - **Moves and a borrowed model.** An equipped move plays the model's animation `0x2E +` that move's slot in `moves`, and the
   finisher's too. With a `stock:model/` key, list the moves in the lender's own order, so each slot plays the lender's
   animation for it: the template and the test pack use Agumon's list, finisher last.
+  A model's animation table ends at its own Digimon's move list (Agumon's has 8 moves, so its table stops at slot 7;
+  GAME.md §11.2), so a slot past the lender's list has no animation of its own: the game reads past the table there.
+  A pack Digimon on a stock model can use only as many moves as the lender has.
 - **What a stock model lends.** `stock:model/<name>` lends the model of the lowest stock id that uses that file, and with
   it that Digimon's skeleton, its battle-banner name and cup bracket icon (the bracket rows), its versus portrait with
   the Expanded Roster on, and the type its moves' effects play as (`getOriginalType`). The banner cannot spell a pack
@@ -467,7 +471,8 @@ number, only keys.
   move the file away (then the card loads as it holds itself, with its stand-ins).
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
-  packs back and they load again. Memory cards are not affected.
+  packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each
+  selection of mods and packs has its own slots. Memory cards are not affected.
 - **Save converters** are a general mechanism. The first is 1.5's (part 6). A pack version that renames keys ships a
   rename map, and old saves follow it.
 
@@ -518,7 +523,7 @@ sandboxed.
 
 - `content_check check <packs folder> [--disc <image.bin>]`: loads every pack with the game's own loader, and prints
   what it refuses and which overrides conflict; the mod report goes to the error stream. A pack that passes it loads
-  in the game, once the game's plugin uses the loader.
+  in the game: the game runs the same loader.
 - **The disc.** Stock keys are made from your Digimon World (USA) disc image (the `.bin`), so they match your game.
   `--disc` names it; without it `content_check` uses `../disc/Digimon World (USA).bin` from the folder holding
   `content_check` (in the repo, `build-debug/../disc/`) when that file exists. With no disc it uses the USA name list

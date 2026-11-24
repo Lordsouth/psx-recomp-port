@@ -35,6 +35,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game                                    # noqa: E402
+from field_drive import Field                               # noqa: E402
 
 SCRIPT_STATE_PTR = 0x80134FB8
 TRIGGERS_OFFSET = 0xF5
@@ -94,7 +95,10 @@ def main():
 
     rc = 0
     try:
-        print("partner", g.enter_game(), flush=True)
+        # Field.enter, not Game.enter_game: on hdb-rewind CONTINUE goes through Jijimon's opening questions, and
+        # enter_game's ten crosses end inside them. Field.enter presses on until the player is in control.
+        Field(g, None).enter()
+        print("partner", g.partner_type, flush=True)
         if struct.unpack("<I", g.d.read(ROSTER_DETECT, 4))[0] != ROSTER_DETECT_WORD:
             print("ABORT: the roster mod is not in the active plan")
             return 2

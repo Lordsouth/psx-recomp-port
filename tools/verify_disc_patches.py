@@ -51,14 +51,23 @@ PATCHED = os.path.normpath(os.path.join(
     ROOT, "..", "dw15-release", "patched", "digimon_world_1_5_test1.bin"))
 
 
+def bin_of(path):
+    """A .cue (what the launcher's disc.cfg may name) -> the image its first FILE line names; else path."""
+    if path and path.lower().endswith(".cue"):
+        m = re.search(r'^\s*FILE\s+"([^"]+)"', open(path, encoding="utf-8", errors="replace").read(), re.M)
+        if m:
+            return os.path.join(os.path.dirname(path), m.group(1))
+    return path
+
+
 def find_disc(argv):
     if len(argv) > 1:
-        return argv[1]
+        return bin_of(argv[1])
     cfg = os.path.join(ROOT, "build-debug", "disc.cfg")
     if os.path.exists(cfg):
         p = open(cfg, encoding="utf-8").read().strip()
         if p and os.path.exists(p):
-            return p
+            return bin_of(p)
     for p in CANDIDATES:
         if os.path.exists(p):
             return p

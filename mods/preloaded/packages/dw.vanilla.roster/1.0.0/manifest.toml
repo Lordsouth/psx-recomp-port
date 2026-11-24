@@ -16,7 +16,7 @@ game_id = "SLUS-01032"
 [[feature]]
 id = "roster"
 name = "52 new raisable Digimon"
-description = "Relocates and grows all eight type-indexed partner tables, then authors 51 species into the headroom: model, skeleton, battle auras, stats, training animations and an evolution path for each. Weight still decides, and the classic evolutions still happen exactly as they always did. The touched functions run interpreted until the background compiler rebuilds them natively."
+description = "Authors 51 species into the free rows of the species tables, which the always-on content core keeps at 255 rows: model, skeleton, battle auras, stats, training animations and an evolution path for each. Weight still decides, and the classic evolutions still happen exactly as they always did. The touched functions run interpreted until the background compiler rebuilds them natively."
 group = "Roster"
 default_enabled = false
 

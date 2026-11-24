@@ -11,6 +11,37 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ## Unreleased
 
+**New: content packs (the foundation).** New Digimon can now be added from plain
+folders, with no code: put a pack in `mods/packs/` in your game folder and it loads
+when the game starts. A pack Digimon is a real species in the game: the game's own
+evolution rules can choose it (and it evolves on into stock Digimon), it fights with
+its moves and finisher, it is named and drawn on the field and in battle, and it
+saves. It borrows a stock Digimon's model, texture and voice by name; models of its
+own come later. With no packs, the game plays exactly as before, with or without the
+Expanded Roster. The modders' tool `content_check` checks a pack with the game's own
+loader and makes a template to start from; [docs/CONTENT.md](docs/CONTENT.md) is the
+full guide. Not on Digimon
+World 1.5: the content system steps aside while 1.5 is ticked.
+
+- **Your saves.** The memory card only ever holds stock Digimon: a pack Digimon is
+  saved as a stock stand-in of the same level, and a small `card1.content.toml`
+  beside the card remembers which pack Digimon it is, so the card still loads in an
+  unmodded game. If the partner's pack is missing, that save does not load: the game
+  says which pack and Digimon it needs, and changes nothing. Put the pack back and it
+  loads again.
+- **Save states made before this version no longer load** (once; the game's memory
+  layout grew to hold the new tables). Memory cards are not affected. From now on,
+  save-state slots belong to one selection of mods and packs: tick or untick a mod,
+  or add, remove or change a pack, and the slots saved before are not offered until
+  the same selection is back.
+- **Known limits.** A pack Digimon's battle banner shows the name of the Digimon
+  whose model it borrows (the banner draws katakana, not letters). A model file of
+  its own is loaded but not drawn yet. A pack Digimon on a borrowed model can use
+  only as many moves as the lender has. A refused save-state slot says only "Load
+  failed slot N", not why.
+- In Versus mode, a Battle Mode registration of a pack Digimon fights as itself (its
+  pack installed), with the lender's portrait, Expanded Roster on or off.
+
 **New map: the Black Market, on both discs.** Tick it under **Mods → New maps**. At
 the dead end of Great Canyon's bottom area, past the heap of cut stone blocks at the
 foot of the cliff, MetalEtemon's thugs guard his hideout: four screens dug into an

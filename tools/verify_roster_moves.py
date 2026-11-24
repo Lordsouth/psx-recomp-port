@@ -131,7 +131,10 @@ def main():
             g.d.write_bytes(struct.pack("<3i", x + 100, 0, z + 100), tamer_at)
             g.route("6:cross,20:none")
         check(f.gstate() != 0, "a battle began (game state %d)" % f.gstate())
-        check(f.wait_for(lambda: f.gstate() == 2, 60) and f.wait_for(lambda: f.gstate() == 1, 60), "the fight is on")
+        # The fight (state 1, after load 3 and intro 2) may already be on: DGHA01's wild Digimon can reach the tamer while
+        # he arrives. startBattle's own state 1 lasts a moment, so the fight is state 1 on two reads 0.5 s apart.
+        fighting = lambda: f.gstate() == 1 and (time.sleep(0.5) or f.gstate() == 1)
+        check(f.wait_for(fighting, 60), "the fight is on")
         # the partner's moves as the battle loaded them
         loaded = list(g.d.read(PARTNER_STATS + 12, 4))
         h = lambda addr: struct.unpack("<h", g.d.read(addr, 2))[0]

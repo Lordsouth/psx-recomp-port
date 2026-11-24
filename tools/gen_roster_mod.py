@@ -976,8 +976,8 @@ def main():
         "[[feature]]",
         'id = "roster"',
         'name = "%d new raisable Digimon"' % (len(NEW_SPECIES) + 1),
-        'description = "Relocates and grows all eight type-indexed partner '
-        'tables, then authors %d species into the headroom: model, skeleton, '
+        'description = "Authors %d species into the free rows of the '
+        'species tables, which the always-on content core keeps at 255 rows: model, skeleton, '
         'battle auras, stats, training animations and an evolution path for '
         'each. Weight still decides, and the classic evolutions still happen '
         'exactly as they always did. The touched functions run interpreted '

@@ -461,11 +461,15 @@ def phase_idle(a):
     try:
         dst = os.path.join(out, "cards", "openbios")
         os.makedirs(dst, exist_ok=True)
-        for f in os.listdir(src):
-            if f.endswith("_slot09.pst"):
-                shutil.copy(os.path.join(src, f), os.path.join(dst, f))
         g.advance(600)
         check(guide(g, "state")["enabled"] == 1, "guide ticked (closed)")
+        # Slot files are named by the whole plan's fingerprint (dw.core is isolated, INTERNALS 3.6), so the unticked
+        # run's slot 9 goes in under this plan's name, learnt from a throwaway save to slot 8.
+        g.savestate("save", 8)
+        mine = [f for f in os.listdir(dst) if f.endswith("_slot08.pst")]
+        theirs = [f for f in os.listdir(src) if f.endswith("_slot09.pst")]
+        check(len(mine) == 1 and len(theirs) == 1, "one slot file each: %s, %s" % (mine, theirs))
+        shutil.copy(os.path.join(src, theirs[0]), os.path.join(dst, mine[0][:-len("08.pst")] + "09.pst"))
         b_run = fingerprints(g)
         check(guide(g, "state")["open"] == 0, "guide stayed closed")
     finally:
