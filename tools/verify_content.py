@@ -2221,9 +2221,10 @@ def boot_state(a):
 
 
 def refusal_state(a):
-    """A savestate loaded between a Continue refusal and its error box, or inside a save, takes none of that state with
-    it: the refusal flags and the pending save are reset at every savestate load. The window is shorter than a frame,
-    so the state is injected (`content save flags set`) after a savestate is made, and the savestate is loaded."""
+    """A savestate loaded between a Continue refusal and its error box takes none of that state with it: the refusal
+    flags (and the pending save, by the same reset) are reset at every savestate load. The window is shorter than a
+    frame, so the state is injected after a savestate is made (`content save flags set`, queued to the next VBlank, the
+    emulation thread, and arming no pending save, so no save can record an empty entry), and the savestate loaded."""
     cleanup = install_packs(a, {})
     r = Run(a, "refusal_state", "")
     r.cleanup = cleanup
@@ -2232,7 +2233,14 @@ def refusal_state(a):
         check(r.wait_filled(), "dw.content filled the arena")
         g.savestate("save", 5)
         got = r.cmd("save flags set").strip()
-        check(got == "refusing 1 error_menu 1 pending 1", "the refusal state is set (%s)" % got)
+        check(got.startswith("queued"), "the verb is queued to the next VBlank (%s)" % got)
+        made, end = None, time.time() + 30
+        while made is None and time.time() < end:
+            hits = re.findall(r"(?m)^save flags (.*)$", r.slot_log())
+            made = hits[-1] if hits else None
+            time.sleep(0.1)
+        check(made == "refusing 1 error_menu 1 pending 0", "made at the VBlank: the refusal state set, no save "
+              "pending (%s)" % made)
         g.savestate("load", 5)
         g.advance(30)
         got = r.cmd("save flags").strip()

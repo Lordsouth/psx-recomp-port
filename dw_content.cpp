@@ -863,6 +863,10 @@ void slot_queue_run() {
     std::string out;
     for (const std::string& key : q) {
         std::string why;
+        if (key == "saveflags") {  /* `content save flags set` */
+            out += "save flags " + content_save_flags(true);
+            continue;
+        }
         if (!key.compare(0, 4, "var ")) {  /* "var <pack> <name> <value>" */
             std::istringstream in(key.substr(4));
             std::string pack, name;
@@ -1203,7 +1207,13 @@ int content_command(const char* args, char* reply, int cap) {
         } else if (verb == "save" && arg == "flags") {
             std::string set;
             in >> set;
-            out = content_save_flags(set == "set");
+            if (set == "set") {  /* made at the next VBlank, on the emulation thread; its line goes to `slot log` */
+                std::lock_guard<std::mutex> slot_lock(g_slot_mu);
+                g_slot_queue.push_back("saveflags");
+                out = "queued " + std::to_string(g_slot_queue.size()) + "\n";
+            } else {
+                out = content_save_flags(false);
+            }
         } else {
             out = "usage: report [from] | keys [from] | get <key> | evo [+<states> | run | @<from>] | "
                   "slot [bind <key>... | place <stock type> <key> | place off | log [from]] | "

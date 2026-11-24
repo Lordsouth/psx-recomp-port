@@ -606,7 +606,7 @@ void content_versus(uint32_t buf) {
 }
 
 std::string content_save_flags(bool set) {
-    if (set) g_refusing = g_error_menu = g_pending.on = true;
+    if (set) g_refusing = g_error_menu = true;  /* never g_pending: a save with nothing pending records no entry */
     return "refusing " + std::to_string(g_refusing) + " error_menu " + std::to_string(g_error_menu) + " pending " +
            std::to_string(g_pending.on) + "\n";
 }
