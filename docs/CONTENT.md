@@ -235,8 +235,8 @@ radius = 90
   `drop_item`, `drop_chance`, `moves`, `finisher`, `weight`, `raise`, `gains`, `training_anims` and
   `evolution.requirements`; `evolution.from` and `evolution.into` add evolution candidates (see `[evolution]`). The mod
   report lists any other field it was given as not applied yet: a stock Digimon keeps its own `model`, `texture` and
-  `voice` (its loads take the stock path untouched), and `stats`, `lifespan`, `egg`, `starter` and `chart` come with
-  later parts. An override of a pack's own Digimon applies when that Digimon is
+  `voice` (its loads take the stock path untouched), and `stats`, `lifespan`, `egg` and `starter` come with later
+  parts. `chart.icon` and `chart.hidden` are read by the chart's layout (see `[chart]`). An override of a pack's own Digimon applies when that Digimon is
   given a slot (Slots, below).
 - One bad field refuses that whole `[override."<key>"]` table; the pack's other overrides and content still load.
   So does a key that does not resolve, or one of a type that cannot be overridden yet (only `digimon` today).
@@ -244,7 +244,7 @@ radius = 90
   in load order: `two/pack.toml:override."stock:digimon/agumon".radius: set by one, two; two wins`. The later pack
   wins, and the mod report shows which one did. A conflict is not an error: `content_check` still exits 0.
 - Removing stock content is not allowed: a pack never deletes what saves or scripts may refer to. Hiding content from
-  lists, such as taking a Digimon off the chart, is planned with Part 2's chart; no field does it yet.
+  lists is allowed: `chart.hidden = true` takes a Digimon, stock included, off the evolution chart (see `[chart]`).
 
 ## Digimon: `digimon.toml` — built in Part 1
 
@@ -278,7 +278,20 @@ and names the part of the work that reads it.
 | `[training_anims]` | yes | see below | The two training animation tables (`src/trn/trn_reward.c:55`, `src/trn2/trn2_off.c:41`). |
 | `[evolution]` | no | see below | `EVOLUTION_PATHS` and `EVOLUTION_REQS` (`include/dw/evl.h:40-61`). |
 | `[gains]` | no | `hp`, `mp` 0-9999; `off`, `def`, `speed`, `brains` 0-999 | `EvoStatsGains` (14 B, `evl.h:30-38`): what evolving into this Digimon adds. Default all 0. The port fills `targetDigimon` (`evl.h:37`) itself. |
-| `[chart]` | no | `icon` (`.tim` file or `stock:texture/<name>`), `hidden` | Not a stock table. Part 2 reads it for the evolution chart. |
+| `[chart]` | no | `icon` (`.tim` file or `stock:texture/<name>`), `hidden` | Not a stock table. The evolution chart (see below). |
+
+**`[chart]`.** Page 1 of the evolution chart is the stock chart. The pages after it hold the Expanded Roster's
+species (with the roster on), Panjyamon, Gigadramon and MetalEtemon once the save has raised them (with it off), then
+pack Digimon in load order, in the level bands page 1 has (Baby, In-Training, Rookie, Champion, Ultimate). Each band
+starts a new column; a column holds 9 Rookies or 8 of any other level (8 in the first column, above the page button),
+and a page holds 9 columns. `hidden = true` takes a Digimon off the chart, and a hidden stock Digimon leaves its page-1
+box empty; it still exists for everything else. `icon` is a `.tim` file in the folder, or `stock:texture/<name>`: the
+stock chart icon of stock Digimon 1-62. Any other name gets the placeholder and a warning, never a refusal. Without
+`icon`, a stock Digimon keeps its own icon, a roster species shows art built from your disc where the disc has some,
+and anything else shows the placeholder. `content_check` prints, for each Digimon, its page and column (with the
+roster off), its icon's source and where its raised flag is kept; the game's mod report prints the same for its own
+roster setting. Placement needs your disc: it reads the stock chart and levels from it. The chart is laid out today;
+the game draws the new pages with a later task of part 2.
 
 **`[raise]`** (all required except `item_take_distance`):
 
@@ -353,7 +366,7 @@ should be reachable; and for a Rookie target a stat left out is never the "marke
 highest stat must be one that is marked (GAME.md §8.9). So for a Rookie, write `1` on each stat that may be the
 partner's highest, HP and MP included. The port writes these flags as they are and does not divide them by 10.
 
-**Planned for Digimon:** the second move page and the chart's layout (part 2); signature finishers with their own
+**Planned for Digimon:** the second move page and the chart's drawing (part 2); signature finishers with their own
 effect and name (part 3: then `finisher` can name a pack's own finisher); eggs and starters (part 4).
 
 ## Assets — built in Part 1
@@ -537,8 +550,8 @@ sandboxed.
 ## Tools — built in Part 1
 
 - `content_check check <packs folder> [--disc <image.bin>]`: loads every pack with the game's own loader, and prints
-  what it refuses and which overrides conflict; the mod report goes to the error stream. A pack that passes it loads
-  in the game: the game runs the same loader.
+  what it refuses and which overrides conflict; the mod report goes to the error stream, with each Digimon's chart
+  placement (`[chart]`). A pack that passes it loads in the game: the game runs the same loader.
 - **The disc.** Stock keys are made from your Digimon World (USA) disc image (the `.bin`), so they match your game.
   `--disc` names it; without it `content_check` uses `../disc/Digimon World (USA).bin` from the folder holding
   `content_check` (in the repo, `build-debug/../disc/`) when that file exists. With no disc it uses the USA name list
@@ -661,7 +674,8 @@ speed = 100
 brains = 100
 
 [chart]
-hidden = false
+icon = "stock:texture/agumon" # a .tim file in this folder, or a stock Digimon's chart icon (stock 1-62)
+hidden = false                # true: left off the evolution chart
 ```
 
 ## The test pack: a modded Digimon, end to end — built in Part 1

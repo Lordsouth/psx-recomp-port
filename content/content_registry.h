@@ -45,6 +45,7 @@ struct ContentEntry {
 struct ContentRegistry {
     std::vector<ContentPack> packs;               /* the loaded packs, in load order */
     std::map<std::string, ContentEntry> entries;  /* by key: every loaded entry, and stock content with overrides */
+    StockCatalog stock;  /* the catalog content_load was given (empty without one), for the chart layout; not hashed */
 };
 
 struct ContentPackReport {

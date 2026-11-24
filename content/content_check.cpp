@@ -14,15 +14,22 @@
  *                                 records it (content_record_add, then content_record_save)
  *                               record-find <path> <slot> <checksum> <payload hex>  the game's lookup of a save's
  *                                 entry (content_record_lookup): "record", "backup" or "missing"
- * check with a disc also warns of a move list longer than its model has animations for (check_move_slots). */
+ *                               chart-layout <packs-dir> [--roster] [--raised <key>,...] [--disc-art <id>,...]
+ *                                 [--disc <bin>]  content_chart_layout: "page column row key icon" per box, then
+ *                                 the chart's warning lines (--disc-art: the species the disc art predicate answers)
+ * check with a disc also warns of a move list longer than its model has animations for (check_move_slots), and puts
+ * each Digimon's chart placement with the mod report (content_chart_lines). */
+#include "content_chart.h"
 #include "content_record.h"
 #include "content_registry.h"
 #include "content_text.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <iterator>
+#include <set>
 #include <vector>
 #include <filesystem>
 #include <fstream>
@@ -135,7 +142,8 @@ speed = 100
 brains = 100
 
 [chart]
-hidden = false
+icon = "stock:texture/agumon" # a .tim file in this folder, or a stock Digimon's chart icon (stock 1-62)
+hidden = false                # true: left off the evolution chart
 )";
 
 static bool write_template(const fs::path& path, const char* text, const std::string& id) {
@@ -271,8 +279,52 @@ static int stock_keys(const char* disc, const char* argv0) {
     return 0;
 }
 
+/* "a,b,c" split at commas. */
+static std::vector<std::string> list_arg(const std::string& s) {
+    std::vector<std::string> out;
+    for (size_t at = 0; at <= s.size();) {
+        const size_t comma = std::min(s.find(',', at), s.size());
+        if (comma > at) out.push_back(s.substr(at, comma - at));
+        at = comma + 1;
+    }
+    return out;
+}
+
 int main(int argc, char** argv) {
 #ifdef CONTENT_TEST_TYPES
+    if (argc >= 3 && std::string(argv[1]) == "chart-layout") {
+        ChartInputs in{false, nullptr, nullptr};
+        std::set<std::string> raised;
+        std::set<int> art;
+        const char* disc = nullptr;
+        for (int i = 3; i < argc; ++i) {
+            const std::string a = argv[i];
+            if (a == "--roster") in.roster_on = true;
+            else if (a == "--raised" && i + 1 < argc)
+                for (const std::string& k : list_arg(argv[++i])) raised.insert(k);
+            else if (a == "--disc-art" && i + 1 < argc)
+                for (const std::string& n : list_arg(argv[++i])) art.insert(std::atoi(n.c_str()));
+            else if (a == "--disc" && i + 1 < argc) disc = argv[++i];
+            else return usage();
+        }
+        in.raised = [&](const std::string& k) { return raised.count(k) > 0; };
+        in.disc_art = [&](int species) { return art.count(species) > 0; };
+        StockCatalog stock;
+        std::string source;
+        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        ContentRegistry reg;
+        ContentReport report;
+        content_load(argv[2], &stock, &reg, &report);
+        for (const ContentProblem& p : report.problems) std::fprintf(stderr, "%s\n", content_problem_text(p).c_str());
+        const std::vector<ChartBox> boxes = content_chart_layout(reg, in);
+        if (boxes.empty()) return std::fprintf(stderr, "the chart is placed only with a disc\n"), 1;
+        static const char* const ICON[] = {"stock", "file", "disc_art", "placeholder"};
+        for (const ChartBox& b : boxes)
+            std::printf("%d %d %d %s %s\n", b.page, b.column, b.row, b.key.c_str(), ICON[(int)b.icon]);
+        for (const std::string& l : content_chart_lines(reg, in))
+            if (!l.compare(0, 9, "warning: ")) std::printf("%s\n", l.c_str());
+        return report.problems.empty() ? 0 : 1;
+    }
     if (argc == 2 && std::string(argv[1]) == "text") {
         const std::string in((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
         std::vector<uint8_t> out(in.size() * 2 + 1);
@@ -365,6 +417,15 @@ int main(int argc, char** argv) {
         for (const ContentProblem& p : report.conflicts) std::printf("%s\n", content_problem_text(p).c_str());
         for (const ContentProblem& p : report.warnings) std::printf("warning: %s\n", content_problem_text(p).c_str());
         check_move_slots(bin, stock, reg, fs::u8path(std::string(dir.begin(), dir.end())));
+        /* The chart: warnings with the others, placement with the mod report. */
+        std::string chart;
+        for (const std::string& l : content_chart_lines(reg, {false, nullptr, nullptr})) {
+            if (!l.compare(0, 9, "warning: ")) std::printf("%s\n", l.c_str());
+            else chart += l + "\n";
+        }
+        if (!chart.empty())
+            std::fprintf(stderr, "chart, as a new game with the Expanded Roster off sees it (page 1 is the stock "
+                                 "chart):\n%s", chart.c_str());
         size_t cap = 1 << 20;
 #ifdef CONTENT_TEST_TYPES
         if (const char* c = std::getenv("CONTENT_REPORT_CAP")) cap = (size_t)std::strtoul(c, nullptr, 10);

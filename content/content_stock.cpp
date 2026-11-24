@@ -26,6 +26,7 @@ constexpr uint32_t EXE_BASE = 0x80090000;    /* SLUS_010.32 file offset 0 (dw_ta
 constexpr uint32_t DIGIMON_DATA = 0x8012CEB4, DIGIMON_STRIDE = 52, N_DIGIMON = 180;
 constexpr uint32_t MOVE_NAMES = 0x80126054, N_MOVES = 122;
 constexpr uint32_t MMD_NAMES = 0x8011D19C;  /* char*[180], PTR_DIGIMON_FILE_NAMES (gen_content_core.py) */
+constexpr uint32_t EVO_CHART_BOXES = 0x80124544, N_CHART_BOXES = 62;  /* 8-byte rows {i16 x, i16 y, ...} */
 
 uint32_t u32(const std::string& b, size_t at) {
     uint32_t v = 0;
@@ -154,6 +155,12 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
         out->digimon_model.push_back(name.empty() || it == models.end() ? -1 : (int)(it - models.begin()));
         const size_t mv = DIGIMON_DATA + i * DIGIMON_STRIDE + 35 - EXE_BASE;
         out->digimon_moves.emplace_back(exe.begin() + mv, exe.begin() + mv + 16);
+        out->digimon_level.push_back((uint8_t)exe[DIGIMON_DATA + i * DIGIMON_STRIDE + 29 - EXE_BASE]);
     }
+    const auto i16 = [&](uint32_t addr) {
+        return (int)(int16_t)((uint8_t)exe[addr - EXE_BASE] | (uint8_t)exe[addr + 1 - EXE_BASE] << 8);
+    };
+    for (uint32_t i = 0; i < N_CHART_BOXES; ++i)
+        out->chart_boxes.push_back({i16(EVO_CHART_BOXES + i * 8), i16(EVO_CHART_BOXES + i * 8 + 2)});
     return 0;
 }

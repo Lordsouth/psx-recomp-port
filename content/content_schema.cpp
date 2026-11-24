@@ -216,8 +216,8 @@ constexpr ContentField GAINS[] = {
     I("brains", true, 0, 999, "EvoStatsGains.brains, include/dw/evl.h:36"),
 };
 constexpr ContentField CHART[] = {
-    A("icon", false, "texture", ".tim", "port-defined, read by part 2"),
-    B("hidden", false, "port-defined, read by part 2: left off the chart"),
+    A("icon", false, "texture", ".tim", "port-defined: its chart icon (content_chart.h)"),
+    B("hidden", false, "port-defined: left off the chart (content_chart.h)"),
 };
 constexpr ContentField DIGIMON[] = {
     X("name", true, 1, 19, "DigimonPara.name char[20], include/dw/params.h:20; UTF-8 the US font draws, at most 19 bytes in the game's encoding (content_text.h)"),
@@ -242,7 +242,7 @@ constexpr ContentField DIGIMON[] = {
     T("training_anims", true, TRAINING, "the training animation tables, src/trn/trn_reward.c:55 and src/trn2/trn2_off.c:41 (relocated by tools/gen_roster_mod.py:112-115)"),
     T("evolution", false, EVOLUTION, "EVOLUTION_PATHS and EVOLUTION_REQS, include/dw/evl.h:40-61"),
     T("gains", false, GAINS, "EvoStatsGains (14 B), include/dw/evl.h:30-38; omitted: all 0"),
-    T("chart", false, CHART, "port-defined, read by part 2"),
+    T("chart", false, CHART, "port-defined: the evolution chart (content_chart.h)"),
 };
 
 #ifdef CONTENT_TEST_TYPES

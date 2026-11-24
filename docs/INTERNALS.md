@@ -1452,7 +1452,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   is 0x3A-0x70), and what the override sets must fit the 16 bytes, or the whole override of that Digimon is refused
   and reported. Evolution fields: `requirements` go into the stock `EVO_REQ` row, `from` and `into` become the
   chooser's registry candidates (Task 7, "Rotating slots" below). Fields a later task writes (stats, lifespan, egg,
-  starter: part 4; chart: part 2), and a stock Digimon's model, texture and voice, which keep the stock path (Task 8),
+  starter: part 4), and a stock Digimon's model, texture and voice, which keep the stock path (Task 8),
   are listed as "not applied yet", never taken silently. `overrides`: Agumon's radius
   and a name ending in a pair applied, Greymon's 16 moves with his finisher refused.
 - **Savestates.** `dw.core` is `save_compatibility = "isolated"` (Task 5 fix round 1, Ruling K; Task 4 had
@@ -2101,6 +2101,22 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     the first look for about 15 s, then the ending, then the field).
   - `verify_evoguide.py --phase idle` copies the unticked run's slot under the ticked plan's name (Ruling K above).
   - `verify_disc_patches.find_disc` reads the image a `.cue` names (§7.3), which also fixed `gen_qol_mods.py --check`.
+
+#### The chart layout (Part 2, Task 2)
+
+- `content/content_chart.{h,cpp}`: `content_chart_layout(reg, ChartInputs)` is pure; the rule is in its header
+  (page 0 the stock 62 boxes at their cursor cells; pages 1+ by level band, 9 columns of 8, a Rookie column 9 but
+  column 0, whose row 8 is 1.5's page button). `content_chart_lines` gives the placement, icon-source and raised-flag
+  lines that `content_check check` writes with the mod report and `dw_content.cpp`'s fill adds to the game's (with
+  the live roster setting; nothing raised at the fill). `content_check_test chart-layout` prints the boxes.
+- The stock cells and levels are game data, so they are read from the player's disc: `StockCatalog` gains
+  `digimon_level` (`DIGIMON_DATA` +29) and `chart_boxes` (62 rows from `EVO_CHART_BOXES` `0x80124544`), and
+  `content_load` keeps a copy of the catalog in the registry (`ContentRegistry::stock`, not hashed). With the
+  committed name list (no disc) the layout is empty and the lines say so.
+- The stock loops run to 62 over a 61-row table (GAME.md 16.1), so species 62 (WereGarurumon) gets a page-0 box with
+  column and row -1: off screen as in stock. The roster's 114 takes its level from record 115 (Machinedramon, §4.1).
+- `ChartInputs.raised` is asked only for stock 63-65 with the roster off; `disc_art` (Ruling R1) is injected and
+  `--disc-art` feeds it in the test build until Task 5 reads the disc.
 
 ---
 

@@ -25,6 +25,7 @@
  * their overlays are not resident at the fill. Nothing here prints but the plan log lines, and no exception leaves a
  * callback. */
 #include "content/content_assets.h"
+#include "content/content_chart.h"
 #include "content/content_registry.h"
 #include "content/content_saves.h"
 #include "content/content_slots.h"
@@ -215,7 +216,7 @@ constexpr Num NUMS[] = {
 constexpr const char* LATER[][2] = {
     {"model", "a stock Digimon keeps its own"}, {"texture", "a stock Digimon keeps its own"},
     {"voice", "a stock Digimon keeps its own"},
-    {"stats", "part 4"}, {"lifespan", "part 4"}, {"egg", "part 4"}, {"starter", "part 4"}, {"chart", "part 2"},
+    {"stats", "part 4"}, {"lifespan", "part 4"}, {"egg", "part 4"}, {"starter", "part 4"},
 };
 /* An entry's fields by dotted name, overrides winning (content_registry.h: the one lookup content_assets uses too). */
 using Fields = ContentFields;
@@ -667,6 +668,12 @@ void fill() {
     const int roster = dw_roster_write_rows();
     fill_wide_paths();
     std::vector<std::string> lines = apply_overrides();
+    /* The chart placement content_check prints, for this roster state; nothing is raised before a save loads. */
+    const std::vector<std::string> chart = content_chart_lines(g_reg, {roster != 0, nullptr, nullptr});
+    if (!chart.empty())
+        lines.push_back(std::string("chart, with the Expanded Roster ") + (roster ? "on" : "off") +
+                        " (page 1 is the stock chart):");
+    lines.insert(lines.end(), chart.begin(), chart.end());
     /* The slots: the values stock and the active roster leave unused (spec 2). Today that is 180-254, the slot table's
      * 75 rows; a value with a row written past the stock count is reserved, never bound. */
     std::vector<bool> used(CONTENT_N_ROWS, false);

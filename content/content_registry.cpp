@@ -556,6 +556,7 @@ int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegist
         *out = {};
         report->problems.push_back({"", packs_dir, "", std::string("cannot load: ") + e.what()});
     }
+    if (stock) out->stock = *stock;
     report->hash = content_registry_hash(out);
     return (int)report->problems.size();
 }

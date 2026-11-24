@@ -141,7 +141,8 @@ class Generated(unittest.TestCase):
             copy_good(tmp,
                       lambda t: t.replace('["stock:digimon/greymon"]', '["%s"]' % long_key)
                                  .replace('"stock:model/agum"', '"%s.mmd"' % ("d/" * 150))
-                                 .replace('"stock:texture/agumon"', '"stock:texture/%s"' % ("t" * 200)))
+                                 .replace('texture = "stock:texture/agumon"',
+                                          'texture = "stock:texture/%s"' % ("t" * 200)))
             # a refused pack's content is not read, so the long author is in a pack of its own
             os.makedirs(os.path.join(tmp, "author"))
             with open(os.path.join(tmp, "author", "pack.toml"), "w", encoding="utf-8", newline="\n") as f:
@@ -156,7 +157,7 @@ class Generated(unittest.TestCase):
     def test_file_assets_present(self):
         with tempfile.TemporaryDirectory() as tmp:
             pack = copy_good(tmp, lambda t: t.replace('"stock:model/agum"', '"anims/model.mmd"')
-                                             .replace("hidden = false", 'hidden = false\nicon = "icon.tim"'))
+                                             .replace('icon = "stock:texture/agumon"', 'icon = "icon.tim"'))
             os.makedirs(os.path.join(pack, "digimon", "example", "anims"))
             for rel, size in (("anims/model.mmd", 16), ("icon.tim", 0)):
                 with open(os.path.join(pack, "digimon", "example", rel), "wb") as f:
@@ -201,7 +202,7 @@ class Generated(unittest.TestCase):
     def asset_check(self, model=None, texture=None):
         with tempfile.TemporaryDirectory() as tmp:
             edit = lambda t: (t.replace('"stock:model/agum"', '"model.mmd"') if model is not None else t)
-            pack = copy_good(tmp, lambda t: edit(t).replace('"stock:texture/agumon"', '"texture.tim"')
+            pack = copy_good(tmp, lambda t: edit(t).replace('texture = "stock:texture/agumon"', 'texture = "texture.tim"')
                              if texture is not None else edit(t))
             for rel, b in (("model.mmd", model), ("texture.tim", texture)):
                 if b is not None:
@@ -1035,6 +1036,143 @@ class MoveSlots(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out, ["warning: stock:digimon/agumon: moves: its model has animations for 8 moves, but it "
                                "lists 8 and the finisher; the game drops the moves past 7 and keeps the finisher last"])
+
+
+def mon(level, chart=""):
+    """The good example Digimon at a level, its [chart] table replaced by chart (TOML lines)."""
+    return digimon(level='"%s"' % level).split("\n[chart]\n")[0] + "\n[chart]\n" + chart
+
+
+@unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s: the chart's stock cells and levels come from it" % DISC)
+class Chart(unittest.TestCase):
+    """content_chart_layout (content/content_chart.h): page 0 is the stock chart, pages 1+ the roster, stock 63-65 once
+    raised and pack Digimon, by level. content_check_test chart-layout prints 'page column row key icon' per box."""
+
+    def layout(self, packs=None, *flags, files=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, packs or {})
+            for rel, b in files:
+                with open(os.path.join(tmp, rel), "wb") as f:
+                    f.write(b)
+            code, out, err = run(CHECK_TEST, "chart-layout", tmp, *flags)
+        self.assertEqual(code, 0, out + [err])
+        boxes = [line.split() for line in out if not line.startswith("warning: ")]
+        warnings = [line for line in out if line.startswith("warning: ")]
+        return [(int(p), int(c), int(r), k, i) for p, c, r, k, i in boxes], warnings
+
+    @staticmethod
+    def stock_keys(lo, hi):
+        _, out, _ = run(CHECK, "stock-keys")
+        rows = dict(re.findall(r"^\| (\d+) \| `(stock:digimon/[^`]+)` \|$", "\n".join(out), re.M))
+        return [rows[str(i)] for i in range(lo, hi + 1)]
+
+    def test_no_packs_roster_off_is_one_page(self):
+        boxes, warnings = self.layout()
+        self.assertEqual(len(boxes), 62, boxes)
+        self.assertEqual({b[0] for b in boxes}, {0})
+        self.assertEqual([b[3] for b in boxes], self.stock_keys(1, 62))
+        self.assertEqual(boxes[0], (0, 0, 0, "stock:digimon/botamon", "stock"))
+        # the stock draw loop's 62nd box reads past the 61-row table and lands off screen: no cursor cell
+        self.assertEqual(boxes[61], (0, -1, -1, "stock:digimon/weregarurumon", "stock"))
+        self.assertEqual(len({(b[1], b[2]) for b in boxes[:61]}), 61)
+        self.assertEqual(warnings, [])
+
+    def test_roster_on_adds_pages_for_the_52(self):
+        boxes, _ = self.layout(None, "--roster")
+        page1 = [b for b in boxes if b[0] == 1]
+        self.assertEqual(len([b for b in boxes if b[0] == 0]), 62)
+        self.assertEqual(sorted(b[3] for b in page1), sorted(self.stock_keys(63, 114)))
+        self.assertEqual(len(boxes), 62 + 52, "the 52 fit one page")
+        self.assertTrue(all(b[4] == "placeholder" for b in page1), page1)  # no disc art given
+        columns = {}
+        for p, c, r, k, i in page1:
+            columns.setdefault(c, []).append(r)
+        self.assertEqual(sorted(columns), list(range(len(columns))))
+        self.assertLessEqual(len(columns), 9)
+        for c, rows in columns.items():
+            self.assertEqual(rows, list(range(len(rows))), c)
+            self.assertLessEqual(len(rows), 8 if c == 0 else 9, c)  # column 0's row 8 is the page button
+
+    def test_pack_digimon_go_after_roster_by_level(self):
+        levels = {"a": "fresh", "b": "in_training", "c1": "rookie", "c2": "rookie", "d": "champion", "e": "ultimate"}
+        packs = {"p": (pack_toml("p"), {n: mon(lv) for n, lv in levels.items()})}
+        boxes, _ = self.layout(packs)
+        self.assertEqual([b for b in boxes if b[0] > 0],
+                         [(1, 0, 0, "p:digimon/a", "placeholder"), (1, 1, 0, "p:digimon/b", "placeholder"),
+                          (1, 2, 0, "p:digimon/c1", "placeholder"), (1, 2, 1, "p:digimon/c2", "placeholder"),
+                          (1, 3, 0, "p:digimon/d", "placeholder"), (1, 4, 0, "p:digimon/e", "placeholder")])
+        # with the roster on, a pack Rookie follows the roster's Rookies and comes before its Champions
+        roster, _ = self.layout(None, "--roster")
+        both, _ = self.layout({"p": (pack_toml("p"), {"c": mon("rookie")})}, "--roster")
+        at = [b[3] for b in both].index("p:digimon/c")
+        self.assertEqual(both[:at], roster[:at])
+        self.assertTrue(set(self.stock_keys(63, 114)) & {b[3] for b in both[at + 1:]}, "grouped by level, not last")
+        self.assertEqual(len(both), len(roster) + 1)
+
+    def test_column_overflows_to_next_page(self):
+        # column 0 holds 8 (its row 8 is the page button), the other 8 columns 9 Rookies each: 80 a page
+        names = ["r%03d" % i for i in range(81)]
+        boxes, _ = self.layout({"p": (pack_toml("p"), {n: mon("rookie") for n in names})})
+        packed = [b for b in boxes if b[0] > 0]
+        self.assertEqual([b[3] for b in packed], ["p:digimon/" + n for n in names])
+        self.assertEqual(packed[7][:3], (1, 0, 7))
+        self.assertEqual(packed[8][:3], (1, 1, 0))
+        self.assertEqual(packed[79][:3], (1, 8, 8))
+        self.assertEqual(packed[80][:3], (2, 0, 0))
+
+    def test_hidden_stock_and_pack_are_absent(self):
+        packs = {"p": (pack_toml("p", '[override."stock:digimon/agumon"]\nchart.hidden = true\n'),
+                       {"h": mon("rookie", "hidden = true\n"), "v": mon("rookie", "hidden = false\n")})}
+        boxes, _ = self.layout(packs)
+        keys = [b[3] for b in boxes]
+        self.assertEqual(len([b for b in boxes if b[0] == 0]), 61)
+        self.assertNotIn("stock:digimon/agumon", keys)
+        self.assertNotIn("p:digimon/h", keys)
+        self.assertEqual(boxes[-1], (1, 0, 0, "p:digimon/v", "placeholder"))
+
+    def test_stock_63_65_only_when_raised_with_roster_off(self):
+        self.assertEqual(len(self.layout()[0]), 62)
+        boxes, _ = self.layout(None, "--raised", "stock:digimon/gigadramon,stock:digimon/koromon")
+        self.assertEqual([b for b in boxes if b[0] > 0], [(1, 0, 0, "stock:digimon/gigadramon", "placeholder")])
+        boxes, _ = self.layout(None, "--roster", "--raised", "stock:digimon/gigadramon")
+        self.assertEqual([b[3] for b in boxes].count("stock:digimon/gigadramon"), 1)
+        self.assertEqual(len(boxes), 62 + 52)
+
+    def test_icon_sources(self):
+        packs = {"p": (pack_toml("p"), {"f": mon("rookie", 'icon = "icon.tim"\n'),
+                                        "s": mon("rookie", 'icon = "stock:texture/agumon"\n'),
+                                        "g": mon("rookie", 'icon = "stock:texture/gigadramon"\n'),
+                                        "n": mon("rookie")})}
+        boxes, warnings = self.layout(packs, "--roster", "--disc-art", "63,1",
+                                      files=[(os.path.join("p", "digimon", "f", "icon.tim"), b"")])
+        icon = {b[3]: b[4] for b in boxes}
+        self.assertEqual([icon["p:digimon/" + n] for n in "fsgn"], ["file", "stock", "placeholder", "placeholder"])
+        self.assertEqual(icon["stock:digimon/agumon"], "stock")
+        self.assertEqual(icon["stock:digimon/botamon"], "stock")  # a stock icon wins over disc art
+        self.assertEqual(icon["stock:digimon/panjyamon"], "disc_art")
+        self.assertEqual(icon["stock:digimon/gigadramon"], "placeholder")
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertTrue(warnings[0].startswith("warning: p:digimon/g: chart.icon: "), warnings)
+
+    def test_content_check_prints_placement(self):
+        packs = {"p": (pack_toml("p", '[override."stock:digimon/agumon"]\nradius = 90\n'),
+                       {"v": mon("champion", 'icon = "icon.tim"\n'), "h": mon("rookie", "hidden = true\n"),
+                        "g": mon("rookie", 'icon = "stock:texture/gigadramon"\n')})}
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, packs)
+            with open(os.path.join(tmp, "p", "digimon", "v", "icon.tim"), "wb"):
+                pass
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(code, 0, out + [err])
+        self.assertEqual(out, [line for line in out if line.startswith("warning: ")])
+        self.assertIn("warning: p:digimon/g: chart.icon: ", "\n".join(out))
+        for line in ("p:digimon/g: chart: page 2 column 1", "p:digimon/g: chart icon: the placeholder",
+                     "p:digimon/v: chart: page 2 column 2", "p:digimon/v: chart icon: the file p/digimon/v/icon.tim",
+                     "p:digimon/v: raised flag: the per-save set", "p:digimon/h: chart: hidden",
+                     "stock:digimon/agumon: chart: page 1 column 3",
+                     "stock:digimon/agumon: chart icon: the stock icon of agumon",
+                     "stock:digimon/agumon: raised flag: stock trigger 515"):
+            self.assertIn("\n" + line + "\n", err)
 
 
 class Schema(unittest.TestCase):
