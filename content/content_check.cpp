@@ -231,6 +231,9 @@ static void check_move_slots(const std::string& bin, const StockCatalog& st, con
         }
         if (mi >= 0) content_disc_read(bin.c_str(), st.model_extents[mi].first, st.model_extents[mi].second, &bytes);
         const int slots = content_mmd_move_slots(bytes.data(), bytes.size());
+        if (slots < 0 && n + fin)  /* the game writes the moves as listed, and says so (dw_content.cpp fill_slot) */
+            std::printf("warning: %s: moves: the move count of its model cannot be read; no moves are dropped\n",
+                        key.c_str());
         if (slots < 0 || n + fin <= (size_t)slots) continue;
         std::printf("warning: %s: moves: its model has animations for %d moves, but it lists %zu%s; the game drops the "
                     "moves past %d%s\n", key.c_str(), slots, n, fin ? " and the finisher" : "",

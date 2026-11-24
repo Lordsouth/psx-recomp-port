@@ -78,6 +78,16 @@ void plan_log(const std::string& s) {
     std::fflush(stdout);
 }
 
+std::mutex g_bind_mu;  /* a bind runs on the emulation thread; the report is read on the debug server's */
+std::string g_bind_text;
+
+/* A bind's warning: the plan log and the mod report (`content report`, after the activation's and the fill's text). */
+void bind_warning(const std::string& s) {
+    plan_log(s);
+    std::lock_guard<std::mutex> lock(g_bind_mu);
+    g_bind_text += s + "\n";
+}
+
 std::string hex(const uint8_t* b, size_t n) {
     static const char d[] = "0123456789abcdef";
     std::string s;
@@ -416,9 +426,14 @@ bool fill_slot(uint32_t v, const ContentEntry& e, std::string* why) {
                               ? content_lender_move_slots(-1, &e, field(all, "model")) : -1;
         if (!plan_entry(rest, v, &w, &later, why, slots, &dropped)) return false;
         apply(w);
+        if (slots < 0 && (all.count("moves") || all.count("finisher"))) {  /* moves stay as listed */
+            psx_mod_counter_add("content.moves_unknown", 1);
+            bind_warning("WARNING: " + e.key + ": moves: the move count of its model cannot be read; no moves are "
+                         "dropped");
+        }
         if (!dropped.empty()) {
             psx_mod_counter_add("content.moves_dropped", 1);
-            plan_log("WARNING: " + e.key + ": " + dropped);
+            bind_warning("WARNING: " + e.key + ": " + dropped);
         }
 
         uint8_t req[28];
@@ -537,9 +552,10 @@ std::vector<std::string> apply_overrides() {
         std::string why, dropped;
         Fields f;
         for (const auto& [name, ov] : e.overrides) f[name] = &ov.value;
+        int slots = -1;
         try {
-            const int slots = f.count("moves") || f.count("finisher")
-                                  ? content_lender_move_slots(id, &e, nullptr) : -1;  /* it keeps its own model */
+            slots = f.count("moves") || f.count("finisher")
+                        ? content_lender_move_slots(id, &e, nullptr) : -1;  /* it keeps its own model */
             if (!plan_entry(f, (uint32_t)id, &w, &later, &why, slots, &dropped)) {
                 lines.push_back("refused: " + key + ": " + why + "; nothing of it applied: " + who);
                 psx_mod_counter_add("content.override_refused", 1);
@@ -558,6 +574,11 @@ std::vector<std::string> apply_overrides() {
         }
         lines.push_back("applied: " + key + ": " + who);
         if (!dropped.empty()) lines.push_back("warning: " + key + ": " + dropped);
+        if (slots < 0 && (f.count("moves") || f.count("finisher"))) {
+            psx_mod_counter_add("content.moves_unknown", 1);
+            lines.push_back("warning: " + key + ": moves: the move count of its model cannot be read; no moves "
+                            "are dropped");
+        }
         for (const std::string& l : later) lines.push_back("not applied yet: " + key + " " + l);
         if (f.count("evolution.from") || f.count("evolution.into"))
             lines.push_back("note: " + key + " evolution.from and evolution.into add registry candidates; its stock "
@@ -670,6 +691,10 @@ void content_activate() {
     g_edges.clear();
     g_reg = {};
     g_text = g_fill_text = "";
+    {
+        std::lock_guard<std::mutex> bind_lock(g_bind_mu);
+        g_bind_text.clear();
+    }
     if (dw15_live) {
         g_text = "inert: Digimon World 1.5 is on\n";
         return;
@@ -1083,7 +1108,8 @@ int content_command(const char* args, char* reply, int cap) {
             return from < s.size() ? s.substr(from) : std::string();
         };
         if (verb.empty() || verb == "report") {
-            out = page(g_text + g_fill_text);
+            std::lock_guard<std::mutex> bind_lock(g_bind_mu);
+            out = page(g_text + g_fill_text + g_bind_text);
         } else if (verb == "keys") {
             uint64_t h = 0xcbf29ce484222325ull;  /* FNV-1a 64 over "key\n" in order */
             std::string all;

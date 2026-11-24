@@ -50,6 +50,12 @@ def raw(path):
         return f.read()
 
 
+def unknown_count(key):
+    """content_check's line for a model whose move count cannot be read: only with a disc (the default one here)."""
+    return (["warning: %s: moves: the move count of its model cannot be read; no moves are dropped" % key]
+            if os.path.isfile(DISC) else [])
+
+
 def files_in(d):
     return {n: raw(os.path.join(d, n)) for n in sorted(os.listdir(d))}
 
@@ -157,8 +163,9 @@ class Generated(unittest.TestCase):
                     f.write(bytes(size))
             code, out, err = run(CHECK, "check", tmp)
         self.assertEqual(code, 0, out + [err])
-        # a model file loads with a warning (Ruling Q: warned, never refused, until part 3 brings skeletons)
-        self.assertEqual(out, ["warning: " + MODEL_WARN])
+        # a model file loads with a warning (Ruling Q: warned, never refused, until part 3 brings skeletons); with the
+        # default disc, these 16 bytes hold no animation table to count moves against, which is said too
+        self.assertEqual(out, ["warning: " + MODEL_WARN] + unknown_count("example:digimon/example"))
         self.assertIn("warning: " + MODEL_WARN, err)
 
     def test_override_asset_files_from_the_overriding_pack(self):
@@ -180,7 +187,7 @@ class Generated(unittest.TestCase):
                                "TIM file",
                                "warning: b/pack.toml:override.\"a:digimon/x\".model: 'm.mmd' is loaded and served, "
                                "but a model file has no skeleton until part 3: drawing it is not supported (use a "
-                               "stock:model/ key)"])
+                               "stock:model/ key)"] + unknown_count("a:digimon/x"))
         self.assertIn("  override a:digimon/x texture\n", err)
 
     @staticmethod
