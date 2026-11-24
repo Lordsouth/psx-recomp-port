@@ -10,8 +10,8 @@
  * FNV-1a of the payload (a byte sum alone collides), and holds the pack set the save was made with, the key
  * of every place a stand-in stands for (with the stand-in and the true move slots), and the pack variables. It is
  * written at the sync after each save's MemCardWriteFile (a function override on MemCardSync), keeping the slot's
- * previous entry too: one write that fails, or a crash anywhere in between, leaves the card holding either save, and
- * each finds its own entry. No slot value and no variable, and no entry before for that slot: nothing is written. A
+ * three entries before it too: up to three card writes in a row that fail, or a crash anywhere in between, leave the
+ * card holding one of those saves, and each finds its own entry (a fourth loses the oldest). No slot value and no variable, and no entry before for that slot: nothing is written. A
  * record that cannot be read is never written over (the other slots' keys are in it), and refuses every Continue on
  * its card until it is moved away.
  *

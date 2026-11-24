@@ -1825,9 +1825,11 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   moves }`, moves the partner's four true slots), `registrations` ("index key stand-in slots-hex hash-hex", the hash
   an FNV-1a of the record's first 0x20 bytes as written) and `vars` ("pack name value"). An entry matches a save only
   by slot, checksum and payload hash together. Read back through `content_parse_toml` with the record's own caps,
-  `CONTENT_RECORD_MAX_BYTES` 1 MiB and `CONTENT_RECORD_FILE_ITEMS` 8,192 (the pack files' depth and list caps kept):
-  fifteen slots of two worst-case entries (64 packs with 64-character ids, 128-character keys, 40 registrations, 128
-  variables) are 795,927 B and 7,591 entries, read and written back in 0.2-0.3 s (`test_content_check.py`
+  `CONTENT_RECORD_MAX_BYTES` 2 MiB and `CONTENT_RECORD_FILE_ITEMS` 16,384 (the pack files' depth and list caps kept):
+  fifteen slots of four worst-case entries (`CONTENT_RECORD_PER_SLOT`: a slot keeps its three newest other entries,
+  so up to three failed card writes in a row keep the card's save; a fourth loses the oldest; 64 packs with
+  64-character ids, 128-character keys, 40 registrations, 128 variables) are 1,591,567 B and 15,182 entries, read
+  and written back in 0.3 s (`test_content_check.py`
   `test_worst_full_card_round_trips`). Every field is checked; a file past a cap, not TOML, of another format or with
   any bad entry is unreadable as a whole. Written whole to `.tmp`, flushed and closed (and parsed back first), then
   renamed over the old file. Move slots from a record go into guest memory only when they are 0x2E-0x3D or 0xFF.

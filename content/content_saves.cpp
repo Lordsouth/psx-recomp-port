@@ -414,7 +414,9 @@ void content_save_record(uint32_t ra) {
         psx_mod_counter_add("content.save.unrecorded", 1);
         return;
     }
-    const std::vector<Entry> keep = content_record_add(all, e);  /* the slot's newer entries and this one */
+    /* The slot keeps its three newest other entries (any of them may be the save the card still holds, after card
+     * writes that failed) and this one (content_record_add; a 4th failed write in a row loses the oldest). */
+    const std::vector<Entry> keep = content_record_add(all, e);
     std::string what = e.partner.key.empty() ? "" : " partner " + e.partner.key + " as " +
                                                      std::to_string(e.partner.stand_in) + ";";
     if (!e.pstat4.key.empty()) what += " pstat 4 " + e.pstat4.key + ";";

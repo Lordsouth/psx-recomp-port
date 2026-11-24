@@ -338,6 +338,8 @@ std::vector<RecordEntry> content_record_add(const std::vector<RecordEntry>& all,
     const auto same = [&](const RecordEntry& x) { return x.checksum == e.checksum && x.payload == e.payload; };
     size_t others = 0;
     for (const RecordEntry& x : all) others += x.slot == e.slot && !same(x);
+    /* ponytail: three other entries a slot, so a 4th failed card write in a row loses the oldest (the card's save, if it
+     * held that one); raise CONTENT_RECORD_PER_SLOT, with the caps above it, if that ever matters. */
     size_t skip = others > CONTENT_RECORD_PER_SLOT - 1 ? others - (CONTENT_RECORD_PER_SLOT - 1) : 0;  /* the oldest */
     std::vector<RecordEntry> keep;
     for (const RecordEntry& x : all) {

@@ -775,16 +775,16 @@ class Record(unittest.TestCase):
         return code, out, back, took
 
     def worst_card(self):
-        """Fifteen slots of two entries each, every field at its cap: 64 packs with 64-character ids and the longest
+        """Fifteen slots of four entries each (CONTENT_RECORD_PER_SLOT), every field at its cap: 64 packs with 64-character ids and the longest
         versions, 128-character keys, 40 registrations, 128 variables with 64-character pack ids and 24-character
         names, the largest values."""
         pid = lambda i: ("p%02d." % i + "x" * 64)[:64]
         key = lambda i: (pid(i % 64) + ":digimon/" + "k%03d" % i + "y" * 128)[:128]
         out = []
         for slot in range(15):
-            for gen in range(2):
+            for gen in range(4):
                 out.append(dict(
-                    slot=slot, checksum=0xFFFFFFFF - slot * 2 - gen, payload=0x80000000 + slot * 2 + gen,
+                    slot=slot, checksum=0xFFFFFFFF - slot * 4 - gen, payload=0x80000000 + slot * 4 + gen,
                     packs=["%s 999999999.999999999.999999999" % pid(i) for i in range(64)],
                     partner=dict(key=key(1), stand_in=255, moves=[0x2E, 0x3D, 0xFF, 0x3A]),
                     pstat4=dict(key=key(2), stand_in=61), pstat5=dict(key=key(3), stand_in=3),
@@ -796,9 +796,9 @@ class Record(unittest.TestCase):
         text = record_text(self.worst_card())
         code, out, back, took = self.roundtrip(text)
         print("\nworst full card record: %d bytes, read and written in %.2f s" % (len(text.encode()), took))
-        self.assertEqual((code, out), (0, ["entries 30"]))
-        self.assertEqual(back, text)                     # every field kept, byte for byte
-        self.assertLess(len(text.encode()), 1024 * 1024)  # CONTENT_RECORD_MAX_BYTES
+        self.assertEqual((code, out), (0, ["entries 60"]))
+        self.assertEqual(back, text)                         # every field kept, byte for byte
+        self.assertLess(len(text.encode()), 2 * 1024 * 1024)  # CONTENT_RECORD_MAX_BYTES
 
     def test_small_record_round_trips(self):
         e = dict(slot=0, checksum=103672, payload=0x1234abcd, packs=["dw.test 1.0.0"],
@@ -815,7 +815,7 @@ class Record(unittest.TestCase):
             "an entry with no payload": good.replace('payload = "80000000"\n', "", 1),
             "a bad registration": good.replace("2e3dff", "2e3d", 1),
             "a slot past 14": good.replace("slot = 0\n", "slot = 15\n", 1),
-            "past the byte cap": good + "#" * (1024 * 1024),
+            "past the byte cap": good + "#" * (2 * 1024 * 1024),
         }
         for what, text in cases.items():
             code, out, back, _ = self.roundtrip(text)

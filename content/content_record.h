@@ -25,9 +25,9 @@
 #include <vector>
 
 #define CONTENT_RECORD_FORMAT 2
-#define CONTENT_RECORD_PER_SLOT 2
-#define CONTENT_RECORD_MAX_BYTES (1024 * 1024)  /* the worst full card is about 0.8 MiB */
-#define CONTENT_RECORD_FILE_ITEMS 8192           /* the worst full card is 7,591 */
+#define CONTENT_RECORD_PER_SLOT 4                /* the newest save and the three before it */
+#define CONTENT_RECORD_MAX_BYTES (2 * 1024 * 1024)  /* the worst full card is about 1.6 MiB */
+#define CONTENT_RECORD_FILE_ITEMS 16384             /* the worst full card is 15,182 */
 
 struct RecordPlace {
     std::string key;     /* empty: the place held no slot value */
