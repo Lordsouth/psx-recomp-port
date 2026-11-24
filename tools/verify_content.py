@@ -2394,8 +2394,8 @@ def evolve_out(a):
 
 def fight(a):
     """The tester, the partner by a real evolution, fights a stock enemy in the battle room. Each of its seven moves
-    (three equipped at a time) and its finisher (the square button when the meter is full) play, the enemy
-    takes damage, getOriginalType answers the tester's value, the enemy falls, the battle ends and control returns on
+    (three equipped at a time) and its finisher (the square button when the meter is full) play, the enemies'
+    HP falls below what the tool last wrote while they play (the finisher's too), getOriginalType answers the tester's value, the enemy falls, the battle ends and control returns on
     the room. The battle banner shows the model lender's glyphs (Ruling P), not judged here."""
     r = slot_run(a, "fight")
     g, f, check = r.g, r.f, r.check
@@ -2407,6 +2407,10 @@ def fight(a):
         if v is None:
             return slot_finish(r, "fight")
         moves = list(g.d.read(g.digimon_base() + v * DD_STRIDE + 35, 16))
+        lender = list(g.d.read(g.digimon_base() + AGUMON * DD_STRIDE + 35, 16))
+        check(moves == lender, "the tester's live move list is its model lender's, Agumon's, in Agumon's order, finisher "
+              "slot included (Ruling W: a move plays the model's animation for its slot) (%s, Agumon %s)"
+              % (moves, lender))
         normal = [i for i, m in enumerate(moves) if m != 0xFF and not 0x3A <= m <= 0x70]
         fin = [i for i, m in enumerate(moves) if 0x3A <= m <= 0x70]
         check(len(normal) >= 3 and len(fin) == 1, "the tester's live move list: %s" % moves)
@@ -2427,12 +2431,15 @@ def fight(a):
         if started:
             enemies = f.enemies()
             check(g.partner_type == v and enemies, "the tester fights %s" % [f.npc(s)["type"] for s in enemies])
-            seen, last, low, phase = {}, None, {}, 0
+            seen, last, phase = {}, None, 0
+            written, hits, playing = {}, {}, None   # the HP last written per enemy; damage events by animation
             t0 = time.time()
             while time.time() - t0 < 360 and f.gstate() in BATTLE:
                 anim = g.d.read(PARTNER_ANIM, 1)[0]
                 if anim != last and anim in anims + [fin_anim]:
                     seen[anim] = seen.get(anim, 0) + 1
+                if anim in anims + [fin_anim]:
+                    playing = anim                  # the partner's last move: the one its hit belongs to
                 last = anim
                 done = all(seen.get(x) for x in anims + [fin_anim])
                 if phase + 1 < len(sets) and all(seen.get(x) for x in sets[phase]):
@@ -2440,19 +2447,29 @@ def fight(a):
                     equip(sets[phase])
                 g.d.write_bytes(struct.pack("<hh", 9999, 9999), PARTNER_MAX_HP + 4)
                 for s in enemies:
-                    hp = h16(NPC_BASE + NPC_SIZE * s + 0x4C)
-                    low[s] = min(low.get(s, 9000), hp)
-                    if not done and hp < 5000:
-                        g.d.write_bytes(struct.pack("<h", 9000), NPC_BASE + NPC_SIZE * s + 0x4C)
-                    elif done and hp > 1:
-                        g.d.write_bytes(struct.pack("<h", 1), NPC_BASE + NPC_SIZE * s + 0x4C)
+                    at = NPC_BASE + NPC_SIZE * s + 0x4C
+                    hp = h16(at)
+                    if done:                        # nothing is counted once the tool lets them fall
+                        if hp > 1:
+                            g.d.write_bytes(struct.pack("<h", 1), at)
+                        continue
+                    if s in written and hp < written[s]:
+                        hits[playing] = hits.get(playing, 0) + 1
+                        written[s] = hp             # the next drop is counted from here
+                    if s not in written or hp < 5000:
+                        g.d.write_bytes(struct.pack("<h", 9000), at)
+                        written[s] = 9000
                 g.route("2:square,2:none", poll_s=0.02)    # the finisher, whenever its meter is full
-            print("MEASURE casts by animation %s (moves %s, finisher %d); lowest enemy HP %s"
-                  % (seen, anims, fin_anim, low), flush=True)
+            print("MEASURE casts by animation %s (moves %s, finisher %d); damage events by the move playing %s"
+                  % (seen, anims, fin_anim, hits), flush=True)
             for i, x in zip(normal, anims):
                 check(seen.get(x, 0) >= 1, "move %d (slot %d, animation %d) played" % (moves[i], i, x))
             check(seen.get(fin_anim, 0) >= 1, "the finisher %d (animation %d) played" % (moves[fin[0]], fin_anim))
-            check(low and min(low.values()) < 9000, "the enemy took damage (lowest HP %s)" % low)
+            moved = sum(n for k, n in hits.items() if k is not None)
+            check(moved >= 1, "the enemies' HP fell below the value the tool last wrote while the tester's moves "
+                  "played: %d damage events (%s)" % (moved, hits))
+            check(hits.get(fin_anim, 0) >= 1, "the finisher (animation %d) did damage (%d events)"
+                  % (fin_anim, hits.get(fin_anim, 0)))
             d = served(r, c0, "original_type")
             check(sum(d.values()) >= 1, "getOriginalType answered the tester's value (%s)" % d)
             end = time.time() + 180
@@ -2524,11 +2541,15 @@ def roster_parity(a):
     # the disc written to the build folder (never the repo).
     rc = None
     try:
-        n = r.counters().get("content.slot.unbound_ref", 0)
-        check(n == 0, "no reference named an unbound value (content.slot.unbound_ref %d)" % n)
-        dead = r.alive()
-        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
-        r.g.shutdown()
+        try:
+            n = r.counters().get("content.slot.unbound_ref", 0)
+            check(n == 0, "no reference named an unbound value (content.slot.unbound_ref %d)" % n)
+            dead = r.alive()
+            check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        finally:
+            r.g.shutdown()                  # before the packs go and before the next game, whatever happened
         open(mmd, "wb").write(Disc(DEFAULT_BIN).read("MUGE.MMD"))
         with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
             fh.write(ROSTER_STATE)

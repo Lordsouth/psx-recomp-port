@@ -1974,9 +1974,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   save and Versus modes run both ways. `stock_reads_card` has no roster run (it switches `dw.core` off, which the
   roster needs); `hooks` and `roster_parity` always run with it.
 - **Debug builds only.** Nothing copies the test pack into a build: the harness installs it into `<exe>/mods/packs`
-  for one run and removes it. `packs/` is not a `--project-dir` of the setup package, and `verify_setup_package.py`
-  fails a package carrying any `packs/` or `mods/packs/` path, or a repo test pack holding anything but `.toml`
-  files with stock-key assets.
+  for one run and removes it. `packs/` is not a `--project-dir` of the setup package; both packagers drop the
+  player's `mods/` folders, `mods/packs` among them, from the stage (§8, `mod_user_folders.py`), so a leftover from a
+  killed run does not ship; and `verify_setup_package.py` fails a package carrying any `packs/` or `mods/packs/` path,
+  or a repo test pack holding anything but `.toml` files with stock-key assets.
 
 ---
 
@@ -3786,6 +3787,13 @@ Requirements and editions settle together (psxrecomp `40aacc8b`, the content sys
 fixed point over the replaced set), and `resolve()`'s feature-conflict check reads the effective selection, so a derived
 feature beside one it conflicts with refuses the plan with the conflict diagnostic. Generic; `mod_packages_test` covers
 both (the pinned hole check flipped, a new derived-conflict case).
+
+The player's folders never ship (psxrecomp `a98f35a5`, the content system's packs folder, §3.6): a format-14 folder
+resource with `default_root = "mods"` defaults to `<exe>/mods/<default>`, the player's data. Both packagers copied
+`<exe>/mods` whole (`package_setup_host.sh` dropped only `state.toml` and `installed/`), so a test pack a killed harness
+run left in a build dir would have shipped. `tools/mod_user_folders.py` reads the staged catalog (`mods/bundled`) and
+removes every such folder from the stage; `package_game_release.sh` and `package_setup_host.sh` run it on the staged
+`mods/` and fail closed. Generic; `tools/tests/test_mod_user_folders.py` covers it.
 
 ---
 

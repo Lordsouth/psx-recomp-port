@@ -847,6 +847,21 @@ class Template(unittest.TestCase):
         code, out, err = run(CHECK, "check", os.path.join(ROOT, "packs"))
         self.assertEqual(code, 0, out + [err])
 
+    def test_template_and_test_pack_carry_one_move_list(self):
+        """Both borrow Agumon's model, so both carry Agumon's move list in its order (verify_content.py fight checks it
+        against the disc row in the game): the template content_check new writes and packs/dw.test agree."""
+        import tomllib
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, err = run(CHECK, "new", os.path.join(tmp, "example"), "example")
+            self.assertEqual(code, 0, err)
+            with open(os.path.join(tmp, "example", "digimon", "example", "digimon.toml"), "rb") as f:
+                template = tomllib.load(f)
+        with open(os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml"), "rb") as f:
+            tester = tomllib.load(f)
+        for t in (template, tester):
+            self.assertEqual(t["model"], "stock:model/agum")
+        self.assertEqual((template["moves"], template["finisher"]), (tester["moves"], tester["finisher"]))
+
     def test_new_refuses_reserved_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             code, _, _ = run(CHECK, "new", os.path.join(tmp, "p"), "stock")
