@@ -10,6 +10,10 @@
  *                               record-load <path>  the game's read of a record file, its .bak included
  *                               record-save <in> <path>  a record text read, then saved as the game saves it
  *                               record-side <in> <path>  the same, written as the side file beside an unreadable record
+ *                               record-add <path> <slot> <checksum> <payload hex>  a save's entry recorded as the game
+ *                                 records it (content_record_add, then content_record_save)
+ *                               record-find <path> <slot> <checksum> <payload hex>  the game's lookup of a save's
+ *                                 entry (content_record_lookup): "record", "backup" or "missing"
  * check with a disc also warns of a move list longer than its model has animations for (check_move_slots). */
 #include "content_record.h"
 #include "content_registry.h"
@@ -310,6 +314,27 @@ int main(int argc, char** argv) {
         std::string err;
         if (!content_record_parse(text, &entries, &err)) return std::printf("unreadable: %s\n", err.c_str()), 1;
         if (!content_record_save_new(argv[3], entries, &err)) return std::printf("not saved: %s\n", err.c_str()), 1;
+        return std::printf("saved %zu\n", entries.size()), 0;
+    }
+    if (argc == 6 && (std::string(argv[1]) == "record-add" || std::string(argv[1]) == "record-find")) {
+        RecordEntry e;
+        e.slot = std::atoi(argv[3]);
+        e.checksum = (uint32_t)std::strtoul(argv[4], nullptr, 10);
+        e.payload = (uint32_t)std::strtoul(argv[5], nullptr, 16);
+        std::vector<RecordEntry> entries;
+        std::string err, note;
+        if (!content_record_load(argv[2], &entries, &err, &note)) return std::printf("unreadable: %s\n", err.c_str()), 1;
+        if (std::string(argv[1]) == "record-find") {
+            RecordEntry got;
+            bool bak = false;
+            const bool found = content_record_lookup(argv[2], entries, e.slot, e.checksum, e.payload, &got, &bak);
+            return std::printf("%s\n", !found ? "missing" : bak ? "backup" : "record"), 0;
+        }
+        e.packs = {"dw.test 1.0.0"};
+        e.partner.key = "dw.test:digimon/tester";
+        e.partner.stand_in = 3;
+        entries = content_record_add(entries, e);
+        if (!content_record_save(argv[2], entries, &err)) return std::printf("not saved: %s\n", err.c_str()), 1;
         return std::printf("saved %zu\n", entries.size()), 0;
     }
 #endif

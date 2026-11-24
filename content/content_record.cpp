@@ -334,6 +334,35 @@ bool content_record_save_new(const std::string& path, const std::vector<RecordEn
     return *why = ex.what(), false;
 }
 
+std::vector<RecordEntry> content_record_add(const std::vector<RecordEntry>& all, const RecordEntry& e) {
+    const auto same = [&](const RecordEntry& x) { return x.checksum == e.checksum && x.payload == e.payload; };
+    size_t others = 0;
+    for (const RecordEntry& x : all) others += x.slot == e.slot && !same(x);
+    size_t skip = others > CONTENT_RECORD_PER_SLOT - 1 ? others - (CONTENT_RECORD_PER_SLOT - 1) : 0;  /* the oldest */
+    std::vector<RecordEntry> keep;
+    for (const RecordEntry& x : all) {
+        if (x.slot == e.slot && (same(x) || (skip && skip--))) continue;
+        keep.push_back(x);
+    }
+    keep.push_back(e);
+    return keep;
+}
+
+bool content_record_lookup(const std::string& path, const std::vector<RecordEntry>& entries, int slot,
+                           uint32_t checksum, uint32_t payload, RecordEntry* out, bool* from_bak) {
+    const auto find = [&](const std::vector<RecordEntry>& es) -> const RecordEntry* {
+        for (auto it = es.rbegin(); it != es.rend(); ++it)
+            if (it->slot == slot && it->checksum == checksum && it->payload == payload) return &*it;
+        return nullptr;
+    };
+    *from_bak = false;
+    if (const RecordEntry* e = find(entries)) return *out = *e, true;
+    std::vector<RecordEntry> bak;
+    const RecordEntry* e = content_record_load_backup(path, &bak) ? find(bak) : nullptr;
+    if (e) *out = *e, *from_bak = true;
+    return e != nullptr;
+}
+
 bool content_record_load_backup(const std::string& path, std::vector<RecordEntry>* out) try {
     std::string text, err;
     out->clear();

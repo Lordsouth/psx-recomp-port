@@ -75,3 +75,11 @@ bool content_record_save(const std::string& path, const std::vector<RecordEntry>
 bool content_record_save_new(const std::string& path, const std::vector<RecordEntry>& entries, std::string* why);
 /* <path>.bak's entries, read only (never moved or written): false when it is missing or cannot be read. */
 bool content_record_load_backup(const std::string& path, std::vector<RecordEntry>* out);
+/* The record after a save's entry e: every other slot's entries, this slot's CONTENT_RECORD_PER_SLOT - 1 newest
+ * others (the saves the card may still hold, should this write never land) in order, then e (which replaces an entry
+ * of the same save). */
+std::vector<RecordEntry> content_record_add(const std::vector<RecordEntry>& all, const RecordEntry& e);
+/* The entry of a save (slot, checksum, payload hash) in entries, the record at path as read, else in <path>.bak read
+ * only (a refresh that never landed): true with *out, and *from_bak when it came from the backup. */
+bool content_record_lookup(const std::string& path, const std::vector<RecordEntry>& entries, int slot,
+                           uint32_t checksum, uint32_t payload, RecordEntry* out, bool* from_bak);

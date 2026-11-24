@@ -212,24 +212,15 @@ uint32_t payload_hash(uint32_t p) {
     return h;
 }
 
-const Entry* find_entry(const std::vector<Entry>& es, int slot, uint32_t p) {
-    const uint32_t checksum = psx_mod_read_word(p + P_CHECKSUM), hash = payload_hash(p);
-    for (auto it = es.rbegin(); it != es.rend(); ++it)
-        if (it->slot == slot && it->checksum == checksum && it->payload == hash) return &*it;
-    return nullptr;
-}
-
-/* The entry of the save at p in a record that reads (rec.ok): the record's own, else one its .bak holds, read only
- * (two failed card writes in a row rotate a slot's older entry out of the record). One lookup for the refusal, the
- * load and Versus mode, so they never disagree. */
+/* The entry of the save at p in a record that reads (rec.ok): content_record_lookup, the record's own, else one its
+ * .bak holds, read only. One lookup for the refusal, the load and Versus mode, so they never disagree. */
 bool find_save(const std::vector<Entry>& es, const std::string& path, int slot, uint32_t p, Entry* out,
                bool* from_bak = nullptr) {
-    if (from_bak) *from_bak = false;
-    if (const Entry* e = find_entry(es, slot, p)) return *out = *e, true;
-    std::vector<Entry> bak;
-    const Entry* e = content_record_load_backup(path, &bak) ? find_entry(bak, slot, p) : nullptr;
-    if (e && from_bak) *from_bak = true;
-    return e ? (*out = *e, true) : false;
+    bool bak = false;
+    const bool found = content_record_lookup(path, es, slot, psx_mod_read_word(p + P_CHECKSUM), payload_hash(p), out,
+                                             &bak);
+    if (from_bak) *from_bak = bak;
+    return found;
 }
 
 /* A move slot as the record holds it, before it goes into guest memory: an index into a move list (0x2E..0x3D) or
@@ -423,14 +414,7 @@ void content_save_record(uint32_t ra) {
         psx_mod_counter_add("content.save.unrecorded", 1);
         return;
     }
-    /* This slot keeps its newest other entry (the save the card held until this write lands) and this one. */
-    std::vector<Entry> keep;
-    const Entry* prev = nullptr;
-    for (const Entry& x : all)
-        if (x.slot == e.slot && !(x.checksum == e.checksum && x.payload == e.payload)) prev = &x;
-    for (const Entry& x : all)
-        if (x.slot != e.slot || &x == prev) keep.push_back(x);
-    keep.push_back(e);
+    const std::vector<Entry> keep = content_record_add(all, e);  /* the slot's newer entries and this one */
     std::string what = e.partner.key.empty() ? "" : " partner " + e.partner.key + " as " +
                                                      std::to_string(e.partner.stand_in) + ";";
     if (!e.pstat4.key.empty()) what += " pstat 4 " + e.pstat4.key + ";";

@@ -858,6 +858,26 @@ class RecordFile(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertEqual((read(rec), read(rec + ".bak")), ("this is [not toml either\n", read(a)))
 
+    def test_two_failed_card_writes_keep_the_cards_save(self):
+        """Saves A, B and C to one slot, the card writes of B and C failing: the card still holds A while the record
+        and its .bak hold B and C, written after it. A's entry is still found (content_record_add keeps the slot's
+        three newest other entries; content_record_lookup). A fourth failed write in a row loses it."""
+        with tempfile.TemporaryDirectory() as d:
+            rec = os.path.join(d, "card1.content.toml")
+            find = lambda slot, checksum, payload: run(CHECK_TEST, "record-find", rec, str(slot), str(checksum),
+                                                       payload)[1]
+            self.assertEqual(run(CHECK_TEST, "record-add", rec, "1", "9", "f")[:2], (0, ["saved 1"]))  # another slot
+            for checksum, payload in ((1, "a"), (2, "b"), (3, "c")):
+                self.assertEqual(run(CHECK_TEST, "record-add", rec, "0", str(checksum), payload)[0], 0)
+            self.assertEqual(read(rec), read(rec + ".bak"))         # the backup refreshed: it holds no more than this
+            self.assertEqual([find(0, 2, "b"), find(0, 3, "c"), find(1, 9, "f")], [["record"]] * 3)
+            self.assertEqual(find(0, 1, "a"), ["record"])           # the card's save, A, keeps its keys
+            run(CHECK_TEST, "record-add", rec, "0", "4", "d")
+            self.assertEqual(find(0, 1, "a"), ["record"])           # three failed writes in a row: still there
+            run(CHECK_TEST, "record-add", rec, "0", "5", "e")
+            self.assertEqual(find(0, 1, "a"), ["missing"])          # the fourth loses the oldest (the ceiling)
+            self.assertEqual(find(1, 9, "f"), ["record"])
+
     def test_move_aside_with_no_free_name_writes_nothing(self):
         """move_aside takes <record>.unreadable, then -2 .. -999; with every name taken it moves and writes nothing."""
         with tempfile.TemporaryDirectory() as d:
