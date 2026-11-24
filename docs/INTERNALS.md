@@ -1287,7 +1287,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   none. Names go through `path_u8`, which never throws: `generic_u8string()` throws on Windows for a name with a lone
   UTF-16 surrogate (NTFS allows one), and that used to drop every pack. Such a unit is written `\uXXXX` and refuses
   only its pack, naming the file. The fingerprint (`path_u8_lossless`, psxrecomp `b5350fe5`, §8) names it the same
-  way, so the two walks stay equal. Each pack's stages also run in their own `try`.
+  way, so the two walks stay equal. Each pack's stages also run in their own `try`. A file the walk cannot open, or a
+  folder it cannot list (another program holding it with no sharing), refuses only its pack, the report naming it;
+  the fingerprint hashes it as `<path>\0unreadable\n` (psxrecomp `bf568d9b`, §8) and `folder_sha256` the same, so the
+  launch goes on (`verify_content.py unreadable_pack`).
 - **The pack budget**, checked from the listing before a pack's files are read: at most `CONTENT_PACK_MAX_FOLDERS` 256
   content folders, and `CONTENT_PACK_MAX_TOML` 512 KiB over `pack.toml` plus every content file. A file over the
   256 KiB file cap is refused unread and does not count. At the worst measured rate (about 1 s per 256 KiB) one pack
@@ -1465,7 +1468,12 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   a half-loaded executable); `verify_content.py boot_state` (`content.hook.heap` counts the hook). Before the final
   review's I2 such a restore made the plugin inert for the session, and the game booted on the zeroed block. An
   exception after the block is allocated now plays on with no packs (an empty registry, the stock fill) instead of
-  leaving it unfilled, and an activation resets the stock catalog and hash first.
+  leaving it unfilled, and an activation resets the stock catalog and hash first. That fallback first sets what cannot
+  throw (no slots, no saves, the no-packs hash, `g_active` on) and guards the rest: a second failure leaves
+  dw.content inert (no packs, slots or saves; `fill` and the sweep skip an unbuilt slot table) with an ERROR, and the
+  stock fill still runs (`verify_content.py activation_fail`, through the `DW_CONTENT_FAULT` test seam). Every
+  savestate load also resets the saves' refusal state and pending save (`content_saves_savestate`;
+  `refusal_state`).
 - **The radius cheat** writes the old copy's `DIGIMON_DATA[0].radius` (0x8012CECC, now read by nothing); its gate
   moved to the probe, and every VBlank the plugin carries a change of that word into the live row.
 - **Debug command** `content`: `report [from]` (activation and fill text, paged by byte offset: replies stop at 1 KiB),
@@ -2032,14 +2040,17 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     Covering run: `verify_content.py partner_unbound`.
   - **The record is durable** (final review I3; `content_record_save` / `content_record_load`, offline tests in
     `tools/test_content_check.py` `RecordFile`). A write goes to `<record>.tmp`, flushed to the disk (`_commit` /
-    `fsync`), and is moved over the record; before that the current record, when it reads, is copied the same way to
-    `<record>.bak`, the record before the last write (a `.bak` that does not read is moved aside to
-    `<record>.bak.unreadable` first, never written over). When the record cannot be read (a power loss cut it short) and
-    the `.bak` can, the bad file is moved aside to `<record>.unreadable` (then `-2`, `-3`), never written over, the
-    `.bak` is put back in its place and the player told: only the save written last is not in it, so that one slot
-    loads as its stand-in with the mismatch told. Only when both are unreadable is every Continue on the card refused,
-    as before; a save made then writes its own entry to `<record>.slot<N>.toml` (a one-entry record the player can
-    rename into place) instead of dropping its keys. Covering run: `verify_content.py record_unreadable`.
+    `fsync`), and is moved over the record (a record that exists and does not read is never written over); once it has
+    landed, `<record>.bak` is refreshed to the same text the same way (a `.bak` that does not read is moved aside to
+    `<record>.bak.unreadable` first, never written over; a refresh that fails is a WARNING, the save stands). When the
+    record cannot be read and the `.bak` can, the bad file is moved aside to `<record>.unreadable` (then `-2` ...
+    `-999`; with every name taken nothing moves and the record counts as unreadable, an ERROR), never written over,
+    the `.bak` is put back in its place and the player told. When the record reads but has no entry for the save at
+    hand, one lookup (`find_save`, for the refusal, the load and Versus mode alike) searches the `.bak` read only.
+    Only when both are unreadable is every Continue on the card refused, as before; a save made then writes its own
+    entry to `<record>.slot<N>.toml` (a one-entry record the player can rename into place, `content_record_save_new`:
+    one already there with other text is moved aside first, no `.bak`) instead of dropping its keys. Covering runs:
+    `verify_content.py record_unreadable`, `record_mismatch` (the `.bak` lookup).
 - **Moves and a borrowed model (the port side of GAME.md §11.2).** A stock model's animation table holds exactly
   `0x2E +` its own species' move count entries ([disc], eight files). A slot species plays its lender's table, so its
   move slot n plays the lender's animation `0x2E + n`, and a slot past the lender's list reads past the table into
@@ -2047,7 +2058,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `content_mmd_move_slots` (`content_stock.cpp`, shared by the game and `content_check`) counts a model's table entries
   less 0x2E, and `plan_entry` drops the moves past them from the written row, the finisher kept last, with a warning:
   in the mod report for a stock override (its own model), in the plan log and `content.moves_dropped` at a bind (the
-  model field's lender, or a pack file). `content_check --disc` warns the same way; without a disc it cannot read the
+  model field's lender, or a pack file). A model whose count cannot be read keeps every move and is warned about
+  too (`content.moves_unknown`; at a bind in the plan log and the mod report). `content_check --disc` warns the same
+  way; without a disc it cannot read the
   models and says nothing. The 16-entry refusal comes first. Covering runs: `verify_content.py moves_drop` (a 10-move
   Digimon and an 8-move Agumon override keep 7 and the finisher; the tester keeps its 8) and `fight`.
 - **Inert leftovers, kept on purpose.** `game.toml`'s replace entry for 0x800E2544 (no plugin behind it, so
@@ -3809,6 +3822,14 @@ the drop sweep covered all 180 records while the roster rewrites record 114
 wholesale, so enabling both cost the player every mod including widescreen.
 Both defaulted off and had never been booted together.
 
+It also checks THE INVARIANT (§3.6) for every shipped manifest: no guarded patch inside a function a mod replaces or
+overrides (every hooked function of `gen_content_core.hooked_functions`, game.toml's exit and replace hooks and every
+registered override, run to the next symbol of the main executable's or that overlay's decomp symbol file; a
+`disc_user` patch is placed through the disc's file table, and skipped, said, without the disc). A wrap that calls the
+original may be allow-listed in `ALLOW` by hook and package, with why: today only the roster's nine bracket words
+inside `STD_renderBracketDigimon` under `dw.content:bracket` (18 hits, two roster features). With no decomp symbols it
+prints SKIPPED. `tools/test_check_mod_collisions.py` is its unit test.
+
 ```
 py -3.12 tools/check_mod_collisions.py
 ```
@@ -3948,6 +3969,15 @@ draws the picked image in the host's margins, so the feature and its image leave
 `MOD_PACKAGES.md` describes the settled resolver (psxrecomp `870e4e96`, docs only): the requirements-and-editions fixed
 point and conflicts on the effective selection (`40aacc8b`), and the feature-manifest sample at format 14.
 
+An unreadable entry in a contents folder is hashed, not fatal (psxrecomp `bf568d9b`, the content system's known
+issues, §3.6 "The packs folder"): `folder_content_sha256` failed the whole resolve on one file it could not open or one
+folder it could not list, so one locked file in `mods/packs` stopped the launch (`dw.core` is always on). Such an entry
+is now hashed as `<relative path>\0unreadable\n`: the resolve succeeds, the identity still changes and is the same
+every time, and the plugin that reads the folder decides what the entry costs (`content_load` refuses only that pack).
+A folder holding more than `PSX_MOD_FOLDER_HASH_MAX_BYTES` (1 GiB of readable files, far above any pack folder) fails
+the resolve with an error naming it, before a byte is hashed. Generic; `mod_packages_test` holds a file and a folder
+open with no sharing on Windows, and crosses the cap.
+
 ---
 
 ## 9. Known issues and open work
@@ -3961,34 +3991,15 @@ point and conflicts on the effective selection (`40aacc8b`), and the feature-man
   Tasks 9-10): a launch whose debug server never answers within 120 s, or a connect timeout (10060) mid-run. Each
   passed when run again on a new port with nothing changed. The harness has no retry on purpose, so a real hang is
   never masked; the debug server's accept loop has not been looked at.
-* **Content system edges left open by the Part 1 final review** (2026-11-24, set aside as rare or minor):
-  - **Two failed card writes in a row lose a slot's older keys.** The record keeps one earlier entry per slot
-    (`content/content_saves.cpp:404-411`) and still reads, so `.bak` is never consulted; the next save rotates the
-    old keys out. Fix: search `.bak` read-only when the record has no match, or keep more entries per slot.
-  - **`.bak` is the record before the last write.** After a power-loss fallback the newest save loads as its
-    stand-in, and saving that slot makes it permanent. Fix: refresh `.bak` once the main file has landed.
-  - **One unreadable file or unlistable folder in `mods/packs` stops the launch**
-    (`psxrecomp/runtime/src/mod_packages.cpp` `folder_content_sha256`; dw.core is always on). The error names the
-    file. Fix: hash such an entry as `<path>\0unreadable\n` and let the loader refuse that pack; cap the bytes hashed.
-  - **Rare edges in the fix wave:** the failed-activation fallback (`dw_content.cpp` `content_activate`) calls three
-    setup functions again and a throw from one escapes; `move_aside` gives up at `.unreadable-999` and would
-    overwrite that file; an existing unreadable `.slot<N>.toml` side file is overwritten; a model whose move count
-    cannot be read drops no moves and warns nothing.
+* **Content system edges left open by the Part 1 final review** (2026-11-24; the other seven were fixed the same day,
+  see the 2026-11-24 known-issues commits):
   - **The isolated save-state scope takes an unhashed resource by its declared id** (psxrecomp 0ef82339, for the
-    Bezel Artwork launch failure). Any isolated package with a path-only resource now shares slots across different
-    picked files instead of refusing to start; no looser than the shared scope before Part 1.
-  - **No generator fully enforces THE INVARIANT** (no guarded patch inside a replaced function): `check_hooked` covers
-    dw.core's main-executable patches only, `gen_roster_mod.py` its EXCLUDE ranges, the other generators nothing, and
-    overlay overrides are not covered. It holds today by scan. Fix: one check in `check_mod_collisions.py` over every
-    manifest against overrides and exit/replace hooks.
-  - **`docs/CONTENT.md` lists "hide from lists" under Part 1**; no field implements it (planned with Part 2's chart).
-  - **Per-save "raised" flags for pack Digimon have no owner in any part's plan** (spec §3); Part 1 treats a pack
-    Digimon as never raised.
-  - **`rep.stock_source` is set before `content_load` resets the report** (`dw_content.cpp`), so the mod report's head
-    line loses the stock source; `g_text` repeats it.
-  - **`g_refusing`, `g_error_menu` and `g_pending` survive a savestate load** (`content_saves.cpp`): a state loaded
-    between a refusal and its error box would send the next real card error to the card choice. Fix: reset them in
-    `content_savestate`.
+    Bezel Artwork launch failure), by design. Any isolated package with a path-only resource now shares slots across
+    different picked files instead of refusing to start; no looser than the shared scope before Part 1.
+  - **"Hide from lists" belongs to Part 2.** `docs/CONTENT.md` marks it as planned with Part 2's chart; no field
+    implements it yet.
+  - **Per-save "raised" flags for pack Digimon have no owner yet** (spec §3; Part 2's plan takes them). Part 1 treats
+    a pack Digimon as never raised.
 
 * ~~A battle can halt at its result box after a one-off write of the partner's whole
   stat and HP/MP blocks.~~ **CLOSED 2026-11-15: a test-harness fault, not the port and

@@ -472,15 +472,18 @@ number, only keys.
   their stand-ins, and their keys stay in the record, carried to every later save while the registration is
   unchanged. Its fighter-list portrait is the one of the stock Digimon whose model it borrows, with the Expanded
   Roster on or off.
-- **The record's backup.** Each record write keeps the record before it as `card1.content.toml.bak`. If the record
-  cannot be read (a power cut while saving, say) and its backup can, the port moves the bad file aside to
-  `card1.content.toml.unreadable` (never overwriting it), puts the backup back and tells you: only the save written last
-  is missing from it, so that one save loads with its stand-ins.
+- **The record's backup.** Once each record write has landed, the port copies it to `card1.content.toml.bak`. If the
+  record cannot be read (a damaged disk, say) and its backup can, the port moves the bad file aside to
+  `card1.content.toml.unreadable` (never overwriting it), puts the backup back and tells you. When the record reads but
+  has no entry for the save you load, the port also looks in the backup, without changing it.
 - **A record the port cannot read, with no readable backup** (damaged, or edited by hand into something it does not
   accept) is never written over. Continue on that card is refused with a message until you move the file away (then
   the card loads as it holds itself, with its stand-ins). A save made meanwhile writes its own keys to
-  `card1.content.toml.slot<N>.toml`; after moving the bad record away, rename that file to `card1.content.toml` to
-  load that save with its pack Digimon. Keep the `.bak`, `.unreadable` and `.slot<N>.toml` files with the card.
+  `card1.content.toml.slot<N>.toml` (one already there for another save is moved aside first, never overwritten);
+  after moving the bad record away, rename that file to `card1.content.toml` to load that save with its pack Digimon.
+  Keep the `.bak`, `.unreadable` and `.slot<N>.toml` files with the card.
+- **A pack the port cannot read.** A file in a pack that cannot be opened, or a folder that cannot be listed (another
+  program holding it, say), refuses that pack only: the mod report names it and the other packs load.
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each
