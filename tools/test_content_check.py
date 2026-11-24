@@ -900,6 +900,21 @@ class RecordFile(unittest.TestCase):
             self.assertEqual(find(0, 1, "a"), ["missing"])          # the fourth loses the oldest (the ceiling)
             self.assertEqual(find(1, 9, "f"), ["record"])
 
+    def test_backup_that_cannot_be_searched_is_said(self):
+        """The lookup falls back to the .bak; one that cannot be read (or a failure reading it) is said, never a silent
+        "missing", and the .bak is left as it is."""
+        with tempfile.TemporaryDirectory() as d:
+            rec = os.path.join(d, "card1.content.toml")
+            self.write(rec, record_text([self.entry(0, 1)]))
+            self.write(rec + ".bak", "this is [not toml\n")
+            code, out, _ = run(CHECK_TEST, "record-find", rec, "0", "7", "1234abcd")
+            self.assertEqual(code, 0)
+            self.assertEqual(out[0], "missing")
+            self.assertTrue(len(out) == 2 and out[1].startswith("note: its backup ") and "not searched" in out[1], out)
+            self.assertEqual(read(rec + ".bak"), "this is [not toml\n")
+            os.remove(rec + ".bak")                                 # no backup at all: nothing to say
+            self.assertEqual(run(CHECK_TEST, "record-find", rec, "0", "7", "1234abcd")[1], ["missing"])
+
     def test_move_aside_with_no_free_name_writes_nothing(self):
         """move_aside takes <record>.unreadable, then -2 .. -999; with every name taken it moves and writes nothing."""
         with tempfile.TemporaryDirectory() as d:

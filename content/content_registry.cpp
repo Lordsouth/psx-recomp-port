@@ -1,6 +1,7 @@
 /* content_registry.h: the pack loader. */
 #include "content_registry.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <deque>

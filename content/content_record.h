@@ -73,13 +73,15 @@ bool content_record_save(const std::string& path, const std::vector<RecordEntry>
  * there holding other text, readable or not, is moved aside first as content_record_load moves a record, never
  * written over; the same text again leaves it as it is. False with *why when it could not be moved or written. */
 bool content_record_save_new(const std::string& path, const std::vector<RecordEntry>& entries, std::string* why);
-/* <path>.bak's entries, read only (never moved or written): false when it is missing or cannot be read. */
-bool content_record_load_backup(const std::string& path, std::vector<RecordEntry>* out);
+/* <path>.bak's entries, read only (never moved or written): false when it is missing, or with *err when it cannot be
+ * read (or reading it failed): then it is not searched, which the caller logs. */
+bool content_record_load_backup(const std::string& path, std::vector<RecordEntry>* out, std::string* err);
 /* The record after a save's entry e: every other slot's entries, this slot's CONTENT_RECORD_PER_SLOT - 1 newest
  * others (the saves the card may still hold, should this write never land) in order, then e (which replaces an entry
  * of the same save). */
 std::vector<RecordEntry> content_record_add(const std::vector<RecordEntry>& all, const RecordEntry& e);
 /* The entry of a save (slot, checksum, payload hash) in entries, the record at path as read, else in <path>.bak read
- * only (a refresh that never landed): true with *out, and *from_bak when it came from the backup. */
+ * only (a refresh that never landed): true with *out, and *from_bak when it came from the backup. *err says when the
+ * backup was needed but could not be searched (content_record_load_backup). */
 bool content_record_lookup(const std::string& path, const std::vector<RecordEntry>& entries, int slot,
-                           uint32_t checksum, uint32_t payload, RecordEntry* out, bool* from_bak);
+                           uint32_t checksum, uint32_t payload, RecordEntry* out, bool* from_bak, std::string* err);

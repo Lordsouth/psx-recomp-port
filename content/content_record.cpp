@@ -338,8 +338,8 @@ std::vector<RecordEntry> content_record_add(const std::vector<RecordEntry>& all,
     const auto same = [&](const RecordEntry& x) { return x.checksum == e.checksum && x.payload == e.payload; };
     size_t others = 0;
     for (const RecordEntry& x : all) others += x.slot == e.slot && !same(x);
-    /* ponytail: three other entries a slot, so a 4th failed card write in a row loses the oldest (the card's save, if it
-     * held that one); raise CONTENT_RECORD_PER_SLOT, with the caps above it, if that ever matters. */
+    /* ponytail: three other entries a slot, so a 4th failed card write in a row loses the oldest (the card's save,
+     * if it held that one); raise CONTENT_RECORD_PER_SLOT, with the caps above it, if that ever matters. */
     size_t skip = others > CONTENT_RECORD_PER_SLOT - 1 ? others - (CONTENT_RECORD_PER_SLOT - 1) : 0;  /* the oldest */
     std::vector<RecordEntry> keep;
     for (const RecordEntry& x : all) {
@@ -351,24 +351,33 @@ std::vector<RecordEntry> content_record_add(const std::vector<RecordEntry>& all,
 }
 
 bool content_record_lookup(const std::string& path, const std::vector<RecordEntry>& entries, int slot,
-                           uint32_t checksum, uint32_t payload, RecordEntry* out, bool* from_bak) {
+                           uint32_t checksum, uint32_t payload, RecordEntry* out, bool* from_bak, std::string* err) {
     const auto find = [&](const std::vector<RecordEntry>& es) -> const RecordEntry* {
         for (auto it = es.rbegin(); it != es.rend(); ++it)
             if (it->slot == slot && it->checksum == checksum && it->payload == payload) return &*it;
         return nullptr;
     };
     *from_bak = false;
+    err->clear();
     if (const RecordEntry* e = find(entries)) return *out = *e, true;
     std::vector<RecordEntry> bak;
-    const RecordEntry* e = content_record_load_backup(path, &bak) ? find(bak) : nullptr;
+    const RecordEntry* e = content_record_load_backup(path, &bak, err) ? find(bak) : nullptr;
     if (e) *out = *e, *from_bak = true;
     return e != nullptr;
 }
 
-bool content_record_load_backup(const std::string& path, std::vector<RecordEntry>* out) try {
-    std::string text, err;
+bool content_record_load_backup(const std::string& path, std::vector<RecordEntry>* out, std::string* err) try {
+    std::string text, why;
     out->clear();
-    return !path.empty() && slurp(fs::u8path(path + ".bak"), &text) == 1 && parse_file(1, text, out, &err);
+    err->clear();
+    if (path.empty()) return false;
+    const int got = slurp(fs::u8path(path + ".bak"), &text);
+    if (!got) return false;  /* no backup: nothing to say */
+    if (parse_file(got, text, out, &why)) return true;
+    return *err = "its backup " + path + ".bak cannot be read (" + why + "): not searched", false;
+} catch (const std::exception& ex) {
+    out->clear();
+    return *err = "its backup " + path + ".bak could not be read (" + ex.what() + "): not searched", false;
 } catch (...) {
-    return out->clear(), false;
+    return out->clear(), *err = "its backup " + path + ".bak could not be read: not searched", false;
 }

@@ -327,8 +327,10 @@ int main(int argc, char** argv) {
         if (std::string(argv[1]) == "record-find") {
             RecordEntry got;
             bool bak = false;
-            const bool found = content_record_lookup(argv[2], entries, e.slot, e.checksum, e.payload, &got, &bak);
-            return std::printf("%s\n", !found ? "missing" : bak ? "backup" : "record"), 0;
+            const bool found = content_record_lookup(argv[2], entries, e.slot, e.checksum, e.payload, &got, &bak, &err);
+            std::printf("%s\n", !found ? "missing" : bak ? "backup" : "record");
+            if (!err.empty()) std::printf("note: %s\n", err.c_str());
+            return 0;
         }
         e.packs = {"dw.test 1.0.0"};
         e.partner.key = "dw.test:digimon/tester";

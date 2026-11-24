@@ -217,8 +217,11 @@ uint32_t payload_hash(uint32_t p) {
 bool find_save(const std::vector<Entry>& es, const std::string& path, int slot, uint32_t p, Entry* out,
                bool* from_bak = nullptr) {
     bool bak = false;
+    std::string err;
     const bool found = content_record_lookup(path, es, slot, psx_mod_read_word(p + P_CHECKSUM), payload_hash(p), out,
-                                             &bak);
+                                             &bak, &err);
+    if (!err.empty())
+        say("ERROR: slot " + std::to_string(slot) + "'s save has no entry in the content record and " + err);
     if (from_bak) *from_bak = bak;
     return found;
 }
