@@ -3792,8 +3792,11 @@ The player's folders never ship (psxrecomp `a98f35a5`, the content system's pack
 resource with `default_root = "mods"` defaults to `<exe>/mods/<default>`, the player's data. Both packagers copied
 `<exe>/mods` whole (`package_setup_host.sh` dropped only `state.toml` and `installed/`), so a test pack a killed harness
 run left in a build dir would have shipped. `tools/mod_user_folders.py` reads the staged catalog (`mods/bundled`) and
-removes every such folder from the stage; `package_game_release.sh` and `package_setup_host.sh` run it on the staged
-`mods/` and fail closed. Generic; `tools/tests/test_mod_user_folders.py` covers it.
+removes every such folder from the stage. The release packagers stage their catalog through `release_stage.py`
+`stage_mods` (`psx_add_mod_catalog`), which wipes and re-copies `mods/`, so the exclusion lives there (psxrecomp
+`280bb5ba`; `a98f35a5` had put a call in `package_game_release.sh` before that re-copy, where it was undone);
+`package_setup_host.sh` copies `mods/` itself and runs the script on its copy, failing closed. Generic;
+`tools/tests/test_mod_user_folders.py` runs the real `stage_mods` on an exe dir with a leftover folder.
 
 ---
 
