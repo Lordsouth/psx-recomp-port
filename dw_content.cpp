@@ -252,8 +252,9 @@ struct Write {
 
 /* Fields of one Digimon as byte writes into the rows of `id`, or a refusal: a stock Digimon's overrides, or a slot's
  * whole entry. The merged row is checked here: the loader checked each field alone (docs/INTERNALS.md 3.6, Task 3).
- * Evolution fields are skipped (the callers apply them). move_slots: the moves its model has animations for
- * (content_lender_move_slots, -1 unknown); moves past them are dropped (the finisher kept last) and named in *dropped. */
+ * Evolution fields are skipped (the callers apply them), and so are chart fields (the chart layout reads them,
+ * content_chart.h). move_slots: the moves its model has animations for (content_lender_move_slots, -1 unknown); moves
+ * past them are dropped (the finisher kept last) and named in *dropped. */
 bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::vector<std::string>* later,
                 std::string* why, int move_slots = -1, std::string* dropped = nullptr) {
     const uint32_t row = A + CONTENT_OFF_DIGIMON_DATA + id * DD_ROW;
@@ -261,7 +262,7 @@ bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::v
     const ContentValue* finisher = nullptr;
     for (const auto& [field, vp] : fields) {
         const ContentValue& v = *vp;
-        if (field.compare(0, 10, "evolution.") == 0) continue;
+        if (field.compare(0, 10, "evolution.") == 0 || field.compare(0, 6, "chart.") == 0) continue;
         bool done = false;
         for (const Num& n : NUMS)
             if (field == n.field) {
@@ -668,12 +669,6 @@ void fill() {
     const int roster = dw_roster_write_rows();
     fill_wide_paths();
     std::vector<std::string> lines = apply_overrides();
-    /* The chart placement content_check prints, for this roster state; nothing is raised before a save loads. */
-    const std::vector<std::string> chart = content_chart_lines(g_reg, {roster != 0, nullptr, nullptr});
-    if (!chart.empty())
-        lines.push_back(std::string("chart, with the Expanded Roster ") + (roster ? "on" : "off") +
-                        " (page 1 is the stock chart):");
-    lines.insert(lines.end(), chart.begin(), chart.end());
     /* The slots: the values stock and the active roster leave unused (spec 2). Today that is 180-254, the slot table's
      * 75 rows; a value with a row written past the stock count is reserved, never bound. */
     std::vector<bool> used(CONTENT_N_ROWS, false);
@@ -692,6 +687,17 @@ void fill() {
     if (!reserved.empty()) psx_mod_counter_add("content.slot.reserved", 1);
     for (uint32_t i = 0; i < 32; ++i) psx_mod_write_byte(A + CONTENT_OFF_REGISTRY_HASH + i, g_hash[i]);
     g_radius_seen = psx_mod_read_half(STOCK_RADIUS0);
+    /* The chart placement content_check prints, for this roster state (nothing is raised before a save loads). After
+     * every guest write: report text never costs the tables. */
+    try {
+        const std::vector<std::string> chart = content_chart_lines(g_reg, {roster != 0, nullptr, nullptr});
+        if (!chart.empty())
+            lines.push_back(std::string("chart, with the Expanded Roster ") + (roster ? "on" : "off") +
+                            " (page 1 is the stock chart):");
+        lines.insert(lines.end(), chart.begin(), chart.end());
+    } catch (...) {
+        lines.push_back("chart: the placement lines failed");
+    }
     std::string t = std::string("filled: stock rows") + (roster ? ", the Expanded Roster's rows" : "") +
                     (ovl ? "" : "; an overlay table could not be read from the disc, its rows are zero") + "\n";
     for (const std::string& l : lines) t += l + "\n";

@@ -1994,6 +1994,10 @@ before this one.
 - **Ids.** `CHART_SELECTED_DIGIMON` (`0x80134D40`) is the matching row's index + 1; since row i is species i + 1, it
   doubles as the species. A box draws its icon, and opens its detail box, only when `hasDigimonRaised(i + 1)`
   (`:1989`, `:3394-3395`); the icon blinks (u + 16) while selected [decomp].
+- **Species 62.** The loops run to 0x3E over the 61-row table (`EVO_CHART_BOXES`, `0x80124544` in the USA
+  executable), so species 62 (WereGarurumon) reads the 8 bytes after it: x -146, y -67 on the stock disc, off screen,
+  and no cursor cell matches it. It has no visible chart box [disc 2026-11-24, read from `SLUS_010.32`]. The port's
+  arena copy (`EVOCHART`, 180 rows from that address) keeps the same bytes [code].
 
 ### 16.2 1.5's chart: four pages and a page button
 
