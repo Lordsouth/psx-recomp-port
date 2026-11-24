@@ -57,6 +57,21 @@ class Invariant(unittest.TestCase):
         self.assertEqual([p["pkg"] for p, _, _ in ok], ["in.mod"])
         self.assertEqual([p["pkg"] for p, _, _ in bad], ["other.mod"])
 
+    def test_a_hook_it_cannot_place_fails_the_check(self):
+        """A hooked function no symbol file starts (or a file's last symbol) is named and fails the check, never
+        dropped: its body could hold a patch nobody looked for."""
+        import contextlib
+        import io
+        hooked = {**HOOKED, 0x80300000: "exit hook", 0x80100040: "replace hook"}   # nowhere; the last symbol
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = c.invariant_report(self.patches([("out.mod", 0x80100040)]), hooked, SYMBOLS, None)
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("UNPLACED: hooked function 0x80300000 (exit hook)", out.getvalue())
+        self.assertIn("UNPLACED: hooked function 0x80100040 (replace hook)", out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(c.invariant_report(self.patches([("out.mod", 0x80100040)]), HOOKED, SYMBOLS, None), 0)
+
     def test_disc_patch_is_placed_in_its_overlay(self):
         """A disc_user patch lands at its overlay's load address; an overlay hook counts only in its own overlay."""
         files = [(1000 * 2048, 1000 * 2048 + 0x10000, "STD_REL.BIN"), (2000 * 2048, 2000 * 2048 + 0x10000, "VS_REL.BIN")]

@@ -179,9 +179,40 @@ def invariant_violations(patches, ranges, files, allow=ALLOW):
     return bad, ok
 
 
+def unplaced(hooked, ranges):
+    """{start: why} of the hooked functions function_ranges placed nowhere (no symbol file starts a function there, or
+    it is a file's last symbol): their bodies cannot be checked, so the check fails on them."""
+    placed = {r[1] for r in ranges}
+    return {s: w for s, w in hooked.items() if s not in placed}
+
+
+def invariant_report(patches, hooked, symbols, files, disc="the disc"):
+    """THE INVARIANT on given inputs, printed: 0 when it holds, 1 on a violation or a hooked function it cannot place."""
+    ranges = function_ranges(hooked, symbols)
+    bad, ok = invariant_violations(patches, ranges, files)
+    lost = unplaced(hooked, ranges)
+    print("THE INVARIANT: %d guarded patches against %d hooked function ranges%s" % (
+        len(patches), len(ranges), "" if files else "; disc_user patches SKIPPED (no disc at %s)" % disc))
+    for p, (where, va), r in ok:
+        print("  allowed: %s / %s 0x%08X in %s %s (%s)" % (p["pkg"], p["feature"], va, where, r[4], r[3]))
+    for start, why in sorted(lost.items()):
+        print("  UNPLACED: hooked function 0x%08X (%s): no symbol file starts a function there, so its body is not "
+              "checked" % (start, why))
+    if not bad and not lost:
+        print("OK: no guarded patch lands inside a replaced or overridden function." if files else
+              "OK for main_exe patches only.")
+        return 0
+    if bad:
+        print("\n%d VIOLATION(S) of THE INVARIANT:" % len(bad))
+    for p, (where, va), r in bad:
+        print("  %s / %s 0x%08X in %s %s 0x%08X..0x%08X (%s)" % (p["pkg"], p["feature"], va, where, r[4], r[1],
+                                                                 r[2] - 1, r[3]))
+    return 1
+
+
 def check_invariant(patches):
-    """THE INVARIANT over the shipped manifests: 0 when it holds, 1 on a violation; SKIPPED (0) without the decomp
-    symbols, and disc_user patches unchecked without the disc."""
+    """THE INVARIANT over the shipped manifests (invariant_report): SKIPPED (0) without the decomp symbols, and
+    disc_user patches unchecked without the disc."""
     import gen_content_core
     dec = os.path.dirname(gen_content_core.SYMBOLS)
     if not os.path.exists(gen_content_core.SYMBOLS):
@@ -190,7 +221,6 @@ def check_invariant(patches):
     symbols = {"main": read_symbols(gen_content_core.SYMBOLS)}
     for p in glob.glob(os.path.join(dec, "symbols_*.txt")):
         symbols[os.path.basename(p)[8:-4].upper() + "_REL.BIN"] = read_symbols(p)
-    ranges = function_ranges(gen_content_core.hooked_functions(), symbols)
     files, disc = None, os.path.join(ROOT, "disc", "Digimon World (USA).bin")
     try:
         from dw_tables import Disc
@@ -198,20 +228,7 @@ def check_invariant(patches):
             files = sorted((lba * 2048, lba * 2048 + size, n) for n, (lba, size) in Disc(disc).files.items())
     except Exception as e:                  # an unreadable disc: the overlay half is skipped, said below
         print("THE INVARIANT: the disc cannot be read (%r)" % (e,))
-    bad, ok = invariant_violations(patches, ranges, files)
-    print("THE INVARIANT: %d guarded patches against %d hooked function ranges%s" % (
-        len(patches), len(ranges), "" if files else "; disc_user patches SKIPPED (no disc at %s)" % disc))
-    for p, (where, va), r in ok:
-        print("  allowed: %s / %s 0x%08X in %s %s (%s)" % (p["pkg"], p["feature"], va, where, r[4], r[3]))
-    if not bad:
-        print("OK: no guarded patch lands inside a replaced or overridden function." if files else
-              "OK for main_exe patches only.")
-        return 0
-    print("\n%d VIOLATION(S) of THE INVARIANT:" % len(bad))
-    for p, (where, va), r in bad:
-        print("  %s / %s 0x%08X in %s %s 0x%08X..0x%08X (%s)" % (p["pkg"], p["feature"], va, where, r[4], r[1],
-                                                                 r[2] - 1, r[3]))
-    return 1
+    return invariant_report(patches, gen_content_core.hooked_functions(), symbols, files, disc)
 
 
 def main():
