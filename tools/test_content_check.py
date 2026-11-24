@@ -45,6 +45,11 @@ def read(path):
         return f.read()
 
 
+def raw(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def check(case, exe=CHECK):
     return run(exe, "check", os.path.join(FIX, case))
 
@@ -806,6 +811,97 @@ class Record(unittest.TestCase):
             self.assertEqual(code, 1, what)
             self.assertTrue(out and out[0].startswith("unreadable: "), (what, out))
             self.assertIsNone(back, what)                # nothing of it taken
+
+
+class RecordFile(unittest.TestCase):
+    """The record file as the game reads and writes it (content_record_load, content_record_save): flushed and moved
+    into place, the record before each write kept as <record>.bak, and an unreadable record (a power loss cut it short)
+    moved aside, never written over, with the backup put back."""
+
+    def entry(self, slot, checksum):
+        return dict(slot=slot, checksum=checksum, payload=0x1234abcd, packs=["dw.test 1.0.0"],
+                    partner=dict(key="dw.test:digimon/tester", stand_in=3, moves=[46, 255, 255, 51]))
+
+    def write(self, path, text):
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+    def test_save_keeps_the_record_before_as_bak(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec, a, b = os.path.join(d, "card1.content.toml"), os.path.join(d, "a.toml"), os.path.join(d, "b.toml")
+            self.write(a, record_text([self.entry(0, 1)]))
+            self.write(b, record_text([self.entry(0, 1), self.entry(1, 2)]))
+            self.assertEqual(run(CHECK_TEST, "record-save", a, rec)[:2], (0, ["saved 1"]))
+            self.assertFalse(os.path.exists(rec + ".bak"))      # no record before the first write
+            self.assertEqual(run(CHECK_TEST, "record-save", b, rec)[:2], (0, ["saved 2"]))
+            self.assertEqual(read(rec), read(b))
+            self.assertEqual(read(rec + ".bak"), read(a))
+            self.assertFalse(os.path.exists(rec + ".tmp"))
+
+    def test_truncated_record_falls_back_to_bak(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec, a, b = os.path.join(d, "card1.content.toml"), os.path.join(d, "a.toml"), os.path.join(d, "b.toml")
+            self.write(a, record_text([self.entry(0, 1)]))
+            self.write(b, record_text([self.entry(0, 1), self.entry(1, 2)]))
+            run(CHECK_TEST, "record-save", a, rec)
+            run(CHECK_TEST, "record-save", b, rec)
+            for cut in (0, 40, len(read(rec)) // 2):           # zero-length, in the header, mid-entry
+                whole = read(rec)
+                with open(rec, "r+b") as f:
+                    f.truncate(cut)
+                short = raw(rec)
+                code, out, _ = run(CHECK_TEST, "record-load", rec)
+                self.assertEqual(code, 0, (cut, out))
+                self.assertEqual(out[-1], "entries 1", cut)      # the backup's entries: the record before the last write
+                self.assertTrue(out[0].startswith("note: the content record ") and "moved to" in out[0], out)
+                aside = sorted(n for n in os.listdir(d) if ".unreadable" in n)[-1]
+                self.assertEqual(raw(os.path.join(d, aside)), short, cut)  # moved aside untouched
+                self.assertEqual(read(rec), read(rec + ".bak"), cut)                    # the backup put back
+                self.assertEqual(run(CHECK_TEST, "record-load", rec)[:2], (0, ["entries 1"]))
+                self.write(rec, whole)
+            self.assertEqual(len([n for n in os.listdir(d) if ".unreadable" in n]), 3)  # none written over
+            os.remove(rec)                                        # a put-back cut short: the backup comes back
+            code, out, _ = run(CHECK_TEST, "record-load", rec)
+            self.assertEqual((code, out[-1]), (0, "entries 1"), out)
+            self.assertEqual(read(rec), read(rec + ".bak"))
+
+    def test_both_unreadable_is_refused_and_nothing_changes(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec = os.path.join(d, "card1.content.toml")
+            self.write(rec, "format = 2\n[[save]]\nslot = 0\n")
+            self.write(rec + ".bak", "this is [not toml\n")
+            before = sorted(os.listdir(d))
+            code, out, _ = run(CHECK_TEST, "record-load", rec)
+            self.assertEqual(code, 1)
+            self.assertTrue(out[0].startswith("unreadable: ") and "backup" in out[0], out)
+            self.assertEqual(sorted(os.listdir(d)), before)
+            self.assertEqual(read(rec), "format = 2\n[[save]]\nslot = 0\n")
+            os.remove(rec + ".bak")                               # no backup at all: refused as before
+            self.assertEqual(run(CHECK_TEST, "record-load", rec)[0], 1)
+            self.assertEqual(read(rec), "format = 2\n[[save]]\nslot = 0\n")
+
+
+@unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s to read the models' animation tables from" % DISC)
+class MoveSlots(unittest.TestCase):
+    """With the disc, content_check names a Digimon whose move list is longer than its model has animations for, as
+    the game drops those moves (docs/CONTENT.md, "Moves and a borrowed model"). AGUM.MMD holds 8 (GAME.md 11.2)."""
+
+    def test_moves_past_the_model(self):
+        code, out, err = load({"s": (pack_toml("s"), {"a": digimon(moves="[2, 0, 4, 5, 3, 43, 41, 1, 6, 7]")})})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, ["warning: s:digimon/a: moves: its model has animations for 8 moves, but it lists 10 and "
+                               "the finisher; the game drops the moves past 7 and keeps the finisher last"])
+
+    def test_the_lenders_count_is_fine(self):
+        code, out, err = load({"s": (pack_toml("s"), {"a": digimon()})})  # Agumon's 7 and the finisher
+        self.assertEqual((code, out), (0, []), err)
+
+    def test_stock_override_past_its_own_model(self):
+        ov = '[override."stock:digimon/agumon"]\nmoves = [2, 0, 4, 5, 3, 43, 41, 1]\n'
+        code, out, err = load({"s": (pack_toml("s", ov), {})})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, ["warning: stock:digimon/agumon: moves: its model has animations for 8 moves, but it "
+                               "lists 8 and the finisher; the game drops the moves past 7 and keeps the finisher last"])
 
 
 class Schema(unittest.TestCase):

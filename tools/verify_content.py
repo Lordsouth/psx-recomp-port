@@ -61,6 +61,12 @@
                    value, the battle is won and control returns.
   roster_parity    roster on with the pack: every species keeps its rows 0-179 (against a roster run with no packs),
                    bound or not; verify_roster_evolution.py passes with the pack installed.
+  The final review's fixes:
+  partner_unbound  save_load's card with a second pack pushing the tester past 16 moves: its key resolves but cannot be
+                   bound, so Continue is refused as for a missing pack and no file in the card folder changes.
+  moves_drop       moves past the model's animation table are dropped at the fill and the bind (the finisher kept
+                   last) and warned about; the tester keeps all its moves; content_check --disc says the same.
+  boot_state       a savestate from before the executable loaded, loaded in the world: refilled at initializeHeap.
   --roster turns the Expanded Roster on for every mode (stock_reads_card has none: it switches dw.core off).
 
   py -3.12 tools/verify_content.py parity [--roster] --seed <card dir> --port 7520
@@ -1933,55 +1939,248 @@ def record_mismatch(a):
     return slot_finish(r, "record_mismatch")
 
 
+def files_of(d):
+    """{name: bytes} of every file in d."""
+    return {n: open(os.path.join(d, n), "rb").read() for n in sorted(os.listdir(d))
+            if os.path.isfile(os.path.join(d, n))}
+
+
+def continue_until_refused(r):
+    """From a fresh launch: the title, Continue, cross until the error box has come and gone back to the card choice
+    (or the world is entered). Returns the menus seen."""
+    g, i32 = r.g, r.f.i32
+    for _ in range(12):
+        g.route("6:start,150:none")
+    g.advance(120)
+    g.route("6:down,90:none")
+    seen, end = [], time.time() + 120
+    while time.time() < end:
+        g.route("6:cross,30:none")
+        time.sleep(0.2)
+        m = i32(CURRENT_MENU)
+        if not seen or seen[-1] != m:
+            seen.append(m)
+        if 3 in seen and m == 0x14 or m == -1 and g.partner_type:
+            break
+    return seen
+
+
 def record_unreadable(a):
-    """save_load's card with its record made unreadable: Continue is refused (whether the save needs a pack cannot be
-    told) and nothing changes. Then, with the record readable, Continue; the record is broken on disk mid-game and the
-    next save leaves it byte for byte as it is (the other slots' keys are in it), with an ERROR."""
+    """save_load's card (two saves: its record and the record before the last write, <record>.bak) with both made
+    unreadable: Continue is refused (whether the save needs a pack cannot be told) and no file in the card folder
+    changes. Then a power loss: the record cut short, its .bak good: Continue is not refused; the cut record is moved
+    aside untouched and the .bak put back (the save written last is not in it, so it loads as its stand-in, and the
+    mismatch is told). Last, with the record readable, Continue; the record and its .bak are broken on disk mid-game,
+    and the next save leaves both byte for byte as they are (the other slots' keys are in them) and writes this save's
+    keys to a file of their own, with an ERROR."""
     cards, saved = saved_cards(a, "record_unreadable")
     rec = os.path.join(cards, RECORD)
-    good = open(rec, "rb").read()
+    good, good_bak = open(rec, "rb").read(), open(rec + ".bak", "rb").read()
     bad = good + b"\n[[save]\nthis is not toml\n"
     open(rec, "wb").write(bad)
-    card = open(os.path.join(cards, "card1.mcd"), "rb").read()
+    open(rec + ".bak", "wb").write(bad)
+    before = files_of(cards)
     cleanup = install_packs(a, {"dw.test": TEST_PACK})
     r = Run(a, "record_unreadable", SAVE_ANYWHERE, cards=cards)
     r.cleanup = cleanup
     g, f, check, i32 = r.g, r.f, r.check, r.f.i32
     try:
         check(r.wait_filled(), "dw.content filled the arena")
-        for _ in range(12):
-            g.route("6:start,150:none")
-        g.advance(120)
-        g.route("6:down,90:none")
-        seen, end = [], time.time() + 120
-        while time.time() < end:
-            g.route("6:cross,30:none")
-            time.sleep(0.2)
-            m = i32(CURRENT_MENU)
-            if not seen or seen[-1] != m:
-                seen.append(m)
-            if 3 in seen and m == 0x14 or m == -1 and g.partner_type:
-                break
+        seen = continue_until_refused(r)
         lg = save_log(r)
-        check(3 in seen and seen[-1] == 0x14 and "cannot be read" in lg,
-              "Continue was refused: the record cannot be read (menus %s)" % ["0x%X" % m for m in seen])
+        check(3 in seen and seen[-1] == 0x14 and "cannot be read" in lg and "backup" in lg,
+              "Continue was refused: neither the record nor its backup can be read (menus %s)"
+              % ["0x%X" % m for m in seen])
+        r = relaunch(r, a, "record_unreadable_bak", SAVE_ANYWHERE, 1)
+        g, f, check = r.g, r.f, r.check
+        now = files_of(cards)
+        check(now == before, "the refused load changed no file in the card folder (%s)"
+              % sorted(set(now) ^ set(before) | {n for n in now if now[n] != before.get(n)}))
+        # A power loss cut the record short; its .bak is good.
+        open(rec, "wb").write(good[:len(good) // 2])
+        open(rec + ".bak", "wb").write(good_bak)
+        check(r.wait_filled(), "the new session filled the arena")
+        f.enter()
+        lg = save_log(r)
+        aside = os.path.join(cards, RECORD + ".unreadable")
+        check(os.path.exists(aside) and open(aside, "rb").read() == good[:len(good) // 2],
+              "the cut record was moved aside untouched (%s)" % os.path.basename(aside))
+        check(open(rec, "rb").read() == good_bak and "put back" in lg
+              and r.counters().get("content.save.record_restored", 0) >= 1,
+              "its backup was put back in its place, and said so")
+        check(g.partner_type == saved["card_type"] and "matches no entry" in lg,
+              "the save written last is not in the backup: it loads as its stand-in %d, and the mismatch is told (%d)"
+              % (saved["card_type"], g.partner_type))
         r = relaunch(r, a, "record_unreadable_save", SAVE_ANYWHERE, 1)
         g, f, check = r.g, r.f, r.check
-        check(open(rec, "rb").read() == bad and open(os.path.join(cards, "card1.mcd"), "rb").read() == card,
-              "the refused load changed neither the card nor the record")
         open(rec, "wb").write(good)
+        open(rec + ".bak", "wb").write(good_bak)
+        os.remove(aside)
         check(r.wait_filled(), "the new session filled the arena")
         f.enter()
         check(g.partner_type >= FIRST_SLOT, "with the record readable the tester loads (%d)" % g.partner_type)
         open(rec, "wb").write(bad)
+        open(rec + ".bak", "wb").write(bad)
         c0 = r.counters()
         save_anywhere(r)
-        check(open(rec, "rb").read() == bad, "the save left the unreadable record byte for byte as it was")
-        check(r.counters().get("content.save.unrecorded", 0) - c0.get("content.save.unrecorded", 0) == 1
-              and "is left as it is" in save_log(r), "and said so (ERROR, content.save.unrecorded)")
+        side = rec + ".slot0.toml"
+        check(open(rec, "rb").read() == bad and open(rec + ".bak", "rb").read() == bad,
+              "the save left the unreadable record and its backup byte for byte as they were")
+        import tomllib
+        ent = tomllib.load(open(side, "rb")).get("save", []) if os.path.exists(side) else []
+        check(len(ent) == 1 and ent[0].get("partner", {}).get("key") == TESTER,
+              "this save's keys went to a file of their own (%s: %s)" % (os.path.basename(side), ent))
+        check(r.counters().get("content.save.recorded_aside", 0) - c0.get("content.save.recorded_aside", 0) == 1
+              and "is left as it is" in save_log(r) and "written to" in save_log(r),
+              "and said so (ERROR, content.save.recorded_aside)")
     except Exception as e:
         check(False, "exception: %r" % (e,))
     return slot_finish(r, "record_unreadable")
+
+
+def partner_unbound(a):
+    """save_load's card with dw.test and a second pack whose override gives the tester 16 moves beside its finisher,
+    past the game's 16-entry list: the key resolves but its row is refused, so the partner cannot be bound. Continue is
+    refused through the missing-pack path (the error box, back at the card choice, an OSD message giving the bind's
+    reason) and no file in the card folder changes."""
+    cards, saved = saved_cards(a, "partner_unbound")
+    before = files_of(cards)
+    src = os.path.join(a.build, "verify_content", "partner_unbound_src")
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(src)
+    open(os.path.join(src, "pack.toml"), "w", encoding="utf-8").write(
+        'format = 1\nid = "dw.over16"\nversion = "1.0.0"\ncontent_system = "1.0"\n\n[[depends]]\nid = "dw.test"\n\n'
+        '[override."%s"]\nmoves = [%s]\n' % (TESTER, ", ".join(str(m) for m in range(16))))
+    cleanup = install_packs(a, {"dw.test": TEST_PACK, "dw.over16": src})
+    r = Run(a, "partner_unbound", SAVE_ANYWHERE, cards=cards)
+    r.cleanup = cleanup
+    g, f, check, i32 = r.g, r.f, r.check, r.f.i32
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        rep = r.report()
+        check(re.search(r"(?m)^pack dw\.over16 ", rep) is not None and re.search(r"(?m)^pack dw\.test ", rep),
+              "both packs load (the override is checked alone at load; the merged row only at a bind)")
+        seen = continue_until_refused(r)
+        try:
+            osd = g.d.cmd("host_osd_shot", path=os.path.join(r.out, "osd_refused.png"))
+        except Exception as e:
+            osd = {"error": repr(e)}
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        check(3 in seen and seen[-1] == 0x14, "Continue was refused through the game's error box and the player is "
+              "back on the load screen (menus %s)" % ["0x%X" % m for m in seen])
+        check("cannot be given a slot" in lg and "16-entry" in lg and TESTER in lg,
+              "the refusal names the partner and the bind's reason")
+        check(r.counters().get("content.save.refused", 0) >= 1, "content.save.refused counted")
+        check(g.partner_type != saved["record"]["type"] and i32(CURRENT_MENU) != -1, "the world was not entered")
+        print("OSD %s" % osd, flush=True)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    try:
+        dead = r.alive()
+        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+        r.g.shutdown()
+        now = files_of(cards)
+        check(now == before, "no file in the card folder changed (%s)"
+              % sorted(set(now) ^ set(before) | {n for n in now if now[n] != before.get(n)}))
+        return r.finish("partner_unbound")
+    finally:
+        r.cleanup()
+
+
+def moves_drop(a):
+    """A Digimon whose move list is longer than its model has animations for (AGUM.MMD: 8, GAME.md 11.2) keeps the
+    moves that fit, its finisher last: a debug pack (dw.drop) with a 10-move Digimon on stock:model/agum and an override
+    giving stock Agumon 8 moves beside its finisher. The report warns for the override and Agumon's row holds 7 moves
+    and the finisher; the bind warns and writes the same; the tester (Agumon's 7 and the finisher) keeps all its moves;
+    content_check --disc warns for both the same way."""
+    import tomllib
+    src = os.path.join(a.build, "verify_content", "moves_drop_src", "dw.drop")
+    shutil.rmtree(os.path.dirname(src), ignore_errors=True)
+    os.makedirs(os.path.join(src, "digimon", "ten"))
+    agumon7 = [2, 0, 4, 5, 3, 43, 41]
+    open(os.path.join(src, "pack.toml"), "w", encoding="utf-8").write(
+        'format = 1\nid = "dw.drop"\nversion = "1.0.0"\ncontent_system = "1.0"\n\n[override."stock:digimon/agumon"]\n'
+        'moves = [%s]\n' % ", ".join(str(m) for m in agumon7 + [1]))
+    text = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    text = re.sub(r"(?m)^moves = .*$", "moves = [%s]" % ", ".join(str(m) for m in agumon7 + [1, 6, 7]), text)
+    open(os.path.join(src, "digimon", "ten", "digimon.toml"), "w", encoding="utf-8").write(text)
+    fin = tomllib.load(open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), "rb"))["finisher"]
+    want = bytes(agumon7 + [fin] + [0xFF] * 8)
+    cc = subprocess.run([os.path.join(a.build, "content_check.exe"), "check", os.path.dirname(src), "--disc",
+                         os.path.join(ROOT, "disc", "Digimon World (USA).bin")], capture_output=True, text=True)
+    print("CONTENT_CHECK\n" + cc.stdout, flush=True)
+    r = slot_run(a, "moves_drop", "", {"dw.test": TEST_PACK, "dw.drop": src})
+    g, check = r.g, r.check
+    dd = lambda v: g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + v * DD_STRIDE + 35, 16)
+    try:
+        check(cc.returncode == 0 and "warning: dw.drop:digimon/ten: moves: its model has animations for 8 moves, but "
+              "it lists 10 and the finisher" in cc.stdout and "warning: stock:digimon/agumon: moves: its model has "
+              "animations for 8 moves, but it lists 8 and the finisher" in cc.stdout,
+              "content_check --disc warns for both, and refuses neither")
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "moves_drop")
+        rep = r.report()
+        check("warning: stock:digimon/agumon: moves: its model has animations for 8 moves; dropped 1" in rep,
+              "the report warns that Agumon's override drops move 1")
+        check(dd(AGUMON) == want, "Agumon's row holds its 7 moves and the finisher last (%s)" % dd(AGUMON).hex())
+        c0 = r.counters()
+        got = bind(r, ["dw.drop:digimon/ten", TESTER])
+        v, t = got["dw.drop:digimon/ten"], got[TESTER]
+        check(isinstance(v, int) and dd(v) == want, "the 10-move Digimon is bound (%s) and its row holds the 7 moves "
+              "that fit and the finisher last (%s)" % (v, dd(v).hex() if isinstance(v, int) else ""))
+        check(isinstance(t, int) and dd(t) == want, "the tester keeps all of Agumon's moves and its finisher (%s)"
+              % (dd(t).hex() if isinstance(t, int) else t))
+        check(r.counters().get("content.moves_dropped", 0) - c0.get("content.moves_dropped", 0) == 1,
+              "content.moves_dropped counted the one bind that dropped moves")
+        log = open(r.log, encoding="utf-8", errors="replace").read()
+        check("WARNING: dw.drop:digimon/ten: moves: its model has animations for 8 moves; dropped 1, 6, 7" in log,
+              "the plan log names the dropped moves")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return slot_finish(r, "moves_drop")
+
+
+def boot_state(a):
+    """A savestate made before the executable loaded (rewind keeps such states from every boot) is loaded in the
+    world: the block it brings is unfilled, and dw.content does not go inert; it fills the block again when the
+    re-booted game reaches initializeHeap, and the world is entered on filled tables."""
+    cleanup = install_packs(a, {})
+    r = Run(a, "boot_state", "")
+    r.cleanup = cleanup
+    g, f, check = r.g, r.f, r.check
+    probe = lambda: struct.unpack("<I", g.d.read(L["CONTENT_STOCK_PROBE"], 4))[0]
+    try:
+        p0 = probe()
+        check(p0 != L["CONTENT_STOCK_PROBE_WORD"], "the state is made before the executable loaded (probe word %08X)"
+              % p0)
+        g.savestate("save", 5)
+        check(r.wait_filled(), "dw.content filled the arena")
+        f.enter()
+        log = lambda: open(r.log, encoding="utf-8", errors="replace").read()
+        fills = log().count("filled: stock rows")
+        c0 = r.counters()
+        g.savestate("load", 5)
+        end = time.time() + 180
+        while time.time() < end and log().count("filled: stock rows") == fills:
+            time.sleep(0.5)
+        check(log().count("filled: stock rows") == fills + 1, "the restored block was filled again (%d fills)"
+              % log().count("filled: stock rows"))
+        check(r.counters().get("content.hook.heap", 0) - c0.get("content.hook.heap", 0) >= 1,
+              "at initializeHeap: the re-boot reached the hook")
+        check("inert" not in log(), "dw.content never went inert")
+        f.enter()
+        check(1 <= g.partner_type < FIRST_SLOT, "the world is entered after the re-boot (partner %d)" % g.partner_type)
+        dd3 = g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + AGUMON * DD_STRIDE, DD_STRIDE)
+        check(dd3 == g.d.read(DIGIMON_DATA + AGUMON * DD_STRIDE, DD_STRIDE), "the arena's Agumon row is the stock row")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    try:
+        dead = r.alive()
+        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+        return r.finish("boot_state")
+    finally:
+        r.cleanup()
 
 
 VS_BUFFER_PTR, VS_PLAYER_INDEX, TITLE_CURSOR = 0x801346D4, 0x8013505C, 0x801316B8
@@ -2583,7 +2782,7 @@ def main():
                                      "model_partner", "model_enemy", "texture", "model_file", "save_load",
                                      "stock_reads_card", "missing_pack", "record_mismatch", "record_unreadable",
                                      "versus", "vars", "load", "evolve_in", "evolve_out", "fight", "bad_folder",
-                                     "roster_parity"))
+                                     "roster_parity", "partner_unbound", "moves_drop", "boot_state"))
     ap.add_argument("--roster", action="store_true")
     ap.add_argument("--baseline", default=None, help="chooser_parity: an earlier run's chooser_parity.json to compare")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
@@ -2605,7 +2804,8 @@ def main():
                 "stock_reads_card": stock_reads_card, "missing_pack": missing_pack,
                 "record_mismatch": record_mismatch, "record_unreadable": record_unreadable, "versus": versus,
                 "vars": vars_mode, "load": load, "evolve_in": evolve_in, "evolve_out": evolve_out, "fight": fight,
-                "bad_folder": bad_folder, "roster_parity": roster_parity}[a.mode](a)
+                "bad_folder": bad_folder, "roster_parity": roster_parity, "partner_unbound": partner_unbound,
+                "moves_drop": moves_drop, "boot_state": boot_state}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)
