@@ -2042,7 +2042,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     `tools/test_content_check.py` `RecordFile`). A write goes to `<record>.tmp`, flushed to the disk (`_commit` /
     `fsync`), and is moved over the record (a record that exists and does not read is never written over); once it has
     landed, `<record>.bak` is refreshed to the same text the same way (a `.bak` that does not read is moved aside to
-    `<record>.bak.unreadable` first, never written over; a refresh that fails is a WARNING, the save stands). When the
+    `<record>.bak.unreadable` first, never written over; a refresh that fails is an ERROR, the save stands). When the
     record cannot be read and the `.bak` can, the bad file is moved aside to `<record>.unreadable` (then `-2` ...
     `-999`; with every name taken nothing moves and the record counts as unreadable, an ERROR), never written over,
     the `.bak` is put back in its place and the player told. When the record reads but has no entry for the save at

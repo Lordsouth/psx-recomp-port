@@ -190,10 +190,11 @@ Record read_record(const std::string& path) {
 }
 
 /* Flushed to the disk and moved over the old file, then <record>.bak refreshed to it (content_record_save). A backup
- * that could not be refreshed is warned about: the record itself landed. */
+ * that could not be refreshed (an unreadable one with no free name to move it to, say) is an ERROR, though the record
+ * itself landed. */
 bool write_record(const std::string& path, const std::vector<Entry>& entries, std::string* why) {
     if (!content_record_save(path, entries, why)) return false;
-    if (!why->empty()) say("WARNING: the content record " + path + " was written, but " + *why);
+    if (!why->empty()) say("ERROR: the content record " + path + " was written, but " + *why);
     return true;
 }
 

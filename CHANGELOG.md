@@ -30,8 +30,8 @@ World 1.5: the content system steps aside while 1.5 is ticked.
   has landed, which takes over if the record is damaged. If the partner's pack is missing, that save does not load: the game
   says which pack and Digimon it needs, and changes nothing. Put the pack back and it
   loads again. A save whose entry the record no longer holds is looked up in the
-  `.bak` too, and no record file (a backup, a damaged record, a save's keys written
-  aside) is ever overwritten.
+  `.bak` too, and a record file that cannot be read, or a save's keys written aside,
+  is never overwritten: it is moved aside first.
 - **One unreadable file in a pack** (another program holding it open, say) no longer
   stops the game launching: that pack is refused, named in the mod report, and the
   other packs load.
