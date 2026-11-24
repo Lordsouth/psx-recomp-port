@@ -446,6 +446,15 @@ int content_load_check(struct CPUState* cpu) {
             toast = "Not loaded: content record unreadable";
         } else if (e && !e->partner.key.empty() && (int)psx_mod_read_word(p + P_TYPE) == e->partner.stand_in) {
             why = missing(*e, e->partner.key, &toast);
+            /* The key resolves, but its row may still be refused (another pack's override past 16 moves, no model
+             * donor, every slot bound): bound now, as the load would, so a partner that cannot come back is refused
+             * here, not loaded as its stand-in. A bind of a refused load is freed by the next sweep. */
+            std::string bind_why;
+            if (why.empty() && g_bind(e->partner.key, &bind_why) < 0) {
+                why = "its partner " + e->partner.key + " cannot be given a slot: " + bind_why;
+                toast = "Not loaded: partner cannot be bound";
+                if (toast.size() + e->partner.key.size() + 3 <= 63) toast += " (" + e->partner.key + ")";
+            }
         }
         if (why.empty()) return 0;  /* the stock compare runs */
         say("refused slot " + std::to_string(slot) + ": this save was not loaded: " + why + ". The memory card is "
@@ -489,6 +498,13 @@ void content_load_restore(uint32_t p) {
             say("WARNING: slot " + std::to_string(slot) + "'s save matches no entry of its content record (saved "
                 "elsewhere since, or the record write did not finish): it loads as the card holds it, stand-ins included");
             psx_mod_counter_add("content.save.record_mismatch", 1);
+            /* The player is told when the partner may be a pack Digimon's stand-in: an entry of this slot named one
+             * whose stand-in is the species the save holds. */
+            const int type = (int)psx_mod_read_word(p + P_TYPE);
+            if (std::any_of(all.begin(), all.end(), [&](const Entry& x) {
+                    return x.slot == slot && !x.partner.key.empty() && x.partner.stand_in == type;
+                }))
+                host_osd_push("Record mismatch: partner loaded as its stand-in", 10000);
         }
         return;
     }
