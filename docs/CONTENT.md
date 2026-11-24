@@ -243,8 +243,8 @@ radius = 90
 - Two packs overriding the same field of the same content are both reported, every time, in one line that names them
   in load order: `two/pack.toml:override."stock:digimon/agumon".radius: set by one, two; two wins`. The later pack
   wins, and the mod report shows which one did. A conflict is not an error: `content_check` still exits 0.
-- Removing stock content is not allowed. A pack can hide content from lists, such as taking a Digimon off the chart,
-  but never delete what saves or scripts may refer to.
+- Removing stock content is not allowed: a pack never deletes what saves or scripts may refer to. Hiding content from
+  lists, such as taking a Digimon off the chart, is planned with Part 2's chart; no field does it yet.
 
 ## Digimon: `digimon.toml` — built in Part 1
 
