@@ -189,9 +189,12 @@ Record read_record(const std::string& path) {
     return r;
 }
 
-/* Flushed to the disk and moved over the old file, which becomes <record>.bak (content_record_save). */
+/* Flushed to the disk and moved over the old file, then <record>.bak refreshed to it (content_record_save). A backup
+ * that could not be refreshed is warned about: the record itself landed. */
 bool write_record(const std::string& path, const std::vector<Entry>& entries, std::string* why) {
-    return content_record_save(path, entries, why);
+    if (!content_record_save(path, entries, why)) return false;
+    if (!why->empty()) say("WARNING: the content record " + path + " was written, but " + *why);
+    return true;
 }
 
 /* FNV-1a of the payload at p as the card holds it, over +000..+4E0 (what the checksum also sums, but for the spare
@@ -385,7 +388,7 @@ void content_save_record(uint32_t ra) {
     if (!rec.ok) {  /* never written over: the other slots' keys are in it. This save's go to a file of their own */
         const std::string side = path + ".slot" + std::to_string(e.slot) + ".toml";
         std::string why;
-        const bool kept = write_record(side, {e}, &why);
+        const bool kept = content_record_save_new(side, {e}, &why);  /* one already there is moved aside, not lost */
         say("ERROR: the content record " + path + " cannot be read (" + rec.err + "): it is left as it is. Slot " +
             std::to_string(e.slot) + "'s keys " + (kept ? "are written to " + side + " instead: move the unreadable "
             "record away and rename that file to " + path + " to load this save with its pack Digimon"

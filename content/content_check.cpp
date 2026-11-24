@@ -306,7 +306,7 @@ int main(int argc, char** argv) {
         std::vector<RecordEntry> entries;
         std::string err;
         if (!content_record_parse(text, &entries, &err)) return std::printf("unreadable: %s\n", err.c_str()), 1;
-        if (!content_record_save(argv[3], entries, &err)) return std::printf("not saved: %s\n", err.c_str()), 1;
+        if (!content_record_save_new(argv[3], entries, &err)) return std::printf("not saved: %s\n", err.c_str()), 1;
         return std::printf("saved %zu\n", entries.size()), 0;
     }
 #endif
