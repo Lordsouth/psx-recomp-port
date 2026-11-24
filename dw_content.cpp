@@ -860,6 +860,7 @@ void content_vblank() {
  * the game never runs on the other set's rows. A state from before the executable loaded (rewind keeps boot-time
  * states) brings the unfilled block: it is filled again when the game reaches initializeHeap. */
 void content_savestate() {
+    content_saves_savestate();  /* a refusal or a save in progress belongs to the session before the load */
     if (!g_active) return;
     if (psx_mod_read_word(CONTENT_STOCK_PROBE) != CONTENT_STOCK_PROBE_WORD) {
         g_filled = false;

@@ -296,6 +296,11 @@ void content_saves_activate(const ContentRegistry* reg, int (*bind_key)(const st
     g_text.clear();
 }
 
+void content_saves_savestate() {
+    g_pending = {};
+    g_refusing = g_error_menu = false;
+}
+
 bool content_var_get(const std::string& pack, const std::string& name, int32_t* value) {
     const int p = pack_index(pack), at = p ? var_find(p, name) : -1;
     if (at < 0) return false;

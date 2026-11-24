@@ -49,6 +49,10 @@ struct CPUState;
 void content_saves_activate(const ContentRegistry* reg, int (*bind_key)(const std::string& key, std::string* why),
                             void (*log)(const std::string&));
 
+/* At every savestate load: a Continue refusal in progress and a save's pending keys belong to the session before it,
+ * never to the loaded state. */
+void content_saves_savestate();
+
 /* Pack variables, by pack id and name. Emulation thread for set; get reads guest memory. */
 bool content_var_get(const std::string& pack, const std::string& name, int32_t* value);
 bool content_var_set(const std::string& pack, const std::string& name, int32_t value, std::string* why);
