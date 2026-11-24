@@ -16,6 +16,8 @@ struct Pack {
     std::string folder, id, version;
     std::set<std::string> files;  /* relative to the pack folder */
     std::string odd_name;         /* a file name that is not valid Unicode, escaped */
+    bool unreadable = false;      /* a file that cannot be opened or a folder that cannot be listed, at: */
+    std::string unreadable_at;    /* relative to the pack folder ("" for the pack folder itself) */
     Folders folders;
     uintmax_t pack_bytes = 0, content_bytes = 0;  /* TOML that would be parsed */
     ContentValue root;            /* pack.toml */
@@ -114,6 +116,9 @@ void read_pack(Pack& p, const fs::path& root, const std::map<std::string, uintma
     if (!p.odd_name.empty())
         return problems.push_back({folder, "", "", "a file name is not valid Unicode (" + p.odd_name +
                                                        "); nothing in it is read"});
+    if (p.unreadable)
+        return problems.push_back({folder, p.unreadable_at, "", std::string("cannot be read (another program may "
+                                                                 "hold it open); nothing in this pack is read")});
     size_t n_types = 0;
     const ContentType* types = content_types(&n_types);
     for (const std::string& f : p.files) {
@@ -270,7 +275,25 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
     std::map<std::string, uintmax_t> sizes;  /* by path under packs_dir */
     if (fs::exists(root, ec)) {
         if (!fs::is_directory(root, ec)) return problems.push_back({"", packs_dir, "", "not a folder"});
+        /* An entry no one else can read (the framework hashes it as "<path>\0unreadable\n") refuses only its pack. */
+        const auto unreadable = [&](const std::string& rel, size_t slash) {
+            Pack& p = packs[rel.substr(0, slash)];
+            if (p.unreadable) return;
+            p.unreadable = true;
+            p.unreadable_at = slash == std::string::npos ? "" : rel.substr(slash + 1);
+        };
         for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code entry_ec;
+            if (it->is_directory(entry_ec)) {
+                fs::directory_iterator probe(it->path(), entry_ec);
+                if (entry_ec) {
+                    bool odd = false;
+                    const std::string rel = path_u8(it->path().lexically_relative(root), &odd);
+                    unreadable(rel, rel.find('/'));
+                    it.disable_recursion_pending();
+                }
+                continue;
+            }
             if (!it->is_regular_file(ec)) continue;
             bool odd = false;
             const std::string rel = path_u8(it->path().lexically_relative(root), &odd);
@@ -281,6 +304,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
             p.files.insert(rel.substr(slash + 1));
             std::error_code size_ec;
             sizes[rel] = it->file_size(size_ec);
+            if (size_ec || !std::ifstream(it->path(), std::ios::binary).is_open()) unreadable(rel, slash);
         }
         if (ec) return problems.push_back({"", packs_dir, "", "cannot list: " + ec.message()});
     }

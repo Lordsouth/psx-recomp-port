@@ -2316,7 +2316,8 @@ def unreadable_pack(a):
     shutil.rmtree(os.path.dirname(src), ignore_errors=True)
     shutil.copytree(TEST_PACK, src)
     pt = os.path.join(src, "pack.toml")
-    open(pt, "w", encoding="utf-8").write(re.sub(r'(?m)^id = .*$', 'id = "dw.lock"', open(pt, encoding="utf-8").read()))
+    text = re.sub(r'(?m)^id = .*$', 'id = "dw.lock"', open(pt, encoding="utf-8").read())
+    open(pt, "w", encoding="utf-8").write(text)
     os.makedirs(os.path.join(src, "notes"))
     open(os.path.join(src, "notes", "readme.txt"), "w").write("held open\n")
     fails, ok = [], 1

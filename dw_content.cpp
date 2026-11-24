@@ -106,18 +106,33 @@ void folder_sha256(const std::string& dir, uint8_t out[32]) {
     std::vector<std::pair<std::string, fs::path>> files;
     if (!dir.empty() && fs::is_directory(root, ec))
         for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-            if (!it->is_regular_file(ec)) continue;
+            std::error_code entry_ec;
+            const bool is_dir = it->is_directory(entry_ec);
+            if (is_dir) {
+                fs::directory_iterator probe(it->path(), entry_ec);
+                if (!entry_ec) continue;
+                it.disable_recursion_pending();
+            } else if (!it->is_regular_file(ec)) {
+                continue;
+            }
             std::string rel;
             try {
                 rel = it->path().lexically_relative(root).generic_u8string();
             } catch (...) {
                 rel = "\\u?" + std::to_string(files.size());  /* a name with a lone surrogate: still hashed by bytes */
             }
-            files.emplace_back(rel, it->path());
+            /* An unlistable folder or unopenable file: "<path>\0unreadable\n", as the framework hashes it. */
+            const bool readable = !is_dir && std::ifstream(it->path(), std::ios::binary).is_open();
+            files.emplace_back(rel, readable ? it->path() : fs::path());
         }
     std::sort(files.begin(), files.end());
     std::vector<char> buf(1 << 16);
     for (const auto& [rel, path] : files) {
+        if (path.empty()) {
+            const std::string head = rel + '\0' + "unreadable\n";
+            psx_sha256_update(&c, (const uint8_t*)head.data(), head.size());
+            continue;
+        }
         const std::string head = rel + '\0' + std::to_string((uint64_t)fs::file_size(path, ec)) + '\n';
         psx_sha256_update(&c, (const uint8_t*)head.data(), head.size());
         std::ifstream in(path, std::ios::binary);
