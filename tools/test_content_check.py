@@ -1068,21 +1068,22 @@ class Chart(unittest.TestCase):
 
     def test_no_packs_roster_off_is_one_page(self):
         boxes, warnings = self.layout()
-        self.assertEqual(len(boxes), 62, boxes)
+        # the stock table's 61 rows; its loops' 62nd box lands off screen, so species 62 has no page-0 box (R8)
+        self.assertEqual(len(boxes), 61, boxes)
         self.assertEqual({b[0] for b in boxes}, {0})
-        self.assertEqual([b[3] for b in boxes], self.stock_keys(1, 62))
+        self.assertEqual([b[3] for b in boxes], self.stock_keys(1, 61))
         self.assertEqual(boxes[0], (0, 0, 0, "stock:digimon/botamon", "stock"))
-        # the stock draw loop's 62nd box reads past the 61-row table and lands off screen: no cursor cell
-        self.assertEqual(boxes[61], (0, -1, -1, "stock:digimon/weregarurumon", "stock"))
-        self.assertEqual(len({(b[1], b[2]) for b in boxes[:61]}), 61)
+        self.assertEqual(len({(b[1], b[2]) for b in boxes}), 61)
+        self.assertTrue(all(b[1] >= 0 and b[2] >= 0 for b in boxes), boxes)
         self.assertEqual(warnings, [])
 
     def test_roster_on_adds_pages_for_the_52(self):
         boxes, _ = self.layout(None, "--roster")
         page1 = [b for b in boxes if b[0] == 1]
-        self.assertEqual(len([b for b in boxes if b[0] == 0]), 62)
+        self.assertEqual(len([b for b in boxes if b[0] == 0]), 61)
+        # 62 (WereGarurumon) is a candidate too, but its stock row is an empty stub with no level: not placed
         self.assertEqual(sorted(b[3] for b in page1), sorted(self.stock_keys(63, 114)))
-        self.assertEqual(len(boxes), 62 + 52, "the 52 fit one page")
+        self.assertEqual(len(boxes), 61 + 52, "the 52 fit one page")
         self.assertTrue(all(b[4] == "placeholder" for b in page1), page1)  # no disc art given
         columns = {}
         for p, c, r, k, i in page1:
@@ -1106,7 +1107,7 @@ class Chart(unittest.TestCase):
         both, _ = self.layout({"p": (pack_toml("p"), {"c": mon("rookie")})}, "--roster")
         at = [b[3] for b in both].index("p:digimon/c")
         self.assertEqual(both[:at], roster[:at])
-        self.assertTrue(set(self.stock_keys(63, 114)) & {b[3] for b in both[at + 1:]}, "grouped by level, not last")
+        self.assertTrue(set(self.stock_keys(62, 114)) & {b[3] for b in both[at + 1:]}, "grouped by level, not last")
         self.assertEqual(len(both), len(roster) + 1)
 
     def test_column_overflows_to_next_page(self):
@@ -1125,37 +1126,53 @@ class Chart(unittest.TestCase):
                        {"h": mon("rookie", "hidden = true\n"), "v": mon("rookie", "hidden = false\n")})}
         boxes, _ = self.layout(packs)
         keys = [b[3] for b in boxes]
-        self.assertEqual(len([b for b in boxes if b[0] == 0]), 61)
+        self.assertEqual(len([b for b in boxes if b[0] == 0]), 60)
         self.assertNotIn("stock:digimon/agumon", keys)
         self.assertNotIn("p:digimon/h", keys)
         self.assertEqual(boxes[-1], (1, 0, 0, "p:digimon/v", "placeholder"))
 
     def test_stock_63_65_only_when_raised_with_roster_off(self):
-        self.assertEqual(len(self.layout()[0]), 62)
+        self.assertEqual(len(self.layout()[0]), 61)
         boxes, _ = self.layout(None, "--raised", "stock:digimon/gigadramon,stock:digimon/koromon")
         self.assertEqual([b for b in boxes if b[0] > 0], [(1, 0, 0, "stock:digimon/gigadramon", "placeholder")])
         boxes, _ = self.layout(None, "--roster", "--raised", "stock:digimon/gigadramon")
         self.assertEqual([b[3] for b in boxes].count("stock:digimon/gigadramon"), 1)
-        self.assertEqual(len(boxes), 62 + 52)
+        self.assertEqual(len(boxes), 61 + 52)
+
+    def test_species_62_on_page_2_when_raised_or_roster_on(self):
+        # Ruling R8: 62 goes on pages 2+ like 63-65. Its stock row is an empty stub (level 0, no model), so it needs a
+        # level from a pack to be placed; without one it is never placed, raised or not.
+        were = "stock:digimon/weregarurumon"
+        self.assertNotIn(were, [b[3] for b in self.layout(None, "--raised", were)[0]])
+        packs = {"p": (pack_toml("p", '[override."%s"]\nlevel = "ultimate"\n' % were), {})}
+        self.assertNotIn(were, [b[3] for b in self.layout(packs)[0]])
+        boxes, _ = self.layout(packs, "--raised", were, "--disc-art", "62")
+        self.assertEqual([b for b in boxes if b[0] > 0], [(1, 0, 0, were, "disc_art")])
+        boxes, _ = self.layout(packs, "--roster")
+        self.assertEqual([(b[0], b[4]) for b in boxes if b[3] == were], [(1, "placeholder")])
 
     def test_icon_sources(self):
         packs = {"p": (pack_toml("p"), {"f": mon("rookie", 'icon = "icon.tim"\n'),
                                         "s": mon("rookie", 'icon = "stock:texture/agumon"\n'),
                                         "g": mon("rookie", 'icon = "stock:texture/gigadramon"\n'),
+                                        "w": mon("rookie", 'icon = "stock:texture/weregarurumon"\n'),
                                         "n": mon("rookie")})}
         boxes, warnings = self.layout(packs, "--roster", "--disc-art", "63,1",
                                       files=[(os.path.join("p", "digimon", "f", "icon.tim"), b"")])
         icon = {b[3]: b[4] for b in boxes}
-        self.assertEqual([icon["p:digimon/" + n] for n in "fsgn"], ["file", "stock", "placeholder", "placeholder"])
+        self.assertEqual([icon["p:digimon/" + n] for n in "fsgwn"],
+                         ["file", "stock", "placeholder", "placeholder", "placeholder"])
         self.assertEqual(icon["stock:digimon/agumon"], "stock")
         self.assertEqual(icon["stock:digimon/botamon"], "stock")  # a stock icon wins over disc art
         self.assertEqual(icon["stock:digimon/panjyamon"], "disc_art")
         self.assertEqual(icon["stock:digimon/gigadramon"], "placeholder")
-        self.assertEqual(len(warnings), 1, warnings)
-        self.assertTrue(warnings[0].startswith("warning: p:digimon/g: chart.icon: "), warnings)
+        self.assertEqual([w.split(": chart.icon: ")[0] for w in warnings],
+                         ["warning: p:digimon/g", "warning: p:digimon/w"])
 
     def test_content_check_prints_placement(self):
-        packs = {"p": (pack_toml("p", '[override."stock:digimon/agumon"]\nradius = 90\n'),
+        packs = {"p": (pack_toml("p", '[override."stock:digimon/agumon"]\nradius = 90\n'
+                                      '[override."stock:digimon/weregarurumon"]\nlevel = "ultimate"\n'
+                                      '[override."stock:digimon/panjyamon"]\nradius = 90\n'),
                        {"v": mon("champion", 'icon = "icon.tim"\n'), "h": mon("rookie", "hidden = true\n"),
                         "g": mon("rookie", 'icon = "stock:texture/gigadramon"\n')})}
         with tempfile.TemporaryDirectory() as tmp:
@@ -1171,6 +1188,10 @@ class Chart(unittest.TestCase):
                      "p:digimon/v: raised flag: the per-save set", "p:digimon/h: chart: hidden",
                      "stock:digimon/agumon: chart: page 1 column 3",
                      "stock:digimon/agumon: chart icon: the stock icon of agumon",
+                     "stock:digimon/weregarurumon: chart: shown once raised",
+                     "stock:digimon/weregarurumon: raised flag: stock trigger 574",
+                     "stock:digimon/panjyamon: chart: shown once raised",
+                     "stock:digimon/panjyamon: raised flag: the per-save set",
                      "stock:digimon/agumon: raised flag: stock trigger 515"):
             self.assertIn("\n" + line + "\n", err)
 

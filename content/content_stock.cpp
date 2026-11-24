@@ -26,7 +26,7 @@ constexpr uint32_t EXE_BASE = 0x80090000;    /* SLUS_010.32 file offset 0 (dw_ta
 constexpr uint32_t DIGIMON_DATA = 0x8012CEB4, DIGIMON_STRIDE = 52, N_DIGIMON = 180;
 constexpr uint32_t MOVE_NAMES = 0x80126054, N_MOVES = 122;
 constexpr uint32_t MMD_NAMES = 0x8011D19C;  /* char*[180], PTR_DIGIMON_FILE_NAMES (gen_content_core.py) */
-constexpr uint32_t EVO_CHART_BOXES = 0x80124544, N_CHART_BOXES = 62;  /* 8-byte rows {i16 x, i16 y, ...} */
+constexpr uint32_t EVO_CHART_BOXES = 0x80124544, N_CHART_BOXES = 61;  /* 8-byte rows {i16 x, i16 y, ...} */
 
 uint32_t u32(const std::string& b, size_t at) {
     uint32_t v = 0;

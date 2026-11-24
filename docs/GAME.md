@@ -1997,7 +1997,10 @@ before this one.
 - **Species 62.** The loops run to 0x3E over the 61-row table (`EVO_CHART_BOXES`, `0x80124544` in the USA
   executable), so species 62 (WereGarurumon) reads the 8 bytes after it: x -146, y -67 on the stock disc, off screen,
   and no cursor cell matches it. It has no visible chart box [disc 2026-11-24, read from `SLUS_010.32`]. The port's
-  arena copy (`EVOCHART`, 180 rows from that address) keeps the same bytes [code].
+  arena copy (`EVOCHART`, 180 rows from that address) keeps the same bytes [code]. Its `DIGIMON_DATA` row is an empty
+  stub: level 0, radius and height 0, and no `.MMD` file (8.2) [disc 2026-11-24]. The port's chart keeps page 1
+  at the 61 boxes and puts species 62 on page 2 and up like 63-65 (Ruling R8), once it has a level from a pack
+  [code: `content/content_chart.cpp`].
 
 ### 16.2 1.5's chart: four pages and a page button
 

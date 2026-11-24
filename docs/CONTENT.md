@@ -281,12 +281,14 @@ and names the part of the work that reads it.
 | `[chart]` | no | `icon` (`.tim` file or `stock:texture/<name>`), `hidden` | Not a stock table. The evolution chart (see below). |
 
 **`[chart]`.** Page 1 of the evolution chart is the stock chart. The pages after it hold the Expanded Roster's
-species (with the roster on), Panjyamon, Gigadramon and MetalEtemon once the save has raised them (with it off), then
+species (with the roster on), Panjyamon, Gigadramon and MetalEtemon once the save has raised them (with it off), and
+WereGarurumon (62) the same way once it has a level (its stock row is an empty stub, so only an override gives it one),
+then
 pack Digimon in load order, in the level bands page 1 has (Baby, In-Training, Rookie, Champion, Ultimate). Each band
 starts a new column; a column holds 9 Rookies or 8 of any other level (8 in the first column, above the page button),
 and a page holds 9 columns. `hidden = true` takes a Digimon off the chart, and a hidden stock Digimon leaves its page-1
 box empty; it still exists for everything else. `icon` is a `.tim` file in the folder, or `stock:texture/<name>`: the
-stock chart icon of stock Digimon 1-62. Any other name gets the placeholder and a warning, never a refusal. Without
+stock chart icon of stock Digimon 1-61. Any other name, `stock:texture/weregarurumon` included, gets the placeholder and a warning, never a refusal. Without
 `icon`, a stock Digimon keeps its own icon, a roster species shows art built from your disc where the disc has some,
 and anything else shows the placeholder. `content_check` prints, for each Digimon, its page and column (with the
 roster off), its icon's source and where its raised flag is kept; the game's mod report prints the same for its own
@@ -674,7 +676,7 @@ speed = 100
 brains = 100
 
 [chart]
-icon = "stock:texture/agumon" # a .tim file in this folder, or a stock Digimon's chart icon (stock 1-62)
+icon = "stock:texture/agumon" # a .tim file in this folder, or a stock Digimon's chart icon (stock 1-61)
 hidden = false                # true: left off the evolution chart
 ```
 

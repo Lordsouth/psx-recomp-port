@@ -1,10 +1,10 @@
 /* The evolution chart's layout (docs/superpowers/specs/2026-11-24-chart-and-move-pages-design.md sections 1, 2 and
  * 6; docs/GAME.md 16). Pure: content_check and the dw.content plugin link it, and the native chart draws from it.
  *
- * Page 0 is the stock chart: stock ids 1-62 in id order, each at its stock cursor cell (column 0-8, row), the cell
+ * Page 0 is the stock chart: stock ids 1-61 in id order, each at its stock cursor cell (column 0-8, row), the cell
  * whose cursor x + 2 and y the box's EVO_CHART_BOXES row holds (src/main/game_menu.c:1969-1986). The stock loops run
- * to 62 over a 61-row table, so species 62's box lies off screen and has no cell: column and row -1.
- * Pages 1+ hold the roster's species 63-114 (roster on), else stock 63-65 once raised, then pack Digimon in load order
+ * to 62 over that 61-row table, so species 62's box lies off screen (GAME.md 16.1): it is no page-0 box (Ruling R8).
+ * Pages 1+ hold species 62 and the roster's 63-114 (roster on), else 62-65 once raised, then pack Digimon in load order
  * (packs in load order, keys in order within a pack), grouped by level band as page 0 is (Baby, In-Training, Rookie,
  * Champion, Ultimate). Each band starts a new column; a column holds content_chart_rows boxes; a page holds
  * CHART_PAGE_COLUMNS columns, and the next page continues where it stops. A page exists only when it holds a box.
@@ -31,8 +31,8 @@ struct ChartInputs {
     std::function<bool(int species)> disc_art;          /* a stock species the player's disc has small art for */
 };
 
-#define CHART_STOCK_BOXES 62  /* page 0: the stock loops' i < 0x3E (game_menu.c:1979, :3394) */
-#define CHART_STOCK_ICONS 62  /* stock ids 1-62 have a stock chart icon (Ruling R7) */
+#define CHART_STOCK_BOXES 61  /* page 0: EVO_CHART_BOXES' 61 rows (the loops' 62nd box is off screen; Ruling R8) */
+#define CHART_STOCK_ICONS 61  /* stock ids 1-61 have a stock chart icon (Rulings R7, R8) */
 #define CHART_PAGE_COLUMNS 9  /* as page 0 and 1.5's page 2 (GAME.md 16.2) */
 
 /* Boxes a column of pages 1+ holds (GAME.md 16.2): 9 in a Rookie band, 8 in the others, and 8 in column 0, whose row 8

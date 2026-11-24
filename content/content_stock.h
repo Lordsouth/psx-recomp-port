@@ -19,8 +19,7 @@ struct StockCatalog {
     std::vector<int> digimon_model;
     std::vector<std::vector<uint8_t>> digimon_moves;
     /* From a disc only, for the chart layout (content_chart.h): each Digimon's level (DIGIMON_DATA +29), and the
-     * (x, y) of the 62 boxes the stock chart's loops read from EVO_CHART_BOXES (0x80124544), species i + 1 in row i.
-     * The table has 61 rows, so the 62nd is the bytes after it, (-146, -67) on the disc: off screen, no cursor cell. */
+     * (x, y) of EVO_CHART_BOXES' 61 rows (0x80124544), species i + 1 in row i. */
     std::vector<int> digimon_level;
     std::vector<std::pair<int, int>> chart_boxes;
 };

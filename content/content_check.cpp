@@ -142,7 +142,7 @@ speed = 100
 brains = 100
 
 [chart]
-icon = "stock:texture/agumon" # a .tim file in this folder, or a stock Digimon's chart icon (stock 1-62)
+icon = "stock:texture/agumon" # a .tim file in this folder, or a stock Digimon's chart icon (stock 1-61)
 hidden = false                # true: left off the evolution chart
 )";
 

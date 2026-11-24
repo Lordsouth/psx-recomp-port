@@ -6,7 +6,8 @@
 #include <map>
 
 namespace {
-constexpr int ROSTER_FIRST = 63, ROSTER_LAST = 114, STOCK_RAISED_LAST = 65;  /* 63-65 have raise data, no box */
+constexpr int ROSTER_FIRST = 63, ROSTER_LAST = 114;
+constexpr int OFF_PAGE_FIRST = CHART_STOCK_BOXES + 1, STOCK_RAISED_LAST = 65;  /* 62-65: raise data, no page-0 box */
 constexpr int RAISED_TRIGGER = 0x200;  /* hasDigimonRaised(type) is isTriggerSet(type + 0x200) (GAME.md 16.1) */
 constexpr const char* LEVELS[] = {"fresh", "in_training", "rookie", "champion", "ultimate"};
 const std::string STOCK_DIGIMON = "stock:digimon/", STOCK_TEXTURE = "stock:texture/";
@@ -102,7 +103,7 @@ std::vector<ChartBox> content_chart_layout(const ContentRegistry& reg, const Cha
         const int level = level_of(reg, key, species);
         if (level >= 1 && level <= 5 && !content_chart_hidden(reg, key)) band[level].push_back({key, species});
     };
-    for (int s = ROSTER_FIRST; s <= ROSTER_LAST; ++s) {
+    for (int s = OFF_PAGE_FIRST; s <= ROSTER_LAST; ++s) {
         const std::string key = STOCK_DIGIMON + st.digimon[s];
         if (in.roster_on || (s <= STOCK_RAISED_LAST && in.raised && in.raised(key))) add(key, s);
     }
@@ -133,14 +134,15 @@ std::vector<std::string> content_chart_lines(const ContentRegistry& reg, const C
         const int s = e.pack == "stock" ? stock_index(st, key, STOCK_DIGIMON) : -1;
         const auto it = at.find(key);
         const bool roster = s >= ROSTER_FIRST && s <= ROSTER_LAST;
-        std::string where = content_chart_hidden(reg, key) ? "hidden"
+        const std::string where = content_chart_hidden(reg, key) ? "hidden"
                             : !have_disc(st)               ? "placed only with your disc"
                             : it != at.end()   ? "page " + std::to_string(it->second->page + 1) + " column " +
                                                    std::to_string(it->second->column + 1)
-                            : roster && s <= STOCK_RAISED_LAST && !in.roster_on ? "shown once raised"
+                            : s >= OFF_PAGE_FIRST && s <= ROSTER_LAST && !level_of(reg, key, s)
+                                ? "none: its stock row has no level (an override can give it one)"
+                            : s >= OFF_PAGE_FIRST && s <= STOCK_RAISED_LAST && !in.roster_on ? "shown once raised"
                             : roster && !in.roster_on                           ? "shown with the Expanded Roster on"
                                                                                 : "none: not raisable";
-        if (it != at.end() && it->second->column < 0) where = "page 1, off screen as in the stock game";
         out.push_back(key + ": chart: " + where);
         std::string ref, warning;
         const ChartIcon icon = icon_of(reg, key, s, in, &ref, &warning);
