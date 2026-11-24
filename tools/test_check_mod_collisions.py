@@ -1,0 +1,75 @@
+"""THE INVARIANT check of check_mod_collisions.py on a tiny fake manifest pair: no disc, no decomp symbols.
+
+  python tools/test_check_mod_collisions.py
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_mod_collisions as c  # noqa: E402
+
+MANIFEST = """format_version = 14
+id = "%s"
+version = "1.0.0"
+name = "Fake"
+
+[[feature]]
+id = "f"
+name = "F"
+
+[[patch]]
+feature = "f"
+target = "main_exe"
+address = 0x%08X
+expected = "00 00 00 00"
+replace = "01 00 00 00"
+"""
+WRAP = "function override fake:wrap"
+HOOKED = {0x80100000: WRAP}
+SYMBOLS = {"main": [(0x80100000, "wrapped"), (0x80100040, "after")]}   # wrapped runs 0x80100000..0x8010003F
+
+
+class Invariant(unittest.TestCase):
+    def patches(self, pairs):
+        with tempfile.TemporaryDirectory() as d:
+            for pkg, at in pairs:
+                os.makedirs(os.path.join(d, pkg, "1.0.0"))
+                with open(os.path.join(d, pkg, "1.0.0", "manifest.toml"), "w", encoding="utf-8") as f:
+                    f.write(MANIFEST % (pkg, at))
+            return c.load_patches(True, [d])
+
+    def test_patch_inside_an_overridden_function_fails_and_outside_passes(self):
+        ranges = c.function_ranges(HOOKED, SYMBOLS)
+        self.assertEqual(ranges, [("main", 0x80100000, 0x80100040, WRAP, "wrapped")])
+        bad, ok = c.invariant_violations(self.patches([("in.mod", 0x8010003C), ("out.mod", 0x80100040)]), ranges,
+                                         None, allow=set())
+        self.assertEqual([(p["pkg"], at) for p, at, _ in bad], [("in.mod", ("main", 0x8010003C))])
+        self.assertEqual(ok, [])
+        bad, ok = c.invariant_violations(self.patches([("out.mod", 0x80100040)]), ranges, None, allow=set())
+        self.assertEqual((bad, ok), ([], []))
+
+    def test_allow_list_names_the_hook_and_the_package(self):
+        ranges = c.function_ranges(HOOKED, SYMBOLS)
+        pats = self.patches([("in.mod", 0x80100000), ("other.mod", 0x80100010)])
+        bad, ok = c.invariant_violations(pats, ranges, None, allow={(WRAP, "in.mod")})
+        self.assertEqual([p["pkg"] for p, _, _ in ok], ["in.mod"])
+        self.assertEqual([p["pkg"] for p, _, _ in bad], ["other.mod"])
+
+    def test_disc_patch_is_placed_in_its_overlay(self):
+        """A disc_user patch lands at its overlay's load address; an overlay hook counts only in its own overlay."""
+        files = [(1000 * 2048, 1000 * 2048 + 0x10000, "STD_REL.BIN"), (2000 * 2048, 2000 * 2048 + 0x10000, "VS_REL.BIN")]
+        ranges = c.function_ranges({0x8005D550: WRAP}, {"STD_REL.BIN": [(0x8005D550, "std_fn"), (0x8005D7A8, "x")],
+                                                        "VS_REL.BIN": [(0x8005D000, "vs_fn"), (0x8005E000, "y")]})
+        self.assertEqual(ranges, [("STD_REL.BIN", 0x8005D550, 0x8005D7A8, WRAP, "std_fn")])
+        std = {"target": "disc_user", "lo": 1000 * 2048 + 0x8005D5B0 - 0x80052AE0, "pkg": "p", "feature": "f"}
+        vs = dict(std, lo=2000 * 2048 + 0x8005D5B0 - 0x80052AE0)
+        for p in (std, vs):
+            p["hi"] = p["lo"] + 4
+        bad, _ = c.invariant_violations([std, vs], ranges, files, allow=set())
+        self.assertEqual([at for _, at, _ in bad], [("STD_REL.BIN", 0x8005D5B0)])
+
+
+if __name__ == "__main__":
+    unittest.main()

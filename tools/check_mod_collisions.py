@@ -14,15 +14,26 @@ construction and are not collisions. Packages that are never shipped (the
 generated Vice manifest, which the packager purges) are skipped by default
 because a collision there cannot reach a player.
 
+THE INVARIANT (docs/INTERNALS.md 3.6). No guarded patch may land inside a function a mod replaces or overrides: a
+function override, a replace hook, or an exit hook's body (the interpreter calls neither hook, a shard holding an
+exit hook cannot link, and a patched function is refused by native dispatch). The second check walks the same
+manifests against every hooked function (gen_content_core.hooked_functions: game.toml's exit and replace hooks and
+every override a port source registers), each running to the next symbol of the main executable's or its overlay's
+decomp symbol file. A disc_user patch is placed through the disc's file table. A wrap that calls the original
+(func_override_call_original) runs the patched body itself and may be allow-listed in ALLOW, each entry with why.
+
   py -3.12 tools/check_mod_collisions.py           # shipped packages only
   py -3.12 tools/check_mod_collisions.py --all     # include non-shipped ones
 """
+import bisect
 import glob
 import os
+import re
 import sys
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 SEARCH = [
     os.path.join(ROOT, "mods", "preloaded", "packages"),
@@ -41,9 +52,19 @@ GIVES_WAY = {}        # "pkg/original" -> what its edition requires: while that 
 CONFLICTS = {}        # "pkg/feature" -> its feature conflicts (symmetric in the runtime: features_conflict)
 
 
-def load_patches(include_all):
+MAIN_BASE = 0x80090000   # SLUS_010.32 file offset 0 (its header) sits at 0x80090000, its code at 0x80090800
+# (hooked function's why, patching package): allowed hits of THE INVARIANT.
+ALLOW = {
+    # STD_renderBracketDigimon: dw.content's override lends a pack Digimon's model type and calls the original
+    # (func_override_call_original, content_assets.cpp ov_bracket) or declines, so the roster's guarded edits inside
+    # it always run, in its stock body.
+    ("function override dw.content:bracket", "dw.vanilla.roster"),
+}
+
+
+def load_patches(include_all, search=SEARCH):
     out = []
-    for base in SEARCH:
+    for base in search:
         for mf in glob.glob(os.path.join(base, "*", "*", "manifest.toml")):
             with open(mf, "rb") as f:
                 m = tomllib.load(f)
@@ -103,9 +124,100 @@ def mutually_exclusive(a, b):
     return any(wa[k] != wb[k] for k in set(wa) & set(wb))
 
 
+def read_symbols(path):
+    out = []
+    for line in open(path, encoding="utf-8"):
+        m = re.match(r"\s*(\w+)\s*=\s*(0x[0-9A-Fa-f]+)", line)
+        if m:
+            out.append((int(m.group(2), 16), m.group(1)))
+    return sorted(out)
+
+
+def function_ranges(hooked, symbols):
+    """[(where, start, end, why, name)]: each hooked function (start: why) as a range to the next symbol of the file it
+    is in. symbols: {"main" or an overlay file name: [(address, name)] sorted}. An overlay address is placed in every
+    overlay whose symbols start a function there (BTL, STD and VS share a base)."""
+    out = []
+    for start, why in sorted(hooked.items()):
+        for where, syms in symbols.items():
+            addrs = [a for a, _ in syms]
+            i = bisect.bisect_right(addrs, start)
+            if where == "main" and start < MAIN_BASE or where != "main" and (not i or addrs[i - 1] != start):
+                continue
+            if i < len(addrs):
+                out.append((where, start, addrs[i], why, syms[i - 1][1] if i else "?"))
+    return out
+
+
+def place(p, files):
+    """(where, address) of a patch: main_exe by address; disc_user through files [(start, end, name)] of the disc, into
+    SLUS_010.32 or an overlay at its load address. None for a patch no function holds (data files), or no disc."""
+    if p["target"] == "main_exe":
+        return "main", p["lo"]
+    if p["target"] != "disc_user" or files is None:
+        return None
+    from mips_reloc import OVL_BASES
+    i = bisect.bisect_right([f[0] for f in files], p["lo"]) - 1
+    if i < 0 or p["lo"] >= files[i][1]:
+        return None
+    start, _end, name = files[i]
+    if name == "SLUS_010.32":
+        return "main", MAIN_BASE + p["lo"] - start
+    return (name, OVL_BASES[name] + p["lo"] - start) if name in OVL_BASES else None
+
+
+def invariant_violations(patches, ranges, files, allow=ALLOW):
+    """(violations, allowed): [(patch, (where, address), range)] for each guarded patch overlapping a hooked range."""
+    bad, ok = [], []
+    for p in patches:
+        at = place(p, files)
+        if not at:
+            continue
+        for r in ranges:
+            if r[0] == at[0] and at[1] < r[2] and at[1] + (p["hi"] - p["lo"]) > r[1]:
+                ((ok if (r[3], p["pkg"]) in allow else bad)).append((p, at, r))
+    return bad, ok
+
+
+def check_invariant(patches):
+    """THE INVARIANT over the shipped manifests: 0 when it holds, 1 on a violation; SKIPPED (0) without the decomp
+    symbols, and disc_user patches unchecked without the disc."""
+    import gen_content_core
+    dec = os.path.dirname(gen_content_core.SYMBOLS)
+    if not os.path.exists(gen_content_core.SYMBOLS):
+        print("THE INVARIANT: SKIPPED, no decomp symbols at %s" % dec)
+        return 0
+    symbols = {"main": read_symbols(gen_content_core.SYMBOLS)}
+    for p in glob.glob(os.path.join(dec, "symbols_*.txt")):
+        symbols[os.path.basename(p)[8:-4].upper() + "_REL.BIN"] = read_symbols(p)
+    ranges = function_ranges(gen_content_core.hooked_functions(), symbols)
+    files, disc = None, os.path.join(ROOT, "disc", "Digimon World (USA).bin")
+    try:
+        from dw_tables import Disc
+        if os.path.exists(disc):
+            files = sorted((lba * 2048, lba * 2048 + size, n) for n, (lba, size) in Disc(disc).files.items())
+    except Exception as e:                  # an unreadable disc: the overlay half is skipped, said below
+        print("THE INVARIANT: the disc cannot be read (%r)" % (e,))
+    bad, ok = invariant_violations(patches, ranges, files)
+    print("THE INVARIANT: %d guarded patches against %d hooked function ranges%s" % (
+        len(patches), len(ranges), "" if files else "; disc_user patches SKIPPED (no disc at %s)" % disc))
+    for p, (where, va), r in ok:
+        print("  allowed: %s / %s 0x%08X in %s %s (%s)" % (p["pkg"], p["feature"], va, where, r[4], r[3]))
+    if not bad:
+        print("OK: no guarded patch lands inside a replaced or overridden function." if files else
+              "OK for main_exe patches only.")
+        return 0
+    print("\n%d VIOLATION(S) of THE INVARIANT:" % len(bad))
+    for p, (where, va), r in bad:
+        print("  %s / %s 0x%08X in %s %s 0x%08X..0x%08X (%s)" % (p["pkg"], p["feature"], va, where, r[4], r[1],
+                                                                 r[2] - 1, r[3]))
+    return 1
+
+
 def main():
     include_all = "--all" in sys.argv
     patches = load_patches(include_all)
+    inv = check_invariant(patches)
     by_target = {}
     for p in patches:
         by_target.setdefault(p["target"], []).append(p)
@@ -132,7 +244,7 @@ def main():
               % len(benign))
     if not blockers:
         print("OK: no co-enablable feature writes the same byte differently.")
-        return 0
+        return inv
     print("\n%d COLLISION(S) -- enabling both features rejects the WHOLE mod "
           "plan:" % len(blockers))
     for lo, hi, a, b in blockers:
