@@ -696,8 +696,8 @@ void content_activate() {
         char path[1024] = {0};
         psx_mod_current_resource_path("packs", path, sizeof path);
         ContentReport rep;
-        rep.stock_source = source;
         content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep);
+        rep.stock_source = source;  /* after the load, which starts the report afresh */
         std::string edges;
         build_slots(&edges);
         content_assets_activate(&g_stock, &g_reg, path);
