@@ -25,6 +25,7 @@ std::vector<std::string> key_names(const char* const* names, size_t n) {
 constexpr uint32_t EXE_BASE = 0x80090000;    /* SLUS_010.32 file offset 0 (dw_tables.Disc.ex) */
 constexpr uint32_t DIGIMON_DATA = 0x8012CEB4, DIGIMON_STRIDE = 52, N_DIGIMON = 180;
 constexpr uint32_t MOVE_NAMES = 0x80126054, N_MOVES = 122;
+constexpr uint32_t MMD_NAMES = 0x8011D19C;  /* char*[180], PTR_DIGIMON_FILE_NAMES (gen_content_core.py) */
 
 uint32_t u32(const std::string& b, size_t at) {
     uint32_t v = 0;
@@ -58,6 +59,26 @@ void content_stock_build(const char* const* digimon, size_t n_digimon, const cha
         for (const char* type : {"digimon", "texture", "voice"}) out->keys.insert("stock:" + std::string(type) + "/" + n);
     for (const std::string& n : out->moves) out->keys.insert("stock:move/" + n);
     for (const std::string& n : out->models) out->keys.insert("stock:model/" + n);
+}
+
+int content_mmd_move_slots(const uint8_t* mmd, size_t size) {
+    const auto word = [&](size_t at) {
+        return (uint32_t)mmd[at] | (uint32_t)mmd[at + 1] << 8 | (uint32_t)mmd[at + 2] << 16 | (uint32_t)mmd[at + 3] << 24;
+    };
+    if (!mmd || size < 8) return -1;
+    const uint32_t table = word(4);
+    if (table % 4 || table >= size) return -1;
+    size_t end = size;  /* where the lowest non-zero entry seen so far points */
+    size_t at = table;
+    for (; at + 4 <= end; at += 4) {
+        const uint32_t e = word(at);
+        if (e && e < end - table) {
+            if (table + e <= at) return -1;  /* an entry pointing into the table */
+            end = table + e;
+        }
+    }
+    const int entries = (int)((at - table) / 4);
+    return entries >= 0x2E ? entries - 0x2E : -1;
 }
 
 int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* out, std::string* error) {
@@ -108,6 +129,7 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
         return s.substr(0, s.find('\0'));
     };
     std::vector<std::string> digimon, moves, models;
+    std::vector<std::pair<uint32_t, uint32_t>> extents;
     for (uint32_t i = 0; i < N_DIGIMON; ++i) digimon.push_back(cstr(DIGIMON_DATA + i * DIGIMON_STRIDE, 20));
     for (uint32_t i = 0; i < N_MOVES; ++i) {
         const uint32_t at = MOVE_NAMES + i * 4 - EXE_BASE;
@@ -116,7 +138,7 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
     }
     for (const auto& kv : files)
         if (kv.first.size() > 4 && kv.first.compare(kv.first.size() - 4, 4, ".MMD") == 0)
-            models.push_back(kv.first.substr(0, kv.first.size() - 4));  /* map order: sorted */
+            models.push_back(kv.first.substr(0, kv.first.size() - 4)), extents.push_back(kv.second);  /* sorted */
     const auto ptrs = [](const std::vector<std::string>& v) {
         std::vector<const char*> p;
         for (const std::string& s : v) p.push_back(s.c_str());
@@ -124,5 +146,14 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
     };
     const auto d = ptrs(digimon), m = ptrs(moves), o = ptrs(models);
     content_stock_build(d.data(), d.size(), m.data(), m.size(), o.data(), o.size(), out);
+    out->model_extents = extents;
+    for (uint32_t i = 0; i < N_DIGIMON; ++i) {
+        const uint32_t at = MMD_NAMES + i * 4 - EXE_BASE;
+        const std::string name = upper(at + 4 <= exe.size() ? cstr(u32(exe, at), 16) : "");
+        const auto it = std::find(models.begin(), models.end(), name);
+        out->digimon_model.push_back(name.empty() || it == models.end() ? -1 : (int)(it - models.begin()));
+        const size_t mv = DIGIMON_DATA + i * DIGIMON_STRIDE + 35 - EXE_BASE;
+        out->digimon_moves.emplace_back(exe.begin() + mv, exe.begin() + mv + 16);
+    }
     return 0;
 }

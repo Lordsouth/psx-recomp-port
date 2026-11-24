@@ -30,6 +30,10 @@ void content_assets_activate(const StockCatalog* stock, const ContentRegistry* r
 bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentValue* texture, const ContentValue* voice,
                          std::string* why, std::vector<std::string>* later);
 
+/* How many moves e can use (content_mmd_move_slots of the model it is drawn with): its model field's (a stock:model key's
+ * lender, or a pack file), else stock Digimon stock_id's own model. -1 when it cannot be read. Emulation thread. */
+int content_lender_move_slots(int stock_id, const ContentEntry* e, const ContentValue* model);
+
 /* The debug map record (`content slot place`): from the next map load on, species `from`'s map records,
  * LOAD_DIGIMON and SET_DIGIMON become value `to`. from < 0: off. Emulation thread only. */
 void content_assets_place(int32_t from, int32_t to);

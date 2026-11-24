@@ -209,9 +209,10 @@ struct Write {
 
 /* Fields of one Digimon as byte writes into the rows of `id`, or a refusal: a stock Digimon's overrides, or a slot's
  * whole entry. The merged row is checked here: the loader checked each field alone (docs/INTERNALS.md 3.6, Task 3).
- * Evolution fields are skipped (the callers apply them). */
+ * Evolution fields are skipped (the callers apply them). move_slots: the moves its model has animations for
+ * (content_lender_move_slots, -1 unknown); moves past them are dropped (the finisher kept last) and named in *dropped. */
 bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::vector<std::string>* later,
-                std::string* why) {
+                std::string* why, int move_slots = -1, std::string* dropped = nullptr) {
     const uint32_t row = A + CONTENT_OFF_DIGIMON_DATA + id * DD_ROW;
     const ContentValue* moves = nullptr;
     const ContentValue* finisher = nullptr;
@@ -282,6 +283,18 @@ bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::v
         if (list.size() + (fin >= 0) > 16)
             return *why = std::to_string(list.size()) + " moves plus the finisher is more than the game's 16-entry "
                           "move list", false;
+        /* An equipped move n plays the model's animation 0x2E + n (GAME.md 11.2): past the model's table it would
+         * read the first animation's bytes as an offset. Those moves are dropped, not the whole entry. */
+        if (move_slots >= 0 && list.size() + (fin >= 0) > (size_t)move_slots) {
+            const size_t keep = (size_t)std::max(0, move_slots - (fin >= 0));
+            std::string names;
+            for (size_t i = keep; i < list.size(); ++i) names += (names.empty() ? "" : ", ") + std::to_string(list[i]);
+            if (dropped)
+                *dropped = "moves: its model has animations for " + std::to_string(move_slots) + " moves; dropped " +
+                           names + (fin >= 0 && move_slots == 0 ? " and the finisher" : "");
+            list.resize(keep);
+            if (move_slots == 0) fin = -1;
+        }
         std::vector<uint8_t> b(16, 0xFF);
         for (size_t i = 0; i < list.size(); ++i) b[i] = (uint8_t)list[i];
         if (fin >= 0) b[list.size()] = (uint8_t)fin;
@@ -395,8 +408,15 @@ bool fill_slot(uint32_t v, const ContentEntry& e, std::string* why) {
         rest.erase("texture");
         rest.erase("voice");
         std::vector<Write> w;
-        if (!plan_entry(rest, v, &w, &later, why)) return false;
+        std::string dropped;
+        const int slots = all.count("moves") || all.count("finisher")
+                              ? content_lender_move_slots(-1, &e, field(all, "model")) : -1;
+        if (!plan_entry(rest, v, &w, &later, why, slots, &dropped)) return false;
         apply(w);
+        if (!dropped.empty()) {
+            psx_mod_counter_add("content.moves_dropped", 1);
+            plan_log("WARNING: " + e.key + ": " + dropped);
+        }
 
         uint8_t req[28];
         std::memset(req, 0xFF, 26);
@@ -511,11 +531,13 @@ std::vector<std::string> apply_overrides() {
         }
         std::vector<Write> w;
         std::vector<std::string> later;
-        std::string why;
+        std::string why, dropped;
         Fields f;
         for (const auto& [name, ov] : e.overrides) f[name] = &ov.value;
         try {
-            if (!plan_entry(f, (uint32_t)id, &w, &later, &why)) {
+            const int slots = f.count("moves") || f.count("finisher")
+                                  ? content_lender_move_slots(id, &e, field(f, "model")) : -1;
+            if (!plan_entry(f, (uint32_t)id, &w, &later, &why, slots, &dropped)) {
                 lines.push_back("refused: " + key + ": " + why + "; nothing of it applied: " + who);
                 psx_mod_counter_add("content.override_refused", 1);
                 continue;
@@ -532,6 +554,7 @@ std::vector<std::string> apply_overrides() {
             continue;
         }
         lines.push_back("applied: " + key + ": " + who);
+        if (!dropped.empty()) lines.push_back("warning: " + key + ": " + dropped);
         for (const std::string& l : later) lines.push_back("not applied yet: " + key + " " + l);
         if (f.count("evolution.from") || f.count("evolution.into"))
             lines.push_back("note: " + key + " evolution.from and evolution.into add registry candidates; its stock "

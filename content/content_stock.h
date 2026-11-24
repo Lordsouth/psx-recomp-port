@@ -12,7 +12,19 @@ struct StockCatalog {
     std::vector<std::string> moves;    /* key names by id: stock:move/<name> */
     std::vector<std::string> models;   /* stock:model/<name>, the MMD base names, sorted */
     std::set<std::string> keys;        /* every stock key */
+    /* From a disc only (empty from the committed names), for content_check's move-count check (docs/CONTENT.md,
+     * "Moves and a borrowed model"): each models[i]'s file extent (lba, bytes), and each Digimon's model as an index
+     * into models (MMD_NAMES, -1 none) and its 16 move-list bytes (DIGIMON_DATA +35). */
+    std::vector<std::pair<uint32_t, uint32_t>> model_extents;
+    std::vector<int> digimon_model;
+    std::vector<std::vector<uint8_t>> digimon_moves;
 };
+
+/* How many move slots a model's animation table holds: its entries less the 0x2E before the first move (GAME.md
+ * 11.2). The table's offset is the file's second word; its entries are offsets from the table, and the table ends
+ * where the lowest non-zero one points (the first animation's data follows it). -1 when the bytes are not such a
+ * file. An equipped move n plays animation 0x2E + n, so a move list longer than this reads past the table. */
+int content_mmd_move_slots(const uint8_t* mmd, size_t size);
 
 /* The one naming rule, which every filler uses, so the host and the game agree. A name is lowercased with every
  * character outside a-z and 0-9 turned into '_'. A name already taken by a lower id, or an empty one, gets "_<id>".
@@ -31,6 +43,8 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
 /* Host only (content_disc.cpp; the plugin does not link it): content_stock_from_iso over a MODE2/2352 .bin image.
  * Returns 0, or -1 with *error set. */
 int content_stock_from_disc(const char* bin_path, StockCatalog* out, std::string* error);
+/* Host only (content_disc.cpp): `size` bytes from sector lba of a MODE2/2352 .bin image (a model_extents entry). */
+bool content_disc_read(const char* bin_path, uint32_t lba, uint32_t size, std::vector<uint8_t>* out);
 
 /* Host only (content_disc.cpp): the catalog from content_stock_names.inc, the USA names tools/gen_stock_keys.py
  * committed. A reference and a fallback for content_check; the game reads its own disc instead. */

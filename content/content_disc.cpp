@@ -5,6 +5,7 @@
 
 #include "content_stock_names.inc"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -12,6 +13,16 @@ void content_stock_committed(StockCatalog* out) {
 #define N(a) (sizeof(a) / sizeof((a)[0]))
     content_stock_build(STOCK_DIGIMON, N(STOCK_DIGIMON), STOCK_MOVES, N(STOCK_MOVES), STOCK_MODELS, N(STOCK_MODELS), out);
 #undef N
+}
+
+bool content_disc_read(const char* bin_path, uint32_t lba, uint32_t size, std::vector<uint8_t>* out) {
+    std::ifstream f(std::filesystem::u8path(bin_path), std::ios::binary);
+    out->assign(size, 0);
+    for (uint32_t done = 0; f && done < size; done += 2048) {
+        f.seekg((std::streamoff)(lba + done / 2048) * 2352 + 24);
+        f.read((char*)out->data() + done, std::min<uint32_t>(2048, size - done));
+    }
+    return (bool)f;
 }
 
 int content_stock_from_disc(const char* bin_path, StockCatalog* out, std::string* error) {

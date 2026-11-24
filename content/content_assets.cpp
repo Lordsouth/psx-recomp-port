@@ -413,6 +413,20 @@ bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentVal
     return true;
 }
 
+int content_lender_move_slots(int stock_id, const ContentEntry* e, const ContentValue* model) try {
+    std::vector<uint8_t> b;
+    bool ok;
+    if (is(model, STOCK_MODEL))
+        ok = stock_model(model_donor(model->as_string().str.substr(STOCK_MODEL.size())), &b);
+    else if (model && model->is_string() && e)
+        ok = read_pack_file(*e, "model", model->as_string().str, &b);
+    else
+        ok = stock_model(stock_id, &b);
+    return ok ? content_mmd_move_slots(b.data(), b.size()) : -1;
+} catch (...) {
+    return -1;
+}
+
 void content_assets_place(int32_t from, int32_t to) {
     g_place_from = from < 0 ? -1 : from;
     g_place_to = to;

@@ -165,7 +165,8 @@ static fs::path default_disc(const char* argv0) {
 
 /* The stock catalog: from --disc, else the default disc when it exists, else the committed name list (*source says
  * which). False only for a disc that cannot be read (message printed). */
-static bool stock_catalog(const char* disc, const char* argv0, StockCatalog* out, std::string* source) {
+static bool stock_catalog(const char* disc, const char* argv0, StockCatalog* out, std::string* source,
+                          std::string* bin = nullptr) {
     std::error_code ec;
     const fs::path path = disc ? fs::u8path(disc) : default_disc(argv0);
     if (!disc && !fs::exists(path, ec)) {
@@ -175,9 +176,61 @@ static bool stock_catalog(const char* disc, const char* argv0, StockCatalog* out
     }
     const auto u8 = path.u8string();
     std::string error;
+    if (bin) *bin = std::string(u8.begin(), u8.end());
     if (content_stock_from_disc(std::string(u8.begin(), u8.end()).c_str(), out, &error) == 0) return true;
     std::fprintf(stderr, "content_check: %s\n", error.c_str());
     return false;
+}
+
+/* With a disc: each Digimon whose merged move list (moves, then the finisher) is longer than its model has animations
+ * for (content_mmd_move_slots), as the game drops those moves when it writes the row (docs/CONTENT.md, "Moves and a
+ * borrowed model"; dw_content.cpp plan_entry). */
+static void check_move_slots(const std::string& bin, const StockCatalog& st, const ContentRegistry& reg,
+                             const fs::path& packs) {
+    if (bin.empty() || st.model_extents.size() != st.models.size()) return;
+    for (const auto& [key, e] : reg.entries) {
+        if (std::string(e.type->type) != "digimon") continue;
+        const ContentFields f = content_fields(e);
+        const ContentValue* moves = content_field(f, "moves");
+        const ContentValue* finisher = content_field(f, "finisher");
+        const ContentValue* model = content_field(f, "model");
+        int id = -1;
+        if (e.pack == "stock") {
+            const std::string name = key.substr(key.find('/') + 1);
+            for (size_t i = 0; i < st.digimon.size(); ++i)
+                if (st.digimon[i] == name) id = (int)i;
+            if (id < 0 || (size_t)id >= st.digimon_moves.size() || (!moves && !finisher)) continue;
+        }
+        size_t n = moves ? moves->as_array().size() : 0;
+        bool fin = finisher != nullptr;
+        if (id >= 0) {  /* a stock Digimon: its own list with the overridden parts replaced */
+            const auto& b = st.digimon_moves[id];
+            size_t own = 0;
+            while (own < 16 && b[own] != 0xFF) ++own;
+            const bool own_fin = own && b[own - 1] >= 0x3A && b[own - 1] <= 0x70;
+            if (!moves) n = own - own_fin;
+            fin = fin || own_fin;
+        }
+        std::vector<uint8_t> bytes;
+        const std::string sm = "stock:model/";
+        const std::string m = model && model->is_string() ? model->as_string().str : "";
+        int mi = -1;
+        if (!m.compare(0, sm.size(), sm)) {
+            for (size_t i = 0; i < st.models.size(); ++i)
+                if (st.models[i] == m.substr(sm.size())) mi = (int)i;
+        } else if (!m.empty()) {
+            std::ifstream in(packs / fs::u8path(content_asset_folder(reg, e, "model")) / fs::u8path(m), std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        } else if (id >= 0 && (size_t)id < st.digimon_model.size()) {
+            mi = st.digimon_model[id];
+        }
+        if (mi >= 0) content_disc_read(bin.c_str(), st.model_extents[mi].first, st.model_extents[mi].second, &bytes);
+        const int slots = content_mmd_move_slots(bytes.data(), bytes.size());
+        if (slots < 0 || n + fin <= (size_t)slots) continue;
+        std::printf("warning: %s: moves: its model has animations for %d moves, but it lists %zu%s; the game drops the "
+                    "moves past %d%s\n", key.c_str(), slots, n, fin ? " and the finisher" : "",
+                    std::max(0, slots - (int)fin), fin && slots ? " and keeps the finisher last" : "");
+    }
 }
 
 static void key_table(const char* type, const std::vector<std::string>& names) {
@@ -239,7 +292,8 @@ int main(int argc, char** argv) {
     if (cmd == "check" && argc == 3) {
         StockCatalog stock;
         std::string source;
-        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        std::string bin;
+        if (!stock_catalog(disc, argv[0], &stock, &source, &bin)) return 2;
         if (!source.empty()) std::fprintf(stderr, "content_check: using %s\n", source.c_str());
         ContentRegistry reg;
         ContentReport report;
@@ -249,6 +303,7 @@ int main(int argc, char** argv) {
         for (const ContentProblem& p : report.problems) std::printf("%s\n", content_problem_text(p).c_str());
         for (const ContentProblem& p : report.conflicts) std::printf("%s\n", content_problem_text(p).c_str());
         for (const ContentProblem& p : report.warnings) std::printf("warning: %s\n", content_problem_text(p).c_str());
+        check_move_slots(bin, stock, reg, fs::u8path(std::string(dir.begin(), dir.end())));
         size_t cap = 1 << 20;
 #ifdef CONTENT_TEST_TYPES
         if (const char* c = std::getenv("CONTENT_REPORT_CAP")) cap = (size_t)std::strtoul(c, nullptr, 10);
