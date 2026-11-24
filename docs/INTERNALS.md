@@ -1828,9 +1828,13 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `CONTENT_RECORD_MAX_BYTES` 2 MiB and `CONTENT_RECORD_FILE_ITEMS` 16,384 (the pack files' depth and list caps kept):
   fifteen slots of four worst-case entries (`CONTENT_RECORD_PER_SLOT`: a slot keeps its three newest other entries,
   so up to three failed card writes in a row keep the card's save; a fourth loses the oldest; 64 packs with
-  64-character ids, 128-character keys, 40 registrations, 128 variables) are 1,591,567 B and 15,182 entries, read
-  and written back in 0.3 s (`test_content_check.py`
-  `test_worst_full_card_round_trips`). Every field is checked; a file past a cap, not TOML, of another format or with
+  64-character ids, 128-character keys, 40 registrations, 128 variables) are 1,591,567 B and 15,182 entries; one
+  parse of that file takes 0.3 s (`test_content_check.py` `test_worst_full_card_round_trips`). A whole save on that
+  card, measured 2026-11-24 through `content_check_test` (`record-load` for `content_save_remap`'s read at the
+  checksum call, `record-add` for `content_save_record`: the record read, the new text parsed back, two durable
+  writes), costs 0.84 s on the emulation thread (it was 1.33 s before `content_record_save` stopped re-parsing a
+  record or `.bak` that holds exactly the text of the entries just read from it). A Continue reads it at each of the
+  two compares and at the load: about 0.9 s on such a card. Real cards are far smaller. Every field is checked; a file past a cap, not TOML, of another format or with
   any bad entry is unreadable as a whole. Written whole to `.tmp`, flushed and closed (and parsed back first), then
   renamed over the old file. Move slots from a record go into guest memory only when they are 0x2E-0x3D or 0xFF.
 - **An unreadable record is never written over**: the other slots' keys are in it. A save then writes no entry (an

@@ -192,8 +192,9 @@ Record read_record(const std::string& path) {
 /* Flushed to the disk and moved over the old file, then <record>.bak refreshed to it (content_record_save). A backup
  * that could not be refreshed (an unreadable one with no free name to move it to, say) is an ERROR, though the record
  * itself landed. */
-bool write_record(const std::string& path, const std::vector<Entry>& entries, std::string* why) {
-    if (!content_record_save(path, entries, why)) return false;
+bool write_record(const std::string& path, const std::vector<Entry>& entries, std::string* why,
+                  const std::vector<Entry>* read) {
+    if (!content_record_save(path, entries, why, read)) return false;
     if (!why->empty()) say("ERROR: the content record " + path + " was written, but " + *why);
     return true;
 }
@@ -429,7 +430,7 @@ void content_save_record(uint32_t ra) {
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)e.checksum);
     std::string why;
-    if (!write_record(path, keep, &why)) {
+    if (!write_record(path, keep, &why, &all)) {
         say("ERROR: the content record " + path + " could not be written (" + why + "): slot " +
             std::to_string(e.slot) + " loads with its stand-ins");
         psx_mod_counter_add("content.save.unrecorded", 1);

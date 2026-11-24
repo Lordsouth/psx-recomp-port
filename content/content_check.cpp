@@ -335,8 +335,9 @@ int main(int argc, char** argv) {
         e.packs = {"dw.test 1.0.0"};
         e.partner.key = "dw.test:digimon/tester";
         e.partner.stand_in = 3;
+        const std::vector<RecordEntry> read = entries;  /* as content_save_record passes what it read */
         entries = content_record_add(entries, e);
-        if (!content_record_save(argv[2], entries, &err)) return std::printf("not saved: %s\n", err.c_str()), 1;
+        if (!content_record_save(argv[2], entries, &err, &read)) return std::printf("not saved: %s\n", err.c_str()), 1;
         return std::printf("saved %zu\n", entries.size()), 0;
     }
 #endif

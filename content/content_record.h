@@ -67,8 +67,10 @@ bool content_record_load(const std::string& path, std::vector<RecordEntry>* out,
  * and cannot be read (never written over). The text goes to <path>.tmp, flushed to the disk, and is moved over path;
  * once it has landed <path>.bak is refreshed to the same text the same way (a .bak that does not read is first moved
  * aside to <path>.bak.unreadable, never written over). A crash or power loss leaves the old record or the new one.
- * True when the record landed; *why then says when its backup could not be refreshed (else empty). */
-bool content_record_save(const std::string& path, const std::vector<RecordEntry>& entries, std::string* why);
+ * True when the record landed; *why then says when its backup could not be refreshed (else empty). read: the entries
+ * the caller has just read from path, when it has: a file (or .bak) holding exactly their text is not parsed again. */
+bool content_record_save(const std::string& path, const std::vector<RecordEntry>& entries, std::string* why,
+                         const std::vector<RecordEntry>* read = nullptr);
 /* Writes entries to path as a file of their own (the side file beside an unreadable record), no .bak: a file already
  * there holding other text, readable or not, is moved aside first as content_record_load moves a record, never
  * written over; the same text again leaves it as it is. False with *why when it could not be moved or written. */

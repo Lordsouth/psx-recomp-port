@@ -304,16 +304,25 @@ int readable(const std::string& f, std::string* text, std::string* err) {
 }
 }  // namespace
 
-bool content_record_save(const std::string& path, const std::vector<RecordEntry>& entries, std::string* why) try {
-    std::string t, old, err;
+bool content_record_save(const std::string& path, const std::vector<RecordEntry>& entries, std::string* why,
+                         const std::vector<RecordEntry>* read) try {
+    std::string t, old, bold, err;
     if (!record_bytes(entries, &t, why)) return false;
-    if (!readable(path, &old, &err)) return *why = "it cannot be read (" + err + "): it is never written over", false;
+    /* A file holding exactly the text of the entries the caller just read from it reads (that is how they were read),
+     * so it is not parsed again; nor is a .bak holding the record's text (a full card's record parses in ~0.3 s). */
+    std::vector<RecordEntry> unused;
+    const int got = slurp(fs::u8path(path), &old);
+    if (got && !(got == 1 && read && old == content_record_text(*read)) && !parse_file(got, old, &unused, &err))
+        return *why = "it cannot be read (" + err + "): it is never written over", false;
     if (!replace_durable(fs::u8path(path), t, why)) return false;
     /* Landed: the backup becomes the same record, so a record lost later falls back to the newest keys. A backup that
      * does not read is moved aside first, never written over. */
     why->clear();
     const std::string bak = path + ".bak";
-    if (!readable(bak, &old, &err) && move_aside(bak, &err).empty())
+    const int bgot = slurp(fs::u8path(bak), &bold);
+    const bool bak_reads =  /* the record's text read above (matched or parsed) needs no second parse */
+        !bgot || (bgot == 1 && got == 1 && bold == old) || parse_file(bgot, bold, &unused, &err);
+    if (!bak_reads && move_aside(bak, &err).empty())
         return *why = "its unreadable backup could not be moved aside (" + err + "), so it was not refreshed", true;
     if (!replace_durable(fs::u8path(bak), t, &err)) *why = "its backup could not be refreshed (" + err + ")";
     return true;
