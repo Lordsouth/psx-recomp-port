@@ -2042,8 +2042,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - `verify_roster_moves.py`: a battle is already under way when the tool looks (two probes: state 1 before its
     approach loop ran), so it waited for the intro (state 2) and caught the ending instead. "The fight is on" is now
     state 1 on two reads 0.5 s apart. What starts the battle that early (a wild Digimon's chase or the settle loop's
-    own presses) is not traced; the harness's warp and win paths changed since the tool last passed (e.g. `3073b71`,
-    `8c26de1`).
+    own presses) is not traced, but it is not Part 1's: the Part 1 base (port `4c8ad51`, framework `36f4ad56`, built in
+    its own worktree, run with its own tools) fails the old check the same way and logs the same states (state 1 from
+    the first look for about 15 s, then the ending, then the field).
   - `verify_evoguide.py --phase idle` copies the unticked run's slot under the ticked plan's name (Ruling K above).
   - `verify_disc_patches.find_disc` reads the image a `.cue` names (§7.3), which also fixed `gen_qol_mods.py --check`.
 

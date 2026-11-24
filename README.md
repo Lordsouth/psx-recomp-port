@@ -368,8 +368,8 @@ game is exactly the original.
   `content_check new my.pack my.pack` writes a template to start from.
 - **Saves stay safe:** the memory card only ever holds stock Digimon (a pack Digimon
   is saved as a stand-in, and a `card1.content.toml` beside the card remembers it),
-  so a card always loads without the pack. A save whose partner needs a missing pack
-  does not load until the pack is back, and nothing is changed.
+  so the card still loads in an unmodded game. In this game, a save whose partner
+  needs a missing pack does not load until the pack is back, and nothing is changed.
 - **Not yet:** models of a pack's own (they load but are not drawn), a pack
   Digimon's own battle-banner name (it shows the lender's), items and maps (later
   parts of the plan in CONTENT.md). Not on Digimon World 1.5.
