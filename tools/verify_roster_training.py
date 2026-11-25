@@ -259,7 +259,7 @@ def main():
                   % (tag, ov, resident_word, sites))
             check(frame > 0, "%s: relocated entry anim 0x%02X frame %d (non-zero, so the hit state can advance)"
                   % (tag, anim, frame))
-        seen, parked, done, end = [], None, False, g.d.frame() + 9000
+        seen, parked, done, ended, end = [], None, False, None, g.d.frame() + 9000
         while g.d.frame() < end:
             st, tk, cnt = i8(blk["state"]), i16(blk["ticks"]), i16(blk["anim"])
             if not seen or seen[-1] != st:
@@ -268,9 +268,13 @@ def main():
             if st in (2, 7) and cnt > 127:              # past any s8 frame byte: parked
                 parked = (st, cnt, tk)
                 break
-            if 6 in seen and st == 0 and u8(TAMER_STATE) == 0:    # state 6 hands control back and resets to 0
-                done = True
-                break
+            if st == 0 and u8(TAMER_STATE) == 0:        # state 6 hands control back and resets to 0
+                if 6 in seen:
+                    done, ended = True, "saw 6"
+                    break
+                if 5 in seen and i16(OFF_STAT) > off0:  # a state 6 shorter than one sample (Machinedramon): only with
+                    done, ended = True, "5->0 idle"     # the gains applied, so a session that did nothing never passes
+                    break
             if st == 4:
                 g.route("4:cross,8:none")              # the results box: CROSS applies the gains at once
             else:
@@ -279,11 +283,11 @@ def main():
         shot("map%d_type%d" % (row, ptype))
         check(parked is None, "%s: never parked in a hit state (states %s)%s"
               % (tag, seen, "" if parked is None else ": PARKED in state %d, counter %d, ticks %d" % parked))
-        check(done and ticks_seen >= 1200, "%s: session ran its full 1200 ticks (reached %d) and handed control back"
-              % (tag, ticks_seen))
+        check(done and ticks_seen >= 1200, "%s: session ran its full 1200 ticks (reached %d) and handed control back "
+              "(ended: %s)" % (tag, ticks_seen, ended or "not seen"))
         check(off1 > off0, "%s: Offense %d -> %d (+%d)" % (tag, off0, off1, off1 - off0))
         results.append(dict(map=row, overlay=ov, type=ptype, name=name, reached=how, entry=[anim, frame],
-                            states=seen, ticks=ticks_seen, offense=[off0, off1], completed=done,
+                            states=seen, ticks=ticks_seen, offense=[off0, off1], completed=done, ended=ended,
                             parked=parked, sites=sites))
         g.advance(60)
 
