@@ -302,11 +302,15 @@ from, first match wins:
 3. A stock Digimon's own stock chart icon (1-61).
 4. Art from your disc: the 16 x 16 colour portrait the cup bracket draws (`STDTIM.BIN`, 1-112) or, for the Expanded
    Roster's Machinedramon, the versus screen's (`16TAISEN.TIM`). The port cuts it from your own disc the first time the
-   chart needs it and keeps it in `chart-icons-<hash>.bin` beside memory card 1 (your saves' folder), keyed by a hash
-   of those files; nothing from the disc ships with the game or a pack.
+   chart draws such an icon and keeps it in `chart-icons-<hash>.bin` beside memory card 1 (your saves' folder), keyed
+   by a hash of those files; a session that never draws one writes nothing. Nothing from the disc ships with the game
+   or a pack.
 5. The placeholder: a framed tile with up to two initials of the Digimon's name (its first two words, else its first
    two letters) in a small font of the port's own, the tile's colour taken from the whole name. Meteormon gets it, as
    does any pack Digimon without an `icon`.
+
+The selected box's icon blinks as a stock one does, whatever its source: a stock icon shows its second frame, any
+other icon hops up one pixel inside its box.
 
 `content_check` prints, for each Digimon, its page and column (with the roster off), its icon's source ("the file
 ...", "the stock icon of ...", "art from your disc", "the placeholder"; art only with your disc) and where its raised

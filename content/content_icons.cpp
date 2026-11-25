@@ -28,22 +28,11 @@ uint64_t fnv(uint64_t h, const std::vector<uint8_t>& b) {
     return h;
 }
 
-/* A 4-bit TIM with a CLUT block: (CLUT x, y, rows, image offset, image width in pixels, height), false if not one. */
-struct Tim {
-    uint32_t clut_x, clut_y, clut_rows, image, width, height;
-};
-bool tim_of(const std::vector<uint8_t>& b, Tim* t) {
-    const size_t n = b.size();
-    if (u32(b.data(), n, 0) != 0x10 || u32(b.data(), n, 4) != 8) return false;
-    const uint32_t cl = u32(b.data(), n, 8);
-    t->clut_x = u16(b.data(), n, 12), t->clut_y = u16(b.data(), n, 14), t->clut_rows = u16(b.data(), n, 18);
-    const size_t io = 8 + (size_t)cl;
-    t->image = (uint32_t)io + 12, t->width = u16(b.data(), n, io + 8) * 4, t->height = u16(b.data(), n, io + 10);
-    return u16(b.data(), n, 16) == 16 && cl == 12 + 32 * t->clut_rows && t->image + t->width / 2 * t->height <= n;
-}
+using Tim = ContentTim;
 
+/* x < t.width, y < t.height (callers check): inside the image content_tim4 bounded within b. */
 int nib(const std::vector<uint8_t>& b, const Tim& t, uint32_t x, uint32_t y) {
-    return b[t.image + y * (t.width / 2) + x / 2] >> (4 * (x & 1)) & 15;
+    return b[t.image + (size_t)y * (t.width / 2) + x / 2] >> (4 * (x & 1)) & 15;
 }
 
 /* Frame 0 (16x16 at u, v) of a sheet with CLUT row (VRAM) row_y; empty when the frame has no pixels. */
@@ -110,6 +99,20 @@ std::string name_of(const ContentRegistry& reg, const std::string& key) {
     return key.substr(key.find('/') + 1);
 }
 }  // namespace
+
+bool content_tim4(const std::vector<uint8_t>& b, ContentTim* t) {
+    const size_t n = b.size();
+    if (n < 20 || u32(b.data(), n, 0) != 0x10 || u32(b.data(), n, 4) != 8) return false;
+    const uint64_t cl = u32(b.data(), n, 8), rows = u16(b.data(), n, 18);
+    if (u16(b.data(), n, 16) != 16 || rows < 1 || rows > CONTENT_TIM_MAX_H || cl != 12 + 32 * rows) return false;
+    const uint64_t io = 8 + cl;  /* the image block's header: 12 bytes */
+    if (io + 12 > n) return false;
+    const uint64_t w = u16(b.data(), n, (size_t)io + 8), h = u16(b.data(), n, (size_t)io + 10);  /* halfwords, rows */
+    if (w < 1 || w > CONTENT_TIM_MAX_W || h < 1 || h > CONTENT_TIM_MAX_H || io + 12 + 2 * w * h > n) return false;
+    *t = {u16(b.data(), n, 12), u16(b.data(), n, 14), (uint32_t)rows, (uint32_t)(io + 12), (uint32_t)(4 * w),
+          (uint32_t)h};
+    return true;
+}
 
 std::string content_icon_problem(const uint8_t* b, size_t n) {
     if (u32(b, n, 0) != 0x10) return "not a TIM file";
@@ -199,10 +202,12 @@ std::map<int, std::vector<uint8_t>> content_disc_art(ContentSectorReader read, v
     }
     std::map<int, std::vector<uint8_t>> art;
     Tim sheet[2], vs;
-    const bool std_ok = tim_of(std_tim, &sheet[0]);
+    const bool std_ok = content_tim4(std_tim, &sheet[0]);
     std::vector<uint8_t> second;
-    if (std_ok) second.assign(std_tim.begin() + sheet[0].image + sheet[0].width / 2 * sheet[0].height, std_tim.end());
-    const bool std2_ok = std_ok && tim_of(second, &sheet[1]);
+    if (std_ok)  /* the second sheet follows the first's image (both bounded by content_tim4) */
+        second.assign(std_tim.begin() + (long)(sheet[0].image + (size_t)sheet[0].width / 2 * sheet[0].height),
+                      std_tim.end());
+    const bool std2_ok = std_ok && content_tim4(second, &sheet[1]);
     const auto rel = [&](const std::vector<uint8_t>& b, uint32_t addr) { /* the overlay's byte at addr, as loaded */
         return addr - STD_REL_BASE < b.size() ? b[addr - STD_REL_BASE] : 0xFFu;
     };
@@ -214,13 +219,20 @@ std::map<int, std::vector<uint8_t>> content_disc_art(ContentSectorReader read, v
                                        0x1E0 + rel(std_rel, STD_CLUT + (uint32_t)t));
         if (!tim.empty()) art[t] = std::move(tim);
     }
-    if (tim_of(vs_tim, &vs) && vs.clut_x == 0x120) {  /* VS_renderFighterNamePlate (src/vs/vs_scene.c:1341-1350) */
+    if (content_tim4(vs_tim, &vs) && vs.clut_x == 0x120) {  /* VS_renderFighterNamePlate (src/vs/vs_scene.c:1341-1350) */
         std::vector<uint8_t> tim = cut(vs_tim, vs, 0xE0, 0xE0, 0x1E0 + rel(vs_rel, VS_CLUT + VS_MACHINEDRAMON));
         if (!tim.empty()) art[ROSTER_MACHINEDRAMON] = std::move(tim);
     }
     if (!cache.empty() && !art.empty()) write_cache(cache, art);
     *note = art.empty() ? "none: the disc's portrait sheets hold no art" : "built";
     return art;
+}
+
+bool content_disc_art_expected(const StockCatalog& stock, int species) {
+    const auto has = [&](const char* a, const char* b) { return stock.files.count(a) && stock.files.count(b); };
+    return species >= 1 && species <= 112 ? has("STDTIM.BIN", "STD_REL.BIN")
+           : species == ROSTER_MACHINEDRAMON ? has("16TAISEN.TIM", "VS_REL.BIN")
+                                             : false;
 }
 
 bool content_icon_build(const ChartBox& b, const ContentIconSources& src, std::vector<uint8_t>* tim16) {

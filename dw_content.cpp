@@ -1455,8 +1455,9 @@ int dw_content_key_raised(const std::string& key) {
 }
 
 /* The disc art by chart species, cached in the folder of memory card 1, beside its content record (content_saves.cpp's
- * record_path): the player's own data folder, so nothing derived from the disc ships or lands in the repo. Built once an
- * activation (the disc does not change under it); the map is fixed from then on. */
+ * record_path): the player's own data folder, so nothing derived from the disc ships or lands in the repo. Built the
+ * first time a chart draw needs a disc-art image (dw_chart.cpp), once an activation (the disc does not change under
+ * it); the map is fixed from then on. */
 const std::map<int, std::vector<uint8_t>>& dw_content_disc_art() {
     std::lock_guard<std::mutex> lock(g_art_mu);
     if (!g_art_built && g_have_stock) {
@@ -1476,7 +1477,9 @@ const std::map<int, std::vector<uint8_t>>& dw_content_disc_art() {
     }
     return g_art;
 }
-bool dw_content_has_disc_art(int species) { return dw_content_disc_art().count(species) > 0; }
+/* The layout's and the mod report's predicate: expected from the disc's files, never built here (Ruling R17), so a
+ * session that draws no disc art writes no cache. */
+bool dw_content_has_disc_art(int species) { return g_have_stock && content_disc_art_expected(g_stock, species); }
 const std::string& dw_content_packs_dir() { return g_packs_dir; }
 
 /* The native chart's side (dw_chart.cpp). The registry is fixed for the session once the arena is filled. */

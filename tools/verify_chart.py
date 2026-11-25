@@ -25,11 +25,12 @@ state after each step must be equal too, and --build's three overrides must have
 Mode `chart` drives the native chart on --build with the Expanded Roster and packs/dw.test plus a chart pack written
 at run time (dw.charttest: a Digimon with seven evolutions, one hiding a raised stock Digimon, one with a chart icon
 file), in cases `pages`, `hidden_raised`, `detail_pages`, `savestate`, `icons` and `stock_63_65` (roster off, no packs:
-Gigadramon raised -> page 2, and the icon block in VRAM untouched). The in-game layout is read with `content chart`, and
+Gigadramon raised -> page 2, the icon block in VRAM untouched, and no disc-art cache until page 2 draws one, R17). The in-game layout is read with `content chart`, and
 placement is checked against content_check's. `icons` (Task 5): every roster box shows disc art or the placeholder, the
 pack's icon file shows; each drawn icon matches its TIM on screen and sits in dw_chart.cpp's VRAM icon block; a
 savestate restore brings the page's icons back; the stock Card tab's card image lands over the block (the stock menu
-owns that area) and the chart's icons are back when it returns.
+owns that area) and the chart's icons are back when it returns; a selected non-stock icon blinks as stock ones do
+(R18: on stock's second-frame ticks it is drawn from its rows 1-15 one pixel higher).
 
     py -3.12 tools/verify_chart.py --mode measure15 --seed <card dir> --out <scratch dir> --port 10110
     py -3.12 tools/verify_chart.py --mode discart --bin "disc/Digimon World (USA).bin"
@@ -784,6 +785,8 @@ def chart(a):
                 s.g.advance(30)
                 check(vram_block(s) == block0, "roster off, no packs: page 1 leaves the VRAM icon block untouched")
                 s.close_menu()
+                cached = lambda: [n for n in os.listdir(os.path.join(s.out, "cards")) if n.startswith("chart-icons-")]
+                check(cached() == [], "roster off, no packs: no disc-art cache beside the cards (R17): %s" % cached())
                 head, boxes = chart_lines(s)
                 had = s.cmd("raised %d" % GIGADRAMON).strip() == "1"
                 check(head.get("pages") == (2 if had else 1), "roster off, no packs: %d page(s) before raising "
@@ -809,6 +812,8 @@ def chart(a):
                 head, _ = chart_lines(s)
                 check(head.get("page") == 1, "X on the button turns to page 2")
                 s.g.artifact_shot(os.path.join(s.out, "page2.png"))
+                check(len(cached()) == 1, "page 2 drew Gigadramon's disc art: the art was cut and cached then: %s" %
+                      cached())
                 s.press("up")
                 s.press("cross", 40)
                 check(s.i8(MENU_STATE) == 3, "X on page 2's Gigadramon opens its detail box")
@@ -996,6 +1001,20 @@ def chart_icons_case(s, check):
         return (head.get("page") == page_of[ICONIC] and in_block(vram_block(s), ICON_FILE) and frames and
                 min(icon_matches(p, xy[ICONIC], ICON_FILE) for p in frames) >= 0.95)
 
+    # R18: the selected box blinks. On stock's blink ticks the icon is drawn from its rows 1-15 one pixel higher.
+    turn_to(s, page_of[ICONIC])
+    at = [b for b in chart_lines(s)[1] if b[3] == ICONIC][0]
+    s.goto(at[1], at[2])
+    xy = {}
+    chart_lines(s, xy)
+    x, y = xy[ICONIC]
+    rest = ICON_FILE[:64] + ICON_FILE[64 + 8:] + bytes(8)      # the icon one row higher (rows 1-15, then empty)
+    frames = list(s.frames("icon_blink", n=24).values())
+    still = [p for p in frames if icon_matches(p, (x, y), ICON_FILE) >= 0.9]
+    hop = [p for p in frames if icon_matches(p, (x, y), rest) >= 0.9]
+    check(len(frames) >= 2 and still and hop and len(still) + len(hop) == len(frames),
+          "the selected icon file's box blinks: %d frames, %d still, %d one pixel higher" % (len(frames), len(still),
+                                                                                           len(hop)))
     turn_to(s, page_of[ICONIC])
     s.g.savestate("save", 8)
     check(open_card(), "the Card tab's card image lands over the icon block (menu state %d)" % s.i8(MENU_STATE))

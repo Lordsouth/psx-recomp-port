@@ -19,15 +19,18 @@
  *
  * ICONS (Task 5; Ruling R14): dw_chart_draw_icon is the one place a chart icon is drawn, on every page and in the detail
  * box. A stock chart icon is drawn the stock way, from the game's own sheet. Any other source (a pack's icon file, art
- * cut from the player's disc, the placeholder; content_icons.h) is a 16x16 4-bit TIM the layout holds per box; each
- * draw writes it, pixels and CLUT, into its own slot of an icon block in VRAM with psx_mod_vram_write and draws it with
- * the game's renderRectPolyFT4, so the GPU draws it like the stock icons. The block is x 576-639, y 256-375: 96 slots
+ * cut from the player's disc, the placeholder; content_icons.h) is a 16x16 4-bit TIM built the first time its box is
+ * drawn (so the disc art is cut, and cached, only when a chart draw needs it: Ruling R17); each draw writes it, pixels
+ * and CLUT, into its own slot of an icon block in VRAM with psx_mod_vram_write and draws it with the game's
+ * renderRectPolyFT4, so the GPU draws it like the stock icons. The block is x 576-639, y 256-375: 96 slots
  * of 16x16 (16 a row) at y 256-351, then their 96 CLUTs (4 a row) at y 352-375. It lies inside the Card tab's card
  * image (every CARD.ALL TIM loads at 576, 256, 75 x 180 halfwords, game_menu.c:2380-2390), so it is the player menu's
  * own scratch: the stock game writes over it from this same menu and nothing outside the menu keeps data there
  * (docs/INTERNALS.md 3.6 has the proof). Slots: a box's is column * 9 + row (at most 80), the detail box's 81-92, so
  * no two icons of one frame share one. Nothing is cached as "uploaded": each frame writes what it draws, so a savestate,
- * a card image or a page turn is put right by the next frame. A non-stock icon has one frame: it does not blink.
+ * a card image or a page turn is put right by the next frame. A selected box blinks as stock does (Ruling R18): on
+ * the frames stock shows the icon's second frame (shift, u + 16), a non-stock icon, which has one frame, is drawn
+ * from its rows 1-15 one pixel higher, a hop inside its box.
  *
  * THE PAGE BUTTON (Ruling R6), only when there is a page 2: "GO TO" over "PAGE n" under the Baby column, its 38x20
  * cursor frame at (22, 199). Down past column 0's last box reaches it (cursor row 8, as 1.5); X turns forward and wraps;
@@ -189,7 +192,9 @@ struct Box {
     int icon_species;  /* Stock: the stock species whose chart icon it draws */
     int species;       /* the key's stock id, -1 for a pack Digimon */
     int x;             /* pages 2+: the icon's screen x (page 1: EVO_CHART_BOXES) */
-    std::vector<uint8_t> tim;  /* not Stock: its 16x16 icon (content_icon_build) */
+    std::string icon_ref;      /* ChartBox's */
+    mutable bool tim_built = false;
+    mutable std::vector<uint8_t> tim;  /* not Stock: its 16x16 icon, built at its first draw (icon_tim) */
 };
 struct Band { int level, first, columns, x, w; };
 struct Layout {
@@ -237,11 +242,9 @@ void build(const ContentRegistry& reg, Layout* l) {
     l->boxes.clear();
     l->at.clear();
     l->pages = 1;
-    const ContentIconSources icons{&reg, dw_content_packs_dir(), &dw_content_disc_art()};
     for (const ChartBox& b : boxes) {
-        Box x{b.key, b.page, b.column, b.row, b.level, b.icon, -1, stock_of(*l, b.key), 0, {}};
+        Box x{b.key, b.page, b.column, b.row, b.level, b.icon, -1, stock_of(*l, b.key), 0, b.icon_ref};
         if (b.icon == ChartIcon::Stock) x.icon_species = stock_of(*l, STOCK_DIGIMON + b.icon_ref.substr(14));
-        else content_icon_build(b, icons, &x.tim);
         l->at[b.key] = (int)l->boxes.size();
         l->boxes.push_back(x);
         l->pages = std::max(l->pages, b.page + 1);
@@ -358,6 +361,19 @@ std::string cursor_key(const Layout& l, int page, int* stock_id) {
 }
 
 /* ---- drawing -------------------------------------------------------------------------------------------------- */
+/* A box's icon TIM, built at its first draw (emulation thread): only a DiscArt box asks for the disc art, which is cut
+ * and cached then (Ruling R17). */
+const std::vector<uint8_t>& icon_tim(const Box& b) {
+    const ContentRegistry* reg = dw_content_registry();
+    if (!b.tim_built && b.icon != ChartIcon::Stock && reg) {
+        b.tim_built = true;
+        content_icon_build({b.key, b.page, b.column, b.row, b.level, b.icon, b.icon_ref},
+                           {reg, dw_content_packs_dir(), b.icon == ChartIcon::DiscArt ? &dw_content_disc_art() : nullptr},
+                           &b.tim);
+    }
+    return b.tim;
+}
+
 /* The one place a chart icon is drawn (Ruling R14; ICONS above). (x, y) is the 16x16 icon's top left as
  * renderRectPolyFT4 takes it (centred coordinates), shift the stock blink (u + 16), cluts the stock icon CLUT table.
  * Any other source draws tim from icon slot `slot`. */
@@ -376,7 +392,8 @@ void dw_chart_draw_icon(Guest& g, ChartIcon icon, int icon_species, const std::v
     const uint32_t cx = ICON_X + (uint32_t)(slot % 4) * 16, cy = ICON_CLUT_Y + (uint32_t)(slot / 4);
     psx_mod_vram_write(ICON_X + (uint32_t)(slot % 16) * 4, ICON_Y + (uint32_t)(slot / 16) * 16, 4, 16, px);
     psx_mod_vram_write(cx, cy, 16, 1, clut);
-    g.rect_ft4(x, y, 16, 16, slot % 16 * 16, slot / 16 * 16, ICON_TPAGE, (int)(cy << 6 | cx >> 4), z);
+    const int hop = shift ? 1 : 0;  /* stock's blink frame (Ruling R18): rows 1-15, one pixel higher */
+    g.rect_ft4(x, y, 16, 16 - hop, slot % 16 * 16, slot / 16 * 16 + hop, ICON_TPAGE, (int)(cy << 6 | cx >> 4), z);
 }
 
 /* The page button's glyphs: the 5x7 set written in code that the placeholder icons share (content_icons.h). */
@@ -447,7 +464,7 @@ void draw_page0(Guest& g, const Layout& l, int ms) {
             const int shift = s == sel && ms > 1 && psx_mod_read_half(PLAYTIME) % 10 < 5 ? 0x10 : 0;
             const Box* b = s <= CHART_STOCK_BOXES ? l.box0[s] : nullptr;
             if (b && !(b->icon == ChartIcon::Stock && b->icon_species == s))  /* a pack chose another icon */
-                dw_chart_draw_icon(g, b->icon, b->icon_species, b->tim, b->column * 9 + b->row, rd16(row) - 0xA0,
+                dw_chart_draw_icon(g, b->icon, b->icon_species, icon_tim(*b), b->column * 9 + b->row, rd16(row) - 0xA0,
                                    rd16(row + 2) - 0x78, shift, VIEW_CLUTS, 5);
             else  /* its own stock icon, the stock call (the 62nd row's off-screen draw included) */
                 g.rect_ft4(rd16(row) - 0xA0, rd16(row + 2) - 0x78, 16, 16, shift + psx_mod_read_byte(row + 4),
@@ -470,7 +487,7 @@ void draw_pageN(Guest& g, const Layout& l, int page, int ms) {
     const bool blink = ms > 1 && psx_mod_read_half(PLAYTIME) % 10 < 5;
     for (const Box& b : l.boxes)
         if (b.page == page && raised_key(l, b.key))
-            dw_chart_draw_icon(g, b.icon, b.icon_species, b.tim, b.column * 9 + b.row, b.x - 0xA0,
+            dw_chart_draw_icon(g, b.icon, b.icon_species, icon_tim(b), b.column * 9 + b.row, b.x - 0xA0,
                                0x2B + 0x13 * b.row - 0x78, blink && b.column == col && b.row == row ? 0x10 : 0,
                                VIEW_CLUTS, 5);
     for (const Box& b : l.boxes)
@@ -579,7 +596,7 @@ void detail_icon_any(Guest& g, const Layout& l, const std::string& key, int slot
     const auto it = l.at.find(key);
     if (it != l.at.end()) {
         const Box& b = l.boxes[(size_t)it->second];
-        return dw_chart_draw_icon(g, b.icon, b.icon_species, b.tim, slot, x, y, 0, DETAIL_CLUTS, 4);
+        return dw_chart_draw_icon(g, b.icon, b.icon_species, icon_tim(b), slot, x, y, 0, DETAIL_CLUTS, 4);
     }
     const int s = stock_of(l, key);
     std::vector<uint8_t> tim;

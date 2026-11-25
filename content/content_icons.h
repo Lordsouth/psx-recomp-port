@@ -14,6 +14,17 @@
 #include <vector>
 
 #define CONTENT_ICON_TIM_SIZE 192  /* 8 header + 12 + 32 CLUT + 12 + 128 image bytes */
+#define CONTENT_TIM_MAX_W 1024     /* a TIM block fits VRAM: at most 1024 halfwords wide */
+#define CONTENT_TIM_MAX_H 512      /* and 512 rows (CLUT rows too) */
+
+/* A 4-bit TIM with a CLUT: its CLUT's VRAM x, y and rows of 16 colours (data at byte 20), the image's byte offset,
+ * width in pixels and height. */
+struct ContentTim {
+    uint32_t clut_x, clut_y, clut_rows, image, width, height;
+};
+/* Parses b as such a TIM. False, having read nothing past b, unless the CLUT is 16 colours by 1-512 rows, the image is
+ * 1-1024 halfwords by 1-512 rows and both lie inside b. Sizes are worked in 64 bits, so no header can wrap them. */
+bool content_tim4(const std::vector<uint8_t>& b, ContentTim* t);
 
 /* Why bytes are not a chart icon file, or "": a TIM, 4-bit with a CLUT, the CLUT one row of 16 colours, the image
  * 16 x 16 pixels. Bytes past the image are ignored. */
@@ -39,6 +50,12 @@ const uint8_t* content_glyph5x7(char c);
  * the cache file. *note says which ("built", "cached", or why there is no art). */
 std::map<int, std::vector<uint8_t>> content_disc_art(ContentSectorReader read, void* ctx, const StockCatalog& stock,
                                                      const std::string& cache_dir, std::string* note);
+
+/* Whether content_disc_art is expected to give species art, without building it (Ruling R17): the species is in
+ * GAME.md 16.4's range (1-112 from STDTIM.BIN and STD_REL.BIN, 114 from 16TAISEN.TIM and VS_REL.BIN) and those files
+ * are on the disc (stock.files). Every one of them has art on the stock disc; should one not, its box draws the
+ * placeholder. The layout and the mod report ask this; only a draw that needs the image builds the art. */
+bool content_disc_art_expected(const StockCatalog& stock, int species);
 
 /* What content_icon_build reads besides the box: the registry, the packs folder (a File icon's path is relative to
  * it) and the disc art by species. */

@@ -424,7 +424,8 @@ def icon_tim(w=4, h=16, clut_rows=1, flag=8, pixels=None, clut=None):
     clut = clut or [0] + [0x421 * i for i in range(1, 16)]
     pixels = pixels if pixels is not None else bytes((i * 7) & 0xFF for i in range(w * h * 2))
     return (struct.pack("<II", 0x10, flag) + struct.pack("<IHHHH", 12 + 32 * clut_rows, 0, 0, 16, clut_rows) +
-            struct.pack("<16H", *clut) * clut_rows + struct.pack("<IHHHH", 12 + w * h * 2, 0, 0, w, h) + pixels)
+            struct.pack("<16H", *clut) * clut_rows +
+            struct.pack("<IHHHH", (12 + w * h * 2) & 0xFFFFFFFF, 0, 0, w, h) + pixels)
 
 
 def decode_icon(b):
@@ -1328,6 +1329,31 @@ class Icons(unittest.TestCase):
         self.assertEqual((code, out), (1, ["p/pack.toml:override.\"stock:digimon/agumon\".chart.icon: 'o.tim' is not "
                                            "a chart icon (a 16 x 16 4-bit TIM with one 16-colour CLUT row): its image "
                                            "is not 16 x 16 pixels"]))
+
+    def tim4(self, b):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "x.tim")
+            with open(path, "wb") as f:
+                f.write(b)
+            return run(CHECK_TEST, "tim4", path)[:2]
+
+    def test_tim_header_that_would_overflow_is_refused(self):
+        """content_tim4, the TIM parser the disc art and any shared reader use (a trust boundary): width 0xFFFF
+        halfwords by 32769 rows made the old 32-bit `image + width / 2 * height` wrap to 65598, inside this 65600-byte
+        file, so the old check passed and a read went megabytes past the buffer. Now: refused, no crash."""
+        crafted = icon_tim(w=0xFFFF, h=32769, pixels=b"")
+        crafted += bytes(65600 - len(crafted))
+        self.assertEqual(64 + (0xFFFF * 4 // 2 * 32769) % 2 ** 32, 65598)   # what the old expression computed
+        self.assertEqual(self.tim4(crafted), (1, ["refused"]))
+        # within the VRAM caps but longer than the file, a CLUT of 0 or 513 rows, an empty image: refused
+        for b in (icon_tim(w=1024, h=512, pixels=bytes(64)), icon_tim(clut_rows=0), icon_tim(clut_rows=513),
+                  icon_tim(w=0, h=16, pixels=b""), icon_tim()[:30]):
+            self.assertEqual(self.tim4(b), (1, ["refused"]))
+        self.assertEqual(self.tim4(icon_tim()), (0, ["clut 0 0 1 image 64 width 16 height 16"]))
+        # the same header as a pack's icon file: refused at load with a reason
+        code, out, _ = self.check_icon(crafted)
+        self.assertEqual(code, 1)
+        self.assertTrue(out[0].endswith("its image is not 16 x 16 pixels"), out)
 
     @staticmethod
     def placeholder(name):

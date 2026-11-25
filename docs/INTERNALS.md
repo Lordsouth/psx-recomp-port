@@ -2150,14 +2150,23 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - Icons (Part 2 Task 5, `content/content_icons.cpp`): every non-stock icon is a 16x16 4-bit TIM with one CLUT row,
   built per box when the layout is built (`content_icon_build`): a pack's file (validated at load:
   `content_icon_problem`, refused otherwise), disc art, or the placeholder (initials in the same 5x7 glyph set as the
-  page button, now `content_glyph5x7`; tile colour from an FNV-1a of the name). Disc art is cut from the player's
-  disc on first use per activation (`dw_content_disc_art`, either thread, under a mutex): frame 0 of the type's 32x32
+  page button, now `content_glyph5x7`; tile colour from an FNV-1a of the name). A box's TIM is built at its first
+  draw (`icon_tim`). The layout and the mod report only ask `content_disc_art_expected` (the species in GAME.md 16.4's
+  range and the source files on the disc), so the art is cut, and the cache written, only when a chart draw needs a
+  disc-art image (Ruling R17; a stock session writes nothing). Disc art is cut from the player's disc then, once per
+  activation (`dw_content_disc_art`, under a mutex): frame 0 of the type's 32x32
   cell of STDTIM.BIN with its `STD_DIGIMON_SPRITE_CLUT` row (1-112), and 16TAISEN.TIM's cell 63 with
   `VS_DIGIMON_SPRITE_CLUT[0x73]` for the roster's 114, read through `StockCatalog::files` (every disc file's extent,
   from the ISO walk the catalog already does). It is cached as `chart-icons-<FNV-1a of the four source files>.bin`
   beside memory card 1, where the content record lives (`memcard_debug_info(0)`'s folder): the player's own data,
   never shipped (`verify_setup_package.py` fails on any such file). The key needs the source bytes, so a cache hit
-  skips the decode, not the reads (486 KB).
+  skips the decode, not the reads (486 KB). The sheets are parsed by `content_tim4`, the one TIM parser: sizes in 64
+  bits, the CLUT 1-512 rows, the image 1-1024 halfwords by 1-512 rows, every block inside the buffer, or refused (a
+  header whose 32-bit size arithmetic wrapped once passed the old check). Pack icon files go through
+  `content_icon_problem`'s fixed offsets, each read bounded by the file's length.
+- Blink (Ruling R18): stock draws a selected icon's second frame (u + 16) on `PLAYTIME % 10 < 5`. A non-stock icon has
+  one frame, so on those ticks `dw_chart_draw_icon` draws its rows 1-15 at the same place (v + 1, height 15): the
+  picture hops up one pixel inside its box.
 - The icon block: `dw_chart_draw_icon` writes the icon's 64 pixel halfwords to slot `slot` of VRAM x 576-639, y
   256-351 (16 a row) and its CLUT to x 576 + 16 (slot % 4), y 352 + slot / 4, with `psx_mod_vram_write`, then draws it
   with `renderRectPolyFT4` (tpage 0x19, the CLUT's id). A box's slot is column * 9 + row, the detail box's 81-92, so
