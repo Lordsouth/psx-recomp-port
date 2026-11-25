@@ -35,9 +35,11 @@
  * layout cache derived only from the immutable registry and guest values (the registry hash, the roster, the raised
  * flags of 62-65), so a restored state redraws the same.
  *
- * tickPlayerMenu is replaced whole: its tab, Medal and Card branches are the decomp's, verbatim, but for one write:
- * leaving with Triangle stores TRIANGLE_MENU_STATE 4, not 6 -- the stock states run the same code
- * (game_menu.c:1372-1399), and Save Anywhere uses 6 for its save machine. The chart branch is rewritten for pages.
+ * tickPlayerMenu is replaced whole: its tab, Medal and Card branches are the decomp's, verbatim. Leaving with
+ * Triangle stores the immediate of the guest's own instruction at 0x800B95A4 (stock `addiu v0, zero, 6`; Save
+ * Anywhere patches it to 4, freeing 6 for its save machine), so the replacement applies that guarded patch by
+ * reading it, which is what check_mod_collisions.py's ALLOW entry for this override and dw.vanilla.qol requires
+ * (Ruling R15, amended). The chart branch is rewritten for pages.
  *
  * CYCLES. The guest calls charge their own; the override bodies are credited as free (FO_CREDIT_SELF).
  * ponytail: the body's own loop and lookups are uncharged, a few hundred stock instructions a frame; measure the stock
@@ -69,6 +71,10 @@ bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level);
 #define FN_VIEW 0x800BD940u    /* renderEvoChartView */
 #define FN_DETAIL 0x800BA930u  /* renderEvoChartDetail */
 #define FN_TICK 0x800B94D4u    /* tickPlayerMenu */
+/* tickPlayerMenu's `addiu v0, zero, 6` before its TRIANGLE_MENU_STATE store on Triangle (game_menu.c:1895). Save
+ * Anywhere's guarded patch rewrites the immediate to 4 (gen_save_anywhere.py); the replacement reads the word and
+ * stores whatever immediate is there, so the patch keeps its effect with the override armed (Ruling R15, amended). */
+#define TRI_EXIT_STORE 0x800B95A4u
 
 namespace {
 /* ---- the game (USA executable; decomp config/us/symbols.txt) ------------------------------------------------- */
@@ -730,6 +736,21 @@ void chart_tick(Guest& g, const Layout& l) {
     }
 }
 
+/* The state Triangle's exit stores: the immediate of the guest word at TRI_EXIT_STORE when it is
+ * `addiu v0, zero, imm` (0x2402xxxx: stock 6, Save Anywhere 4), else stock's 6, said once. */
+int32_t tri_exit_state() {
+    const uint32_t w = psx_mod_read_word(TRI_EXIT_STORE);
+    if ((w & 0xFFFF0000u) == 0x24020000u) return (int16_t)(w & 0xFFFFu);
+    static bool said;  /* the plan log only; no game state */
+    if (!said) {
+        said = true;
+        std::printf("dw.chart: tickPlayerMenu's exit word 0x%08X at 0x%08X is not addiu v0, zero, imm: storing 6\n",
+                    (unsigned)w, (unsigned)TRI_EXIT_STORE);
+        std::fflush(stdout);
+    }
+    return 6;
+}
+
 int ov_tick(CPUState* cpu) {
     const Layout* lp = layout();
     if (!lp) return 0;
@@ -755,10 +776,7 @@ int ov_tick(CPUState* cpu) {
             }
         }
         if (g.key(CANCEL)) {
-            /* Stock stores 6: the same code as 4 (game_menu.c:1372-1399). 4 is Save Anywhere's patch (0x800B95A4)
-             * done here, so its save machine owns 6; check_mod_collisions.py's ALLOW entry for this override and
-             * dw.vanilla.qol rests on it (Ruling R15). Never store 6. */
-            psx_mod_write_word(TRI, 4);
+            psx_mod_write_word(TRI, (uint32_t)tri_exit_state());
             g.sound(4);
         }
         if (g.key(CONFIRM) && rd8(MENU) == 1 && rd8(PLAYER) != 0 && rd8(PLAYER) != 4) {

@@ -2152,9 +2152,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `drawEvoChartStrings` resets the cursor (a new visit to the tab). A host layout cache is keyed on the registry hash,
   the roster and the raised flags of 62-65, all guest state. `content chart [detail <key>]` prints the layout, page,
   cursor and detail pages (tools/verify_chart.py `chart`).
-- `tickPlayerMenu`'s tab, Medal and Card branches are the decomp's but for Triangle's exit, which stores 4 (stock 6,
-  the same code; Save Anywhere uses 6). Save Anywhere's own patch of that store (0x800B95A4) is still needed under
-  1.5, where the override is not armed; it is THE INVARIANT's one open hit, left for a ruling (Task 4 report).
+- `tickPlayerMenu`'s tab, Medal and Card branches are the decomp's. Triangle's exit stores the immediate of the
+  guest's `addiu v0, zero, imm` at 0x800B95A4 (`tri_exit_state`: stock 6, Save Anywhere's patch 4; any other word:
+  6, logged once), so Save Anywhere's guarded patch applies with the override armed; `check_mod_collisions.py`
+  allow-lists it on that ground (Ruling R15).
 
 ---
 
@@ -3886,9 +3887,11 @@ It also checks THE INVARIANT (§3.6) for every shipped manifest: no guarded patc
 overrides (every hooked function of `gen_content_core.hooked_functions`, game.toml's exit and replace hooks and every
 registered override, run to the next symbol of the main executable's or that overlay's decomp symbol file; a
 `disc_user` patch is placed through the disc's file table, and skipped, said, without the disc). A wrap that calls the
-original may be allow-listed in `ALLOW` by hook and package, with why: today only the roster's nine bracket words
-inside `STD_renderBracketDigimon` under `dw.content:bracket` (18 hits, two roster features). With no decomp symbols it
-prints SKIPPED. `tools/test_check_mod_collisions.py` is its unit test.
+original, or a replacement that reads the patched site from guest memory and applies it, may be allow-listed in
+`ALLOW` by hook and package, with why. Today: the roster's nine bracket words inside `STD_renderBracketDigimon` under
+`dw.content:bracket` (a wrap; 18 hits, two roster features), and Save Anywhere's 0x800B95A4 inside `tickPlayerMenu`
+under `dw.content:player_menu` (the replacement stores the immediate it reads there; Ruling R15). With no decomp
+symbols it prints SKIPPED. `tools/test_check_mod_collisions.py` is its unit test.
 
 ```
 py -3.12 tools/check_mod_collisions.py

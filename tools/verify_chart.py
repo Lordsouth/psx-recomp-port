@@ -581,8 +581,6 @@ def parity(a):
                 sb, sn = dict(sb), dict(sn)         # the base's cursor is one box on (above)
                 for k in ("col", "row"):
                     sb.pop(k, None), sn.pop(k, None)
-            if label == "closed":                   # stock leaves through Triangle state 6, the port through 4 (the
-                sb, sn = dict(sb), dict(sn)         # same code, game_menu.c:1372-1399); both are back at 0 by now
             check(sb == sn, "%s %s: the menu state matches %s" % (tag, label, sb if sb == sn else "base %s new %s" % (sb, sn)))
     print("RESULT chart parity: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
     return 1 if fails else 0
