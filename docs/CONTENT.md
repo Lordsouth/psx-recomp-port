@@ -286,7 +286,10 @@ WereGarurumon (62) the same way once it has a level (its stock row is an empty s
 then pack Digimon in load order, in the level bands page 1 has (Baby, In-Training, Rookie, Champion, Ultimate). Each
 band starts a new column; a column holds 9 Rookies or 8 of any other level (8 in the first column, above the page
 button), and a page holds 9 columns. `hidden = true` takes a Digimon off the chart, and a hidden stock Digimon leaves
-its page-1 box empty; it still exists for everything else.
+its page-1 box empty; it still exists for everything else. The Evolution Guide (F2) honours it too: a hidden Digimon
+is never listed there, not as one of the partner's evolution targets, not as a "from" requirement (shown as `?`), and
+not as the "Now:" pick (shown as `none`); a hidden partner gets "Not available: this Digimon is hidden." The game's
+own choosers are not changed: a hidden Digimon can still be what the partner evolves into.
 
 A raised Digimon's box shows its icon (an unraised one is an empty box, as in the stock game). Where the icon comes
 from, first match wins:

@@ -113,6 +113,9 @@ typedef struct {
 } DwEvoEdge;
 /* The registry candidates of species `current`, at most cap; 0 when no pack names it (always, without packs). */
 int dw_content_evo_edges(int32_t current, DwEvoEdge* out, int cap);
+/* Is the Digimon a pack hides from lists (chart.hidden) species `species`, or DW_EVO_UNBOUND(entry) for a pack Digimon
+ * with no slot yet? The Evolution Guide leaves it out. 0 without packs. */
+int dw_content_hidden_species(uint32_t species);
 /* Binds a pack Digimon's entry to a slot: the value, or -1 (reported). */
 int dw_content_slot_bind_entry(uint32_t entry);
 /* A reference the port makes between sweeps (content_slots.h): the chooser's pending evolution target. */

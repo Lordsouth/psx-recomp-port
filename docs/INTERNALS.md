@@ -3058,7 +3058,16 @@ default_mode`.
 every target, value and met flag against its own Python transcription of the
 decomp reading guest memory, checks the panel's pick against the game's own
 `EVOLUTION_TARGET` after shaping the stats, and shoots the composed window at
-4:3, 16:9 and 21:9 with `present_shot`.
+4:3, 16:9 and 21:9 with `present_shot`. Phase `hidden` runs two games with a pack that sets `chart.hidden` on a stock
+Digimon (Part 2, Task 6): hiding one of the partner's targets drops it from the model and the text and leaves the rest
+in order; hiding the partner replaces the panel with "Not available: this Digimon is hidden."
+
+**Hidden Digimon (Part 2, Task 6).** `hide_hidden` runs on the model right after `dw_evo_model`, so the panel text and the
+`state`/`t <i>` views agree: it drops each candidate for which `dw_content_hidden_species` (`dw_content.cpp`:
+`content_chart_hidden` on the species' key, `DW_EVO_UNBOUND(entry)` for a pack Digimon with no slot) is true, blanks a
+hidden "from" name and a hidden pick's name (`pick` becomes -1), and turns a hidden partner into the not-available
+panel. Only the display changes; the chooser still scores every candidate. Without packs it returns 0 and the model
+is untouched.
 
 ---
 

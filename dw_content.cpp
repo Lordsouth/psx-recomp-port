@@ -1493,6 +1493,27 @@ const std::string& dw_content_packs_dir() { return g_packs_dir; }
 /* The native chart's side (dw_chart.cpp). The registry is fixed for the session once the arena is filled. */
 const ContentRegistry* dw_content_registry() { return g_active && g_filled ? &g_reg : nullptr; }
 
+/* The Evolution Guide's side (dw_evoguide.c): is the Digimon a pack hides from lists (content_chart_hidden) the game's
+ * species `species` now? A pack Digimon with no slot yet is DW_EVO_UNBOUND(entry) = -1 - entry as an int32 (the model's
+ * target), so any value below -1 names its registry entry. 0 without packs or an arena, and for a species with no key.
+ * No exception leaves. */
+int dw_content_hidden_species(uint32_t species) {
+    if (!g_active || !g_filled) return 0;
+    try {
+        const int32_t v = (int32_t)species;
+        std::string key;
+        if (v < -1) {
+            const uint32_t entry = (uint32_t)(-1 - v);
+            if (entry <= g_entries.size()) key = g_entries[entry - 1]->key;
+        } else {
+            key = key_of(v);
+        }
+        return !key.empty() && content_chart_hidden(g_reg, key);
+    } catch (...) {
+        return 0;
+    }
+}
+
 int dw_content_key_value(const std::string& key) { return g_active && g_filled ? key_id(key) : -1; }
 
 bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level) {

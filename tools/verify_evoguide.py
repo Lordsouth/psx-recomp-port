@@ -292,7 +292,7 @@ def present_shot(g, path, timeout=10.0):
 
 
 # ---- harness -------------------------------------------------------------
-def launch(a, tag, features, card_sub=""):
+def launch(a, tag, features, card_sub="", extra_args=()):
     out = os.path.join(a.build, "eg_" + tag)
     shutil.rmtree(out, ignore_errors=True)
     cards = os.path.join(out, "cards")
@@ -305,7 +305,7 @@ def launch(a, tag, features, card_sub=""):
             '[[feature]]\npackage_id = "%s"\nid = "%s"\nenabled = true\n\n' % f for f in features))
     a.port += 1
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port,
-                    memcard_dir=cards, log_path=os.path.join(out, "game.log"),
+                    memcard_dir=cards, extra_args=extra_args, log_path=os.path.join(out, "game.log"),
                     env={"PSX_OVERLAY_CAPTURES": os.path.join(out, "cap.json")})
     return g, out
 
@@ -502,14 +502,63 @@ def phase_dw15(a):
         g.shutdown()
 
 
+HIDE_PACK = chr(10).join(['format = 1', 'id = "dw.eghide"', 'name = "Guide hide"', 'version = "1.0.0"',
+                          'author = "DigimonWorldVanilla"', 'content_system = "1.0"', 'load_after = []', '',
+                          '[override."stock:digimon/%s"]', 'chart.hidden = true', ''])
+
+
+def phase_hidden(a):
+    """A pack hides a stock Digimon (chart.hidden): the guide lists nothing hidden; a hidden partner has no guide.
+    The first game hides one of the partner's targets (every other target, the pick and the model's order are the
+    unhidden ones'), the second the partner itself."""
+    packs = os.path.join(a.build, "mods", "packs")
+    state = os.path.join(a.build, "mods", "state.toml")
+    before = open(state, "rb").read()
+    if os.path.isdir(packs) and os.listdir(packs):
+        raise SystemExit("the hidden phase needs an empty packs folder: %s" % packs)
+    try:
+        for tag, hide in (("target", "greymon"), ("partner", "agumon")):
+            shutil.rmtree(packs, ignore_errors=True)
+            os.makedirs(os.path.join(packs, "dw.eghide"))
+            with open(os.path.join(packs, "dw.eghide", "pack.toml"), "w") as fh:
+                fh.write(HIDE_PACK % hide)
+            g, out = launch(a, "hidden_" + tag, [GUIDE], extra_args=["--headless-opengl"])
+            try:
+                print("partner", enter(g), flush=True)
+                calm(g)
+                guide(g, "open")
+                s = wait_fresh_model(g)
+                lines = guide(g, "lines")
+                print("  lines:", lines, flush=True)
+                p = py_model(g)
+                names = [c["name"] for c in p["cands"]]
+                check(Mem(g).name(p["partner"]) == "Agumon" and "Greymon" in names, "setup: stock Agumon, Greymon among %s" % names)
+                if tag == "target":
+                    check(s["ok"] == 1 and s["n"] == len(names) - 1,
+                          "hidden Greymon: %d of %d targets listed" % (s["n"], len(names)))
+                    check("Greymon" not in lines.replace("MetalGreymon", "").replace("SkullGreymon", ""),
+                          "hidden Greymon: not in the panel text")
+                    got = [guide(g, "t %d" % i)["name"] for i in range(s["n"])]
+                    check(got == [n for n in names if n != "Greymon"], "the other targets stay, in order: %s" % got)
+                else:
+                    check(s["ok"] == 0 and "this Digimon is hidden" in lines and "Agumon" not in lines
+                          and "Greymon" not in lines, "hidden partner: the panel says so and names nobody")
+            finally:
+                g.shutdown()
+    finally:
+        shutil.rmtree(packs, ignore_errors=True)
+        with open(state, "wb") as fh:
+            fh.write(before)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--port", type=int, default=7210)
-    ap.add_argument("--phase", default="all", choices=("all", "stock", "roster", "idle", "dw15"))
+    ap.add_argument("--phase", default="all", choices=("all", "stock", "roster", "idle", "dw15", "hidden"))
     a = ap.parse_args()
-    for name in ("stock", "roster", "idle", "dw15"):
+    for name in ("stock", "roster", "idle", "dw15", "hidden"):
         if a.phase in ("all", name):
             print("\n== %s ==" % name, flush=True)
             try:

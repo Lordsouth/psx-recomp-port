@@ -285,6 +285,37 @@ static void format_candidate(Fmt* f, const DwEvoModel* m, const DwEvoCandidate* 
     }
 }
 
+/* Hidden Digimon (a pack's chart.hidden; dw_content_hidden_species) appear nowhere in the guide: not as a target, not
+ * as a "from" requirement, not as "Now:". A hidden partner has no guide at all. Runs on the model, before the text and
+ * the debug view are made, so both agree. With no packs nothing is hidden and the model is untouched. */
+static int s_partner_hidden;
+static void hide_hidden(DwEvoModel* m) {
+    int i, k = 0;
+    s_partner_hidden = 0;
+    if (!m->ok) return;
+    if (dw_content_hidden_species((uint32_t)m->partner)) {
+        s_partner_hidden = 1;
+        m->ok = 0;
+        m->name[0] = 0;
+        return;
+    }
+    for (i = 0; i < m->n; i++) {
+        DwEvoCandidate* c = &m->c[i];
+        if (dw_content_hidden_species((uint32_t)(int32_t)c->target)) {
+            if (c->target == m->pick) {
+                m->pick = -1;           /* "Now: none": naming the pick would show it */
+                m->pick_name[0] = 0;
+            }
+            continue;
+        }
+        if (c->req[DW_REQ_FROM] >= 0 && dw_content_hidden_species((uint32_t)(int32_t)c->req[DW_REQ_FROM]))
+            c->from_name[0] = 0;        /* "from ?" */
+        if (k != i) m->c[k] = *c;
+        k++;
+    }
+    m->n = k;
+}
+
 static int format_model(const DwEvoModel* m, char (*lines)[LINE_BYTES]) {
     Fmt f = { lines, 0, 0, 0 };
     char b[96];
@@ -293,7 +324,9 @@ static int format_model(const DwEvoModel* m, char (*lines)[LINE_BYTES]) {
     put(&f, C_YELLOW, "EVOLUTION GUIDE");
     if (!m->ok) {
         newline(&f);
-        put(&f, C_WHITE, psx_mod_read_half(0x800ED2A0u) == 0x801Fu
+        put(&f, C_WHITE, s_partner_hidden
+            ? "Not available: this Digimon is hidden."
+            : psx_mod_read_half(0x800ED2A0u) == 0x801Fu
             ? "Not available on Digimon World 1.5."
             : "Not available: no partner, or unknown evolution code.");
         newline(&f);
@@ -344,6 +377,7 @@ static void guide_vblank(void) {
     if (!atomic_load(&s_open))
         return;
     dw_evo_model(&m);
+    hide_hidden(&m);
     n = format_model(&m, lines);
     lock();
     s_model = m;
