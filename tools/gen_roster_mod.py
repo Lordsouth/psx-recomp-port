@@ -38,11 +38,10 @@ from mips_reloc import (OVL_BASES, bytes_patch, disc_bytes_patch, disc_offset,  
                         word_patch)
 import gen_content_core as CORE  # noqa: E402
 ARENA = CORE.ARENA
-(OFF_EVO_REQ, OFF_RAISE, OFF_EVO_GAINS, OFF_ITEM_TAKE, OFF_EVOCHART, OFF_TRAIN_ANIM, OFF_TRN2_ANIM, OFF_STD_GLYPH,
+(OFF_EVO_REQ, OFF_RAISE, OFF_EVO_GAINS, OFF_ITEM_TAKE, OFF_TRAIN_ANIM, OFF_TRN2_ANIM, OFF_STD_GLYPH,
  OFF_STD_ICONS, OFF_VS_REMAP) = (CORE.LAYOUT[n][0] for n in (
-     "EVO_REQ", "RAISE", "EVO_GAINS", "ITEM_TAKE", "EVOCHART", "TRAIN_ANIM", "TRN2_ANIM", "STD_GLYPH", "STD_ICONS",
-     "VS_REMAP"))
-# The stock-format path copy (11-byte rows), the table the stock chart reads; the wide one is CORE.LAYOUT["EVO_PATHS"].
+     "EVO_REQ", "RAISE", "EVO_GAINS", "ITEM_TAKE", "TRAIN_ANIM", "TRN2_ANIM", "STD_GLYPH", "STD_ICONS", "VS_REMAP"))
+# The stock-format path copy (11-byte rows), the wide paths' source; the wide one is CORE.LAYOUT["EVO_PATHS"].
 OFF_EVO_PATHS = CORE.LAYOUT["EVO_PATHS_STOCK"][0]
 OVL_BASE = 0x80088800            # TRN_REL.BIN / TRN2_REL.BIN load base
 OVL_DIR = os.path.dirname(EXE)

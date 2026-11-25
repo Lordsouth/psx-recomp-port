@@ -132,12 +132,12 @@ def layout():
 
 L = layout()
 ARENA = L["CONTENT_ARENA_BASE"]
-EXE_TABLES = ["EVO_REQ", "RAISE", "EVO_GAINS", "ITEM_TAKE", "EVOCHART", "EVO_PATHS_STOCK", "DIGIMON_DATA",
+EXE_TABLES = ["EVO_REQ", "RAISE", "EVO_GAINS", "ITEM_TAKE", "EVO_PATHS_STOCK", "DIGIMON_DATA",
               "SKELETONS", "MMD_NAMES", "ORIGINAL_TYPES", "VBALL_SOUND"]
 OVL_TABLES = {"TRAIN_ANIM": "TRN_REL.BIN", "TRN2_ANIM": "TRN2_REL.BIN", "STD_GLYPH": "STD_REL.BIN",
               "STD_ICONS": "STD_REL.BIN"}
 OVL_BASE = {"TRN_REL.BIN": 0x80088800, "TRN2_REL.BIN": 0x80088800, "STD_REL.BIN": 0x80052AE0}
-STOCK_ROWS = {"EVO_REQ": 63, "RAISE": 66, "EVO_GAINS": 66, "ITEM_TAKE": 67, "EVOCHART": 62, "EVO_PATHS_STOCK": 62,
+STOCK_ROWS = {"EVO_REQ": 63, "RAISE": 66, "EVO_GAINS": 66, "ITEM_TAKE": 67, "EVO_PATHS_STOCK": 62,
               "TRAIN_ANIM": 68, "TRN2_ANIM": 68, "STD_GLYPH": 112, "STD_ICONS": 112}   # the roster clears past these
 
 
@@ -330,8 +330,13 @@ def parity(a):
             g.d.write_bytes(b"\xff" * min(3000, DIGIMON_DATA + 180 * DD_STRIDE - at), at)
         f.enter()
         check(g.partner_type > 0, "into the world with the old table scribbled: partner type %d" % g.partner_type)
-        check(not r.old_table_refs(*EXE_TEXT), "no executable code materialises the old DIGIMON_DATA (%d sites)"
-              % len(r.old_table_refs(*EXE_TEXT)))
+        # Bar the bodies a native replacement took over (gen_content_core EXCLUDE: the chart's detail box reads the
+        # level and name there), which run only when dw.content is inert.
+        import gen_content_core
+        ranges = gen_content_core.excluded_ranges(disc.exe)
+        live_refs = [x for x in r.old_table_refs(*EXE_TEXT) if not gen_content_core.inside(ranges, x[1])]
+        check(not live_refs, "no executable code outside the replaced functions materialises the old DIGIMON_DATA "
+              "(%d sites)" % len(live_refs))
         types = r.entity_types()
         check(all(0 <= t < 180 for t in types), "field: every entity type is below 180 (%s)" % types)
         dd = g.digimon_base()

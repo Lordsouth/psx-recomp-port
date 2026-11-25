@@ -1359,8 +1359,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   are no longer limited to 0x8000.
 - **The layout** (one block at 0x9F000000, 0x22180 of 0x28000 used; offsets in the include):
   - below 0x8000, so `%hi` stays 0x9F00 (the roster's versus code needs it): EVO_REQ, RAISE, EVO_GAINS, ITEM_TAKE,
-    VS_REMAP, the wide EVO_PATHS (16 B rows, Task 6), EVOCHART, TRAIN_ANIM, TRN2_ANIM, STD_GLYPH, STD_ICONS, all at 255
-    rows, and the stock-format EVO_PATHS copy (11 B, rows 0-127) the stock chart reads;
+    VS_REMAP, the wide EVO_PATHS (16 B rows, Task 6), TRAIN_ANIM, TRN2_ANIM, STD_GLYPH, STD_ICONS, all at 255 rows, and
+    the stock-format EVO_PATHS copy (11 B, rows 0-127) the wide paths and the native chart's detail box read (EVOCHART
+    left the layout in Part 2, Task 4: the native chart reads the stock `EVO_CHART_BOXES`, which nothing writes);
   - from 0x8000, in one `%hi` window (0x9F01): DIGIMON_DATA, SKELETONS, MMD_NAMES, ORIGINAL_TYPES, VBALL_SOUND, at 255
     rows;
   - then slot bones (75 × 64 × 2), slot model names (75 × 16), the slot table (75 × 8), the registry hash (32 B), pack
@@ -1620,7 +1621,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - `VBALL_SOUND` from a `stock:voice/` key's Digimon;
   - `RAISE` and weight, `EVO_GAINS` (target = v), `EVO_REQ`, the wide path row (its stock `from` and `into` ids, up to
     8 each), `ITEM_TAKE_DISTANCE` at [v - 1] (default 10), `TRAIN_ANIM` and `TRN2_ANIM`.
-  - Not written: the chart (`EVOCHART`, part 2). Task 8 moved the model, voice and display rows into
+  - Not written: a chart row (the chart places a pack Digimon by key, Part 2). Task 8 moved the model, voice and display rows into
     `content_assets_fill` and serves the model and texture files ("Models, textures and voices" below).
   - A second bind of a bound entry returns its value. The plan log says `bound <key> to <v>`.
 - **The reference rule.** `refs(v)` is the number of places in guest memory naming v, and it is *recounted*, never
@@ -1753,7 +1754,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     (`dw.content:voice_field`, `voice_evolve`) put the voice key's Digimon in the type argument for a bound slot, and
     the stock body reads that Digimon's chunk (and the VBALL row the bind copied from it anyway). `model_partner`
     checks the chunk an evolution leaves in `GENERAL_BUFFER`: Agumon's for the tester, against an Agumon control.
-  - Not written: `EVOCHART` (part 2).
+  - Not written: a chart row (the chart places it by key, Part 2).
 - **`getOriginalType`** (0x800D9A3C) holds the one ORIGINAL_TYPES retarget, so it is in `EXCLUDE` (Ruling I) and its
   site is dropped; its override (`dw.content:original_type`, credit 12 cycles, the stock body's length) answers a
   bound slot value with `ORIGINAL_TYPES[v]` and declines every other value. The stock body then reads the stock table
@@ -2128,9 +2129,12 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - `dw_chart.cpp`: function overrides `dw.content:chart_view`, `chart_detail` and `player_menu` on
   `renderEvoChartView`, `renderEvoChartDetail` and `tickPlayerMenu` (guarded by their first four stock words, credit
   `FO_CREDIT_SELF`). They decline only when dw.content is inert (1.5, another executable); the stock bodies then run on
-  the stock tables, since `gen_content_core.py` now `EXCLUDE`s all three (their 6 path, 7 `EVOCHART` and 2
-  `DIGIMON_DATA` sites: 30 patch words fewer). The roster's chart cursor patch (5 words in `tickPlayerMenu`) moved into
-  the port: an empty cell is no box there.
+  the stock tables: `gen_content_core.py` `EXCLUDE`s `renderEvoChartDetail` (its 6 path and 2 `DIGIMON_DATA`
+  sites), and `EVOCHART` left the layout, so the 7 `EVO_CHART_BOXES` sites in the three are no longer retargeted
+  (30 patch words fewer in all); `check_hooked` and `check_mod_collisions.py` guard all three bodies. The roster's
+  chart cursor patch (5 words in `tickPlayerMenu`) moved into the port: an empty cell is no box there. That patch
+  had an off-by-one: its delay-slot reorder advanced the table pointer before the first compare, so with the roster
+  on every box selected the Digimon before it (seen in the base build: the cursor on Koromon opened Botamon's box).
 - Drawing is the game's: `Guest::call` runs a guest function with arguments 5+ at `0x10($sp)` below the caller's stack
   and RECTs in the 0x100 bytes above, as the game's own calls pass them. Page 1 repeats the stock body's calls in
   order (OT order is pixel-visible), the 62nd off-screen box included (Ruling R8). The stock detail box calls

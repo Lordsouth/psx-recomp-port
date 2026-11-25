@@ -56,9 +56,10 @@ LOW = [
     ("VS_REMAP", 1, N_ROWS),
     ("EVO_PATHS", 16, N_ROWS),        # wide: u8 from[8], to[8], 0xFF-terminated, indexed by type: only the native
                                       # choosers read it (dw_evolution.c); dw_content.cpp fills it
-    ("EVOCHART", 8, N_ROWS), ("TRAIN_ANIM", 2, N_ROWS), ("TRN2_ANIM", 2, N_ROWS), ("STD_GLYPH", 14, N_ROWS),
+    ("TRAIN_ANIM", 2, N_ROWS), ("TRN2_ANIM", 2, N_ROWS), ("STD_GLYPH", 14, N_ROWS),
     ("STD_ICONS", 1, N_ROWS),
-    ("EVO_PATHS_STOCK", 11, 128),     # stock format, int8 from[5], to[6], rows 0-127: the stock chart reads it (Ruling B)
+    ("EVO_PATHS_STOCK", 11, 128),     # stock format, int8 from[5], to[6], rows 0-127: the source of the wide paths and
+                                      # the native chart's detail box (Ruling B)
 ]
 SPECIES = [
     ("DIGIMON_DATA", 0x34, N_ROWS), ("SKELETONS", 4, N_ROWS), ("MMD_NAMES", 4, N_ROWS),
@@ -106,7 +107,6 @@ STOCK = {
     "EVO_GAINS": (None, 0x8012B2D0, 66 * 14),
     "ITEM_TAKE": (None, 0x80122D24, 67),
     "EVO_PATHS_STOCK": (None, 0x8012B66C, 62 * 11),
-    "EVOCHART": (None, 0x80124544, 61 * 8),
     "DIGIMON_DATA": (None, 0x8012CEB4, N_STOCK * 0x34),
     "SKELETONS": (None, 0x8011CE60, N_STOCK * 4),          # DIGIMON_SKELETONS
     "MMD_NAMES": (None, 0x8011D19C, N_STOCK * 4),          # PTR_DIGIMON_FILE_NAMES
@@ -152,15 +152,16 @@ WANT = {
     ("EXE", "SKELETONS"): 1, ("EVL", "SKELETONS"): 1, ("DOOA", "SKELETONS"): 1,
     ("EXE", "MMD_NAMES"): 4, ("EXE", "ORIGINAL_TYPES"): 1, ("EXE", "VBALL_SOUND"): 2,
     ("EXE", "EVO_REQ"): 16, ("EXE", "RAISE"): 44, ("EXE", "EVO_GAINS"): 4, ("EXE", "ITEM_TAKE"): 3,
-    ("EXE", "EVO_PATHS_STOCK"): 9, ("EXE", "EVOCHART"): 7,
+    ("EXE", "EVO_PATHS_STOCK"): 9,
     ("EVL", "EVO_GAINS"): 1, ("EVL", "RAISE"): 1, ("TRN", "RAISE"): 3, ("TRN2", "RAISE"): 3,
     ("TRN", "TRAIN_ANIM"): 5, ("TRN2", "TRN2_ANIM"): 3, ("STD", "STD_GLYPH"): 6, ("STD", "STD_ICONS"): 4,
 }
 # Of those, the sites inside EXCLUDE: {(image, table): sites}. The four choosers hold 15 EVO_REQ and 3 EVO_PATHS sites;
-# the native chart's three functions hold the other 6 path sites, all 7 EVOCHART sites and 2 DIGIMON_DATA sites (the
-# detail box's level and name). getOriginalType holds the one ORIGINAL_TYPES site.
+# the native chart's three functions hold the other 6 path sites and 2 DIGIMON_DATA sites (the detail box's level and
+# name); they held all 7 EVO_CHART_BOXES sites too, so that table is no longer relocated (Part 2 Task 4: the chart reads
+# the stock table, whose 61 rows nothing writes). getOriginalType holds the one ORIGINAL_TYPES site.
 WANT_EXCLUDED = {("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 9, ("EXE", "ORIGINAL_TYPES"): 1,
-                 ("EXE", "EVOCHART"): 7, ("EXE", "DIGIMON_DATA"): 2}
+                 ("EXE", "DIGIMON_DATA"): 2}
 
 # Functions a native replacement has taken over (main executable; decomp symbols): [(name, task, why)]. A function's
 # retargets are excluded only in the commit that replaces it, which adds it here and its sites to WANT_EXCLUDED:
@@ -168,9 +169,11 @@ WANT_EXCLUDED = {("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 9, ("EXE", 
 #   Task 8: getOriginalType (done: content_assets.cpp's override answers a bound slot value and declines every other,
 #           so the stock body runs on the stock table, whose rows are the arena's: the fill copies them from there and
 #           nothing writes ORIGINAL_TYPES rows 0-179 after).
-#   Part 2 Task 4: the chart, renderEvoChartView, renderEvoChartDetail and tickPlayerMenu (done: dw_chart.cpp's
-#           overrides read the stock EVO_CHART_BOXES and the arena's paths and names themselves; a declined call, which
-#           happens only when dw.content is inert, runs the stock bodies on the stock tables). The model and texture loaders are not replaced: their
+#   Part 2 Task 4: the chart's renderEvoChartDetail (done: dw_chart.cpp's overrides of it, renderEvoChartView and
+#           tickPlayerMenu read the arena's paths and names and the stock EVO_CHART_BOXES themselves; a declined call,
+#           which happens only when dw.content is inert, runs the stock bodies on the stock tables). The other two read
+#           only EVO_CHART_BOXES, which is no longer relocated, so nothing is excluded there; check_hooked still
+#           guards all three. The model and texture loaders are not replaced: their
 #           unpatched callees that read (readFile, lookupFileSize, readFileSectors, addFileReadRequestPath) are
 #           overridden instead, so loadMMD, loadMMDAsync, applyMMD and getEntityModelComponent keep their retargets.
 # THE INVARIANT (dw_evolution.c:29-31) is asserted against whatever the list holds: no patch lands inside one.
@@ -182,9 +185,7 @@ EXCLUDE = [
     ("getRookieEvolutionTarget", 6, CHOOSERS),
     ("getChampionEvolutionTarget", 6, CHOOSERS),
     ("getOriginalType", 8, "content_assets.cpp: an override answers bound slot values"),
-    ("renderEvoChartView", 4, CHART),
     ("renderEvoChartDetail", 4, CHART),
-    ("tickPlayerMenu", 4, CHART),
 ]
 
 # Species ceilings (docs/investigations/2026-11-22-dw15-digimon-import.md, "Byte-size assumptions"): {va: stock word}.

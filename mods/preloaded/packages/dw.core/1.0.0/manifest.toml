@@ -3965,7 +3965,7 @@ feature = "core"
 target = "disc_user"
 offset = 303453360
 expected = "bc 9c a5 24"
-replace = "d0 63 a5 24"
+replace = "d0 5b a5 24"
 
 # STD_REL.BIN 0x80059890 -> arena
 [[patch]]
@@ -3981,7 +3981,7 @@ feature = "core"
 target = "disc_user"
 offset = 303453620
 expected = "bc 9c 42 24"
-replace = "d0 63 42 24"
+replace = "d0 5b 42 24"
 
 # STD_REL.BIN 0x8005A878 -> arena
 [[patch]]
@@ -4237,7 +4237,7 @@ feature = "core"
 target = "disc_user"
 offset = 303467712
 expected = "bc 9c 42 24"
-replace = "d0 63 42 24"
+replace = "d0 5b 42 24"
 
 # STD_REL.BIN 0x8005D028 -> arena
 [[patch]]
@@ -4253,7 +4253,7 @@ feature = "core"
 target = "disc_user"
 offset = 303467852
 expected = "bc 9c 42 24"
-replace = "d0 63 42 24"
+replace = "d0 5b 42 24"
 
 # STD_REL.BIN 0x8005D0A4 -> arena
 [[patch]]
@@ -4269,7 +4269,7 @@ feature = "core"
 target = "disc_user"
 offset = 303467976
 expected = "bc 9c 42 24"
-replace = "d0 63 42 24"
+replace = "d0 5b 42 24"
 
 # STD_REL.BIN 0x8005D18C -> arena
 [[patch]]
@@ -4285,7 +4285,7 @@ feature = "core"
 target = "disc_user"
 offset = 303468208
 expected = "bc 9c 42 24"
-replace = "d0 63 42 24"
+replace = "d0 5b 42 24"
 
 # STD_REL.BIN 0x8005DAD4 -> arena
 [[patch]]
@@ -4349,7 +4349,7 @@ feature = "core"
 target = "disc_user"
 offset = 303472500
 expected = "0c a5 42 24"
-replace = "d0 71 42 24"
+replace = "d0 69 42 24"
 
 # STD_REL.BIN 0x8005E29C -> arena
 [[patch]]
@@ -4365,7 +4365,7 @@ feature = "core"
 target = "disc_user"
 offset = 303472576
 expected = "0c a5 42 24"
-replace = "d0 71 42 24"
+replace = "d0 69 42 24"
 
 # STD_REL.BIN 0x8005E3B8 -> arena
 [[patch]]
@@ -4381,7 +4381,7 @@ feature = "core"
 target = "disc_user"
 offset = 303472860
 expected = "0c a5 42 24"
-replace = "d0 71 42 24"
+replace = "d0 69 42 24"
 
 # STD_REL.BIN 0x8005E404 -> arena
 [[patch]]
@@ -4397,7 +4397,7 @@ feature = "core"
 target = "disc_user"
 offset = 303472936
 expected = "0c a5 42 24"
-replace = "d0 71 42 24"
+replace = "d0 69 42 24"
 
 # STD_REL.BIN 0x8005F0F0 -> arena
 [[patch]]
@@ -5197,7 +5197,7 @@ feature = "core"
 target = "disc_user"
 offset = 303624480
 expected = "50 f0 42 24"
-replace = "d0 5f 42 24"
+replace = "d0 57 42 24"
 
 # TRN_REL.BIN 0x8008B9FC -> arena
 [[patch]]
@@ -5213,7 +5213,7 @@ feature = "core"
 target = "disc_user"
 offset = 303624704
 expected = "51 f0 42 24"
-replace = "d1 5f 42 24"
+replace = "d1 57 42 24"
 
 # TRN_REL.BIN 0x8008BC30 -> arena
 [[patch]]
@@ -5229,7 +5229,7 @@ feature = "core"
 target = "disc_user"
 offset = 303625268
 expected = "50 f0 42 24"
-replace = "d0 5f 42 24"
+replace = "d0 57 42 24"
 
 # TRN_REL.BIN 0x8008BE38 -> arena
 [[patch]]
@@ -5245,7 +5245,7 @@ feature = "core"
 target = "disc_user"
 offset = 303625788
 expected = "51 f0 42 24"
-replace = "d1 5f 42 24"
+replace = "d1 57 42 24"
 
 # TRN_REL.BIN 0x8008BF50 -> arena
 [[patch]]
@@ -5261,7 +5261,7 @@ feature = "core"
 target = "disc_user"
 offset = 303626068
 expected = "50 f0 42 24"
-replace = "d0 5f 42 24"
+replace = "d0 57 42 24"
 
 # TRN_REL.BIN 0x8008C164 -> arena
 [[patch]]
@@ -5325,7 +5325,7 @@ feature = "core"
 target = "disc_user"
 offset = 303645796
 expected = "20 da 42 24"
-replace = "d0 61 42 24"
+replace = "d0 59 42 24"
 
 # TRN2_REL.BIN 0x80089D10 -> arena
 [[patch]]
@@ -5341,7 +5341,7 @@ feature = "core"
 target = "disc_user"
 offset = 303645972
 expected = "21 da 42 24"
-replace = "d1 61 42 24"
+replace = "d1 59 42 24"
 
 # TRN2_REL.BIN 0x80089E28 -> arena
 [[patch]]
@@ -5357,7 +5357,7 @@ feature = "core"
 target = "disc_user"
 offset = 303646252
 expected = "20 da 42 24"
-replace = "d0 61 42 24"
+replace = "d0 59 42 24"
 
 # TRN2_REL.BIN 0x8008A07C -> arena
 [[patch]]

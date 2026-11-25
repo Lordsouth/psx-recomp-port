@@ -31,7 +31,6 @@
 #define OFF_EVO_GAINS CONTENT_OFF_EVO_GAINS
 #define OFF_ITEM_TAKE CONTENT_OFF_ITEM_TAKE
 #define OFF_EVO_PATHS CONTENT_OFF_EVO_PATHS_STOCK  /* 11-byte rows; the wide table is Task 6 */
-#define OFF_EVOCHART CONTENT_OFF_EVOCHART
 #define OFF_TRAIN_ANIM CONTENT_OFF_TRAIN_ANIM
 #define OFF_TRN2_ANIM CONTENT_OFF_TRN2_ANIM
 
@@ -45,13 +44,12 @@
 /* The stock tables' own lengths. The core copies 180 rows from each stock
  * address, the bytes the stock game reads there for any id. With the roster
  * on, every row past a table's stock length is cleared first, as the roster's
- * own arena always was: the roster's ids live there. EVOCHART keeps 62, not
- * its declared 61: renderEvoChartView's second loop draws index 61
- * UNCONDITIONALLY, and the bytes that follow in stock place that frame at
- * (-146,-67), safely offscreen; a zero would draw a stray box at (-1,-1). */
+ * own arena always was: the roster's ids live there. (The chart's
+ * EVO_CHART_BOXES is no longer relocated: the native chart, dw_chart.cpp,
+ * reads the stock table.) */
 static const struct { uint32_t off, stride, stock; } k_tails[] = {
     {OFF_EVO_REQ, STRIDE_EVO_REQ, 63}, {OFF_RAISE, STRIDE_RAISE, 66}, {OFF_EVO_GAINS, STRIDE_EVO_GAINS, 66},
-    {OFF_ITEM_TAKE, 1, 67}, {OFF_EVOCHART, 8, 62}, {OFF_TRAIN_ANIM, STRIDE_TRAIN_ANIM, 68},
+    {OFF_ITEM_TAKE, 1, 67}, {OFF_TRAIN_ANIM, STRIDE_TRAIN_ANIM, 68},
     {OFF_TRN2_ANIM, STRIDE_TRAIN_ANIM, 68}, {CONTENT_OFF_STD_GLYPH, 14, 112}, {CONTENT_OFF_STD_ICONS, 1, 112},
 };
 
@@ -142,10 +140,8 @@ int dw_roster_write_rows(void) {
         psx_mod_write_byte(ROSTER_ARENA + OFF_EVO_PATHS + (uint32_t)(w->src - 1u) * STRIDE_EVO_PATHS + 5u + w->slot,
                            w->target);
     }
-    /* EVOCHART_ICONS[114] is deliberately left zero. The evolution chart is a
-     * fixed 61-slot layout with baked screen positions, so there is no free
-     * position to give slot 114 and copying a donor entry would draw it on
-     * top of that donor. */
+    /* The chart places the roster's species on its own pages (dw_chart.cpp,
+     * content_chart.h); nothing here writes a chart row. */
     return 1;
 }
 
