@@ -1470,7 +1470,15 @@ const std::map<int, std::vector<uint8_t>>& dw_content_disc_art() {
             const auto u8 = fs::u8path(card).parent_path().u8string();
             dir.assign(u8.begin(), u8.end());
         }
-        g_art = content_disc_art(disc_sector, nullptr, g_stock, dir, &note);
+        try {  /* a size from the disc's directory is allocated: no exception leaves a callback */
+            g_art = content_disc_art(disc_sector, nullptr, g_stock, dir, &note);
+        } catch (const std::exception& ex) {
+            g_art.clear();
+            note = std::string("none: ") + ex.what();
+        } catch (...) {
+            g_art.clear();
+            note = "none: the art could not be built";
+        }
         psx_mod_counter_add(note == "cached" ? "content.chart.disc_art_cached" : "content.chart.disc_art_built", 1);
         plan_log("chart icons from the disc: " + note + " (" + std::to_string(g_art.size()) + " species" +
                  (dir.empty() ? ", no cache folder" : ", cache in " + dir) + ")");

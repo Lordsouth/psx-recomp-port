@@ -9,6 +9,7 @@
 #include "content_stock.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -29,6 +30,11 @@ bool content_tim4(const std::vector<uint8_t>& b, ContentTim* t);
 /* Why bytes are not a chart icon file, or "": a TIM, 4-bit with a CLUT, the CLUT one row of 16 colours, the image
  * 16 x 16 pixels. Bytes past the image are ignored. */
 std::string content_icon_problem(const uint8_t* b, size_t n);
+
+/* The head of a chart icon file: its first CONTENT_ICON_TIM_SIZE bytes, fewer when the file is shorter or cannot be
+ * read. Never reads more, whatever the file's size (a pack file is untrusted). The loader and content_icon_build both
+ * read icon files through it. */
+std::vector<uint8_t> content_icon_file_head(const std::filesystem::path& file);
 
 /* A chart icon TIM from 16 BGR555 colours and 256 pixel indexes (row by row). */
 std::vector<uint8_t> content_icon_tim(const uint16_t clut[16], const uint8_t px[256]);
@@ -66,7 +72,7 @@ struct ContentIconSources {
 };
 
 /* The 16x16 4-bit TIM of a box (spec section 1's order, as content_chart_layout picked it): File the pack's file
- * (refused by the loader unless content_icon_problem passes; read again here, and a file that no longer passes is
- * the placeholder), DiscArt the species' disc art, Placeholder the Digimon's name. False for Stock: the game draws
+ * (refused by the loader unless content_icon_problem passes; its head read again here through content_icon_file_head,
+ * and a file that no longer passes is the placeholder), DiscArt the species' disc art, Placeholder the Digimon's name. False for Stock: the game draws
  * it from its own sheet. */
 bool content_icon_build(const ChartBox& b, const ContentIconSources& src, std::vector<uint8_t>* tim16);

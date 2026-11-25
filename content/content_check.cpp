@@ -19,6 +19,8 @@
  *                                 the load's and the chart's warnings (--disc-art: the species the disc art
  *                                 predicate answers; without it, a given --disc: content_disc_art_expected)
  *                               tim4 <file>  content_tim4's reading of a TIM: its fields, or "refused"
+ *                               icon-file <file>  "head <bytes read>" (content_icon_file_head), then "tim <hex>": the
+ *                                 icon content_icon_build makes of it as a File box (the placeholder if refused)
  *                               icon-placeholder <name>  the placeholder chart icon of a name, as TIM hex
  *                               disc-art <cache-dir> [--disc <bin>]  content_disc_art: "built" or "cached" (or
  *                                 why there is none), then "species TIM-hex" per icon; an empty dir: no cache
@@ -363,6 +365,15 @@ int main(int argc, char** argv) {
         if (!content_tim4(b, &t)) return std::printf("refused\n"), 1;
         return std::printf("clut %u %u %u image %u width %u height %u\n", t.clut_x, t.clut_y, t.clut_rows, t.image,
                            t.width, t.height), 0;
+    }
+    if (argc == 3 && std::string(argv[1]) == "icon-file") {  /* a File box's icon: the head read, then the TIM built */
+        const fs::path file = fs::u8path(argv[2]);
+        const auto dir = file.parent_path().u8string(), name = file.filename().u8string();
+        ContentRegistry reg;
+        std::vector<uint8_t> tim;
+        content_icon_build({"p:digimon/x", 0, 0, 0, 1, ChartIcon::File, std::string(name.begin(), name.end())},
+                           {&reg, std::string(dir.begin(), dir.end()), nullptr}, &tim);
+        return std::printf("head %zu\ntim %s\n", content_icon_file_head(file).size(), hex_of(tim).c_str()), 0;
     }
     if (argc == 3 && std::string(argv[1]) == "icon-placeholder")
         return std::printf("%s\n", hex_of(content_icon_placeholder(argv[2])).c_str()), 0;

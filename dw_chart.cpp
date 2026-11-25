@@ -362,14 +362,26 @@ std::string cursor_key(const Layout& l, int page, int* stock_id) {
 
 /* ---- drawing -------------------------------------------------------------------------------------------------- */
 /* A box's icon TIM, built at its first draw (emulation thread): only a DiscArt box asks for the disc art, which is cut
- * and cached then (Ruling R17). */
+ * and cached then (Ruling R17). No exception leaves the override (a file or disc read that runs out of memory, say):
+ * the box draws the placeholder, and with that failing too, nothing. */
 const std::vector<uint8_t>& icon_tim(const Box& b) {
     const ContentRegistry* reg = dw_content_registry();
     if (!b.tim_built && b.icon != ChartIcon::Stock && reg) {
         b.tim_built = true;
-        content_icon_build({b.key, b.page, b.column, b.row, b.level, b.icon, b.icon_ref},
-                           {reg, dw_content_packs_dir(), b.icon == ChartIcon::DiscArt ? &dw_content_disc_art() : nullptr},
-                           &b.tim);
+        try {
+            content_icon_build({b.key, b.page, b.column, b.row, b.level, b.icon, b.icon_ref},
+                               {reg, dw_content_packs_dir(),
+                                b.icon == ChartIcon::DiscArt ? &dw_content_disc_art() : nullptr},
+                               &b.tim);
+        } catch (...) {
+            try {
+                b.tim.clear();
+                content_icon_build({b.key, b.page, b.column, b.row, b.level, ChartIcon::Placeholder, ""},
+                                   {reg, "", nullptr}, &b.tim);
+            } catch (...) {
+                b.tim.clear();
+            }
+        }
     }
     return b.tim;
 }
@@ -601,8 +613,13 @@ void detail_icon_any(Guest& g, const Layout& l, const std::string& key, int slot
     const int s = stock_of(l, key);
     std::vector<uint8_t> tim;
     const ContentRegistry* reg = dw_content_registry();
-    if (!(s >= 1 && s <= CHART_STOCK_ICONS) && reg)
-        content_icon_build({key, 0, 0, 0, 0, ChartIcon::Placeholder, ""}, {reg, dw_content_packs_dir(), nullptr}, &tim);
+    if (!(s >= 1 && s <= CHART_STOCK_ICONS) && reg) {
+        try {
+            content_icon_build({key, 0, 0, 0, 0, ChartIcon::Placeholder, ""}, {reg, "", nullptr}, &tim);
+        } catch (...) {
+            tim.clear();  /* no icon rather than an exception out of the override */
+        }
+    }
     dw_chart_draw_icon(g, s >= 1 && s <= CHART_STOCK_ICONS ? ChartIcon::Stock : ChartIcon::Placeholder, s, tim, slot, x,
                        y, 0, DETAIL_CLUTS, 4);
 }

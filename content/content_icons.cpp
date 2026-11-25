@@ -114,6 +114,14 @@ bool content_tim4(const std::vector<uint8_t>& b, ContentTim* t) {
     return true;
 }
 
+std::vector<uint8_t> content_icon_file_head(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::vector<uint8_t> head(CONTENT_ICON_TIM_SIZE);
+    in.read((char*)head.data(), (std::streamsize)head.size());
+    head.resize(in ? head.size() : (size_t)std::max<std::streamsize>(0, in.gcount()));
+    return head;
+}
+
 std::string content_icon_problem(const uint8_t* b, size_t n) {
     if (u32(b, n, 0) != 0x10) return "not a TIM file";
     if (u32(b, n, 4) != 8) return "not a 4-bit TIM with a CLUT";
@@ -241,9 +249,8 @@ bool content_icon_build(const ChartBox& b, const ContentIconSources& src, std::v
     case ChartIcon::Stock:
         return false;
     case ChartIcon::File: {
-        std::ifstream in(fs::u8path(src.packs_dir) / fs::u8path(b.icon_ref), std::ios::binary);
-        const std::vector<uint8_t> f((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (content_icon_problem(f.data(), f.size()).empty()) return *tim16 = {f.begin(), f.begin() + CONTENT_ICON_TIM_SIZE}, true;
+        std::vector<uint8_t> head = content_icon_file_head(fs::u8path(src.packs_dir) / fs::u8path(b.icon_ref));
+        if (content_icon_problem(head.data(), head.size()).empty()) return *tim16 = std::move(head), true;
         break;
     }
     case ChartIcon::DiscArt: {

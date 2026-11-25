@@ -1355,6 +1355,21 @@ class Icons(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(out[0].endswith("its image is not 16 x 16 pixels"), out)
 
+    def test_icon_file_with_a_large_tail_reads_only_its_head(self):
+        """A valid 192-byte icon plus 4 MiB: the loader and the builder share content_icon_file_head, which reads the
+        head only, so the pack loads and the icon built is exactly the head (no whole-file read at draw time)."""
+        b = icon_tim() + bytes(range(256)) * (4 << 12)
+        self.assertEqual(len(b), 192 + (4 << 20))
+        code, out, err = self.check_icon(b)
+        self.assertEqual(code, 0, out + [err])
+        self.assertIn("\np:digimon/f: chart icon: the file p/digimon/f/icon.tim\n", err)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "icon.tim")
+            with open(path, "wb") as f:
+                f.write(b)
+            code, out, _ = run(CHECK_TEST, "icon-file", path)
+        self.assertEqual((code, out), (0, ["head 192", "tim " + icon_tim().hex()]))
+
     @staticmethod
     def placeholder(name):
         code, out, err = run(CHECK_TEST, "icon-placeholder", name)

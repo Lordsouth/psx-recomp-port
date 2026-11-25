@@ -238,10 +238,8 @@ void check_asset(const char* name, const ContentValue& v, const fs::path& dir, c
         const std::string why = texture_problem(dir / fs::u8path(rel));
         if (!why.empty()) problems.push_back({pack, path, field, quoted(rel) + " is not one ALLTIM row: " + why});
     } else if (!std::strcmp(name, "chart.icon")) {  /* content_icons.h: what the chart uploads and draws */
-        std::ifstream in(dir / fs::u8path(rel), std::ios::binary);
-        std::vector<uint8_t> b(CONTENT_ICON_TIM_SIZE);
-        in.read((char*)b.data(), (std::streamsize)b.size());
-        const std::string why = content_icon_problem(b.data(), (size_t)in.gcount());
+        const std::vector<uint8_t> b = content_icon_file_head(dir / fs::u8path(rel));
+        const std::string why = content_icon_problem(b.data(), b.size());
         if (!why.empty())
             problems.push_back({pack, path, field, quoted(rel) + " is not a chart icon (a 16 x 16 4-bit TIM with one "
                                                                  "16-colour CLUT row): " + why});

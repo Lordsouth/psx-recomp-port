@@ -639,7 +639,8 @@ def write_chart_pack(build):
                                                                          'hidden = false\nicon = "icon.tim"')
     assert wide != tester and "Wide" in wide and 'icon = "icon.tim"' in iconic
     for rel, text in (("pack.toml", CHART_PACK["pack.toml"]), ("digimon/wide/digimon.toml", wide),
-                      ("digimon/iconic/digimon.toml", iconic), ("digimon/iconic/icon.tim", ICON_FILE)):
+                      ("digimon/iconic/digimon.toml", iconic),
+                      ("digimon/iconic/icon.tim", ICON_FILE + bytes(4 << 20))):  # a 4 MiB tail: only the head is read
         os.makedirs(os.path.dirname(os.path.join(pack, rel)), exist_ok=True)
         with open(os.path.join(pack, rel), "wb") as fh:
             fh.write(text if isinstance(text, bytes) else text.encode())
