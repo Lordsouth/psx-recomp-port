@@ -27,6 +27,10 @@ Hidden Glade's, the Abandoned Factory's and the Black Market's map files, must m
            tools/verify_content.py for one run. Its repo copy must hold stock
            keys only, no game data.
 
+  test hooks No staged binary (.exe, .dll) holds the test-only debug verb
+           `content move test add` or dw_move_add_test: they are compiled only
+           with -DDW_TEST_HOOKS=ON (DEVELOPING.md), never into a release.
+
   disc art No chart icon cache ships (chart-icons-*.bin, anywhere): the game
            cuts the evolution chart's icons from the player's own disc and keeps
            them beside their memory cards (content/content_icons.h). One left in
@@ -337,6 +341,27 @@ def check_disc_art(present):
             if re.match(r"chart-icons-[0-9a-f]+\.bin(\.tmp)?$", rel.rsplit("/", 1)[-1])]
 
 
+# The test-only debug verb (dw_content.cpp, dw_moves.cpp under #ifdef DW_TEST_HOOKS): its queued text and its
+# function's name. The sources and docs in the package name them too; only the binaries must not.
+TEST_HOOK_MARKERS = (b"move test add", b"dw_move_add_test")
+
+
+def check_test_hooks(package, root, present):
+    """-> problems: a staged binary built with DW_TEST_HOOKS on."""
+    bad = []
+    for rel in sorted(present):
+        if not rel.lower().endswith((".exe", ".dll")):
+            continue
+        if os.path.isdir(package):
+            with open(os.path.join(root, rel), "rb") as f:
+                data = f.read()
+        else:
+            with zipfile.ZipFile(package) as z:
+                data = z.read(rel)
+        bad += ["test-only %r in  %s" % (m.decode(), rel) for m in TEST_HOOK_MARKERS if m in data]
+    return bad
+
+
 def check_project_sources(package, root, present):
     """-> problems with the game-side sources the staged CMakeLists.txt names.
 
@@ -474,6 +499,15 @@ def main():
         else:
             print("OK: no packs folder in the package; packs/dw.test holds stock keys only.")
 
+        hooks = check_test_hooks(args.package, root, present)
+        print("\nchecked that no staged binary carries the test-only debug verb (DW_TEST_HOOKS)")
+        if hooks:
+            print("FAIL: a binary was built with DW_TEST_HOOKS on")
+            for b in hooks:
+                print("   " + b)
+        else:
+            print("OK: no 'move test add' or dw_move_add_test in any staged .exe or .dll.")
+
         art = check_disc_art(present)
         print("\nchecked that no art cut from a disc (a chart icon cache) is in the package")
         if art:
@@ -483,7 +517,7 @@ def main():
         else:
             print("OK: no chart-icons-*.bin in the package.")
 
-        rc = 1 if (gone or missing or payloads or srcs or tests or art) else 0
+        rc = 1 if (gone or missing or payloads or srcs or tests or hooks or art) else 0
 
         if args.build:
             print("\nbuilding the recompiler from the staged tree ...")

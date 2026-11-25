@@ -110,6 +110,9 @@ struct List {
 };
 std::mutex g_list_mu;
 List g_list;
+#ifdef DW_TEST_HOOKS
+std::vector<std::pair<std::string, std::string>> g_test_moves;  /* dw_move_add_test's fakes (key, name), by g_list_mu */
+#endif
 
 /* The stock grid's screen row of a technique (renderDigimonMoveBox's ranges), the element its icon is. */
 int stock_row(int id) {
@@ -124,6 +127,9 @@ const List& list() {
     const ContentRegistry* reg = dw_content_registry();
     uint64_t sig = 0;
     for (uint32_t i = 0; i < 8; ++i) sig = sig << 8 | psx_mod_read_byte(A + CONTENT_OFF_REGISTRY_HASH + i);
+#ifdef DW_TEST_HOOKS
+    sig ^= (uint64_t)g_test_moves.size() * 0x9E3779B97F4A7C15ull;  /* a fake added: rebuild */
+#endif
     if (!reg || sig == g_list.sig) return g_list;
     List l;
     l.sig = sig;
@@ -132,11 +138,18 @@ const List& list() {
         l.keys.push_back(l.names.back().empty() ? std::string() : "stock:move/" + l.names.back());
     }
     /* The moves part adds its moves here, from index DW_MOVE_FIRST_EXTRA (none yet). */
+    std::vector<uint16_t> icons;  /* from DW_MOVE_FIRST_EXTRA */
+#ifdef DW_TEST_HOOKS
+    if (!g_test_moves.empty()) l.keys.resize(DW_MOVE_FIRST_EXTRA), l.names.resize(DW_MOVE_FIRST_EXTRA);
+    for (const auto& [key, name] : g_test_moves)
+        l.keys.push_back(key), l.names.push_back(name), icons.push_back((uint16_t)(icons.size() % 7));
+#endif
     l.moves.resize(l.keys.size());
     l.page.assign(l.keys.size(), 0);
     for (size_t i = 0; i < l.keys.size(); ++i)
         if (i < DW_MOVE_STOCK || i >= DW_MOVE_FIRST_EXTRA)
-            l.moves[i] = {l.keys[i].c_str(), l.names[i].c_str(), (uint16_t)(i < DW_MOVE_STOCK ? stock_row((int)i) : 0),
+            l.moves[i] = {l.keys[i].c_str(), l.names[i].c_str(),
+                          (uint16_t)(i < DW_MOVE_STOCK ? stock_row((int)i) : icons[i - DW_MOVE_FIRST_EXTRA]),
                           (uint8_t)(i < DW_MOVE_STOCK)};
     int used[7] = {0};
     for (uint32_t i = DW_MOVE_FIRST_EXTRA; i < l.moves.size(); ++i) {
@@ -623,6 +636,25 @@ const DwMove* dw_move_get(uint32_t index) {
     const List& l = list();
     return index < l.moves.size() && l.moves[index].key ? &l.moves[index] : nullptr;
 }
+
+#ifdef DW_TEST_HOOKS
+uint32_t dw_move_add_test(const char* key, const char* name) {
+    if (!dw_content_registry() || !key || !name) return 0;
+    const std::string k = key, n = name;
+    const size_t at = k.find(":move/");
+    if (at == 0 || at == std::string::npos || k.size() == at + 6 || k.size() > CONTENT_KEY_MAX ||
+        k.find_first_of(" \t\r\n") != std::string::npos || !k.compare(0, at + 1, "stock:") || n.empty() || n.size() > 20)
+        return 0;
+    {
+        std::lock_guard<std::mutex> lock(g_list_mu);
+        if (g_test_moves.size() >= EXTRA_BITS ||
+            std::any_of(g_test_moves.begin(), g_test_moves.end(), [&](const auto& m) { return m.first == k; }))
+            return 0;
+        g_test_moves.push_back({k, n});
+    }
+    return (uint32_t)list().moves.size() - 1;  /* rebuilt here, on the emulation thread */
+}
+#endif
 
 /* ---- content_saves.cpp's side (content_saves.h) ------------------------------------------------------------- */
 std::vector<std::string> dw_content_learned_keys() {

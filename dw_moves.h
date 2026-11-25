@@ -28,6 +28,18 @@ uint32_t dw_move_count(void);
 /* The move at an index, or NULL (past the count, 0x3A-0x3F, or dw.content inert this session). */
 const DwMove* dw_move_get(uint32_t index);
 
+/* Pages 2+ refuse every equip, and getEquippedSlot answers -1 there, until the moves part gives a move battle data:
+ * battle_ok is not consulted yet (no added move has it, and nothing past 0x39 can be equipped or fought with). */
+
+#ifdef DW_TEST_HOOKS
+/* Test builds only (CMake -DDW_TEST_HOOKS=ON; `content move test add <key> <name>`, queued to a VBlank): a fake
+ * technique, name and icon only (no battle data), appended to the list at DW_MOVE_FIRST_EXTRA + n; its icon (the row
+ * it sits on) is n % 7. key: "<pack>:move/<name>", no spaces, not stock, not already in the list. Returns its index,
+ * or 0 when refused (a bad or repeated key, an empty or long name, the learned set full, dw.content inert). Call it on
+ * the emulation thread, never while the Tech screen is up. */
+uint32_t dw_move_add_test(const char* key, const char* name);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

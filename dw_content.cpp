@@ -39,6 +39,7 @@
 
 #include "content/dw_content_layout.inc"
 #include "dw_evolution.h"
+#include "dw_moves.h"
 extern "C" {
 #include "dw_hook_count.h"
 }
@@ -947,6 +948,17 @@ void slot_queue_run() {
             out += key + (from == "off" ? "" : v >= 0 ? " -> " + std::to_string(v) : " refused: not bound") + "\n";
             continue;
         }
+#ifdef DW_TEST_HOOKS
+        if (!key.compare(0, 14, "move test add ")) {  /* "move test add <key> <name>": a fake technique (test builds) */
+            std::istringstream in(key.substr(14));
+            std::string k, name;
+            in >> k;
+            std::getline(in >> std::ws, name);
+            const uint32_t i = dw_move_add_test(k.c_str(), name.c_str());
+            out += key + (i ? " -> " + std::to_string(i) : std::string(" refused")) + "\n";
+            continue;
+        }
+#endif
         const uint32_t e = entry_index_of(key);
         const int v = e ? slot_bind(g_slots, e, &why) : -1;
         out += "bind " + key + (v >= 0 ? " -> " + std::to_string(v) : " refused: " + (e ? why : "not a pack Digimon")) +
@@ -1248,6 +1260,21 @@ int content_command(const char* args, char* reply, int cap) {
             std::snprintf(reply, (size_t)cap, "%s", var_command(in).c_str());
             return 0;
         }
+#ifdef DW_TEST_HOOKS
+        if (verb == "move") {  /* `move test add <key> <name>` (test builds only): queued like a bind, logged likewise */
+            std::string test, add, key, name;
+            in >> test >> add >> key;
+            std::getline(in >> std::ws, name);
+            if (test != "test" || add != "add" || key.empty() || name.empty()) {
+                std::snprintf(reply, (size_t)cap, "usage: move test add <key> <name>\n");
+                return 0;
+            }
+            std::lock_guard<std::mutex> slot_lock(g_slot_mu);
+            g_slot_queue.push_back("move test add " + key + " " + name);
+            std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
+            return 0;
+        }
+#endif
         in >> arg;
         std::string out;
         const auto page = [&](const std::string& s) {

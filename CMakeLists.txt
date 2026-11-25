@@ -82,6 +82,14 @@ psxrecomp_add_game_runtime(psx-runtime
     ${_dw_codegen_setup}
 )
 
+# Test-only debug verbs (`content move test add`: fake techniques for the paged
+# Tech screen, tools/verify_moves.py pages). Never on in a release: the setup
+# package's check (tools/verify_setup_package.py) fails a binary that has them.
+option(DW_TEST_HOOKS "test-only debug verbs" OFF)
+if(DW_TEST_HOOKS)
+    target_compile_definitions(psx-runtime PRIVATE DW_TEST_HOOKS)
+endif()
+
 # Stage runtime configs next to the exe for direct build/ launches. Only copy
 # files that exist — never fail POST_BUILD when game_options.toml is absent.
 foreach(_PSX_RUNTIME_CONFIG game.toml game_options.toml)

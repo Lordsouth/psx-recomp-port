@@ -94,7 +94,7 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file content/dw_content_layout.inc --project-file dw_content.cpp --project-file dw_hook_count.h \
   --project-file content/content_assets.cpp --project-file content/content_assets.h \
   --project-file content/content_chart.cpp --project-file content/content_chart.h \
-  --project-file content/content_icons.cpp --project-file content/content_icons.h --project-file dw_chart.cpp \
+  --project-file content/content_icons.cpp --project-file content/content_icons.h --project-file dw_chart.cpp   --project-file dw_guest.h --project-file dw_moves.cpp --project-file dw_moves.h \
   --project-file content/content_schema.cpp --project-file content/content_schema.h \
   --project-file content/content_registry.cpp --project-file content/content_registry.h \
   --project-file content/content_record.cpp --project-file content/content_record.h \
@@ -159,6 +159,15 @@ Hidden Glade: this project's own map and art (`tools/gen_newmap.py`, from
 `art/newmaps/glade.png`), with no game art or data in them. Those six are the
 only non-manifest files allowed under `mods/preloaded/packages`; the third gate
 below fails on anything else there, on a changed hash, or on one missing.
+
+### Test-only debug verbs (`DW_TEST_HOOKS`)
+
+`-DDW_TEST_HOOKS=ON` compiles in debug verbs that only tests use. Today there is one,
+`content move test add <key> <name>`: it adds a fake technique (name and icon only, no battle data) to the Tech
+screen's move list, so its pages 2+ can be driven (`tools/verify_moves.py --mode pages`). The option is OFF by
+default and must stay off in anything shipped: build the debug build with it on
+(`cmake -S . -B build-debug -DDW_TEST_HOOKS=ON`), never `build-setup` or a release. `tools/verify_setup_package.py`
+fails a package whose `.exe` or `.dll` holds the verb's text or `dw_move_add_test`.
 
 ## Notes on the configuration
 

@@ -2225,13 +2225,16 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - Pages 2+ (GAME.md 16.3): the 8x7 grid, a move on its element's row (`icon`), filling the row's columns in list
   order, 8 to a page row. The "PAGE n" label (only with a page 2) is drawn by `renderDigimonMoveBox`'s override at
   (-0x8E, -1), its text at text area u 192, v 176, 48x8 (the chart's spot; the Tech tab's own `drawString` rows end at
-  v 0x90, and its title row is v 0xF0), colour 3, blinking with colour 0 while selected. The cursor on the label is
-  1.5's `MOVE_SELECT_BOX` (-71, 166): the stock `renderDigimonMovesView` (not replaced) then draws its frame at screen
-  x -71, off the 4:3 screen (whether it shows at the edge of a 16:9 view is not checked yet), and puts the TECH DATA
-  panel on the right. The row left from is kept in `MOVE_STATE` +2; Right returns to it. X on the label turns forward
-  and wraps; `getEquippedSlot` answers -1 and `equipMove` refuses (sound 4) on pages 2+, since no added move has
-  battle data yet. The page returns to 1 in `MENU_STATE` 0 and 9, where `drawDigimonMovesText` puts the cursor back
-  at (0, 0).
+  v 0x90, and its title row is v 0xF0), colour 3, blinking with colour 0 while selected (`PLAYTIME_FRAMES % 20 < 10`:
+  it runs with the Tech screen up, measured, so the label blinks as the grid's learned icons do). The cursor on the
+  label is 1.5's `MOVE_SELECT_BOX` (-71, 166): the stock `renderDigimonMovesView` (not replaced) then draws its frame
+  at screen x -71 to -54 and puts the TECH DATA panel on the right. The frame shows nowhere: the presented frame's
+  side margins are pixel-equal with the cursor on the label (pages 1 and 2) and on column 1 at 16:9 (53 px a side,
+  `verify_moves.py pages`) and at 21:9 (120 px a side, where x -71 would be inside the view: measured once by hand,
+  2026-11-25), so nothing is skipped. The row left from is kept in `MOVE_STATE` +2; Right returns to it. X on the
+  label turns forward and wraps; `getEquippedSlot` answers -1 and `equipMove` refuses (sound 4) on every page-2+ cell:
+  `battle_ok` is not consulted until the moves part gives a move battle data (`dw_moves.h` says so). The page
+  returns to 1 in `MENU_STATE` 0 and 9, where `drawDigimonMovesText` puts the cursor back at (0, 0).
 - Learned moves: bits 0-63 stay in `learnedMoves[2]`. `LEARNED_EXTRA` (2,048 B, after `CHART_STATE`) holds one bit per
   index 64 and up, one for every entry a launch can load (64 packs x 256 folders; a static_assert ties it), cleared
   in `fill()` and in `content_load_restore` like `RAISED_SET`. `MOVE_STATE` (16 B: u16 page, i16 the kept row) is the
@@ -2250,6 +2253,16 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `equipMove` case with the overrides switched off (the stock bodies) and on, and the ids-past-63 checks (1,127
   cases); `content moves result` prints the mismatches. The calls are uncharged except `equipMove`'s, which draws
   text and waits on the GPU: an uncharged call advances no device and would wait for ever (the watchdog aborts).
+- Fake moves, test builds only (`-DDW_TEST_HOOKS=ON`, DEVELOPING.md): `content move test add <key> <name>` is queued
+  like `slot bind` and made at the next VBlank by `dw_move_add_test` (`dw_moves.h`, declared and defined only under
+  `#ifdef DW_TEST_HOOKS`), its line in `content slot log` ("... -> <index>" or "... refused"). The n-th fake lands at
+  64 + n with icon n % 7, name only, `battle_ok` 0; a key must be `<pack>:move/<name>` with no spaces, not stock and
+  not repeated. The list's cache key mixes in the fakes' count, so the add rebuilds it there, on the emulation thread.
+  Fakes live until the process exits; a save keeps a learned one by key like any added move. `verify_moves.py pages`
+  drives every paged path with three of them (label, turning, page-2 draw and panel, learned icon, refused equip, save
+  and Continue, no page 2 without them), and `verify_setup_package.py` fails a staged binary holding the verb's text
+  ("move test add") or `dw_move_add_test`. Learning one in the test pokes its `LEARNED_EXTRA` bit; the oracle already
+  proves `learnMove(64+)` sets that bit.
 
 ---
 

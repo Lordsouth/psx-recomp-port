@@ -20,9 +20,20 @@ moves_learned key is one this session cannot set. A record entry seeded for the 
 that is not installed, is kept: Continue loads, the next save's entry still lists it, a save to card 2 lists it from
 card 1's record (card 1's files untouched), and a save from a savestate in a fresh launch lists it.
 
+Mode `pages` (no packs, Save Anywhere; a build with DW_TEST_HOOKS on, DEVELOPING.md): the paged screen, driven with
+three fake techniques from the test-only `content move test add <key> <name>`. Without them the grid has no label and
+Left from column 1 stays put. With them: page 1 draws as before plus the label; the tab row still turns; Left from
+column 1 selects the label (the cursor at (-71, 166), the row kept), the label blinks while selected, Up and Down do
+nothing there, X turns and wraps, Right goes back to the kept row; page 2 draws the fakes (grey boxes; a learned one's
+icon over its box), the TECH DATA panel names a learned one, X on it is refused (nothing equipped). A save lists it in
+the record's moves_learned; a fresh launch that adds the same fakes before Continue has it learned again (and, with
+widescreen 16:9 on, the parked cursor frame shows nowhere in the side margins); a launch without them has one page
+and keeps the key.
+
     py -3.12 tools/verify_moves.py --mode parity --build <abs build> --base <abs build-p2-base> --seed <cards> \
         --out <scratch> --port 11000
     py -3.12 tools/verify_moves.py --mode learned_round_trip --build <abs build> --seed <cards> --port 11010
+    py -3.12 tools/verify_moves.py --mode pages --build <abs build-debug> --seed <cards> --port 11020
 """
 import argparse
 import os
@@ -34,7 +45,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from verify_chart import ROSTER, Session  # noqa: E402
+from verify_chart import ROSTER, Session, png_pixels  # noqa: E402
 from verify_roster_training import force  # noqa: E402
 from verify_content import (L, ARENA, MEMORY_CARD_ID, Run, card_payload_of, newest_entry,  # noqa: E402
                             save_anywhere, save_log, tomllib_load)
@@ -87,8 +98,8 @@ def parity_drive(s, partner=None):
     rec = []
 
     def step(label, shot=True):
-        """Learned icons blink on PLAYTIME_FRAMES % 20 < 10, and the menu stops game time, so each build would show
-        whichever half it opened in: both halves are captured, PLAYTIME_FRAMES set to 0 and then 10 (put back)."""
+        """Learned icons blink on PLAYTIME_FRAMES % 20 < 10, and the display ring's frames cover less than a half, so
+        each build could show either half: both are captured, PLAYTIME_FRAMES set to 0 and then 10 (put back)."""
         frames = {}
         if shot:
             keep = s.g.d.read(PLAYTIME, 2)
@@ -299,9 +310,247 @@ def learned_round_trip(a):
     return r.finish("moves learned_round_trip")
 
 
+# ---- pages ---------------------------------------------------------------------------------------------------------
+FAKES = (("test:move/fake_a", "Fake A"), ("test:move/fake_b", "Fake B"), ("test:move/fake_c", "Fake C"))
+GRID_X, GRID_Y, LABEL_XY = 0x73, 0x6F, (-71, 166)
+ST_PAGE = ARENA + L["CONTENT_OFF_MOVE_STATE"]      # u16 page, i16 the row the label was reached from
+EXTRA = ARENA + L["CONTENT_OFF_LEARNED_EXTRA"]     # bit i: move 64 + i learned
+LABEL = (18, 119, 62, 130)                         # the label's text, 4:3 screen px (GAME.md 16.3, 1.5's)
+GRID = (110, 105, 270, 225)                        # the 8x7 grid's cells, 4:3 screen px
+PANEL = (175, 123, 300, 142)                       # TECH DATA's name box, the cursor on column 1
+WIDE = ('\n[[package]]\nid = "psx.enhancement.widescreen"\nversion = "1.0.0"\n\n[[feature]]\n'
+        'package_id = "psx.enhancement.widescreen"\nid = "widescreen"\nenabled = true\n[feature.values]\naspect = "16:9"\n')
+
+
+def cell_rect(col, row):
+    """A cell's 12x12 mark (renderDigimonMoveBox: centred (col * 18 - 42, row * 15 - 7)), 4:3 screen px."""
+    x, y = 160 + col * 0x12 - 0x2A, 120 + row * 0xF - 7
+    return (x, y, x + 12, y + 12)
+
+
+class MovesRun(Run):
+    """verify_content.Run (cards carried between launches, Save Anywhere) with the chart session's menu helpers."""
+    field_menu_to, close_menu = Session.field_menu_to, Session.close_menu
+
+    def sample(self, name, n=16):
+        """n frames, 3 steps apart, as {k: png}: about 50 PLAYTIME_FRAMES in all, past two blinks (the display ring's
+        24 frames cover less than a blink's half, so Session.frames can miss one)."""
+        out = {}
+        self.g.advance(20)  # the ring's newest frames lag a change by a few frames
+        for k in range(n):
+            self.g.advance(3)
+            p = os.path.join(self.out, "%s_%02d.png" % (name, k))
+            self.g.d.cmd("display_ring_get", frame=self.g.d.frame() - 1, path=p)
+            out[k] = p
+        return out
+
+    def wide_shot(self, name):
+        """The presented frame (16:9's side margins included; the display ring holds only 4:3's 320 px)."""
+        self.g.advance(20)
+        p = os.path.join(self.out, name + ".png")
+        self.g.d.cmd("screenshot", path=p)
+        return {0: p}
+
+    def press(self, b, wait=20):
+        self.g.route("4:%s,%d:none" % (b, wait))
+
+    def i8(self, at):
+        return struct.unpack("<b", self.g.d.read(at, 1))[0]
+
+    def i16(self, at):
+        return struct.unpack("<h", self.g.d.read(at, 2))[0]
+
+    def xy(self):
+        return self.i16(MOVE_X), self.i16(MOVE_Y)
+
+    def to_grid(self):
+        self.field_menu_to(2)
+        self.press("right", 40)
+        self.press("cross", 40)
+        return self.check(self.i8(MENU_STATE) == 6 and self.xy() == (GRID_X, GRID_Y),
+                          "the Tech grid has the cursor at column 1, row 1 (%s, %s)" % (self.i8(MENU_STATE), self.xy()))
+
+    def add_fakes(self):
+        at = len(self.cmd("slot log"))
+        for key, name in FAKES:
+            got = self.cmd("move test add %s %s" % (key, name)).strip()
+            if not self.check(got.startswith("queued"), "`content move test add %s` is queued (%s)" % (key, got)):
+                return False
+        log = ""
+        for _ in range(100):
+            log = self.cmd("slot log %d" % at)
+            if log.count("\n") >= len(FAKES):
+                break
+            time.sleep(0.1)
+        want = "".join("move test add %s %s -> %d\n" % (k, n, 64 + i) for i, (k, n) in enumerate(FAKES))
+        return self.check(log == want, "the fakes are added at 64, 65, 66 at a VBlank (%r)" % log)
+
+
+def crop(path, rect):
+    """The pixels of a 4:3 screen rect (x0, y0, x1, y1) in a display-ring PNG (320 x 240, any scale)."""
+    w, h, px = png_pixels(path)
+    x0, x1 = int(rect[0] * w / 320), int(rect[2] * w / 320)
+    y0, y1 = int(rect[1] * h / 240), int(rect[3] * h / 240)
+    return b"".join(px[(y * w + x0) * 3:(y * w + x1) * 3] for y in range(y0, y1))
+
+
+def crops(frames, rect):
+    return {crop(p, rect) for p in frames.values()}
+
+
+def margins(frames):
+    """16:9's side margins (53 px a side of 426) of each presented frame, as one set."""
+    out = set()
+    for p in frames.values():
+        w, h, px = png_pixels(p)
+        side = int(53 * w / 426)
+        out.add(b"".join(px[y * w * 3:(y * w + side) * 3] + px[(y * w + w - side) * 3:(y + 1) * w * 3] for y in range(h)))
+    return out
+
+
+def pages(a):
+    a.roster = False
+    packs = os.path.join(a.build, "mods", "packs")
+    if os.path.isdir(packs) and os.listdir(packs):
+        raise SystemExit("pages needs an empty packs folder: %s" % packs)
+    r = MovesRun(a, "moves_pages", SAVE_ANYWHERE)
+    check, g = r.check, r.g
+    try:
+        r.f.enter()
+        st = r.cmd("moves").strip()
+        check(st.startswith("moves count 58 pages 1 page 0 label 0"), "no fakes: one page (%s)" % st)
+        r.to_grid()
+        plain = r.sample("plain_grid")
+        r.press("left")
+        check(r.xy() == (GRID_X, GRID_Y) and r.cmd("moves").strip().startswith("moves count 58 pages 1 page 0 label 0"),
+              "no fakes: Left from column 1 stays on column 1, no label (%s)" % (r.xy(),))
+        check(r.close_menu(), "the menus are closed")
+
+        if not r.add_fakes():
+            raise RuntimeError("no fake moves")
+        dup = r.cmd("move test add %s Again" % FAKES[0][0])
+        bad = r.cmd("move test add nokey Bad")
+        g.advance(5)
+        log = r.cmd("slot log")
+        check("move test add %s Again refused" % FAKES[0][0] in log and "move test add nokey Bad refused" in log,
+              "a key already added and a key that is not <pack>:move/<name> are refused (%s, %s; %r)"
+              % (dup.strip(), bad.strip(), log[-200:]))
+        st = r.cmd("moves").strip()
+        check(st.startswith("moves count 67 pages 2 page 0 label 0 learned 0"), "three fakes: two pages (%s)" % st)
+
+        r.field_menu_to(2)
+        r.press("right", 40)
+        r.press("left", 40)
+        tab0 = (r.i8(DIGIMON_MENU), r.i8(MENU_STATE))
+        r.press("right", 40)
+        check(tab0[0] == 0 and r.i8(DIGIMON_MENU) == 1 and r.i8(MENU_STATE) == 1,
+              "with a page 2 the tab row turns as stock (left %s, back %s)" % (tab0, (r.i8(DIGIMON_MENU), r.i8(MENU_STATE))))
+        r.press("cross", 40)
+        p1 = r.sample("page1_grid")
+        check(crops(p1, GRID) == crops(plain, GRID), "page 1's grid draws as with no fakes")
+        check(len(crops(p1, LABEL)) == 1 and not crops(p1, LABEL) & crops(plain, LABEL),
+              "page 1 has the page label, steady while not selected")
+        for _ in range(3):
+            r.press("down")
+        row = r.xy()[1]
+        r.press("left")
+        check(r.xy() == LABEL_XY and r.i16(ST_PAGE + 2) == row and r.cmd("moves").strip().endswith("label 1 learned 0"),
+              "Left from column 1 selects the label: the cursor at (-71, 166), row %d kept (%s, %d)"
+              % (row, r.xy(), r.i16(ST_PAGE + 2)))
+        t0 = struct.unpack("<H", g.d.read(PLAYTIME, 2))[0]
+        on_label = r.sample("label_p1")
+        t1 = struct.unpack("<H", g.d.read(PLAYTIME, 2))[0]
+        print("PLAYTIME_FRAMES on the label: %d -> %d" % (t0, t1), flush=True)
+        check(t1 > t0 and len(crops(on_label, LABEL)) >= 2, "PLAYTIME_FRAMES runs with the screen up and the "
+              "selected label blinks on it (%d -> %d, %d distinct)" % (t0, t1, len(crops(on_label, LABEL))))
+        r.press("up")
+        r.press("down")
+        check(r.xy() == LABEL_XY, "Up and Down do nothing on the label (%s)" % (r.xy(),))
+        turns = []
+        for _ in range(3):
+            r.press("cross", 30)
+            turns.append(psx_page(r))
+        check(turns == [1, 0, 1], "X on the label turns and wraps: pages %s" % turns)
+        r.press("right")
+        check(r.xy() == (GRID_X, row) and psx_page(r) == 1, "Right goes back to column 1, row kept (%s)" % (r.xy(),))
+        none = r.sample("page2_none")
+        check(not crops(none, GRID) & crops(p1, GRID), "page 2's grid is not page 1's")
+        g.d.write_bytes(bytes([g.d.read(EXTRA, 1)[0] | 2]), EXTRA)        # fake_b (65) learned
+        st = r.cmd("moves").strip()
+        learned_now = r.sample("page2_learned")
+        check(st.endswith("learned 1") and not crops(learned_now, cell_rect(0, 1)) & crops(none, cell_rect(0, 1))
+              and crops(learned_now, cell_rect(0, 0)) == crops(none, cell_rect(0, 0))
+              and crops(learned_now, cell_rect(0, 2)) == crops(none, cell_rect(0, 2)),
+              "learned, fake_b's cell (column 1, row 2) shows its icon; fake_a's and fake_c's do not change (%s)" % st)
+        goto(r, (GRID_X, GRID_Y + 0xF))
+        on_b = r.sample("on_fake_b")
+        goto(r, (GRID_X, GRID_Y + 0x1E))
+        on_c = r.sample("on_fake_c")
+        check(not crops(on_b, PANEL) & crops(on_c, PANEL), "the TECH DATA panel names learned fake_b, not unlearned fake_c")
+        goto(r, (GRID_X, GRID_Y + 0xF))
+        before, c0 = state(r), r.counters()
+        r.press("cross", 30)
+        c1 = r.counters()
+        check(state(r) == before and c1.get("content.moves.equip", 0) > c0.get("content.moves.equip", 0),
+              "X on fake_b is refused: nothing equipped (%s)" % state(r))
+        check(r.close_menu(), "the menus are closed")
+        s0, _rec = save_anywhere(r)
+        e = newest_entry(r.cards)
+        check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and learned(e) == ["test fake_b"],
+              "the save's record entry lists test fake_b (%s)" % learned(e))
+
+        # A fresh launch, widescreen on: the fakes added before Continue, so the load sets fake_b again.
+        r = relaunch(r, a, "moves_pages_reload", SAVE_ANYWHERE + WIDE)
+        check, g = r.check, r.g
+        check(r.wait_filled(), "a fresh launch filled the arena")
+        r.add_fakes()
+        r.f.enter()
+        m = re.findall(r"loaded slot 0 .*?(\d+) learned moves \((\d+) kept\)", save_log(r))
+        st = r.cmd("moves").strip()
+        check(m and m[-1] == ("1", "0") and st.startswith("moves count 67 pages 2") and st.endswith("learned 1")
+              and g.d.read(EXTRA, 1)[0] & 2, "Continue sets fake_b again from the record (%s; %s)" % (m, st))
+        r.to_grid()
+        r.press("down")
+        col1 = r.wide_shot("ws_column1")
+        r.press("left")
+        lab = r.wide_shot("ws_label")
+        r.press("cross", 30)
+        lab2 = r.wide_shot("ws_label_page2")
+        check(psx_page(r) == 1 and margins(lab) == margins(col1) == margins(lab2),
+              "16:9: with the cursor parked on the label (pages 1 and 2) the side margins are as on column 1")
+        check(r.close_menu(), "the menus are closed")
+
+        # No fakes: one page, the key kept by the record.
+        r = relaunch(r, a, "moves_pages_none", SAVE_ANYWHERE)
+        check = r.check
+        r.f.enter()
+        m = re.findall(r"loaded slot 0 .*?(\d+) learned moves \((\d+) kept\)", save_log(r))
+        st = r.cmd("moves").strip()
+        check(m and m[-1] == ("0", "1") and st.startswith("moves count 58 pages 1") and st.endswith("learned 0"),
+              "without the fakes: one page, fake_b kept, not set (%s; %s)" % (m, st))
+        r.to_grid()
+        r.press("left")
+        check(r.xy() == (GRID_X, GRID_Y), "without the fakes Left from column 1 reaches no label (%s)" % (r.xy(),))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return r.finish("moves pages")
+
+
+def psx_page(r):
+    return struct.unpack("<H", r.g.d.read(ST_PAGE, 2))[0]
+
+
+def relaunch(r, a, name, state_body):
+    r.g.shutdown()
+    a.port += 1
+    r2 = MovesRun(a, name, state_body, cards=r.cards)
+    r2.fails[:0] = r.fails
+    return r2
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", required=True, choices=("parity", "learned_round_trip"))
+    ap.add_argument("--mode", required=True, choices=("parity", "learned_round_trip", "pages"))
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--base", help="parity: a baseline build whose move screen is stock (build-p2-base)")
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -321,6 +570,8 @@ def main():
             if not a.base or not a.out:
                 ap.error("parity needs --base and --out")
             return parity(a)
+        if a.mode == "pages":
+            return pages(a)
         return learned_round_trip(a)
     finally:
         open(state, "wb").write(keep)
