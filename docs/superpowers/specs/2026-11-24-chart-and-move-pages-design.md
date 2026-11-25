@@ -68,7 +68,8 @@ owner's standing aim: "add new Digimon when needed without limitations and mod t
   `dw.core` like Part 1's overrides.
 - **THE INVARIANT:** no guarded patch may land inside a function this part replaces. `check_mod_collisions.py` now
   enforces it for every shipped package; any existing patch inside the replaced chart and move-screen functions must
-  be found and resolved, never allow-listed unless it is a wrap that calls the original.
+  be found and resolved, never allow-listed unless it is a wrap that calls the original, or a replacement that reads
+  the patched site from guest memory and applies it (so the patch still takes effect, stock bytes give stock behaviour).
 - Everything held at run time (raised set, learned-move bits beyond the stock two words, the chart's page and cursor)
   lives in guest memory (the Expansion arena), so savestates, rewind and netplay carry it (spec §13).
 

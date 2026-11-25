@@ -42,7 +42,8 @@ ported natively over a move list that the later moves part extends.
   existing verify suite unchanged.
 - **1.5 untouched.** While `dw.1_5/dw15` is on, nothing here runs; `check_dw15_compat.py` still passes.
 - **THE INVARIANT.** No guarded patch inside a replaced function. `tools/check_mod_collisions.py` enforces it; a real hit
-  is resolved, never allow-listed (only a wrap that calls the original may be).
+  is resolved, never allow-listed (only a wrap that calls the original, or a replacement that reads the patched site
+  from guest memory and applies it, may be).
 - **One owner per hooked function.** `hasDigimonRaised`/`setDigimonRaised` already have the roster's hook: extend that
   path (`dw_species_raised`), never register a second override on the same function.
 - **Guest memory.** Raised set, extra learned-move bits, chart page/cursor state live in the fixed `dw.core` arena
@@ -201,7 +202,7 @@ ported natively over a move list that the later moves part extends.
     `stock_63_65` (roster off, Gigadramon raised → on page 2).
 - [ ] **Step 2:** Run on the current build — expect FAIL.
 - [ ] **Step 3:** Implement. Run `check_mod_collisions.py`: any guarded patch inside the three functions is
-      resolved (moved into the port or re-targeted), never allow-listed.
+      resolved (moved into the port or re-targeted), never allow-listed except as the Global Constraint allows.
 - [ ] **Step 4:** Run `parity`, `chart`, `tools/verify_evoguide.py`, the roster suites, `check_mod_collisions.py`,
       `gen_content_core.py --check` — all pass.
 - [ ] **Step 5:** Commit.
