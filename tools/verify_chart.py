@@ -312,6 +312,8 @@ COUNTERS = ("content.chart.view", "content.chart.detail", "content.chart.tick")
 ROSTER = ('\n[[package]]\nid = "dw.vanilla.roster"\nversion = "1.0.0"\n\n'
           '[[feature]]\npackage_id = "dw.vanilla.roster"\nid = "roster"\nenabled = true\n')
 GIGADRAMON, AGUMON, KOROMON, GREYMON = 64, 3, 2, 12
+MEDAL_TRIGGER, SCRIPT_STATE_PTR = 0x16C, 0x80134FB8
+MEDAL_SPIN = (244, 74, 290, 119)          # an owned medal turns in the Medal tab (stock too): its rect, masked
 # Raised for the runs: icons across every column, the detail boxes' Digimon, and 62's off-screen draw (Ruling R8).
 # Not all 61: the game reacts to every page-1 Digimon raised with a scene that keeps the menu shut.
 RAISED = [1, 2, 3, 4, 8, 9, 12, 17, 18, 26, 31, 40, 45, 54, 57, 59, 60, 61, 62]
@@ -486,10 +488,15 @@ def parity_drive(s, cells, rects, roster, shift):
     rec = []
 
     def step(label, shot=True):
-        rec.append((label, s.frames(label, rects) if shot else {}, s.menu_state()))
+        mask = list(rects) + ([MEDAL_SPIN] if label.startswith("medal_") else [])
+        rec.append((label, s.frames(label, mask) if shot else {}, s.menu_state()))
 
     s.f.enter()
     s.raise_species(RAISED)
+    for m in (1, 7):                               # medals 1 and 7 owned: the Medal steps land on them
+        s.f.set_trigger(MEDAL_TRIGGER + m)          # (hasMedal: isTriggerSet(0x16C + medal), script_common.c:3033)
+    cards = struct.unpack("<I", s.g.d.read(SCRIPT_STATE_PTR, 4))[0] + 0xD4   # ScriptState.cards, 4 bits a card
+    s.g.d.write_bytes(bytes([s.g.d.read(cards + 6, 1)[0] | 0x10]), cards + 6)  # one of card 13: the Card step opens it
     s.open_chart()
     step("tab")
     s.press("cross", 30)
@@ -510,16 +517,16 @@ def parity_drive(s, cells, rects, roster, shift):
     s.press("right", 40)
     step("medal_tab")
     s.press("cross", 30)
-    for b in ("right", "right", "down", "left", "down", "down", "up"):
+    for i, b in enumerate(("right", "right", "down", "left", "down", "down", "up")):
         s.press(b, 30)
-        step("medal_" + b)
+        step("medal_%d_%s" % (i, b))
     s.press("triangle", 30)
     s.press("right", 40)
     step("card_tab")
     s.press("cross", 30)
-    for b in ("right", "down", "right", "cross", "triangle", "down", "left"):
+    for i, b in enumerate(("right", "down", "right", "cross", "triangle", "down", "left")):
         s.press(b, 40)
-        step("card_" + b)
+        step("card_%d_%s" % (i, b))
     if s.i8(MENU_STATE) >= 2:                     # the card grid: Triangle gives the tab row back
         s.press("triangle", 30)
     for b in ("left", "left", "left", "left"):
@@ -599,7 +606,8 @@ def write_chart_pack(build):
     pack = os.path.join(root, "dw.charttest")
     tester = open(os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml")).read()
     wide = tester.replace('name = "Tester"', 'name = "Wide"').replace(
-        'into = ["stock:digimon/greymon"]', "into = [%s]" % ", ".join('"stock:digimon/%s"' % n for n in WIDE_INTO))
+        'into = ["stock:digimon/greymon"]', "into = [%s]" % ", ".join('"stock:digimon/%s"' % n for n in WIDE_INTO)).replace(
+        "hidden = false", 'hidden = false\nicon = "stock:texture/gabumon"')                      # a stock icon on page 2
     assert wide != tester and "Wide" in wide
     for rel, text in (("pack.toml", CHART_PACK["pack.toml"]), ("digimon/wide/digimon.toml", wide)):
         os.makedirs(os.path.dirname(os.path.join(pack, rel)), exist_ok=True)
@@ -617,9 +625,9 @@ def chart_lines(s):
         if m:
             head = dict(page=int(m[1]), pages=int(m[2]), col=int(m[3]), row=int(m[4]), key=m[5], dpage=int(m[6]),
                         dpages=int(m[7]))
-        m = re.match(r"box (\d+) (\d+) (\d+) (\S+) (\d)", ln)
+        m = re.match(r"box (\d+) (\d+) (\d+) (\S+) (\d) (\S+)", ln)
         if m:
-            boxes.append((int(m[1]), int(m[2]), int(m[3]), m[4], int(m[5])))
+            boxes.append((int(m[1]), int(m[2]), int(m[3]), m[4], int(m[5]), m[6]))
     return head, boxes
 
 
@@ -650,7 +658,7 @@ def chart(a):
             packs = write_chart_pack(a.build)
             want = subprocess.run([os.path.join(a.build, "content_check_test.exe"), "chart-layout", packs, "--roster",
                                    "--disc", a.bin], capture_output=True, text=True).stdout
-            want = sorted(tuple(int(x) for x in ln.split()[:3]) + (ln.split()[3],) for ln in want.splitlines()
+            want = sorted(tuple(int(x) for x in ln.split()[:3]) + tuple(ln.split()[3:5]) for ln in want.splitlines()
                           if re.match(r"\d+ \d+ \d+ ", ln))
             check(len(want) > 61 + 52, "content_check places %d boxes with the roster and the packs" % len(want))
             s = Session(a, a.build, "chart_roster", ROSTER, check)
@@ -721,8 +729,9 @@ def chart_roster_cases(s, cases, want, cells, check):
     pages = 1 + max(w[0] for w in want)
     if "pages" in cases:
         check(head.get("pages") == pages, "the chart has %d pages: %s" % (pages, head))
-        check(sorted(b[:4] for b in boxes) == want, "the game's boxes are content_check's (%d vs %d)" % (
-            len(boxes), len(want)))
+        check(sorted(b[:4] + b[5:] for b in boxes) == want, "the game's boxes and icon sources are content_check's "
+              "(%d vs %d)" % (len(boxes), len(want)))
+        check([b[5] for b in boxes if b[3] == WIDE] == ["stock"], "the wide Digimon's [chart] icon is a stock one")
         s.goto(0, 6)
         s.press("down")
         head, _ = chart_lines(s)

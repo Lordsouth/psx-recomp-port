@@ -868,7 +868,9 @@ std::string chart_text(const std::string& verb, std::istringstream& in) {
                       " detail " + std::to_string(psx_mod_read_byte(ST_DPAGE)) + " " + std::to_string(dpages) + "\n";
     for (const Box& b : l.boxes)
         out += "box " + std::to_string(b.page) + " " + std::to_string(b.column) + " " + std::to_string(b.row) + " " +
-               b.key + " " + std::to_string(raised_key(l, b.key) ? 1 : 0) + "\n";
+               b.key + " " + std::to_string(raised_key(l, b.key) ? 1 : 0) + " " +
+               (b.icon == ChartIcon::Stock ? "stock" : b.icon == ChartIcon::File ? "file"
+                : b.icon == ChartIcon::DiscArt ? "disc_art" : "placeholder") + "\n";  /* content_check's names */
     return out;
 }
 
