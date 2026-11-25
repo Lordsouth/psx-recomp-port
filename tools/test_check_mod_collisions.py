@@ -86,5 +86,36 @@ class Invariant(unittest.TestCase):
         self.assertEqual([at for _, at, _ in bad], [("STD_REL.BIN", 0x8005D5B0)])
 
 
+
+class OverrideAddresses(unittest.TestCase):
+    """gen_content_core.override_addresses: an override's #define resolves in its own file first."""
+
+    def test_same_name_in_two_files_keeps_each_files_value(self):
+        import gen_content_core as g
+        reg = 'psx_mod_register_function_override("%s", FN_TICK, f, w, 4, 0);\n'
+        src = {"chart.cpp": "#define FN_TICK 0x800B94D4u\n" + reg % "dw.content:player_menu",
+               "moves.cpp": "#define FN_TICK 0x800B8F54u\n" + reg % "dw.content:tech_tick"}
+        self.assertEqual(sorted(g.override_addresses(src)),
+                         [("dw.content:player_menu", 0x800B94D4), ("dw.content:tech_tick", 0x800B8F54)])
+
+    def test_name_from_another_file_must_be_unambiguous(self):
+        import gen_content_core as g
+        src = {"a.h": "#define FN_X 0x80100000u\n", "b.h": "#define FN_X 0x80100040u\n",
+               "c.cpp": 'psx_mod_register_function_override("p:c", FN_X, f, w, 4, 0);\n'}
+        with self.assertRaises(AssertionError):
+            g.override_addresses(src)
+        del src["b.h"]
+        self.assertEqual(g.override_addresses(src), [("p:c", 0x80100000)])
+
+    def test_the_ports_overrides_each_have_their_own_address(self):
+        """Every override the port registers, each at a function of its own: tickPlayerMenu and tickDigimonMenu both."""
+        import gen_content_core as g
+        hooked = g.hooked_functions()
+        self.assertEqual(hooked.get(0x800B94D4), "function override dw.content:player_menu")
+        for a, oid in ((0x800B8F54, "tech_tick"), (0x800BA4D4, "tech_slot"), (0x800BA654, "tech_equip"),
+                       (0x800BF4FC, "tech_selected"), (0x800BFCB4, "tech_box"), (0x800E5EB4, "has_move"),
+                       (0x800E5F14, "learn_move")):
+            self.assertEqual(hooked.get(a), "function override dw.content:" + oid)
+
 if __name__ == "__main__":
     unittest.main()

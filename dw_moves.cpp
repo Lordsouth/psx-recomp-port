@@ -62,13 +62,13 @@
 const ContentRegistry* dw_content_registry();  /* dw_content.cpp: null while dw.content is inert */
 
 /* The replaced functions (#defines: gen_content_core.hooked_functions reads them). */
-#define FN_TICK 0x800B8F54u      /* tickDigimonMenu */
-#define FN_SLOT 0x800BA4D4u      /* getEquippedSlot */
-#define FN_EQUIP 0x800BA654u     /* equipMove */
-#define FN_SELECTED 0x800BF4FCu  /* renderDigimonMovesSelected */
-#define FN_BOX 0x800BFCB4u       /* renderDigimonMoveBox */
-#define FN_HAS 0x800E5EB4u       /* hasMove */
-#define FN_LEARN 0x800E5F14u     /* learnMove */
+#define FN_TECH_TICK 0x800B8F54u      /* tickDigimonMenu */
+#define FN_TECH_SLOT 0x800BA4D4u      /* getEquippedSlot */
+#define FN_TECH_EQUIP 0x800BA654u     /* equipMove */
+#define FN_TECH_SELECTED 0x800BF4FCu  /* renderDigimonMovesSelected */
+#define FN_TECH_BOX 0x800BFCB4u       /* renderDigimonMoveBox */
+#define FN_HAS_MOVE 0x800E5EB4u       /* hasMove */
+#define FN_LEARN_MOVE 0x800E5F14u     /* learnMove */
 
 namespace {
 /* ---- the game (USA executable; decomp config/us/symbols.txt) ------------------------------------------------- */
@@ -234,7 +234,7 @@ int ov_equip(CPUState* cpu) {
     if (row >= 1 && row <= 5) row = ROW[row];
     uint8_t move = (uint8_t)(column + row * 8);
     if (row == 6) ++move;
-    if (g.call(FN_HAS, {move}) == 0) {
+    if (g.call(FN_HAS_MOVE, {move}) == 0) {
         g.sound(4);
         return 1;
     }
@@ -367,7 +367,7 @@ void stock_box(Guest& g) {
             } else if (id != 0x2C && id != 0x37 && id != 0x30 && id != 0x39) {
                 box(g, col * 0x12 - 0x2A, stock_row(id) * 0xF - 7, 0xC, 0xC, 0x68, 0x68, 0x68, 3, 4);
             }
-            if ((int32_t)g.call(FN_HAS, {id}) == 1) {
+            if ((int32_t)g.call(FN_HAS_MOVE, {id}) == 1) {
                 const int special = psx_mod_read_byte(MOVE_DATA + 16u * (uint32_t)id + 9u);
                 const int blink = psx_mod_read_half(PLAYTIME) % 0x14 < 10 ? 0 : 0xC;
                 g.rect_ft4(col * 0x12 - 0x2A, special * 0xF - 7, 0xC, 0xC, blink + special * 0x18 + 0x24, 0x80, 5,
@@ -426,13 +426,13 @@ void tech_grid(Guest& g, const List& l) {
             wr16(ST_PAGE, (page_of(l) + 1) % l.pages);
             g.sound(3);
         } else {
-            const int8_t slot = (int8_t)g.call(FN_SLOT, {});
+            const int8_t slot = (int8_t)g.call(FN_TECH_SLOT, {});
             if (slot != -1) {
                 psx_mod_write_byte(EQUIPPED + (uint32_t)slot, 0xFF);
                 psx_mod_write_byte(BASE_MOVES + (uint32_t)slot, 0xFF);
                 g.sound(3);
             } else {
-                g.call(FN_EQUIP, {});
+                g.call(FN_TECH_EQUIP, {});
             }
         }
     }
@@ -564,7 +564,7 @@ std::string oracle(CPUState* cpu) {
             const auto setup = [&] { put(LEARNED, pat[p], 16); };
             both("hasMove (via _hasMove)", (int)n, setup, [&] { return std::to_string(gcall(cpu, HAS_MOVE_SCRIPT, n)); });
             both("learnMove", (int)n, setup, [&] {
-                gcall(cpu, FN_LEARN, n);
+                gcall(cpu, FN_LEARN_MOVE, n);
                 return get(LEARNED, 16);
             });
         }
@@ -584,9 +584,9 @@ std::string oracle(CPUState* cpu) {
                 put(BASE_MOVES, none, 3);
             };
             both("getEquippedSlot", xy.first * 1000 + xy.second, setup,
-                 [&] { return std::to_string((int8_t)gcall(cpu, FN_SLOT, 0)); });
+                 [&] { return std::to_string((int8_t)gcall(cpu, FN_TECH_SLOT, 0)); });
             both("equipMove", xy.first * 1000 + xy.second, setup, [&] {
-                gcall_timed(cpu, FN_EQUIP, 0);
+                gcall_timed(cpu, FN_TECH_EQUIP, 0);
                 return get(EQUIPPED, 4) + " " + get(BASE_MOVES, 4);
             });
         }
@@ -595,9 +595,9 @@ std::string oracle(CPUState* cpu) {
         static const uint8_t ZERO[16] = {0};
         put(LEARNED, ZERO, 16);
         for (uint32_t i = 0; i < CONTENT_ROWS_LEARNED_EXTRA; ++i) psx_mod_write_byte(EXTRA + i, 0);
-        const uint32_t before = gcall(cpu, FN_HAS, n);
-        gcall(cpu, FN_LEARN, n);
-        const uint32_t after = gcall(cpu, FN_HAS, n), next = gcall(cpu, FN_HAS, n + 1);
+        const uint32_t before = gcall(cpu, FN_HAS_MOVE, n);
+        gcall(cpu, FN_LEARN_MOVE, n);
+        const uint32_t after = gcall(cpu, FN_HAS_MOVE, n), next = gcall(cpu, FN_HAS_MOVE, n + 1);
         const uint32_t script = n < 256 ? gcall(cpu, HAS_MOVE_SCRIPT, n) : 1;
         ++checks;
         if ((before != 0 || after != 1 || next != 0 || script != 1 || get(LEARNED, 16) != std::string(32, '0') ||
@@ -701,12 +701,12 @@ PSX_MOD_CONSTRUCTOR(dw_moves_register) {
     static const uint32_t g_box[] = {0x27BDFF88u, 0xAFBF004Cu, 0xAFBE0048u, 0xAFB70044u};
     static const uint32_t g_has[] = {0x04810003u, 0x0004C943u, 0x2482001Fu, 0x0002C943u};
     static const uint32_t g_learn[] = {0x2401002Cu, 0x10810004u, 0x00000000u, 0x24010030u};
-    psx_mod_register_function_override("dw.content:tech_tick", FN_TICK, ov_tick, g_tick, 4, FO_CREDIT_SELF);
-    psx_mod_register_function_override("dw.content:tech_slot", FN_SLOT, ov_slot, g_slot, 4, FO_CREDIT_SELF);
-    psx_mod_register_function_override("dw.content:tech_equip", FN_EQUIP, ov_equip, g_equip, 4, FO_CREDIT_SELF);
-    psx_mod_register_function_override("dw.content:tech_selected", FN_SELECTED, ov_selected, g_selected, 4,
+    psx_mod_register_function_override("dw.content:tech_tick", FN_TECH_TICK, ov_tick, g_tick, 4, FO_CREDIT_SELF);
+    psx_mod_register_function_override("dw.content:tech_slot", FN_TECH_SLOT, ov_slot, g_slot, 4, FO_CREDIT_SELF);
+    psx_mod_register_function_override("dw.content:tech_equip", FN_TECH_EQUIP, ov_equip, g_equip, 4, FO_CREDIT_SELF);
+    psx_mod_register_function_override("dw.content:tech_selected", FN_TECH_SELECTED, ov_selected, g_selected, 4,
                                        FO_CREDIT_SELF);
-    psx_mod_register_function_override("dw.content:tech_box", FN_BOX, ov_box, g_box, 4, FO_CREDIT_SELF);
-    psx_mod_register_function_override("dw.content:has_move", FN_HAS, ov_has, g_has, 4, HAS_CYCLES);
-    psx_mod_register_function_override("dw.content:learn_move", FN_LEARN, ov_learn, g_learn, 4, LEARN_CYCLES);
+    psx_mod_register_function_override("dw.content:tech_box", FN_TECH_BOX, ov_box, g_box, 4, FO_CREDIT_SELF);
+    psx_mod_register_function_override("dw.content:has_move", FN_HAS_MOVE, ov_has, g_has, 4, HAS_CYCLES);
+    psx_mod_register_function_override("dw.content:learn_move", FN_LEARN_MOVE, ov_learn, g_learn, 4, LEARN_CYCLES);
 }

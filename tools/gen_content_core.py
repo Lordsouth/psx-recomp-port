@@ -466,14 +466,37 @@ def hooked_functions():
         for p in glob.glob(os.path.join(ROOT, pat)):
             with open(p, encoding="utf-8", errors="replace") as f:
                 src[p] = f.read()
-    defines = {m.group(1): int(m.group(2), 16) for t in src.values()
-               for m in re.finditer(r"#define\s+(\w+)\s+(0x[0-9A-Fa-f]+)u?\b", t)}
+    for oid, a in override_addresses(src):
+        out[a] = "function override %s" % oid
+    return out
+
+
+DEFINE = re.compile(r"#define\s+(\w+)\s+(0x[0-9A-Fa-f]+)u?\b")
+
+
+def override_addresses(src):
+    """[(override id, address)] of every psx_mod_register_function_override in src ({path: text}). A #define'd address
+    resolves in its own file first, else in the one other file that defines it: two other files defining the name with
+    different values fail here rather than let one override take the other's address (two files once each had an
+    FN_TICK, and the merged table dropped tickPlayerMenu from the hooked set unseen)."""
+    local = {p: {m.group(1): int(m.group(2), 16) for m in DEFINE.finditer(t)} for p, t in src.items()}
+    found = []
     for p, t in src.items():
         for m in re.finditer(r'psx_mod_register_function_override\(\s*"([^"]+)"\s*,\s*(\w+)', t):
-            a = int(m.group(2), 16) if m.group(2).startswith("0x") else defines.get(m.group(2))
-            assert a, "%s: override %s at %s: address not found" % (os.path.basename(p), m.group(1), m.group(2))
-            out[a] = "function override %s" % m.group(1)
-    return out
+            name = m.group(2)
+            if name.startswith("0x"):
+                a = int(name, 16)
+            elif name in local[p]:
+                a = local[p][name]
+            else:
+                vals = {d[name] for d in local.values() if name in d}
+                assert len(vals) <= 1, "%s: override %s at %s: defined with different values in %s" % (
+                    os.path.basename(p), m.group(1), name,
+                    sorted(os.path.basename(q) for q, d in local.items() if name in d))
+                a = vals.pop() if vals else None
+            assert a, "%s: override %s at %s: address not found" % (os.path.basename(p), m.group(1), name)
+            found.append((m.group(1), a))
+    return found
 
 
 def check_hooked(patches):
