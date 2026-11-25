@@ -755,7 +755,10 @@ int ov_tick(CPUState* cpu) {
             }
         }
         if (g.key(CANCEL)) {
-            psx_mod_write_word(TRI, 4);  /* stock 6: the same code as 4 (game_menu.c:1372-1399); Save Anywhere owns 6 */
+            /* Stock stores 6: the same code as 4 (game_menu.c:1372-1399). 4 is Save Anywhere's patch (0x800B95A4)
+             * done here, so its save machine owns 6; check_mod_collisions.py's ALLOW entry for this override and
+             * dw.vanilla.qol rests on it (Ruling R15). Never store 6. */
+            psx_mod_write_word(TRI, 4);
             g.sound(4);
         }
         if (g.key(CONFIRM) && rd8(MENU) == 1 && rd8(PLAYER) != 0 && rd8(PLAYER) != 4) {

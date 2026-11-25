@@ -20,7 +20,8 @@ exit hook cannot link, and a patched function is refused by native dispatch). Th
 manifests against every hooked function (gen_content_core.hooked_functions: game.toml's exit and replace hooks and
 every override a port source registers), each running to the next symbol of the main executable's or its overlay's
 decomp symbol file. A disc_user patch is placed through the disc's file table. A wrap that calls the original
-(func_override_call_original) runs the patched body itself and may be allow-listed in ALLOW, each entry with why.
+(func_override_call_original) runs the patched body itself and may be allow-listed in ALLOW, each entry with why; so
+may a replacement that implements the patch's effect itself (the patch then runs only where the override declines).
 
   py -3.12 tools/check_mod_collisions.py           # shipped packages only
   py -3.12 tools/check_mod_collisions.py --all     # include non-shipped ones
@@ -59,6 +60,11 @@ ALLOW = {
     # (func_override_call_original, content_assets.cpp ov_bracket) or declines, so the roster's guarded edits inside
     # it always run, in its stock body.
     ("function override dw.content:bracket", "dw.vanilla.roster"),
+    # tickPlayerMenu: Save Anywhere's 0x800B95A4 turns Triangle's exit store TRIANGLE_MENU_STATE 6 into 4 (stock states
+    # 4 and 6 run the same code, gen_save_anywhere.py:36), freeing 6 for its save machine. dw.content's player_menu
+    # replacement (dw_chart.cpp ov_tick) stores 4 itself, so the patch only runs under 1.5, where the override declines.
+    # If the port ever stores 6 again, Save Anywhere's Sleep -> save breaks on the stock game (Ruling R15).
+    ("function override dw.content:player_menu", "dw.vanilla.qol"),
 }
 
 
