@@ -3,6 +3,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -22,6 +23,9 @@ struct StockCatalog {
      * (x, y) of EVO_CHART_BOXES' 61 rows (0x80124544), species i + 1 in row i. */
     std::vector<int> digimon_level;
     std::vector<std::pair<int, int>> chart_boxes;
+    /* From a disc only: every file's extent (lba, bytes) by its upper-case base name (names are unique on the disc,
+     * GAME.md 2.2), for content_disc_art (content_icons.h). */
+    std::map<std::string, std::pair<uint32_t, uint32_t>> files;
 };
 
 /* How many move slots a model's animation table holds: its entries less the 0x2E before the first move (GAME.md

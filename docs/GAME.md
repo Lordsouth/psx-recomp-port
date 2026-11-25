@@ -1527,7 +1527,10 @@ Stock words read from `SLUS_010.32`: text `0x80090800` size 0xA4800, BSS `0x8013
 - Fixed bss buffers (`config/us/symbols.txt`, `src/main/main.c:3306-3316`, `src/main/sound.c:341`): `SEQ_BUFFER` `0x80148574` (0x5800), `GS_OT_TAGS_0/1` `0x80155B68` (0x4000 each), `GS_WORK_BASES` `0x8015DBA8` (0x14000 each), `PARTNER_MODEL_BUFFER` `0x801878DC` (0x18800), `TAMER_MODEL_BUFFER` `0x801A1398` (0x7800), `MAP_COLLISION_DATA` `0x801AF398`, `MAPHEAD_SCRIPT_BUFFER` `0x801B1D30` (0x61A8), `SCRIPT_OFFSET_TABLE` `0x801B7ED8` (0x2000), `MAP_SCRIPT_BUFFER` `0x801B9ED8` (0x4000).
 - Two stock reads overrun, so a strict bounds check would break them. BOYS.MMD is 0xDECC in a 0x7800 buffer and runs into the spare 0x6800 array after it (`src/main/main.c:3314-3315`, `src/main/file_table_us.c:16`). MAPHEAD.SCN rounds to 0x6800 in a 0x61A8 buffer and spills into the offset table, which is read straight after (`src/main/script_interp.c:2203-2204`) [inferred from symbol adjacency].
 - After a mode change only some things return: section 2.4 and 7.16 list them. Whether row 239's sprite texels and the 21:9 sliver survive evolution and death scenes (`src/main/partner.c:776-779`, `:808-809`) was not checked.
-- VRAM [Horizon; NPC slots and text checked in `src/main/model.c` and `src/main/font.c`]: x 0-319 frame buffers, with CLUTs at y 480-511; x 320-383 icons, tamer and partner textures; x 384-767 y 0-255 map sprites; x 384-575 y 256-511 5 NPC slots of 64x128, `SBOY.TIM` at x 512; x 576-703 y 256-511 16 battle effect slots; x 704-767 y 256-511 text; x 768-1023 y 0-383 the 4x3 tile window; below it shared effect and HUD TIMs.
+- VRAM [Horizon; NPC slots and text checked in `src/main/model.c` and `src/main/font.c`]: x 0-319 frame buffers, with CLUTs at y 480-511; x 320-383 icons, tamer and partner textures; x 384-767 y 0-255 map sprites; x 384-575 y 256-511 5 NPC slots of 64x128, `SBOY.TIM` at x 512; x 576-703 y 256-511 16 battle effect slots (the player menu's Card tab also loads each card image there, at x
+  576-650, y 256-435: all 66 CARD.ALL TIMs are placed at (576, 256), 75 x 180 halfwords, CLUT (448, 511) [disc], drawn
+  by `renderCardImage` from `GetTPage(1, 0, 576, 256)`, `src/main/game_menu.c:2380-2390` [decomp]); x 704-767 y 256-511
+  text; x 768-1023 y 0-383 the 4x3 tile window; below it shared effect and HUD TIMs.
 - Heap: `initializeHeap` (`src/main/main.c:3532-3540`) calls `InitHeap3` from `(_end & ~15) + 16` to `_stack_addr - _stack_size*1024`. The users found are NPC models (`src/main/model.c:3410`), each placed Digimon's `posData` and `momentum` (`src/main/model.c:2829-2830`), and a temporary 0x4800 texture during a model load (`src/main/model.c:3299`). Tamer and partner use fixed buffers. Battle data does not use `malloc3` [Horizon]. Free heap across stock screens is 40.2 KB minimum (screen 48), 138 KB median [Horizon]. Nobody has measured what is free on row 239 with the boss loaded, how many NPCs a new map can hold, or which of heap, effect heap, VRAM or SPU fails first.
 
 ## 11. Sound, models and fonts
@@ -2114,3 +2117,11 @@ coverage below [disc 2026-11-24]. Stock 1-61 already have chart icons, drawn fro
 
 So for the roster's 52: colour portraits for 63-112 (50) from STDTIM, and for Machinedramon from 16TAISEN's cell 63;
 Meteormon (113) has only its two-tone flat sprites (row 113).
+
+The chart icons the port cuts from these (docs/CONTENT.md, `[chart]`) are each cell's frame 0, its top-left 16x16.
+STDTIM's two sheets keep their CLUTs at (0x120, 0x1E0) and (0x130, 0x1E0), 16 rows each,
+and 16TAISEN's at (0x120, 0x1E0), 5 rows, which the TIM headers say [disc]. Frame 0 of every type 1-112 holds pixels.
+ToyAgumon (84) and ClearAgumon (98) have the same frame 0 and the same palette row, so their icons are one picture.
+16TAISEN's cell 63 (drawn for Machinedramon) has, in frame 0, the same pixel indexes as WaruSeadramon's (112) bracket
+frame 0, under its own palette (`VS_DIGIMON_SPRITE_CLUT[0x73]` reads 0, past the 68-byte table); the other three frames
+differ [disc 2026-11-25, `content_check_test disc-art` and a cell-by-cell compare].

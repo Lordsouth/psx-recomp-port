@@ -286,18 +286,35 @@ WereGarurumon (62) the same way once it has a level (its stock row is an empty s
 then pack Digimon in load order, in the level bands page 1 has (Baby, In-Training, Rookie, Champion, Ultimate). Each
 band starts a new column; a column holds 9 Rookies or 8 of any other level (8 in the first column, above the page
 button), and a page holds 9 columns. `hidden = true` takes a Digimon off the chart, and a hidden stock Digimon leaves
-its page-1 box empty; it still exists for everything else. `icon` is a `.tim` file in the folder, or
-`stock:texture/<name>`: the stock chart icon of stock Digimon 1-61. Any other name, `stock:texture/weregarurumon`
-included, gets the placeholder and a warning in the mod report (where the icon is set), never a refusal. Without
-`icon`, a stock Digimon keeps its own icon, a roster species shows art built from your disc where the disc has some,
-and anything else shows the placeholder. `content_check` prints, for each Digimon, its page and column (with the
-roster off), its icon's source and where its raised flag is kept; the game's mod report prints the same for its own
-roster setting. Placement needs your disc: it reads the stock chart and levels from it. In the game the pages after
+its page-1 box empty; it still exists for everything else.
+
+A raised Digimon's box shows its icon (an unraised one is an empty box, as in the stock game). Where the icon comes
+from, first match wins:
+
+1. `icon = "<file>.tim"`: the file, relative to the Digimon's folder (an override's, to the overriding pack's
+   folder). It must be a **chart icon**: a TIM, 4-bit with a CLUT, the CLUT one row of 16 colours (colour 0 is
+   transparent, as everywhere on the PlayStation), the image 16 x 16 pixels (4 x 16 halfwords in the TIM header), 192
+   bytes in all; bytes past the image are ignored. Anything else is refused at load with the reason ("its image is not
+   16 x 16 pixels", "its CLUT is not one row of 16 colours", ...), so the pack does not load.
+2. `icon = "stock:texture/<name>"`: the stock chart icon of stock Digimon 1-61. Any other name,
+   `stock:texture/weregarurumon` included, gets the placeholder and a warning in the mod report (where the icon is
+   set), never a refusal.
+3. A stock Digimon's own stock chart icon (1-61).
+4. Art from your disc: the 16 x 16 colour portrait the cup bracket draws (`STDTIM.BIN`, 1-112) or, for the Expanded
+   Roster's Machinedramon, the versus screen's (`16TAISEN.TIM`). The port cuts it from your own disc the first time the
+   chart needs it and keeps it in `chart-icons-<hash>.bin` beside memory card 1 (your saves' folder), keyed by a hash
+   of those files; nothing from the disc ships with the game or a pack.
+5. The placeholder: a framed tile with up to two initials of the Digimon's name (its first two words, else its first
+   two letters) in a small font of the port's own, the tile's colour taken from the whole name. Meteormon gets it, as
+   does any pack Digimon without an `icon`.
+
+`content_check` prints, for each Digimon, its page and column (with the roster off), its icon's source ("the file
+...", "the stock icon of ...", "art from your disc", "the placeholder"; art only with your disc) and where its raised
+flag is kept; the game's mod report prints the same for its own roster setting. Placement needs your disc: it reads the stock chart and levels from it. In the game the pages after
 the first are reached as in Digimon World 1.5: Down past the last Baby box onto the "GO TO / PAGE n" button, then X
 (Left and Right on the button also turn back and forward). A Digimon's detail box lists its evolutions by key, the
 ones packs add included and hidden Digimon left out, and pages with the same button when there are more than 5
-"from" or 6 "into". Until the icon sources are drawn (a later task of part 2), a raised Digimon without a stock chart
-icon shows a plain light frame in its box.
+"from" or 6 "into". The detail box draws each Digimon's icon from the same source as its box.
 
 **`[raise]`** (all required except `item_take_distance`):
 
@@ -372,7 +389,7 @@ should be reachable; and for a Rookie target a stat left out is never the "marke
 highest stat must be one that is marked (GAME.md §8.9). So for a Rookie, write `1` on each stat that may be the
 partner's highest, HP and MP included. The port writes these flags as they are and does not divide them by 10.
 
-**Planned for Digimon:** the second move page and the chart's icons from files and your disc (part 2); signature finishers with their own
+**Planned for Digimon:** the second move page (part 2); signature finishers with their own
 effect and name (part 3: then `finisher` can name a pack's own finisher); eggs and starters (part 4).
 
 ## Assets — built in Part 1

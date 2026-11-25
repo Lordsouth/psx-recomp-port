@@ -2,6 +2,7 @@
 #include "content_registry.h"
 
 #include "content_chart.h"
+#include "content_icons.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -236,6 +237,14 @@ void check_asset(const char* name, const ContentValue& v, const fs::path& dir, c
     } else if (!std::strcmp(name, "texture")) {
         const std::string why = texture_problem(dir / fs::u8path(rel));
         if (!why.empty()) problems.push_back({pack, path, field, quoted(rel) + " is not one ALLTIM row: " + why});
+    } else if (!std::strcmp(name, "chart.icon")) {  /* content_icons.h: what the chart uploads and draws */
+        std::ifstream in(dir / fs::u8path(rel), std::ios::binary);
+        std::vector<uint8_t> b(CONTENT_ICON_TIM_SIZE);
+        in.read((char*)b.data(), (std::streamsize)b.size());
+        const std::string why = content_icon_problem(b.data(), (size_t)in.gcount());
+        if (!why.empty())
+            problems.push_back({pack, path, field, quoted(rel) + " is not a chart icon (a 16 x 16 4-bit TIM with one "
+                                                                 "16-colour CLUT row): " + why});
     }
 }
 
@@ -245,6 +254,9 @@ void check_assets(const ContentValue& data, const fs::path& dir, const std::stri
     for (const char* name : {"model", "texture"})
         if (data.as_table().count(name))
             check_asset(name, data.as_table().at(name), dir, pack, path, name, problems, warnings);
+    const auto chart = data.as_table().find("chart");
+    if (chart != data.as_table().end() && chart->second.is_table() && chart->second.as_table().count("icon"))
+        check_asset("chart.icon", chart->second.as_table().at("icon"), dir, pack, path, "chart.icon", problems, warnings);
 }
 
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
@@ -517,7 +529,8 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                 for (const auto& [field, ref] : lrefs)
                     if (!resolves(ref, entries))
                         problems.push_back({p->folder, "pack.toml", field, "unknown key " + quoted(ref)});
-                if (!std::strcmp(t->type, "digimon") && (l.field == "model" || l.field == "texture"))
+                if (!std::strcmp(t->type, "digimon") && (l.field == "model" || l.field == "texture" ||
+                                                         l.field == "chart.icon"))
                     check_asset(l.field.c_str(), *l.value, root / fs::u8path(p->folder), p->folder, "pack.toml",
                                 where + "." + l.field, problems, report->warnings);
             }

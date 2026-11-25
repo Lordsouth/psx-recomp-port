@@ -159,9 +159,9 @@ class Generated(unittest.TestCase):
             pack = copy_good(tmp, lambda t: t.replace('"stock:model/agum"', '"anims/model.mmd"')
                                              .replace('icon = "stock:texture/agumon"', 'icon = "icon.tim"'))
             os.makedirs(os.path.join(pack, "digimon", "example", "anims"))
-            for rel, size in (("anims/model.mmd", 16), ("icon.tim", 0)):
+            for rel, b in (("anims/model.mmd", bytes(16)), ("icon.tim", icon_tim())):
                 with open(os.path.join(pack, "digimon", "example", rel), "wb") as f:
-                    f.write(bytes(size))
+                    f.write(b)
             code, out, err = run(CHECK, "check", tmp)
         self.assertEqual(code, 0, out + [err])
         # a model file loads with a warning (Ruling Q: warned, never refused, until part 3 brings skeletons); with the
@@ -416,6 +416,21 @@ def digimon(**edits):
         text, n = re.subn(r"(?m)^%s = .*$" % field, lambda m: "%s = %s" % (field, value), text, count=1)
         assert n == 1, field
     return text
+
+
+def icon_tim(w=4, h=16, clut_rows=1, flag=8, pixels=None, clut=None):
+    """A chart icon file (docs/CONTENT.md, "[chart] icon"): a 4-bit TIM, one 16-colour CLUT row, 16 x 16 pixels
+    (w halfwords by h rows), the image pixels (w * h * 2 bytes, default a ramp) and colours given or generated."""
+    clut = clut or [0] + [0x421 * i for i in range(1, 16)]
+    pixels = pixels if pixels is not None else bytes((i * 7) & 0xFF for i in range(w * h * 2))
+    return (struct.pack("<II", 0x10, flag) + struct.pack("<IHHHH", 12 + 32 * clut_rows, 0, 0, 16, clut_rows) +
+            struct.pack("<16H", *clut) * clut_rows + struct.pack("<IHHHH", 12 + w * h * 2, 0, 0, w, h) + pixels)
+
+
+def decode_icon(b):
+    """(16 colours, 256 pixel indexes) of a chart icon TIM."""
+    clut = list(struct.unpack_from("<16H", b, 20))
+    return clut, [b[64 + i // 2] >> (4 * (i & 1)) & 15 for i in range(256)]
 
 
 def write_packs(tmp, packs, sub="digimon", file="digimon.toml"):
@@ -1235,7 +1250,7 @@ class Chart(unittest.TestCase):
                                         "w": mon("rookie", 'icon = "stock:texture/weregarurumon"\n'),
                                         "n": mon("rookie")})}
         boxes, warnings = self.layout(packs, "--roster", "--disc-art", "63,1",
-                                      files=[(os.path.join("p", "digimon", "f", "icon.tim"), b"")])
+                                      files=[(os.path.join("p", "digimon", "f", "icon.tim"), icon_tim())])
         icon = {b[3]: b[4] for b in boxes}
         self.assertEqual([icon["p:digimon/" + n] for n in "fsgwn"],
                          ["file", "stock", "placeholder", "placeholder", "placeholder"])
@@ -1256,8 +1271,8 @@ class Chart(unittest.TestCase):
                         "g": mon("rookie", 'icon = "stock:texture/gigadramon"\n')})}
         with tempfile.TemporaryDirectory() as tmp:
             write_packs(tmp, packs)
-            with open(os.path.join(tmp, "p", "digimon", "v", "icon.tim"), "wb"):
-                pass
+            with open(os.path.join(tmp, "p", "digimon", "v", "icon.tim"), "wb") as f:
+                f.write(icon_tim())
             code, out, err = run(CHECK, "check", tmp)
         self.assertEqual(code, 0, out + [err])
         self.assertEqual(out, [line for line in out if line.startswith("warning: ")])
@@ -1280,6 +1295,118 @@ class Chart(unittest.TestCase):
                      "stock:digimon/panjyamon: raised flag: the per-save set",
                      "stock:digimon/agumon: raised flag: stock trigger 515"):
             self.assertIn("\n" + line + "\n", err)
+
+
+class Icons(unittest.TestCase):
+    """content/content_icons.h: a pack's [chart] icon file is validated, the placeholder carries the name's initials,
+    and the disc art is built from the player's disc and cached by its hash (content_check_test icon-placeholder,
+    disc-art; chart-layout --disc)."""
+
+    def check_icon(self, b, override=False):
+        packs = {"p": (pack_toml("p", '[override."stock:digimon/agumon"]\nchart.icon = "o.tim"\n' if override else ""),
+                       {"f": mon("rookie", "" if override else 'icon = "icon.tim"\n')})}
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, packs)
+            with open(os.path.join(tmp, "p", "o.tim" if override else "digimon/f/icon.tim"), "wb") as f:
+                f.write(b)
+            return run(CHECK, "check", tmp)
+
+    def test_icon_file_wrong_size_is_refused(self):
+        code, out, err = self.check_icon(icon_tim())
+        self.assertEqual(code, 0, out + [err])
+        self.assertIn("\np:digimon/f: chart icon: the file p/digimon/f/icon.tim\n", err)
+        pre = "p/digimon/f/digimon.toml:chart.icon: 'icon.tim' is not a chart icon (a 16 x 16 4-bit TIM with one " \
+              "16-colour CLUT row): "
+        for b, why in ((icon_tim(w=8, h=32), "its image is not 16 x 16 pixels"),
+                       (icon_tim(clut_rows=2), "its CLUT is not one row of 16 colours"),
+                       (icon_tim(flag=9), "not a 4-bit TIM with a CLUT"),
+                       (bytes(64), "not a TIM file"),
+                       (icon_tim()[:150], "the file ends inside its image")):
+            code, out, _ = self.check_icon(b)
+            self.assertEqual((code, out), (1, [pre + why]), why)
+        code, out, _ = self.check_icon(icon_tim(w=8, h=32), override=True)
+        self.assertEqual((code, out), (1, ["p/pack.toml:override.\"stock:digimon/agumon\".chart.icon: 'o.tim' is not "
+                                           "a chart icon (a 16 x 16 4-bit TIM with one 16-colour CLUT row): its image "
+                                           "is not 16 x 16 pixels"]))
+
+    @staticmethod
+    def placeholder(name):
+        code, out, err = run(CHECK_TEST, "icon-placeholder", name)
+        assert code == 0, out + [err]
+        return decode_icon(bytes.fromhex(out[0]))
+
+    # the 5x7 glyphs the placeholder draws (rows top down, bit 4 the left pixel)
+    GLYPHS = {"M": (17, 27, 21, 21, 17, 17, 17), "E": (31, 16, 16, 30, 16, 16, 31), "G": (14, 17, 16, 23, 17, 17, 14),
+              "W": (17, 17, 17, 21, 21, 21, 10), "I": (14, 4, 4, 4, 4, 4, 14)}
+
+    def letters(self, px):
+        """The placeholder's letter pixels as a set of (x, y): the white entry's."""
+        return {(i % 16, i // 16) for i, p in enumerate(px) if p == 3}
+
+    def want(self, initials):
+        x0 = 2 if len(initials) == 2 else 5
+        return {(x0 + 6 * k + b, 4 + y) for k, c in enumerate(initials) for y, row in enumerate(self.GLYPHS[c])
+                for b in range(5) if row >> (4 - b) & 1}
+
+    def test_placeholder_has_initials(self):
+        for name, initials in (("Meteormon", "ME"), ("MetalGreymon", "MG"), ("Metal Greymon", "MG"), ("Wide", "WI"),
+                               ("metal_greymon", "MG")):
+            clut, px = self.placeholder(name)
+            self.assertEqual(self.letters(px), self.want(initials), name)
+            self.assertEqual(clut[3], 0x7FFF, name)                  # white letters
+            self.assertTrue(clut[1] and clut[2] and clut[1] != clut[2], name)   # a framed, opaque tile
+            self.assertNotIn(0, px, name)                             # nothing transparent: plainly a placeholder
+        # it differs per name: other initials, and the same initials on another tile colour
+        self.assertNotEqual(self.placeholder("Meteormon"), self.placeholder("Wide"))
+        self.assertNotEqual(self.placeholder("MetalGreymon"), self.placeholder("Metal Greymon"))
+        self.assertNotEqual(self.placeholder("MetalGreymon")[0], self.placeholder("Metal Greymon")[0])
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_disc_art_cache_is_reused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = os.path.join(tmp, "cards")
+            code, out1, err = run(CHECK_TEST, "disc-art", cache, "--disc", DISC)
+            self.assertEqual(code, 0, out1 + [err])
+            self.assertEqual(out1[0], "built")
+            art = dict(line.split(" ", 1) for line in out1[1:])
+            # GAME.md 16.4: colour portraits for 1-112 and the roster's Machinedramon (114), none for Meteormon (113)
+            self.assertEqual(sorted(int(s) for s in art), list(range(1, 113)) + [114])
+            # each species its own art, but ToyAgumon (84) and ClearAgumon (98), whose frame and palette row are the
+            # same on the disc (GAME.md 16.4)
+            self.assertEqual(art["84"], art["98"])
+            self.assertEqual(len(set(art.values())), len(art) - 1)
+            files = os.listdir(cache)
+            self.assertEqual(len(files), 1, files)
+            self.assertRegex(files[0], r"^chart-icons-[0-9a-f]{16}\.bin$")
+            code, out2, _ = run(CHECK_TEST, "disc-art", cache, "--disc", DISC)
+            self.assertEqual(out2, ["cached"] + out1[1:])
+            # reused, not rebuilt: a changed (but whole) icon in the cache is what comes back
+            path = os.path.join(cache, files[0])
+            b = bytearray(raw(path))
+            b[14 + 2 + 64] ^= 0xFF                                   # species 1's first image byte
+            with open(path, "wb") as f:
+                f.write(b)
+            code, out3, _ = run(CHECK_TEST, "disc-art", cache, "--disc", DISC)
+            self.assertEqual(out3[0], "cached")
+            self.assertNotEqual(dict(line.split(" ", 1) for line in out3[1:])["1"], art["1"])
+            # a cache that does not read whole is built again and written over
+            with open(path, "wb") as f:
+                f.write(b[:100])
+            code, out4, _ = run(CHECK_TEST, "disc-art", cache, "--disc", DISC)
+            self.assertEqual(out4, out1)
+            self.assertEqual(raw(path)[:14], b"DWCHARTICONS1\n")
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_chart_layout_with_a_disc_uses_its_art(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(CHECK_TEST, "chart-layout", tmp, "--roster", "--disc", DISC)
+        self.assertEqual(code, 0, out + [err])
+        icon = {ln.split()[3]: ln.split()[4] for ln in out if not ln.startswith("warning: ")}
+        self.assertEqual(icon["stock:digimon/meteormon"], "placeholder")
+        roster = [k for k, i in icon.items() if i != "stock"]
+        self.assertEqual(len(roster), 52, roster)
+        self.assertEqual(sorted(i for k, i in icon.items() if k in roster and k != "stock:digimon/meteormon"),
+                         ["disc_art"] * 51)
 
 
 class Schema(unittest.TestCase):

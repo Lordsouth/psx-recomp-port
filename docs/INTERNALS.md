@@ -2147,6 +2147,37 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   second line shortens to "PG n", then the number alone, so a u16 page number always fits (never clipped). Page 1
   draws a stock Digimon's own icon with the stock call, and any other icon a pack gives it through
   `dw_chart_draw_icon`, the one icon function (Ruling R14).
+- Icons (Part 2 Task 5, `content/content_icons.cpp`): every non-stock icon is a 16x16 4-bit TIM with one CLUT row,
+  built per box when the layout is built (`content_icon_build`): a pack's file (validated at load:
+  `content_icon_problem`, refused otherwise), disc art, or the placeholder (initials in the same 5x7 glyph set as the
+  page button, now `content_glyph5x7`; tile colour from an FNV-1a of the name). Disc art is cut from the player's
+  disc on first use per activation (`dw_content_disc_art`, either thread, under a mutex): frame 0 of the type's 32x32
+  cell of STDTIM.BIN with its `STD_DIGIMON_SPRITE_CLUT` row (1-112), and 16TAISEN.TIM's cell 63 with
+  `VS_DIGIMON_SPRITE_CLUT[0x73]` for the roster's 114, read through `StockCatalog::files` (every disc file's extent,
+  from the ISO walk the catalog already does). It is cached as `chart-icons-<FNV-1a of the four source files>.bin`
+  beside memory card 1, where the content record lives (`memcard_debug_info(0)`'s folder): the player's own data,
+  never shipped (`verify_setup_package.py` fails on any such file). The key needs the source bytes, so a cache hit
+  skips the decode, not the reads (486 KB).
+- The icon block: `dw_chart_draw_icon` writes the icon's 64 pixel halfwords to slot `slot` of VRAM x 576-639, y
+  256-351 (16 a row) and its CLUT to x 576 + 16 (slot % 4), y 352 + slot / 4, with `psx_mod_vram_write`, then draws it
+  with `renderRectPolyFT4` (tpage 0x19, the CLUT's id). A box's slot is column * 9 + row, the detail box's 81-92, so
+  one frame's icons never share a slot (the view still draws under an open detail box). Every draw writes; there is
+  no "uploaded" cache to go stale on a savestate, a page turn or the card image. The block is free while the player
+  menu is open, and nothing outside it keeps data there:
+  - every one of CARD.ALL's 66 TIMs loads its 150x180 8-bit image at VRAM (576, 256), 75 x 180 halfwords, CLUT
+    (448, 511) [disc], drawn by `renderCardImage` from `GetTPage(1, 0, 576, 256)` (`game_menu.c:2380-2390`): the
+    stock Card tab, in this same menu, writes over all of x 576-650, y 256-435 with no restore, and the block lies
+    inside it. So the game already tolerates that area being overwritten from the player menu at any time;
+  - a whole-VRAM dump at 11 screens (field, Chart, detail box, Medal, Card, field menu items 0-2, Tech, field again;
+    stock, roster off) found x 576-703, y 256-511 zero in all of them [run 2026-11-25, port 10801]; GAME.md 10.3 names
+    it the battle effect slots, which a battle loads for itself, and no menu opens in battle;
+  - the other writers: the Medal tab's `activateMedalTexture` moves x 518-571 to (512, 432) (`map_object.c:1193`),
+    the deep-widescreen sliver writes from x 651 (`dw_ws_sliver.c`), the page-button label the text area at x 704+:
+    none touches the block;
+  - `tools/verify_chart.py --mode chart --case icons` reads the block back: each drawn icon and its CLUT are there,
+    the Card tab's card image replaces them, a savestate restored over the card image brings the page and its icons
+    back, and the chart writes them again when it is shown after the card; `stock_63_65` checks that page 1 with no
+    packs and the roster off leaves the block untouched (stock writes nothing there).
 - Detail box: the arena's stock-format path row slot for slot when packs add nothing and hide nothing; else the row's
   ids then the registry's edges (`evolution.from`/`into` both ways), hidden ones dropped, centred on the stock slot
   tables and paged by 5 and 6. A species whose own `from` row is empty (the roster's) lists the rows naming it.

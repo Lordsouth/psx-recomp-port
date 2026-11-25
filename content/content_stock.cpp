@@ -148,6 +148,7 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
     const auto d = ptrs(digimon), m = ptrs(moves), o = ptrs(models);
     content_stock_build(d.data(), d.size(), m.data(), m.size(), o.data(), o.size(), out);
     out->model_extents = extents;
+    out->files = files;
     for (uint32_t i = 0; i < N_DIGIMON; ++i) {
         const uint32_t at = MMD_NAMES + i * 4 - EXE_BASE;
         const std::string name = upper(at + 4 <= exe.size() ? cstr(u32(exe, at), 16) : "");

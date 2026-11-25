@@ -17,10 +17,14 @@
  *                               chart-layout <packs-dir> [--roster] [--raised <key>,...] [--disc-art <id>,...]
  *                                 [--disc <bin>]  content_chart_layout: "page column row key icon" per box, then
  *                                 the load's and the chart's warnings (--disc-art: the species the disc art
- *                                 predicate answers)
+ *                                 predicate answers; without it, a given --disc's own art: content_disc_art)
+ *                               icon-placeholder <name>  the placeholder chart icon of a name, as TIM hex
+ *                               disc-art <cache-dir> [--disc <bin>]  content_disc_art: "built" or "cached" (or
+ *                                 why there is none), then "species TIM-hex" per icon; an empty dir: no cache
  * check with a disc also warns of a move list longer than its model has animations for (check_move_slots), and puts
  * each Digimon's chart placement with the mod report (content_chart_lines). */
 #include "content_chart.h"
+#include "content_icons.h"
 #include "content_record.h"
 #include "content_registry.h"
 #include "content_text.h"
@@ -280,6 +284,25 @@ static int stock_keys(const char* disc, const char* argv0) {
     return 0;
 }
 
+/* The disc art of a .bin image (content_disc_art, cache_dir "" for none). */
+static std::map<int, std::vector<uint8_t>> disc_art_of(const std::string& bin, const StockCatalog& st,
+                                                       const std::string& cache_dir, std::string* note) {
+    std::ifstream f(fs::u8path(bin), std::ios::binary);
+    const auto sector = [](void* ctx, uint32_t lba, char* buf) {
+        auto& in = *static_cast<std::ifstream*>(ctx);
+        in.seekg((std::streamoff)lba * 2352 + 24);
+        return (bool)in.read(buf, 2048);
+    };
+    return content_disc_art(sector, &f, st, cache_dir, note);
+}
+
+static std::string hex_of(const std::vector<uint8_t>& b) {
+    std::string out;
+    char h[3];
+    for (uint8_t c : b) std::snprintf(h, sizeof h, "%02x", c), out += h;
+    return out;
+}
+
 /* "a,b,c" split at commas. */
 static std::vector<std::string> list_arg(const std::string& s) {
     std::vector<std::string> out;
@@ -297,22 +320,27 @@ int main(int argc, char** argv) {
         ChartInputs in{false, nullptr, nullptr};
         std::set<std::string> raised;
         std::set<int> art;
+        bool art_given = false;
         const char* disc = nullptr;
         for (int i = 3; i < argc; ++i) {
             const std::string a = argv[i];
             if (a == "--roster") in.roster_on = true;
             else if (a == "--raised" && i + 1 < argc)
                 for (const std::string& k : list_arg(argv[++i])) raised.insert(k);
-            else if (a == "--disc-art" && i + 1 < argc)
+            else if (a == "--disc-art" && i + 1 < argc) {
+                art_given = true;
                 for (const std::string& n : list_arg(argv[++i])) art.insert(std::atoi(n.c_str()));
+            }
             else if (a == "--disc" && i + 1 < argc) disc = argv[++i];
             else return usage();
         }
         in.raised = [&](const std::string& k) { return raised.count(k) > 0; };
         in.disc_art = [&](int species) { return art.count(species) > 0; };
         StockCatalog stock;
-        std::string source;
-        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        std::string source, bin, note;
+        if (!stock_catalog(disc, argv[0], &stock, &source, &bin)) return 2;
+        if (!art_given && disc)
+            for (const auto& kv : disc_art_of(bin, stock, "", &note)) art.insert(kv.first);
         ContentRegistry reg;
         ContentReport report;
         content_load(argv[2], &stock, &reg, &report);
@@ -326,6 +354,20 @@ int main(int argc, char** argv) {
         for (const std::string& l : content_chart_lines(reg, in))
             if (!l.compare(0, 9, "warning: ")) std::printf("%s\n", l.c_str());
         return report.problems.empty() ? 0 : 1;
+    }
+    if (argc == 3 && std::string(argv[1]) == "icon-placeholder")
+        return std::printf("%s\n", hex_of(content_icon_placeholder(argv[2])).c_str()), 0;
+    if ((argc == 3 || argc == 5) && std::string(argv[1]) == "disc-art") {
+        const char* disc = argc == 5 && std::string(argv[3]) == "--disc" ? argv[4] : nullptr;
+        if (argc == 5 && !disc) return usage();
+        StockCatalog stock;
+        std::string source, bin, note;
+        if (!stock_catalog(disc, argv[0], &stock, &source, &bin) || bin.empty())
+            return std::fprintf(stderr, "disc-art needs the disc image\n"), 2;
+        const std::map<int, std::vector<uint8_t>> art = disc_art_of(bin, stock, argv[2], &note);
+        std::printf("%s\n", note.c_str());
+        for (const auto& [species, tim] : art) std::printf("%d %s\n", species, hex_of(tim).c_str());
+        return art.empty() ? 1 : 0;
     }
     if (argc == 2 && std::string(argv[1]) == "text") {
         const std::string in((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
@@ -419,9 +461,12 @@ int main(int argc, char** argv) {
         for (const ContentProblem& p : report.conflicts) std::printf("%s\n", content_problem_text(p).c_str());
         for (const ContentProblem& p : report.warnings) std::printf("warning: %s\n", content_problem_text(p).c_str());
         check_move_slots(bin, stock, reg, fs::u8path(std::string(dir.begin(), dir.end())));
-        /* The chart: warnings with the others, placement with the mod report. */
-        std::string chart;
-        for (const std::string& l : content_chart_lines(reg, {false, nullptr, nullptr})) {
+        /* The chart: warnings with the others, placement with the mod report; icon sources with this disc's art. */
+        std::string chart, note;
+        const std::map<int, std::vector<uint8_t>> art =
+            bin.empty() ? std::map<int, std::vector<uint8_t>>() : disc_art_of(bin, stock, "", &note);
+        for (const std::string& l :
+             content_chart_lines(reg, {false, nullptr, [&](int species) { return art.count(species) > 0; }})) {
             if (!l.compare(0, 9, "warning: ")) std::printf("%s\n", l.c_str());
             else chart += l + "\n";
         }

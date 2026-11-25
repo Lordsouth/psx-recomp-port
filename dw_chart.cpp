@@ -15,8 +15,19 @@
  * PAGES 2+ come from content_chart_layout (the roster's species when it is on, 62-65 once raised when it is off, then
  * pack Digimon), drawn the way 1.5 draws its pages (GAME.md 16.2): a band per level, columns 24 px apart in a band and
  * 37 px between bands, rows 19 px apart, the bands centred. The raised rule is stock's (Ruling R5): an unraised Digimon
- * is an empty frame and opens nothing. Icons: a stock chart icon the stock way; any other source an interim plain frame
- * from dw_chart_draw_icon, the one place Task 5 puts real icons (Ruling R14).
+ * is an empty frame and opens nothing.
+ *
+ * ICONS (Task 5; Ruling R14): dw_chart_draw_icon is the one place a chart icon is drawn, on every page and in the detail
+ * box. A stock chart icon is drawn the stock way, from the game's own sheet. Any other source (a pack's icon file, art
+ * cut from the player's disc, the placeholder; content_icons.h) is a 16x16 4-bit TIM the layout holds per box; each
+ * draw writes it, pixels and CLUT, into its own slot of an icon block in VRAM with psx_mod_vram_write and draws it with
+ * the game's renderRectPolyFT4, so the GPU draws it like the stock icons. The block is x 576-639, y 256-375: 96 slots
+ * of 16x16 (16 a row) at y 256-351, then their 96 CLUTs (4 a row) at y 352-375. It lies inside the Card tab's card
+ * image (every CARD.ALL TIM loads at 576, 256, 75 x 180 halfwords, game_menu.c:2380-2390), so it is the player menu's
+ * own scratch: the stock game writes over it from this same menu and nothing outside the menu keeps data there
+ * (docs/INTERNALS.md 3.6 has the proof). Slots: a box's is column * 9 + row (at most 80), the detail box's 81-92, so
+ * no two icons of one frame share one. Nothing is cached as "uploaded": each frame writes what it draws, so a savestate,
+ * a card image or a page turn is put right by the next frame. A non-stock icon has one frame: it does not blink.
  *
  * THE PAGE BUTTON (Ruling R6), only when there is a page 2: "GO TO" over "PAGE n" under the Baby column, its 38x20
  * cursor frame at (22, 199). Down past column 0's last box reaches it (cursor row 8, as 1.5); X turns forward and wraps;
@@ -45,6 +56,7 @@
  * ponytail: the body's own loop and lookups are uncharged, a few hundred stock instructions a frame; measure the stock
  * bodies' cost (func_override.h) if timing parity of the menu ever matters. */
 #include "content/content_chart.h"
+#include "content/content_icons.h"
 #include "content/content_registry.h"
 #include "content/dw_content_layout.inc"
 
@@ -66,6 +78,9 @@ int dw_content_key_raised(const std::string& key);  /* dw_content.cpp (content_s
 const ContentRegistry* dw_content_registry();
 int dw_content_key_value(const std::string& key);
 bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level);
+const std::map<int, std::vector<uint8_t>>& dw_content_disc_art();  /* dw_content.cpp */
+bool dw_content_has_disc_art(int species);
+const std::string& dw_content_packs_dir();
 
 /* The three replaced functions (#defines: gen_content_core.hooked_functions reads them). */
 #define FN_VIEW 0x800BD940u    /* renderEvoChartView */
@@ -113,6 +128,11 @@ constexpr uint32_t TEXT_VRAM_X = 704, TEXT_VRAM_Y = 256;  /* the text area, 4-bi
 constexpr int LABEL_FIT = 34;  /* the text's width inside the 38 px frame, 2 px a side */
 constexpr int LABEL_W = 40, LABEL_H = 15, LABEL_U = 192, LABEL_V_CHART = 176, LABEL_V_DETAIL = 192;
 constexpr int BUTTON_X = 22, BUTTON_Y = 199, DETAIL_BUTTON_X = 254;  /* 1.5's frame; the detail box's, bottom right */
+/* The icon block (ICONS above): slots of 16x16 4-bit pixels, then a CLUT row each. */
+constexpr uint32_t ICON_X = 576, ICON_Y = 256, ICON_CLUT_Y = ICON_Y + 96;
+constexpr int ICON_SLOTS = 96, ICON_TPAGE = 0x19;  /* GetTPage(0, 0, 576, 256): 4-bit */
+constexpr int SLOT_DETAIL = CHART_PAGE_COLUMNS * 9;  /* 81: a box's slot is column * 9 + row (rows 0-8) */
+static_assert(SLOT_DETAIL + 1 + 5 + 6 <= ICON_SLOTS, "the detail box's 12 icons fit after the page's");
 
 int8_t rd8(uint32_t a) { return (int8_t)psx_mod_read_byte(a); }
 int16_t rd16(uint32_t a) { return (int16_t)psx_mod_read_half(a); }
@@ -169,6 +189,7 @@ struct Box {
     int icon_species;  /* Stock: the stock species whose chart icon it draws */
     int species;       /* the key's stock id, -1 for a pack Digimon */
     int x;             /* pages 2+: the icon's screen x (page 1: EVO_CHART_BOXES) */
+    std::vector<uint8_t> tim;  /* not Stock: its 16x16 icon (content_icon_build) */
 };
 struct Band { int level, first, columns, x, w; };
 struct Layout {
@@ -211,14 +232,16 @@ void build(const ContentRegistry& reg, Layout* l) {
     l->names = reg.stock.digimon;
     const bool roster = dw_roster_active() != 0;
     l->path_rows = roster ? (int)CONTENT_ROWS_EVO_PATHS_STOCK : STOCK_LOOP;
-    const std::vector<ChartBox> boxes =
-        content_chart_layout(reg, {roster, [](const std::string& k) { return dw_content_key_raised(k) != 0; }, nullptr});
+    const std::vector<ChartBox> boxes = content_chart_layout(
+        reg, {roster, [](const std::string& k) { return dw_content_key_raised(k) != 0; }, dw_content_has_disc_art});
     l->boxes.clear();
     l->at.clear();
     l->pages = 1;
+    const ContentIconSources icons{&reg, dw_content_packs_dir(), &dw_content_disc_art()};
     for (const ChartBox& b : boxes) {
-        Box x{b.key, b.page, b.column, b.row, b.level, b.icon, -1, stock_of(*l, b.key), 0};
+        Box x{b.key, b.page, b.column, b.row, b.level, b.icon, -1, stock_of(*l, b.key), 0, {}};
         if (b.icon == ChartIcon::Stock) x.icon_species = stock_of(*l, STOCK_DIGIMON + b.icon_ref.substr(14));
+        else content_icon_build(b, icons, &x.tim);
         l->at[b.key] = (int)l->boxes.size();
         l->boxes.push_back(x);
         l->pages = std::max(l->pages, b.page + 1);
@@ -335,33 +358,29 @@ std::string cursor_key(const Layout& l, int page, int* stock_id) {
 }
 
 /* ---- drawing -------------------------------------------------------------------------------------------------- */
-/* The one place a chart icon that is not a stock one is drawn (Ruling R14; Task 5 draws the real icon here). (x, y) is
- * the 16x16 icon's top left as renderRectPolyFT4 takes it (centred coordinates), shift the stock blink (u + 16). */
-void dw_chart_draw_icon(Guest& g, ChartIcon icon, int icon_species, int x, int y, int shift, uint32_t cluts, int z) {
+/* The one place a chart icon is drawn (Ruling R14; ICONS above). (x, y) is the 16x16 icon's top left as
+ * renderRectPolyFT4 takes it (centred coordinates), shift the stock blink (u + 16), cluts the stock icon CLUT table.
+ * Any other source draws tim from icon slot `slot`. */
+void dw_chart_draw_icon(Guest& g, ChartIcon icon, int icon_species, const std::vector<uint8_t>& tim, int slot, int x,
+                        int y, int shift, uint32_t cluts, int z) {
     if (icon == ChartIcon::Stock && icon_species >= 1 && icon_species <= CHART_STOCK_ICONS) {
         const uint32_t row = BOXES + 8u * (uint32_t)(icon_species - 1);
         g.rect_ft4(x, y, 16, 16, shift + psx_mod_read_byte(row + 4), psx_mod_read_byte(row + 5), 0x18,
                    rd16(cluts + 2u * psx_mod_read_byte(row + 6)), z);
         return;
     }
-    /* Interim: a plain light frame inside the box, so a raised Digimon reads apart from an unraised empty box. */
-    g.border(x + 0xA0 + 2, y + 0x78 + 2, 12, 12, 0xFFFFFF, 0x5A5A5A, 0xC8, 0xC8, 0xC8, z);
+    if (tim.size() < CONTENT_ICON_TIM_SIZE || slot < 0 || slot >= ICON_SLOTS) return;
+    uint16_t px[64], clut[16];
+    for (int i = 0; i < 64; ++i) px[i] = (uint16_t)(tim[64 + 2 * i] | tim[65 + 2 * i] << 8);
+    for (int i = 0; i < 16; ++i) clut[i] = (uint16_t)(tim[20 + 2 * i] | tim[21 + 2 * i] << 8);
+    const uint32_t cx = ICON_X + (uint32_t)(slot % 4) * 16, cy = ICON_CLUT_Y + (uint32_t)(slot / 4);
+    psx_mod_vram_write(ICON_X + (uint32_t)(slot % 16) * 4, ICON_Y + (uint32_t)(slot / 16) * 16, 4, 16, px);
+    psx_mod_vram_write(cx, cy, 16, 1, clut);
+    g.rect_ft4(x, y, 16, 16, slot % 16 * 16, slot / 16 * 16, ICON_TPAGE, (int)(cy << 6 | cx >> 4), z);
 }
 
-/* A 5x7 glyph set for the page button's two lines (rows top down, bit 4 the left pixel). */
-const uint8_t* glyph(char c) {
-    static const struct { char c; uint8_t r[7]; } G[] = {
-        {'G', {14, 17, 16, 23, 17, 17, 14}}, {'O', {14, 17, 17, 17, 17, 17, 14}}, {'T', {31, 4, 4, 4, 4, 4, 4}},
-        {'P', {30, 17, 17, 30, 16, 16, 16}}, {'A', {14, 17, 17, 31, 17, 17, 17}}, {'E', {31, 16, 16, 30, 16, 16, 31}},
-        {'0', {14, 17, 19, 21, 25, 17, 14}}, {'1', {4, 12, 4, 4, 4, 4, 14}},     {'2', {14, 17, 1, 2, 4, 8, 31}},
-        {'3', {30, 1, 1, 14, 1, 1, 30}},     {'4', {2, 6, 10, 18, 31, 2, 2}},     {'5', {31, 16, 30, 1, 1, 17, 14}},
-        {'6', {6, 8, 16, 30, 17, 17, 14}},   {'7', {31, 1, 2, 4, 8, 8, 8}},       {'8', {14, 17, 17, 14, 17, 17, 14}},
-        {'9', {14, 17, 17, 15, 1, 2, 12}},
-    };
-    for (const auto& g : G)
-        if (g.c == c) return g.r;
-    return nullptr;
-}
+/* The page button's glyphs: the 5x7 set written in code that the placeholder icons share (content_icons.h). */
+const uint8_t* glyph(char c) { return content_glyph5x7(c); }
 
 /* "GO TO" over "PAGE n" in the text area at (LABEL_U, v), drawn with renderString; the frame is the cursor's texture
  * stretched over 38 px as two halves. (fx, fy): the frame's top left on screen. */
@@ -428,8 +447,8 @@ void draw_page0(Guest& g, const Layout& l, int ms) {
             const int shift = s == sel && ms > 1 && psx_mod_read_half(PLAYTIME) % 10 < 5 ? 0x10 : 0;
             const Box* b = s <= CHART_STOCK_BOXES ? l.box0[s] : nullptr;
             if (b && !(b->icon == ChartIcon::Stock && b->icon_species == s))  /* a pack chose another icon */
-                dw_chart_draw_icon(g, b->icon, b->icon_species, rd16(row) - 0xA0, rd16(row + 2) - 0x78, shift,
-                                   VIEW_CLUTS, 5);
+                dw_chart_draw_icon(g, b->icon, b->icon_species, b->tim, b->column * 9 + b->row, rd16(row) - 0xA0,
+                                   rd16(row + 2) - 0x78, shift, VIEW_CLUTS, 5);
             else  /* its own stock icon, the stock call (the 62nd row's off-screen draw included) */
                 g.rect_ft4(rd16(row) - 0xA0, rd16(row + 2) - 0x78, 16, 16, shift + psx_mod_read_byte(row + 4),
                            psx_mod_read_byte(row + 5), 0x18, rd16(VIEW_CLUTS + 2u * psx_mod_read_byte(row + 6)), 5);
@@ -451,8 +470,9 @@ void draw_pageN(Guest& g, const Layout& l, int page, int ms) {
     const bool blink = ms > 1 && psx_mod_read_half(PLAYTIME) % 10 < 5;
     for (const Box& b : l.boxes)
         if (b.page == page && raised_key(l, b.key))
-            dw_chart_draw_icon(g, b.icon, b.icon_species, b.x - 0xA0, 0x2B + 0x13 * b.row - 0x78,
-                               blink && b.column == col && b.row == row ? 0x10 : 0, VIEW_CLUTS, 5);
+            dw_chart_draw_icon(g, b.icon, b.icon_species, b.tim, b.column * 9 + b.row, b.x - 0xA0,
+                               0x2B + 0x13 * b.row - 0x78, blink && b.column == col && b.row == row ? 0x10 : 0,
+                               VIEW_CLUTS, 5);
     for (const Box& b : l.boxes)
         if (b.page == page)
             g.border(b.x - 1, 0x2B + 0x13 * b.row - 1, 0x12, 0x12, 0xBEBEBE, 0x3C3C3C, 0x87, 0x87, 0x87, 5);
@@ -553,13 +573,26 @@ Detail detail_of(const Layout& l, const std::string& key) {
     return d;
 }
 
-/* One item's icon in the detail box: raised, as its chart box draws it. */
-void detail_icon(Guest& g, const Layout& l, const std::string& key, int x, int y) {
-    if (!raised_key(l, key)) return;
+/* One Digimon's icon in the detail box, in icon slot `slot`, as its chart box draws it; one with no box (not on the
+ * chart) its stock icon or the placeholder. */
+void detail_icon_any(Guest& g, const Layout& l, const std::string& key, int slot, int x, int y) {
     const auto it = l.at.find(key);
+    if (it != l.at.end()) {
+        const Box& b = l.boxes[(size_t)it->second];
+        return dw_chart_draw_icon(g, b.icon, b.icon_species, b.tim, slot, x, y, 0, DETAIL_CLUTS, 4);
+    }
     const int s = stock_of(l, key);
-    if (it != l.at.end()) dw_chart_draw_icon(g, l.boxes[(size_t)it->second].icon, l.boxes[(size_t)it->second].icon_species, x, y, 0, DETAIL_CLUTS, 4);
-    else dw_chart_draw_icon(g, s >= 1 && s <= CHART_STOCK_ICONS ? ChartIcon::Stock : ChartIcon::Placeholder, s, x, y, 0, DETAIL_CLUTS, 4);
+    std::vector<uint8_t> tim;
+    const ContentRegistry* reg = dw_content_registry();
+    if (!(s >= 1 && s <= CHART_STOCK_ICONS) && reg)
+        content_icon_build({key, 0, 0, 0, 0, ChartIcon::Placeholder, ""}, {reg, dw_content_packs_dir(), nullptr}, &tim);
+    dw_chart_draw_icon(g, s >= 1 && s <= CHART_STOCK_ICONS ? ChartIcon::Stock : ChartIcon::Placeholder, s, tim, slot, x,
+                       y, 0, DETAIL_CLUTS, 4);
+}
+
+/* A "from" or "into" item's icon: raised only. */
+void detail_icon(Guest& g, const Layout& l, const std::string& key, int slot, int x, int y) {
+    if (raised_key(l, key)) detail_icon_any(g, l, key, slot, x, y);
 }
 
 void line_set(Guest& g, uint32_t ln, uint32_t c1, uint32_t c2) {  /* game_menu.c:3505-3570: three strokes */
@@ -616,21 +649,19 @@ int ov_detail(CPUState* cpu) {
                      psx_mod_read_byte(c) | psx_mod_read_byte(c + 1) << 8 | psx_mod_read_byte(c + 2) << 16,
                      psx_mod_read_byte(c + 3) | psx_mod_read_byte(c + 4) << 8 | psx_mod_read_byte(c + 5) << 16);
         }
-    const auto it = l.at.find(key);
     const int s = stock_of(l, key);
-    if (it != l.at.end()) dw_chart_draw_icon(g, l.boxes[(size_t)it->second].icon, l.boxes[(size_t)it->second].icon_species, -8, -0x14, 0, DETAIL_CLUTS, 4);
-    else dw_chart_draw_icon(g, s >= 1 && s <= CHART_STOCK_ICONS ? ChartIcon::Stock : ChartIcon::Placeholder, s, -8, -0x14, 0, DETAIL_CLUTS, 4);
+    detail_icon_any(g, l, key, SLOT_DETAIL, -8, -0x14);
     g.border(0x97, 99, 0x12, 0x12, 0xBEBEBE, 0x3C3C3C, 0x87, 0x87, 0x87, 4);
     for (int j = 0; j < f_slots; ++j)
         if (!from[j].empty()) {
             const int x = rd16(f_spr + 8u * (uint32_t)j), y = rd16(f_spr + 8u * (uint32_t)j + 2);
-            detail_icon(g, l, from[j], x, y);
+            detail_icon(g, l, from[j], SLOT_DETAIL + 1 + j, x, y);
             g.border(x + 0x9F, y + 0x77, 0x12, 0x12, 0xBEBEBE, 0x3C3C3C, 0x87, 0x87, 0x87, 4);
         }
     for (int j = 0; j < t_slots; ++j)
         if (!into[j].empty()) {
             const int x = rd16(t_spr + 8u * (uint32_t)j), y = rd16(t_spr + 8u * (uint32_t)j + 2);
-            detail_icon(g, l, into[j], x, y);
+            detail_icon(g, l, into[j], SLOT_DETAIL + 6 + j, x, y);
             g.border(x + 0x9F, y + 0x77, 0x12, 0x12, 0xBEBEBE, 0x3C3C3C, 0x87, 0x87, 0x87, 4);
         }
     /* Level and name (US, game_menu.c:3637-3659), from the arena's row or, for a pack Digimon, the registry. */
@@ -913,11 +944,15 @@ std::string chart_text(const std::string& verb, std::istringstream& in) {
     std::string out = "chart page " + std::to_string(page) + " pages " + std::to_string(l.pages) + " cursor " +
                       std::to_string(rd16(COL)) + " " + std::to_string(rd16(ROW)) + " box " + (key.empty() ? "-" : key) +
                       " detail " + std::to_string(psx_mod_read_half(ST_DPAGE)) + " " + std::to_string(dpages) + "\n";
-    for (const Box& b : l.boxes)
+    for (const Box& b : l.boxes) {  /* then the icon's top left on screen */
+        const uint32_t row = BOXES + 8u * (uint32_t)(b.species - 1);
+        const int x = b.page ? b.x : rd16(row), y = b.page ? 0x2B + 0x13 * b.row : rd16(row + 2);
         out += "box " + std::to_string(b.page) + " " + std::to_string(b.column) + " " + std::to_string(b.row) + " " +
                b.key + " " + std::to_string(raised_key(l, b.key) ? 1 : 0) + " " +
                (b.icon == ChartIcon::Stock ? "stock" : b.icon == ChartIcon::File ? "file"
-                : b.icon == ChartIcon::DiscArt ? "disc_art" : "placeholder") + "\n";  /* content_check's names */
+                : b.icon == ChartIcon::DiscArt ? "disc_art" : "placeholder") +  /* content_check's names */
+               " " + std::to_string(x) + " " + std::to_string(y) + "\n";
+    }
     return out;
 }
 

@@ -27,6 +27,11 @@ Hidden Glade's, the Abandoned Factory's and the Black Market's map files, must m
            tools/verify_content.py for one run. Its repo copy must hold stock
            keys only, no game data.
 
+  disc art No chart icon cache ships (chart-icons-*.bin, anywhere): the game
+           cuts the evolution chart's icons from the player's own disc and keeps
+           them beside their memory cards (content/content_icons.h). One left in
+           a build folder by a test run is the disc's art, not ours to ship.
+
   build    (--build) Configure and compile the recompiler FROM THE STAGED TREE
            in a scratch directory. Slower, and the only thing that proves the
            package builds rather than merely looks complete.
@@ -326,6 +331,12 @@ def check_test_pack(present, repo=ROOT):
     return bad
 
 
+def check_disc_art(present):
+    """-> problems: a chart icon cache in the package (art cut from a player's disc, content/content_icons.h)."""
+    return ["disc art in the package  %s" % rel for rel in sorted(present)
+            if re.match(r"chart-icons-[0-9a-f]+\.bin(\.tmp)?$", rel.rsplit("/", 1)[-1])]
+
+
 def check_project_sources(package, root, present):
     """-> problems with the game-side sources the staged CMakeLists.txt names.
 
@@ -463,7 +474,16 @@ def main():
         else:
             print("OK: no packs folder in the package; packs/dw.test holds stock keys only.")
 
-        rc = 1 if (gone or missing or payloads or srcs or tests) else 0
+        art = check_disc_art(present)
+        print("\nchecked that no art cut from a disc (a chart icon cache) is in the package")
+        if art:
+            print("FAIL: the package carries a player's disc art")
+            for b in art:
+                print("   " + b)
+        else:
+            print("OK: no chart-icons-*.bin in the package.")
+
+        rc = 1 if (gone or missing or payloads or srcs or tests or art) else 0
 
         if args.build:
             print("\nbuilding the recompiler from the staged tree ...")

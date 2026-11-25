@@ -26,12 +26,14 @@
  * callback. */
 #include "content/content_assets.h"
 #include "content/content_chart.h"
+#include "content/content_icons.h"
 #include "content/content_registry.h"
 #include "content/content_saves.h"
 #include "content/content_slots.h"
 #include "content/content_text.h"
 
 #include "cpu_state.h"
+#include "memcard.h"
 #include "mod_plugins.h"
 #include "psx_sha256.h"
 
@@ -55,6 +57,7 @@ extern "C" int dw15_live;                /* dw_dw15.c */
 extern "C" int dw_roster_write_rows(void);  /* dw_roster.c: 1 when the roster's patches applied and its rows went in */
 extern "C" int dw_roster_active(void);      /* dw_roster.c: the roster's patches applied, so its save hooks run */
 std::string dw_chart_command(const std::string& verb, std::istringstream& in);  /* dw_chart.cpp: `content chart` */
+bool dw_content_has_disc_art(int species);  /* below: the chart's disc art predicate (content_chart.h ChartInputs) */
 
 namespace {
 namespace fs = std::filesystem;
@@ -82,6 +85,12 @@ void plan_log(const std::string& s) {
 
 std::mutex g_bind_mu;  /* a bind runs on the emulation thread; the report is read on the debug server's */
 std::string g_bind_text;
+
+/* The player's disc art as chart icons (content_disc_art), built at its first use this activation, either thread. */
+std::mutex g_art_mu;
+bool g_art_built;
+std::map<int, std::vector<uint8_t>> g_art;
+std::string g_packs_dir;  /* this activation's packs folder ("" none), fixed until the next */
 
 /* A bind's warning: the plan log and the mod report (`content report`, after the activation's and the fill's text). */
 void bind_warning(const std::string& s) {
@@ -717,7 +726,7 @@ void fill() {
     /* The chart placement content_check prints, for this roster state (nothing is raised before a save loads). After
      * every guest write: report text never costs the tables. */
     try {
-        const std::vector<std::string> chart = content_chart_lines(g_reg, {roster != 0, nullptr, nullptr});
+        const std::vector<std::string> chart = content_chart_lines(g_reg, {roster != 0, nullptr, dw_content_has_disc_art});
         if (!chart.empty())
             lines.push_back(std::string("chart, with the Expanded Roster ") + (roster ? "on" : "off") +
                             " (page 1 is the stock chart):");
@@ -755,9 +764,15 @@ void ensure_filled(bool at_heap) {
 }
 
 void content_activate() {
+    {
+        std::lock_guard<std::mutex> art_lock(g_art_mu);
+        g_art_built = false;
+        g_art.clear();
+    }
     std::lock_guard<std::mutex> lock(g_mu);
     g_active = g_filled = g_wait_heap = g_have_stock = g_slots_ready = false;
     g_stock = {};
+    g_packs_dir.clear();
     std::memset(g_hash, 0, sizeof g_hash);
     content_slots_set_digimon(nullptr);
     content_saves_activate(nullptr, nullptr, nullptr);
@@ -800,6 +815,7 @@ void content_activate() {
         std::string edges;
         build_slots(&edges);
         content_assets_activate(&g_stock, &g_reg, path);
+        g_packs_dir = path;
         content_saves_activate(&g_reg, bind_key, plan_log);
         uint8_t folder[32], cat[40];
         folder_sha256(path, folder);
@@ -1437,6 +1453,31 @@ int dw_content_key_raised(const std::string& key) {
     const int s = stock_id(key);
     return s >= 0 ? dw_species_raised((uint32_t)s) : dw_key_raised(entry_index_of(key));
 }
+
+/* The disc art by chart species, cached in the folder of memory card 1, beside its content record (content_saves.cpp's
+ * record_path): the player's own data folder, so nothing derived from the disc ships or lands in the repo. Built once an
+ * activation (the disc does not change under it); the map is fixed from then on. */
+const std::map<int, std::vector<uint8_t>>& dw_content_disc_art() {
+    std::lock_guard<std::mutex> lock(g_art_mu);
+    if (!g_art_built && g_have_stock) {
+        g_art_built = true;
+        const char* card = nullptr;
+        uint8_t magic[2];
+        int present = 0, dirty = 0;
+        std::string dir, note;
+        if (memcard_debug_info(0, &card, magic, &present, &dirty) == 0 && card && *card) {
+            const auto u8 = fs::u8path(card).parent_path().u8string();
+            dir.assign(u8.begin(), u8.end());
+        }
+        g_art = content_disc_art(disc_sector, nullptr, g_stock, dir, &note);
+        psx_mod_counter_add(note == "cached" ? "content.chart.disc_art_cached" : "content.chart.disc_art_built", 1);
+        plan_log("chart icons from the disc: " + note + " (" + std::to_string(g_art.size()) + " species" +
+                 (dir.empty() ? ", no cache folder" : ", cache in " + dir) + ")");
+    }
+    return g_art;
+}
+bool dw_content_has_disc_art(int species) { return dw_content_disc_art().count(species) > 0; }
+const std::string& dw_content_packs_dir() { return g_packs_dir; }
 
 /* The native chart's side (dw_chart.cpp). The registry is fixed for the session once the arena is filled. */
 const ContentRegistry* dw_content_registry() { return g_active && g_filled ? &g_reg : nullptr; }

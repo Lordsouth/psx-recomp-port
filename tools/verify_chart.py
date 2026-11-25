@@ -23,9 +23,13 @@ state after each step must be equal too, and --build's three overrides must have
 (content.chart.* counters). Frames are written under --out only, never into the repo (game data).
 
 Mode `chart` drives the native chart on --build with the Expanded Roster and packs/dw.test plus a chart pack written
-at run time (dw.charttest: a Digimon with seven evolutions, one hiding a raised stock Digimon), in cases `pages`,
-`hidden_raised`, `detail_pages`, `savestate`, and `stock_63_65` (roster off, no packs: Gigadramon raised -> page 2).
-The in-game layout is read with `content chart`, and placement is checked against content_check's.
+at run time (dw.charttest: a Digimon with seven evolutions, one hiding a raised stock Digimon, one with a chart icon
+file), in cases `pages`, `hidden_raised`, `detail_pages`, `savestate`, `icons` and `stock_63_65` (roster off, no packs:
+Gigadramon raised -> page 2, and the icon block in VRAM untouched). The in-game layout is read with `content chart`, and
+placement is checked against content_check's. `icons` (Task 5): every roster box shows disc art or the placeholder, the
+pack's icon file shows; each drawn icon matches its TIM on screen and sits in dw_chart.cpp's VRAM icon block; a
+savestate restore brings the page's icons back; the stock Card tab's card image lands over the block (the stock menu
+owns that area) and the chart's icons are back when it returns.
 
     py -3.12 tools/verify_chart.py --mode measure15 --seed <card dir> --out <scratch dir> --port 10110
     py -3.12 tools/verify_chart.py --mode discart --bin "disc/Digimon World (USA).bin"
@@ -607,6 +611,16 @@ CHART_PACK = {
     "digimon/wide/digimon.toml": None,      # the tester's file, renamed, with seven evolutions (built below)
 }
 WIDE = "dw.charttest:digimon/wide"
+ICONIC = "dw.charttest:digimon/iconic"     # the tester, renamed, with a chart icon file (ICON_FILE, written below)
+ICON_SPECIES = (63, 113, 114)              # roster: Panjyamon (disc art), Meteormon (placeholder), 114 (Machinedramon's art)
+# A chart icon file made here (no game data): a 4-bit TIM, one CLUT row of 15 far-apart colours (each channel 0, 15 or
+# 31) and transparent 0, a 16x16 pattern.
+ICON_FILE = (struct.pack("<IIIHHHH", 0x10, 8, 44, 0, 0, 16, 1) +
+             struct.pack("<16H", 0, *[(i % 3 * 15 + (i % 3 > 1)) | (i // 3 % 3 * 15 + (i // 3 % 3 > 1)) << 5 |
+                                      (i // 9 * 15 + (i // 9 > 1)) << 10 for i in range(1, 16)]) +
+             struct.pack("<IHHHH", 140, 0, 0, 4, 16) +
+             bytes(((x + y) % 15 + 1) | (((x + 1 + y * 3) % 15 + 1) << 4) for y in range(16) for x in range(0, 16, 2)))
+VRAM_ICONS = (576, 256, 64, 120)            # dw_chart.cpp's icon block: 96 16x16 slots (16 a row), then their CLUTs
 WIDE_INTO = ["greymon", "tyrannomon", "meramon", "birdramon", "centarumon", "monochromon", "drimogemon"]
 
 
@@ -620,16 +634,68 @@ def write_chart_pack(build):
     wide = tester.replace('name = "Tester"', 'name = "Wide"').replace(
         'into = ["stock:digimon/greymon"]', "into = [%s]" % ", ".join('"stock:digimon/%s"' % n for n in WIDE_INTO)).replace(
         "hidden = false", 'hidden = false\nicon = "stock:texture/gabumon"')                      # a stock icon on page 2
-    assert wide != tester and "Wide" in wide
-    for rel, text in (("pack.toml", CHART_PACK["pack.toml"]), ("digimon/wide/digimon.toml", wide)):
+    iconic = tester.replace('name = "Tester"', 'name = "Iconic"').replace("hidden = false",
+                                                                         'hidden = false\nicon = "icon.tim"')
+    assert wide != tester and "Wide" in wide and 'icon = "icon.tim"' in iconic
+    for rel, text in (("pack.toml", CHART_PACK["pack.toml"]), ("digimon/wide/digimon.toml", wide),
+                      ("digimon/iconic/digimon.toml", iconic), ("digimon/iconic/icon.tim", ICON_FILE)):
         os.makedirs(os.path.dirname(os.path.join(pack, rel)), exist_ok=True)
-        with open(os.path.join(pack, rel), "w") as fh:
-            fh.write(text)
+        with open(os.path.join(pack, rel), "wb") as fh:
+            fh.write(text if isinstance(text, bytes) else text.encode())
     return root
 
 
-def chart_lines(s):
-    """`content chart`: the head line {page, pages, col, row, key, dpage, dpages} and boxes [(page, col, row, key, raised)]."""
+def vram_block(s):
+    """dw_chart.cpp's icon block as halfwords, row by row (VRAM_ICONS' w a row)."""
+    x, y, w, h = VRAM_ICONS
+    hx = s.g.d.cmd("vram_peek", x=x, y=y, w=w, h=h)["hex"]
+    return [int(hx[i:i + 4], 16) for i in range(0, len(hx), 4)]
+
+
+def tim_parts(tim):
+    """(16 CLUT halfwords, 16 image rows of 4 halfwords) of a chart icon TIM."""
+    img = struct.unpack_from("<64H", tim, 64)
+    return list(struct.unpack_from("<16H", tim, 20)), [list(img[r * 4:r * 4 + 4]) for r in range(16)]
+
+
+def in_block(block, tim):
+    """Whether the block holds tim's image in a slot and its CLUT in a CLUT slot."""
+    clut, rows = tim_parts(tim)
+    w = VRAM_ICONS[2]
+    at = lambda x, y, n: block[y * w + x:y * w + x + n]
+    image = any(all(at(i % 16 * 4, i // 16 * 16 + r, 4) == rows[r] for r in range(16)) for i in range(96))
+    return image and any(at(j % 4 * 16, 96 + j // 4, 16) == clut for j in range(96))
+
+
+def icon_matches(png, xy, tim):
+    """The share of tim's opaque pixels whose screen colour at (x, y) is nearest its own CLUT entry (among the opaque
+    entries the icon uses): 1.0 when the 16x16 drawn there is this icon."""
+    clut, _ = tim_parts(tim)
+    idx = [tim[64 + i // 2] >> (4 * (i & 1)) & 15 for i in range(256)]
+    rgb = {i: ((c & 31) << 3, (c >> 5 & 31) << 3, (c >> 10 & 31) << 3) for i, c in enumerate(clut) if i in idx and c}
+    px = icon_px(png, xy)
+    hit = n = 0
+    for i, k in enumerate(idx):
+        if k in rgb:
+            p = px[i * 3:i * 3 + 3]
+            n += 1
+            hit += min(rgb, key=lambda j: sum((p[c] - rgb[j][c]) ** 2 for c in range(3))) == k
+    return hit / n if n else 0.0
+
+
+def icon_tims(a):
+    """({species: TIM} of the disc art (content_check_test disc-art, no cache), the placeholder TIM of a name)."""
+    exe = os.path.join(a.build, "content_check_test.exe")
+    out = subprocess.run([exe, "disc-art", "", "--disc", a.bin], capture_output=True, text=True).stdout.splitlines()
+    art = {int(ln.split()[0]): bytes.fromhex(ln.split()[1]) for ln in out[1:]}
+    holder = lambda name: bytes.fromhex(subprocess.run([exe, "icon-placeholder", name], capture_output=True,
+                                                       text=True).stdout.split()[0])
+    return art, holder
+
+
+def chart_lines(s, xy=None):
+    """`content chart`: the head line {page, pages, col, row, key, dpage, dpages} and boxes [(page, col, row, key, raised,
+    icon)]; xy, when given a dict, gets each key's icon screen place (x, y)."""
     text = s.paged("chart")
     head, boxes = {}, []
     for ln in text.splitlines():
@@ -637,9 +703,11 @@ def chart_lines(s):
         if m:
             head = dict(page=int(m[1]), pages=int(m[2]), col=int(m[3]), row=int(m[4]), key=m[5], dpage=int(m[6]),
                         dpages=int(m[7]))
-        m = re.match(r"box (\d+) (\d+) (\d+) (\S+) (\d) (\S+)", ln)
+        m = re.match(r"box (\d+) (\d+) (\d+) (\S+) (\d) (\S+)(?: (-?\d+) (-?\d+))?", ln)
         if m:
             boxes.append((int(m[1]), int(m[2]), int(m[3]), m[4], int(m[5]), m[6]))
+            if xy is not None and m[7] is not None:
+                xy[m[4]] = (int(m[7]), int(m[8]))
     return head, boxes
 
 
@@ -662,7 +730,8 @@ def chart(a):
             fails.append(msg)
         return cond
 
-    cases = a.case or ["pages", "icon_override", "hidden_raised", "detail_pages", "savestate", "stock_63_65"]
+    cases = a.case or ["pages", "icon_override", "hidden_raised", "detail_pages", "savestate", "icons",
+                       "stock_63_65"]
     cells = stock_cells(a.bin)
     packs = None
     try:
@@ -685,6 +754,19 @@ def chart(a):
                         s.cmd("raised guest set %s" % v.group(1))
                         s.g.advance(60)
                     check(s.cmd("raised " + WIDE).strip() == "1", "the wide Digimon is raised")
+                if "icons" in cases:                  # three roster species and the icon file's Digimon, raised
+                    for sp in ICON_SPECIES:
+                        s.cmd("raised guest set %d" % sp)
+                    s.cmd("slot bind " + ICONIC)
+                    time.sleep(2)
+                    v = re.search(r"bind %s -> (\d+)" % re.escape(ICONIC), s.cmd("slot log"))
+                    check(v is not None, "the icon file's Digimon is bound to a slot")
+                    if v:
+                        s.cmd("raised guest set %s" % v.group(1))
+                    s.g.advance(60)
+                    check(s.cmd("raised " + ICONIC).strip() == "1" and
+                          all(s.cmd("raised %d" % sp).strip() == "1" for sp in ICON_SPECIES),
+                          "the icon file's Digimon and roster species %s are raised" % (ICON_SPECIES,))
                 chart_roster_cases(s, cases, want, cells, check)
             finally:
                 s.close()
@@ -695,6 +777,13 @@ def chart(a):
             s = Session(a, a.build, "chart_stock_63_65", "", check)
             try:
                 s.f.enter()
+                block0 = vram_block(s)
+                s.open_chart()
+                s.press("cross", 30)
+                s.goto(2, 3)
+                s.g.advance(30)
+                check(vram_block(s) == block0, "roster off, no packs: page 1 leaves the VRAM icon block untouched")
+                s.close_menu()
                 head, boxes = chart_lines(s)
                 had = s.cmd("raised %d" % GIGADRAMON).strip() == "1"
                 check(head.get("pages") == (2 if had else 1), "roster off, no packs: %d page(s) before raising "
@@ -843,6 +932,85 @@ def chart_roster_cases(s, cases, want, cells, check):
                   moved, head))
         s.press("cross", 30)
         check(chart_lines(s)[0].get("page") == 2 % (1 + max(w[0] for w in want)), "and the page turns on from there")
+    if "icons" in cases:
+        chart_icons_case(s, check)
+
+
+def turn_to(s, page):
+    """The chart to page (0-based), the cursor left on the page button (so it covers no icon)."""
+    for _ in range(64):
+        head, boxes = chart_lines(s)
+        if (head.get("col"), head.get("row")) != (0, BUTTON_ROW):
+            s.goto(0, max(b[2] for b in boxes if b[0] == head["page"] and b[1] == 0))
+            s.press("down")
+        if chart_lines(s)[0].get("page") == page:
+            return True
+        s.press("cross", 30)
+    return False
+
+
+def chart_icons_case(s, check):
+    art, holder = icon_tims(s.a)
+    head, boxes = chart_lines(s)
+    icon = {b[3]: b[5] for b in boxes}
+    roster = [b[3] for b in boxes if b[0] > 0 and b[3].startswith("stock:digimon/")]  # 62-114: no stock icon
+    check(len(roster) >= 52 and all(icon[k] in ("disc_art", "placeholder") for k in roster),
+          "every roster box shows disc art or the placeholder: %s" % sorted({icon[k] for k in roster}))
+    check(icon.get("stock:digimon/meteormon") == "placeholder" and icon.get("stock:digimon/_114") == "disc_art" and
+          icon.get("stock:digimon/panjyamon") == "disc_art", "Meteormon has the placeholder, Panjyamon and the "
+          "roster's 114 (Machinedramon) disc art")
+    check(icon.get(ICONIC) == "file", "the pack's icon file is its chart icon: %s" % icon.get(ICONIC))
+    want = {"stock:digimon/panjyamon": art.get(63), "stock:digimon/meteormon": holder("meteormon"),
+            "stock:digimon/_114": art.get(114), ICONIC: ICON_FILE}
+    page_of = {b[3]: b[0] for b in boxes}
+    for key, tim in want.items():
+        if not check(tim is not None and turn_to(s, page_of[key]), "%s's page (%d) is shown" % (key, page_of[key] + 1)):
+            continue
+        xy = {}
+        chart_lines(s, xy)
+        frames = list(s.frames("icon_" + key.split("/")[-1]).values())
+        score = min((icon_matches(p, xy[key], tim) for p in frames), default=0)
+        check(frames and score >= 0.95, "%s: its icon is drawn at %s in every frame (match %.2f)" % (key, xy[key], score))
+        check(in_block(vram_block(s), tim), "%s: its icon and CLUT are in the VRAM icon block" % key)
+    # The stock Card tab loads its card image over the block (CARD.ALL's TIMs sit at VRAM 576, 256, 75 x 180), so the
+    # player menu itself owns the area. A savestate made on the chart, restored over the card image, brings the page
+    # and its icons back; and the chart writes its icons again when it is shown after the card.
+    cards = struct.unpack("<I", s.g.d.read(SCRIPT_STATE_PTR, 4))[0] + 0xD4   # ScriptState.cards, 4 bits a card
+    s.g.d.write_bytes(bytes([s.g.d.read(cards + 6, 1)[0] | 0x10]), cards + 6)  # one of card 13
+
+    def open_card():
+        before = vram_block(s)
+        s.press("triangle", 30)
+        s.press("right", 40)
+        s.press("right", 40)
+        s.press("cross", 30)
+        for b in ("right", "down", "right", "cross"):
+            s.press(b, 40)
+        card = vram_block(s)
+        return s.i8(MENU_STATE) == 3 and card != before and not in_block(card, ICON_FILE)
+
+    def drawn(label):
+        xy = {}
+        head, _ = chart_lines(s, xy)
+        frames = list(s.frames(label).values())
+        return (head.get("page") == page_of[ICONIC] and in_block(vram_block(s), ICON_FILE) and frames and
+                min(icon_matches(p, xy[ICONIC], ICON_FILE) for p in frames) >= 0.95)
+
+    turn_to(s, page_of[ICONIC])
+    s.g.savestate("save", 8)
+    check(open_card(), "the Card tab's card image lands over the icon block (menu state %d)" % s.i8(MENU_STATE))
+    s.g.savestate("load", 8)
+    s.g.advance(30)
+    check(drawn("icon_restored"), "a savestate made on the icon file's page, restored over the card image, brings back "
+          "the page and its icon (in the block and on screen)")
+    check(open_card(), "the card image lands over the block again")
+    s.press("triangle", 40)
+    s.press("triangle", 30)
+    s.press("left", 40)
+    s.press("left", 40)
+    s.press("cross", 30)
+    check(turn_to(s, page_of[ICONIC]) and drawn("icon_after_card"),
+          "back on the chart after the card, the icon file's icon is in the block and on screen again")
 
 
 def discart(path):
