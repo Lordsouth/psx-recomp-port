@@ -2227,10 +2227,11 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   (-0x8E, -1), its text at text area u 192, v 176, 48x8 (the chart's spot; the Tech tab's own `drawString` rows end at
   v 0x90, and its title row is v 0xF0), colour 3, blinking with colour 0 while selected. The cursor on the label is
   1.5's `MOVE_SELECT_BOX` (-71, 166): the stock `renderDigimonMovesView` (not replaced) then draws its frame at screen
-  x -71, outside even the 16:9 view, and puts the TECH DATA panel on the right. The row left from is kept in
-  `MOVE_STATE` +2; Right returns to it. X on the label turns forward and wraps; `getEquippedSlot` answers -1 and
-  `equipMove` refuses (sound 4) on pages 2+, since no added move has battle data yet. The page returns to 1 in
-  `MENU_STATE` 0 and 9, where `drawDigimonMovesText` puts the cursor back at (0, 0).
+  x -71, off the 4:3 screen (whether it shows at the edge of a 16:9 view is not checked yet), and puts the TECH DATA
+  panel on the right. The row left from is kept in `MOVE_STATE` +2; Right returns to it. X on the label turns forward
+  and wraps; `getEquippedSlot` answers -1 and `equipMove` refuses (sound 4) on pages 2+, since no added move has
+  battle data yet. The page returns to 1 in `MENU_STATE` 0 and 9, where `drawDigimonMovesText` puts the cursor back
+  at (0, 0).
 - Learned moves: bits 0-63 stay in `learnedMoves[2]`. `LEARNED_EXTRA` (2,048 B, after `CHART_STATE`) holds one bit per
   index 64 and up, one for every entry a launch can load (64 packs x 256 folders; a static_assert ties it), cleared
   in `fill()` and in `content_load_restore` like `RAISED_SET`. `MOVE_STATE` (16 B: u16 page, i16 the kept row) is the

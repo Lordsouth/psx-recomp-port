@@ -12,6 +12,9 @@ for ids 0-0x3F over six learnedMoves patterns, getEquippedSlot and equipMove at 
 three equipped sets, each with the replacements switched off (the stock body) and on, must be equal; ids past 63 land
 in the arena's set, never in the 16 bytes at 0x80155800. The overrides' counters show the game's calls reached them.
 
+With --roster the Expanded Roster is on and the partner is forced to Tankmon (76), whose move list exists only in the
+arena (the roster's fix makes its moves[0] 1; the stock table says 2): the same drive, frames and state, no oracle.
+
 Mode `learned_round_trip` (no packs, Save Anywhere): no move past 63 exists without a pack that adds one, so every
 moves_learned key is one this session cannot set. A record entry seeded for the card's save, holding a key of a pack
 that is not installed, is kept: Continue loads, the next save's entry still lists it, a save to card 2 lists it from
@@ -31,7 +34,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from verify_chart import Session  # noqa: E402
+from verify_chart import ROSTER, Session  # noqa: E402
+from verify_roster_training import force  # noqa: E402
 from verify_content import (L, ARENA, MEMORY_CARD_ID, Run, card_payload_of, newest_entry,  # noqa: E402
                             save_anywhere, save_log, tomllib_load)
 from verify_roster_saves import SAVE_ANYWHERE  # noqa: E402
@@ -44,7 +48,8 @@ DD_STRIDE, DD_MOVES = 0x34, 35
 PLAYTIME = 0x80134F00                         # PLAYTIME_FRAMES, u16
 COUNTERS = ("content.moves.box", "content.moves.equip", "content.moves.slot", "content.moves.has",
             "content.moves.learn")
-GONE = "dw.gone fire_ball ice_spike"          # a pack this session does not have: its keys cannot be set
+GONE = "dw.gone fire_ball ice_spike"
+TANKMON = 76                                  # with the roster on its arena row's moves[0] is 1, the stock table's 2          # a pack this session does not have: its keys cannot be set
 
 
 def cell_of(move):
@@ -77,7 +82,7 @@ def goto(s, xy):
     s.g.advance(10)
 
 
-def parity_drive(s):
+def parity_drive(s, partner=None):
     """The same drive on either build: [(label, {frame hash: png}, state)]."""
     rec = []
 
@@ -94,6 +99,8 @@ def parity_drive(s):
         rec.append((label, frames, state(s)))
 
     s.f.enter()
+    if partner is not None and not force(s.g, partner):
+        raise RuntimeError("the partner never became %d" % partner)
     rd = s.g.d.read
     ptype = struct.unpack("<i", rd(PARTNER, 4))[0]
     dd = rd(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + ptype * DD_STRIDE + DD_MOVES, 16)
@@ -170,16 +177,19 @@ def parity(a):
         if os.path.isdir(packs) and os.listdir(packs):
             raise SystemExit("parity needs an empty packs folder: %s" % packs)
     runs = {}
+    tag = "roster" if a.roster else "stock"
     for which, build in (("base", a.base), ("new", a.build)):
-        s = Session(a, build, "moves_parity_%s" % which, "", check)
+        s = Session(a, build, "moves_parity_%s_%s" % (tag, which), ROSTER if a.roster else "", check)
         try:
-            runs[which] = parity_drive(s)
+            runs[which] = parity_drive(s, TANKMON if a.roster else None)
             if which == "new":
-                check(s.close_menu(), "the menus are closed: the field runs tickConditions again")
-                oracle(s, check)
+                if not a.roster:
+                    check(s.close_menu(), "the menus are closed: the field runs tickConditions again")
+                    oracle(s, check)
+                want = COUNTERS[:4] if a.roster else COUNTERS   # learnMove is called by the oracle
                 c = s.counters()
-                check(all(c.get(k, 0) > 0 for k in COUNTERS),
-                      "the replacements were reached: %s" % {k: c.get(k, 0) for k in COUNTERS})
+                check(all(c.get(k, 0) > 0 for k in want),
+                      "the replacements were reached: %s" % {k: c.get(k, 0) for k in want})
                 st = s.cmd("moves").strip()
                 check(st.startswith("moves count 58 pages 1 page 0"), "one page, the 58 stock techniques (%s)" % st)
         finally:
@@ -193,7 +203,7 @@ def parity(a):
         check(sb == sn, "%s: the state matches %s" % (label, sb if sb == sn else "base %s new %s" % (sb, sn)))
     check(len(runs["base"]) == len(runs["new"]) > 30, "both drives ran every step (%d, %d)"
           % (len(runs["base"]), len(runs["new"])))
-    print("RESULT moves parity: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
+    print("RESULT moves parity%s: %s" % (" --roster" if a.roster else "", "FAIL %s" % fails if fails else "PASS"), flush=True)
     return 1 if fails else 0
 
 
@@ -297,6 +307,9 @@ def main():
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--port", type=int, default=11000)
     ap.add_argument("--out", help="parity: frames; not inside the repo")
+    ap.add_argument("--roster", action="store_true", help="parity: the Expanded Roster on and the partner Tankmon "
+                    "(76), whose move list is the arena's own row (the roster's fix), not the stock table's; frames and "
+                    "state only (the oracle's stock bodies read the stock table)")
     a = ap.parse_args()
     if not os.path.exists(os.path.join(a.seed, "card1.mcd")):
         print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
