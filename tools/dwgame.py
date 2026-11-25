@@ -200,10 +200,12 @@ class Game:
             args += ["--memcard-dir", str(memcard_dir)]
         args += list(extra_args)
         log = open(log_path, "wb") if log_path else subprocess.DEVNULL
-        child_env = None
-        if env:
-            child_env = dict(os.environ)
-            child_env.update({str(k): str(v) for k, v in env.items()})
+        # Test runs are silent: the owner's laptop may be unmuted in an office. A caller that needs sound passes
+        # env={"SDL_AUDIO_DRIVER": ""} (or another driver) explicitly. SDL3 reads SDL_AUDIO_DRIVER; the SDL2 name is
+        # set too so an older runtime stays silent.
+        child_env = dict(os.environ)
+        child_env["SDL_AUDIO_DRIVER"] = child_env["SDL_AUDIODRIVER"] = "dummy"
+        child_env.update({str(k): str(v) for k, v in (env or {}).items()})
         proc = subprocess.Popen(args, cwd=os.path.dirname(exe),
                                 stdout=log, stderr=subprocess.STDOUT,
                                 env=child_env)

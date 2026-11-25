@@ -94,7 +94,7 @@ if a.dw15:
 state = "format_version = 2\n" + "".join('\n[[package]]\nid = "%s"\nversion = "1.0.0"\n' % p for p in pkgs) + "".join(feats)
 open(os.path.join(BUILD, "mods", "state.toml"), "w").write(state)
 
-env = {"SDL_AUDIODRIVER": "dummy", "PSX_DEBUG_FMV_QUIET": "0"}
+env = {"PSX_DEBUG_FMV_QUIET": "0"}   # Game.launch keeps the run silent
 if a.verify:
     env["PSX_RENDER_PASS_VERIFY"] = "1"
 for kv in a.env:
