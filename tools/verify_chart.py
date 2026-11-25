@@ -467,6 +467,19 @@ class Session:
         return False
 
 
+def stock_boxes(disc_bin):
+    """{species 1-61: (x, y)}: the screen place of its 16x16 page-1 icon (EVO_CHART_BOXES, game_menu.c:3398-3405)."""
+    from dw_tables import Disc
+    b = Disc(disc_bin).ex(CHART_BOXES, 61 * 8)
+    return {i + 1: struct.unpack_from("<hh", b, i * 8) for i in range(61)}
+
+
+def icon_px(png, xy):
+    """The 16x16 icon at screen (x, y) of a display-ring frame, as RGB bytes."""
+    w, h, px = png_pixels(png)
+    return b"".join(px[((xy[1] + r) * w + xy[0]) * 3:((xy[1] + r) * w + xy[0] + 16) * 3] for r in range(16))
+
+
 def stock_cells(disc_bin):
     """{species 1-61: (column, row)} from the disc's EVO_CHART_BOXES (game_menu.c:1969-1986)."""
     from dw_tables import Disc
@@ -589,7 +602,8 @@ def parity(a):
 CHART_PACK = {
     "pack.toml": 'format = 1\nid = "dw.charttest"\nname = "Chart test pack"\nversion = "1.0.0"\n'
                  'author = "DigimonWorldVanilla"\ncontent_system = "1.0"\nload_after = ["dw.test"]\n\n'
-                 '[override."stock:digimon/agumon"]\nchart.hidden = true\n',
+                 '[override."stock:digimon/agumon"]\nchart.hidden = true\n\n'
+                 '[override."stock:digimon/betamon"]\nchart.icon = "stock:texture/koromon"\n',
     "digimon/wide/digimon.toml": None,      # the tester's file, renamed, with seven evolutions (built below)
 }
 WIDE = "dw.charttest:digimon/wide"
@@ -648,7 +662,7 @@ def chart(a):
             fails.append(msg)
         return cond
 
-    cases = a.case or ["pages", "hidden_raised", "detail_pages", "savestate", "stock_63_65"]
+    cases = a.case or ["pages", "icon_override", "hidden_raised", "detail_pages", "savestate", "stock_63_65"]
     cells = stock_cells(a.bin)
     packs = None
     try:
@@ -762,6 +776,18 @@ def chart_roster_cases(s, cases, want, cells, check):
         s.press("right", 30)
         head, _ = chart_lines(s)
         check(head.get("page") == 0, "Right on the button turns forward to page 1")
+    if "icon_override" in cases:                  # R14: a pack's [chart] icon on a stock page-1 Digimon (Betamon,
+        boxes_xy = stock_boxes(s.a.bin)           # given Koromon's icon) is drawn through the one icon function
+        betamon = [b for b in boxes if b[3] == "stock:digimon/betamon"]
+        check(betamon and betamon[0][4] == 1 and betamon[0][5] == "stock", "Betamon is raised, its icon a stock one: "
+              "%s" % betamon)
+        s.goto(0, 0)
+        frames = list(s.frames("icon_override").values())
+        same = [p for p in frames if icon_px(p, boxes_xy[4]) == icon_px(p, boxes_xy[KOROMON])]
+        check(frames and len(same) == len(frames), "page 1 draws Betamon's box with Koromon's icon in every frame "
+              "(%d of %d)" % (len(same), len(frames)))
+        check(frames and icon_px(frames[0], boxes_xy[4]) != icon_px(frames[0], boxes_xy[1]), "and not an empty or "
+              "other icon (it differs from Botamon's)")
     if "hidden_raised" in cases:
         check(s.cmd("raised stock:digimon/agumon").strip() == "1", "Agumon is raised")
         check(not any(b[3] == "stock:digimon/agumon" for b in boxes), "hidden Agumon has no box")

@@ -404,7 +404,8 @@ def main():
         check(True, "in the world; partner %d" % g.partner_type)
         if a.roster:
             text = open(os.path.join(out, "game.log"), errors="replace").read()
-            check(("roster-15 activated" if a.dw15 else "dw_roster: arena") in text,
+            # stock: dw.content's fill writes the roster's rows ("dw_roster: arena" went with the roster's own arena)
+            check(("roster-15 activated" if a.dw15 else "the Expanded Roster's rows") in text,
                   "the %s edition of the roster runs" % ("1.5" if a.dw15 else "stock"))
         g.warp(LOBBY)
         check(f.screen() == LOBBY, "warped to the Arena Lobby (%d)" % LOBBY)

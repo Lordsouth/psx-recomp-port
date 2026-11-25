@@ -102,10 +102,15 @@ constexpr int BUTTON_ROW = 8;     /* the page button's cursor row (GAME.md 16.2)
 constexpr int DETAIL_SHADOW = 0x87;  /* the stock detail box calls renderString with 8 arguments: its 9th (hasShadow)
                                       * is the outgoing slot the last renderBorderBox left, b = 0x87 */
 constexpr uint32_t A = CONTENT_ARENA_BASE;
-constexpr uint32_t ST = A + CONTENT_OFF_CHART_STATE;  /* u8 page, u8 detail page, +8: a name for drawString */
-constexpr uint32_t ST_PAGE = ST, ST_DPAGE = ST + 1, ST_NAME = ST + 8;
+constexpr uint32_t ST = A + CONTENT_OFF_CHART_STATE;  /* u16 page, u16 detail page, +8: a name for drawString */
+constexpr uint32_t ST_PAGE = ST, ST_DPAGE = ST + 2, ST_NAME = ST + 8;
+/* No caps (Ruling R16): every Digimon a launch can load, stock and roster rows included, one a box, cannot make more
+ * pages than a u16 holds, on the chart (8 boxes or more a column, 9 columns a page) or in a detail box (5 a page). */
+constexpr uint32_t MAX_DIGIMON = (uint32_t)CONTENT_LAUNCH_MAX_PACKS * CONTENT_PACK_MAX_FOLDERS + CONTENT_N_ROWS;
+static_assert(MAX_DIGIMON / 5 + 1 <= 0xFFFF, "a page number fits CHART_STATE's u16");
 constexpr uint32_t DDATA = A + CONTENT_OFF_DIGIMON_DATA, PATHS = A + CONTENT_OFF_EVO_PATHS_STOCK;
 constexpr uint32_t TEXT_VRAM_X = 704, TEXT_VRAM_Y = 256;  /* the text area, 4-bit (src/main/font.c:17-18) */
+constexpr int LABEL_FIT = 34;  /* the text's width inside the 38 px frame, 2 px a side */
 constexpr int LABEL_W = 40, LABEL_H = 15, LABEL_U = 192, LABEL_V_CHART = 176, LABEL_V_DETAIL = 192;
 constexpr int BUTTON_X = 22, BUTTON_Y = 199, DETAIL_BUTTON_X = 254;  /* 1.5's frame; the detail box's, bottom right */
 
@@ -174,6 +179,7 @@ struct Layout {
     std::map<std::string, int> at;          /* key -> index in boxes */
     bool hidden0[STOCK_LOOP + 1] = {};      /* stock 1-62 hidden by a pack */
     std::set<std::string> hidden;           /* every hidden Digimon key */
+    const Box* box0[STOCK_LOOP + 1] = {};   /* stock 1-61's page-1 box, when it has one (not hidden) */
     std::map<std::string, std::vector<std::string>> into_x, from_x;  /* the registry's edges, by key */
     std::vector<std::string> names;         /* stock names by id ("" past the catalog) */
     int path_rows = 0;                      /* the stock-format path rows that hold paths: the stock table's 62, or
@@ -256,7 +262,11 @@ void build(const ContentRegistry& reg, Layout* l) {
                 l->from_x[t.as_string().str].push_back(key);
             }
     }
-    for (int s = 1; s <= STOCK_LOOP; ++s) l->hidden0[s] = l->hidden.count(key_of(*l, s)) > 0;
+    for (int s = 1; s <= STOCK_LOOP; ++s) {
+        l->hidden0[s] = l->hidden.count(key_of(*l, s)) > 0;
+        const auto it = l->at.find(key_of(*l, s));
+        l->box0[s] = it != l->at.end() && l->boxes[(size_t)it->second].page == 0 ? &l->boxes[(size_t)it->second] : nullptr;
+    }
     for (auto* m : {&l->into_x, &l->from_x})
         for (auto& [k, v] : *m) {
             std::sort(v.begin(), v.end());
@@ -278,7 +288,7 @@ const Layout* layout() {
 }
 
 int page_of(const Layout& l) {
-    const int p = psx_mod_read_byte(ST_PAGE);
+    const int p = psx_mod_read_half(ST_PAGE);
     return p < l.pages ? p : 0;
 }
 
@@ -358,7 +368,18 @@ const uint8_t* glyph(char c) {
 void page_button(Guest& g, int fx, int fy, int target_page, int v, bool frame, int z) {
     uint8_t px[LABEL_H][LABEL_W] = {};
     const int ink = (psx_mod_read_byte(COLORCODE) & 15) ? (psx_mod_read_byte(COLORCODE) & 15) : 1;
-    const std::string lines[2] = {"GO TO", "PAGE " + std::to_string(target_page)};
+    /* The second line shortens until it fits inside the frame, never clipped (Ruling R16): "PAGE n", "PG n", then
+     * the number alone (5 digits, a u16's widest, take 29 px). */
+    const auto width = [](const std::string& t) {
+        int w = 0;
+        for (char c : t) w += glyph(c) ? 6 : 3;
+        return w - 1;
+    };
+    const std::string n = std::to_string(target_page);
+    std::string second = "PAGE " + n;
+    if (width(second) > LABEL_FIT) second = "PG " + n;
+    if (width(second) > LABEL_FIT) second = n;
+    const std::string lines[2] = {"GO TO", second};
     for (int l = 0; l < 2; ++l) {
         int x = 0;
         for (char c : lines[l]) {
@@ -405,8 +426,13 @@ void draw_page0(Guest& g, const Layout& l, int ms) {
         if (!l.hidden0[s] && dw_species_raised((uint32_t)s)) {
             const uint32_t row = BOXES + 8u * (uint32_t)i;
             const int shift = s == sel && ms > 1 && psx_mod_read_half(PLAYTIME) % 10 < 5 ? 0x10 : 0;
-            g.rect_ft4(rd16(row) - 0xA0, rd16(row + 2) - 0x78, 16, 16, shift + psx_mod_read_byte(row + 4),
-                       psx_mod_read_byte(row + 5), 0x18, rd16(VIEW_CLUTS + 2u * psx_mod_read_byte(row + 6)), 5);
+            const Box* b = s <= CHART_STOCK_BOXES ? l.box0[s] : nullptr;
+            if (b && !(b->icon == ChartIcon::Stock && b->icon_species == s))  /* a pack chose another icon */
+                dw_chart_draw_icon(g, b->icon, b->icon_species, rd16(row) - 0xA0, rd16(row + 2) - 0x78, shift,
+                                   VIEW_CLUTS, 5);
+            else  /* its own stock icon, the stock call (the 62nd row's off-screen draw included) */
+                g.rect_ft4(rd16(row) - 0xA0, rd16(row + 2) - 0x78, 16, 16, shift + psx_mod_read_byte(row + 4),
+                           psx_mod_read_byte(row + 5), 0x18, rd16(VIEW_CLUTS + 2u * psx_mod_read_byte(row + 6)), 5);
         }
     }
     for (int i = 0; i < STOCK_LOOP; ++i)
@@ -451,7 +477,7 @@ int ov_view(CPUState* cpu) {
     const bool on_button = l.pages > 1 && rd16(COL) == 0 && rd16(ROW) == BUTTON_ROW;
     switch (ms) {
     case 0:
-        if (rd8(SUB) == 0) wr8(ST_PAGE, 0);  /* where drawEvoChartStrings puts the cursor at (0, 0): a new visit */
+        if (rd8(SUB) == 0) wr16(ST_PAGE, 0);  /* where drawEvoChartStrings puts the cursor at (0, 0): a new visit */
         if ((int32_t)g.call(CHART_STRINGS, {0}) == 1) wr8(MENU, 1);
         break;
     case 2:
@@ -557,7 +583,7 @@ int ov_detail(CPUState* cpu) {
     const std::string key = cursor_key(l, page_of(l), &stock_id);
     if (key.empty()) return 1;
     const Detail d = detail_of(l, key);
-    const int dp = std::min<int>(psx_mod_read_byte(ST_DPAGE), d.pages - 1);
+    const int dp = std::min<int>(psx_mod_read_half(ST_DPAGE), d.pages - 1);
     wr8(SUB, 2);
     /* The slots this page fills: the stock row, or the compacted lists centred on the table their count picks. */
     std::string from[5], into[6];
@@ -642,13 +668,13 @@ int selector_x(const Layout& l, int page) {
 }
 
 void turn(Guest& g, const Layout& l, int to) {
-    wr8(ST_PAGE, (to + l.pages) % l.pages);
+    wr16(ST_PAGE, (to + l.pages) % l.pages);
     g.sound(3);
 }
 
 void chart_tick(Guest& g, const Layout& l) {
     int page = page_of(l);
-    if (page != psx_mod_read_byte(ST_PAGE)) wr8(ST_PAGE, page);  /* a page the layout lost: page 1 */
+    if (page != psx_mod_read_half(ST_PAGE)) wr16(ST_PAGE, page);  /* a page the layout lost: page 1 */
     const uint32_t in = psx_mod_read_word(CHANGED);
     if (rd8(MENU) == 2) {
         const int prev_col = rd16(COL), prev_row = rd16(ROW);
@@ -708,7 +734,7 @@ void chart_tick(Guest& g, const Layout& l) {
                     const uint32_t fin = g.rect(0, -0x96, -0x59, 0x12C, 0xBE);
                     const uint32_t start = g.rect(1, x - 0x99, row * 0x13 - 0x45, 10, 10);
                     wr8(D46, 0);
-                    wr8(ST_DPAGE, 0);
+                    wr16(ST_DPAGE, 0);
                     g.call(CREATE_BOX, {2, 1, 0, (int32_t)fin, (int32_t)start, 0, (int32_t)FN_DETAIL});
                     g.sound(3);
                     wr8(MENU, 3);
@@ -729,9 +755,9 @@ void chart_tick(Guest& g, const Layout& l) {
         const std::string key = cursor_key(l, page, &stock_id);
         const int pages = key.empty() ? 1 : detail_of(l, key).pages;
         if (pages > 1) {
-            const int dp = psx_mod_read_byte(ST_DPAGE) % pages;
-            if (g.key(CONFIRM) || (in & RIGHT)) wr8(ST_DPAGE, (dp + 1) % pages), g.sound(3);
-            else if (in & LEFT) wr8(ST_DPAGE, (dp + pages - 1) % pages), g.sound(3);
+            const int dp = psx_mod_read_half(ST_DPAGE) % pages;
+            if (g.key(CONFIRM) || (in & RIGHT)) wr16(ST_DPAGE, (dp + 1) % pages), g.sound(3);
+            else if (in & LEFT) wr16(ST_DPAGE, (dp + pages - 1) % pages), g.sound(3);
         }
     }
 }
@@ -886,7 +912,7 @@ std::string chart_text(const std::string& verb, std::istringstream& in) {
     const int dpages = key.empty() ? 0 : detail_of(l, key).pages;
     std::string out = "chart page " + std::to_string(page) + " pages " + std::to_string(l.pages) + " cursor " +
                       std::to_string(rd16(COL)) + " " + std::to_string(rd16(ROW)) + " box " + (key.empty() ? "-" : key) +
-                      " detail " + std::to_string(psx_mod_read_byte(ST_DPAGE)) + " " + std::to_string(dpages) + "\n";
+                      " detail " + std::to_string(psx_mod_read_half(ST_DPAGE)) + " " + std::to_string(dpages) + "\n";
     for (const Box& b : l.boxes)
         out += "box " + std::to_string(b.page) + " " + std::to_string(b.column) + " " + std::to_string(b.row) + " " +
                b.key + " " + std::to_string(raised_key(l, b.key) ? 1 : 0) + " " +

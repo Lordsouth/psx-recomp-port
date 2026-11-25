@@ -2143,12 +2143,15 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - Pages 2+: `content_chart_layout` (now with each box's level) laid out as GAME.md 16.2: bands of 24 px a column plus
   10, 3 px apart, centred; frames 6 px into a band, icons 3 px into a frame. The page button's "GO TO / PAGE n" is a
   5x7 glyph set in the source, written into the text area (VRAM 704 + 192/4, 256 + 176; the detail box's at + 192)
-  with `psx_mod_vram_write` and drawn by `renderString`; its 38x20 frame is the cursor texture in two halves.
+  with `psx_mod_vram_write` and drawn by `renderString`; its 38x20 frame is the cursor texture in two halves. The
+  second line shortens to "PG n", then the number alone, so a u16 page number always fits (never clipped). Page 1
+  draws a stock Digimon's own icon with the stock call, and any other icon a pack gives it through
+  `dw_chart_draw_icon`, the one icon function (Ruling R14).
 - Detail box: the arena's stock-format path row slot for slot when packs add nothing and hide nothing; else the row's
   ids then the registry's edges (`evolution.from`/`into` both ways), hidden ones dropped, centred on the stock slot
   tables and paged by 5 and 6. A species whose own `from` row is empty (the roster's) lists the rows naming it.
   Names: the arena row, or for a pack Digimon the registry's name written to `CHART_STATE` + 8 for `drawString`.
-- State: the arena's `CHART_STATE` (u8 page, u8 detail page); the cursor is the game's. The page resets where
+- State: the arena's `CHART_STATE` (u16 page, u16 detail page: no cap, Ruling R16; a launch's every Digimon fits); the cursor is the game's. The page resets where
   `drawEvoChartStrings` resets the cursor (a new visit to the tab). A host layout cache is keyed on the registry hash,
   the roster and the raised flags of 62-65, all guest state. `content chart [detail <key>]` prints the layout, page,
   cursor and detail pages (tools/verify_chart.py `chart`).
