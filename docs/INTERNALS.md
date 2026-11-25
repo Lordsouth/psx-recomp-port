@@ -1357,20 +1357,25 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   shared MIPS helpers (`scan_image`, `retarget_hilo`, `check_pair`, the patch writers, `OVL_BASES`) are in
   `tools/mips_reloc.py`. `retarget_hilo` rounds `%hi` up when `%lo` ≥ 0x8000 and decodes the pair back, so arena offsets
   are no longer limited to 0x8000.
-- **The layout** (one block at 0x9F000000, 0x22180 of 0x28000 used; offsets in the include):
+- **The layout** (one block at 0x9F000000, 0x231D0 of 0x28000 used, as `gen_content_core.py` prints it; offsets in
+  the include):
   - below 0x8000, so `%hi` stays 0x9F00 (the roster's versus code needs it): EVO_REQ, RAISE, EVO_GAINS, ITEM_TAKE,
     VS_REMAP, the wide EVO_PATHS (16 B rows, Task 6), TRAIN_ANIM, TRN2_ANIM, STD_GLYPH, STD_ICONS, all at 255 rows, and
     the stock-format EVO_PATHS copy (11 B, rows 0-127) the wide paths and the native chart's detail box read (EVOCHART
-    left the layout in Part 2, Task 4: the native chart reads the stock `EVO_CHART_BOXES`, which nothing writes);
+    left the layout with the native chart, which reads the stock `EVO_CHART_BOXES`, which nothing writes);
   - from 0x8000, in one `%hi` window (0x9F01): DIGIMON_DATA, SKELETONS, MMD_NAMES, ORIGINAL_TYPES, VBALL_SOUND, at 255
     rows;
   - then slot bones (75 × 64 × 2), slot model names (75 × 16), the slot table (75 × 8), the registry hash (32 B), pack
     variables (4,096 B: 128 × 32 since Task 9) and the EVL shard scratch (75,264 B = 0x18800 × 6/8). Measured: stock worst type 115,
-    8,514 B over 178 models; 1.5 worst type 222 (Gigimon), 14,094 B over 46 models.
+    8,514 B over 178 models; 1.5 worst type 222 (Gigimon), 14,094 B over 46 models;
+  - then, appended so no earlier offset or manifest byte moved: `RAISED_SET` (2,049 B, "Raised flags" below),
+    `SAVE_STAMP` (16 B), `CHART_STATE` (32 B, "The native chart"), `LEARNED_EXTRA` (2,048 B) and `MOVE_STATE` (16 B,
+    both "The move pages").
 - **The census** is asserted per table and image, every overlay read from the disc's file table (LBAs included):
   `DIGIMON_DATA` 304 (EXE 101, STD 63, BTL 42, VS 39, EVL 30, TRN 10, DOOA 8, MURD 5, TRN2 3, ENDI 2, FISH 1),
   SKELETONS 3, MMD_NAMES 4, ORIGINAL_TYPES 1, VBALL_SOUND 2, and the roster's counts (§4.1). Every patched lui is
-  checked to feed only retargeted sites. Every site is retargeted: 388 main_exe and 464 disc_user patches.
+  checked to feed only retargeted sites. Every site outside the excluded functions (below) is retargeted: 325
+  main_exe and 477 disc_user patches today (`gen_content_core.py` prints both; 62 dropped inside `EXCLUDE`).
 - **Exclusions follow the replacements.** A function's retargets are excluded only in the commit that replaces it.
   `EXCLUDE` (decomp symbols; each must end in `jr ra`) is empty in Task 4, and the generator asserts THE INVARIANT
   against whatever it holds; `gen_roster_mod.py` checks its own patches the same way.
@@ -1382,6 +1387,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     and voices"). It replaced no model, texture or voice reader: their unpatched callees that read are overridden
     instead, so the MMD_NAMES sites (4: `loadMMD` ×2, `loadMMDAsync`, `applyMMD`) and VBALL_SOUND sites (2:
     `loadDigimonSounds`, `readVBALLSection`) stay retargeted.
+  - **The native chart and the move pages** added `renderEvoChartDetail` (EVO_PATHS 6, DIGIMON_DATA 2), `equipMove`
+    (DIGIMON_DATA 3) and `renderDigimonMoveBox` (DIGIMON_DATA 1), and EVOCHART left the layout ("The native chart",
+    "The move pages" below).
   - **THE INVARIANT still holds for replace hooks (Task 6 checked; Task 4 had wondered).** There are three
     replacement mechanisms, and the interpreter reaches only two of them:
     - `psx_mod_register_function_replace_plugin` (game.toml `mod_function_replace_funcs`): the call
@@ -1529,8 +1537,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     regenerate. `dw.vanilla.evolution` (the old Fresh-only replacement, off by default) stays loadable and does
     nothing; its 1.5 edition `dw15-native-evolution` is unchanged.
 - **Exclusion.** `gen_content_core.py`'s `EXCLUDE` holds the four, so their 18 sites (EVO_REQ 15, EVO_PATHS 3) are
-  not retargeted: 36 patch words fewer (352 main_exe now). The census per table is unchanged. The other 6
-  `EVO_PATHS` sites (the stock chart) stay retargeted to the stock-format copy, and `calculateRequirementScore`'s
+  not retargeted: 36 patch words fewer (352 main_exe then). The census per table is unchanged. The other 6
+  `EVO_PATHS` sites (the stock chart's detail box) stayed retargeted to the stock-format copy until the native chart
+  excluded `renderEvoChartDetail`, and `calculateRequirementScore`'s
   retargets (8 patch words: its EVO_REQ, EVO_GAINS and DIGIMON_DATA sites) stay although nothing calls it any more. The roster has no patch in the four (its generator
   asserts it against the same ranges).
   - **Generator asserts.** `check_exclusion` is the dry run: it censuses and retargets with nothing excluded, and
@@ -1621,7 +1630,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - `VBALL_SOUND` from a `stock:voice/` key's Digimon;
   - `RAISE` and weight, `EVO_GAINS` (target = v), `EVO_REQ`, the wide path row (its stock `from` and `into` ids, up to
     8 each), `ITEM_TAKE_DISTANCE` at [v - 1] (default 10), `TRAIN_ANIM` and `TRN2_ANIM`.
-  - Not written: a chart row (the chart places a pack Digimon by key, Part 2). Task 8 moved the model, voice and display rows into
+  - Not written: a chart row (the chart places a pack Digimon by key, "The chart layout" below). Task 8 moved the model, voice and display rows into
     `content_assets_fill` and serves the model and texture files ("Models, textures and voices" below).
   - A second bind of a bound entry returns its value. The plan log says `bound <key> to <v>`.
 - **The reference rule.** `refs(v)` is the number of places in guest memory naming v, and it is *recounted*, never
@@ -1676,9 +1685,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     Digimon from the registry: level, name, and requirements encoded by `encode_req`, the same encoder that writes a
     slot's `EVO_REQ` row (HP and MP /10 except for a Rookie target, whose stats are flags; `previous_form` is a stock
     id, a bound value or -1);
-  - a pack Digimon is never raised for the raised rule (the card's flags are by byte value). Stock
-    `setDigimonRaised` sets nothing for a type of 63 or more (GAME.md §8.9), and the roster's replacement maps no
-    species past 145 to a flag (`dw_raised_trigger`), so evolving into a slot writes no trigger;
+  - a pack Digimon is raised for the raised rule when the per-save raised set holds its entry (`raised_of` asks
+    `dw_key_raised(entry)`, "Raised flags" below), never through a trigger: the card's flags are by byte value, and
+    a slot's value names another Digimon next session;
   - the game's own call (`replace`, `bind` = 1) binds a winning unbound pack Digimon on the spot, refs it as the
     pending target and returns the value; `tickConditions` stores it in `EVOLUTION_TARGET`. The Evolution Guide calls
     the same chooser with `bind` = 0: it shows the same candidates and pick, an unbound one as
@@ -1754,7 +1763,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     (`dw.content:voice_field`, `voice_evolve`) put the voice key's Digimon in the type argument for a bound slot, and
     the stock body reads that Digimon's chunk (and the VBALL row the bind copied from it anyway). `model_partner`
     checks the chunk an evolution leaves in `GENERAL_BUFFER`: Agumon's for the tester, against an Agumon control.
-  - Not written: a chart row (the chart places it by key, Part 2).
+  - Not written: a chart row (the chart places it by key, "The chart layout" below).
 - **`getOriginalType`** (0x800D9A3C) holds the one ORIGINAL_TYPES retarget, so it is in `EXCLUDE` (Ruling I) and its
   site is dropped; its override (`dw.content:original_type`, credit 12 cycles, the stock body's length) answers a
   bound slot value with `ORIGINAL_TYPES[v]` and declines every other value. The stock body then reads the stock table
@@ -1819,23 +1828,29 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **The record** is `<card>.content.toml` beside the card file (`card1.mcd` -> `card1.content.toml`; the path is the
   bound card's, `memcard_debug_info`, so a `dw15`-style subfolder or card 2 follows). Its format is
   `content/content_record.{h,cpp}` (host code only, round-tripped offline by `content_check_test record`): TOML,
-  `format = 2`, one `[[save]]` table per entry: `slot` (the card file's slot digit, `MEMORY_CARD_SLOT`), `checksum`
+  `format = 2`, 3 or 4 (the lowest that holds what is written: 4 when an entry has `moves_learned`, else 3 when one has
+  `raised`, else 2, so an older port still reads a card that needs nothing newer; 2-4 are read), one `[[save]]` table
+  per entry: `slot` (the card file's slot digit, `MEMORY_CARD_SLOT`), `checksum`
   (the word the game stored at +4FC, read after the store), `payload` (an FNV-1a of the payload as written, over
   +000..+4E0 less the places a load puts back: +1B8..+1BB, +27C..+27F, +3ED, +3EE; the checksum is a byte sum, so it
   alone collides), `packs` ("id version", every loaded pack), `partner`, `pstat4`, `pstat5` (`{ key, stand_in,
   moves }`, moves the partner's four true slots), `registrations` ("index key stand-in slots-hex hash-hex", the hash
-  an FNV-1a of the record's first 0x20 bytes as written) and `vars` ("pack name value"). An entry matches a save only
+  an FNV-1a of the record's first 0x20 bytes as written), `vars` ("pack name value"), `raised` and `moves_learned`
+  (one "<pack> <name>..." string per pack; "Raised flags" and "The move pages" below). An entry matches a save only
   by slot, checksum and payload hash together. Read back through `content_parse_toml` with the record's own caps,
-  `CONTENT_RECORD_MAX_BYTES` 2 MiB and `CONTENT_RECORD_FILE_ITEMS` 16,384 (the pack files' depth and list caps kept):
+  `CONTENT_RECORD_MAX_BYTES` 48 MiB and `CONTENT_RECORD_FILE_ITEMS` 24,576 (the pack files' depth and list caps kept):
   fifteen slots of four worst-case entries (`CONTENT_RECORD_PER_SLOT`: a slot keeps its three newest other entries,
   so up to three failed card writes in a row keep the card's save; a fourth loses the oldest; 64 packs with
-  64-character ids, 128-character keys, 40 registrations, 128 variables) are 1,591,567 B and 15,182 entries; one
-  parse of that file takes 0.3 s (`test_content_check.py` `test_worst_full_card_round_trips`). A whole save on that
-  card, measured 2026-11-24 through `content_check_test` (`record-load` for `content_save_remap`'s read at the
-  checksum call, `record-add` for `content_save_record`: the record read, the new text parsed back, two durable
-  writes), costs 0.84 s on the emulation thread (it was 1.33 s before `content_record_save` stopped re-parsing a
-  record or `.bak` that holds exactly the text of the entries just read from it). A Continue reads it at each of the
-  two compares and at the load: about 0.9 s on such a card. Real cards are far smaller. Every field is checked; a file past a cap, not TOML, of another format or with
+  64-character ids, 128-character keys, 40 registrations, 128 variables, and every Digimon and move a launch can load
+  raised and learned: a pack folder is one Digimon or one move, so the two lists share the registry's 64 × 256
+  entries) are 50,286,907 B and 23,042 items; its offline round trip took 12-15 s when measured and 41 s in a later
+  run, 2026-11-25, cause not looked at (`test_content_check.py` `test_worst_full_card_round_trips` prints it). A whole save, measured through `content_check_test` (`record-load` for
+  `content_save_remap`'s read at the checksum call, `record-add` for `content_save_record`: the record read, the new
+  text parsed back, two durable writes), cost 0.84 s on the emulation thread on Part 1's worst card (1,591,567 B, no
+  raised or learned lists; 2026-11-24), and about 33 s on the 50,024,767 B worst card with every Digimon raised
+  (record-load 11.8 s, record-add 21.6 s; a Continue, three reads, about 35 s; measured when `raised` became one string
+  per pack, before `moves_learned`). That is the price of no cap on raised Digimon at the registry's maximum: raised
+  keys grow only by real evolutions, and real cards are far smaller. Every field is checked; a file past a cap, not TOML, of another format or with
   any bad entry is unreadable as a whole. Written whole to `.tmp`, flushed and closed (and parsed back first), then
   renamed over the old file. Move slots from a record go into guest memory only when they are 0x2E-0x3D or 0xFF.
 - **An unreadable record is never written over**: the other slots' keys are in it. A save then writes no entry (an
@@ -1853,7 +1868,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   its own entry; older ones are dropped. Two failed writes in a row to one slot leave only the two newest entries, so
   the save the card still holds then has none (it loads with its stand-ins, reported as a mismatch); keeping the
   entry whose checksum the card image holds would close that, not done in Part 1.
-  A save with no slot value and no variable, in a slot with no entry, writes nothing: with no packs no file appears.
+  A save with no slot value, no variable and no raised or learned key, in a slot with no entry, writes nothing: with
+  no packs no file appears until stock 63-65 are raised with the roster off ("Raised flags" below).
   A save with nothing in a slot that had entries writes an empty entry, so that save matches one and loads silently.
   New Game's file creation (menu 0x11, not a filtered call) writes no entry, so over a slot that had entries its first
   Continue reports a harmless mismatch.
@@ -2103,7 +2119,37 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - `verify_evoguide.py --phase idle` copies the unticked run's slot under the ticked plan's name (Ruling K above).
   - `verify_disc_patches.find_disc` reads the image a `.cue` names (§7.3), which also fixed `gen_qol_mods.py --check`.
 
-#### The chart layout (Part 2, Task 2)
+#### Raised flags
+
+- **The set.** The arena's `RAISED_SET` (2,049 B, after `EVL_SHARDS`): bit 0 unused, bits 1-16,384 a pack Digimon's
+  entry index (`CONTENT_LAUNCH_MAX_PACKS` × `CONTENT_PACK_MAX_FOLDERS`, the most a launch can load; a static_assert
+  ties them), bits 16,385-16,387 stock 63-65. One size for every pack set. `fill()` clears the pack bits (a savestate
+  from another pack set names other entries) and keeps 63-65's; `content_load_restore` clears it all (a load or a New
+  Game). A same-pack savestate, rewind and netplay carry it.
+- **Who reads it.** `dw_roster_flags.c` stays the one owner of the `setDigimonRaised` and `hasDigimonRaised` hooks
+  (§4.1). `dw_content_raised_index(species)` names the set's bit for a slot value (its entry index; 0 when unbound)
+  and, with the roster off, for 63-65; every other species, and everything while the arena is not filled (1.5,
+  dw.core off), gets -1. The hooks also act with the roster off, but only for those species, through
+  `dw_species_raised` / `dw_species_set_raised`. So stock below 63 keeps its trigger (62 too, 0x23E), the roster's
+  species keep the roster's bank (63-65 included when it is on), and 63-65 never touch their stock band 0x23F-0x241
+  (Jijimon's announcements). The native choosers' `raised_of` asks `dw_key_raised(entry)` for a pack candidate;
+  the chart asks `dw_content_key_raised(key)`. `content raised <species|key>` prints one, and `content raised guest
+  [set] <species>` runs the game's own call (queued to the next VBlank).
+- **The record.** At a save `dw_content_raised_keys()` gives the set's keys, written as `raised`, one
+  "<pack> <name>..." string per pack ("stock" for 63-65; with no disc catalog they have no name, a WARNING). At a load
+  each key is set (`dw_content_raise_key`); one a session cannot set never blocks the load (a WARNING per pack string).
+  A save carries the string of every pack this session cannot set (not loaded, or `stock` with no catalog) from the
+  entry this game came from: `SAVE_STAMP` (16 B after the set: word 0 `1 | card << 8 | slot << 16`, then the checksum
+  and the payload hash) names it. `content_load_restore` clears the stamp and sets it when the save's entry is found;
+  each recorded save stamps the entry it wrote. The entry is looked up in the stamped card's record, then its `.bak`
+  (another card's files are only read). Once that entry has rotated out (four a slot), its missing-pack strings are
+  gone, with a WARNING. A list keeps at most 256 pack strings (`CONTENT_RECORD_RAISED_MAX`, one TOML list's cap: 64
+  loaded packs, stock and 191 missing); past that the save keeps the first and logs an ERROR
+  (`content.save.raised_over_limit`). `moves_learned` follows the same rules ("The move pages").
+- **Tests.** `test_content_check.py` `Record` (round trip, no key cap, a missing pack's string kept);
+  `verify_content.py` `raised [--roster]`, `raised_missing_pack`, `raised_savestate` and `raised_cross`.
+
+#### The chart layout
 
 - `content/content_chart.{h,cpp}`: `content_chart_layout(reg, ChartInputs)` is pure; the rule is in its header
   (page 0 the stock 61 boxes at their cursor cells; pages 1+ by level band, 9 columns of 8, a Rookie column 9 but
@@ -2121,10 +2167,11 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   page 0 has 61 boxes (Ruling R8). 62 is a pages-1+ candidate like 63-65 (always with the roster on, else once raised;
   its flag is its stock trigger), but its stock row has level 0, so it is placed only when an override gives it a
   level. The roster's 114 takes its level from record 115 (Machinedramon, §4.1).
-- `ChartInputs.raised` is asked only for stock 62-65 with the roster off; `disc_art` (Ruling R1) is injected and
-  `--disc-art` feeds it in the test build until Task 5 reads the disc.
+- `ChartInputs.raised` is asked only for stock 62-65 with the roster off. `disc_art` (Ruling R1) is injected: in the
+  game `dw_content_has_disc_art` (`content_disc_art_expected` on the disc's catalog), offline `content_check_test
+  --disc-art`.
 
-#### The native chart (Part 2, Task 4)
+#### The native chart
 
 - `dw_chart.cpp`: function overrides `dw.content:chart_view`, `chart_detail` and `player_menu` on
   `renderEvoChartView`, `renderEvoChartDetail` and `tickPlayerMenu` (guarded by their first four stock words, credit
@@ -2147,8 +2194,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   second line shortens to "PG n", then the number alone, so a u16 page number always fits (never clipped). Page 1
   draws a stock Digimon's own icon with the stock call, and any other icon a pack gives it through
   `dw_chart_draw_icon`, the one icon function (Ruling R14).
-- Icons (Part 2 Task 5, `content/content_icons.cpp`): every non-stock icon is a 16x16 4-bit TIM with one CLUT row,
-  built per box when the layout is built (`content_icon_build`): a pack's file (validated at load:
+- Icons (`content/content_icons.cpp`): every non-stock icon is a 16x16 4-bit TIM with one CLUT row, built by
+  `content_icon_build` from a pack's file (validated at load:
   `content_icon_problem`, refused otherwise), disc art, or the placeholder (initials in the same 5x7 glyph set as the
   page button, now `content_glyph5x7`; tile colour from an FNV-1a of the name). A box's TIM is built at its first
   draw (`icon_tim`). The layout and the mod report only ask `content_disc_art_expected` (the species in GAME.md 16.4's
@@ -2394,7 +2441,8 @@ entry patch.
 game's own Machinedramon data, attribute set to Virus), the skeleton pointer
 (`NULL → 0x8011CBC0`), the model-code pointer (`tAKA → MUGE`), the battle-aura
 family (`ORIGINAL_TYPE[114] = 115`) and evolution branches (below). The raised-flag
-guard at `0x800FF7FC` is not patched: `dw_roster_flags.c` replaces the function (§9).
+guard at `0x800FF7FC` is not patched: `dw_roster_flags.c` replaces the function (§9). With the roster off its hooks
+still answer for the content system's per-save raised set (§3.6, "Raised flags").
 
 #### 4.1.2 Only a Champion can be an evolution source
 
@@ -3123,10 +3171,10 @@ every target, value and met flag against its own Python transcription of the
 decomp reading guest memory, checks the panel's pick against the game's own
 `EVOLUTION_TARGET` after shaping the stats, and shoots the composed window at
 4:3, 16:9 and 21:9 with `present_shot`. Phase `hidden` runs two games with a pack that sets `chart.hidden` on a stock
-Digimon (Part 2, Task 6): hiding one of the partner's targets drops it from the model and the text and leaves the rest
+Digimon: hiding one of the partner's targets drops it from the model and the text and leaves the rest
 in order; hiding the partner replaces the panel with "Not available: this Digimon is hidden."
 
-**Hidden Digimon (Part 2, Task 6).** `hide_hidden` runs on the model right after `dw_evo_model`, so the panel text and the
+**Hidden Digimon.** `hide_hidden` runs on the model right after `dw_evo_model`, so the panel text and the
 `state`/`t <i>` views agree: it drops each candidate for which `dw_content_hidden_species` (`dw_content.cpp`:
 `content_chart_hidden` on the species' key, `DW_EVO_UNBOUND(entry)` for a pack Digimon with no slot) is true, blanks a
 hidden "from" name and a hidden pick's name (`pick` becomes -1), and turns a hidden partner into the not-available
@@ -4183,10 +4231,12 @@ Generic; `mod_packages_test` locks a file's bytes and checks the folder hash aga
   - **The isolated save-state scope takes an unhashed resource by its declared id** (psxrecomp 0ef82339, for the
     Bezel Artwork launch failure), by design. Any isolated package with a path-only resource now shares slots across
     different picked files instead of refusing to start; no looser than the shared scope before Part 1.
-  - **"Hide from lists" belongs to Part 2.** `docs/CONTENT.md` marks it as planned with Part 2's chart; no field
-    implements it yet.
-  - **Per-save "raised" flags for pack Digimon have no owner yet** (spec §3; Part 2's plan takes them). Part 1 treats
-    a pack Digimon as never raised.
+  - ~~**"Hide from lists" belongs to Part 2.**~~ **CLOSED:** `[chart] hidden` and `chart.hidden` take a Digimon off
+    the evolution chart and the Evolution Guide (§3.6 "The chart layout", "Hidden Digimon"; CONTENT.md `[chart]`).
+    Other lists (Black Market goods, eggs, starters) honour it when their own part rebuilds them on the registry.
+  - ~~**Per-save "raised" flags for pack Digimon have no owner yet.**~~ **CLOSED:** a pack Digimon's flag, and stock
+    63-65's with the roster off, is kept by key in the arena's raised set and the save's content record (§3.6
+    "Raised flags").
 
 * ~~A battle can halt at its result box after a one-off write of the partner's whole
   stat and HP/MP blocks.~~ **CLOSED 2026-11-15: a test-harness fault, not the port and

@@ -14,6 +14,7 @@ It describes layouts and rules and gives single values where a rule needs them. 
 |---|---|
 | `src/`, `include/` or `config/` path, no tag | Read in the decompilation. These paths are relative to `dw_decomp`; other paths are relative to the port's root unless marked Horizon. |
 | `Disc:`, no tag | Bytes read from the stock disc image with a read-only script. |
+| `[disc]` | The same as `Disc:`, written as a tag after the sentence it covers. |
 | `[run]` | Seen in the real game by the port's tests. |
 | `[Horizon]` | From dw1horizon, not rechecked. |
 | `[Vice]` | From Vicen04's repo, not rechecked. |

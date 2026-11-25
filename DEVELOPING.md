@@ -94,7 +94,9 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file content/dw_content_layout.inc --project-file dw_content.cpp --project-file dw_hook_count.h \
   --project-file content/content_assets.cpp --project-file content/content_assets.h \
   --project-file content/content_chart.cpp --project-file content/content_chart.h \
-  --project-file content/content_icons.cpp --project-file content/content_icons.h --project-file dw_chart.cpp   --project-file dw_guest.h --project-file dw_moves.cpp --project-file dw_moves.h \
+  --project-file content/content_icons.cpp --project-file content/content_icons.h \
+  --project-file dw_chart.cpp --project-file dw_guest.h \
+  --project-file dw_moves.cpp --project-file dw_moves.h \
   --project-file content/content_schema.cpp --project-file content/content_schema.h \
   --project-file content/content_registry.cpp --project-file content/content_registry.h \
   --project-file content/content_record.cpp --project-file content/content_record.h \

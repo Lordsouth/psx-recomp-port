@@ -59,8 +59,8 @@ DD_STRIDE, DD_MOVES = 0x34, 35
 PLAYTIME = 0x80134F00                         # PLAYTIME_FRAMES, u16
 COUNTERS = ("content.moves.box", "content.moves.equip", "content.moves.slot", "content.moves.has",
             "content.moves.learn")
-GONE = "dw.gone fire_ball ice_spike"
-TANKMON = 76                                  # with the roster on its arena row's moves[0] is 1, the stock table's 2          # a pack this session does not have: its keys cannot be set
+GONE = "dw.gone fire_ball ice_spike"           # a pack this session does not have: its keys cannot be set
+TANKMON = 76                                  # with the roster on its arena row's moves[0] is 1, the stock table's 2
 
 
 def cell_of(move):

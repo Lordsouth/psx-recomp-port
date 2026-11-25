@@ -121,7 +121,8 @@ int stock_row(int id) {
 
 /* Built per activation (the registry is fixed until the next): the stock techniques, then the added moves past 63 laid
  * out on pages 2+. ponytail: rebuilt under a lock and read by reference; a rebuild only happens at an activation, when
- * no Tech screen is up. */
+ * no Tech screen is up. Under DW_TEST_HOOKS, dw_move_add_test also rebuilds it at a VBlank, so the debug thread's
+ * `content moves` could read it mid-rebuild: test builds only; copy the list out under the lock if that ever bites. */
 const List& list() {
     std::lock_guard<std::mutex> lock(g_list_mu);
     const ContentRegistry* reg = dw_content_registry();
@@ -137,7 +138,8 @@ const List& list() {
         l.names.push_back(i < reg->stock.moves.size() ? reg->stock.moves[i] : std::string());
         l.keys.push_back(l.names.back().empty() ? std::string() : "stock:move/" + l.names.back());
     }
-    /* The moves part adds its moves here, from index DW_MOVE_FIRST_EXTRA (none yet). */
+    /* The moves part adds its moves here, from index DW_MOVE_FIRST_EXTRA (none yet). Every added move must push its
+     * `icons` entry too: the loop below reads icons[i - DW_MOVE_FIRST_EXTRA] for every index past the stock grid. */
     std::vector<uint16_t> icons;  /* from DW_MOVE_FIRST_EXTRA */
 #ifdef DW_TEST_HOOKS
     if (!g_test_moves.empty()) l.keys.resize(DW_MOVE_FIRST_EXTRA), l.names.resize(DW_MOVE_FIRST_EXTRA);

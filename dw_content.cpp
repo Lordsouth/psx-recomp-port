@@ -89,7 +89,8 @@ void plan_log(const std::string& s) {
 std::mutex g_bind_mu;  /* a bind runs on the emulation thread; the report is read on the debug server's */
 std::string g_bind_text;
 
-/* The player's disc art as chart icons (content_disc_art), built at its first use this activation, either thread. */
+/* The player's disc art as chart icons (content_disc_art), built at its first use this activation by a chart draw, on
+ * the emulation thread, which then reads the map unlocked; the mutex covers content_activate's reset. */
 std::mutex g_art_mu;
 bool g_art_built;
 std::map<int, std::vector<uint8_t>> g_art;

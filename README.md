@@ -269,6 +269,11 @@ and the new Ultimates hang off Champions you already know. As always **weight
 decides**, so each new option sits at its own weight; the classic evolutions are
 untouched and still happen at the weights they always did.
 
+They are on the evolution chart too, on extra pages: move down past the last
+Baby box onto the page button and press X, as in Digimon World 1.5. A raised
+one shows the game's own small portrait of it, taken from your disc
+(Meteormon, which has none, shows a tile with its initials).
+
 The fifty-two are twenty-one Rookies, twenty-four Champions and seven
 Ultimates. Forty-six of them you reach by raising: sixteen Rookies,
 twenty-three Champions and all seven Ultimates, Machinedramon included.
@@ -370,6 +375,10 @@ game is exactly the original.
   is saved as a stand-in, and a `card1.content.toml` beside the card remembers it),
   so the card still loads in an unmodded game. In this game, a save whose partner
   needs a missing pack does not load until the pack is back, and nothing is changed.
+- **On the evolution chart:** every pack Digimon gets a box on the chart's extra pages
+  (reached as in Digimon World 1.5: Down past the last Baby box onto the page button,
+  then X), with its own icon or a tile of its initials, once you have raised it. A pack
+  can hide any Digimon from the chart and the Evolution Guide.
 - **Not yet:** models of a pack's own (they load but are not drawn), a pack
   Digimon's own battle-banner name (it shows the lender's), items and maps (later
   parts of the plan in CONTENT.md). Not on Digimon World 1.5.

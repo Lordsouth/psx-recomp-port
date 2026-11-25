@@ -7,9 +7,12 @@ the port adds content types or fields.
 The design behind it is `docs/superpowers/specs/2026-11-22-moddable-digimon-design.md` (section 13), and the port's side
 of it is `docs/INTERNALS.md` §3.6.
 
-**What is built.** Each section says either **Built in Part 1** or **Planned, part N** (the spec's order of work).
-Part 1, the foundation, is built: the game reads the packs folder at launch, and a pack Digimon is given a slot, drawn,
-evolved into and out of, fought with and saved (the test pack below shows it end to end). `content_check check` runs the
+**What is built.** Each section says either **Built in Part 1**, **built** for a later part's work, or **Planned, part
+N** (the spec's order of work). Part 1, the foundation, is built: the game reads the packs folder at launch, and a pack
+Digimon is given a slot, drawn, evolved into and out of, fought with and saved (the test pack below shows it end to
+end). Part 2 is built too: the evolution chart's pages with every Digimon on them, hiding a Digimon from the chart and
+the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves on
+the Tech screen). `content_check check` runs the
 game's own pack loader, so today it checks:
 
 - which folders are packs, and each pack's budget;
@@ -280,10 +283,10 @@ and names the part of the work that reads it.
 | `[gains]` | no | `hp`, `mp` 0-9999; `off`, `def`, `speed`, `brains` 0-999 | `EvoStatsGains` (14 B, `evl.h:30-38`): what evolving into this Digimon adds. Default all 0. The port fills `targetDigimon` (`evl.h:37`) itself. |
 | `[chart]` | no | `icon` (`.tim` file or `stock:texture/<name>`), `hidden` | Not a stock table. The evolution chart (see below). |
 
-**`[chart]`.** Page 1 of the evolution chart is the stock chart. The pages after it hold the Expanded Roster's
-species (with the roster on), Panjyamon, Gigadramon and MetalEtemon once the save has raised them (with it off), and
-WereGarurumon (62) the same way once it has a level (its stock row is an empty stub, so only an override gives it one),
-then pack Digimon in load order, in the level bands page 1 has (Baby, In-Training, Rookie, Champion, Ultimate). Each
+**`[chart]`** (built in Part 2). Page 1 of the evolution chart is the stock chart. The pages after it hold the
+Expanded Roster's species (with the roster on), Panjyamon, Gigadramon and MetalEtemon once the save has raised them
+(with it off), and WereGarurumon (62) the same way once it has a level (its stock row is an empty stub, so only an
+override gives it one), then pack Digimon in load order, in the level bands page 1 has (Baby, In-Training, Rookie, Champion, Ultimate). Each
 band starts a new column; a column holds 9 Rookies or 8 of any other level (8 in the first column, above the page
 button), and a page holds 9 columns. `hidden = true` takes a Digimon off the chart, and a hidden stock Digimon leaves
 its page-1 box empty; it still exists for everything else. The Evolution Guide (F2) honours it too: a hidden Digimon
@@ -317,11 +320,28 @@ other icon hops up one pixel inside its box.
 
 `content_check` prints, for each Digimon, its page and column (with the roster off), its icon's source ("the file
 ...", "the stock icon of ...", "art from your disc", "the placeholder"; art only with your disc) and where its raised
-flag is kept; the game's mod report prints the same for its own roster setting. Placement needs your disc: it reads the stock chart and levels from it. In the game the pages after
-the first are reached as in Digimon World 1.5: Down past the last Baby box onto the "GO TO / PAGE n" button, then X
-(Left and Right on the button also turn back and forward). A Digimon's detail box lists its evolutions by key, the
-ones packs add included and hidden Digimon left out, and pages with the same button when there are more than 5
-"from" or 6 "into". The detail box draws each Digimon's icon from the same source as its box.
+flag is kept; the game's mod report prints the same for its own roster setting. Placement needs your disc: it reads
+the stock chart and levels from it. In the game the pages after the first are reached as in Digimon World 1.5: Down
+past the last Baby box onto the "GO TO / PAGE n" button, then X (Left and Right on the button also turn back and
+forward). A Digimon's detail box lists its evolutions by key, the ones packs add included and hidden Digimon left out,
+and pages with the same button when there are more than 5 "from" or 6 "into". The detail box draws each Digimon's icon
+from the same source as its box.
+
+**Raised, and stock 62-65.** Only a raised Digimon shows its icon and opens its detail box, on every page, as on the
+stock chart. A pack Digimon's raised flag belongs to the save: the save's content record keeps it by key (Saves,
+below), and a new game starts with none. Stock 62-65 have no page-1 box, so where they go depends on the Expanded
+Roster:
+
+- **Roster off:** Panjyamon, Gigadramon and MetalEtemon (63-65; the Black Market sells two of them) are placed on the
+  pages after the first only once this save has raised them, and their flag is kept by key in the content record (the
+  stock game kept none: their stock flags are Jijimon's announcements). WereGarurumon (62) is placed once raised too,
+  and only when an override gives it a level; its flag is its stock one, on the card.
+- **Roster on:** 62 (with a level) and 63-65 are placed on the pages after the first raised or not, as the roster's
+  species are (an unraised one is an empty box); 63-65 use the roster's own flags. A flag the record keeps for them is
+  carried from save to save while the roster is on and seen again when it is off; one raised with the roster on is
+  the roster's and is not seen with it off.
+
+So with no packs, the roster off and none of 62-65 raised, the chart is the stock one page.
 
 **`[raise]`** (all required except `item_take_distance`):
 
@@ -371,8 +391,9 @@ mod report says when a Digimon has more. Things to know:
 - **A tie keeps the earlier candidate.** The In-Training chooser takes the highest score, so a pack candidate must
   score more than every stock target. The Rookie and Champion choosers compare the mean of the stats each qualifying
   candidate asks for, as the game does.
-- **A pack Digimon is never "already raised"** for the raised rule (GAME.md §8.9): the card keeps raised flags by
-  number, and a slot's number is not the same in the next session.
+- **A pack Digimon is "already raised"** for the raised rule (GAME.md §8.9) once this save has raised it. The
+  card keeps raised flags by number, and a slot's number is not the same in the next session, so the content record
+  keeps a pack Digimon's by key (Saves, below).
 - **An override of a stock Digimon** (`[override."stock:digimon/koromon".evolution]`): `requirements` fields change
   that Digimon's row as a target; `from` and `into` add candidates and the stock paths stay.
 
@@ -396,8 +417,8 @@ should be reachable; and for a Rookie target a stat left out is never the "marke
 highest stat must be one that is marked (GAME.md §8.9). So for a Rookie, write `1` on each stat that may be the
 partner's highest, HP and MP included. The port writes these flags as they are and does not divide them by 10.
 
-**Planned for Digimon:** the second move page (part 2); signature finishers with their own
-effect and name (part 3: then `finisher` can name a pack's own finisher); eggs and starters (part 4).
+**Planned for Digimon:** signature finishers with their own effect and name (part 3: then `finisher` can name a pack's
+own finisher); eggs and starters (part 4).
 
 ## Assets — built in Part 1
 
@@ -495,7 +516,9 @@ number, only keys.
   `card2.content.toml`). For each save slot it names the packs and versions the save was made with, the key of every
   pack Digimon the card holds a stand-in for, and the pack variables. A save is matched to its entry by slot and by the
   checksum the game writes into the save, so copying the card and the record together keeps them together. The port
-  writes it; do not edit it. A save with no pack Digimon and no variables needs no record, and none is written.
+  writes it; do not edit it. A save with no pack Digimon, no variables and nothing raised or learned that the card
+  cannot hold (below) needs no record, and none is written. Raising Panjyamon, Gigadramon or MetalEtemon with the
+  Expanded Roster off is such a thing, so that save writes a record even with no packs.
 - **Loading.** Each key is given a slot again (it may be another number than before; a pack never sees numbers) and
   takes its stand-in's place. The partner keeps its stats, moves and lifetime.
 - **A missing pack.** If the partner's pack is not installed (or no longer has that Digimon), or it is but the partner
@@ -528,6 +551,11 @@ number, only keys.
   Keep the `.bak`, `.unreadable` and `.slot<N>.toml` files with the card.
 - **A pack the port cannot read.** A file in a pack that cannot be opened, or a folder that cannot be listed (another
   program holding it, say), refuses that pack only: the mod report names it and the other packs load.
+- **Raised Digimon the card cannot hold** (a pack Digimon this save has raised, and with the Expanded Roster off
+  stock 63-65: `[chart]`) are kept by key: `raised = ["<pack> <name> <name>...", "stock <name>..."]`, one string per
+  pack, for `<pack>:digimon/<name>`. A record holding one is `format = 3` or later (a record with neither `raised` nor
+  `moves_learned` stays `format = 2`, so older ports still read it). A new game starts with none. Loaded without that
+  pack, the save loads, its string stays in the record and the next save carries it, so they come back with the pack.
 - **Moves learned past the stock grid** (the Tech screen's page 2 and up, see Moves below) do not fit on the card,
   which holds the stock techniques' bits only, so the record keeps them by key: `moves_learned = ["<pack> <name>
   <name>..."]`, one string per pack, for `<pack>:move/<name>`. A record holding one is `format = 4` (older ports read
@@ -546,6 +574,9 @@ number, only keys.
   Appendix), equipped and learned as in the stock game.
 - **The move list** the screen pages through holds those 58; the moves part adds moves to it, after them. Until a move
   is added there is one page and no page label: the screen is the stock one.
+- **Added moves start at index 64.** Indices 58-63 (0x3A-0x3F) hold no move: the port's `dw_move_get` gives NULL for
+  them, though they are below `dw_move_count`. The card's learned-move bits 0-63 are the stock techniques', so bits
+  58-63 never name an added move, and every added move is saved by key.
 - **Pages 2 and up** appear once the list holds an added move, laid out as Digimon World 1.5's second page: the same
   8x7 grid, each move on the row of its element, filling that row left to right in list order, eight to a row, the
   rest on the next page. A "PAGE n" label under "Techs" turns them: Left from the first column selects it, X turns the

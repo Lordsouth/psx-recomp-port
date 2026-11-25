@@ -2,7 +2,7 @@
  * from a function override, and a line of the 5x7 glyph set (content_icons.h, written in code: no game data) put into
  * the game's text area for renderString to draw.
  *
- * Included inside each file's anonymous namespace use: every name here is file-local to the file that includes it. */
+ * Everything here sits in an anonymous namespace of its own, so each file that includes it gets a private copy. */
 #pragma once
 #include "content/content_icons.h"
 

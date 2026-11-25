@@ -49,6 +49,34 @@ World 1.5: the content system steps aside while 1.5 is ticked.
 - In Versus mode, a Battle Mode registration of a pack Digimon fights as itself (its
   pack installed), with the lender's portrait, Expanded Roster on or off.
 
+**New: the evolution chart grows pages.** Every Digimon you can raise now has a place
+on the evolution chart. The first page is the original chart, unchanged; when there
+are more Digimon, a "GO TO / PAGE n" button appears below the last Baby box, as in
+Digimon World 1.5: move down onto it and press X (Left and Right on it turn back and
+forward). With no packs and the Expanded Roster off, the chart is the original single
+page.
+
+- **The Expanded Roster's 52 are on the chart** when it is on. A raised one shows the
+  game's own small portrait of it (the one the tournament bracket draws), cut from your
+  own disc the first time the chart needs it and kept beside your memory card (nothing from the disc ships with the
+  game). Meteormon, which has no such portrait, and a pack Digimon without an icon of
+  its own get a tile with its initials instead.
+- **Panjyamon, Gigadramon and MetalEtemon** (two of them are Black Market partners)
+  appear on a second page once you have raised them, with the roster off. The original
+  game never recorded raising them, so the save's `card1.content.toml` now does, even
+  with no packs.
+- **Pack Digimon are on the chart**, and the game remembers per save which ones you
+  have raised, so the chart shows them and the evolution rules treat them as raised as
+  they do stock Digimon. A pack can also hide any Digimon, stock included, from the
+  chart and the Evolution Guide without removing it from the game.
+- A Digimon's detail box lists every evolution packs add, over more than one page when
+  it needs to.
+- **Fixed:** with the Expanded Roster on, each chart box opened the detail of the
+  Digimon before it (the cursor on Koromon opened Botamon's).
+- **The Tech screen is ready for new moves.** It now has room for a second page, as in
+  Digimon World 1.5, which appears when a later update adds moves. Until then it is
+  the original screen.
+
 **New map: the Black Market, on both discs.** Tick it under **Mods → New maps**. At
 the dead end of Great Canyon's bottom area, past the heap of cut stone blocks at the
 foot of the cliff, MetalEtemon's thugs guard his hideout: four screens dug into an
