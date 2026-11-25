@@ -2199,6 +2199,56 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   guest's `addiu v0, zero, imm` at 0x800B95A4 (`tri_exit_state`: stock 6, Save Anywhere's patch 4; any other word:
   6, logged once), so Save Anywhere's guarded patch applies with the override armed; `check_mod_collisions.py`
   allow-lists it on that ground (Ruling R15).
+- `dw_guest.h` holds what the chart and the move pages share: `Guest` (guest calls from an override) and
+  `glyph_lines`/`glyph_width` (lines of the 5x7 set written into the text area).
+
+#### The move pages
+
+- `dw_moves.cpp`: function overrides `dw.content:tech_tick`, `tech_slot`, `tech_equip`, `tech_selected`, `tech_box`,
+  `has_move` and `learn_move` on `tickDigimonMenu`, `getEquippedSlot`, `equipMove`, `renderDigimonMovesSelected`,
+  `renderDigimonMoveBox`, `hasMove` and `learnMove`, guarded by their first four stock words. Each declines when
+  dw.content is inert, and also wherever the stock body is already right, so the stock body runs there:
+  - `hasMove`/`learnMove` take only ids 64 to 64 + 16,383 (the learned set below), charged 16 and 24 cycles; every
+    other id, 0-63 with `learnMove`'s paired bits included, is the stock body's;
+  - `tickDigimonMenu` takes the screen only when a page 2 exists; `getEquippedSlot` and `renderDigimonMovesSelected`
+    only on pages 2+ or the page label;
+  - `equipMove` and `renderDigimonMoveBox` read the partner's move list, a `DIGIMON_DATA` row, so they take every call
+    (credit `FO_CREDIT_SELF`): `gen_content_core.py` `EXCLUDE`s both (their 3 + 1 `DIGIMON_DATA` sites, 8 patch words),
+    and page 1 repeats the stock body's calls in order over the arena's row, quirks included (GAME.md 16.5).
+  With no packs every Tech screen call is the stock body's except those two, and `tools/verify_moves.py parity`
+  compares their frames against a build whose bodies are stock.
+- The move list (`dw_moves.h`): `dw_move_count()`, `dw_move_get(i)`, `DwMove {key, name, icon, battle_ok}`. Indices
+  0x00-0x39 are the stock techniques (`stock:move/<name>`, the registry's stock catalog; icon = the grid row, battle_ok
+  1); a later part adds moves from index 64. 0x3A-0x3F hold no move (`dw_move_get` gives NULL), so the card's bits
+  58-63 never name a pack's move and every added move is kept by key. Built once per registry (keyed on the arena's
+  registry hash), under a mutex.
+- Pages 2+ (GAME.md 16.3): the 8x7 grid, a move on its element's row (`icon`), filling the row's columns in list
+  order, 8 to a page row. The "PAGE n" label (only with a page 2) is drawn by `renderDigimonMoveBox`'s override at
+  (-0x8E, -1), its text at text area u 192, v 176, 48x8 (the chart's spot; the Tech tab's own `drawString` rows end at
+  v 0x90, and its title row is v 0xF0), colour 3, blinking with colour 0 while selected. The cursor on the label is
+  1.5's `MOVE_SELECT_BOX` (-71, 166): the stock `renderDigimonMovesView` (not replaced) then draws its frame at screen
+  x -71, outside even the 16:9 view, and puts the TECH DATA panel on the right. The row left from is kept in
+  `MOVE_STATE` +2; Right returns to it. X on the label turns forward and wraps; `getEquippedSlot` answers -1 and
+  `equipMove` refuses (sound 4) on pages 2+, since no added move has battle data yet. The page returns to 1 in
+  `MENU_STATE` 0 and 9, where `drawDigimonMovesText` puts the cursor back at (0, 0).
+- Learned moves: bits 0-63 stay in `learnedMoves[2]`. `LEARNED_EXTRA` (2,048 B, after `CHART_STATE`) holds one bit per
+  index 64 and up, one for every entry a launch can load (64 packs x 256 folders; a static_assert ties it), cleared
+  in `fill()` and in `content_load_restore` like `RAISED_SET`. `MOVE_STATE` (16 B: u16 page, i16 the kept row) is the
+  page. Savestates, rewind and netplay carry both. The other readers of the 64 bits are unchanged (GAME.md 16.5):
+  `getNumMasteredMoves` and the native choosers' tech count (`dw_evolution.c`) count bits 0-63 only, the saves copy
+  the 16 bytes, and `unlearnMove` (dw.vanilla.qol's tech-wipe fix patches it; not replaced) is given ids below 0x3A
+  only.
+- The record: `moves_learned = ["<pack> <name>..."]` per entry, one string per pack of the keys `<pack>:move/<name>` set
+  in `LEARNED_EXTRA`; format 4 only when an entry holds one (else 3 with raised, else 2), and 2-4 read. A save carries
+  the stamped entry's strings for each pack with no move past 63 this session (one stamp lookup serves `raised` and
+  `moves_learned`); a load sets each key it can and logs the rest ("N learned moves (M kept)"). The caps: a pack folder
+  is one Digimon or one move, so the worst full card holds every pack in both lists (50,286,907 B, 23,042 items, within
+  48 MiB and the new 24,576).
+- `content moves` prints the list size, pages, page, label and the learned bits set; `content moves oracle` runs, at
+  tickConditions' next entry, every `hasMove` (through the game's `_hasMove`), `learnMove`, `getEquippedSlot` and
+  `equipMove` case with the overrides switched off (the stock bodies) and on, and the ids-past-63 checks (1,127
+  cases); `content moves result` prints the mismatches. The calls are uncharged except `equipMove`'s, which draws
+  text and waits on the GPU: an uncharged call advances no device and would wait for ever (the watchdog aborts).
 
 ---
 

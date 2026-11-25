@@ -2125,3 +2125,27 @@ ToyAgumon (84) and ClearAgumon (98) have the same frame 0 and the same palette r
 16TAISEN's cell 63 (drawn for Machinedramon) has, in frame 0, the same pixel indexes as WaruSeadramon's (112) bracket
 frame 0, under its own palette (`VS_DIGIMON_SPRITE_CLUT[0x73]` reads 0, past the 68-byte table); the other three frames
 differ [disc 2026-11-25, `content_check_test disc-art` and a cell-by-cell compare].
+
+### 16.5 Who reads and writes the learned-move bits
+
+`PARTNER_ENTITY.learnedMoves[2]` (0x80155800, PartnerEntity +0x58, `include/dw/entity.h:113`) holds one bit per
+technique, bit n for technique n (0x00-0x39; bits 58-63 name none). Every lui/lo16 pair in the executable and the
+sixteen overlays that materialises 0x80155800-0x80155807 is in one of six functions, all in the executable, none in an
+overlay [disc 2026-11-25, `mips_reloc.scan_image`]; the decomp agrees (`src/` grep for `learnedMoves`, `hasMove`,
+`learnMove`, `unlearnMove`):
+
+| Function | Reads or writes | Ids it is given |
+|---|---|---|
+| `hasMove` (`src/main/utils2.c:311`) | reads bit `move % 32` of word `move / 32` | below 0x3A from every caller: the Tech grid, `equipMove`, battle learning (`src/main/battle_ui.c:239`, `usedMoves` holds only ids below 0x3A, `src/btl/battle_main.c:2551`), `checkMedalConditions` (0-0x38, `src/main/tamer.c:727`), `lostAllLives` (0-0x39), brain training's rewards (`src/trn/trn_reward.c:836`); scripts through `_hasMove` (`src/main/script_interp.c:2677`) pass a byte |
+| `learnMove` (`src/main/utils2.c:320`) | sets the bit; 0x2C or 0x30 sets both, 0x37 or 0x39 sets both | the evolution's best move (at most 0x39, `src/evl/evl.c:1418-1449`), battle learning, the new-game Agumon and Gabumon (2, 0x2B), scripts, brain training |
+| `unlearnMove` (`src/main/utils2.c:519`) | clears with a 16-bit mask (section 12) | `lostAllLives` only, ids below 0x3A that are set |
+| `getNumMasteredMoves` (`src/main/evolution.c:1038`) | counts all 64 bits: the evolutions' tech count | - |
+| `loadSavegame`, `writeSavegame` (`src/main/main_menu.c:5024, 5088`) | copy the 16 bytes (the two words and the two after them) to and from the save | - |
+
+An id past 63 indexes past the two words: `hasMove` and `learnMove` would read and write `unk1`, `unk2`, the name and
+on (`include/dw/entity.h:113-118`). No stock caller passes one [decomp].
+
+The Tech grid's marks (`renderDigimonMoveBox`, `src/main/game_menu.c:3183-3315`) walk the partner's sorted move list
+alongside the cells, ids 0x00-0x38 with 0x30 skipped, so a list holding 0x30 stops the walk there and greys every
+later cell, its own moves included [decomp]. No stock row holds 0x30 beside any of 0x31-0x38: the rows holding 0x30
+or 0x39 are Numemon, SkullGreymon (26 and 148), Unimon, Centarumon, ShimaUnimon and Geremon [disc 2026-11-25].

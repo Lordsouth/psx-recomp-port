@@ -949,48 +949,6 @@ replace = "14 80 42 24"
 [[patch]]
 feature = "core"
 target = "main_exe"
-address = 0x800BA788
-expected = "13 80 03 3c"
-replace = "01 9f 03 3c"
-
-[[patch]]
-feature = "core"
-target = "main_exe"
-address = 0x800BA78C
-expected = "d7 ce 63 24"
-replace = "23 80 63 24"
-
-[[patch]]
-feature = "core"
-target = "main_exe"
-address = 0x800BA7C8
-expected = "13 80 03 3c"
-replace = "01 9f 03 3c"
-
-[[patch]]
-feature = "core"
-target = "main_exe"
-address = 0x800BA7CC
-expected = "d7 ce 63 24"
-replace = "23 80 63 24"
-
-[[patch]]
-feature = "core"
-target = "main_exe"
-address = 0x800BA7FC
-expected = "13 80 03 3c"
-replace = "01 9f 03 3c"
-
-[[patch]]
-feature = "core"
-target = "main_exe"
-address = 0x800BA800
-expected = "d7 ce 63 24"
-replace = "23 80 63 24"
-
-[[patch]]
-feature = "core"
-target = "main_exe"
 address = 0x800BB7F0
 expected = "13 80 02 3c"
 replace = "01 9f 02 3c"
@@ -1127,20 +1085,6 @@ target = "main_exe"
 address = 0x800BF044
 expected = "bc 25 42 24"
 replace = "f0 1b 42 24"
-
-[[patch]]
-feature = "core"
-target = "main_exe"
-address = 0x800BFE78
-expected = "13 80 02 3c"
-replace = "01 9f 02 3c"
-
-[[patch]]
-feature = "core"
-target = "main_exe"
-address = 0x800BFE7C
-expected = "d7 ce 42 24"
-replace = "23 80 42 24"
 
 [[patch]]
 feature = "core"

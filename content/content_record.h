@@ -2,8 +2,9 @@
  * beside a memory card, <card>.content.toml. Host code only (no guest memory), so content_check_test round-trips it
  * offline (tools/test_content_check.py). Nothing here throws.
  *
- *   format = 3                   written only when an entry has raised keys, else 2, so an older port still reads
- *                                the card; 2 reads as entries with none; other formats do not
+ *   format = 4                   written only when an entry has learned moves, else 3 when one has raised keys, else
+ *                                2, so an older port still reads the card; 2 and 3 read as entries with none of what
+ *                                they lack; other formats do not
  *   [[save]]                     one entry per save, at most CONTENT_RECORD_PER_SLOT per slot
  *   slot = <0-14>                the card file's slot digit
  *   checksum = <u32>             the checksum word the game stored in the payload (+4FC)
@@ -17,10 +18,14 @@
  *   raised = ["<pack> <name> <name> ...", "stock <name> ..."]
  *                                the Digimon the save has raised, one string per pack (<pack>:digimon/<name>; stock
  *                                63-65 as "stock"), no cap on keys; a missing pack's string is carried as it is
+ *   moves_learned = ["<pack> <name> <name> ..."]
+ *                                the moves the save has learned past the card's 64 bits (<pack>:move/<name>, list
+ *                                index 64 and up), one string per pack, kept the same way
  *
  * THE CAPS. Fifteen slots of CONTENT_RECORD_PER_SLOT worst-case entries (64 packs of 64-character ids, a partner and two
- * pstats with 128-character keys, 40 registrations, 128 variables, and every Digimon a launch can load raised: 64 pack
- * strings of 256 48-character names, the registry's own maximum, plus stock) fit both caps; a file past them is
+ * pstats with 128-character keys, 40 registrations, 128 variables, and every entry a launch can load raised or learned:
+ * a pack folder is one Digimon or one move, so the registry's maximum, 64 packs of 256 folders, is shared by the two
+ * lists, at most bytes with every pack in both, 48-character names, plus stock) fit both caps; a file past them is
  * unreadable, and an unreadable record is never written over (content_saves.cpp). */
 #pragma once
 #include "content_schema.h"
@@ -29,11 +34,12 @@
 #include <string>
 #include <vector>
 
-#define CONTENT_RECORD_FORMAT 3
+#define CONTENT_RECORD_FORMAT 4
 #define CONTENT_RECORD_PER_SLOT 4                /* the newest save and the three before it */
-#define CONTENT_RECORD_MAX_BYTES (48 * 1024 * 1024)  /* the worst full card is 50,024,767 B, nearly all raised names */
-#define CONTENT_RECORD_FILE_ITEMS 20480              /* the worst full card is 19,142 */
-#define CONTENT_RECORD_RAISED_MAX CONTENT_TOML_ITEMS  /* 256 pack strings: the most one TOML list may hold */
+#define CONTENT_RECORD_MAX_BYTES (48 * 1024 * 1024)  /* the worst full card is 50,286,907 B, nearly all names */
+#define CONTENT_RECORD_FILE_ITEMS 24576              /* the worst full card is 23,042 */
+#define CONTENT_RECORD_RAISED_MAX CONTENT_TOML_ITEMS  /* 256 pack strings a list (raised, moves_learned): the most one
+                                                       * TOML list may hold */
 
 struct RecordPlace {
     std::string key;     /* empty: the place held no slot value */
@@ -53,9 +59,10 @@ struct RecordEntry {
     std::vector<RecordReg> regs;
     std::vector<std::string> vars;
     std::vector<std::string> raised;  /* "<pack> <name>..." strings, as written */
+    std::vector<std::string> moves_learned;  /* the same, for moves past the card's 64 bits */
     bool empty() const {
         return partner.key.empty() && pstat4.key.empty() && pstat5.key.empty() && regs.empty() && vars.empty() &&
-               raised.empty();
+               raised.empty() && moves_learned.empty();
     }
 };
 

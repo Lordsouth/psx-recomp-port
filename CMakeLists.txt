@@ -49,6 +49,7 @@ set(_dw_codegen_setup
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_smooth60.c"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_content.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_chart.cpp"
+                          "${CMAKE_CURRENT_SOURCE_DIR}/dw_moves.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_assets.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_chart.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_icons.cpp"

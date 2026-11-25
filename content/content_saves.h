@@ -9,8 +9,9 @@
  * content_record.h). It is keyed by save slot, by the checksum word the game stored in the payload (+4FC) and by an
  * FNV-1a of the payload (a byte sum alone collides), and holds the pack set the save was made with, the key
  * of every place a stand-in stands for (with the stand-in and the true move slots), the pack variables and the raised
- * keys (the arena's raised set, dw_content.cpp; a missing pack's keys are carried from the entry the arena's stamp
- * names, the save this game came from). It is
+ * keys (the arena's raised set, dw_content.cpp) and the moves learned past the card's 64 bits (the arena's learned
+ * set, dw_moves.cpp); a pack's keys this session cannot set are carried from the entry the arena's stamp names, the
+ * save this game came from. It is
  * written at the sync after each save's MemCardWriteFile (a function override on MemCardSync), keeping the slot's
  * three entries before it too: up to three card writes in a row that fail, or a crash anywhere in between, leave the
  * card holding one of those saves, and each finds its own entry (a fourth loses the oldest). No slot value and no variable, and no entry before for that slot: nothing is written. A
@@ -74,6 +75,13 @@ std::vector<std::string> dw_content_raised_keys();       /* the keys set, for a 
 bool dw_content_raise_key(const std::string& key);       /* false: no such Digimon in this session (a missing pack) */
 void dw_content_raised_clear();                          /* a load or new game: only that save's keys */
 int dw_content_key_raised(const std::string& key);       /* hasDigimonRaised for a Digimon key: 1 or 0 */
+
+/* The per-save learned moves past the card's 64 bits by key (dw_moves.cpp; the bits: the arena's LEARNED_EXTRA).
+ * Guest memory. */
+std::vector<std::string> dw_content_learned_keys();      /* the keys set, for a save's record entry */
+bool dw_content_learn_key(const std::string& key);       /* false: no such move past 63 in this session */
+void dw_content_learned_clear();                         /* a load or new game: only that save's moves */
+bool dw_content_moves_of_pack(const std::string& pack);  /* the list holds a move of the pack past 63 */
 
 /* The save, load and refusal lines, from byte `from` (the `content save log` command). Any thread. */
 std::string content_save_log(size_t from);

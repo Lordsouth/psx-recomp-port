@@ -63,9 +63,8 @@
 #include "content/content_registry.h"
 #include "content/dw_content_layout.inc"
 
-#include "cpu_state.h"
 #include "dw_evolution.h"
-#include "mod_plugins.h"
+#include "dw_guest.h"  /* Guest, the 5x7 text lines (shared with dw_moves.cpp) */
 
 #include <algorithm>
 #include <cstdio>
@@ -96,17 +95,15 @@ const std::string& dw_content_packs_dir();
 
 namespace {
 /* ---- the game (USA executable; decomp config/us/symbols.txt) ------------------------------------------------- */
-constexpr uint32_t RENDER_RECT = 0x800B8928u, UI_BOX_FREE = 0x800BA1D4u, LOAD_CARD = 0x800BB500u,
-                   RENDER_CARD = 0x800BB524u, RENDER_CARD_COUNT = 0x800BB5A0u, RENDER_INSET = 0x800BE734u,
-                   RENDER_BORDER = 0x800BE990u, CHART_STRINGS = 0x800C0718u, CREATE_BOX = 0x800C3014u,
-                   REMOVE_BOX = 0x800C31FCu, PLAY_SOUND = 0x800C6374u, MEDAL_TEXTURE = 0x800E24A4u,
-                   LINE3 = 0x800E3D14u, LINE2 = 0x800E3E7Cu, RENDER_STRING = 0x800E5B50u, KEY_DOWN = 0x800FC054u,
-                   HAS_MEDAL = 0x800FF85Cu, CARD_AMOUNT = 0x801067ECu, CLEAR_TEXT = 0x8010CBC4u,
-                   DRAW_STRING = 0x8010CF24u;
+constexpr uint32_t UI_BOX_FREE = 0x800BA1D4u, LOAD_CARD = 0x800BB500u, RENDER_CARD = 0x800BB524u,
+                   RENDER_CARD_COUNT = 0x800BB5A0u, RENDER_INSET = 0x800BE734u, CHART_STRINGS = 0x800C0718u,
+                   CREATE_BOX = 0x800C3014u, REMOVE_BOX = 0x800C31FCu, MEDAL_TEXTURE = 0x800E24A4u,
+                   LINE3 = 0x800E3D14u, LINE2 = 0x800E3E7Cu, HAS_MEDAL = 0x800FF85Cu, CARD_AMOUNT = 0x801067ECu,
+                   CLEAR_TEXT = 0x8010CBC4u, DRAW_STRING = 0x8010CF24u;
 constexpr uint32_t TRI = 0x80134D30u, MENU = 0x80134D34u, SUB = 0x80134D35u, PLAYER = 0x80134D37u,
                    SEL_MEDAL = 0x80134D3Cu, MEDAL_IDX = 0x80134D3Du, SEL_CARD = 0x80134D3Eu, SEL = 0x80134D40u,
                    COL = 0x80134D42u, ROW = 0x80134D44u, D46 = 0x80134D46u, D48 = 0x80134D48u,
-                   POLLED = 0x80134EE4u, CHANGED = 0x80134EECu, PLAYTIME = 0x80134F00u, COLORCODE = 0x8013465Cu,
+                   POLLED = 0x80134EE4u, CHANGED = 0x80134EECu, PLAYTIME = 0x80134F00u,
                    TAMER_ON_SCREEN = 0x801557A1u, PARTNER_ON_SCREEN = 0x801557DDu;  /* entity.isOnScreen */
 constexpr uint32_t BOXES = 0x80124544u, VIEW_CLUTS = 0x80123E1Cu, DETAIL_CLUTS = 0x80123E6Cu,
                    FROM_LINES_EVEN = 0x80124944u, FROM_LINES_ODD = 0x80124984u, TO_LINES_EVEN = 0x801249D4u,
@@ -127,7 +124,6 @@ constexpr uint32_t ST_PAGE = ST, ST_DPAGE = ST + 2, ST_NAME = ST + 8;
 constexpr uint32_t MAX_DIGIMON = (uint32_t)CONTENT_LAUNCH_MAX_PACKS * CONTENT_PACK_MAX_FOLDERS + CONTENT_N_ROWS;
 static_assert(MAX_DIGIMON / 5 + 1 <= 0xFFFF, "a page number fits CHART_STATE's u16");
 constexpr uint32_t DDATA = A + CONTENT_OFF_DIGIMON_DATA, PATHS = A + CONTENT_OFF_EVO_PATHS_STOCK;
-constexpr uint32_t TEXT_VRAM_X = 704, TEXT_VRAM_Y = 256;  /* the text area, 4-bit (src/main/font.c:17-18) */
 constexpr int LABEL_FIT = 34;  /* the text's width inside the 38 px frame, 2 px a side */
 constexpr int LABEL_W = 40, LABEL_H = 15, LABEL_U = 192, LABEL_V_CHART = 176, LABEL_V_DETAIL = 192;
 constexpr int BUTTON_X = 22, BUTTON_Y = 199, DETAIL_BUTTON_X = 254;  /* 1.5's frame; the detail box's, bottom right */
@@ -136,49 +132,6 @@ constexpr uint32_t ICON_X = 576, ICON_Y = 256, ICON_CLUT_Y = ICON_Y + 96;
 constexpr int ICON_SLOTS = 96, ICON_TPAGE = 0x19;  /* GetTPage(0, 0, 576, 256): 4-bit */
 constexpr int SLOT_DETAIL = CHART_PAGE_COLUMNS * 9;  /* 81: a box's slot is column * 9 + row (rows 0-8) */
 static_assert(SLOT_DETAIL + 1 + 5 + 6 <= ICON_SLOTS, "the detail box's 12 icons fit after the page's");
-
-int8_t rd8(uint32_t a) { return (int8_t)psx_mod_read_byte(a); }
-int16_t rd16(uint32_t a) { return (int16_t)psx_mod_read_half(a); }
-void wr8(uint32_t a, int v) { psx_mod_write_byte(a, (uint8_t)v); }
-void wr16(uint32_t a, int v) { psx_mod_write_half(a, (uint16_t)v); }
-
-/* Guest calls from an override: arguments 5+ go in the outgoing area at 0x10($sp) below the caller's stack, as the
- * game's own calls pass them; 0x100 bytes above that hold the RECTs and strings a call points at. */
-struct Guest {
-    CPUState* cpu;
-    uint32_t sp, scratch, ra;
-    explicit Guest(CPUState* c) : cpu(c), sp(c->gpr[29]), scratch((c->gpr[29] - 0x100u) & ~7u), ra(c->gpr[31]) {}
-    ~Guest() { cpu->gpr[29] = sp; }
-    uint32_t call(uint32_t fn, std::initializer_list<int32_t> args) {
-        int32_t a[12] = {0};
-        int n = 0;
-        for (int32_t v : args) a[n++] = v;
-        const uint32_t frame = scratch - 0x40u;
-        for (int i = 4; i < n; ++i) psx_mod_write_word(frame + 0x10u + 4u * (uint32_t)(i - 4), (uint32_t)a[i]);
-        cpu->gpr[29] = frame;
-        const uint32_t v = psx_mod_call_guest(cpu, fn, ra, (uint32_t)a[0], (uint32_t)a[1], (uint32_t)a[2], (uint32_t)a[3]);
-        cpu->gpr[29] = sp;
-        return v;
-    }
-    /* A RECT at scratch + slot * 8. */
-    uint32_t rect(int slot, int x, int y, int w, int h) {
-        const uint32_t r = scratch + 8u * (uint32_t)slot;
-        wr16(r, x), wr16(r + 2, y), wr16(r + 4, w), wr16(r + 6, h);
-        return r;
-    }
-    bool key(int mask) { return call(KEY_DOWN, {mask}) != 0; }
-    void sound(int id) { call(PLAY_SOUND, {0, id}); }
-    void rect_ft4(int x, int y, int w, int h, int u, int v, int tpage, int clut, int z) {
-        call(RENDER_RECT, {(int16_t)x, (int16_t)y, (uint8_t)w, (uint8_t)h, (uint8_t)u, (uint8_t)v, (int16_t)tpage,
-                           (int16_t)clut, z, 0});
-    }
-    void border(int x, int y, int w, int h, int32_t c1, int32_t c2, int r, int g, int b, int z) {
-        call(RENDER_BORDER, {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h, c1, c2, (uint8_t)r, (uint8_t)g, (uint8_t)b, z});
-    }
-    void string(int color, int x, int y, int w, int h, int u, int v, int z, int shadow) {
-        call(RENDER_STRING, {color, x, y, w, h, u, v, z, shadow});
-    }
-};
 
 int cursor_x(int column) {  /* game_menu.c:1969-1986: the stock cursor x of a page-1 column */
     return column < 3 ? column * 0x25 + 0x1C : column < 7 ? (column - 3) * 0x18 + 0x8B : (column - 7) * 0x18 + 0xF8;
@@ -408,46 +361,17 @@ void dw_chart_draw_icon(Guest& g, ChartIcon icon, int icon_species, const std::v
     g.rect_ft4(x, y, 16, 16 - hop, slot % 16 * 16, slot / 16 * 16 + hop, ICON_TPAGE, (int)(cy << 6 | cx >> 4), z);
 }
 
-/* The page button's glyphs: the 5x7 set written in code that the placeholder icons share (content_icons.h). */
-const uint8_t* glyph(char c) { return content_glyph5x7(c); }
-
 /* "GO TO" over "PAGE n" in the text area at (LABEL_U, v), drawn with renderString; the frame is the cursor's texture
  * stretched over 38 px as two halves. (fx, fy): the frame's top left on screen. */
 void page_button(Guest& g, int fx, int fy, int target_page, int v, bool frame, int z) {
-    uint8_t px[LABEL_H][LABEL_W] = {};
-    const int ink = (psx_mod_read_byte(COLORCODE) & 15) ? (psx_mod_read_byte(COLORCODE) & 15) : 1;
     /* The second line shortens until it fits inside the frame, never clipped (Ruling R16): "PAGE n", "PG n", then
      * the number alone (5 digits, a u16's widest, take 29 px). */
-    const auto width = [](const std::string& t) {
-        int w = 0;
-        for (char c : t) w += glyph(c) ? 6 : 3;
-        return w - 1;
-    };
     const std::string n = std::to_string(target_page);
     std::string second = "PAGE " + n;
-    if (width(second) > LABEL_FIT) second = "PG " + n;
-    if (width(second) > LABEL_FIT) second = n;
+    if (glyph_width(second) > LABEL_FIT) second = "PG " + n;
+    if (glyph_width(second) > LABEL_FIT) second = n;
     const std::string lines[2] = {"GO TO", second};
-    for (int l = 0; l < 2; ++l) {
-        int x = 0;
-        for (char c : lines[l]) {
-            const uint8_t* r = glyph(c);
-            if (!r) {
-                x += 3;  /* a space */
-                continue;
-            }
-            for (int y = 0; y < 7; ++y)
-                for (int b = 0; b < 5; ++b)
-                    if (r[y] >> (4 - b) & 1 && x + b < LABEL_W) px[l * 8 + y][x + b] = (uint8_t)ink;
-            x += 6;
-        }
-    }
-    uint16_t words[LABEL_H * LABEL_W / 4];
-    for (int y = 0; y < LABEL_H; ++y)
-        for (int w = 0; w < LABEL_W / 4; ++w)
-            words[y * (LABEL_W / 4) + w] = (uint16_t)(px[y][4 * w] | px[y][4 * w + 1] << 4 | px[y][4 * w + 2] << 8 |
-                                                      px[y][4 * w + 3] << 12);
-    psx_mod_vram_write(TEXT_VRAM_X + LABEL_U / 4, TEXT_VRAM_Y + (uint32_t)v, LABEL_W / 4, LABEL_H, words);
+    glyph_lines(lines, 2, LABEL_U, v, LABEL_W, LABEL_H);
     if (frame) {  /* the 24x20 cursor texture's left 21 px, then its right 19 */
         g.rect_ft4(fx - 1 - 0xA0, fy - 0x78, 21, 0x14, 0, 0xE8, 0x18, 0x7DC7, z);
         g.rect_ft4(fx + 20 - 0xA0, fy - 0x78, 19, 0x14, 5, 0xE8, 0x18, 0x7DC7, z);

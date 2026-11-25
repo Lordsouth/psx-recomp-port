@@ -528,12 +528,30 @@ number, only keys.
   Keep the `.bak`, `.unreadable` and `.slot<N>.toml` files with the card.
 - **A pack the port cannot read.** A file in a pack that cannot be opened, or a folder that cannot be listed (another
   program holding it, say), refuses that pack only: the mod report names it and the other packs load.
+- **Moves learned past the stock grid** (the Tech screen's page 2 and up, see Moves below) do not fit on the card,
+  which holds the stock techniques' bits only, so the record keeps them by key: `moves_learned = ["<pack> <name>
+  <name>..."]`, one string per pack, for `<pack>:move/<name>`. A record holding one is `format = 4` (older ports read
+  only records without it). Loaded without that pack, the save loads, its moves stay in the record and the next save
+  carries them, so they come back with the pack.
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each
   selection of mods and packs has its own slots. Memory cards are not affected.
 - **Save converters** are a general mechanism. The first is 1.5's (part 6). A pack version that renames keys ships a
   rename map, and old saves follow it.
+
+## Moves on the Tech screen — the pages built; adding moves planned (the moves part)
+
+- **Page 1 is the stock grid:** the 58 stock techniques at their stock places (`stock:move/<name>`, ids 0-57, the
+  Appendix), equipped and learned as in the stock game.
+- **The move list** the screen pages through holds those 58; the moves part adds moves to it, after them. Until a move
+  is added there is one page and no page label: the screen is the stock one.
+- **Pages 2 and up** appear once the list holds an added move, laid out as Digimon World 1.5's second page: the same
+  8x7 grid, each move on the row of its element, filling that row left to right in list order, eight to a row, the
+  rest on the next page. A "PAGE n" label under "Techs" turns them: Left from the first column selects it, X turns the
+  page, Right goes back to the grid.
+- **Learned** added moves show their element's icon and are saved by key in the content record (Saves above).
+  Equipping one is refused until it has battle data (the moves part).
 
 ## Pack variables — built in Part 1; used by content from parts 7-8
 

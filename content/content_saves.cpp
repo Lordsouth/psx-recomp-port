@@ -257,9 +257,9 @@ std::vector<Entry> read_only_entries(const std::string& path) {
     return out;
 }
 
-/* The stamped entry's raised strings, from the record of the card the stamp names (this card's, as read: es; the
- * other card's read only), record then .bak. */
-std::vector<std::string> stamped_raised(const std::vector<Entry>& es, const std::string& path, int card) {
+/* The stamped entry, from the record of the card the stamp names (this card's, as read: es; the other card's read
+ * only), record then .bak: its raised and learned strings. Empty when there is no stamp or no such entry (said). */
+Entry stamped_entry(const std::vector<Entry>& es, const std::string& path, int card) {
     const uint32_t w = psx_mod_read_word(STAMP);
     if (!(w & 1)) return {};
     const int scard = (int)(w >> 8 & 0xFF);
@@ -270,11 +270,36 @@ std::vector<std::string> stamped_raised(const std::vector<Entry>& es, const std:
     std::string err;
     if (content_record_lookup(spath, scard == card ? es : other, (int)(w >> 16 & 0xFF), psx_mod_read_word(STAMP + 4),
                               psx_mod_read_word(STAMP + 8), &got, &bak, &err))
-        return got.raised;
+        return got;
     say("WARNING: the record entry this game came from is no longer in " + (spath.empty() ? "memory card " +
         std::to_string(scard + 1) + "'s record" : spath) + (err.empty() ? "" : " (" + err + ")") +
-        ": raised Digimon of packs not loaded are not carried into this save");
+        ": raised Digimon and learned moves of packs not loaded are not carried into this save");
     return {};
+}
+
+/* "<pack> <name> <name>..." strings of keys "<pack>:<type>/<name>", one per pack, in pack order. */
+std::map<std::string, std::string> by_pack(const std::vector<std::string>& keys) {
+    std::map<std::string, std::string> out;
+    for (const std::string& k : keys) {
+        const size_t colon = k.find(':'), slash = k.find('/');
+        std::string& s = out[k.substr(0, colon)];
+        s += (s.empty() ? k.substr(0, colon) : std::string()) + " " + k.substr(slash + 1);
+    }
+    return out;
+}
+
+/* A list's strings, the first CONTENT_RECORD_RAISED_MAX (256 packs: more than one record list holds) with an ERROR. */
+std::vector<std::string> capped(const std::map<std::string, std::string>& m, int slot, const char* what,
+                                const char* counter) {
+    std::vector<std::string> out;
+    for (const auto& kv : m) out.push_back(kv.second);
+    if (out.size() > (size_t)CONTENT_RECORD_RAISED_MAX) {
+        say("ERROR: slot " + std::to_string(slot) + "'s save has " + what + " of " + std::to_string(out.size()) +
+            " packs; the record keeps the first " + std::to_string(CONTENT_RECORD_RAISED_MAX) + " by pack id");
+        psx_mod_counter_add(counter, 1);
+        out.resize((size_t)CONTENT_RECORD_RAISED_MAX);
+    }
+    return out;
 }
 
 /* A move slot as the record holds it, before it goes into guest memory: an index into a move list (0x2E..0x3D) or
@@ -447,28 +472,25 @@ void content_save_record(uint32_t ra) {
     const std::string path = record_path(card);
     const Record rec = read_record(path);
     const std::vector<Entry>& all = rec.entries;
-    /* Raised: one string per pack from the arena's set, and the strings of packs this session cannot set (missing,
-     * or stock with no disc catalog) carried from the entry of the save this game came from (the stamp). */
-    std::map<std::string, std::string> raised;
-    for (const std::string& k : dw_content_raised_keys()) {
-        const size_t colon = k.find(':'), slash = k.find('/');
-        std::string& s = raised[k.substr(0, colon)];
-        s += (s.empty() ? k.substr(0, colon) : std::string()) + " " + k.substr(slash + 1);
-    }
-    if (rec.ok)
-        for (const std::string& s : stamped_raised(all, path, card)) {
+    /* Raised and learned: one string per pack from the arena's sets, and the strings of packs this session cannot set
+     * carried from the entry of the save this game came from (the stamp): for raised a missing pack, or stock with no
+     * disc catalog; for learned a pack with no move past 63 in this session (missing, or adding none). */
+    std::map<std::string, std::string> raised = by_pack(dw_content_raised_keys());
+    std::map<std::string, std::string> learned = by_pack(dw_content_learned_keys());
+    if (rec.ok) {
+        const Entry st = stamped_entry(all, path, card);
+        for (const std::string& s : st.raised) {
             const std::string pack = s.substr(0, s.find(' '));
             if (!raised.count(pack) && (pack == "stock" ? g_reg->stock.digimon.empty() : !pack_index(pack)))
                 raised[pack] = s;
         }
-    for (const auto& kv : raised) e.raised.push_back(kv.second);
-    if (e.raised.size() > (size_t)CONTENT_RECORD_RAISED_MAX) {  /* 256 packs: more than one record list holds */
-        say("ERROR: slot " + std::to_string(e.slot) + "'s save has raised Digimon of " +
-            std::to_string(e.raised.size()) + " packs; the record keeps the first " +
-            std::to_string(CONTENT_RECORD_RAISED_MAX) + " by pack id");
-        psx_mod_counter_add("content.save.raised_over_limit", 1);
-        e.raised.resize((size_t)CONTENT_RECORD_RAISED_MAX);
+        for (const std::string& s : st.moves_learned) {
+            const std::string pack = s.substr(0, s.find(' '));
+            if (!learned.count(pack) && !dw_content_moves_of_pack(pack)) learned[pack] = s;
+        }
     }
+    e.raised = capped(raised, e.slot, "raised Digimon", "content.save.raised_over_limit");
+    e.moves_learned = capped(learned, e.slot, "learned moves", "content.save.learned_over_limit");
     const bool had = std::any_of(all.begin(), all.end(), [&](const Entry& x) { return x.slot == e.slot; });
     if (rec.ok && e.empty() && !had) return;  /* nothing the stock card cannot say, nothing said before: no record */
     if (!rec.ok) {  /* never written over: the other slots' keys are in it. This save's go to a file of their own */
@@ -498,7 +520,8 @@ void content_save_record(uint32_t ra) {
     if (!e.pstat4.key.empty()) what += " pstat 4 " + e.pstat4.key + ";";
     if (!e.pstat5.key.empty()) what += " pstat 5 " + e.pstat5.key + ";";
     if (!e.regs.empty()) what += " " + std::to_string(e.regs.size()) + " registrations;";
-    what += " " + std::to_string(e.vars.size()) + " variables; raised of " + std::to_string(e.raised.size()) + " packs";
+    what += " " + std::to_string(e.vars.size()) + " variables; raised of " + std::to_string(e.raised.size()) +
+            " packs; learned moves of " + std::to_string(e.moves_learned.size()) + " packs";
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)e.checksum);
     std::string why;
@@ -568,6 +591,7 @@ void content_load_restore(uint32_t p) {
     g_refusing = g_error_menu = false;
     vars_clear();  /* a new game or another save: only this save's variables and raised keys */
     dw_content_raised_clear();
+    dw_content_learned_clear();
     stamp_clear();  /* a new game, or a save with no entry, came from no entry */
     if (p != S0 && p != S1) return;
     const int slot = (int)psx_mod_read_word(MEMORY_CARD_SLOT);
@@ -661,12 +685,29 @@ void content_load_restore(uint32_t p) {
                 "this session" + (pack == "stock" || pack_index(pack) ? "" : " (the pack is not loaded: carried into "
                 "the next save)"));
     }
+    /* Learned moves past 63, the same way: a pack with no such move in this session keeps its string in the record. */
+    uint32_t learned = 0, learned_kept = 0;
+    for (const std::string& r : e->moves_learned) {
+        std::istringstream in(r);
+        std::string pack, name;
+        uint32_t unset = 0;
+        in >> pack;
+        while (in >> name) {
+            const bool set = dw_content_learn_key(pack + ":move/" + name);
+            learned += set, unset += !set;
+        }
+        learned_kept += unset;
+        if (unset)
+            say("WARNING: " + std::to_string(unset) + " learned moves of " + pack + " are not set: no such move in "
+                "this session" + (dw_content_moves_of_pack(pack) ? "" : " (carried into the next save)"));
+    }
     stamp_set(card_now(), *e);
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)checksum);
     say("loaded slot " + std::to_string(slot) + " (checksum " + cs +
         (from_bak ? "; its entry from the record's backup" : "") + "):" + done + " " + std::to_string(n) +
         " variables; " + std::to_string(raised) + " raised (" + std::to_string(kept) + " kept); " +
+        std::to_string(learned) + " learned moves (" + std::to_string(learned_kept) + " kept); " +
         std::to_string(e->regs.size()) + " registrations keep their stand-ins until Versus mode reads "
         "them");
     psx_mod_counter_add("content.save.loaded", 1);

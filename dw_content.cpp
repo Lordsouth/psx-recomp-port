@@ -57,6 +57,8 @@ extern "C" int dw15_live;                /* dw_dw15.c */
 extern "C" int dw_roster_write_rows(void);  /* dw_roster.c: 1 when the roster's patches applied and its rows went in */
 extern "C" int dw_roster_active(void);      /* dw_roster.c: the roster's patches applied, so its save hooks run */
 std::string dw_chart_command(const std::string& verb, std::istringstream& in);  /* dw_chart.cpp: `content chart` */
+std::string dw_moves_command(const std::string& verb);  /* dw_moves.cpp: `content moves` */
+void dw_moves_tick(struct CPUState* cpu);               /* dw_moves.cpp: its oracle, at tickConditions' entry */
 bool dw_content_has_disc_art(int species);  /* below: the chart's disc art predicate (content_chart.h ChartInputs) */
 
 namespace {
@@ -681,6 +683,7 @@ void fill() {
     /* The tables and the slots: a fill (boot, or a block from another pack set) starts with nothing bound. */
     for (uint32_t o = 0; o < CONTENT_OFF_REGISTRY_HASH; o += 4) psx_mod_write_word(A + o, 0);
     raised_clear(true);  /* the pack bits name this pack set's entries; stock 63-65 stay the save's */
+    dw_content_learned_clear();  /* its bits name this pack set's moves */
 #define EXE_TABLE(T, rows) copy_guest(A + CONTENT_OFF_##T, CONTENT_SRC_##T, (rows) * CONTENT_STRIDE_##T)
     EXE_TABLE(EVO_REQ, CONTENT_N_STOCK);
     EXE_TABLE(RAISE, CONTENT_N_STOCK);
@@ -1118,6 +1121,7 @@ void unlay_stock_rows(Laid* l) {
 void evo_tick(struct CPUState* cpu, uint32_t) {
     if (!g_active || !g_filled) return;
     DW_HOOK_COUNT("content.hook.tickConditions");  /* which backend runs tickConditions (verify_content.py) */
+    dw_moves_tick(cpu);  /* `content moves oracle`, when queued */
     std::vector<uint8_t> q;
     {
         std::lock_guard<std::mutex> lock(g_evo_mu);
@@ -1294,6 +1298,8 @@ int content_command(const char* args, char* reply, int cap) {
             out = evo_command(arg);
         } else if (verb == "chart") {  /* the native chart's layout and state (dw_chart.cpp) */
             out = dw_chart_command(arg, in);
+        } else if (verb == "moves") {  /* the Tech screen's list and state, the oracle (dw_moves.cpp) */
+            out = dw_moves_command(arg);
         } else if (verb == "save" && arg == "log") {
             std::string from;
             in >> from;
@@ -1310,7 +1316,7 @@ int content_command(const char* args, char* reply, int cap) {
             }
         } else {
             out = "usage: report [from] | keys [from] | get <key> | raised <species | key | guest [species]> | "
-                  "evo [+<states> | run | @<from>] | chart [detail <key>] | "
+                  "evo [+<states> | run | @<from>] | chart [detail <key>] | moves [oracle | result] | "
                   "slot [bind <key>... | place <stock type> <key> | place off | log [from]] | "
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set]\n";
         }

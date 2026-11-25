@@ -47,6 +47,9 @@ PARTNER_BUFFER = 0x18800                         # the largest model the partner
 # content_registry.h's CONTENT_LAUNCH_MAX_PACKS x CONTENT_PACK_MAX_FOLDERS entries load; dw_content.cpp asserts it),
 # then stock 63-65. A load-time limit, the same block for every pack set.
 RAISED_BITS = 1 + 64 * 256 + 3
+# The per-save learned moves past the card's 64 bits (dw_moves.cpp): bit i is move-list index 64 + i, one bit for every
+# entry a launch can load (each could be a move), the same bound as the raised set; dw_moves.cpp asserts it.
+LEARNED_BITS = 64 * 256
 
 # ---- the layout -------------------------------------------------------------------------------------------------
 # (name, row bytes, rows). The roster's small tables come first, below 0x8000, so their %hi stays 0x9F00: the roster's
@@ -75,6 +78,8 @@ REST = [
     ("RAISED_SET", 1, (RAISED_BITS + 7) // 8),     # Part 2 Task 3: last, so no offset before it moves
     ("SAVE_STAMP", 4, 4),             # the loaded save's record identity (content_saves.cpp): flags, checksum, payload
     ("CHART_STATE", 32, 1),           # Part 2 Task 4 (dw_chart.cpp): u16 page, u16 detail page, +8 a name for drawString
+    ("LEARNED_EXTRA", 1, LEARNED_BITS // 8),   # Part 2 Task 7 (dw_moves.cpp): learned moves 64 and up, one bit each
+    ("MOVE_STATE", 16, 1),            # Part 2 Task 7 (dw_moves.cpp): u16 Tech page, i16 the row the page label left
 ]
 
 
@@ -159,9 +164,10 @@ WANT = {
 # Of those, the sites inside EXCLUDE: {(image, table): sites}. The four choosers hold 15 EVO_REQ and 3 EVO_PATHS sites;
 # the native chart's three functions hold the other 6 path sites and 2 DIGIMON_DATA sites (the detail box's level and
 # name); they held all 7 EVO_CHART_BOXES sites too, so that table is no longer relocated (Part 2 Task 4: the chart reads
-# the stock table, whose 61 rows nothing writes). getOriginalType holds the one ORIGINAL_TYPES site.
+# the stock table, whose 61 rows nothing writes). getOriginalType holds the one ORIGINAL_TYPES site. The Tech screen's
+# equipMove (3) and renderDigimonMoveBox (1) hold the other 4 DIGIMON_DATA sites (the partner's move list).
 WANT_EXCLUDED = {("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 9, ("EXE", "ORIGINAL_TYPES"): 1,
-                 ("EXE", "DIGIMON_DATA"): 2}
+                 ("EXE", "DIGIMON_DATA"): 6}
 
 # Functions a native replacement has taken over (main executable; decomp symbols): [(name, task, why)]. A function's
 # retargets are excluded only in the commit that replaces it, which adds it here and its sites to WANT_EXCLUDED:
@@ -173,7 +179,10 @@ WANT_EXCLUDED = {("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 9, ("EXE", 
 #           tickPlayerMenu read the arena's paths and names and the stock EVO_CHART_BOXES themselves; a declined call,
 #           which happens only when dw.content is inert, runs the stock bodies on the stock tables). The other two read
 #           only EVO_CHART_BOXES, which is no longer relocated, so nothing is excluded there; check_hooked still
-#           guards all three. The model and texture loaders are not replaced: their
+#           guards all three.
+#   Part 2 Task 7: the Tech screen's equipMove and renderDigimonMoveBox (done: dw_moves.cpp's overrides read the
+#           partner's move list from the arena's DIGIMON_DATA; declined only when dw.content is inert). The other five
+#           functions dw_moves.cpp overrides hold no relocated site. The model and texture loaders are not replaced: their
 #           unpatched callees that read (readFile, lookupFileSize, readFileSectors, addFileReadRequestPath) are
 #           overridden instead, so loadMMD, loadMMDAsync, applyMMD and getEntityModelComponent keep their retargets.
 # THE INVARIANT (dw_evolution.c:29-31) is asserted against whatever the list holds: no patch lands inside one.
@@ -186,6 +195,8 @@ EXCLUDE = [
     ("getChampionEvolutionTarget", 6, CHOOSERS),
     ("getOriginalType", 8, "content_assets.cpp: an override answers bound slot values"),
     ("renderEvoChartDetail", 4, CHART),
+    ("equipMove", 7, "dw_moves.cpp: the Tech screen, a dw.content function override (Part 2)"),
+    ("renderDigimonMoveBox", 7, "dw_moves.cpp: the Tech screen, a dw.content function override (Part 2)"),
 ]
 
 # Species ceilings (docs/investigations/2026-11-22-dw15-digimon-import.md, "Byte-size assumptions"): {va: stock word}.
