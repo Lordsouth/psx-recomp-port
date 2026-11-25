@@ -2083,9 +2083,9 @@ before this one.
   `MOVE_SELECT_BOX_Y` (`0x80134D38`) 0x6F-0xC9 in steps of 0xF (7 rows, one per element); X equips or unequips, Square
   opens Tech help (`MENU_STATE` 7) (`src/main/game_menu.c:1740-1806`) [decomp]. On 1.5 the grid has the cursor at
   `MENU_STATE` 6 and Right stops at column 8 (0xF1) [run]. The cursor frame is 16x16 px at (box x + 1, box y) [run,
-  read from frames]. `PLAYTIME_FRAMES` keeps counting with the Tech grid up (about 3.5 a harness step, 2258 to 2290
-  over one 40-step capture), so the learned icons' blink (`% 20 < 10`, `renderDigimonMoveBox`) runs there [run
-  2026-11-25].
+  read from frames]. `PLAYTIME_FRAMES` keeps counting with the Tech grid up, about one tick per 3 display frames
+  (the 20 Hz tick), so the learned icons' blink (`% 20 < 10`, `renderDigimonMoveBox`) runs there [run 2026-11-25,
+  Save Anywhere on, no other mods].
 - **1.5 adds a page label**, "Page n", under the "Techs" heading at the left (text at (18, 119)-(61, 129), in the
   heading's yellow); while selected the grid frame goes away and the label blinks white and yellow [run, read from
   frames]. Left from column 1 puts the cursor on it: `MOVE_SELECT_BOX` reads (-71, 166), and the row it came from is
