@@ -2800,18 +2800,21 @@ def raised_cross(a):
             return slot_finish(r, "raised_cross")
         f.enter()
         v = bind(r, [TESTER])[TESTER]
+        # With the roster on, Panjyamon is a roster species whose flag is the roster's trigger on the card, not the
+        # per-save set (docs/INTERNALS.md 3.6, "Raised flags"), so the record lists only the pack keys.
+        stock = set() if a.roster else {STOCK_63}
         check(force(g, PANJYAMON) and force(g, v) and force(g, GREYMON), "Panjyamon, the tester (%s), then Greymon "
               "(%d)" % (v, g.partner_type))
         save_anywhere(r)
         a_keys = raised_keys(newest_entry(r.cards))
-        check(a_keys == {TESTER, STOCK_63}, "save A lists the tester and Panjyamon (%s)" % sorted(a_keys))
+        check(a_keys == {TESTER} | stock, "save A lists the tester and Panjyamon (%s)" % sorted(a_keys))
         shutil.rmtree(cards_a, ignore_errors=True)
         shutil.copytree(r.cards, cards_a)
         w = bind(r, [other])[other]
         check(force(g, w) and force(g, GREYMON), "dw.two's Digimon (%s), then Greymon (%d)" % (w, g.partner_type))
         save_anywhere(r)
         b_keys = raised_keys(newest_entry(r.cards))
-        check(b_keys == {TESTER, STOCK_63, other}, "save B adds dw.two's Digimon (%s)" % sorted(b_keys))
+        check(b_keys == {TESTER, other} | stock, "save B adds dw.two's Digimon (%s)" % sorted(b_keys))
         cards_b = r.cards
         r.cards = cards_a                                           # the next session plays the copy
         r = repack(r, a, "raised_cross_a", SAVE_ANYWHERE, {}, 1)
@@ -2838,7 +2841,7 @@ def raised_cross(a):
         g.advance(120)
         s0, _rec = save_anywhere(r)
         e = newest_entry(r.cards)
-        check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and raised_keys(e) == {TESTER, STOCK_63},
+        check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and raised_keys(e) == {TESTER} | stock,
               "saved from A's state: the tester and Panjyamon, not dw.two's Digimon (%s)" % e.get("raised"))
         c0 = r.counters().get("content.savestate_other_packs", 0)
         g.d.write_bytes(bytes(32), ARENA + L["CONTENT_OFF_REGISTRY_HASH"])
