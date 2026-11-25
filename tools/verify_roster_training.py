@@ -116,7 +116,18 @@ def fresh(g):
 
 
 def force(g, target):
-    """Setup only: the evolution sequence with the target supplied (as tools/dwtest.py does)."""
+    """Setup only: the evolution sequence with the target supplied (as tools/dwtest.py does). Refused (False, said)
+    unless the game is idle: poking tamer 6 / partner 13 over a running training session or an unfinished evolution
+    orphans the evolution and leaves a stale EVL object, which later sends the guest to PC 0
+    (.superpowers/sdd/2026-11-24-chart-and-move-pages/crash-114-report.md)."""
+    for _ in range(10):                                # a moment to settle, no input
+        if idle(g):
+            break
+        g.advance(30)
+    if not idle(g):
+        print("force(%d): refused, the game is not idle (tamer_state %d, partner_state %d)"
+              % (target, g.tamer_state, g.partner_state), flush=True)
+        return False
     fresh(g)
     if g.script_sync_bit == 0:
         g.set("script_sync_bit", 1)
@@ -130,7 +141,10 @@ def force(g, target):
     for _ in range(60):
         if idle(g):
             break
-        g.route("4:cross,30:none")
+        if g.tamer_state == 20:                        # the award box an evolution can put up waits for CROSS
+            g.route("4:cross,30:none")
+        else:                                          # any other CROSS on a training sign starts a session
+            g.advance(30)
     g.advance(120)
     return g.partner_type == target and idle(g)
 
@@ -194,7 +208,7 @@ def main():
         ov, blk = OFFENSE_MAPS[row], BLOCK[OFFENSE_MAPS[row]]
         if want and g.partner_type != want and not force(g, want):
             check(False, "map %d: could not set up partner type %d (is %d)" % (row, want, g.partner_type))
-            return
+            return False                               # the game may not be idle: main() stops the plan
         ptype = g.partner_type
         name = g.digimon_record(ptype)["name"]
         tag = "map %d %s, %s (type %d)" % (row, ov, name, ptype)
@@ -281,8 +295,11 @@ def main():
                      % ("off" if a.no_roster else "on", struct.unpack("<I", g.d.read(ROSTER_DETECT, 4))[0])):
             return 2
         print("card partner: type %d %s" % (g.partner_type, g.digimon_record(g.partner_type)["name"]), flush=True)
-        for row, t in plan:
-            session(row, t)
+        for i, (row, t) in enumerate(plan):
+            if session(row, t) is False:
+                check(False, "plan stopped after the failed setup: %d row(s) not run %s" % (len(plan) - i - 1,
+                                                                                         plan[i + 1:]))
+                break
         rc = 3 if fails else 0
     finally:
         g.shutdown()
