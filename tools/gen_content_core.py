@@ -73,6 +73,7 @@ REST = [
     ("EVL_SHARDS", PARTNER_BUFFER * 6 // 8, 1),   # see shard_bound()
     ("RAISED_SET", 1, (RAISED_BITS + 7) // 8),     # Part 2 Task 3: last, so no offset before it moves
     ("SAVE_STAMP", 4, 4),             # the loaded save's record identity (content_saves.cpp): flags, checksum, payload
+    ("CHART_STATE", 32, 1),           # Part 2 Task 4 (dw_chart.cpp): u8 page, u8 detail page, then a name for drawString
 ]
 
 
@@ -156,26 +157,34 @@ WANT = {
     ("TRN", "TRAIN_ANIM"): 5, ("TRN2", "TRN2_ANIM"): 3, ("STD", "STD_GLYPH"): 6, ("STD", "STD_ICONS"): 4,
 }
 # Of those, the sites inside EXCLUDE: {(image, table): sites}. The four choosers hold 15 EVO_REQ and 3 EVO_PATHS sites;
-# the stock chart's other 6 path sites stay retargeted to the stock-format copy (Ruling B). getOriginalType holds the
-# one ORIGINAL_TYPES site.
-WANT_EXCLUDED = {("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 3, ("EXE", "ORIGINAL_TYPES"): 1}
+# the native chart's three functions hold the other 6 path sites, all 7 EVOCHART sites and 2 DIGIMON_DATA sites (the
+# detail box's level and name). getOriginalType holds the one ORIGINAL_TYPES site.
+WANT_EXCLUDED = {("EXE", "EVO_REQ"): 15, ("EXE", "EVO_PATHS_STOCK"): 9, ("EXE", "ORIGINAL_TYPES"): 1,
+                 ("EXE", "EVOCHART"): 7, ("EXE", "DIGIMON_DATA"): 2}
 
 # Functions a native replacement has taken over (main executable; decomp symbols): [(name, task, why)]. A function's
 # retargets are excluded only in the commit that replaces it, which adds it here and its sites to WANT_EXCLUDED:
 #   Task 6: the four evolution choosers (done: dw_evolution.c's function overrides read the arena themselves)
 #   Task 8: getOriginalType (done: content_assets.cpp's override answers a bound slot value and declines every other,
 #           so the stock body runs on the stock table, whose rows are the arena's: the fill copies them from there and
-#           nothing writes ORIGINAL_TYPES rows 0-179 after). The model and texture loaders are not replaced: their
+#           nothing writes ORIGINAL_TYPES rows 0-179 after).
+#   Part 2 Task 4: the chart, renderEvoChartView, renderEvoChartDetail and tickPlayerMenu (done: dw_chart.cpp's
+#           overrides read the stock EVO_CHART_BOXES and the arena's paths and names themselves; a declined call, which
+#           happens only when dw.content is inert, runs the stock bodies on the stock tables). The model and texture loaders are not replaced: their
 #           unpatched callees that read (readFile, lookupFileSize, readFileSectors, addFileReadRequestPath) are
 #           overridden instead, so loadMMD, loadMMDAsync, applyMMD and getEntityModelComponent keep their retargets.
 # THE INVARIANT (dw_evolution.c:29-31) is asserted against whatever the list holds: no patch lands inside one.
 CHOOSERS = "dw_evolution.c: a dw.content function override reads the wide paths"
+CHART = "dw_chart.cpp: the native chart, a dw.content function override (Part 2)"
 EXCLUDE = [
     ("getFreshEvolutionTarget", 6, CHOOSERS),
     ("getInTrainingEvolutionTarget", 6, CHOOSERS),
     ("getRookieEvolutionTarget", 6, CHOOSERS),
     ("getChampionEvolutionTarget", 6, CHOOSERS),
     ("getOriginalType", 8, "content_assets.cpp: an override answers bound slot values"),
+    ("renderEvoChartView", 4, CHART),
+    ("renderEvoChartDetail", 4, CHART),
+    ("tickPlayerMenu", 4, CHART),
 ]
 
 # Species ceilings (docs/investigations/2026-11-22-dw15-digimon-import.md, "Byte-size assumptions"): {va: stock word}.

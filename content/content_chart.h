@@ -22,6 +22,7 @@ enum class ChartIcon { Stock, File, DiscArt, Placeholder };
 struct ChartBox {
     std::string key;
     int page, column, row;
+    int level;  /* 1 (Baby) .. 5 (Ultimate): the band it is drawn in */
     ChartIcon icon;
     std::string icon_ref; /* File: the file under the packs folder; Stock, DiscArt: "stock:texture/<name>"; else "" */
 };

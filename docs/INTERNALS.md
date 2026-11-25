@@ -2123,6 +2123,35 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - `ChartInputs.raised` is asked only for stock 62-65 with the roster off; `disc_art` (Ruling R1) is injected and
   `--disc-art` feeds it in the test build until Task 5 reads the disc.
 
+#### The native chart (Part 2, Task 4)
+
+- `dw_chart.cpp`: function overrides `dw.content:chart_view`, `chart_detail` and `player_menu` on
+  `renderEvoChartView`, `renderEvoChartDetail` and `tickPlayerMenu` (guarded by their first four stock words, credit
+  `FO_CREDIT_SELF`). They decline only when dw.content is inert (1.5, another executable); the stock bodies then run on
+  the stock tables, since `gen_content_core.py` now `EXCLUDE`s all three (their 6 path, 7 `EVOCHART` and 2
+  `DIGIMON_DATA` sites: 30 patch words fewer). The roster's chart cursor patch (5 words in `tickPlayerMenu`) moved into
+  the port: an empty cell is no box there.
+- Drawing is the game's: `Guest::call` runs a guest function with arguments 5+ at `0x10($sp)` below the caller's stack
+  and RECTs in the 0x100 bytes above, as the game's own calls pass them. Page 1 repeats the stock body's calls in
+  order (OT order is pixel-visible), the 62nd off-screen box included (Ruling R8). The stock detail box calls
+  `renderString` with 8 arguments, so its `hasShadow` is the slot the last `renderBorderBox` left (0x87); the port
+  passes 0x87.
+- Pages 2+: `content_chart_layout` (now with each box's level) laid out as GAME.md 16.2: bands of 24 px a column plus
+  10, 3 px apart, centred; frames 6 px into a band, icons 3 px into a frame. The page button's "GO TO / PAGE n" is a
+  5x7 glyph set in the source, written into the text area (VRAM 704 + 192/4, 256 + 176; the detail box's at + 192)
+  with `psx_mod_vram_write` and drawn by `renderString`; its 38x20 frame is the cursor texture in two halves.
+- Detail box: the arena's stock-format path row slot for slot when packs add nothing and hide nothing; else the row's
+  ids then the registry's edges (`evolution.from`/`into` both ways), hidden ones dropped, centred on the stock slot
+  tables and paged by 5 and 6. A species whose own `from` row is empty (the roster's) lists the rows naming it.
+  Names: the arena row, or for a pack Digimon the registry's name written to `CHART_STATE` + 8 for `drawString`.
+- State: the arena's `CHART_STATE` (u8 page, u8 detail page); the cursor is the game's. The page resets where
+  `drawEvoChartStrings` resets the cursor (a new visit to the tab). A host layout cache is keyed on the registry hash,
+  the roster and the raised flags of 62-65, all guest state. `content chart [detail <key>]` prints the layout, page,
+  cursor and detail pages (tools/verify_chart.py `chart`).
+- `tickPlayerMenu`'s tab, Medal and Card branches are the decomp's but for Triangle's exit, which stores 4 (stock 6,
+  the same code; Save Anywhere uses 6). Save Anywhere's own patch of that store (0x800B95A4) is still needed under
+  1.5, where the override is not armed; it is THE INVARIANT's one open hit, left for a ruling (Task 4 report).
+
 ---
 
 ## 4. Mod packages

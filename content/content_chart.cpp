@@ -88,8 +88,8 @@ std::vector<ChartBox> content_chart_layout(const ContentRegistry& reg, const Cha
     std::vector<ChartBox> out;
     const StockCatalog& st = reg.stock;
     if (!have_disc(st)) return out;
-    const auto box = [&](const std::string& key, int species, int page, int column, int row) {
-        ChartBox b{key, page, column, row, ChartIcon::Placeholder, ""};
+    const auto box = [&](const std::string& key, int species, int page, int column, int row, int level) {
+        ChartBox b{key, page, column, row, level, ChartIcon::Placeholder, ""};
         b.icon = icon_of(reg, key, species, in, &b.icon_ref);
         out.push_back(b);
     };
@@ -97,7 +97,8 @@ std::vector<ChartBox> content_chart_layout(const ContentRegistry& reg, const Cha
         const std::string key = STOCK_DIGIMON + st.digimon[s];
         int column, row;
         stock_cell(st.chart_boxes[s - 1], &column, &row);
-        if (column >= 0 && !content_chart_hidden(reg, key)) box(key, s, 0, column, row);  /* no cell: lines warn */
+        if (column >= 0 && !content_chart_hidden(reg, key))  /* no cell: lines warn */
+            box(key, s, 0, column, row, level_of(reg, key, s));
     }
     std::vector<std::pair<std::string, int>> band[6];  /* by level: (key, stock species or -1) */
     const auto add = [&](const std::string& key, int species) {
@@ -117,7 +118,7 @@ std::vector<ChartBox> content_chart_layout(const ContentRegistry& reg, const Cha
         for (const auto& [key, species] : band[level]) {
             if (row == content_chart_rows(level, column)) ++column, row = 0;
             if (row == 0 && column == CHART_PAGE_COLUMNS) ++page, column = 0;
-            box(key, species, page, column, row++);
+            box(key, species, page, column, row++, level);
         }
         if (row) ++column;
     }

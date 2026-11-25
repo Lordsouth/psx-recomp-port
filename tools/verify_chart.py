@@ -14,21 +14,42 @@ Mode `discart` is the record of GAME.md 16.4: it reads the stock disc (read only
 16x16 bracket portraits (STDTIM.BIN), versus portraits (16TAISEN.TIM), flat sprites (ALLTIM.TIM) and card art
 (CARD.ALL). It writes nothing.
 
+Mode `parity` is Part 2's stock check of the native chart (Task 4; Ruling R3): with no packs it runs the same drive
+on a baseline build of the task's base commit (--base, build-p2-base) and on --build, roster off and then on: the
+chart tab, the cursor over page 1, detail boxes, the Medal and Card tabs and leaving the menu. Every capture is the
+set of distinct frames the display ring holds after the screen settles (the selected icon blinks), and the two builds'
+sets must be equal pixel for pixel (roster on: the page button's rect masked, since page 2 exists there). The menu
+state after each step must be equal too, and --build's three overrides must have handled the screen
+(content.chart.* counters). Frames are written under --out only, never into the repo (game data).
+
+Mode `chart` drives the native chart on --build with the Expanded Roster and packs/dw.test plus a chart pack written
+at run time (dw.charttest: a Digimon with seven evolutions, one hiding a raised stock Digimon), in cases `pages`,
+`hidden_raised`, `detail_pages`, `savestate`, and `stock_63_65` (roster off, no packs: Gigadramon raised -> page 2).
+The in-game layout is read with `content chart`, and placement is checked against content_check's.
+
     py -3.12 tools/verify_chart.py --mode measure15 --seed <card dir> --out <scratch dir> --port 10110
     py -3.12 tools/verify_chart.py --mode discart --bin "disc/Digimon World (USA).bin"
+    py -3.12 tools/verify_chart.py --mode parity --build <abs build> --base <abs build-p2-base> --seed <cards> \
+        --out <scratch> --port 10550
+    py -3.12 tools/verify_chart.py --mode chart --build <abs build> --seed <cards> --out <scratch> --port 10560
 """
 import argparse
+import hashlib
 import json
 import os
+import re
 import shutil
 import struct
+import subprocess
 import sys
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
 from field_drive import Field  # noqa: E402
 from extract_disc_file import parse_record, read_extent, sector, walk  # noqa: E402
+from verify_evoguide import named  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GATE_EXE = 0x800ED2A0                     # 0x8013 stock, 0x801F on 1.5 (verify_evoguide.py)
@@ -50,15 +71,26 @@ STATE = 'format_version = 2\n\n[[feature]]\npackage_id = "dw.1_5"\nid = "dw15"\n
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", default="measure15", choices=("measure15", "discart"))
+    ap.add_argument("--mode", default="measure15", choices=("measure15", "discart", "parity", "chart"))
     ap.add_argument("--bin", default=os.path.join(ROOT, "disc", "Digimon World (USA).bin"))
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
+    ap.add_argument("--base", help="parity: the baseline build of the task's base commit (build-p2-base)")
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--port", type=int, default=10110)
+    ap.add_argument("--case", action="append", help="chart: run only these cases")
     ap.add_argument("--out", help="screenshots and the measured table; not inside the repo")
     a = ap.parse_args()
     if a.mode == "discart":
         return discart(a.bin)
+    if a.mode in ("parity", "chart"):
+        if not a.out:
+            ap.error("--out is required")
+        if not os.path.exists(os.path.join(a.seed, "card1.mcd")):
+            print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
+            return 2
+        if a.mode == "parity" and not a.base:
+            ap.error("--base is required for parity")
+        return parity(a) if a.mode == "parity" else chart(a)
     if not a.out:
         ap.error("--out is required for measure15")
     out = os.path.abspath(a.out)
@@ -268,6 +300,516 @@ def measure15(g, out, check):
     f0 = g.d.frame()
     time.sleep(2)
     check(g.d.frame() > f0 + 60, "the game runs on")
+
+
+# ---- parity and chart (Part 2, Task 4) ----------------------------------------------------------------------------
+TRIGGERS_STOCK = 0x801BDFCD               # triggers[100] on the stock executable (field_drive.TRIGGER_BASE)
+MENU_SUB, MEDAL_IDX, MEDAL_SEL, CARD_SEL = 0x80134D35, 0x80134D3D, 0x80134D3C, 0x80134D3E
+CHART_BOXES = 0x80124544                  # EVO_CHART_BOXES {i16 x, y; u8 u, v, clut, pad}, 61 rows
+ARENA = 0x9F000000
+BUTTON = (20, 197, 62, 221)               # the page button's frame and label, with a margin (GAME.md 16.2)
+COUNTERS = ("content.chart.view", "content.chart.detail", "content.chart.tick")
+ROSTER = ('\n[[package]]\nid = "dw.vanilla.roster"\nversion = "1.0.0"\n\n'
+          '[[feature]]\npackage_id = "dw.vanilla.roster"\nid = "roster"\nenabled = true\n')
+GIGADRAMON, AGUMON, KOROMON, GREYMON = 64, 3, 2, 12
+# Raised for the runs: icons across every column, the detail boxes' Digimon, and 62's off-screen draw (Ruling R8).
+# Not all 61: the game reacts to every page-1 Digimon raised with a scene that keeps the menu shut.
+RAISED = [1, 2, 3, 4, 8, 9, 12, 17, 18, 26, 31, 40, 45, 54, 57, 59, 60, 61, 62]
+
+
+def png_pixels(path):
+    """(w, h, RGB bytes) of the runtime's PNG (8-bit RGB, any row filter)."""
+    with open(path, "rb") as f:
+        b = f.read()
+    at, idat, w, h = 8, b"", 0, 0
+    while at < len(b):
+        n, kind = struct.unpack(">I4s", b[at:at + 8])
+        body = b[at + 8:at + 8 + n]
+        if kind == b"IHDR":
+            w, h, depth, color = struct.unpack(">IIBB", body[:10])
+            assert depth == 8 and color == 2, "not an 8-bit RGB png: %s" % path
+        elif kind == b"IDAT":
+            idat += body
+        at += 12 + n
+    raw, stride, out, prev = zlib.decompress(idat), w * 3, bytearray(), bytearray(w * 3)
+    for y in range(h):
+        ft, row = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride if ft else 0):
+            a, b, c = (row[i - 3] if i >= 3 else 0), prev[i], (prev[i - 3] if i >= 3 else 0)
+            if ft == 4:
+                p = a + b - c
+                a = a if abs(p - a) <= abs(p - b) and abs(p - a) <= abs(p - c) else b if abs(p - b) <= abs(p - c) else c
+            row[i] = (row[i] + {1: a, 2: b, 3: (a + b) // 2, 4: a}[ft]) & 255
+        out += row
+        prev = row
+    return w, h, bytes(out)
+
+
+def masked(w, h, px, rects):
+    if not rects:
+        return px
+    b = bytearray(px)
+    for x0, y0, x1, y1 in rects:
+        for y in range(max(0, y0), min(h, y1)):
+            b[(y * w + max(0, x0)) * 3:(y * w + min(w, x1)) * 3] = bytes(3 * (min(w, x1) - max(0, x0)))
+    return bytes(b)
+
+
+class Session:
+    """One game: the build, a state.toml body (restored after), fresh cards from the seed, the field entered."""
+
+    def __init__(self, a, build, name, state, check):
+        self.a, self.build, self.check = a, build, check
+        self.out = os.path.join(os.path.abspath(a.out), name)
+        shutil.rmtree(self.out, ignore_errors=True)
+        os.makedirs(os.path.join(self.out, "cards"))
+        for n in ("card1.mcd", "card2.mcd"):
+            if os.path.exists(os.path.join(a.seed, n)):
+                shutil.copy(os.path.join(a.seed, n), os.path.join(self.out, "cards", n))
+        self.state_path = os.path.join(build, "mods", "state.toml")
+        self.state_before = open(self.state_path, "rb").read()
+        with open(self.state_path, "w") as fh:
+            fh.write("format_version = 2\n" + state)
+        self.g = Game.launch(exe=os.path.join(build, "Digimon_World_Recompiled.exe"), port=a.port,
+                             memcard_dir=os.path.join(self.out, "cards"), extra_args=["--headless-opengl"],
+                             log_path=os.path.join(self.out, "game.log"),
+                             env={"PSX_OVERLAY_CAPTURES": os.path.join(self.out, "cap.json")})
+        a.port += 1
+        self.f = Field(self.g, check)
+
+    def close(self):
+        self.g.shutdown()
+        with open(self.state_path, "wb") as fh:
+            fh.write(self.state_before)
+
+    # -- the harness
+    def i8(self, at):
+        return struct.unpack("<b", self.g.d.read(at, 1))[0]
+
+    def i16(self, at):
+        return struct.unpack("<h", self.g.d.read(at, 2))[0]
+
+    def press(self, b, wait=20):
+        self.g.route("4:%s,%d:none" % (b, wait))
+
+    def cmd(self, args):
+        return named(self.g, "mod_cmd", name="content", args=args)["reply"]
+
+    def paged(self, args):
+        """A `content` reply longer than the 1 KiB a reply holds, read on by offset."""
+        text = ""
+        while True:
+            part = self.cmd("%s %d" % (args, len(text)))
+            if not part:
+                return text
+            text += part
+
+    def counters(self):
+        return {c["name"]: c["count"] for c in self.g.d.cmd("mod_counters")["counters"]}
+
+    def frames(self, name, rects=(), n=24):
+        """The distinct frames of the last n in the display ring, as {sha1 of the masked pixels: png path}."""
+        self.g.advance(40)
+        f0, got = self.g.d.frame(), {}
+        for k in range(2, 2 + n):
+            p = os.path.join(self.out, "%s_%02d.png" % (name, k))
+            try:
+                self.g.d.cmd("display_ring_get", frame=f0 - k, path=p)
+            except Exception:
+                continue
+            w, h, px = png_pixels(p)
+            got.setdefault(hashlib.sha1(masked(w, h, px, rects)).hexdigest(), p)
+        for p in {os.path.join(self.out, "%s_%02d.png" % (name, k)) for k in range(2, 2 + n)} - set(got.values()):
+            if os.path.exists(p):
+                os.remove(p)
+        return got
+
+    def menu_state(self):
+        return dict(menu=self.i8(MENU_STATE), sub=self.i8(MENU_SUB), player=self.i8(PLAYER_MENU),
+                    col=self.i16(CHART_COLUMN), row=self.i16(CHART_ROW), digimon=self.i16(CHART_DIGIMON),
+                    medal_idx=self.i8(MEDAL_IDX), medal_sel=self.i8(MEDAL_SEL), card=self.i8(CARD_SEL))
+
+    def field_menu_to(self, item):
+        self.press("triangle", 40)
+        for _ in range(8):
+            if self.i16(MENU_CURSOR) == item:
+                break
+            self.press("right")
+        self.press("cross", 40)
+
+    def open_chart(self):
+        self.field_menu_to(3)
+        self.press("right", 40)
+        self.check(self.i8(PLAYER_MENU) == 1 and self.i8(MENU_STATE) == 1, "the Chart tab is open")
+
+    def goto(self, col, row):
+        """The cursor to (col, row) on the current page, a press at a time, read back (a press can be missed). On the
+        page button (column 0, row 8) Up first: Left and Right turn the page there."""
+        for _ in range(60):
+            c, r = self.i16(CHART_COLUMN), self.i16(CHART_ROW)
+            if (c, r) == (col, row):
+                break
+            self.press("up" if (c, r) == (0, BUTTON_ROW) else "left" if c > col else "right" if c < col else
+                       "down" if r < row else "up", 10)
+        self.g.advance(10)
+
+    def raise_species(self, ids):
+        for s in ids:
+            self.f.set_trigger(0x200 + s)
+
+    def close_menu(self):
+        for _ in range(5):
+            self.press("triangle", 40)
+            if self.g.tamer_state == 0:
+                return True
+        return False
+
+
+def stock_cells(disc_bin):
+    """{species 1-61: (column, row)} from the disc's EVO_CHART_BOXES (game_menu.c:1969-1986)."""
+    from dw_tables import Disc
+    b = Disc(disc_bin).ex(CHART_BOXES, 61 * 8)
+    out = {}
+    for i in range(61):
+        x, y = struct.unpack_from("<hh", b, i * 8)
+        for c in range(9):
+            cx = c * 0x25 + 0x1C if c < 3 else (c - 3) * 0x18 + 0x8B if c < 7 else (c - 7) * 0x18 + 0xF8
+            if cx + 2 == x:
+                out[i + 1] = (c, (y - 0x2B) // 0x13)
+    return out
+
+
+def parity_drive(s, cells, rects, roster, shift):
+    """The same drive on either build: [(label, {frame hash: png}, menu state)]. shift: the base build with the roster
+    on selects the Digimon before the box under the cursor (the roster's old cursor patch advanced the table pointer
+    before its first compare), so its detail boxes are opened one box later, and its cursor steps are not compared."""
+    rec = []
+
+    def step(label, shot=True):
+        rec.append((label, s.frames(label, rects) if shot else {}, s.menu_state()))
+
+    s.f.enter()
+    s.raise_species(RAISED)
+    s.open_chart()
+    step("tab")
+    s.press("cross", 30)
+    step("cursor_0_0", shot=not roster)          # roster on: the base blinks the box before (above)
+    for b, label in (("down", "c0_r2"), ("down", "c0_r4"), ("right", "c1"), ("right", "c2"), ("down", "c2_d"),
+                     ("right", "c3"), ("right", "c4"), ("down", "c4_d"), ("down", "c4_dd"), ("right", "c5"),
+                     ("right", "c6"), ("right", "c7"), ("right", "c8"), ("down", "c8_d"), ("down", "c8_dd"),
+                     ("right", "c8_stop"), ("up", "c8_u")):
+        s.press(b)
+        step(label, shot=not roster)
+    for sp in (KOROMON, AGUMON, 4, 8, 18, 59, 60):  # holes, centred rows, row 59's -2 and 0
+        s.goto(*cells[sp + 1 if shift else sp])
+        s.press("cross", 40)
+        step("detail_%d" % sp)
+        s.press("triangle", 40)
+        step("closed_%d" % sp, shot=False)
+    s.press("triangle", 30)                       # the tab row, then the Medal and Card tabs
+    s.press("right", 40)
+    step("medal_tab")
+    s.press("cross", 30)
+    for b in ("right", "right", "down", "left", "down", "down", "up"):
+        s.press(b, 30)
+        step("medal_" + b)
+    s.press("triangle", 30)
+    s.press("right", 40)
+    step("card_tab")
+    s.press("cross", 30)
+    for b in ("right", "down", "right", "cross", "triangle", "down", "left"):
+        s.press(b, 40)
+        step("card_" + b)
+    if s.i8(MENU_STATE) >= 2:                     # the card grid: Triangle gives the tab row back
+        s.press("triangle", 30)
+    for b in ("left", "left", "left", "left"):
+        s.press(b, 40)
+    step("player_tab", shot=False)                # its partner model animates: the state only
+    s.press("triangle", 30)
+    s.g.advance(90)
+    rec.append(("closed", {}, dict(tri=struct.unpack("<i", s.g.d.read(TRI, 4))[0], tamer=s.g.tamer_state)))
+    return rec
+
+
+def parity(a):
+    fails = []
+
+    def check(cond, msg):
+        print(("PASS " if cond else "FAIL ") + msg, flush=True)
+        if not cond:
+            fails.append(msg)
+        return cond
+
+    for d in (a.build, a.base):
+        packs = os.path.join(d, "mods", "packs")
+        if os.path.isdir(packs) and os.listdir(packs):
+            raise SystemExit("parity needs an empty packs folder: %s" % packs)
+    cells = stock_cells(a.bin)
+    for roster in (False, True):
+        tag = "roster" if roster else "stock"
+        rects = [BUTTON] if roster else []
+        runs = {}
+        for which, build in (("base", a.base), ("new", a.build)):
+            s = Session(a, build, "parity_%s_%s" % (tag, which), ROSTER if roster else "", check)
+            try:
+                runs[which] = parity_drive(s, cells, rects, roster, roster and which == "base")
+                if which == "new":
+                    c = s.counters()
+                    check(all(c.get(k, 0) > 0 for k in COUNTERS),
+                          "%s: the native chart handled the screen: %s" % (tag, {k: c.get(k, 0) for k in COUNTERS}))
+            finally:
+                s.close()
+        past_cursor = False
+        for (label, fb, sb), (label2, fn, sn) in zip(runs["base"], runs["new"]):
+            assert label == label2
+            past_cursor = past_cursor or label.startswith("detail")
+            if fb or fn:
+                check(set(fb) == set(fn), "%s %s: the frames match the base build's (%d vs %d distinct)%s" % (
+                    tag, label, len(fb), len(fn), "" if set(fb) == set(fn) else
+                    " base %s new %s" % (sorted(fb.values())[:1], sorted(fn.values())[:1])))
+            if not (1 <= sb.get("digimon", 0) <= 61) or roster and not label.startswith("detail"):
+                sb, sn = dict(sb), dict(sn)         # no box: the base leaves 63 (roster off); roster on: shifted
+                sb.pop("digimon", None), sn.pop("digimon", None)
+            if roster and past_cursor:
+                sb, sn = dict(sb), dict(sn)         # the base's cursor is one box on (above)
+                for k in ("col", "row"):
+                    sb.pop(k, None), sn.pop(k, None)
+            if label == "closed":                   # stock leaves through Triangle state 6, the port through 4 (the
+                sb, sn = dict(sb), dict(sn)         # same code, game_menu.c:1372-1399); both are back at 0 by now
+            check(sb == sn, "%s %s: the menu state matches %s" % (tag, label, sb if sb == sn else "base %s new %s" % (sb, sn)))
+    print("RESULT chart parity: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
+    return 1 if fails else 0
+
+
+CHART_PACK = {
+    "pack.toml": 'format = 1\nid = "dw.charttest"\nname = "Chart test pack"\nversion = "1.0.0"\n'
+                 'author = "DigimonWorldVanilla"\ncontent_system = "1.0"\nload_after = ["dw.test"]\n\n'
+                 '[override."stock:digimon/agumon"]\nchart.hidden = true\n',
+    "digimon/wide/digimon.toml": None,      # the tester's file, renamed, with seven evolutions (built below)
+}
+WIDE = "dw.charttest:digimon/wide"
+WIDE_INTO = ["greymon", "tyrannomon", "meramon", "birdramon", "centarumon", "monochromon", "drimogemon"]
+
+
+def write_chart_pack(build):
+    root = os.path.join(build, "mods", "packs")
+    if os.path.isdir(root) and os.listdir(root):
+        raise SystemExit("the chart mode needs an empty packs folder: %s holds %s" % (root, os.listdir(root)))
+    shutil.copytree(os.path.join(ROOT, "packs", "dw.test"), os.path.join(root, "dw.test"))
+    pack = os.path.join(root, "dw.charttest")
+    tester = open(os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml")).read()
+    wide = tester.replace('name = "Tester"', 'name = "Wide"').replace(
+        'into = ["stock:digimon/greymon"]', "into = [%s]" % ", ".join('"stock:digimon/%s"' % n for n in WIDE_INTO))
+    assert wide != tester and "Wide" in wide
+    for rel, text in (("pack.toml", CHART_PACK["pack.toml"]), ("digimon/wide/digimon.toml", wide)):
+        os.makedirs(os.path.dirname(os.path.join(pack, rel)), exist_ok=True)
+        with open(os.path.join(pack, rel), "w") as fh:
+            fh.write(text)
+    return root
+
+
+def chart_lines(s):
+    """`content chart`: the head line {page, pages, col, row, key, dpage, dpages} and boxes [(page, col, row, key, raised)]."""
+    text = s.paged("chart")
+    head, boxes = {}, []
+    for ln in text.splitlines():
+        m = re.match(r"chart page (\d+) pages (\d+) cursor (-?\d+) (-?\d+) box (\S+) detail (\d+) (\d+)", ln)
+        if m:
+            head = dict(page=int(m[1]), pages=int(m[2]), col=int(m[3]), row=int(m[4]), key=m[5], dpage=int(m[6]),
+                        dpages=int(m[7]))
+        m = re.match(r"box (\d+) (\d+) (\d+) (\S+) (\d)", ln)
+        if m:
+            boxes.append((int(m[1]), int(m[2]), int(m[3]), m[4], int(m[5])))
+    return head, boxes
+
+
+def detail_lines(s, key):
+    """`content chart detail <key>`: [(from keys, into keys)] per detail page."""
+    out = []
+    for ln in s.paged("chart detail " + key).splitlines():
+        m = re.match(r"page \d+ from (\S*) into (\S*)", ln)
+        if m:
+            out.append(([k for k in m[1].split(",") if k], [k for k in m[2].split(",") if k]))
+    return out
+
+
+def chart(a):
+    fails = []
+
+    def check(cond, msg):
+        print(("PASS " if cond else "FAIL ") + msg, flush=True)
+        if not cond:
+            fails.append(msg)
+        return cond
+
+    cases = a.case or ["pages", "hidden_raised", "detail_pages", "savestate", "stock_63_65"]
+    cells = stock_cells(a.bin)
+    packs = None
+    try:
+        if set(cases) - {"stock_63_65"}:
+            packs = write_chart_pack(a.build)
+            want = subprocess.run([os.path.join(a.build, "content_check_test.exe"), "chart-layout", packs, "--roster",
+                                   "--disc", a.bin], capture_output=True, text=True).stdout
+            want = sorted(tuple(int(x) for x in ln.split()[:3]) + (ln.split()[3],) for ln in want.splitlines()
+                          if re.match(r"\d+ \d+ \d+ ", ln))
+            check(len(want) > 61 + 52, "content_check places %d boxes with the roster and the packs" % len(want))
+            s = Session(a, a.build, "chart_roster", ROSTER, check)
+            try:
+                s.f.enter()
+                s.raise_species(RAISED)
+                s.g.advance(10)
+                if "detail_pages" in cases:           # raised through the game's own call, in the field (tickConditions)
+                    v = re.search(r"bind \S+ -> (\d+)", s.cmd("slot bind " + WIDE) + (time.sleep(2) or "") + s.cmd("slot log"))
+                    check(v is not None, "the wide Digimon is bound to a slot")
+                    if v:
+                        s.cmd("raised guest set %s" % v.group(1))
+                        s.g.advance(60)
+                    check(s.cmd("raised " + WIDE).strip() == "1", "the wide Digimon is raised")
+                chart_roster_cases(s, cases, want, cells, check)
+            finally:
+                s.close()
+        if "stock_63_65" in cases:
+            if packs:
+                shutil.rmtree(packs, ignore_errors=True)
+                packs = None
+            s = Session(a, a.build, "chart_stock_63_65", "", check)
+            try:
+                s.f.enter()
+                head, boxes = chart_lines(s)
+                had = s.cmd("raised %d" % GIGADRAMON).strip() == "1"
+                check(head.get("pages") == (2 if had else 1), "roster off, no packs: %d page(s) before raising "
+                      "Gigadramon (raised already: %s): %s" % (2 if had else 1, had, head))
+                for sp in ("botamon", "koromon", "greymon"):   # nothing added: the stock row, slot for slot
+                    head1 = s.paged("chart detail stock:digimon/" + sp).splitlines()[0]
+                    check(head1 == "pages 1 verbatim", "roster off, no packs: %s's detail is its stock row (%s)" % (
+                        sp, head1))
+                s.cmd("raised guest set %d" % GIGADRAMON)  # the game's own call, in the field (tickConditions)
+                s.g.advance(60)
+                s.open_chart()
+                s.press("cross", 30)
+                head, boxes = chart_lines(s)
+                check(head.get("pages") == 2 and any(b[0] == 1 and b[3] == "stock:digimon/gigadramon" and b[4]
+                                                     for b in boxes),
+                      "Gigadramon raised: page 2 holds it, raised: %s" % [b for b in boxes if b[0] == 1])
+                s.goto(0, 6)
+                s.press("down")
+                head, _ = chart_lines(s)
+                check((head.get("col"), head.get("row")) == (0, BUTTON_ROW), "down past column 0 reaches the page "
+                      "button: %s" % head)
+                s.press("cross", 30)
+                head, _ = chart_lines(s)
+                check(head.get("page") == 1, "X on the button turns to page 2")
+                s.g.artifact_shot(os.path.join(s.out, "page2.png"))
+                s.press("up")
+                s.press("cross", 40)
+                check(s.i8(MENU_STATE) == 3, "X on page 2's Gigadramon opens its detail box")
+                s.g.artifact_shot(os.path.join(s.out, "page2_detail.png"))
+                s.press("triangle", 40)
+            finally:
+                s.close()
+    finally:
+        if packs:
+            shutil.rmtree(packs, ignore_errors=True)
+    print("RESULT chart chart: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
+    return 1 if fails else 0
+
+
+def chart_roster_cases(s, cases, want, cells, check):
+    s.open_chart()
+    s.press("cross", 30)
+    head, boxes = chart_lines(s)
+    pages = 1 + max(w[0] for w in want)
+    if "pages" in cases:
+        check(head.get("pages") == pages, "the chart has %d pages: %s" % (pages, head))
+        check(sorted(b[:4] for b in boxes) == want, "the game's boxes are content_check's (%d vs %d)" % (
+            len(boxes), len(want)))
+        s.goto(0, 6)
+        s.press("down")
+        head, _ = chart_lines(s)
+        check((head.get("col"), head.get("row")) == (0, BUTTON_ROW), "page 1: down past (0, 6) reaches the button")
+        seen = set()
+        for p in range(pages):
+            head, _ = chart_lines(s)
+            check(head.get("page") == p, "on page %d" % (p + 1))
+            s.g.artifact_shot(os.path.join(s.out, "page%d.png" % (p + 1)))
+            on = sorted(b for b in boxes if b[0] == p)
+            s.press("up")
+            for c in sorted({b[1] for b in on}):
+                rows = [b[2] for b in on if b[1] == c]
+                s.goto(c, 0)
+                for r in range(max(rows) + 1):
+                    h, _ = chart_lines(s)
+                    seen.add((p, h["col"], h["row"], h["key"]))
+                    s.press("down", 8)
+            want_p = {(b[0], b[1], b[2], b[3]) for b in on}
+            check(want_p <= seen, "page %d: the cursor reaches all %d boxes (missing %s)" % (
+                p + 1, len(want_p), sorted(want_p - seen)[:4]))
+            s.goto(0, max(b[2] for b in on if b[1] == 0))
+            s.press("down")
+            s.press("cross", 30)
+        head, _ = chart_lines(s)
+        check(head.get("page") == 0, "X on the last page's button wraps to page 1")
+        s.press("left", 30)
+        head, _ = chart_lines(s)
+        check(head.get("page") == pages - 1, "Left on the button turns back to page %d" % pages)
+        s.press("right", 30)
+        head, _ = chart_lines(s)
+        check(head.get("page") == 0, "Right on the button turns forward to page 1")
+    if "hidden_raised" in cases:
+        check(s.cmd("raised stock:digimon/agumon").strip() == "1", "Agumon is raised")
+        check(not any(b[3] == "stock:digimon/agumon" for b in boxes), "hidden Agumon has no box")
+        s.goto(*cells[AGUMON])
+        head, _ = chart_lines(s)
+        s.press("cross", 40)
+        check(s.i8(MENU_STATE) == 2 and head.get("key") == "-", "X on Agumon's empty box opens nothing: %s" % head)
+        s.g.artifact_shot(os.path.join(s.out, "hidden_agumon.png"))
+        d = detail_lines(s, "stock:digimon/koromon")
+        check(d and not any("stock:digimon/agumon" in f + i for f, i in d), "Koromon's detail leaves Agumon out: %s" % d)
+        d = detail_lines(s, "stock:digimon/greymon")
+        check(d and not any("stock:digimon/agumon" in f for f, i in d), "Greymon's detail leaves Agumon out: %s" % d)
+    if "detail_pages" in cases:
+        d = detail_lines(s, WIDE)
+        check(len(d) == 2 and len(d[0][1]) == 6 and len(d[1][1]) == 1 and
+              sorted(d[0][1] + d[1][1]) == sorted("stock:digimon/" + n for n in WIDE_INTO),
+              "the wide Digimon's 7 evolutions over 2 detail pages, 6 and 1, none cut: %s" % d)
+        head, boxes = chart_lines(s)
+        at = [b for b in boxes if b[3] == WIDE]
+        if check(at and at[0][4] == 1, "the wide Digimon is on the chart, raised: %s" % at):
+            while chart_lines(s)[0].get("page") != at[0][0]:
+                s.goto(0, 0)
+                s.goto(0, max(b[2] for b in boxes if b[0] == chart_lines(s)[0]["page"] and b[1] == 0))
+                s.press("down")
+                s.press("cross", 30)
+            s.goto(at[0][1], at[0][2])
+            s.press("cross", 40)
+            head, _ = chart_lines(s)
+            check(s.i8(MENU_STATE) == 3 and head.get("dpages") == 2 and head.get("dpage") == 0,
+                  "its detail box opens on detail page 1 of 2: %s" % head)
+            s.g.artifact_shot(os.path.join(s.out, "wide_detail1.png"))
+            s.press("cross", 30)
+            check(chart_lines(s)[0].get("dpage") == 1, "X turns the detail box to page 2")
+            s.g.artifact_shot(os.path.join(s.out, "wide_detail2.png"))
+            s.press("cross", 30)
+            check(chart_lines(s)[0].get("dpage") == 0, "and wraps to page 1")
+            s.press("triangle", 40)
+            check(s.i8(MENU_STATE) == 2, "Triangle closes it")
+    if "savestate" in cases:
+        s.goto(0, 0)
+        s.goto(0, max(b[2] for b in boxes if b[0] == chart_lines(s)[0]["page"] and b[1] == 0))
+        s.press("down")
+        while chart_lines(s)[0].get("page") != 1:
+            s.press("cross", 30)
+        s.g.savestate("save", 7)
+        s.press("cross", 30)
+        moved = chart_lines(s)[0].get("page")
+        s.g.savestate("load", 7)
+        s.g.advance(30)
+        head, _ = chart_lines(s)
+        check(moved != 1 and head.get("page") == 1 and (head.get("col"), head.get("row")) == (0, BUTTON_ROW),
+              "a savestate made on page 2 brings back page 2 and the button cursor (turned to %s first): %s" % (
+                  moved, head))
+        s.press("cross", 30)
+        check(chart_lines(s)[0].get("page") == 2 % (1 + max(w[0] for w in want)), "and the page turns on from there")
 
 
 def discart(path):

@@ -54,6 +54,7 @@ extern "C" {
 extern "C" int dw15_live;                /* dw_dw15.c */
 extern "C" int dw_roster_write_rows(void);  /* dw_roster.c: 1 when the roster's patches applied and its rows went in */
 extern "C" int dw_roster_active(void);      /* dw_roster.c: the roster's patches applied, so its save hooks run */
+std::string dw_chart_command(const std::string& verb, std::istringstream& in);  /* dw_chart.cpp: `content chart` */
 
 namespace {
 namespace fs = std::filesystem;
@@ -1276,6 +1277,8 @@ int content_command(const char* args, char* reply, int cap) {
             out += "\n";
         } else if (verb == "evo") {
             out = evo_command(arg);
+        } else if (verb == "chart") {  /* the native chart's layout and state (dw_chart.cpp) */
+            out = dw_chart_command(arg, in);
         } else if (verb == "save" && arg == "log") {
             std::string from;
             in >> from;
@@ -1292,7 +1295,7 @@ int content_command(const char* args, char* reply, int cap) {
             }
         } else {
             out = "usage: report [from] | keys [from] | get <key> | raised <species | key | guest [species]> | "
-                  "evo [+<states> | run | @<from>] | "
+                  "evo [+<states> | run | @<from>] | chart [detail <key>] | "
                   "slot [bind <key>... | place <stock type> <key> | place off | log [from]] | "
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set]\n";
         }
@@ -1434,6 +1437,22 @@ int dw_content_raised_index(uint32_t s) {
 int dw_content_key_raised(const std::string& key) {
     const int s = stock_id(key);
     return s >= 0 ? dw_species_raised((uint32_t)s) : dw_key_raised(entry_index_of(key));
+}
+
+/* The native chart's side (dw_chart.cpp). The registry is fixed for the session once the arena is filled. */
+const ContentRegistry* dw_content_registry() { return g_active && g_filled ? &g_reg : nullptr; }
+
+int dw_content_key_value(const std::string& key) { return g_active && g_filled ? key_id(key) : -1; }
+
+bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level) {
+    const uint32_t e = entry_index_of(key);
+    if (!e) return false;
+    const Fields f = fields_of(*g_entries[e - 1]);
+    std::memset(name, 0, 21);
+    ContentError err;
+    if (const ContentValue* v = field(f, "name")) content_text_to_game(v->as_string().str.c_str(), name, 20, &err);
+    *level = level_of(f);
+    return true;
 }
 
 /* content_saves.cpp's side: the keys set, a key set by name (false: no such Digimon this session), the clear. */

@@ -292,8 +292,12 @@ included, gets the placeholder and a warning in the mod report (where the icon i
 `icon`, a stock Digimon keeps its own icon, a roster species shows art built from your disc where the disc has some,
 and anything else shows the placeholder. `content_check` prints, for each Digimon, its page and column (with the
 roster off), its icon's source and where its raised flag is kept; the game's mod report prints the same for its own
-roster setting. Placement needs your disc: it reads the stock chart and levels from it. The chart is laid out today;
-the game draws the new pages with a later task of part 2.
+roster setting. Placement needs your disc: it reads the stock chart and levels from it. In the game the pages after
+the first are reached as in Digimon World 1.5: Down past the last Baby box onto the "GO TO / PAGE n" button, then X
+(Left and Right on the button also turn back and forward). A Digimon's detail box lists its evolutions by key, the
+ones packs add included and hidden Digimon left out, and pages with the same button when there are more than 5
+"from" or 6 "into". Until the icon sources are drawn (a later task of part 2), a raised Digimon without a stock chart
+icon shows a plain light frame in its box.
 
 **`[raise]`** (all required except `item_take_distance`):
 
@@ -368,7 +372,7 @@ should be reachable; and for a Rookie target a stat left out is never the "marke
 highest stat must be one that is marked (GAME.md §8.9). So for a Rookie, write `1` on each stat that may be the
 partner's highest, HP and MP included. The port writes these flags as they are and does not divide them by 10.
 
-**Planned for Digimon:** the second move page and the chart's drawing (part 2); signature finishers with their own
+**Planned for Digimon:** the second move page and the chart's icons from files and your disc (part 2); signature finishers with their own
 effect and name (part 3: then `finisher` can name a pack's own finisher); eggs and starters (part 4).
 
 ## Assets — built in Part 1
@@ -447,7 +451,8 @@ number, only keys.
   model name, battle-banner name, bracket icon, versus portrait and effect type (from the stock Digimon a
   `stock:model/` key names), the voice (from a `stock:voice/` key), raise data, evolution requirements and paths,
   gains, the item-take distance and the training animations. Its model and texture are read when the game loads them
-  (Assets). Not yet: its evolution chart box (part 2) and a voice file of its own (part 3).
+  (Assets). Its evolution chart box is the layout's (`[chart]`), whether bound or not. Not yet: a voice file of its
+  own (part 3).
 - **When it is given back.** At the next map load after nothing names it any more: not the partner, not a Digimon on
   the map or in a battle, not a script's loaded model or stored species (Sukamon's memory of what it was, a tournament
   entry), not a pending evolution. So a Digimon is never taken away in the

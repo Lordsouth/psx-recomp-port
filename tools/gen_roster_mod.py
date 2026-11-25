@@ -787,49 +787,9 @@ def authored_research(rd):
         assert rd(va, 1) == bytes([old]), "type %d move slot %d drifted" % (t, slot)
         extra += bytes_patch(va, bytes([old]), bytes([new]))
 
-    # 10. Evolution-chart cursor: stop empty cells opening a bogus page.
-    #
-    # tickPlayerMenu reverse-looks-up the cursor position against the 62 chart
-    # cells. It presets selection = -1 (0x800B98B0/B8), then scans a0 = 0..61 --
-    # but BOTH the match branch and the loop-exhausted fall-through arrive at
-    # the unconditional store at 0x800B992C:
-    #
-    #     addi $v0,$a0,0x1  ;  sh $v0,-28140($gp)
-    #
-    # A match can only produce 1..62, so 63 is unambiguously "no match" -- and
-    # 63 is Panjyamon under this mod, whose confirm handler gates only on
-    # hasDigimonRaised, which the widened raised-flag guard now satisfies. The
-    # grid has 20 empty cells, every one of which opens a page for a Digimon
-    # the player did not select.
-    #
-    # The store cannot simply be branched over: it sits one instruction after
-    # the loop branch, and the intervening delay slot always executes. So the
-    # loop tail is reordered instead -- the bound test moves up one word and
-    # the a1 stride becomes the loop branch's delay slot, which frees a whole
-    # word for an unconditional jump past the store:
-    #
-    #   9918  addi $a0,$a0,1        (unchanged)
-    #   991C  slti $at,$a0,0x3E     <- moved up
-    #   9920  bnez $at,0x800B98E0   <- loop
-    #   9924  addi $a1,$a1,8        <- delay slot; must run every iteration
-    #   9928  b    0x800B9934       <- exhausted: skip the store entirely
-    #   992C  addi $v0,$a0,1        (delay slot, harmless; also the match entry)
-    #   9930  sh   $v0,-28140($gp)  (unchanged)
-    #
-    # The match path still enters at 0x992C and stores, so selection is
-    # untouched for every real cell. The loop's initial entry branch at
-    # 0x800B98D8 has to follow the bound test up one word.
-    chart = [
-        (0x800B98D8, 0x10000011, 0x10000010),   # b 0x9920 -> b 0x991C
-        (0x800B991C, 0x20A50008, 0x2881003E),   # addi a1 -> slti at
-        (0x800B9920, 0x2881003E, 0x1420FFEF),   # slti at -> bnez at,0x98E0
-        (0x800B9924, 0x1420FFEE, 0x20A50008),   # bnez    -> addi a1 (delay)
-        (0x800B9928, 0x00000000, 0x10000002),   # nop     -> b 0x9934
-    ]
-    for va, old, new in chart:
-        assert rd(va, 4) == struct.pack("<I", old), (
-            "chart cursor site 0x%08X drifted: %s" % (va, rd(va, 4).hex()))
-        extra += word_patch(va, old, new)
+    # 10. (Gone in Part 2.) The evolution chart's cursor fix -- tickPlayerMenu stored 63 for an empty cell, Panjyamon
+    # under this mod, so X opened a page for a Digimon the player did not select -- moved into the native chart
+    # (dw_chart.cpp): its tickPlayerMenu is a function override, and an empty cell there is no box (THE INVARIANT).
 
     build_species_rows(rd, name_of, level_of)
     # NOTE the ordering these two patches depend on: they edit EVO_PATHS_DATA
