@@ -10,7 +10,7 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
               - it draws, as state: each bone's PARTNER_POSITION_DATA object is the partner TMD's object table + 28 x
                 its object (NULL for -1), every link cleared before the evolution; the bare twin, forced in the same
                 boot, links none;
-              - a screenshot of each (same place and camera) differs inside the partner's projected screen box by more
+              - a screenshot of each (the Tamer walked aside the same way) differs inside the partner's projected screen box by more
                 than the measured minimum, the twin against itself a moment later being the noise control;
               - it hits: in the battle room a regular move's animation plays and the enemy's HP falls while it plays,
                 and getOriginalType answers its value (verify_content.land_moves).
@@ -30,7 +30,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dw15_scratch                                                                          # noqa: E402
-from field_drive import PARTNER_MAX_HP, PARTNER_STATS                                       # noqa: E402
+from field_drive import LEFT, PARTNER_MAX_HP, PARTNER_STATS, RIGHT                                       # noqa: E402
 from verify_chart import png_pixels                                                          # noqa: E402
 from verify_content import (ARENA, BATTLE_ROOM, DD_STRIDE, FIRST_SLOT, L, PARTNER_BUFFER, PARTNER_MODEL,  # noqa: E402
                             ROOT, TEST_PACK, TESTER, bind, component, equip_moves, force, land_moves, mmd_same,
@@ -44,7 +44,9 @@ TMD_OBJECT = 28                        # sizeof(TMD_STRUCT): GsLinkObject4 links
 GS_WSMATRIX, VIEWPORT_DISTANCE = 0x80136F84, 0x80134ED4                     # world-screen matrix; GsSetProjection's h
 DRAWING_OFFSET = 0x80134EC0            # i32 x, y: the screen origin (GsSetOrign)
 DIFF_LEVEL = 32                        # a pixel differs when a channel moves by more than this
-# The draw's pixel minimum inside the box: see the report's measurement (signal and noise MEASURE lines).
+# The draw's pixel minimum inside the box. Measured (port 12003): the model 667 pixels against its bare twin, the
+# twin against itself 0 inside and 52 outside (the Tamer's idle animation); 300 is under half the model and well over
+# any noise seen. The state assertion (the links) is the primary proof.
 MIN_PIXELS = 300
 
 
@@ -69,7 +71,7 @@ def partner_state(g, v):
     tmd = struct.unpack("<3I", g.d.read(pm["model"], 12)) if 0x80000000 <= pm["model"] < 0x80200000 else None
     links = [struct.unpack("<I", g.d.read(POSITION_DATA + k * POS_STRIDE + POS_TMD, 4))[0] for k in range(MAX_BONES)]
     return {"value": v, "skeleton_ptr": skel, "bone_row_at": row_at,
-            "bone_row": g.d.read(skel, 2 * max(0, min(bones, 64))).hex(), "bone_count": bones,
+            "bone_row": g.d.read(skel, 2 * min(bones, 64)).hex() if bones > 0 else "", "bone_count": bones,
             "original_type": struct.unpack("<h", g.d.read(ARENA + L["CONTENT_OFF_ORIGINAL_TYPES"] + v * 2, 2))[0],
             "partner_model": pm, "tmd_header": tmd, "links": links}
 
@@ -139,6 +141,19 @@ def shot(r, name):
     return png_pixels(path) if path and os.path.exists(path) else None
 
 
+def walked_shot(r, v, name):
+    """After an evolution the partner stands behind the Tamer, hidden from the camera; and its root location cannot be
+    written (its animation's momentum holds it). So the Tamer walks right for a second and the partner, following, comes
+    out beside him; settled, its screen box and a screenshot are taken, and the Tamer walks back."""
+    r.f.walk(RIGHT, 1)
+    r.g.advance(90)
+    box, proj = screen_box(r.g, v)
+    img = shot(r, name)
+    r.f.walk(LEFT, 1)
+    r.g.advance(30)
+    return box, proj, img
+
+
 def thin_slice(a):
     from dw_tables import DEFAULT_BIN, Disc
     disc = Disc(DEFAULT_BIN)
@@ -197,8 +212,7 @@ def run_thin_slice(r, disc, pairs, effect, mmd):
     drawn = check(st["links"][:len(pairs)] == want and st["partner_model"]["mmd"] == PARTNER_BUFFER,
                   "it draws: each bone's PARTNER_POSITION_DATA object is the partner TMD's object table + 28 x its "
                   "object, NULL for -1 (%d linked of %d bones)" % (sum(1 for x in want if x), len(pairs)))
-    box_t, proj_t = screen_box(g, v)
-    img_t = shot(r, "t%d" % T)
+    box_t, proj_t, img_t = walked_shot(r, v, "t%d" % T)
     evidence["t%d" % T]["screen"] = {"box": box_t, **proj_t}
 
     # -- the bare twin, same boot
@@ -208,10 +222,8 @@ def run_thin_slice(r, disc, pairs, effect, mmd):
     sb = evidence["t%dbare" % T] = partner_state(g, vb)
     check(sb["bone_count"] == 0 and not any(sb["links"]), "the bare twin has 0 bones and links no object (%d, %d linked)"
           % (sb["bone_count"], sum(1 for x in sb["links"] if x)))
-    box_b, proj_b = screen_box(g, vb)
-    img_b = shot(r, "t%dbare" % T)
-    g.advance(30)
-    img_b2 = shot(r, "t%dbare_later" % T)
+    box_b, proj_b, img_b = walked_shot(r, vb, "t%dbare" % T)
+    _box, _proj, img_b2 = walked_shot(r, vb, "t%dbare_again" % T)   # the noise control: the same walk, again
     evidence["t%dbare" % T]["screen"] = {"box": box_b, **proj_b}
     if check(img_t and img_b and img_b2, "the three screenshots were saved and read"):
         box = (min(box_t[0], box_b[0]), min(box_t[1], box_b[1]), max(box_t[2], box_b[2]), max(box_t[3], box_b[3]))
@@ -220,7 +232,7 @@ def run_thin_slice(r, disc, pairs, effect, mmd):
         area = (box[2] - box[0]) * (box[3] - box[1])
         evidence["pixels"] = {"box": box, "area": area, "signal": signal, "noise": noise, "signal_outside": outside,
                               "noise_outside": noise_out, "min": MIN_PIXELS}
-        print("MEASURE screen box %s (%d px): t%d vs twin %d differing inside, %d outside; twin vs twin 30 frames later "
+        print("MEASURE screen box %s (%d px): t%d vs twin %d differing inside, %d outside; twin vs twin walked again "
               "%d inside, %d outside; locations %s / %s" % (box, area, T, signal, outside, noise, noise_out,
                                                             proj_t["location"], proj_b["location"]), flush=True)
         check(signal > MIN_PIXELS and signal > 4 * noise,
