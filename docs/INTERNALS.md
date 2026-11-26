@@ -4252,6 +4252,25 @@ copied to another mods root binds that root's folder, and prepare-then-off saves
 byte) and `mod_runtime_test` `plan_resource_path` (one package's plugin reads another's folder while it is on, 0 while
 it is off, for an unknown id and for a buffer one byte short) cover them.
 
+A package's patched disc can be read whatever its feature's state (psxrecomp `7ca06415`, for Part 3's converter, which
+reads 1.5's sectors from a media preparer while `dw.1_5/dw15` is off): the runtime builds the delta cache only for a
+delta in the plan (`materialize_disc_delta`). `mod_runtime_open_patched_disc(package, feature, disc, out, &error)`
+reads that package's own `[[disc_delta]]` from the manager, never the plan, and checks the disc's SHA-256 against
+`source_sha256` on every call, the cache-hit path included, before the cache is looked at (a good cache beside another
+disc would mix cached sectors with that disc's). For the committed session disc it reuses the digest
+`mod_runtime_commit` and `mod_runtime_prepare_resources` take before any preparer runs, and hashes only another disc.
+It then takes the same verified cache file (`mods/cache/disc_delta_<src16>_<tgt16>.sectors`), or applies the BPS,
+verifies `target_sha256` and writes the cache, through the existing `load_delta_cache` / `build_delta_sectors` /
+`write_delta_cache` (`build_delta_sectors` now takes the disc path instead of the session's). `out` carries both hashes,
+both sector counts and raw 2352-byte `read_source` / `read_target` readers (cached sectors, else the source), any
+thread, serialized, on the disc's own `ISOReader`, never the overlaid one. Every failure names the package/feature and
+its cause and leaves `out` untouched. Generic; `mod_runtime_test` on the synthetic 6-sector delta: `patched_disc_feature_off`
+(both images byte for byte with the feature off, appended sectors included, the cache written, the session still
+stock), `patched_disc_cache_hit` (the `.bps` deleted, the second call succeeds and the cache bytes are unchanged),
+`patched_disc_wrong_source` ("not the source" with that disc's sha256, no cache), `patched_disc_wrong_source_with_cache`
+(refused beside a good cache, no reader), `patched_disc_corrupt_cache_rebuilt` (rebuilt byte for byte) and
+`patched_disc_unknown_package` (also a feature with no delta).
+
 ---
 
 ## 9. Known issues and open work
