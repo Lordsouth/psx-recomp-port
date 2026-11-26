@@ -114,9 +114,10 @@ List g_list;
 std::vector<std::pair<std::string, std::string>> g_test_moves;  /* dw_move_add_test's fakes (key, name), by g_list_mu */
 #endif
 
-/* The stock grid's screen row of a technique (renderDigimonMoveBox's ranges), the element its icon is. */
+/* The stock grid's screen row of a technique (renderDigimonMoveBox's ranges), the element its icon is. 0x30 shares
+ * 0x2C's cell on the battle row (game_menu.c:3216-3219: x 4, y 1). */
 int stock_row(int id) {
-    return id < 8 ? 0 : id < 0x10 ? 2 : id < 0x18 ? 4 : id < 0x20 ? 5 : id < 0x28 ? 3 : id < 0x30 ? 1 : 6;
+    return id < 8 ? 0 : id < 0x10 ? 2 : id < 0x18 ? 4 : id < 0x20 ? 5 : id < 0x28 ? 3 : id <= 0x30 ? 1 : 6;
 }
 
 /* Built per activation (the registry is fixed until the next): the stock techniques, then the added moves past 63 laid
@@ -203,11 +204,18 @@ void box(Guest& g, int x, int y, int w, int h, int r, int gr, int b, int flags, 
 void count(const char* name) { psx_mod_counter_add(name, 1); }
 
 /* ---- hasMove, learnMove (utils2.c:311-331) ------------------------------------------------------------------- */
+/* An id these take: past 63 with a move there. Any other (0-63, or one no move holds, such as evl.c's learnMove(0xFF)
+ * for a Digimon none of whose list moves is of its element) runs the stock body, so it never sets a bit for a move
+ * added later. */
+bool owned(int32_t n) {
+    return n >= (int32_t)DW_MOVE_FIRST_EXTRA && n < (int32_t)(DW_MOVE_FIRST_EXTRA + EXTRA_BITS) && dw_move_get((uint32_t)n);
+}
+
 int ov_has(CPUState* cpu) {
     if (!ready()) return 0;
     count("content.moves.has");
     const int32_t n = (int32_t)cpu->gpr[4];
-    if (n < (int32_t)DW_MOVE_FIRST_EXTRA || n >= (int32_t)(DW_MOVE_FIRST_EXTRA + EXTRA_BITS)) return 0;  /* stock */
+    if (!owned(n)) return 0;  /* stock */
     cpu->gpr[2] = extra_bit((uint32_t)n);
     return 1;
 }
@@ -216,7 +224,7 @@ int ov_learn(CPUState* cpu) {
     if (!ready()) return 0;
     count("content.moves.learn");
     const int32_t n = (int32_t)cpu->gpr[4];
-    if (n < (int32_t)DW_MOVE_FIRST_EXTRA || n >= (int32_t)(DW_MOVE_FIRST_EXTRA + EXTRA_BITS)) return 0;  /* stock */
+    if (!owned(n)) return 0;  /* stock */
     const uint32_t i = (uint32_t)n - DW_MOVE_FIRST_EXTRA;
     psx_mod_write_byte(EXTRA + i / 8, (uint8_t)(psx_mod_read_byte(EXTRA + i / 8) | 1u << (i & 7)));
     return 1;
@@ -526,7 +534,7 @@ int ov_tick(CPUState* cpu) {
 
 /* ---- the oracle (`content moves oracle`): the stock bodies against the replacements --------------------------- */
 std::mutex g_oracle_mu;
-bool g_oracle_queued = false;
+int g_oracle_queued = 0;  /* 1: the whole oracle; 2: ids past 63 only (a test build with fakes, `moves past63`) */
 std::string g_oracle_result = "none\n";
 
 uint32_t gcall(CPUState* cpu, uint32_t fn, uint32_t a0) {
@@ -546,9 +554,9 @@ std::string get(uint32_t at, uint32_t n) {
     return s;
 }
 
-std::string oracle(CPUState* cpu) {
-    uint8_t keep_learned[16], keep_eq[4], keep_base[4], keep_xy[4];
-    for (uint32_t i = 0; i < 16; ++i) keep_learned[i] = psx_mod_read_byte(LEARNED + i);
+std::string oracle(CPUState* cpu, bool past_only) {
+    uint8_t keep_learned[32], keep_eq[4], keep_base[4], keep_xy[4];  /* 32: stock learnMove(n < 256) writes that far */
+    for (uint32_t i = 0; i < 32; ++i) keep_learned[i] = psx_mod_read_byte(LEARNED + i);
     for (uint32_t i = 0; i < 4; ++i)
         keep_eq[i] = psx_mod_read_byte(EQUIPPED + i), keep_base[i] = psx_mod_read_byte(BASE_MOVES + i),
         keep_xy[i] = psx_mod_read_byte(MOVE_Y + i);
@@ -574,7 +582,7 @@ std::string oracle(CPUState* cpu) {
         if (r[0] != r[1] && ++bad <= 10) lines += std::string(what) + " " + std::to_string(arg) + ": stock " + r[0] +
                                                   " native " + r[1] + "\n";
     };
-    for (int p = 0; p < 6; ++p)
+    for (int p = 0; p < (past_only ? 0 : 6); ++p)
         for (uint32_t n = 0; n < DW_MOVE_FIRST_EXTRA; ++n) {
             const auto setup = [&] { put(LEARNED, pat[p], 16); };
             both("hasMove (via _hasMove)", (int)n, setup, [&] { return std::to_string(gcall(cpu, HAS_MOVE_SCRIPT, n)); });
@@ -588,7 +596,7 @@ std::string oracle(CPUState* cpu) {
     for (int r = 0; r < 7; ++r)
         for (int c = 0; c < 8; ++c) cells.push_back({GRID_X + c * 0x12, GRID_Y + r * 0xF});
     cells.push_back({LABEL_X, LABEL_Y}), cells.push_back({0x72, 0x6E}), cells.push_back({0xF2, 0xCA});
-    for (const auto& xy : cells)
+    for (const auto& xy : past_only ? decltype(cells){} : cells)
         for (const auto& e : EQ) {
             const auto setup = [&] {
                 wr16(MOVE_X, xy.first), wr16(MOVE_Y, xy.second);
@@ -605,11 +613,27 @@ std::string oracle(CPUState* cpu) {
                 return get(EQUIPPED, 4) + " " + get(BASE_MOVES, 4);
             });
         }
-    /* Ids past 63: the arena's set, never the 16 bytes (stock would write unk1, unk2 and on). */
-    for (uint32_t n : {64u, 65u, 127u, 200u, DW_MOVE_FIRST_EXTRA + EXTRA_BITS - 1}) {
-        static const uint8_t ZERO[16] = {0};
-        put(LEARNED, ZERO, 16);
+    /* Ids past 63 no move holds (all of them without a pack's move or a test fake): the stock body, both halves
+     * equal, so no arena bit is set (evl.c's learnMove(0xFF) included). */
+    static const uint8_t ZERO[32] = {0};
+    const auto clear = [&] {
+        put(LEARNED, ZERO, 32);
         for (uint32_t i = 0; i < CONTENT_ROWS_LEARNED_EXTRA; ++i) psx_mod_write_byte(EXTRA + i, 0);
+    };
+    for (uint32_t n : {64u, 65u, 66u, 67u, 127u, 200u, 255u})
+        if (!dw_move_get(n))
+            both("past 63, no move there: hasMove, learnMove, hasMove", (int)n, clear, [&] {
+                const uint32_t before = gcall(cpu, FN_HAS_MOVE, n);
+                gcall(cpu, FN_LEARN_MOVE, n);
+                uint32_t extra = 0;
+                for (uint32_t i = 0; i < CONTENT_ROWS_LEARNED_EXTRA; ++i) extra |= psx_mod_read_byte(EXTRA + i);
+                return std::to_string(before) + " " + std::to_string(gcall(cpu, FN_HAS_MOVE, n)) + " " +
+                       get(LEARNED, 32) + " arena " + std::to_string(extra);
+            });
+    /* Ids past 63 a move holds: the arena's set, never the 16 bytes (stock would write unk1, unk2 and on). */
+    for (uint32_t n : {64u, 65u, 66u, 127u, 200u, DW_MOVE_FIRST_EXTRA + EXTRA_BITS - 1}) {
+        if (!dw_move_get(n)) continue;
+        clear();
         const uint32_t before = gcall(cpu, FN_HAS_MOVE, n);
         gcall(cpu, FN_LEARN_MOVE, n);
         const uint32_t after = gcall(cpu, FN_HAS_MOVE, n), next = gcall(cpu, FN_HAS_MOVE, n + 1);
@@ -621,7 +645,7 @@ std::string oracle(CPUState* cpu) {
                      " next " + std::to_string(next) + " script " + std::to_string(script) + " bytes " +
                      get(LEARNED, 16) + "\n";
     }
-    put(LEARNED, keep_learned, 16);
+    put(LEARNED, keep_learned, 32);
     put(EQUIPPED, keep_eq, 4);
     put(BASE_MOVES, keep_base, 4);
     put(MOVE_Y, keep_xy, 4);
@@ -680,14 +704,6 @@ bool dw_content_learn_key(const std::string& key) {
     return false;
 }
 
-bool dw_content_moves_of_pack(const std::string& pack) {
-    if (!dw_content_registry()) return false;
-    const List& l = list();
-    for (uint32_t i = DW_MOVE_FIRST_EXTRA; i < l.moves.size(); ++i)
-        if (!l.keys[i].compare(0, pack.size() + 1, pack + ":")) return true;
-    return false;
-}
-
 void dw_content_learned_clear() {
     for (uint32_t i = 0; i < CONTENT_ROWS_LEARNED_EXTRA; ++i) psx_mod_write_byte(EXTRA + i, 0);
 }
@@ -695,23 +711,26 @@ void dw_content_learned_clear() {
 /* ---- the debug side (dw_content.cpp's `content moves`) -------------------------------------------------------- */
 /* tickConditions' entry (dw_content.cpp evo_tick), the emulation thread: a queued oracle runs there. */
 void dw_moves_tick(CPUState* cpu) {
+    bool past_only;
     {
         std::lock_guard<std::mutex> lock(g_oracle_mu);
         if (!g_oracle_queued) return;
-        g_oracle_queued = false;
+        past_only = g_oracle_queued == 2;
+        g_oracle_queued = 0;
     }
-    const std::string r = oracle(cpu);
+    const std::string r = oracle(cpu, past_only);
     std::lock_guard<std::mutex> lock(g_oracle_mu);
     g_oracle_result = r;
 }
 
 /* `content moves`: "moves count <n> pages <p> page <page> label <0|1> learned <bits set past 63>"; `moves oracle`
- * queues the oracle for tickConditions' next entry; `moves result`: "none", "pending" or its result. */
+ * queues the oracle for tickConditions' next entry (`moves past63`: its ids past 63 only); `moves result`:
+ * "none", "pending" or its result. */
 std::string dw_moves_command(const std::string& verb) {
     if (!dw_content_registry()) return "moves: dw.content is inert this session\n";
     std::lock_guard<std::mutex> lock(g_oracle_mu);
-    if (verb == "oracle") {
-        g_oracle_queued = true;
+    if (verb == "oracle" || verb == "past63") {
+        g_oracle_queued = verb == "oracle" ? 1 : 2;
         g_oracle_result = "pending\n";
         return "queued\n";
     }

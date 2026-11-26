@@ -9,8 +9,9 @@ grid. Every capture is the set of distinct frames the display ring holds (learne
 the menu state, the equipped moves and the learned bits after each step equal too. Then on --build the stock bodies
 are the oracle (`content moves oracle`): every hasMove (called through the game's own _hasMove) and learnMove result
 for ids 0-0x3F over six learnedMoves patterns, getEquippedSlot and equipMove at every cell (and off the grid) over
-three equipped sets, each with the replacements switched off (the stock body) and on, must be equal; ids past 63 land
-in the arena's set, never in the 16 bytes at 0x80155800. The overrides' counters show the game's calls reached them.
+three equipped sets, each with the replacements switched off (the stock body) and on, must be equal; so must
+hasMove/learnMove for ids past 63 that no move holds (every one without a pack's move: evl.c's learnMove(0xFF)
+included), which set no bit of the arena's set. The overrides' counters show the game's calls reached them.
 
 With --roster the Expanded Roster is on and the partner is forced to Tankmon (76), whose move list exists only in the
 arena (the roster's fix makes its moves[0] 1; the stock table says 2): the same drive, frames and state, no oracle.
@@ -24,7 +25,9 @@ Mode `pages` (no packs, Save Anywhere; a build with DW_TEST_HOOKS on, DEVELOPING
 three fake techniques from the test-only `content move test add <key> <name>`. Without them the grid has no label and
 Left from column 1 stays put. With them: page 1 draws as before plus the label; the tab row still turns; Left from
 column 1 selects the label (the cursor at (-71, 166), the row kept), the label blinks while selected, Up and Down do
-nothing there, X turns and wraps, Right goes back to the kept row; page 2 draws the fakes (grey boxes; a learned one's
+nothing there, X turns and wraps, Right goes back to the kept row; the oracle's ids past 63 (`content moves past63`):
+the fakes' ids 64-66 land in the arena's set, never in the 16 bytes at 0x80155800, and 67, 127, 200, 255 (no move
+there) answer as the stock body; page 2 draws the fakes (grey boxes; a learned one's
 icon over its box), the TECH DATA panel names a learned one, X on it is refused (nothing equipped). A save lists it in
 the record's moves_learned; a fresh launch that adds the same fakes before Continue has it learned again (and, with
 widescreen 16:9 on, the parked cursor frame shows nowhere in the side margins); a launch without them has one page
@@ -156,10 +159,11 @@ def parity_drive(s, partner=None):
     return rec
 
 
-def oracle(s, check):
+def oracle(s, check, verb="oracle", least=1129):
     """`content moves oracle`: the stock bodies against the replacements (dw_moves.cpp), made at tickConditions'
-    next entry. The reply: "done <checks> mismatches <n>" and the first mismatches."""
-    got = s.cmd("moves oracle").strip()
+    next entry (`moves past63`: its ids past 63 only). The reply: "done <checks> mismatches <n>" and the first
+    mismatches."""
+    got = s.cmd("moves " + verb).strip()
     if not check(got == "queued", "the move oracle is queued (%s)" % got[:120]):
         return
     end, out = time.time() + 60, ""
@@ -169,9 +173,10 @@ def oracle(s, check):
             break
         s.g.advance(10)
     m = re.match(r"done (\d+) mismatches (\d+)", out)
-    check(m and int(m.group(1)) >= 1127 and m.group(2) == "0",
-          "hasMove, learnMove, getEquippedSlot and equipMove answer as the stock bodies, ids past 63 in the arena "
-          "(%s)" % out.strip()[:600])
+    check(m and int(m.group(1)) >= least and m.group(2) == "0",
+          ("hasMove, learnMove, getEquippedSlot and equipMove answer as the stock bodies, ids past 63 no move holds "
+           "included" if verb == "oracle" else "ids past 63: a fake's in the arena's set, the others as the stock body")
+          + " (%s)" % out.strip()[:600])
 
 
 def parity(a):
@@ -437,6 +442,8 @@ def pages(a):
               % (dup.strip(), bad.strip(), log[-200:]))
         st = r.cmd("moves").strip()
         check(st.startswith("moves count 67 pages 2 page 0 label 0 learned 0"), "three fakes: two pages (%s)" % st)
+        oracle(r, check, "past63", 7)
+        check(r.cmd("moves").strip().endswith("learned 0"), "the oracle put the arena's set back")
 
         r.field_menu_to(2)
         r.press("right", 40)
