@@ -26,8 +26,8 @@ player's machine from their own disc and the 1.5 patch the app already ships.
 
 ## Non-goals
 
-- Eggs and starters working in game (Part 4). The converter writes the `egg`/`starter` flags now; Part 4 reads them.
-  Starting moves need a Part 4 field and are not written here.
+- Eggs and starters working in game (Part 4). The converter writes `starter` now (Design C); `egg`, `stats`,
+  `lifespan` and starting moves come with Part 4.
 - The Renamon guide and Biyomon's transport (Part 5). Renamon 240 is converted as an ordinary Digimon folder only.
 - Save conversion and retiring 1.5 (Part 6). The whole-game 1.5 edition (`dw.1_5`) keeps working unchanged; while it is
   on, the converted pack and every Part 3 hook decline, as all of `dw.core` does.
