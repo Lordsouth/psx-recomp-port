@@ -1332,6 +1332,221 @@ class FileModel(unittest.TestCase):
         self.assertEqual(sorted(problems), sorted(want.values()))
 
 
+DW15 = os.path.normpath(os.path.join(ROOT, "..", "dw15-release", "patched", "digimon_world_1_5_test1.bin"))
+DW15_TARGET_SHA256 = "c51099d7b2cf44401eca5a54f7838f85205bccfff207b72dc2de7675ec6b8826"
+DW15_FAULT_LBA = 166798  # the ALLTIM copy's row 114 (165772 + 114 * 9), a sector the converter must read
+
+
+def tree(d):
+    """{relative path with '/': bytes} of every file under d."""
+    out = {}
+    for base, _dirs, names in os.walk(d):
+        for n in names:
+            p = os.path.join(base, n)
+            out[os.path.relpath(p, d).replace(os.sep, "/")] = raw(p)
+    return out
+
+
+def git_status():
+    return subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT, capture_output=True,
+                          text=True, check=True).stdout
+
+
+class Dw15Convert(unittest.TestCase):
+    """content_check convert-dw15: the 42 Digimon of Digimon World 1.5 as one pack, from the developer's own stock and
+    1.5 images. Every output goes to a tempfile.mkdtemp() folder removed afterwards; nothing derived from either disc is
+    ever written into the repo."""
+
+    @classmethod
+    def setUpClass(cls):
+        for need in (DISC, DW15):
+            if not os.path.isfile(need):
+                print("SKIP: needs %s" % need, file=sys.stderr, flush=True)
+                raise unittest.SkipTest("SKIP: needs %s" % need)
+        cls.status = git_status()
+        cls.tmp = tempfile.mkdtemp(prefix="dw15conv")
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
+        cls.good = None
+
+    @classmethod
+    def tearDownClass(cls):
+        if git_status() != cls.status:
+            raise AssertionError("Dw15Convert left files in the repo:\n" + git_status())
+
+    @staticmethod
+    def convert(out, *extra, exe=CHECK, dw15=DW15):
+        """(code, stdout lines, stderr) of convert-dw15 into out."""
+        return run(exe, "convert-dw15", out, "--disc", DISC, "--dw15", dw15, *extra)
+
+    @staticmethod
+    def state(d):
+        code, out, err = run(CHECK_TEST, "dw15-state", d)
+        assert code == 0 and len(out) == 1, (code, out, err)
+        return out[0]
+
+    def built(self):
+        """The class's converted pack (<tmp>/packs/dw15), converted once."""
+        cls = type(self)
+        if cls.good is None:
+            out = os.path.join(cls.tmp, "packs", "dw15")
+            code, lines, err = self.convert(out)
+            self.assertEqual((code, lines), (0, ["built 42 Digimon"]), err)
+            cls.good = out
+        return cls.good
+
+    def fresh_dir(self):
+        d = tempfile.mkdtemp(prefix="dw15t", dir=self.tmp)
+        return d
+
+    def test_converts_42_and_checks_clean(self):
+        pack = self.built()
+        code, out, err = run(CHECK, "check", os.path.dirname(pack), "--disc", DISC)
+        self.assertEqual((code, out), (0, []), err)  # no problem and no warning line
+        self.assertIn("1 pack(s), 1 loaded, 0 problem(s)", err)
+        self.assertIn("pack dw15 1.0.0", err)
+        self.assertEqual(len(re.findall(r"^  dw15:digimon/[a-z0-9_]+$", err, re.M)), 42, err)
+        files = tree(pack)
+        folders = sorted({p.split("/")[1] for p in files if p.startswith("digimon/")})
+        self.assertEqual(len(folders), 42)
+        self.assertEqual(sum(p.endswith("/model.mmd") for p in files), 39)
+        self.assertEqual(sum(p.endswith("/texture.tim") for p in files), 42)
+        tomls = {f: files["digimon/%s/digimon.toml" % f].decode() for f in folders}
+        voiced = [f for f, t in tomls.items() if re.search(r"^voice = ", t, re.M)]
+        self.assertEqual((len(voiced), 42 - len(voiced)), (18, 24))
+        for f, t in tomls.items():
+            self.assertRegex(t, r"(?m)^effect_type = \"stock:digimon/[a-z0-9_]+\"$", f)
+            own = "digimon/%s/model.mmd" % f in files
+            self.assertEqual(bool(re.search(r"(?m)^skeleton = \[\[", t)), own, f)
+            self.assertEqual(bool(re.search(r'(?m)^model = "model.mmd"$', t)), own, f)
+
+    def test_two_runs_identical(self):
+        a = self.built()
+        b = os.path.join(self.fresh_dir(), "elsewhere", "dw15")
+        code, out, err = self.convert(b)
+        self.assertEqual((code, out), (0, ["built 42 Digimon"]), err)
+        self.assertEqual(raw(os.path.join(a, "generated.sha256")), raw(os.path.join(b, "generated.sha256")))
+        self.assertEqual(tree(a), tree(b))
+
+    def test_rerun_rewrites_nothing(self):
+        pack = self.built()
+
+        def stamps():
+            out = {}
+            for base, dirs, names in os.walk(pack):
+                for n in dirs + names:
+                    p = os.path.join(base, n)
+                    out[p] = os.stat(p).st_mtime_ns
+            out[pack] = os.stat(pack).st_mtime_ns
+            return out
+
+        before = stamps()
+        code, out, err = self.convert(pack)
+        self.assertEqual((code, out), (0, ["fresh"]), err)
+        self.assertEqual(stamps(), before)
+        for side in (".tmp", ".old"):
+            self.assertFalse(os.path.exists(pack + side))
+
+    def test_hand_edits_make_it_stale(self):
+        good = self.built()
+        clean = tree(good)
+        self.assertEqual(self.state(good), "fresh")
+        model = next(p for p in sorted(clean) if p.endswith("/model.mmd"))
+        texture = next(p for p in sorted(clean) if p.endswith("/texture.tim"))
+
+        def flip_byte(d):
+            with open(os.path.join(d, model), "r+b") as f:
+                f.seek(100)
+                b = f.read(1)
+                f.seek(100)
+                f.write(bytes([b[0] ^ 0xFF]))
+
+        def stray(d):
+            with open(os.path.join(d, "digimon", "stray.txt"), "wb") as f:
+                f.write(b"x")
+
+        def old_version(d):
+            p = os.path.join(d, "pack.toml")
+            t = raw(p).replace(b"converter_version = 1\n", b"converter_version = 0\n")
+            with open(p, "wb") as f:
+                f.write(t)
+
+        edits = {"one byte of a model.mmd": flip_byte, "a deleted texture.tim":
+                 lambda d: os.remove(os.path.join(d, texture)), "a stray file": stray,
+                 "converter_version = 0": old_version}
+        for what, edit in edits.items():
+            with self.subTest(what):
+                d = os.path.join(self.fresh_dir(), "dw15")
+                shutil.copytree(good, d)
+                edit(d)
+                self.assertNotEqual(tree(d), clean)
+                self.assertTrue(self.state(d).startswith("stale: "), self.state(d))
+                code, out, err = self.convert(d)
+                self.assertEqual((code, out), (0, ["built 42 Digimon"]), err)
+                self.assertEqual(self.state(d), "fresh")
+                self.assertEqual(tree(d), clean)
+
+    def test_missing_state(self):
+        self.assertEqual(self.state(os.path.join(self.fresh_dir(), "none")), "missing")
+
+    def test_wrong_image_refused_nothing_written(self):
+        out = os.path.join(self.fresh_dir(), "dw15")
+        code, lines, err = self.convert(out, dw15=DISC)
+        self.assertEqual(code, 1)
+        self.assertIn(DW15_TARGET_SHA256, "\n".join(lines) + err)
+        self.assertIn(DISC, "\n".join(lines) + err)
+        self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(out + ".tmp"))
+
+    def test_read_failure_leaves_old_pack(self):
+        d = os.path.join(self.fresh_dir(), "dw15")
+        shutil.copytree(self.built(), d)
+        p = os.path.join(d, "pack.toml")  # stale first, so the converter runs and reaches the fault
+        with open(p, "wb") as f:
+            f.write(raw(os.path.join(self.built(), "pack.toml")).replace(b"converter_version = 1\n",
+                                                                           b"converter_version = 0\n"))
+        self.assertTrue(self.state(d).startswith("stale: "))
+        before = tree(d)
+        code, out, err = self.convert(d, "--fail-at-lba", str(DW15_FAULT_LBA), exe=CHECK_TEST)
+        self.assertEqual(code, 1, out)
+        self.assertIn("cannot read 1.5 sector %d" % DW15_FAULT_LBA, "\n".join(out) + err)
+        self.assertEqual(tree(d), before)
+        for side in (".tmp", ".old"):
+            self.assertFalse(os.path.exists(d + side))
+
+    def test_matches_scratch_helper(self):
+        """Type 207 through tools/dw15_scratch.py, a second reader of the same addresses."""
+        import tomllib
+        pack = self.built()
+        scratch = os.path.join(self.fresh_dir(), "scratch")
+        p = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tools", "dw15_scratch.py"), "--out", scratch,
+                            "--type", "207", "--dw15", DW15], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        want = os.path.join(scratch, "digimon", "t207")
+        # 207's folder: its name's key (the converter's rule), "_207" when a lower id took it
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        from check_dw15_compat import RELOCATED, Disc, Exe
+        disc = Disc(DW15)
+        try:
+            name = Exe(disc.file("/SLUS_010.32"), RELOCATED).at(0x801F4300 + 207 * 0x34, 20).split(b"\0")[0]
+        finally:
+            disc.m.close()
+            disc.f.close()
+        key = re.sub(rb"[^a-z0-9]", b"", name.lower()).decode()
+        got = os.path.join(pack, "digimon", key + "_207" if os.path.isdir(os.path.join(pack, "digimon", key + "_207"))
+                           else key)
+        for f in ("model.mmd", "texture.tim"):
+            self.assertEqual(raw(os.path.join(got, f)), raw(os.path.join(want, f)), f)
+        a = tomllib.loads(read(os.path.join(got, "digimon.toml")))
+        b = tomllib.loads(read(os.path.join(want, "digimon.toml")))
+        for f in ("skeleton", "effect_type"):
+            self.assertEqual(a[f], b[f], f)
+
+    def test_no_output_in_repo(self):
+        self.built()
+        self.assertEqual(git_status(), self.status)
+
+
 def mon(level, chart=""):
     """The good example Digimon at a level, its [chart] table replaced by chart (TOML lines)."""
     return digimon(level='"%s"' % level).split("\n[chart]\n")[0] + "\n[chart]\n" + chart

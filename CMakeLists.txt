@@ -59,7 +59,8 @@ set(_dw_codegen_setup
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_saves.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_slots.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_stock.cpp"
-                          "${CMAKE_CURRENT_SOURCE_DIR}/content/content_text.cpp")
+                          "${CMAKE_CURRENT_SOURCE_DIR}/content/content_text.cpp"
+                          "${CMAKE_CURRENT_SOURCE_DIR}/content/dw15_convert.cpp")
 if(PSX_RECOMP_UI)
     list(APPEND _dw_codegen_setup "${CMAKE_CURRENT_SOURCE_DIR}/codegen_setup.c")
 endif()
@@ -117,8 +118,11 @@ foreach(_content_check content_check content_check_test)
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_stock.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_disc.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_text.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/content/dw15_convert.cpp"
+        "${PSXRECOMP_ROOT}/runtime/src/psx_sha256.c"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_check.cpp")
     target_include_directories(${_content_check} PRIVATE "${PSXRECOMP_ROOT}/recompiler/lib/toml11")
+    psxrecomp_sha256_file(${_content_check})  # psx_sha256_file (convert-dw15) and the runtime's include folder
     target_compile_features(${_content_check} PRIVATE cxx_std_17)
 endforeach()
 target_compile_definitions(content_check_test PRIVATE CONTENT_TEST_TYPES)

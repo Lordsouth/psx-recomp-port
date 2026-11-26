@@ -96,6 +96,10 @@ bool numbers(const std::string& s, size_t* i, int dots, int max_digits, int* out
     return true;
 }
 bool is_pack_id(const std::string& s) { return pack_id_span(s, 0, s.size()); }
+/* 64 lower-case hex digits */
+bool is_sha256(const std::string& s) {
+    return s.size() == 64 && std::all_of(s.begin(), s.end(), [](char c) { return digit(c) || (c >= 'a' && c <= 'f'); });
+}
 bool is_semver(const std::string& s) {
     size_t i = 0;
     return numbers(s, &i, 2, 9) && i == s.size();
@@ -147,6 +151,12 @@ constexpr ContentField DEPENDS[] = {
       "versions it works with, e.g. \">=1.0.0, <2.0.0\"; omitted: any"),
     B("optional", false, "true: use it when present, never refuse without it"),
 };
+constexpr ContentField GENERATED[] = {
+    S("by", true, 1, 64, "the converter that wrote the pack (content/dw15_convert.h: dw15_convert)"),
+    I("converter_version", true, 0, 1000000, "the converter's version when it wrote the pack"),
+    SC("source_sha256", true, 64, 64, is_sha256, "^[0-9a-f]{64}$", "the SHA-256 of the image it read the stock game from"),
+    SC("target_sha256", true, 64, 64, is_sha256, "^[0-9a-f]{64}$", "the SHA-256 of the image it converted"),
+};
 constexpr ContentField PACK[] = {
     SC("id", true, 1, 64, is_pack_id, PACK_ID_RE, "the pack id, first part of every key; stock and dw are reserved"),
     S("name", false, 1, 64, "shown in the mod report"),
@@ -157,6 +167,8 @@ constexpr ContentField PACK[] = {
     L(SC("load_after", false, 1, 64, is_pack_id, PACK_ID_RE, "packs to load before this one when present"), 0, 64),
     {"override", K::Table, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr, 0,
      "[override.\"<key>\"] tables of fields to change (checked by the loader)", nullptr},
+    T("generated", false, GENERATED, "port-defined: a pack a converter wrote on the player's machine, its files listed in "
+      "generated.sha256 (content/dw15_convert.h)"),
 };
 
 constexpr ContentField STATS[] = {

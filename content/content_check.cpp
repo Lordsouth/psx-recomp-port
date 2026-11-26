@@ -4,6 +4,9 @@
  *   content_check schema <type>          JSON Schema for a content type
  *   content_check new <dir> <pack-id>    a template pack with one complete Digimon
  *   content_check stock-keys             every stock key: docs/CONTENT.md's appendix
+ *   content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>
+ *                                        the Digimon World 1.5 Digimon as pack dw15 in <out-dir> (dw15_convert.h):
+ *                                        "fresh" or "built <n> Digimon", else the error and exit 1
  * check and stock-keys take --disc <bin>; default ../disc/ from this executable's folder, else the committed names
  * content_check_test also has: text      stdin UTF-8 to the game's bytes, as hex (content_text.h)
  *                               record <in> <out>  a content record read (content_record.h), then written to <out>
@@ -22,6 +25,8 @@
  *                               icon-file <file>  "head <bytes read>" (content_icon_file_head), then "tim <hex>": the
  *                                 icon content_icon_build makes of it as a File box (the placeholder if refused)
  *                               icon-placeholder <name>  the placeholder chart icon of a name, as TIM hex
+ *                               dw15-state <dir>  dw15_pack_state: "fresh", "missing" or "stale: <why>"
+ *                               convert-dw15 ... --fail-at-lba <n>  the 1.5 image's sector n reads as failed
  *                               disc-art <cache-dir> [--disc <bin>]  content_disc_art: "built" or "cached" (or
  *                                 why there is none), then "species TIM-hex" per icon; an empty dir: no cache
  * check with a disc also warns of a move list longer than its model has animations for (check_move_slots), and puts
@@ -31,6 +36,8 @@
 #include "content_record.h"
 #include "content_registry.h"
 #include "content_text.h"
+#include "dw15_convert.h"
+#include "psx_sha256_file.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -168,6 +175,7 @@ static int usage() {
                  "       content_check schema <type>\n"
                  "       content_check new <dir> <pack-id>\n"
                  "       content_check stock-keys [--disc <image.bin>]\n"
+                 "       content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>\n"
                  "--disc: your Digimon World (USA) disc image. Default: " DEFAULT_DISC " beside the folder holding\n"
                  "content_check, when it exists; else the committed USA name list.\n");
     return 2;
@@ -317,7 +325,59 @@ static std::vector<std::string> list_arg(const std::string& s) {
     return out;
 }
 
+/* content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin> [--fail-at-lba <n>, test build only]:
+ * both images hashed and refused by name and hash unless they are the two dw15_convert reads, then converted. */
+static int convert_dw15(int argc, char** argv) {
+    const char* paths[2] = {nullptr, nullptr};  /* stock, 1.5 */
+    long long fail_at = -1;
+    if (argc % 2 == 0) return usage();
+    for (int i = 3; i + 1 < argc; i += 2) {
+        const std::string a = argv[i];
+        if (a == "--disc") paths[0] = argv[i + 1];
+        else if (a == "--dw15") paths[1] = argv[i + 1];
+#ifdef CONTENT_TEST_TYPES
+        else if (a == "--fail-at-lba") fail_at = std::atoll(argv[i + 1]);
+#endif
+        else return usage();
+    }
+    if (!paths[0] || !paths[1]) return usage();
+    static const char* const WANT[2] = {DW15_SOURCE_SHA256, DW15_TARGET_SHA256};
+    static const char* const WHAT[2] = {"the Digimon World (USA) disc image", "the Digimon World 1.5 image"};
+    std::string have[2];
+    for (int k = 0; k < 2; ++k) {
+        uint8_t h[32];
+        if (psx_sha256_file(fs::u8path(paths[k]), h) != PsxFileHashResult::Ok)
+            return std::fprintf(stderr, "content_check: cannot read %s\n", paths[k]), 1;
+        have[k] = hex_of(std::vector<uint8_t>(h, h + 32));
+        if (have[k] != WANT[k])
+            return std::fprintf(stderr, "content_check: %s is not %s (SHA-256 %s, want %s)\n", paths[k], WHAT[k],
+                                have[k].c_str(), WANT[k]), 1;
+    }
+    std::ifstream files[2] = {std::ifstream(fs::u8path(paths[0]), std::ios::binary),
+                              std::ifstream(fs::u8path(paths[1]), std::ios::binary)};
+    const auto reader = [&files](int k, long long fail) {
+        return [&files, k, fail](uint32_t lba, uint8_t* raw) {
+            if ((long long)lba == fail) return false;
+            files[k].clear();
+            files[k].seekg((std::streamoff)lba * 2352);
+            return files[k].read((char*)raw, 2352).gcount() == 2352;
+        };
+    };
+    const fs::path out = fs::u8path(argv[2]);
+    const bool fresh = dw15_pack_state(out) == "fresh";
+    std::string error;
+    if (!dw15_convert({reader(0, -1), reader(1, fail_at), have[0], have[1]}, out, &error))
+        return std::fprintf(stderr, "content_check: %s\n", error.c_str()), 1;
+    if (fresh) return std::printf("fresh\n"), 0;
+    std::error_code ec;
+    int n = 0;
+    for (auto it = fs::directory_iterator(out / "digimon", ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+        n += it->is_directory(ec);
+    return std::printf("built %d Digimon\n", n), 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc >= 3 && std::string(argv[1]) == "convert-dw15") return convert_dw15(argc, argv);
 #ifdef CONTENT_TEST_TYPES
     if (argc >= 3 && std::string(argv[1]) == "chart-layout") {
         ChartInputs in{false, nullptr, nullptr};
@@ -389,6 +449,8 @@ int main(int argc, char** argv) {
         for (const auto& [species, tim] : art) std::printf("%d %s\n", species, hex_of(tim).c_str());
         return art.empty() ? 1 : 0;
     }
+    if (argc == 3 && std::string(argv[1]) == "dw15-state")
+        return std::printf("%s\n", dw15_pack_state(fs::u8path(argv[2])).c_str()), 0;
     if (argc == 2 && std::string(argv[1]) == "text") {
         const std::string in((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
         std::vector<uint8_t> out(in.size() * 2 + 1);

@@ -199,7 +199,11 @@ std::string texture_problem(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
     std::vector<uint8_t> b(CONTENT_TEXTURE_ROW + 1);
     in.read((char*)b.data(), (std::streamsize)b.size());
-    const size_t n = (size_t)in.gcount();
+    return content_texture_problem(b.data(), (size_t)in.gcount());
+}
+}  // namespace
+
+std::string content_texture_problem(const uint8_t* b, size_t n) {
     if (n > CONTENT_TEXTURE_ROW) return "more than one ALLTIM row (18,432 B)";
     const auto u16 = [&](size_t at) { return at + 2 <= n ? (uint32_t)(b[at] | b[at + 1] << 8) : 0u; };
     const auto u32 = [&](size_t at) { return u16(at) | u16(at + 2) << 16; };
@@ -214,6 +218,8 @@ std::string texture_problem(const fs::path& file) {
         return "its image is not at most 256 x 128 pixels, or the file ends inside it";
     return "";
 }
+
+namespace {
 
 /* The bones of a Digimon whose model is the file `rel`, against that file: each skeleton object must be one of its
  * TMD's objects (content_mmd_object_count). A problem points at at + "skeleton[i]", or at model_field when it is set

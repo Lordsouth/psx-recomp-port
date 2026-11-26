@@ -23,6 +23,11 @@
 #define CONTENT_MODEL_MAX 0x18800u
 #define CONTENT_TEXTURE_ROW 0x4800u
 
+/* Why a Digimon's texture file of these n bytes is not one ALLTIM row (CONTENT_TEXTURE_ROW: a 4-bit TIM with a
+ * 16-colour CLUT of 1-16 rows and an image of at most 64 x 128 halfwords), or "": the check content_load makes of every
+ * texture file. */
+std::string content_texture_problem(const uint8_t* b, size_t n);
+
 struct ContentPack {
     std::string id, version, folder;
 };

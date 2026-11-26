@@ -53,6 +53,10 @@ void content_stock_build(const char* const* digimon, size_t n_digimon, const cha
  * Returns 0, or -1 with *error set. */
 typedef bool (*ContentSectorReader)(void* ctx, uint32_t lba, char* out);
 int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* out, std::string* error);
+/* Every file of an ISO 9660 disc read through read, by its upper-case base name (no ";1"): its extent (lba, bytes).
+ * A directory that cannot be read is skipped. Returns 0, or -1 with *error set (no volume descriptor). */
+int content_iso_files(ContentSectorReader read, void* ctx, std::map<std::string, std::pair<uint32_t, uint32_t>>* out,
+                      std::string* error);
 
 /* Host only (content_disc.cpp; the plugin does not link it): content_stock_from_iso over a MODE2/2352 .bin image.
  * Returns 0, or -1 with *error set. */

@@ -93,14 +93,16 @@ int content_mmd_object_count(const uint8_t* mmd, size_t size) {
     return n <= (size - tmd - 12) / 28 ? (int)n : -1;
 }
 
-int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* out, std::string* error) {
+int content_iso_files(ContentSectorReader read, void* ctx, std::map<std::string, std::pair<uint32_t, uint32_t>>* out,
+                      std::string* error) {
     std::string pvd;
     if (!extent(read, ctx, 16, 2048, &pvd) || pvd.compare(1, 5, "CD001") != 0) {
         *error = "not an ISO 9660 disc (no volume descriptor at sector 16)";
         return -1;
     }
     /* Every file by base name, iteratively, each directory once. */
-    std::map<std::string, std::pair<uint32_t, uint32_t>> files;
+    std::map<std::string, std::pair<uint32_t, uint32_t>>& files = *out;
+    files.clear();
     std::vector<std::pair<uint32_t, uint32_t>> dirs = {{u32(pvd, 156 + 2), u32(pvd, 156 + 10)}};
     std::map<uint32_t, bool> seen;
     while (!dirs.empty() && seen.size() < 4096) {
@@ -127,6 +129,12 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
             i += len;
         }
     }
+    return 0;
+}
+
+int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* out, std::string* error) {
+    std::map<std::string, std::pair<uint32_t, uint32_t>> files;
+    if (content_iso_files(read, ctx, &files, error) != 0) return -1;
     std::string exe;
     const auto e = files.find("SLUS_010.32");
     if (e == files.end() || !extent(read, ctx, e->second.first, e->second.second, &exe) ||
