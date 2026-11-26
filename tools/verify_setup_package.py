@@ -27,8 +27,8 @@ Hidden Glade's, the Abandoned Factory's and the Black Market's map files, must m
            tools/verify_content.py for one run. Its repo copy must hold stock
            keys only, no game data.
 
-  test hooks No staged binary (.exe, .dll) holds the test-only debug verb
-           `content move test add` or dw_move_add_test: they are compiled only
+  test hooks No staged binary (.exe, .dll) holds the test-only debug verbs
+           `content move test add`, dw_move_add_test or `content select test`: they are compiled only
            with -DDW_TEST_HOOKS=ON (DEVELOPING.md), never into a release.
 
   disc art No chart icon cache ships (chart-icons-*.bin, anywhere): the game
@@ -341,9 +341,9 @@ def check_disc_art(present):
             if re.match(r"chart-icons-[0-9a-f]+\.bin(\.tmp)?$", rel.rsplit("/", 1)[-1])]
 
 
-# The test-only debug verb (dw_content.cpp, dw_moves.cpp under #ifdef DW_TEST_HOOKS): its queued text and its
-# function's name. The sources and docs in the package name them too; only the binaries must not.
-TEST_HOOK_MARKERS = (b"move test add", b"dw_move_add_test")
+# The test-only debug verbs (dw_content.cpp, dw_moves.cpp under #ifdef DW_TEST_HOOKS): the move verb's queued text and
+# its function's name, the select verb's usage text. The sources and docs in the package name them too; only the binaries must not.
+TEST_HOOK_MARKERS = (b"move test add", b"dw_move_add_test", b"select test <package>")
 
 
 def check_test_hooks(package, root, present):
@@ -506,7 +506,7 @@ def main():
             for b in hooks:
                 print("   " + b)
         else:
-            print("OK: no 'move test add' or dw_move_add_test in any staged .exe or .dll.")
+            print("OK: no 'move test add', dw_move_add_test or 'select test' in any staged .exe or .dll.")
 
         art = check_disc_art(present)
         print("\nchecked that no art cut from a disc (a chart icon cache) is in the package")

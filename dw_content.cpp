@@ -815,7 +815,12 @@ void content_activate() {
         char path[1024] = {0};
         psx_mod_current_resource_path("packs", path, sizeof path);
         ContentReport rep;
-        const std::vector<std::string> extras;  /* the generated pack folders (none yet), each hashed after the packs */
+        /* The generated pack folders, each hashed after the packs: the 1.5 Digimon toggle's (content/dw15_prepare.cpp
+         * fills it at Play), when that feature is in the committed plan. */
+        std::vector<std::string> extras;
+        char generated[1024] = {0};
+        if (psx_mod_resource_path("dw.dw15digimon", "dw15-digimon", "generated", generated, sizeof generated))
+            extras.push_back(generated);
         content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep, extras);
         rep.stock_source = source;  /* after the load, which starts the report afresh */
         std::string edges;
@@ -831,7 +836,12 @@ void content_activate() {
         std::vector<uint8_t> cat(40 + 32 * extras.size());
         for (int i = 0; i < 8; ++i) cat[i] = (uint8_t)(h >> (8 * i));
         std::memcpy(cat.data() + 8, folder, 32);
-        for (size_t i = 0; i < extras.size(); ++i) folder_sha256(extras[i], cat.data() + 40 + 32 * i);
+        std::string extra_lines;
+        for (size_t i = 0; i < extras.size(); ++i) {
+            folder_sha256(extras[i], cat.data() + 40 + 32 * i);
+            extra_lines += "generated pack folder: " + extras[i] + ", folder sha256 " + hex(cat.data() + 40 + 32 * i, 32) +
+                           "\n";
+        }
         psx_sha256_compute(cat.data(), cat.size(), g_hash);
         std::vector<char> text(16384);
         content_report_text(&rep, text.data(), text.size());
@@ -839,8 +849,9 @@ void content_activate() {
         if (!report.empty() && report.back() != '\n') report += '\n';
         char hb[24];
         std::snprintf(hb, sizeof hb, "%016llx", (unsigned long long)h);
-        g_text = std::string("packs folder: ") + (path[0] ? path : "(none)") + "\n" + source + "\nregistry hash " + hb +
-                 ", folder sha256 " + hex(folder, 32) + ", arena hash " + hex(g_hash, 8) + "\n" + report + edges +
+        g_text = std::string("packs folder: ") + (path[0] ? path : "(none)") + "\n" + extra_lines + source +
+                 "\nregistry hash " + hb + ", folder sha256 " + hex(folder, 32) + ", arena hash " + hex(g_hash, 8) +
+                 "\n" + report + edges +
                  std::to_string(g_entries.size()) + " pack Digimon for the slots\n";
         g_active = true;
         plan_log(g_text.substr(0, g_text.size() && g_text.back() == '\n' ? g_text.size() - 1 : g_text.size()));
@@ -1278,6 +1289,21 @@ int content_command(const char* args, char* reply, int cap) {
             std::lock_guard<std::mutex> slot_lock(g_slot_mu);
             g_slot_queue.push_back("move test add " + key + " " + name);
             std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
+            return 0;
+        }
+        /* `select test <package> <feature> <0|1>` (test builds only): the launcher's tick, saved to state.toml
+         * (tools/verify_dw15.py with_dw15). Debug commands run at the emulation thread's poll, the main thread the
+         * in-game menu applies its ticks on too. */
+        if (verb == "select") {
+            std::string test, package, feature;
+            int on = -1;
+            in >> test >> package >> feature >> on;
+            if (test != "test" || package.empty() || feature.empty() || (on != 0 && on != 1)) {
+                std::snprintf(reply, (size_t)cap, "usage: select test <package> <feature> <0|1>\n");
+                return 0;
+            }
+            const bool ok = psx_mod_feature_enable(package.c_str(), feature.c_str(), on) && psx_mod_save_selection();
+            std::snprintf(reply, (size_t)cap, "%s\n", ok ? "saved" : "refused");
             return 0;
         }
 #endif

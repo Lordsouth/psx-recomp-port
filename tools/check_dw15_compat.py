@@ -21,7 +21,9 @@ So a feature conflicts with 1.5 when:
   * a game.toml hook it owns (mod_function_entry/exit/replace_funcs) sits in a
     function 1.5 changed, or a code/data range its plugin depends on changed.
 The expanded roster's own writes always conflict with 1.5 (both use slot 114);
-its 1.5 edition, roster-15, runs in its place.
+its 1.5 edition, roster-15, runs in its place. The 1.5 Digimon toggle
+(dw.dw15digimon) always conflicts too: its pack's Digimon take the free slots
+past 179, where 1.5 keeps its own.
 
 main_exe guards are checked when the plan is applied, at the stock entry point
 0x800A4240 -- under 1.5 that is after its entry stub has copied its blocks out
@@ -78,7 +80,7 @@ from extract_disc_file import SECTOR, USER_OFF, USER_SIZE, parse_record, walk  #
 PKG_GLOB = os.path.join(ROOT, "mods", "preloaded", "packages", "*", "*", "manifest.toml")
 SELF = "dw.1_5"
 DW15 = SELF + "/dw15"
-ALWAYS_EXCLUSIVE = {"dw.vanilla.roster"}
+ALWAYS_EXCLUSIVE = {"dw.vanilla.roster", "dw.dw15digimon"}
 NOT_SHIPPED = {"dw.vanilla.vice"}
 WS = "psx.enhancement.widescreen/widescreen"
 ROSTER = "dw.vanilla.roster/roster"

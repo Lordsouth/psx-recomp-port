@@ -106,6 +106,8 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file content/content_text.cpp --project-file content/content_text.h \
   --project-file content/content_check.cpp --project-file content/content_disc.cpp \
   --project-file content/content_stock_names.inc \
+  --project-file content/dw15_convert.cpp --project-file content/dw15_convert.h \
+  --project-file content/dw15_prepare.cpp \
   --project-file dw_roster_saves.c --project-file dw_roster_saves.inc \
   --project-file dw_evolution.c --project-file dw_evolution.h \
   --project-file dw_evoguide.c --project-file dw_smooth60.c \

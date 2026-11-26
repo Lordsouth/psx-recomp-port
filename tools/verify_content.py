@@ -169,7 +169,7 @@ def content_check_keys(build):
 
 
 class Run:
-    def __init__(self, a, name, state, env=None, extra=(), cards=None):
+    def __init__(self, a, name, state, env=None, extra=(), cards=None, boot_timeout=120.0):
         self.a, self.fails = a, []
         self.out = os.path.join(a.build, "verify_content", name)
         shutil.rmtree(self.out, ignore_errors=True)
@@ -186,6 +186,7 @@ class Run:
         self.log = os.path.join(self.out, "game.log")
         self.g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port, memcard_dir=cards,
                              extra_args=["--headless-opengl"] + list(extra), log_path=self.log,
+                             boot_timeout=boot_timeout,
                              env=dict({"PSX_OVERLAY_CAPTURES": os.path.join(self.out, "captures.json")}, **(env or {})))
         self.f = Field(self.g, self.check, lambda n: self.shot(n))
 
@@ -290,79 +291,84 @@ def parity(a):
     if os.path.isdir(packs) and os.listdir(packs):
         raise SystemExit("parity needs an empty packs folder: %s holds %s" % (packs, os.listdir(packs)))
     r = Run(a, "parity" + ("_roster" if a.roster else ""), ROSTER_STATE.split("\n", 1)[1] if a.roster else "")
-    g, f, check = r.g, r.f, r.check
     try:
-        if not check(r.wait_filled(), "dw.content filled the arena (content report says filled)"):
-            return r.finish("parity")
-        rep = r.report()
-        print(rep, flush=True)
-        check("stock keys from the disc (180 Digimon, 122 moves, 178 models)" in rep, "stock keys read from the disc")
-        check(("the Expanded Roster's rows" in rep) == a.roster, "the roster's rows went in iff the roster is on")
-        want = content_check_keys(a.build)
-        got = r.cmd("keys")
-        check(got.strip() == "%d keys fnv %016x" % (len(want), fnv_keys(want)),
-              "in-game stock keys equal content_check stock-keys (%s; content_check %d keys fnv %016x)"
-              % (got.strip(), len(want), fnv_keys(want)))
-        for t in EXE_TABLES + list(OVL_TABLES):
-            s = L["CONTENT_STRIDE_" + t]
-            arena = g.d.read(ARENA + L["CONTENT_OFF_" + t], rows(t) * s)
-            if not a.roster:
-                ref = stock_bytes(t, disc)
-                bad = [i for i in range(rows(t)) if arena[i * s:(i + 1) * s] != ref[i * s:(i + 1) * s]]
-                check(not bad, "%s: arena rows 0-%d equal the disc's stock bytes%s"
-                      % (t, rows(t) - 1, "" if not bad else " (rows %s differ)" % bad[:12]))
-            else:                    # the patched executable's own table; past the stock rows and in its own ids
-                n = STOCK_ROWS.get(t, rows(t))   # (63-114; ITEM_TAKE is read at [type - 1]) the roster's rows
-                ref = stock_bytes(t, disc) if t in OVL_TABLES else g.d.read(L["CONTENT_SRC_" + t], n * s)
-                own = range(62, 114) if t == "ITEM_TAKE" else range(63, 115) if t in (
-                    "EVO_REQ", "RAISE", "EVO_GAINS", "TRAIN_ANIM", "TRN2_ANIM") else ()
-                bad = [i for i in range(n) if arena[i * s:(i + 1) * s] != ref[i * s:(i + 1) * s] and i not in own]
-                check(not bad, "%s: arena rows 0-%d equal the stock table as the roster's patches left it%s"
-                      % (t, n - 1, "" if not bad else " (rows %s differ)" % bad[:12]))
-        hash_ = g.d.read(ARENA + L["CONTENT_OFF_REGISTRY_HASH"], 32)
-        check(any(hash_), "the registry hash is stored in the arena (%s)" % hash_.hex()[:16])
-        # The radius cheat writes the old copy's DIGIMON_DATA[0].radius; dw_content.cpp carries a change into the arena.
-        r0 = g.d.read(DIGIMON_DATA + 24, 2)
-        live0 = ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + 24
-        g.d.write_bytes(b"\0\0", DIGIMON_DATA + 24)
-        g.advance(10)
-        check(g.d.read(live0, 2) == b"\0\0", "the radius cheat's write reaches the live row 0")
-        g.d.write_bytes(r0, DIGIMON_DATA + 24)
-        g.advance(10)
-        check(g.d.read(live0, 2) == r0, "and its stock value comes back with it (%s)" % r0.hex())
-        # The old copy is dead: scribble it (all but the Tamer's radius, which dw_content.cpp mirrors for the cheat).
-        g.d.write_bytes(b"\xff" * 24, DIGIMON_DATA)
-        for at in range(DIGIMON_DATA + 26, DIGIMON_DATA + 180 * DD_STRIDE, 3000):   # the server takes 8 KiB requests
-            g.d.write_bytes(b"\xff" * min(3000, DIGIMON_DATA + 180 * DD_STRIDE - at), at)
-        f.enter()
-        check(g.partner_type > 0, "into the world with the old table scribbled: partner type %d" % g.partner_type)
-        # Bar the bodies a native replacement took over (gen_content_core EXCLUDE: the chart's detail box reads the
-        # level and name there), which run only when dw.content is inert.
-        import gen_content_core
-        ranges = gen_content_core.excluded_ranges(disc.exe)
-        live_refs = [x for x in r.old_table_refs(*EXE_TEXT) if not gen_content_core.inside(ranges, x[1])]
-        check(not live_refs, "no executable code outside the replaced functions materialises the old DIGIMON_DATA "
-              "(%d sites)" % len(live_refs))
-        types = r.entity_types()
-        check(all(0 <= t < 180 for t in types), "field: every entity type is below 180 (%s)" % types)
-        dd = g.digimon_base()
-        check(dd == ARENA + L["CONTENT_OFF_DIGIMON_DATA"], "the live DIGIMON_DATA is the arena's (0x%08X)" % dd)
-        rec = g.digimon_record(g.partner_type)
-        check(rec["bones"] > 0 and rec["name"], "the partner's live row: %s, %d bones" % (rec["name"], rec["bones"]))
-        r.shot("field")
-        started = r.battle()
-        check(started, "a battle started in room %d" % BATTLE_ROOM)
-        if started:
-            r.shot("battle")
-            refs = r.old_table_refs(*OVL_WINDOW)
-            check(not refs, "battle: no resident overlay code materialises the old DIGIMON_DATA (%d sites)" % len(refs))
-            types = r.entity_types()
-            check(all(0 <= t < 180 for t in types), "battle: every entity type is below 180 (%s)" % types)
-        dead = r.alive()
-        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+        parity_checks(r, a, disc)
     except Exception as e:
-        check(False, "exception: %r" % (e,))
+        r.check(False, "exception: %r" % (e,))
     return r.finish("parity" + (" --roster" if a.roster else ""))
+
+
+def parity_checks(r, a, disc):
+    """parity's checks on a running game (verify_dw15.py toggle runs them with a leftover generated folder)."""
+    g, f, check = r.g, r.f, r.check
+    if not check(r.wait_filled(), "dw.content filled the arena (content report says filled)"):
+        return
+    rep = r.report()
+    print(rep, flush=True)
+    check("stock keys from the disc (180 Digimon, 122 moves, 178 models)" in rep, "stock keys read from the disc")
+    check(("the Expanded Roster's rows" in rep) == a.roster, "the roster's rows went in iff the roster is on")
+    want = content_check_keys(a.build)
+    got = r.cmd("keys")
+    check(got.strip() == "%d keys fnv %016x" % (len(want), fnv_keys(want)),
+          "in-game stock keys equal content_check stock-keys (%s; content_check %d keys fnv %016x)"
+          % (got.strip(), len(want), fnv_keys(want)))
+    for t in EXE_TABLES + list(OVL_TABLES):
+        s = L["CONTENT_STRIDE_" + t]
+        arena = g.d.read(ARENA + L["CONTENT_OFF_" + t], rows(t) * s)
+        if not a.roster:
+            ref = stock_bytes(t, disc)
+            bad = [i for i in range(rows(t)) if arena[i * s:(i + 1) * s] != ref[i * s:(i + 1) * s]]
+            check(not bad, "%s: arena rows 0-%d equal the disc's stock bytes%s"
+                  % (t, rows(t) - 1, "" if not bad else " (rows %s differ)" % bad[:12]))
+        else:                    # the patched executable's own table; past the stock rows and in its own ids
+            n = STOCK_ROWS.get(t, rows(t))   # (63-114; ITEM_TAKE is read at [type - 1]) the roster's rows
+            ref = stock_bytes(t, disc) if t in OVL_TABLES else g.d.read(L["CONTENT_SRC_" + t], n * s)
+            own = range(62, 114) if t == "ITEM_TAKE" else range(63, 115) if t in (
+                "EVO_REQ", "RAISE", "EVO_GAINS", "TRAIN_ANIM", "TRN2_ANIM") else ()
+            bad = [i for i in range(n) if arena[i * s:(i + 1) * s] != ref[i * s:(i + 1) * s] and i not in own]
+            check(not bad, "%s: arena rows 0-%d equal the stock table as the roster's patches left it%s"
+                  % (t, n - 1, "" if not bad else " (rows %s differ)" % bad[:12]))
+    hash_ = g.d.read(ARENA + L["CONTENT_OFF_REGISTRY_HASH"], 32)
+    check(any(hash_), "the registry hash is stored in the arena (%s)" % hash_.hex()[:16])
+    # The radius cheat writes the old copy's DIGIMON_DATA[0].radius; dw_content.cpp carries a change into the arena.
+    r0 = g.d.read(DIGIMON_DATA + 24, 2)
+    live0 = ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + 24
+    g.d.write_bytes(b"\0\0", DIGIMON_DATA + 24)
+    g.advance(10)
+    check(g.d.read(live0, 2) == b"\0\0", "the radius cheat's write reaches the live row 0")
+    g.d.write_bytes(r0, DIGIMON_DATA + 24)
+    g.advance(10)
+    check(g.d.read(live0, 2) == r0, "and its stock value comes back with it (%s)" % r0.hex())
+    # The old copy is dead: scribble it (all but the Tamer's radius, which dw_content.cpp mirrors for the cheat).
+    g.d.write_bytes(b"\xff" * 24, DIGIMON_DATA)
+    for at in range(DIGIMON_DATA + 26, DIGIMON_DATA + 180 * DD_STRIDE, 3000):   # the server takes 8 KiB requests
+        g.d.write_bytes(b"\xff" * min(3000, DIGIMON_DATA + 180 * DD_STRIDE - at), at)
+    f.enter()
+    check(g.partner_type > 0, "into the world with the old table scribbled: partner type %d" % g.partner_type)
+    # Bar the bodies a native replacement took over (gen_content_core EXCLUDE: the chart's detail box reads the
+    # level and name there), which run only when dw.content is inert.
+    import gen_content_core
+    ranges = gen_content_core.excluded_ranges(disc.exe)
+    live_refs = [x for x in r.old_table_refs(*EXE_TEXT) if not gen_content_core.inside(ranges, x[1])]
+    check(not live_refs, "no executable code outside the replaced functions materialises the old DIGIMON_DATA "
+          "(%d sites)" % len(live_refs))
+    types = r.entity_types()
+    check(all(0 <= t < 180 for t in types), "field: every entity type is below 180 (%s)" % types)
+    dd = g.digimon_base()
+    check(dd == ARENA + L["CONTENT_OFF_DIGIMON_DATA"], "the live DIGIMON_DATA is the arena's (0x%08X)" % dd)
+    rec = g.digimon_record(g.partner_type)
+    check(rec["bones"] > 0 and rec["name"], "the partner's live row: %s, %d bones" % (rec["name"], rec["bones"]))
+    r.shot("field")
+    started = r.battle()
+    check(started, "a battle started in room %d" % BATTLE_ROOM)
+    if started:
+        r.shot("battle")
+        refs = r.old_table_refs(*OVL_WINDOW)
+        check(not refs, "battle: no resident overlay code materialises the old DIGIMON_DATA (%d sites)" % len(refs))
+        types = r.entity_types()
+        check(all(0 <= t < 180 for t in types), "battle: every entity type is below 180 (%s)" % types)
+    dead = r.alive()
+    check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
 
 
 def hooks(a):

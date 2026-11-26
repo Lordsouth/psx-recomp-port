@@ -17,24 +17,49 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
               If it does not draw, the evidence (bone row, bone count, position data, the tester's in the same boot, the
               TMD header, the first thing initializeDigimonObject needs that differs) is in thin_slice/evidence.json.
 
+  The launcher toggle dw.dw15digimon/dw15-digimon (its media preparer builds the pack into <build>/mods/generated/dw15
+  at Play; dw.content loads it beside mods/packs). Each mode writes <build>/mods/state.toml and restores it, and
+  removes mods/generated and mods/packs, in a finally. A mode launches several games, each on the next port up from
+  --port.
+  toggle      off with a junk generated folder: mod_plan equals build-p2-base's and a build-debug run's with no
+              mods/generated, the report names no dw15, verify_content parity's checks pass; on: the pack is built
+              during preparation, the report lists dw15 with 42 Digimon at activation, mod_plan differs, the report's
+              generated folder hash is folder_content_sha256's and the arena hash covers it; off again (an explicit
+              enabled = false): the first mod_plan.
+  stale       a byte changed in one model.mmd and a stray file: the next launch rebuilds it to the clean bytes.
+  convert_fault  DW15_CONVERT_FAULT=166798 (the 1.5 reader fails at that sector): with no pack the commit fails naming
+              the sector and no folder is left; with a good pack stamped stale (converter_version = 0) the pack is
+              byte-identical after the failure.
+  dup_id      a player pack mods/packs/mine with id dw15 and the toggle on: both are refused, naming mine and
+              generated/dw15; the game plays.
+  with_dw15   dw.1_5/dw15 and the toggle both on (a hand-edited state.toml): the plan is refused with the feature
+              conflict naming both; check_dw15_compat.py passes; ticking either in the selection (psx_mod_feature_enable,
+              the test verb `content select test`) turns the other off.
+
   py -3.12 tools/verify_dw15.py thin_slice --build <abs build-debug> --seed <card dir> --port 12000
 """
 import argparse
+import hashlib
 import json
 import os
+import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
+import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dw15_scratch                                                                          # noqa: E402
 from field_drive import LEFT, PARTNER_MAX_HP, PARTNER_STATS, RIGHT                                       # noqa: E402
 from verify_chart import png_pixels                                                          # noqa: E402
-from verify_content import (ARENA, BATTLE_ROOM, DD_STRIDE, FIRST_SLOT, L, PARTNER_BUFFER, PARTNER_MODEL,  # noqa: E402
-                            ROOT, TEST_PACK, TESTER, bind, component, equip_moves, force, land_moves, mmd_same,
-                            original_answer, served, slot_finish, slot_run)
+from dwdbg import Dead                                                                       # noqa: E402
+from verify_content import (ARENA, BATTLE_ROOM, DD_STRIDE, FIRST_SLOT, L, PARTNER_BUFFER, PARTNER_MODEL, PKG,  # noqa: E402
+                            ROOT, TEST_PACK, TESTER, Run, bind, component, equip_moves, folder_hash, force,
+                            install_packs, land_moves, mmd_same, original_answer, parity_checks, served, slot_finish,
+                            slot_run)
 
 T = 207                                # the thin slice's 1.5 species: an own model (findings: not a stock-model one)
 KEY, BARE = "dw15scratch:digimon/t%d" % T, "dw15scratch:digimon/t%dbare" % T
@@ -283,21 +308,372 @@ def run_thin_slice(r, disc, pairs, effect, mmd):
     return slot_finish(r, "thin_slice")
 
 
+# ---- the launcher toggle (dw.dw15digimon) --------------------------------------------------------------------------
+P2_BASE = os.path.join(ROOT, "build-p2-base")         # --baseline's default: the build whose mod_plan toggle-off equals
+TOGGLE_ON = PKG("dw.dw15digimon", "dw15-digimon")
+TOGGLE_OFF = PKG("dw.dw15digimon", "dw15-digimon", False)   # as an untick persists it
+DW15_ON = PKG("dw.1_5", "dw15")
+FAULT_LBA = 166798                                    # ALLTIM row 114 (165772 + 114 * 9): the converter reads it
+BOOT = 900                                            # the first toggle-on launch applies 1.5's BPS and caches it
+N_DW15 = 42
+JUNK_PACK = 'format = 1\nid = "dw15"\nname = "junk"\nversion = "1.0.0"\ncontent_system = "1.0"\n'
+
+
+def gen_dir(build):
+    return os.path.join(build, "mods", "generated", "dw15")
+
+
+def next_port(a):
+    """Each launch gets the next port up from --port."""
+    a.port = getattr(a, "next_port", a.port)
+    a.next_port = a.port + 1
+    print("PORT %d" % a.port, flush=True)
+
+
+def launch(a, name, state, **kw):
+    next_port(a)
+    return Run(a, name, state, boot_timeout=BOOT, **kw)
+
+
+def refused_launch(a, name, state, env=None):
+    """A launch whose mod commit must fail (the process exits before its debug server answers): -> its game.log text,
+    or None when the game started (shut down at once)."""
+    next_port(a)
+    try:
+        r = Run(a, name, state, env=env, boot_timeout=BOOT)
+    except Dead:
+        with open(os.path.join(a.build, "verify_content", name, "game.log"), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    r.g.shutdown()
+    return None
+
+
+def pack_state(a, d):
+    return subprocess.run([os.path.join(a.build, "content_check_test.exe"), "dw15-state", d], capture_output=True,
+                          text=True).stdout.strip()
+
+
+def build_clean(a, d):
+    """The pack as the converter builds it, made in a temp folder and copied to d."""
+    from dw_tables import DEFAULT_BIN
+    tmp = tempfile.mkdtemp(prefix="dw15pack_")
+    try:
+        out = os.path.join(tmp, "dw15")
+        p = subprocess.run([os.path.join(a.build, "content_check.exe"), "convert-dw15", out, "--disc", DEFAULT_BIN,
+                            "--dw15", a.dw15], capture_output=True, text=True)
+        if p.returncode:
+            raise RuntimeError("convert-dw15: %s" % (p.stderr or p.stdout).strip())
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.copytree(out, d)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def files_of(d):
+    """{relative path: bytes} of every file under d."""
+    out = {}
+    for dp, _dirs, names in os.walk(d):
+        for n in names:
+            p = os.path.join(dp, n)
+            out[os.path.relpath(p, d).replace(os.sep, "/")] = open(p, "rb").read()
+    return out
+
+
+def dw15_listed(rep):
+    """The report's dw15 pack from the generated folder: the number of Digimon it lists, or None."""
+    lines = rep.splitlines()
+    if "pack dw15 1.0.0 (generated/dw15)" not in lines:
+        return None
+    n = 0
+    for ln in lines[lines.index("pack dw15 1.0.0 (generated/dw15)") + 1:]:
+        if not ln.startswith("  "):
+            break
+        n += ln.startswith("  dw15:digimon/")
+    return n
+
+
+def check_on(r, a, label):
+    """A toggle-on launch: built during preparation, listed at activation, its folder hash in the arena hash."""
+    gen = gen_dir(a.build)
+    rep = r.report()                          # written at activation, before the first frame
+    n = dw15_listed(rep)
+    r.check(n == N_DW15, "%s: the report lists dw15 from generated/dw15 with %d Digimon (%s)" % (label, N_DW15, n))
+    r.check("refused pack" not in rep and "problem:" not in rep, "%s: no pack refused, no problem" % label)
+    prep = r.counters().get("content.dw15.prepare", 0)
+    r.check(prep == 1, "%s: the preparer ran once (content.dw15.prepare %d)" % (label, prep))
+    st = pack_state(a, gen)
+    r.check(st == "fresh", "%s: the generated folder is fresh after preparation (%s)" % (label, st))
+    want = folder_hash(gen, None)
+    m = re.search(r"generated pack folder: (.+), folder sha256 ([0-9a-f]{64})", rep)
+    r.check(bool(m) and os.path.normcase(os.path.normpath(m.group(1))) == os.path.normcase(gen) and m.group(2) == want,
+            "%s: the report's generated folder and hash are the folder's folder_content_sha256 (%s, want %s)"
+            % (label, m.groups() if m else None, want))
+    h = re.search(r"registry hash ([0-9a-f]{16}), folder sha256 ([0-9a-f]{64}), arena hash ([0-9a-f]{16})", rep)
+    if r.check(bool(h), "%s: the report has the arena hash line" % label):
+        cat = int(h.group(1), 16).to_bytes(8, "little") + bytes.fromhex(h.group(2)) + bytes.fromhex(want)
+        got = hashlib.sha256(cat).hexdigest()[:16]
+        r.check(got == h.group(3), "%s: arena hash = sha256(registry || packs folder || generated folder) (%s, "
+                "report %s)" % (label, got, h.group(3)))
+    return rep
+
+
+def baseline_plan(a):
+    """The baseline build's mod_plan with the toggle-off state.toml: from its debug server, or, for a build without one
+    (a release build exits at --debug-port), the "applied mod plan <fingerprint>" line it prints at boot."""
+    next_port(a)
+    base = argparse.Namespace(**dict(vars(a), build=a.baseline))
+    try:
+        r = Run(base, "toggle_baseline", "", boot_timeout=BOOT)
+    except Dead:
+        log = open(os.path.join(a.baseline, "verify_content", "toggle_baseline", "game.log"), errors="replace").read()
+        m = re.search(r"applied mod plan ([0-9a-f]{64})", log)
+        print("the baseline has no debug server; its game.log says %s" % (m.group(0) if m else "no plan"), flush=True)
+        return m.group(1) if m else None
+    fp = r.g.plan()
+    r.g.shutdown()
+    return fp
+
+
+def toggle(a):
+    gen = gen_dir(a.build)
+    plans = {}
+    fails = []
+    try:
+        # 1. Off. The baseline (build-p2-base) and build-debug with no mods/generated, the same state.toml.
+        shutil.rmtree(os.path.dirname(gen), ignore_errors=True)
+        plans["p2"] = baseline_plan(a)
+        r = launch(a, "toggle_no_generated", "")
+        plans["none"] = r.g.plan()
+        r.g.shutdown()
+        # ... and with a stale generated folder holding junk: parity's checks too.
+        os.makedirs(gen)
+        open(os.path.join(gen, "pack.toml"), "w", newline="\n").write(JUNK_PACK)
+        open(os.path.join(gen, "junk.bin"), "wb").write(os.urandom(4096))
+        r = launch(a, "toggle_off", "")
+        try:
+            plans["off"] = r.g.plan()
+            r.check(plans["off"] == plans["p2"] == plans["none"], "off: mod_plan %s equals the baseline's (%s) %s and "
+                    "build-debug's with no mods/generated %s" % (plans["off"][:16], a.baseline, (plans["p2"] or "-")[:16],
+                                                                 plans["none"][:16]))
+            from dw_tables import DEFAULT_BIN, Disc
+            parity_checks(r, argparse.Namespace(**dict(vars(a), roster=False)), Disc(DEFAULT_BIN))
+            r.check("dw15" not in r.report(), "off: the report names no dw15")
+        except Exception as e:
+            r.check(False, "exception: %r" % (e,))
+        fails += r.fails
+        r.finish("toggle off")
+
+        # 2. On: built during preparation (the junk folder is stale), listed at activation.
+        st = pack_state(a, gen)
+        print("before the on launch the junk folder is %s" % st, flush=True)
+        r = launch(a, "toggle_on", TOGGLE_ON)
+        try:
+            check_on(r, a, "on")
+            plans["on"] = r.g.plan()
+            r.check(plans["on"] != plans["off"], "on: mod_plan %s differs from off's %s"
+                    % (plans["on"][:16], plans["off"][:16]))
+            r.check(not os.path.exists(os.path.join(gen, "junk.bin")), "on: the junk file is gone (rebuilt)")
+            r.check(r.wait_filled(), "on: dw.content filled the arena")
+            r.f.enter()
+            dead = r.alive()
+            r.check(dead is None, "on: the game plays%s" % ("" if dead is None else ": " + dead))
+        except Exception as e:
+            r.check(False, "exception: %r" % (e,))
+        fails += r.fails
+        r.finish("toggle on")
+
+        # 3. Off again, the built folder left on disk.
+        r = launch(a, "toggle_off_again", TOGGLE_OFF)
+        try:
+            plans["again"] = r.g.plan()
+            r.check(plans["again"] == plans["off"], "off again: mod_plan %s equals off's %s"
+                    % (plans["again"][:16], plans["off"][:16]))
+            r.check("dw15" not in r.report(), "off again: the report names no dw15")
+        except Exception as e:
+            r.check(False, "exception: %r" % (e,))
+        fails += r.fails
+        r.finish("toggle off again")
+    except Exception as e:
+        print("FAIL exception: %r" % (e,), flush=True)
+        fails.append(repr(e))
+    print("MEASURE mod_plan %s" % json.dumps(plans), flush=True)
+    print("RESULT toggle: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
+    return 1 if fails else 0
+
+
+def stale(a):
+    gen = gen_dir(a.build)
+    build_clean(a, gen)
+    clean = files_of(gen)
+    mmd = sorted(k for k in clean if k.endswith("/model.mmd"))[0]
+    b = bytearray(clean[mmd])
+    b[100] ^= 0xFF
+    open(os.path.join(gen, mmd), "wb").write(bytes(b))
+    open(os.path.join(gen, "stray.txt"), "w").write("not the converter's\n")
+    print("hand-edited %s and added stray.txt: %s" % (mmd, pack_state(a, gen)), flush=True)
+    r = launch(a, "stale", TOGGLE_ON)
+    try:
+        check_on(r, a, "stale")
+        now = files_of(gen)
+        r.check(now.get("generated.sha256") == clean["generated.sha256"], "generated.sha256 equals the clean build's")
+        r.check("stray.txt" not in now, "the stray file is gone")
+        r.check(now == clean, "every file is the clean build's (%d files)" % len(clean))
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return r.finish("stale")
+
+
+def convert_fault(a):
+    gen = gen_dir(a.build)
+    env = {"DW15_CONVERT_FAULT": str(FAULT_LBA)}
+    fails = []
+
+    def check(cond, msg):
+        print(("PASS " if cond else "FAIL ") + msg, flush=True)
+        if not cond:
+            fails.append(msg)
+
+    def left():
+        return [s for s in ("", ".tmp", ".old") if os.path.exists(gen + s)]
+
+    want = "cannot launch with selected mods: 1.5 Digimon: cannot read 1.5 sector %d" % FAULT_LBA
+    # No pack: the commit fails naming the sector, and nothing is left behind.
+    shutil.rmtree(os.path.dirname(gen), ignore_errors=True)
+    log = refused_launch(a, "convert_fault_none", TOGGLE_ON, env)
+    check(log is not None, "no pack: the commit is refused")
+    check(log is not None and want in log, "no pack: the run's output says %r" % want)
+    check(not left(), "no pack: no generated folder, .tmp or .old is left (%s)" % left())
+    # A good pack stamped stale: the converter runs, fails, and leaves it byte-identical.
+    build_clean(a, gen)
+    toml = os.path.join(gen, "pack.toml")
+    text = open(toml, encoding="utf-8").read()
+    open(toml, "w", encoding="utf-8", newline="\n").write(text.replace("converter_version = 1", "converter_version = 0"))
+    before = files_of(gen)
+    print("stamped stale: %s" % pack_state(a, gen), flush=True)
+    log = refused_launch(a, "convert_fault_stale", TOGGLE_ON, env)
+    check(log is not None and want in log, "stale pack: the commit is refused saying %r" % want)
+    check(files_of(gen) == before, "stale pack: byte-identical after the failure (%d files)" % len(before))
+    check(left() == [""], "stale pack: no .tmp or .old is left (%s)" % left())
+    for name in ("convert_fault_none", "convert_fault_stale"):
+        p = os.path.join(a.build, "verify_content", name, "game.log")
+        if os.path.exists(p):
+            print("%s: %s" % (name, " | ".join(ln for ln in open(p, errors="replace").read().splitlines()
+                                              if "cannot launch" in ln)), flush=True)
+    print("RESULT convert_fault: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
+    return 1 if fails else 0
+
+
+def dup_id(a):
+    gen = gen_dir(a.build)
+    build_clean(a, gen)
+    tmp = tempfile.mkdtemp(prefix="dw15mine_")
+    try:
+        open(os.path.join(tmp, "pack.toml"), "w", newline="\n").write(JUNK_PACK.replace("junk", "mine"))
+        cleanup = install_packs(a, {"mine": tmp})
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        r = launch(a, "dup_id", TOGGLE_ON)
+        try:
+            rep = r.report()
+            r.check("refused pack mine (dw15 1.0.0)" in rep and "refused pack generated/dw15 (dw15 1.0.0)" in rep,
+                    "both dw15 packs are refused")
+            r.check("problem: mine/pack.toml:id: pack id 'dw15' is also used by: generated/dw15" in rep and
+                    "problem: generated/dw15/pack.toml:id: pack id 'dw15' is also used by: mine" in rep,
+                    "the problems name mine and generated/dw15")
+            r.check(r.wait_filled(), "dw.content filled the arena")
+            r.f.enter()
+            dead = r.alive()
+            r.check(dead is None, "the game plays%s" % ("" if dead is None else ": " + dead))
+        except Exception as e:
+            r.check(False, "exception: %r" % (e,))
+        return r.finish("dup_id")
+    finally:
+        cleanup()
+
+
+def selection(a):
+    with open(os.path.join(a.build, "mods", "state.toml"), "rb") as f:
+        st = tomllib.load(f)
+    return {"%s/%s" % (x["package_id"], x["id"]): x.get("enabled") for x in st.get("feature", [])}
+
+
+def with_dw15(a):
+    gen = gen_dir(a.build)
+    fails = []
+
+    def check(cond, msg):
+        print(("PASS " if cond else "FAIL ") + msg, flush=True)
+        if not cond:
+            fails.append(msg)
+
+    shutil.rmtree(os.path.dirname(gen), ignore_errors=True)
+    log = refused_launch(a, "with_dw15", DW15_ON + TOGGLE_ON)
+    line = next((ln for ln in (log or "").splitlines() if "conflicts with" in ln and "dw.1_5/dw15" in ln
+                 and "dw.dw15digimon/dw15-digimon" in ln), None)
+    check(log is not None, "both on: the plan is refused (the game never runs both)")
+    check(line is not None, "both on: the feature conflict names dw.1_5/dw15 and dw.dw15digimon/dw15-digimon (%s)"
+          % line)
+    print("MEASURE both on: refused=%s; %s; generated folder after it: %s" % (
+        log is not None, line or ([ln for ln in (log or "").splitlines() if "cannot launch" in ln] or ["-"])[0],
+        "built (%s)" % pack_state(a, gen) if os.path.exists(gen) else "absent"), flush=True)
+    shutil.rmtree(os.path.dirname(gen), ignore_errors=True)
+
+    p = subprocess.run([sys.executable, "-B", os.path.join(HERE, "check_dw15_compat.py")], capture_output=True,
+                       text=True)
+    tail = [ln for ln in p.stdout.splitlines() if ln.startswith(("manifests:", "  error:"))]
+    check(p.returncode == 0, "check_dw15_compat.py passes (%s)" % tail)
+
+    # Ticking either one in the selection turns the other off (the launcher and the in-game menu call this).
+    r = launch(a, "with_dw15_tick", "")
+    try:
+        for pkg, feat, other in (("dw.1_5", "dw15", None), ("dw.dw15digimon", "dw15-digimon", "dw.1_5/dw15"),
+                                 ("dw.1_5", "dw15", "dw.dw15digimon/dw15-digimon")):
+            reply = r.cmd("select test %s %s 1" % (pkg, feat)).strip()
+            sel = selection(a)
+            r.check(sel.get("%s/%s" % (pkg, feat)) is True and (other is None or not sel.get(other)),
+                    "ticking %s/%s: on%s (%s; %s)" % (pkg, feat, ", %s off" % other if other else "", reply,
+                                                       {k: v for k, v in sel.items() if "dw15" in k}))
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    fails += r.fails
+    r.finish("with_dw15 tick")
+    print("RESULT with_dw15: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
+    return 1 if fails else 0
+
+
+def md5(path):
+    return hashlib.md5(open(path, "rb").read()).hexdigest() if os.path.exists(path) else None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("thin_slice",))
+    ap.add_argument("mode", choices=("thin_slice", "toggle", "stale", "convert_fault", "dup_id", "with_dw15"))
     ap.add_argument("--port", type=int, default=12000)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--dw15", default=dw15_scratch.DW15_BIN)
+    ap.add_argument("--baseline", default=P2_BASE, help="toggle: the build whose toggle-off mod_plan must equal")
     a = ap.parse_args()
-    state = os.path.join(a.build, "mods", "state.toml")
-    keep = open(state, "rb").read() if os.path.exists(state) else None
+    states = [os.path.join(b, "mods", "state.toml") for b in (a.build, a.baseline)]   # toggle launches the baseline
+    keep = {s: open(s, "rb").read() for s in states if os.path.exists(s)}
+    absent = [s for s in states if s not in keep]
     try:
-        return {"thin_slice": thin_slice}[a.mode](a)
+        return {"thin_slice": thin_slice, "toggle": toggle, "stale": stale, "convert_fault": convert_fault,
+                "dup_id": dup_id, "with_dw15": with_dw15}[a.mode](a)
     finally:
-        if keep is not None:
-            open(state, "wb").write(keep)
+        for s, b in keep.items():
+            open(s, "wb").write(b)
+        for s in absent:                     # a launch writes one where there was none: remove it again
+            if os.path.exists(s):
+                os.remove(s)
+                print("removed %s (there was none)" % s, flush=True)
+        if a.mode != "thin_slice":
+            for d in ("generated", "packs"):
+                shutil.rmtree(os.path.join(a.build, "mods", d), ignore_errors=True)
+            print("state.toml md5 after restore: %s" % ", ".join(
+                "%s %s (%s)" % (s, md5(s), "as before" if md5(s) == hashlib.md5(b).hexdigest() else "CHANGED")
+                for s, b in keep.items()), flush=True)
         shutil.rmtree(os.path.join(HERE, "__pycache__"), ignore_errors=True)
 
 
