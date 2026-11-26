@@ -398,6 +398,9 @@ def check_on(r, a, label):
     rep = r.report()                          # written at activation, before the first frame
     n = dw15_listed(rep)
     r.check(n == N_DW15, "%s: the report lists dw15 from generated/dw15 with %d Digimon (%s)" % (label, N_DW15, n))
+    log = open(r.log, encoding="utf-8", errors="replace").read()
+    at, run = log.find("pack dw15 1.0.0 (generated/dw15)"), log.find("executing from PC")
+    r.check(0 <= at < run, "%s: activation listed it before the game ran (game.log offsets %d < %d)" % (label, at, run))
     r.check("refused pack" not in rep and "problem:" not in rep, "%s: no pack refused, no problem" % label)
     prep = r.counters().get("content.dw15.prepare", 0)
     r.check(prep == 1, "%s: the preparer ran once (content.dw15.prepare %d)" % (label, prep))
@@ -418,8 +421,9 @@ def check_on(r, a, label):
 
 
 def baseline_plan(a):
-    """The baseline build's mod_plan with the toggle-off state.toml: from its debug server, or, for a build without one
-    (a release build exits at --debug-port), the "applied mod plan <fingerprint>" line it prints at boot."""
+    """The baseline build's mod_plan with the toggle-off state.toml: from its debug server, or, when the launch dies
+    before that answers (build-p2-release exits with code 1 during boot, cause not investigated), from the
+    "applied mod plan <fingerprint>" line it prints before then."""
     next_port(a)
     base = argparse.Namespace(**dict(vars(a), build=a.baseline))
     try:

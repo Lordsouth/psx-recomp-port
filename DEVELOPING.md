@@ -166,12 +166,14 @@ below fails on anything else there, on a changed hash, or on one missing.
 
 ### Test-only debug verbs (`DW_TEST_HOOKS`)
 
-`-DDW_TEST_HOOKS=ON` compiles in debug verbs that only tests use. Today there is one,
-`content move test add <key> <name>`: it adds a fake technique (name and icon only, no battle data) to the Tech
-screen's move list, so its pages 2+ can be driven (`tools/verify_moves.py --mode pages`). The option is OFF by
+`-DDW_TEST_HOOKS=ON` compiles in debug verbs that only tests use. Today there are two.
+`content move test add <key> <name>` adds a fake technique (name and icon only, no battle data) to the Tech
+screen's move list, so its pages 2+ can be driven (`tools/verify_moves.py --mode pages`).
+`content select test <package> <feature> <0|1>` ticks a feature in the selection as the launcher does and saves
+`mods/state.toml` (`tools/verify_dw15.py with_dw15`). The option is OFF by
 default and must stay off in anything shipped: build the debug build with it on
 (`cmake -S . -B build-debug -DDW_TEST_HOOKS=ON`), never `build-setup` or a release. `tools/verify_setup_package.py`
-fails a package whose `.exe` or `.dll` holds the verb's text or `dw_move_add_test`.
+fails a package whose `.exe` or `.dll` holds either verb's text or `dw_move_add_test`.
 
 ## Notes on the configuration
 
