@@ -1161,13 +1161,16 @@ class FileModel(unittest.TestCase):
     """skeleton and effect_type (docs/CONTENT.md): a model file is drawn with its skeleton, and its moves hit through
     effect_type's effect tables."""
 
-    def file_pack(self, model=FILE_MODEL, mmd=None, pack_extra=""):
+    def file_pack(self, model=FILE_MODEL, mmd=None, pack_extra="", files=None):
         """content_check over pack f, whose Digimon a has model = <model> (lines after it allowed) and model.mmd (a
-        synthetic 3-object TMD unless given): (code, stdout lines)."""
+        synthetic 3-object TMD unless given), plus files {path in the pack: bytes}: (code, stdout lines)."""
         with tempfile.TemporaryDirectory() as tmp:
             write_packs(tmp, {"f": (pack_toml("f", pack_extra), {"a": digimon(model=model)})})
             with open(os.path.join(tmp, "f", "digimon", "a", "model.mmd"), "wb") as fh:
                 fh.write(tmd_mmd() if mmd is None else mmd)
+            for rel, b in (files or {}).items():
+                with open(os.path.join(tmp, "f", rel), "wb") as fh:
+                    fh.write(b)
             return run(CHECK, "check", tmp)[:2]
 
     @staticmethod
@@ -1243,6 +1246,32 @@ class FileModel(unittest.TestCase):
                                                                           '\nskeleton = [[-1, -1], [3, 0]]'))
         self.assertEqual((code, out), (1, ['f/pack.toml:override."f:digimon/a".skeleton[1]: object 3 is not in '
                                            "'digimon/a/model.mmd', which has 3 objects (0 to 2)"]))
+
+    def test_override_skeleton_against_the_entrys_model(self):
+        """An override setting only skeleton is checked against the model the fill uses: the entry's model file."""
+        ov = '[override."f:digimon/a"]\nskeleton = %s\n'
+        self.assertEqual(self.file_pack(pack_extra=ov % "[[-1, -1], [2, 0]]"), (0, []))
+        self.assertEqual(self.file_pack(pack_extra=ov % "[[-1, -1], [3, 0]]"),
+                         (1, ['f/pack.toml:override."f:digimon/a".skeleton[1]: object 3 is not in \'model.mmd\', which '
+                              'has 3 objects (0 to 2)']))
+
+    def test_override_skeleton_beside_a_stock_model_refused(self):
+        """A skeleton the fill would drop (beside a stock model) is refused, whichever of the two the override set."""
+        code, out = self.file_pack('"stock:model/agum"', pack_extra='[override."f:digimon/a"]\nskeleton = [[-1, -1]]\n')
+        self.assertEqual((code, out), (1, ['f/pack.toml:override."f:digimon/a".skeleton: skeleton is for a model file; '
+                                           'a stock model lends its own']))
+        code, out = self.file_pack(pack_extra='[override."f:digimon/a"]\nmodel = "stock:model/agum"\n')
+        self.assertEqual((code, out), (1, ['f/pack.toml:override."f:digimon/a".model: skeleton is for a model file; a '
+                                           'stock model lends its own']))
+
+    def test_override_model_on_an_entry_with_a_skeleton(self):
+        """An override setting only a model file keeps the entry's skeleton and effect_type: no false warning, and the
+        skeleton is checked against the new model."""
+        ov = '[override."f:digimon/a"]\nmodel = "%s"\n'
+        self.assertEqual(self.file_pack(pack_extra=ov % "digimon/a/model.mmd"), (0, []))
+        code, out = self.file_pack(pack_extra=ov % "small.mmd", files={"small.mmd": tmd_mmd(objects=2)})
+        self.assertEqual((code, out), (1, ['f/pack.toml:override."f:digimon/a".model: \'small.mmd\', which has 2 '
+                                           'objects (0 to 1), lacks object 2 that skeleton[3] names']))
 
     def test_schema_json_skeleton(self):
         code, out, err = run(CHECK, "schema", "digimon")
