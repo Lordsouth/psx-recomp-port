@@ -43,6 +43,23 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
               refs 1; the scene plays to its end and evoTimer is 0. Then Botamon, a stock Fresh: its guide lists only
               Koromon, not the pack's frombota whose from names Botamon (the stock pair always wins).
 
+  The converted pack in the game, toggle on (Task 11). Every expectation is read here from the 1.5 image
+  (dw15_species), independently of the converter; species are picked by rule, never by name.
+  smoke42     ONE boot: all 42 dw15: keys bound through content slot bind. Right after the bind, each one's
+              DIGIMON_DATA row equals 1.5's for every field the converter writes (special packed, the finisher by the
+              interim rule), its bone row and count are its skeleton's (a stock model's lender's), getOriginalType's
+              arena row is effect_type's stock answer. Then each in turn is forced as the partner: its model is resident
+              (the pack's model.mmd, or the stock model's file), each bone links as the TMD's object table + 28 x object
+              (Task 2's draw assertion), no content.serve.failed, the game is alive.
+  evolve_15   the first converted species whose into is one stock Digimon evolves into it by the native chooser at
+              its level's hour (no converted Rookie has an edge into a stock Champion: the 1.5 side's stock edges are
+              Champion to Ultimate), the scene plays and the stock model is resident; the first converted Fresh whose
+              first into is converted evolves into it at hour 6, bound then; saved, relaunched and Continued, the
+              partner is that converted In-Training again.
+  levels_fight  one converted species of each level 1-5 (an own model with an interim finisher first) fights in the
+              battle room: a regular move lands (verify_content.land_moves) and getOriginalType answers; its finisher
+              plays, and its damage events are recorded in levels_fight/finishers.json (a Phase B input), not judged.
+
   py -3.12 tools/verify_dw15.py thin_slice --build <abs build-debug> --seed <card dir> --port 12000
 """
 import argparse
@@ -55,18 +72,21 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dw15_scratch                                                                          # noqa: E402
-from field_drive import LEFT, PARTNER_MAX_HP, PARTNER_STATS, RIGHT                                       # noqa: E402
+from field_drive import (BATTLE, IS_SCRIPT_PAUSED, LEFT, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP, PARTNER_STATS,  # noqa: E402
+                         RIGHT)
 from verify_chart import png_pixels                                                          # noqa: E402
 from dwdbg import Dead                                                                       # noqa: E402
 from verify_content import (ARENA, BATTLE_ROOM, DD_STRIDE, EVO_TARGET, FIRST_SLOT, KOROMON, L, N_SLOTS,  # noqa: E402
-                            PARTNER_BUFFER, PARTNER_MODEL, PKG, ROOT, TEST_PACK, TESTER, Run, bind, component,
-                            equip_moves, folder_hash, force, install_packs, land_moves, mmd_same, original_answer,
-                            parity_checks, scene_to, served, slot_finish, slot_run, slot_table)
+                            PARTNER_BUFFER, PARTNER_MODEL, PKG, ROOT, SAVE_ANYWHERE, TEST_PACK, TESTER, Run, bind,
+                            component, disc_mmd, equip_moves, folder_hash, force, install_packs, land_moves, mmd_same,
+                            original_answer, parity_checks, partner_record, read_record, same_partner, save_anywhere,
+                            save_log, scene_to, served, slot_finish, slot_run, slot_table)
 
 T = 207                                # the thin slice's 1.5 species: an own model (findings: not a stock-model one)
 KEY, BARE = "dw15scratch:digimon/t%d" % T, "dw15scratch:digimon/t%dbare" % T
@@ -430,19 +450,29 @@ def check_on(r, a, label):
 def baseline_plan(a):
     """The baseline build's mod_plan with the toggle-off state.toml: from its debug server, or, when the launch dies
     before that answers (build-p2-release exits with code 1 during boot, cause not investigated), from the
-    "applied mod plan <fingerprint>" line it prints before then."""
+    "applied mod plan <fingerprint>" line it prints before then. What the run creates in the baseline build (its
+    verify_content folder, mods/texture-packs) is removed after."""
     next_port(a)
     base = argparse.Namespace(**dict(vars(a), build=a.baseline))
+    made = [p for p in (os.path.join(a.baseline, "verify_content"), os.path.join(a.baseline, "mods", "texture-packs"))
+            if not os.path.exists(p)]
     try:
-        r = Run(base, "toggle_baseline", "", boot_timeout=BOOT)
-    except Dead:
-        log = open(os.path.join(a.baseline, "verify_content", "toggle_baseline", "game.log"), errors="replace").read()
-        m = re.search(r"applied mod plan ([0-9a-f]{64})", log)
-        print("the baseline has no debug server; its game.log says %s" % (m.group(0) if m else "no plan"), flush=True)
-        return m.group(1) if m else None
-    fp = r.g.plan()
-    r.g.shutdown()
-    return fp
+        try:
+            r = Run(base, "toggle_baseline", "", boot_timeout=BOOT)
+        except Dead:
+            log = open(os.path.join(a.baseline, "verify_content", "toggle_baseline", "game.log"),
+                       errors="replace").read()
+            m = re.search(r"applied mod plan ([0-9a-f]{64})", log)
+            print("the baseline has no debug server; its game.log says %s" % (m.group(0) if m else "no plan"),
+                  flush=True)
+            return m.group(1) if m else None
+        try:
+            return r.g.plan()
+        finally:
+            r.g.shutdown()
+    finally:
+        for p in made:
+            shutil.rmtree(p, ignore_errors=True)
 
 
 def toggle(a):
@@ -454,8 +484,10 @@ def toggle(a):
         shutil.rmtree(os.path.dirname(gen), ignore_errors=True)
         plans["p2"] = baseline_plan(a)
         r = launch(a, "toggle_no_generated", "")
-        plans["none"] = r.g.plan()
-        r.g.shutdown()
+        try:
+            plans["none"] = r.g.plan()
+        finally:
+            r.g.shutdown()
         # ... and with a stale generated folder holding junk: parity's checks too.
         os.makedirs(gen)
         open(os.path.join(gen, "pack.toml"), "w", newline="\n").write(JUNK_PACK)
@@ -790,6 +822,382 @@ def run_fresh(r):
           "botamon: the guide lists only Koromon, its stock pair, not frombota (%s)" % [c["name"] for c in cands])
 
 
+# ---- the converted pack in the game (toggle on): smoke42, evolve_15, levels_fight -----------------------------------
+DW = "dw15:digimon/"
+CONVERTED = [114] + list(range(180, 217)) + [220, 221, 222, 240]   # dw15_convert.cpp species()
+DW15_MMD_NAMES, DW15_SKELETONS = 0x80120FD4, 0x801209D4             # 1.5: char* [type], SkeletonBone* [type]
+DW15_MOVE_DATA, STOCK_MOVE_DATA = 0x8012ABEC, 0x8012623C            # [move], 16 B rows
+STOCK_DISC_END = 162318                # a 1.5 file below this LBA is the stock disc's (its stock model)
+FINISHER = range(0x3A, 0x71)
+
+
+def dw15_species(path, disc):
+    """The 42 converted species read here from the 1.5 image, independently of the converter: {key: facts}. The key
+    is the converter's (the name lower-cased, non-alphanumerics removed, a clash gives the higher id "_<id>"). facts:
+    id, level, own (a model file, not a stock model), pairs (its skeleton: 1.5's own, or the stock lender's), mmd (the
+    stock model's file name, or None), ot (1.5's ORIGINAL_TYPES row: effect_type's stock Digimon), finisher and its
+    rule (kept: 1.5's row is stock's; interim: effect_type's stock Digimon's own finisher, the converter's rule until
+    Phase B; none), and dd: the DIGIMON_DATA row the bind must write (bytes 0-50), special packed (ruling T5-b), the
+    bone count the skeleton's."""
+    from check_dw15_compat import RELOCATED, Disc as Image, Exe
+    img = Image(path)
+    exe = Exe(img.file("/SLUS_010.32"), RELOCATED)
+    word = lambda at: struct.unpack("<I", exe.at(at, 4))[0]
+    files, k = {}, 0
+    while True:                                                    # 1.5's own file table (dw15_scratch.read_species)
+        lba, size, p = struct.unpack("<3I", exe.at(dw15_scratch.FILE_TABLE + 12 * k, 12))
+        if (lba, size) == (0, 0):
+            break
+        files.setdefault(exe.at(p, 64).split(b"\0")[0].decode("ascii").split("\\")[-1].upper(), lba)
+        k += 1
+    stock_mmd = {}                                                 # lower-case MMD name -> lowest stock id
+    for s in range(FIRST_SLOT):
+        p = struct.unpack("<I", disc.ex(L["CONTENT_SRC_MMD_NAMES"] + 4 * s, 4))[0]
+        if 0x80090000 <= p < 0x80200000:
+            stock_mmd.setdefault(disc.ex(p, 16).split(b"\0")[0].decode("ascii", "replace").lower(), s)
+
+    def stock_finisher(s):
+        b = disc.ex(L["CONTENT_SRC_DIGIMON_DATA"] + s * DD_STRIDE + 35, 16)
+        end = b.index(0xFF) if 0xFF in b else 16
+        return b[end - 1] if end and b[end - 1] in FINISHER else -1
+
+    out = {}
+    for t in CONVERTED:
+        row = exe.at(dw15_scratch.DIGIMON_DATA + t * DD_STRIDE, DD_STRIDE)
+        name = row[:20].split(b"\0")[0]
+        key = "".join(c for c in name.decode("ascii").lower() if c.isalnum())
+        if key in out:
+            key += "_%d" % t
+        moves = list(row[35:51])
+        moves = moves[:moves.index(0xFF)] if 0xFF in moves else moves
+        fin = moves.pop() if moves and moves[-1] in FINISHER else -1
+        rule = "none" if fin < 0 else "kept"
+        if fin >= 0 and exe.at(DW15_MOVE_DATA + 16 * fin, 16) != disc.ex(STOCK_MOVE_DATA + 16 * fin, 16):
+            ot0 = struct.unpack("<h", exe.at(dw15_scratch.ORIGINAL_TYPES + 2 * t, 2))[0]
+            fin, rule = stock_finisher(ot0), "interim"
+        mmd = exe.at(word(DW15_MMD_NAMES + 4 * t), 16).split(b"\0")[0].decode("ascii").upper()
+        own = files[mmd + ".MMD"] >= STOCK_DISC_END
+        if own:
+            bones = struct.unpack_from("<i", row, 20)[0]
+            sk = exe.at(word(DW15_SKELETONS + 4 * t), 2 * bones)
+        else:
+            lender = stock_mmd[mmd.lower()]
+            bones = struct.unpack("<i", disc.ex(L["CONTENT_SRC_DIGIMON_DATA"] + lender * DD_STRIDE + 20, 4))[0]
+            sk = disc.ex(struct.unpack("<I", disc.ex(L["CONTENT_SRC_SKELETONS"] + 4 * lender, 4))[0], 2 * bones)
+        special = [s for s in row[30:33] if s != 0xFF]
+        dd = (name.ljust(20, b"\0") + struct.pack("<i", bones) + row[24:30] + bytes(special + [0xFF] * (3 - len(special)))
+              + row[33:35] + bytes(moves + ([fin] if fin >= 0 else [])).ljust(16, b"\xff"))
+        out[key] = dict(id=t, level=row[29], own=own, mmd=None if own else mmd,
+                        pairs=[list(struct.unpack_from("<bb", sk, 2 * i)) for i in range(bones)],
+                        ot=struct.unpack("<h", exe.at(dw15_scratch.ORIGINAL_TYPES + 2 * t, 2))[0],
+                        finisher=fin, rule=rule, dd=dd)
+    return out
+
+
+def dw15_mmd(a, disc, key, s):
+    """The model the partner buffer must hold: the pack's own model.mmd (Ruling P7), or the stock model's file."""
+    if s["own"]:
+        return open(os.path.join(gen_dir(a.build), "digimon", key, "model.mmd"), "rb").read()
+    return disc.read(s["mmd"] + ".MMD")
+
+
+def dw15_tomls(a):
+    return {k: tomllib.load(open(os.path.join(gen_dir(a.build), "digimon", k, "digimon.toml"), "rb"))
+            for k in sorted(os.listdir(os.path.join(gen_dir(a.build), "digimon")))}
+
+
+def toggle_run(a, name, state=""):
+    """A launch with the toggle on (mods/generated is removed by main() after the mode)."""
+    r = launch(a, name, TOGGLE_ON + state)
+    r.cleanup = lambda: None
+    return r
+
+
+def toggle_ready(r):
+    """The arena is filled and the report lists the generated pack with 42 Digimon, nothing refused."""
+    if not r.check(r.wait_filled(), "dw.content filled the arena"):
+        return False
+    rep = r.report()
+    n = dw15_listed(rep)
+    return r.check(n == N_DW15 and "refused pack" not in rep and "problem:" not in rep,
+                   "the report lists dw15 from generated/dw15 with %d Digimon (%s), nothing refused, no problem"
+                   % (N_DW15, n))
+
+
+def smoke42(a):
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    sp = dw15_species(a.dw15, disc)
+    r = toggle_run(a, "smoke42")
+    try:
+        run_smoke42(r, a, disc, sp)
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return slot_finish(r, "smoke42")
+
+
+def run_smoke42(r, a, disc, sp):
+    g, f, check = r.g, r.f, r.check
+    if not toggle_ready(r):
+        return
+    keys = sorted(sp)
+    have = sorted(os.listdir(os.path.join(gen_dir(a.build), "digimon")))
+    check(have == keys, "the generated folders are the %d keys this tool reads from the 1.5 image (%d folders)"
+          % (len(keys), len(have)))
+    f.enter()
+    g.set("evo_timer", 0)
+    got = bind(r, [DW + k for k in keys])
+    vals = {k: got.get(DW + k) for k in keys}
+    if not check(all(isinstance(v, int) for v in vals.values()) and len(set(vals.values())) == len(keys),
+                 "all %d are bound through content slot bind, each to its own value (%s)"
+                 % (len(keys), {k: v for k, v in vals.items() if not isinstance(v, int)})):
+        return
+    # Rows, right after the bind: DIGIMON_DATA as 1.5's row, the bone row and count, getOriginalType's arena row.
+    for k in keys:
+        s, v = sp[k], vals[k]
+        st = partner_state(g, v)
+        row = g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + v * DD_STRIDE, DD_STRIDE)[:51]
+        want_ot = original_answer(disc, s["ot"])
+        bad = [n for n, ok in (
+            ("DIGIMON_DATA row %s != 1.5's %s" % (row.hex(), s["dd"].hex()), row == s["dd"]),
+            ("skeleton pointer 0x%08X is not its bone row" % st["skeleton_ptr"], st["skeleton_ptr"] == st["bone_row_at"]),
+            ("bone row %s" % st["bone_row"], st["bone_row"] == bytes(b & 0xFF for p in s["pairs"] for b in p).hex()),
+            ("bone count %d, want %d" % (st["bone_count"], len(s["pairs"])), st["bone_count"] == len(s["pairs"])),
+            ("ORIGINAL_TYPES %d, want %d" % (st["original_type"], want_ot), st["original_type"] == want_ot)) if not ok]
+        check(not bad, "%s (%d, 1.5 id %d, %s model, finisher %d %s): rows as 1.5's, %d bones, effect type %d%s"
+              % (k, v, s["id"], "own" if s["own"] else "stock", s["finisher"], s["rule"], len(s["pairs"]), want_ot,
+                 "" if not bad else ": " + "; ".join(bad)))
+    # Each as the partner: its model resident and drawn.
+    for k in keys:
+        s = sp[k]
+        v = bind(r, [DW + k])[DW + k]          # idempotent; a freed slot is bound again
+        c0 = r.counters()
+        clear_links(g)
+        g.set("evo_timer", 0)
+        if not check(force(g, v) and g.partner_type == v, "%s: the partner evolved into it (%d, value %s)"
+                     % (k, g.partner_type, v)):
+            continue
+        g.set("evo_timer", 0)
+        g.advance(60)
+        st = partner_state(g, v)
+        want = expected_links(st, s["pairs"])
+        resident = mmd_same(g, PARTNER_BUFFER, dw15_mmd(r.a, disc, k, s)) and st["partner_model"]["mmd"] == PARTNER_BUFFER
+        drawn = st["links"][:len(s["pairs"])] == want
+        failed = r.counters().get("content.serve.failed", 0) - c0.get("content.serve.failed", 0)
+        dead = r.alive()
+        check(resident and drawn and not failed and dead is None,
+              "%s: its model is resident (%s), it draws (%d of %d bones linked as the TMD's object table + 28 x "
+              "object: %s), no content.serve.failed (%d), the game is alive (%s)"
+              % (k, "the pack's model.mmd" if s["own"] else s["mmd"] + ".MMD", sum(1 for x in want if x),
+                 len(want), drawn, failed, dead or "yes"))
+        if not resident or not drawn:
+            print("EVIDENCE %s: %s" % (k, json.dumps({x: st[x] for x in ("skeleton_ptr", "bone_count", "tmd_header",
+                                                                        "partner_model")})), flush=True)
+
+
+def levels_fight(a):
+    from dw_tables import DEFAULT_BIN, Disc
+    sp = dw15_species(a.dw15, Disc(DEFAULT_BIN))
+    r = toggle_run(a, "levels_fight")
+    record = {}
+    try:
+        run_levels_fight(r, sp, record)
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    finally:
+        with open(os.path.join(r.out, "finishers.json"), "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(record, fh, indent=1, sort_keys=True)
+        print("MEASURE finisher record (a Phase B input, not judged): %s" % json.dumps(record, sort_keys=True),
+              flush=True)
+    return slot_finish(r, "levels_fight")
+
+
+def run_levels_fight(r, sp, record):
+    """One converted species of each level fights in the battle room: picked as the first (key order) with an own
+    model and an interim finisher, else an own model, else the first."""
+    g, f, check = r.g, r.f, r.check
+    if not toggle_ready(r):
+        return
+    f.enter()
+    for level in range(1, 6):
+        cands = sorted(k for k in sp if sp[k]["level"] == level)
+        k = next((x for x in cands if sp[x]["own"] and sp[x]["rule"] == "interim"),
+                 next((x for x in cands if sp[x]["own"]), cands[0]))
+        s = sp[k]
+        v = bind(r, [DW + k])[DW + k]
+        g.set("evo_timer", 0)
+        if not check(force(g, v) and g.partner_type == v, "level %d: the partner evolved into %s (%d, value %s)"
+                     % (level, k, g.partner_type, v)):
+            return
+        g.set("evo_timer", 0)
+        moves = list(g.d.read(g.digimon_base() + v * DD_STRIDE + 35, 16))
+        regular = [0x2E + i for i, m in enumerate(moves) if m != 0xFF and m not in FINISHER][:3]
+        fin = [i for i, m in enumerate(moves) if m in FINISHER]
+        fin_anim = 0x2E + fin[0] if fin else None
+        if not check(regular, "%s: its live move list has a regular move (%s)" % (k, moves)):
+            return
+        equip = (regular * 3)[:3]             # three slots; fewer regular moves repeat
+        g.d.write_bytes(struct.pack("<4h", 400, 400, 400, 500), PARTNER_STATS)
+        equip_moves(g, equip, fin_anim)
+        g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), PARTNER_MAX_HP)
+        c0 = r.counters()
+        if not check(r.battle(), "%s: a battle starts in room %d" % (k, BATTLE_ROOM)):
+            return
+        seen, hits = land_moves(r, v, equip, fin_anim, timeout=360)
+        if f.gstate() in BATTLE:            # an equipped move never played in time: land_moves still holds the
+            for e in f.enemies():           # enemies up, so let them fall for the battle to end
+                g.d.write_bytes(struct.pack("<h", 1), NPC_BASE + NPC_SIZE * e + 0x4C)
+        print("MEASURE %s: casts by animation %s (regular %s, finisher %s); damage events by the move playing %s"
+              % (k, seen, regular, fin_anim, hits), flush=True)
+        check(any(seen.get(x) for x in regular) and sum(hits.get(x, 0) for x in regular) >= 1,
+              "%s (level %d): a regular move played and the enemy's HP fell while it played (%s)" % (k, level, hits))
+        d = served(r, c0, "original_type")
+        check(sum(d.values()) >= 1, "%s: getOriginalType answered its value (%s)" % (k, d))
+        rec = record[k] = dict(level=level, value=v, finisher=moves[fin[0]] if fin else None, rule=s["rule"],
+                               effect_type=s["ot"], plays=seen.get(fin_anim, 0) if fin else None,
+                               damage_events=hits.get(fin_anim, 0) if fin else None)
+        if fin:
+            check(rec["plays"] >= 1, "%s: its %s finisher %d played (%d times; damage events %d, recorded, not judged)"
+                  % (k, s["rule"], rec["finisher"], rec["plays"], rec["damage_events"]))
+        r.shot("fight_%d" % level)
+        end = time.time() + 180
+        while time.time() < end and not (f.gstate() == 0 and g.tamer_state == 0 and f.i32(IS_SCRIPT_PAUSED) == 1):
+            g.route("4:cross,20:none")
+        if not check(f.gstate() == 0 and g.tamer_state == 0 and g.partner_type == v,
+                     "%s: the battle ended and control returned, the partner still it (state %d, tamer %d, partner %d)"
+                     % (k, f.gstate(), g.tamer_state, g.partner_type)):
+            return
+
+
+EVO_HOUR = {3: 72, 4: 144}                 # the Rookie and Champion choosers' decision hours (evoTimer)
+
+
+def evolve_15(a):
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    held = [toggle_run(a, "evolve_15", SAVE_ANYWHERE)]
+    try:
+        run_evolve_15(held, a, disc)
+    except Exception as e:
+        held[0].check(False, "exception: %r" % (e,))
+    return slot_finish(held[0], "evolve_15")
+
+
+def run_evolve_15(held, a, disc):
+    from verify_roster_training import fresh as calm
+    r = held[0]
+    g, f, check = r.g, r.f, r.check
+    if not toggle_ready(r):
+        return
+    t = dw15_tomls(a)
+    sid = {k: i for i, k in enumerate(dw15_scratch.stock_keys())}
+    into = {k: x.get("evolution", {}).get("into", []) for k, x in t.items()}
+    # 1. An edge written from the 1.5 side into a stock Digimon, by the native chooser: the first converted species
+    #    (key order) whose into is one stock Digimon (a single candidate: the chooser's answer is fixed).
+    src = next((k for k in t if len(into[k]) == 1 and into[k][0] in sid), None)
+    if not check(src is not None, "a converted species has an edge into a stock Digimon (%s)" % src):
+        return
+    target, level = sid[into[src][0]], dw15_scratch.LEVELS.index(t[src]["level"]) + 1
+    f.enter()
+    v = bind(r, [DW + src])[DW + src]
+    g.set("evo_timer", 0)
+    if not check(force(g, v) and g.partner_type == v, "%s: the partner evolved into it (%d)" % (src, g.partner_type)):
+        return
+    calm(g)
+    g.set("evo_timer", 0)
+    req = dict(zip(("prev", "hp", "mp", "off", "def", "speed", "brain", "care", "weight", "discipline",
+                    "happiness", "battles", "techs", "flags"),
+                   struct.unpack("<13hBB", g.d.read(ARENA + L["CONTENT_OFF_EVO_REQ"] + target * 28, 28))))
+    print("MEASURE %s -> %s (%d): requirements, live: %s" % (src, into[src][0], target, req), flush=True)
+    tl = g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + target * DD_STRIDE + 29, 1)[0]
+    for k in ("hp", "mp"):                    # stored /10 except for a Rookie target
+        g.set(k, max(req[k], 1) * (1 if tl == 3 else 10))
+    for k, fld in (("off", "off"), ("def", "def"), ("speed", "speed"), ("brain", "brain")):
+        g.set(fld, max(req[k], 1))
+    for fld, val in (("care_mistakes", max(req["care"], 0)), ("weight", max(req["weight"], 0)),
+                     ("discipline", 100), ("happiness", 100), ("battles", max(req["battles"], 0))):
+        g.set(fld, val)
+    c0 = r.counters()
+    g.set("evolution_target", -1)
+    g.set("evo_timer", EVO_HOUR[level])
+    chosen = -1
+    for _ in range(300):
+        g.advance(10)
+        chosen = struct.unpack("<h", g.d.read(EVO_TARGET, 2))[0]
+        if chosen != -1:
+            break
+    c1 = r.counters()
+    name = "content.chooser.handled." + {3: "rookie", 4: "champion"}[level]
+    check(chosen == target, "%s: the game's own decision at hour %d chose %s (%d, want %d)"
+          % (src, EVO_HOUR[level], into[src][0], chosen, target))
+    check(c1.get(name, 0) > c0.get(name, 0), "%s: the native chooser decided (%s)" % (src, name))
+    if r.fails:
+        return
+    played = scene_to(r, target)
+    g.advance(60)
+    check(played and g.partner_type == target, "the scene finished, the partner is %d (%d)" % (target, g.partner_type))
+    check(mmd_same(g, PARTNER_BUFFER, disc_mmd(disc, target)), "its stock model is resident in the partner buffer")
+
+    # 2. A converted Fresh evolves into its first into at the hour, a converted In-Training bound then.
+    fr = next((k for k in t if t[k]["level"] == "fresh" and into[k] and into[k][0].startswith(DW)), None)
+    if not check(fr is not None, "a converted Fresh's first into is a converted species (%s)" % fr):
+        return
+    nxt = into[fr][0]
+    nk = nxt[len(DW):]
+    vf = bind(r, [DW + fr])[DW + fr]
+    g.set("evo_timer", 0)
+    if not check(force(g, vf) and g.partner_type == vf, "%s: the partner evolved into it (%d)" % (fr, g.partner_type)):
+        return
+    calm(g)
+    bound_before = {e for _v, e, _r, _f in slot_table(g) if e}
+    c0 = r.counters()
+    g.set("evolution_target", -1)
+    g.set("evo_timer", 6)
+    chosen = -1
+    for _ in range(300):
+        g.advance(10)
+        chosen = struct.unpack("<h", g.d.read(EVO_TARGET, 2))[0]
+        if chosen != -1:
+            break
+    c1 = r.counters()
+    row = slot_table(g)[chosen - FIRST_SLOT] if FIRST_SLOT <= chosen < FIRST_SLOT + N_SLOTS else None
+    log = open(r.log, encoding="utf-8", errors="replace").read()
+    check(c1.get("content.chooser.handled.fresh", 0) > c0.get("content.chooser.handled.fresh", 0),
+          "%s: the native Fresh chooser decided" % fr)
+    check(row is not None and row[1] and row[1] not in bound_before and ("bound %s to %d" % (nxt, chosen)) in log,
+          "%s: the game's own decision at hour 6 chose its first into %s, bound then to %d (%s)" % (fr, nxt, chosen, row))
+    if r.fails:
+        return
+    played = scene_to(r, chosen)
+    g.advance(60)
+    check(played and g.partner_type == chosen and g.evo_timer == 0, "the scene finished: the partner is %d (%d), "
+          "evoTimer %d" % (chosen, g.partner_type, g.evo_timer))
+    check(g.digimon_record(g.partner_type)["name"] == t[nk]["name"], "the partner's species name is %s's" % nk)
+    sn = dw15_species(a.dw15, disc)[nk]
+    check(mmd_same(g, PARTNER_BUFFER, dw15_mmd(a, disc, nk, sn)), "%s's model is resident" % nk)
+
+    # 3. Saved, relaunched and Continued: the partner is the converted species again.
+    s0, rec = save_anywhere(r)
+    ent = [e for e in (read_record(r.cards) or {}).get("save", []) if e.get("slot") == 0
+           and e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0]]
+    check(len(ent) == 1 and ent[0].get("partner", {}).get("key") == nxt,
+          "the content record keys slot 0's save to %s (%s)" % (nxt, ent))
+    r.g.shutdown()
+    r2 = launch(a, "evolve_15_continue", TOGGLE_ON + SAVE_ANYWHERE, cards=r.cards)
+    r2.fails[:0], r2.cleanup = r.fails, r.cleanup
+    held[0] = r = r2
+    g, f, check = r.g, r.f, r.check
+    if not toggle_ready(r):
+        return
+    f.enter()
+    bound = [s for s in slot_table(g) if s[1]]
+    lg = save_log(r)
+    check(len(bound) == 1 and g.partner_type == bound[0][0] and "loaded slot 0" in lg and nxt in lg,
+          "after Continue the partner is %s, bound anew (partner %d, bindings %s)" % (nxt, g.partner_type, bound))
+    same_partner(r, partner_record(g), rec, "after Continue")
+    check(mmd_same(g, PARTNER_BUFFER, dw15_mmd(a, disc, nk, sn)), "after Continue %s's model is resident" % nk)
+
+
 def md5(path):
     return hashlib.md5(open(path, "rb").read()).hexdigest() if os.path.exists(path) else None
 
@@ -797,7 +1205,7 @@ def md5(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=("thin_slice", "toggle", "stale", "convert_fault", "dup_id", "with_dw15",
-                                     "fresh"))
+                                     "fresh", "smoke42", "evolve_15", "levels_fight"))
     ap.add_argument("--port", type=int, default=12000)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -809,7 +1217,8 @@ def main():
     absent = [s for s in states if s not in keep]
     try:
         return {"thin_slice": thin_slice, "toggle": toggle, "stale": stale, "convert_fault": convert_fault,
-                "dup_id": dup_id, "with_dw15": with_dw15, "fresh": fresh}[a.mode](a)
+                "dup_id": dup_id, "with_dw15": with_dw15, "fresh": fresh, "smoke42": smoke42, "evolve_15": evolve_15,
+                "levels_fight": levels_fight}[a.mode](a)
     finally:
         for s, b in keep.items():
             open(s, "wb").write(b)
