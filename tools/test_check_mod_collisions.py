@@ -53,9 +53,19 @@ class Invariant(unittest.TestCase):
     def test_allow_list_names_the_hook_and_the_package(self):
         ranges = c.function_ranges(HOOKED, SYMBOLS)
         pats = self.patches([("in.mod", 0x80100000), ("other.mod", 0x80100010)])
-        bad, ok = c.invariant_violations(pats, ranges, None, allow={(WRAP, "in.mod")})
+        bad, ok = c.invariant_violations(pats, ranges, None, allow={(WRAP, "in.mod"): None})
         self.assertEqual([p["pkg"] for p, _, _ in ok], ["in.mod"])
         self.assertEqual([p["pkg"] for p, _, _ in bad], ["other.mod"])
+
+    def test_a_read_the_site_entry_allows_only_its_address(self):
+        """The shipped player_menu entry allows Save Anywhere's 0x800B95A4 alone: another dw.vanilla.qol patch
+        inside tickPlayerMenu is one the replacement ignores, so it fails."""
+        hook = "function override dw.content:player_menu"
+        ranges = c.function_ranges({0x800B94D4: hook}, {"main": [(0x800B94D4, "tickPlayerMenu"), (0x800B9800, "x")]})
+        bad, ok = c.invariant_violations(self.patches([("dw.vanilla.qol", 0x800B95A4)]), ranges, None)
+        self.assertEqual(([at for _, at, _ in ok], bad), ([("main", 0x800B95A4)], []))
+        bad, ok = c.invariant_violations(self.patches([("dw.vanilla.qol", 0x800B95A8)]), ranges, None)
+        self.assertEqual(([at for _, at, _ in bad], ok), ([("main", 0x800B95A8)], []))
 
     def test_a_hook_it_cannot_place_fails_the_check(self):
         """A hooked function no symbol file starts (or a file's last symbol) is named and fails the check, never

@@ -22,7 +22,7 @@ every override a port source registers), each running to the next symbol of the 
 decomp symbol file. A disc_user patch is placed through the disc's file table. A wrap that calls the original
 (func_override_call_original) runs the patched body itself and may be allow-listed in ALLOW, each entry with why; so
 may a replacement that reads the patched site from guest memory and applies it, so the patch keeps its effect while
-the override is armed.
+the override is armed (that entry names the site's address, so no other patch there passes).
 
   py -3.12 tools/check_mod_collisions.py           # shipped packages only
   py -3.12 tools/check_mod_collisions.py --all     # include non-shipped ones
@@ -55,18 +55,20 @@ CONFLICTS = {}        # "pkg/feature" -> its feature conflicts (symmetric in the
 
 
 MAIN_BASE = 0x80090000   # SLUS_010.32 file offset 0 (its header) sits at 0x80090000, its code at 0x80090800
-# (hooked function's why, patching package): allowed hits of THE INVARIANT.
+# (hooked function's why, patching package) -> None (a wrap: any of its patches) or the patch addresses allowed (a
+# replacement that reads those sites: any other patch of the package there still fails): allowed hits of THE INVARIANT.
 ALLOW = {
     # STD_renderBracketDigimon: dw.content's override lends a pack Digimon's model type and calls the original
     # (func_override_call_original, content_assets.cpp ov_bracket) or declines, so the roster's guarded edits inside
     # it always run, in its stock body.
-    ("function override dw.content:bracket", "dw.vanilla.roster"),
+    ("function override dw.content:bracket", "dw.vanilla.roster"): None,
     # tickPlayerMenu: Save Anywhere's 0x800B95A4 rewrites `addiu v0, zero, 6` before Triangle's exit store of
     # TRIANGLE_MENU_STATE to 4 (stock states 4 and 6 run the same code, gen_save_anywhere.py:36), freeing 6 for its
     # save machine. dw.content's player_menu replacement (dw_chart.cpp tri_exit_state) reads that word from guest
     # memory and stores its immediate, so the patch applies with the override armed, and as stock's body under 1.5,
-    # where the override declines (Ruling R15, amended). A replacement that stops reading it loses this entry.
-    ("function override dw.content:player_menu", "dw.vanilla.qol"),
+    # where the override declines (Ruling R15, amended). A replacement that stops reading it loses this entry. Only
+    # that word: any other qol patch in tickPlayerMenu is one the override would ignore, so it fails.
+    ("function override dw.content:player_menu", "dw.vanilla.qol"): {0x800B95A4},
 }
 
 
@@ -183,7 +185,8 @@ def invariant_violations(patches, ranges, files, allow=ALLOW):
             continue
         for r in ranges:
             if r[0] == at[0] and at[1] < r[2] and at[1] + (p["hi"] - p["lo"]) > r[1]:
-                ((ok if (r[3], p["pkg"]) in allow else bad)).append((p, at, r))
+                key = (r[3], p["pkg"])
+                ((ok if key in allow and (allow[key] is None or at[1] in allow[key]) else bad)).append((p, at, r))
     return bad, ok
 
 
