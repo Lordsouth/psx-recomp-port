@@ -75,7 +75,8 @@ REST = [
     ("REGISTRY_HASH", 32, 1),
     ("PACK_VARS", 4, 1024),           # Task 9
     ("EVL_SHARDS", PARTNER_BUFFER * 6 // 8, 1),   # see shard_bound()
-    ("RAISED_SET", 1, (RAISED_BITS + 7) // 8),     # Part 2 Task 3: last, so no offset before it moves
+    ("RAISED_SET", 1, (RAISED_BITS + 7) // 8),     # Part 2 Task 3, appended (Part 2 also took EVOCHART out of LOW,
+    #                                                which moved every offset after it)
     ("SAVE_STAMP", 4, 4),             # the loaded save's record identity (content_saves.cpp): flags, checksum, payload
     ("CHART_STATE", 32, 1),           # Part 2 Task 4 (dw_chart.cpp): u16 page, u16 detail page, +8 a name for drawString
     ("LEARNED_EXTRA", 1, LEARNED_BITS // 8),   # Part 2 Task 7 (dw_moves.cpp): learned moves 64 and up, one bit each

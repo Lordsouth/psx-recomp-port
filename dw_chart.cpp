@@ -253,7 +253,8 @@ void build(const ContentRegistry& reg, Layout* l) {
         }
 }
 
-/* The emulation thread's layout: rebuilt when the registry, the roster or the raised flags it reads change. */
+/* The emulation thread's layout: rebuilt when the registry, the roster or the raised flags it reads change. NULL with
+ * no boxes (the disc's stock catalog could not be read): every override declines and the stock chart runs. */
 Layout g_layout;
 const Layout* layout() {
     const ContentRegistry* reg = dw_content_registry();
@@ -263,7 +264,7 @@ const Layout* layout() {
         build(*reg, &g_layout);
         g_layout.sig = sig;
     }
-    return &g_layout;
+    return g_layout.boxes.empty() ? nullptr : &g_layout;
 }
 
 int page_of(const Layout& l) {
@@ -903,7 +904,7 @@ std::string chart_text(const std::string& verb, std::istringstream& in) {
                       std::to_string(rd16(COL)) + " " + std::to_string(rd16(ROW)) + " box " + (key.empty() ? "-" : key) +
                       " detail " + std::to_string(psx_mod_read_half(ST_DPAGE)) + " " + std::to_string(dpages) + "\n";
     for (const Box& b : l.boxes) {  /* then the icon's top left on screen */
-        const uint32_t row = BOXES + 8u * (uint32_t)(b.species - 1);
+        const uint32_t row = b.page ? 0 : BOXES + 8u * (uint32_t)(b.species - 1);  /* page 1 only: a stock box */
         const int x = b.page ? b.x : rd16(row), y = b.page ? 0x2B + 0x13 * b.row : rd16(row + 2);
         out += "box " + std::to_string(b.page) + " " + std::to_string(b.column) + " " + std::to_string(b.row) + " " +
                b.key + " " + std::to_string(raised_key(l, b.key) ? 1 : 0) + " " +
