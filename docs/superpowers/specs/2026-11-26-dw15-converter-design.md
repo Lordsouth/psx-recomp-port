@@ -156,7 +156,7 @@ modder can read and write them in the TOML.
   pack-scoped clash rule; Phase A's silent own-voice species; eggs/stats deferred to Part 4.
 - **Determinism:** sorted output order, LF line endings, binary writes, no timestamps, a `converter_version` and both
   input hashes recorded in `pack.toml`; re-running with the same inputs rewrites nothing.
-- **When it runs:** a launcher toggle "1.5 Digimon (built from your disc)" (a dw.content feature) whose preparer runs
+- **When it runs:** a launcher toggle "1.5 Digimon (built from your disc)" (its own package `dw.dw15digimon`, so the toggle-off fingerprint is unchanged) whose preparer runs
   at Play: convert only when the pack is missing or stale (input hashes or converter version differ). A command-line
   mode writes to any folder for tests.
 
