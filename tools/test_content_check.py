@@ -26,8 +26,14 @@ CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
 # content_check reads stock names from this disc (../disc/ from its folder), or the committed list without it
 DISC = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
 
-MODEL_WARN = ("example/digimon/example/digimon.toml:model: 'anims/model.mmd' is loaded and served, but a model file "
-              "has no skeleton until part 3: drawing it is not supported (use a stock:model/ key)")
+# A model file with neither skeleton nor effect_type: two warnings, in this order (content_registry.cpp check_asset).
+def model_warns(where, rel):
+    return ["%s: '%s' has no skeleton: it is served but not drawn (add skeleton = [[object, parent], ...])" % (where, rel),
+            "%s: '%s' has no effect_type: its moves animate but never hit (add effect_type = \"stock:digimon/<name>\")"
+            % (where, rel)]
+
+
+MODEL_WARN = model_warns("example/digimon/example/digimon.toml:model", "anims/model.mmd")
 DIGIMON_REQUIRED = {"format", "name", "level", "type", "special", "radius", "height", "weight",
                     "moves", "raise", "training_anims", "model", "texture"}
 
@@ -166,8 +172,9 @@ class Generated(unittest.TestCase):
         self.assertEqual(code, 0, out + [err])
         # a model file loads with a warning (Ruling Q: warned, never refused, until part 3 brings skeletons); with the
         # default disc, these 16 bytes hold no animation table to count moves against, which is said too
-        self.assertEqual(out, ["warning: " + MODEL_WARN] + unknown_count("example:digimon/example"))
-        self.assertIn("warning: " + MODEL_WARN, err)
+        self.assertEqual(out, ["warning: " + w for w in MODEL_WARN] + unknown_count("example:digimon/example"))
+        for w in MODEL_WARN:
+            self.assertIn("warning: " + w, err)
 
     def test_override_asset_files_from_the_overriding_pack(self):
         # another pack's file-valued model/texture override is checked in that pack's folder (its root), like a file
@@ -185,10 +192,9 @@ class Generated(unittest.TestCase):
             code, out, err = run(CHECK, "check", tmp)
         self.assertEqual(code, 1, out)
         self.assertEqual(out, ["c/pack.toml:override.\"a:digimon/x\".texture: 'bad.tim' is not one ALLTIM row: not a "
-                               "TIM file",
-                               "warning: b/pack.toml:override.\"a:digimon/x\".model: 'm.mmd' is loaded and served, "
-                               "but a model file has no skeleton until part 3: drawing it is not supported (use a "
-                               "stock:model/ key)"] + unknown_count("a:digimon/x"))
+                               "TIM file"] +
+                         ["warning: " + w for w in model_warns("b/pack.toml:override.\"a:digimon/x\".model", "m.mmd")] +
+                         unknown_count("a:digimon/x"))
         self.assertIn("  override a:digimon/x texture\n", err)
 
     @staticmethod
@@ -211,9 +217,8 @@ class Generated(unittest.TestCase):
             return run(CHECK, "check", tmp)[:2]
 
     def test_model_fits_the_partner_buffer(self):
-        warn = ("warning: example/digimon/example/digimon.toml:model: 'model.mmd' is loaded and served, but a model "
-                "file has no skeleton until part 3: drawing it is not supported (use a stock:model/ key)")
-        self.assertEqual(self.asset_check(model=bytes(0x18800)), (0, [warn]))
+        warn = ["warning: " + w for w in model_warns("example/digimon/example/digimon.toml:model", "model.mmd")]
+        self.assertEqual(self.asset_check(model=bytes(0x18800)), (0, warn))
         code, out = self.asset_check(model=bytes(0x18801))
         self.assertEqual((code, out), (1, ["example/digimon/example/digimon.toml:model: 'model.mmd' is 100353 B; a "
                                            "model is 8 B to 100,352 B (0x18800), the partner buffer"]))
@@ -1137,6 +1142,164 @@ class MoveSlots(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out, ["warning: stock:digimon/agumon: moves: its model has animations for 8 moves, but it "
                                "lists 8 and the finisher; the game drops the moves past 7 and keeps the finisher last"])
+
+
+def tmd_mmd(objects=3, slots=8):
+    """A synthetic MMD, its header words as loadMMD and applyMMD read them (src/main/model.c:3356, :3642): word 0 the
+    TMD's offset, word 1 the animation table's. The TMD is its header {id 0x41, flags 0, nobj} and nobj 28-byte objects;
+    the table holds 0x2E + slots entries, each pointing just past it (content_mmd_move_slots counts slots moves)."""
+    tmd = struct.pack("<3I", 0x41, 0, objects) + bytes(28 * objects)
+    n = 0x2E + slots
+    return struct.pack("<II", 8, 8 + len(tmd)) + tmd + struct.pack("<%dI" % n, *[n * 4] * n) + bytes(16)
+
+
+FILE_MODEL = '"model.mmd"\nskeleton = [[-1, -1], [0, 0], [1, 1], [2, 1]]\neffect_type = "stock:digimon/agumon"'
+WHERE = "f/digimon/a/digimon.toml:"
+
+
+class FileModel(unittest.TestCase):
+    """skeleton and effect_type (docs/CONTENT.md): a model file is drawn with its skeleton, and its moves hit through
+    effect_type's effect tables."""
+
+    def file_pack(self, model=FILE_MODEL, mmd=None, pack_extra=""):
+        """content_check over pack f, whose Digimon a has model = <model> (lines after it allowed) and model.mmd (a
+        synthetic 3-object TMD unless given): (code, stdout lines)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"f": (pack_toml("f", pack_extra), {"a": digimon(model=model)})})
+            with open(os.path.join(tmp, "f", "digimon", "a", "model.mmd"), "wb") as fh:
+                fh.write(tmd_mmd() if mmd is None else mmd)
+            return run(CHECK, "check", tmp)[:2]
+
+    @staticmethod
+    def skeleton(pairs, effect='"stock:digimon/agumon"', model='"model.mmd"'):
+        return '%s\nskeleton = %s\neffect_type = %s' % (model, json.dumps(pairs), effect)
+
+    def test_skeleton_and_effect_type_load_clean(self):
+        self.assertEqual(self.file_pack(), (0, []))
+
+    def test_skeleton_parent_must_precede(self):
+        self.assertEqual(self.file_pack(self.skeleton([[-1, -1], [0, 0], [1, 2]])),
+                         (1, [WHERE + "skeleton[2]: parent 2 is not an earlier bone (-1, or 0 to 1)"]))
+        self.assertEqual(self.file_pack(self.skeleton([[-1, 0]])),
+                         (1, [WHERE + "skeleton[0]: parent 0 is not an earlier bone (-1: the first bone has none)"]))
+
+    def test_skeleton_object_past_model(self):
+        self.assertEqual(self.file_pack(self.skeleton([[-1, -1], [2, 0], [3, 1]])),
+                         (1, [WHERE + "skeleton[2]: object 3 is not in 'model.mmd', which has 3 objects (0 to 2)"]))
+
+    def test_skeleton_object_unreadable_model(self):
+        """A model whose TMD header cannot be read has no object to name."""
+        code, out = self.file_pack(self.skeleton([[-1, -1], [0, 0]]), mmd=bytes(64))
+        self.assertEqual((code, out), (1, [WHERE + "skeleton[1]: object 0 is not in 'model.mmd', whose TMD header "
+                                           "cannot be read"]))
+
+    def test_skeleton_minus_one_object_allowed(self):
+        self.assertEqual(self.file_pack(self.skeleton([[-1, -1], [-1, 0], [2, 1]])), (0, []))
+
+    def test_skeleton_35_bones_refused(self):
+        bones = [[-1, -1]] + [[0, i] for i in range(33)]
+        self.assertEqual(self.file_pack(self.skeleton(bones)), (0, []))
+        self.assertEqual(self.file_pack(self.skeleton(bones + [[0, 0]])),
+                         (1, [WHERE + "skeleton: at most 34 entries (has 35)"]))
+
+    def test_skeleton_pair_shape(self):
+        for pair in ([1], [1, 2, 3], [1, "x"], 5):
+            code, out = self.file_pack(self.skeleton([[-1, -1], pair]))
+            self.assertEqual((code, out), (1, [WHERE + "skeleton[1]: expected two whole numbers [a, b]"]), pair)
+        code, out = self.file_pack(self.skeleton([[-1, -1], [128, 0]]))
+        self.assertEqual((code, out), (1, [WHERE + "skeleton[1][0]: 128 is out of range -1..127"]))
+
+    def test_skeleton_with_stock_model_refused(self):
+        code, out = self.file_pack(self.skeleton([[-1, -1]], model='"stock:model/agum"'))
+        self.assertEqual((code, out), (1, [WHERE + "skeleton: skeleton is for a model file; a stock model lends its own"]))
+
+    def test_effect_type_pack_key_refused(self):
+        code, out = self.file_pack(self.skeleton([[-1, -1]], effect='"f:digimon/a"'))
+        self.assertEqual((code, out), (1, [WHERE + "effect_type: effect_type must be a stock Digimon (its effect tables "
+                                           "are on the disc)"]))
+        code, out = self.file_pack(self.skeleton([[-1, -1]], effect="177"))
+        self.assertEqual((code, out), (1, [WHERE + "effect_type: 177 is out of range 0..176"]))
+
+    def test_effect_type_with_stock_model_ok(self):
+        self.assertEqual(self.file_pack('"stock:model/agum"\neffect_type = "stock:digimon/gabumon"'), (0, []))
+        self.assertEqual(self.file_pack('"stock:model/agum"\neffect_type = 17'), (0, []))
+
+    def test_file_model_warnings(self):
+        w = ["warning: " + x for x in model_warns(WHERE + "model", "model.mmd")]
+        self.assertEqual(self.file_pack('"model.mmd"'), (0, w))
+        self.assertEqual(self.file_pack('"model.mmd"\nskeleton = [[-1, -1]]'), (0, w[1:]))
+        self.assertEqual(self.file_pack('"model.mmd"\neffect_type = 3'), (0, w[:1]))
+
+    def test_override_cross_checks(self):
+        """An override's skeleton and effect_type are checked as the file's are, against the override's own model."""
+        ov = '[override."f:digimon/a"]\n%s\n'
+        code, out = self.file_pack('"stock:model/agum"', pack_extra=ov % 'effect_type = "f:digimon/a"')
+        self.assertEqual((code, out), (1, ['f/pack.toml:override."f:digimon/a".effect_type: effect_type must be a stock '
+                                           'Digimon (its effect tables are on the disc)']))
+        code, out = self.file_pack('"stock:model/agum"', pack_extra=ov % 'skeleton = [[-1, -1], [0, 1]]')
+        self.assertEqual((code, out), (1, ['f/pack.toml:override."f:digimon/a".skeleton[1]: parent 1 is not an earlier '
+                                           'bone (-1, or 0 to 0)']))
+        code, out = self.file_pack('"stock:model/agum"', pack_extra=ov % ('model = "digimon/a/model.mmd"\neffect_type = 3'
+                                                                          '\nskeleton = [[-1, -1], [3, 0]]'))
+        self.assertEqual((code, out), (1, ['f/pack.toml:override."f:digimon/a".skeleton[1]: object 3 is not in '
+                                           "'digimon/a/model.mmd', which has 3 objects (0 to 2)"]))
+
+    def test_schema_json_skeleton(self):
+        code, out, err = run(CHECK, "schema", "digimon")
+        self.assertEqual(code, 0, err)
+        doc = json.loads("\n".join(out))
+        sk = doc["properties"]["skeleton"]
+        self.assertEqual((sk["type"], sk["minItems"], sk["maxItems"]), ("array", 1, 34))
+        self.assertEqual(sk["items"], {"type": "array", "minItems": 2, "maxItems": 2,
+                                       "items": {"type": "integer", "minimum": -1, "maximum": 127}})
+        self.assertEqual(doc["properties"]["effect_type"]["anyOf"][1], {"type": "integer", "minimum": 0, "maximum": 176})
+        self.assertNotIn("skeleton", doc["required"])
+        self.assertNotIn("effect_type", doc["required"])
+
+    @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s to read the models from" % DISC)
+    def test_object_count_of_stock_mmd(self):
+        """Every stock MMD that fits the partner buffer, read from the disc at test time into a temp pack: its object
+        count as content_check reads it (content_mmd_object_count: object count - 1 accepted, object count refused,
+        naming the count) equals the TMD header parsed here, is at least 1, and is greater than the highest object the
+        stock skeleton of its first species names."""
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from dw_tables import Disc
+        d = Disc(DISC)
+        skel_ptrs, names_at, data_at = 0x8011CE60, 0x8011D19C, 0x8012CEB4  # DIGIMON_SKELETONS, MMD names, DIGIMON_DATA
+        first = {}
+        for t in range(180):
+            name = d.str_at(names_at, t)
+            if name and name + ".MMD" in d.files and name not in first:
+                first[name] = t
+        entries, want = {}, {}
+        for name, t in first.items():
+            mmd = d.read(name + ".MMD")
+            if len(mmd) > 0x18800:
+                continue
+            tmd = struct.unpack_from("<I", mmd, 0)[0]
+            magic, _flags, count = struct.unpack_from("<3I", mmd, tmd)
+            self.assertEqual(magic, 0x41, name)
+            self.assertGreaterEqual(count, 1, name)
+            bones = struct.unpack_from("<i", d.ex(data_at + 52 * t, 52), 20)[0]
+            sk = d.ex(struct.unpack("<I", d.ex(skel_ptrs + 4 * t, 4))[0], 2 * bones)
+            pairs = [list(struct.unpack_from("<bb", sk, 2 * i)) for i in range(bones)]
+            self.assertLess(max([o for o, _ in pairs] + [-1]), count, name)
+            folder = "m%d" % t
+            entries[folder] = (mmd, pairs + [[count - 1, -1], [count, -1]])
+            want[folder] = ("f/digimon/%s/digimon.toml:skeleton[%d]: object %d is not in 'model.mmd', which has %d "
+                            "objects (0 to %d)" % (folder, bones + 1, count, count, count - 1))
+        print("MEASURE %d stock MMDs checked (of %d named)" % (len(entries), len(first)), flush=True)
+        self.assertGreater(len(entries), 100)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"f": (pack_toml("f"), {k: digimon(model='"model.mmd"\nskeleton = %s' % json.dumps(p))
+                                                    for k, (_m, p) in entries.items()})})
+            for k, (mmd, _p) in entries.items():
+                with open(os.path.join(tmp, "f", "digimon", k, "model.mmd"), "wb") as fh:
+                    fh.write(mmd)
+            code, out, err = run(CHECK, "check", tmp)
+        problems = [ln for ln in out if not ln.startswith("warning: ")]
+        self.assertEqual(code, 1, err)
+        self.assertEqual(sorted(problems), sorted(want.values()))
 
 
 def mon(level, chart=""):

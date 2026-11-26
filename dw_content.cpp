@@ -229,7 +229,8 @@ constexpr Num NUMS[] = {
  * (the requirements into EVO_REQ, from and into as the chooser's registry edges). */
 constexpr const char* LATER[][2] = {
     {"model", "a stock Digimon keeps its own"}, {"texture", "a stock Digimon keeps its own"},
-    {"voice", "a stock Digimon keeps its own"},
+    {"voice", "a stock Digimon keeps its own"}, {"skeleton", "a stock Digimon keeps its own"},
+    {"effect_type", "a stock Digimon keeps its own"},
     {"stats", "part 4"}, {"lifespan", "part 4"}, {"egg", "part 4"}, {"starter", "part 4"},
 };
 /* An entry's fields by dotted name, overrides winning (content_registry.h: the one lookup content_assets uses too). */
@@ -441,9 +442,9 @@ void fill_bytes(uint32_t at, uint8_t b, uint32_t n) {
 
 /* SlotTable::fill for Digimon: every row of value v from entry e. The rows are cleared first, so nothing of an
  * earlier binding stays. Written: DIGIMON_DATA (name, bone count, radius, height, type, level, special, drop, moves
- * and finisher), the model, texture and voice rows and the display rows (content_assets_fill), RAISE and weight,
- * EVO_REQ, EVO_GAINS (target v), the wide path row (its stock from and into; its other targets are registry edges),
- * ITEM_TAKE_DISTANCE at [v - 1] and the two training animation rows. */
+ * and finisher), the model, texture, voice, skeleton and effect type rows and the display rows (content_assets_fill),
+ * RAISE and weight, EVO_REQ, EVO_GAINS (target v), the wide path row (its stock from and into; its other targets are
+ * registry edges), ITEM_TAKE_DISTANCE at [v - 1] and the two training animation rows. */
 bool fill_slot(uint32_t v, const ContentEntry& e, std::string* why) {
     try {
         const Fields all = fields_of(e);
@@ -461,11 +462,10 @@ bool fill_slot(uint32_t v, const ContentEntry& e, std::string* why) {
 
         Fields rest = all;
         std::vector<std::string> later;
-        if (!content_assets_fill(v, field(all, "model"), field(all, "texture"), field(all, "voice"), why, &later))
+        if (!content_assets_fill(v, field(all, "model"), field(all, "texture"), field(all, "voice"),
+                                 field(all, "skeleton"), field(all, "effect_type"), why, &later))
             return false;
-        rest.erase("model");
-        rest.erase("texture");
-        rest.erase("voice");
+        for (const char* f : {"model", "texture", "voice", "skeleton", "effect_type"}) rest.erase(f);
         std::vector<Write> w;
         std::string dropped;
         const int slots = all.count("moves") || all.count("finisher")

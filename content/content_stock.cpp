@@ -82,6 +82,17 @@ int content_mmd_move_slots(const uint8_t* mmd, size_t size) {
     return entries >= 0x2E ? entries - 0x2E : -1;
 }
 
+int content_mmd_object_count(const uint8_t* mmd, size_t size) {
+    const auto word = [&](size_t at) {
+        return (uint32_t)mmd[at] | (uint32_t)mmd[at + 1] << 8 | (uint32_t)mmd[at + 2] << 16 | (uint32_t)mmd[at + 3] << 24;
+    };
+    if (!mmd || size < 8) return -1;
+    const uint32_t tmd = word(0);
+    if (tmd % 4 || tmd > size || size - tmd < 12 || word(tmd) != 0x41) return -1;
+    const uint32_t n = word(tmd + 8);
+    return n <= (size - tmd - 12) / 28 ? (int)n : -1;
+}
+
 int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* out, std::string* error) {
     std::string pvd;
     if (!extent(read, ctx, 16, 2048, &pvd) || pvd.compare(1, 5, "CD001") != 0) {

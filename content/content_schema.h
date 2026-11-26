@@ -37,6 +37,7 @@
 
 enum class FieldKind {
     Int,   /* whole number in min..max */
+    IntPair, /* an array of exactly two whole numbers, each in min..max */
     Str,   /* UTF-8 text, min..max bytes, passing `check` if set (`ref`: the same rule as a JSON Schema pattern) */
     Text,  /* text the game draws: UTF-8 the US font can draw, min..max bytes in the game's encoding (content_text.h) */
     Bool,

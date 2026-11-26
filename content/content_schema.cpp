@@ -22,6 +22,10 @@ using K = FieldKind;
 constexpr ContentField I(const char* n, bool req, long long lo, long long hi, const char* src) {
     return {n, K::Int, req, lo, hi, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, src, nullptr};
 }
+/* [a, b], each a whole number in lo..hi */
+constexpr ContentField P(const char* n, bool req, long long lo, long long hi, const char* src) {
+    return {n, K::IntPair, req, lo, hi, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, src, nullptr};
+}
 /* every Str has a byte cap (hi) */
 constexpr ContentField S(const char* n, bool req, long long lo, long long hi, const char* src) {
     return {n, K::Str, req, lo, hi, 0, 0, nullptr, nullptr, nullptr, nullptr, 0, src, nullptr};
@@ -234,6 +238,8 @@ constexpr ContentField DIGIMON[] = {
     L(R("moves", true, "move", 0, 121, "DigimonPara.moves[16], include/dw/params.h:30; MOVE_DATA[122], src/main/item.c:124"), 1, 16),
     R("finisher", false, "move", 0x3A, 0x70, "the last entry of DigimonPara.moves, include/dw/params.h:30; finishers 0x3A-0x70"),
     A("model", true, "model", ".mmd", "the MMD loadMMD (0x800A1F68) reads"),
+    L(P("skeleton", false, -1, 127, "a model file's bones: [object, parent] each, SkeletonBone {s8 objIndex, s8 parentIndex}, include/dw/model.h:10-13; DIGIMON_SKELETONS[type], read by initializeDigimonObject (src/main/model.c:2800); object -1 or one of the model's TMD objects, parent -1 or an earlier bone; 34 bones at most, PARTNER_POSITION_DATA's; a stock:model key lends its own"), 1, 34),
+    R("effect_type", false, "digimon", 0, 0xB0, "the stock Digimon whose effect tables its moves use: ORIGINAL_DIGIMON_TYPES, what getOriginalType (src/main/effect_common.c:320) answers for it; a stock key or id; omitted: its model lender's, none for a model file"),
     A("texture", true, "texture", ".tim", "the ALLTIM row loadDigimonTexture (0x800A1D40) reads"),
     A("voice", false, "voice", nullptr, "its voice; omitted: none"),
     B("egg", false, "port-defined, read by part 4"),
@@ -364,6 +370,16 @@ void check_value(Ctx& c, const ContentField& f, const Value& v, const std::strin
         if (v.as_integer() < f.min || v.as_integer() > f.max)
             return c.add(where, std::to_string(v.as_integer()) + " is out of range " + range(f.min, f.max));
         return;
+    case K::IntPair: {
+        if (!v.is_array() || v.as_array().size() != 2 || !v.as_array()[0].is_integer() || !v.as_array()[1].is_integer())
+            return c.add(where, "expected two whole numbers [a, b]");
+        for (size_t i = 0; i < 2; ++i) {
+            const long long x = v.as_array()[i].as_integer();
+            if (x < f.min || x > f.max)
+                c.add(where + "[" + std::to_string(i) + "]", std::to_string(x) + " is out of range " + range(f.min, f.max));
+        }
+        return;
+    }
     case K::Str: {
         if (!v.is_string()) return c.add(where, "expected text in quotes");
         const std::string& s = v.as_string().str;
@@ -452,6 +468,31 @@ void check_table(Ctx& c, const ContentField* fields, size_t n, const Value& v, c
             check_field(c, fields[i], it->second, prefix + fields[i].name);
         }
     }
+}
+
+/* The checks across one Digimon table's fields (docs/CONTENT.md), its fields already checked alone: a skeleton is for a
+ * model file and each bone's parent comes before it; effect_type names a stock Digimon, whose effect tables are on the
+ * disc. A table (a digimon.toml, or an [override."<key>"]) is checked by itself. The skeleton's objects are checked
+ * against the model's bytes by the loader (content_registry.cpp). */
+void digimon_cross_checks(Ctx& c, const Value& v, const std::string& prefix) {
+    const auto& t = v.as_table();
+    const auto sk = t.find("skeleton"), model = t.find("model"), effect = t.find("effect_type");
+    if (sk != t.end() && sk->second.is_array()) {
+        if (model != t.end() && model->second.is_string() && !model->second.as_string().str.compare(0, 6, "stock:"))
+            c.add(prefix + "skeleton", "skeleton is for a model file; a stock model lends its own");
+        const auto& a = sk->second.as_array();
+        for (size_t i = 0; i < a.size() && i < 34; ++i) {
+            if (!a[i].is_array() || a[i].as_array().size() != 2 || !a[i].as_array()[1].is_integer()) continue;
+            const long long p = a[i].as_array()[1].as_integer();
+            if (p < -1 || p > 127 || p < (long long)i) continue;  /* out of range: already said */
+            c.add(prefix + "skeleton[" + std::to_string(i) + "]",
+                  "parent " + std::to_string(p) + " is not an earlier bone (" +
+                      (i ? "-1, or 0 to " + std::to_string(i - 1) : std::string("-1: the first bone has none")) + ")");
+        }
+    }
+    if (effect != t.end() && effect->second.is_string() && effect->second.as_string().str.size() <= CONTENT_KEY_MAX &&
+        is_key(effect->second.as_string().str, "digimon") && effect->second.as_string().str.compare(0, 6, "stock:"))
+        c.add(prefix + "effect_type", "effect_type must be a stock Digimon (its effect tables are on the disc)");
 }
 
 /* Past the string that opens at t[i] (basic, literal, or either multi-line form).
@@ -624,6 +665,7 @@ bool check_file(Ctx& c, const ContentType& type, const fs::path& file, Value& ro
             return true;  /* newer fields would read as unknown keys */
         }
         check_table(c, type.fields, type.n, root, "", true);
+        if (!std::strcmp(type.type, "digimon")) digimon_cross_checks(c, root, "");
         /* The finisher is the last entry of the game's 16-entry move list (params.h:30). */
         if (!std::strcmp(type.type, "digimon") && t.count("finisher") && t.count("moves") &&
             t.at("moves").is_array() && t.at("moves").as_array().size() >= 16)
@@ -701,6 +743,7 @@ void content_check_override(const ContentType& type, const ContentValue& table, 
     try {
         if (!table.is_table()) return c.add(prefix, "expected a table");
         override_fields(c, type.fields, type.n, table, prefix + ".", "", leaves);
+        if (!std::strcmp(type.type, "digimon")) digimon_cross_checks(c, table, prefix + ".");
     } catch (const std::exception& e) {
         c.add(prefix, std::string("cannot check: ") + e.what());
     }
@@ -750,6 +793,9 @@ std::string schema_value(const ContentField& f) {
         if (f.ref) o += ",\"pattern\":" + js(f.ref);
         return o + "}";
     }
+    case K::IntPair:
+        return "{\"type\":\"array\",\"minItems\":2,\"maxItems\":2,\"items\":{\"type\":\"integer\",\"minimum\":" +
+               std::to_string(f.min) + ",\"maximum\":" + std::to_string(f.max) + "}}";
     case K::Bool:
         return "{\"type\":\"boolean\"}";
     case K::Enum: {

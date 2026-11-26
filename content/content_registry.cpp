@@ -216,24 +216,47 @@ std::string texture_problem(const fs::path& file) {
 }
 
 /* A Digimon's asset file against the game's limits (Task 8): a model must fit the partner buffer, a texture must be
- * one ALLTIM row. A stock key is the game's own and always fits. A model file is loaded but warned about: it has no
- * skeleton until part 3. `field` is where a message points ("model", or override."<key>".model in pack.toml); dir is
- * the folder its path is relative to. */
-void check_asset(const char* name, const ContentValue& v, const fs::path& dir, const std::string& pack,
-                 const std::string& path, const std::string& field, std::vector<ContentProblem>& problems,
-                 std::vector<ContentProblem>& warnings) {
+ * one ALLTIM row. A stock key is the game's own and always fits. A model file needs the skeleton and effect_type of the
+ * same table (a digimon.toml, or the override setting it): each bone's object must be one of its TMD's objects, and
+ * either missing is warned about (not drawn; moves never hit). `field` is where a message points ("model", or
+ * override."<key>".model in pack.toml); dir is the folder its path is relative to. */
+void check_asset(const char* name, const ContentValue& v, const ContentValue& table, const fs::path& dir,
+                 const std::string& pack, const std::string& path, const std::string& field,
+                 std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
     if (!v.is_string() || !v.as_string().str.compare(0, 6, "stock:")) return;
     const std::string& rel = v.as_string().str;
     std::error_code ec;
     if (!std::strcmp(name, "model")) {
-        const uintmax_t size = fs::file_size(dir / fs::u8path(rel), ec);
+        const fs::path file = dir / fs::u8path(rel);
+        const uintmax_t size = fs::file_size(file, ec);
         if (ec || size > CONTENT_MODEL_MAX || size < 8)
             return problems.push_back({pack, path, field, quoted(rel) + " is " + std::to_string(ec ? 0 : size) +
                                                               " B; a model is 8 B to 100,352 B (0x18800), the "
                                                               "partner buffer"});
-        warnings.push_back({pack, path, field, quoted(rel) + " is loaded and served, but a model file has no skeleton "
-                                                             "until part 3: drawing it is not supported (use a "
-                                                             "stock:model/ key)"});
+        const std::string at = field.substr(0, field.size() - 5);  /* "override.\"<key>\"." or "" */
+        const ContentValue* sk = get(table, "skeleton");
+        if (!sk) {
+            warnings.push_back({pack, path, field, quoted(rel) + " has no skeleton: it is served but not drawn (add "
+                                                                 "skeleton = [[object, parent], ...])"});
+        } else if (sk->is_array()) {
+            std::ifstream in(file, std::ios::binary);
+            const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const int count = content_mmd_object_count(b.data(), b.size());
+            const auto& a = sk->as_array();
+            for (size_t i = 0; i < a.size(); ++i) {
+                if (!a[i].is_array() || a[i].as_array().size() != 2 || !a[i].as_array()[0].is_integer()) continue;
+                const long long o = a[i].as_array()[0].as_integer();
+                if (o < 0 || o >= 128 || o < count) continue;  /* -1, or out of range: already said */
+                problems.push_back({pack, path, at + "skeleton[" + std::to_string(i) + "]",
+                                    "object " + std::to_string(o) + " is not in " + quoted(rel) +
+                                        (count < 0 ? ", whose TMD header cannot be read"
+                                                   : ", which has " + std::to_string(count) + " objects" +
+                                                         (count ? " (0 to " + std::to_string(count - 1) + ")" : ""))});
+            }
+        }
+        if (!get(table, "effect_type"))
+            warnings.push_back({pack, path, field, quoted(rel) + " has no effect_type: its moves animate but never hit "
+                                                                 "(add effect_type = \"stock:digimon/<name>\")"});
     } else if (!std::strcmp(name, "texture")) {
         const std::string why = texture_problem(dir / fs::u8path(rel));
         if (!why.empty()) problems.push_back({pack, path, field, quoted(rel) + " is not one ALLTIM row: " + why});
@@ -251,10 +274,11 @@ void check_assets(const ContentValue& data, const fs::path& dir, const std::stri
     if (!data.is_table()) return;
     for (const char* name : {"model", "texture"})
         if (data.as_table().count(name))
-            check_asset(name, data.as_table().at(name), dir, pack, path, name, problems, warnings);
+            check_asset(name, data.as_table().at(name), data, dir, pack, path, name, problems, warnings);
     const auto chart = data.as_table().find("chart");
     if (chart != data.as_table().end() && chart->second.is_table() && chart->second.as_table().count("icon"))
-        check_asset("chart.icon", chart->second.as_table().at("icon"), dir, pack, path, "chart.icon", problems, warnings);
+        check_asset("chart.icon", chart->second.as_table().at("icon"), data, dir, pack, path, "chart.icon", problems,
+                    warnings);
 }
 
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
@@ -529,8 +553,8 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                         problems.push_back({p->folder, "pack.toml", field, "unknown key " + quoted(ref)});
                 if (!std::strcmp(t->type, "digimon") && (l.field == "model" || l.field == "texture" ||
                                                          l.field == "chart.icon"))
-                    check_asset(l.field.c_str(), *l.value, root / fs::u8path(p->folder), p->folder, "pack.toml",
-                                where + "." + l.field, problems, report->warnings);
+                    check_asset(l.field.c_str(), *l.value, table, root / fs::u8path(p->folder), p->folder,
+                                "pack.toml", where + "." + l.field, problems, report->warnings);
             }
             if (problems.size() != before) continue;
             ContentEntry& e = entries.emplace(key, ContentEntry{key, t, "stock", "", ContentValue::table_type{}, {}})

@@ -23,12 +23,14 @@
  * session. */
 void content_assets_activate(const StockCatalog* stock, const ContentRegistry* reg, const std::string& packs_dir);
 
-/* fill_slot's asset rows for value v, from the entry's model, texture and voice fields (each may be nullptr): the
- * model's name row, skeleton and bone count, the voice, and the display rows (STD_GLYPH, STD_ICONS, VS_REMAP,
- * ORIGINAL_TYPES) from the stock Digimon whose model it borrows. False with *why when a stock key names nothing; the
- * fields it cannot apply yet are added to *later. */
+/* fill_slot's asset rows for value v, from the entry's model, texture, voice, skeleton and effect_type fields (each
+ * may be nullptr): the model's name row, skeleton and bone count (a stock:model key's lender's; a model file's own
+ * skeleton field, else none), the voice, and the display rows (STD_GLYPH, STD_ICONS, VS_REMAP, ORIGINAL_TYPES) from the
+ * stock Digimon whose model it borrows; effect_type's stock Digimon then sets ORIGINAL_TYPES. False with *why when a
+ * stock key names nothing; the fields it cannot apply yet are added to *later. */
 bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentValue* texture, const ContentValue* voice,
-                         std::string* why, std::vector<std::string>* later);
+                         const ContentValue* skeleton, const ContentValue* effect_type, std::string* why,
+                         std::vector<std::string>* later);
 
 /* How many moves e can use (content_mmd_move_slots of the model it is drawn with): its model field's (a stock:model key's
  * lender, or a pack file), else stock Digimon stock_id's own model. -1 when it cannot be read. Emulation thread. */

@@ -34,6 +34,12 @@ struct StockCatalog {
  * file. An equipped move n plays animation 0x2E + n, so a move list longer than this reads past the table. */
 int content_mmd_move_slots(const uint8_t* mmd, size_t size);
 
+/* The TMD's object count: the file's first word is the TMD's offset (loadMMD, src/main/model.c:3356), the TMD a header
+ * {id 0x41, flags, nobj} and nobj 28-byte objects (TMDModel, include/dw/model.h). A skeleton bone's object indexes
+ * them (initializeDigimonObject, src/main/model.c:2800). -1 if unreadable: not such a file, or the objects pass its
+ * end. */
+int content_mmd_object_count(const uint8_t* mmd, size_t size);
+
 /* The one naming rule, which every filler uses, so the host and the game agree. A name is lowercased with every
  * character outside a-z and 0-9 turned into '_'. A name already taken by a lower id, or an empty one, gets "_<id>".
  * digimon[id]: DIGIMON_DATA (0x8012CEB4) names; moves[id]: MOVE_NAMES (0x80126054); models: MMD base names. */

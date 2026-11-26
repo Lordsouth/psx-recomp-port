@@ -33,6 +33,7 @@ extern "C" {
 #include "../dw_hook_count.h"
 }
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <filesystem>
@@ -365,7 +366,8 @@ void content_assets_activate(const StockCatalog* stock, const ContentRegistry* r
 }
 
 bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentValue* texture, const ContentValue* voice,
-                         std::string* why, std::vector<std::string>* later) {
+                         const ContentValue* skeleton, const ContentValue* effect_type, std::string* why,
+                         std::vector<std::string>* later) {
     const uint32_t slot = v - CONTENT_N_STOCK;
     const uint32_t sb = A + CONTENT_OFF_SLOT_BONES + slot * CONTENT_STRIDE_SLOT_BONES, sn = name_row(v);
     psx_mod_write_word(A + CONTENT_OFF_SKELETONS + v * 4, sb);  /* the zeroed bones row until a lender fills it */
@@ -399,7 +401,22 @@ bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentVal
     } else if (model) {
         const std::string name = "P" + std::to_string(v);  /* never a disc name: the path is answered here */
         for (size_t i = 0; i < name.size(); ++i) psx_mod_write_byte(sn + (uint32_t)i, (uint8_t)name[i]);
-        later->push_back("skeleton (a .mmd model brings none yet: part 3)");
+        if (skeleton && skeleton->is_array()) {  /* {s8 object, s8 parent} per bone, as a stock row (model.h:10) */
+            const auto& a = skeleton->as_array();
+            const uint32_t bones = (uint32_t)std::min<size_t>(a.size(), 34);  /* the loader allows 34 */
+            for (uint32_t i = 0; i < bones; ++i)
+                for (uint32_t k = 0; k < 2; ++k)
+                    psx_mod_write_byte(sb + i * 2 + k, (uint8_t)a[i].as_array().at(k).as_integer());
+            psx_mod_write_word(A + CONTENT_OFF_DIGIMON_DATA + v * CONTENT_STRIDE_DIGIMON_DATA + 20, bones);
+        }
+    }
+    if (effect_type) {  /* after the lender's answer, which it replaces */
+        const std::string pre = "stock:digimon/";
+        const int d = effect_type->is_integer() ? (int)effect_type->as_integer()
+                      : is(effect_type, pre)    ? stock_digimon(effect_type->as_string().str.substr(pre.size()))
+                                                : -1;
+        if (d < 0 || d > 0xB0) return *why = "effect_type: not a stock Digimon with effect tables", false;
+        psx_mod_write_half(A + CONTENT_OFF_ORIGINAL_TYPES + v * 2, (uint16_t)original_answer((uint32_t)d));
     }
     if (is(texture, STOCK_TEXTURE) && stock_digimon(texture->as_string().str.substr(STOCK_TEXTURE.size())) < 0)
         return *why = "texture: no stock Digimon has " + texture->as_string().str, false;
