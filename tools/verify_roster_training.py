@@ -138,15 +138,27 @@ def force(g, target):
         g.advance(30)
         if g.partner_type == target:
             break
+    polls = []                                         # what each poll saw, said when the setup gives up
     for _ in range(60):
         if idle(g):
             break
+        polls.append(sample(g))
         if g.tamer_state == 20:                        # the award box an evolution can put up waits for CROSS
             g.route("4:cross,30:none")
         else:                                          # any other CROSS on a training sign starts a session
             g.advance(30)
     g.advance(120)
-    return g.partner_type == target and idle(g)
+    ok = g.partner_type == target and idle(g)
+    if not ok:
+        print("force(%d): gave up, partner type %d; last polls (frame, tamer state/sub, partner state/sub, "
+              "IS_SCRIPT_PAUSED): %s; now %s" % (target, g.partner_type, polls[-8:], sample(g)), flush=True)
+    return ok
+
+
+def sample(g):
+    """One poll of the states force() waits on."""
+    return (g.d.frame(), "%d/%d" % (g.tamer_state, g.tamer_substate), "%d/%d" % (g.partner_state, g.partner_sub_state),
+            struct.unpack("<i", g.d.read(IS_SCRIPT_PAUSED, 4))[0])
 
 
 def seed_cards(seed, cards):
