@@ -4271,6 +4271,11 @@ stock), `patched_disc_cache_hit` (the `.bps` deleted, the second call succeeds a
 (refused beside a good cache, no reader), `patched_disc_corrupt_cache_rebuilt` (rebuilt byte for byte) and
 `patched_disc_unknown_package` (also a feature with no delta).
 
+A nested player's folder leaves no empty parent in the stage (psxrecomp `8899d5db`, Part 3's `mods/generated/dw15`):
+`mod_user_folders.py` dropped the folder a `default = "generated/dw15"` names but left `mods/generated/` empty, and
+the setup archive carried it. Parents up to `mods/` are now removed once empty; one holding anything else stays.
+Generic; `mod_user_folders_test` `test_a_nested_default_leaves_no_empty_parent`.
+
 ---
 
 ## 9. Known issues and open work
