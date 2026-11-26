@@ -555,12 +555,13 @@ number, only keys.
   stock 63-65: `[chart]`) are kept by key: `raised = ["<pack> <name> <name>...", "stock <name>..."]`, one string per
   pack, for `<pack>:digimon/<name>`. A record holding one is `format = 3` or later (a record with neither `raised` nor
   `moves_learned` stays `format = 2`, so older ports still read it). A new game starts with none. Loaded without that
-  pack, the save loads, its string stays in the record and the next save carries it, so they come back with the pack.
+  pack, or with a version of it that no longer has that Digimon, the save loads, the key stays in the record and the
+  next save carries it, so it comes back with the pack (or the Digimon).
 - **Moves learned past the stock grid** (the Tech screen's page 2 and up, see Moves below) do not fit on the card,
   which holds the stock techniques' bits only, so the record keeps them by key: `moves_learned = ["<pack> <name>
   <name>..."]`, one string per pack, for `<pack>:move/<name>`. A record holding one is `format = 4` (older ports read
-  only records without it). Loaded without that pack, the save loads, its moves stay in the record and the next save
-  carries them, so they come back with the pack.
+  only records without it). Loaded without that pack, or with a version of it that no longer has that move, the save
+  loads, the move stays in the record and the next save carries it, so it comes back with the pack (or the move).
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each
@@ -575,8 +576,8 @@ number, only keys.
 - **The move list** the screen pages through holds those 58; the moves part adds moves to it, after them. Until a move
   is added there is one page and no page label: the screen is the stock one.
 - **Added moves start at index 64.** Indices 58-63 (0x3A-0x3F) hold no move: the port's `dw_move_get` gives NULL for
-  them, though they are below `dw_move_count`. The card's learned-move bits 0-63 are the stock techniques', so bits
-  58-63 never name an added move, and every added move is saved by key.
+  them (once a move is added they are below `dw_move_count`, which is 58 until then). The card's learned-move bits
+  0-63 are the stock techniques', so bits 58-63 never name an added move, and every added move is saved by key.
 - **Pages 2 and up** appear once the list holds an added move, laid out as Digimon World 1.5's second page: the same
   8x7 grid, each move on the row of its element, filling that row left to right in list order, eight to a row, the
   rest on the next page. A "PAGE n" label under "Techs" turns them: Left from the first column selects it, X turns the

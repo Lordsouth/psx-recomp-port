@@ -120,7 +120,10 @@ Decided in conversation (2026-11-24). The how was the builder's call except wher
   (above 62) gets the placeholder and a warning in the mod report, never a refusal, so no pack that loaded in Part 1
   is refused now.
 - **The detail box** reads the Digimon's evolutions from the registry by key, for every page, and replaces the Part 1
-  stop-gap copy for rows 0-127 (which is then removed). *Builder's calls:*
+  stop-gap copy for rows 0-127 as the stock chart's source. *Amended (final review M5):* what is removed is the
+  chart's 9 sites retargeted to that copy (`renderEvoChartDetail` is excluded); the arena's `EVO_PATHS_STOCK` copy
+  itself stays, because `fill_wide_paths` builds the wide paths the native choosers read from it, and the detail box
+  takes its stock edges from it. *Builder's calls:*
   - It shows every edge, including ones packs added to a stock Digimon (parity is promised only with no packs).
   - A Digimon with more than the stock box's 5 "from" or 6 "into" places pages inside the detail box with the same
     page control: no cut-off, no cap.

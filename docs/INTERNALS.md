@@ -1375,7 +1375,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `DIGIMON_DATA` 304 (EXE 101, STD 63, BTL 42, VS 39, EVL 30, TRN 10, DOOA 8, MURD 5, TRN2 3, ENDI 2, FISH 1),
   SKELETONS 3, MMD_NAMES 4, ORIGINAL_TYPES 1, VBALL_SOUND 2, and the roster's counts (§4.1). Every patched lui is
   checked to feed only retargeted sites. Every site outside the excluded functions (below) is retargeted: 325
-  main_exe and 477 disc_user patches today (`gen_content_core.py` prints both; 62 dropped inside `EXCLUDE`).
+  main_exe and 477 disc_user patches today (`gen_content_core.py` prints both; 62 patch words dropped inside
+  `EXCLUDE`, 31 sites).
 - **Exclusions follow the replacements.** A function's retargets are excluded only in the commit that replaces it.
   `EXCLUDE` (decomp symbols; each must end in `jr ra`) is empty in Task 4, and the generator asserts THE INVARIANT
   against whatever it holds; `gen_roster_mod.py` checks its own patches the same way.
@@ -1544,9 +1545,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   asserts it against the same ranges).
   - **Generator asserts.** `check_exclusion` is the dry run: it censuses and retargets with nothing excluded, and
     requires that every excluded function that reads a table would have patches, that this build keeps none of
-    them, and that nothing outside them is dropped (36 dropped). `check_hooked` requires that no core patch lands in
-    a function `game.toml` exit-hooks or replace-hooks, or that a port source overrides
-    (`psx_mod_register_function_override`, address literal or `#define`): 13 functions today.
+    them, and that nothing outside them is dropped (36 patch words for the four; 62 today, every `EXCLUDE` entry's,
+    as `gen_content_core.py` prints). `check_hooked` requires that no core patch lands in a function `game.toml`
+    exit-hooks or replace-hooks, or that a port source overrides (`psx_mod_register_function_override`, address
+    literal or `#define`): 36 functions today (the generator's and `check_mod_collisions.py`'s count).
 - **The wide paths** (Ruling B). `dw_content.cpp`'s `fill_wide_paths`, after the roster's rows: row t of the 16-byte
   table is the stock-format copy's row t-1 (types 1-128), its non-negative `from` and `to` ids in order and 0xFF after
   them; type 0 and types 129-254 have no path. Stock skips a -1 slot anywhere in a list, so dropping the holes keeps
@@ -2138,12 +2140,13 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **The record.** At a save `dw_content_raised_keys()` gives the set's keys, written as `raised`, one
   "<pack> <name>..." string per pack ("stock" for 63-65; with no disc catalog they have no name, a WARNING). At a load
   each key is set (`dw_content_raise_key`); one a session cannot set never blocks the load (a WARNING per pack string).
-  A save carries the string of every pack this session cannot set (not loaded, or `stock` with no catalog) from the
+  A save carries every key this session cannot set (its pack not loaded, a loaded pack that no longer has it, or
+  `stock` with no catalog: `content_saves.cpp` `carry` merges the entry's names the session's set lacks) from the
   entry this game came from: `SAVE_STAMP` (16 B after the set: word 0 `1 | card << 8 | slot << 16`, then the checksum
   and the payload hash) names it. `content_load_restore` clears the stamp and sets it when the save's entry is found;
   each recorded save stamps the entry it wrote. The entry is looked up in the stamped card's record, then its `.bak`
-  (another card's files are only read). Once that entry has rotated out (four a slot), its missing-pack strings are
-  gone, with a WARNING. A list keeps at most 256 pack strings (`CONTENT_RECORD_RAISED_MAX`, one TOML list's cap: 64
+  (another card's files are only read; a file over `CONTENT_RECORD_MAX_BYTES` is not read). Once that entry has
+  rotated out (four a slot), its carried keys are gone, with a WARNING. A list keeps at most 256 pack strings (`CONTENT_RECORD_RAISED_MAX`, one TOML list's cap: 64
   loaded packs, stock and 191 missing); past that the save keeps the first and logs an ERROR
   (`content.save.raised_over_limit`). `moves_learned` follows the same rules ("The move pages").
 - **Tests.** `test_content_check.py` `Record` (round trip, no key cap, a missing pack's string kept);
@@ -2255,8 +2258,14 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `has_move` and `learn_move` on `tickDigimonMenu`, `getEquippedSlot`, `equipMove`, `renderDigimonMovesSelected`,
   `renderDigimonMoveBox`, `hasMove` and `learnMove`, guarded by their first four stock words. Each declines when
   dw.content is inert, and also wherever the stock body is already right, so the stock body runs there:
-  - `hasMove`/`learnMove` take only ids 64 to 64 + 16,383 (the learned set below), charged 16 and 24 cycles; every
-    other id, 0-63 with `learnMove`'s paired bits included, is the stock body's;
+  - `hasMove`/`learnMove` take only ids 64 to 64 + 16,383 (the learned set below) that a move holds (`dw_move_get`
+    non-NULL), charged 16 and 24 cycles; every other id, 0-63 with `learnMove`'s paired bits included, is the stock
+    body's. So `evl.c`'s `learnMove(0xFF)` (a Digimon none of whose list moves is of its element) sets no arena bit
+    for a move added later; with no added move every call is the stock body's. **Id space, for the moves part:** the
+    callers pass a battle move id, and the list index equals it only below 0x3A. Stock callers stay below 0x3A
+    (`battle_ui.c` `usedMoves`, `battle_main.c:2551`; evl's candidates; `tamer.c`, `script_common.c`), except a
+    script's `learnMove` (a script value) and that 0xFF. Battle ids 0x40-0x79 are real stock moves, so before an
+    added move is learned in battle the moves part must map list index to battle id (or the reverse) here;
   - `tickDigimonMenu` takes the screen only when a page 2 exists; `getEquippedSlot` and `renderDigimonMovesSelected`
     only on pages 2+ or the page label;
   - `equipMove` and `renderDigimonMoveBox` read the partner's move list, a `DIGIMON_DATA` row, so they take every call
@@ -2291,14 +2300,16 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   only.
 - The record: `moves_learned = ["<pack> <name>..."]` per entry, one string per pack of the keys `<pack>:move/<name>` set
   in `LEARNED_EXTRA`; format 4 only when an entry holds one (else 3 with raised, else 2), and 2-4 read. A save carries
-  the stamped entry's strings for each pack with no move past 63 this session (one stamp lookup serves `raised` and
+  the stamped entry's keys this session has no move for, as `raised` does (one stamp lookup serves `raised` and
   `moves_learned`); a load sets each key it can and logs the rest ("N learned moves (M kept)"). The caps: a pack folder
   is one Digimon or one move, so the worst full card holds every pack in both lists (50,286,907 B, 23,042 items, within
   48 MiB and the new 24,576).
 - `content moves` prints the list size, pages, page, label and the learned bits set; `content moves oracle` runs, at
   tickConditions' next entry, every `hasMove` (through the game's `_hasMove`), `learnMove`, `getEquippedSlot` and
-  `equipMove` case with the overrides switched off (the stock bodies) and on, and the ids-past-63 checks (1,127
-  cases); `content moves result` prints the mismatches. The calls are uncharged except `equipMove`'s, which draws
+  `equipMove` case with the overrides switched off (the stock bodies) and on, and the ids past 63: one no move holds
+  (64-67, 127, 200, 255 with no added move) the same off and on, with no arena bit set; one a move holds in the
+  arena's set, never the 16 bytes (1,129 cases with no added move); `content moves past63` runs only the ids past 63
+  (`verify_moves.py pages`, with the fakes at 64-66: 7 cases); `content moves result` prints the mismatches. The calls are uncharged except `equipMove`'s, which draws
   text and waits on the GPU: an uncharged call advances no device and would wait for ever (the watchdog aborts).
 - Fake moves, test builds only (`-DDW_TEST_HOOKS=ON`, DEVELOPING.md): `content move test add <key> <name>` is queued
   like `slot bind` and made at the next VBlank by `dw_move_add_test` (`dw_moves.h`, declared and defined only under
@@ -2308,8 +2319,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   Fakes live until the process exits; a save keeps a learned one by key like any added move. `verify_moves.py pages`
   drives every paged path with three of them (label, turning, page-2 draw and panel, learned icon, refused equip, save
   and Continue, no page 2 without them), and `verify_setup_package.py` fails a staged binary holding the verb's text
-  ("move test add") or `dw_move_add_test`. Learning one in the test pokes its `LEARNED_EXTRA` bit; the oracle already
-  proves `learnMove(64+)` sets that bit.
+  ("move test add") or `dw_move_add_test`. Learning one in the test pokes its `LEARNED_EXTRA` bit; `moves past63`
+  proves `learnMove` on a fake's id sets that bit.
 
 ---
 
