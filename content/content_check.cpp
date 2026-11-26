@@ -1,6 +1,7 @@
 /* content_check: the modders' pack validator (docs/CONTENT.md).
  *   content_check check <packs-dir>      loads the packs as the game does: one line per problem, then one per
  *                                        override conflict; the mod report on stderr. Exit 0 with no problems, else 1
+ *                                        --pack <folder> (repeatable): one more pack, a folder beside <packs-dir>
  *   content_check schema <type>          JSON Schema for a content type
  *   content_check new <dir> <pack-id>    a template pack with one complete Digimon
  *   content_check stock-keys             every stock key: docs/CONTENT.md's appendix
@@ -171,7 +172,7 @@ static bool write_template(const fs::path& path, const char* text, const std::st
 
 static int usage() {
     std::fprintf(stderr,
-                 "usage: content_check check <packs-dir> [--disc <image.bin>]\n"
+                 "usage: content_check check <packs-dir> [--pack <pack-folder>]... [--disc <image.bin>]\n"
                  "       content_check schema <type>\n"
                  "       content_check new <dir> <pack-id>\n"
                  "       content_check stock-keys [--disc <image.bin>]\n"
@@ -217,8 +218,7 @@ static bool stock_catalog(const char* disc, const char* argv0, StockCatalog* out
 /* With a disc: each Digimon whose merged move list (moves, then the finisher) is longer than its model has animations
  * for (content_mmd_move_slots), as the game drops those moves when it writes the row (docs/CONTENT.md, "Moves and a
  * borrowed model"; dw_content.cpp plan_entry). */
-static void check_move_slots(const std::string& bin, const StockCatalog& st, const ContentRegistry& reg,
-                             const fs::path& packs) {
+static void check_move_slots(const std::string& bin, const StockCatalog& st, const ContentRegistry& reg) {
     if (bin.empty() || st.model_extents.size() != st.models.size()) return;
     for (const auto& [key, e] : reg.entries) {
         if (std::string(e.type->type) != "digimon") continue;
@@ -252,7 +252,7 @@ static void check_move_slots(const std::string& bin, const StockCatalog& st, con
             for (size_t i = 0; i < st.models.size(); ++i)
                 if (st.models[i] == m.substr(sm.size())) mi = (int)i;
         } else if (!m.empty()) {
-            std::ifstream in(packs / fs::u8path(content_asset_folder(reg, e, "model")) / fs::u8path(m), std::ios::binary);
+            std::ifstream in(fs::u8path(content_asset_folder(reg, e, "model")) / fs::u8path(m), std::ios::binary);
             bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         } else if (id >= 0 && (size_t)id < st.digimon_model.size()) {
             mi = st.digimon_model[id];
@@ -520,6 +520,16 @@ int main(int argc, char** argv) {
         return std::printf("saved %zu\n", entries.size()), 0;
     }
 #endif
+    /* --pack <folder> (repeatable) after check: one more pack folder beside <packs-dir> (content_load) */
+    std::vector<std::string> extra_packs;
+    if (argc > 1 && std::string(argv[1]) == "check") {
+        int n = 0;
+        for (int i = 0; i < argc; ++i) {
+            if (i >= 3 && std::string(argv[i]) == "--pack" && i + 1 < argc) extra_packs.push_back(argv[++i]);
+            else argv[n++] = argv[i];
+        }
+        argc = n;
+    }
     /* --disc <bin> may follow check and stock-keys */
     const char* disc = nullptr;
     if (argc >= 4 && std::string(argv[argc - 2]) == "--disc") {
@@ -538,12 +548,12 @@ int main(int argc, char** argv) {
         ContentRegistry reg;
         ContentReport report;
         const auto dir = fs::path(argv[2]).u8string();
-        content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report);
+        content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, extra_packs);
         report.stock_source = source;
         for (const ContentProblem& p : report.problems) std::printf("%s\n", content_problem_text(p).c_str());
         for (const ContentProblem& p : report.conflicts) std::printf("%s\n", content_problem_text(p).c_str());
         for (const ContentProblem& p : report.warnings) std::printf("warning: %s\n", content_problem_text(p).c_str());
-        check_move_slots(bin, stock, reg, fs::u8path(std::string(dir.begin(), dir.end())));
+        check_move_slots(bin, stock, reg);
         /* The chart: warnings with the others, placement with the mod report; icon sources with this disc's art (as
          * the game reports it: expected from the disc's files, not built; content_disc_art_expected). */
         std::string chart;

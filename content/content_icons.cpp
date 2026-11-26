@@ -249,7 +249,14 @@ bool content_icon_build(const ChartBox& b, const ContentIconSources& src, std::v
     case ChartIcon::Stock:
         return false;
     case ChartIcon::File: {
-        std::vector<uint8_t> head = content_icon_file_head(fs::u8path(src.packs_dir) / fs::u8path(b.icon_ref));
+        /* the file of the entry's chart.icon in its pack's own folder, a generated pack's included */
+        const ContentEntry* e = content_find(src.reg, b.key.c_str());
+        const ContentValue* icon = e ? content_field(content_fields(*e), "chart.icon") : nullptr;
+        const fs::path file = icon && icon->is_string()
+                                  ? fs::u8path(content_asset_folder(*src.reg, *e, "chart.icon")) /
+                                        fs::u8path(icon->as_string().str)
+                                  : fs::u8path(src.packs_dir) / fs::u8path(b.icon_ref);
+        std::vector<uint8_t> head = content_icon_file_head(file);
         if (content_icon_problem(head.data(), head.size()).empty()) return *tim16 = std::move(head), true;
         break;
     }

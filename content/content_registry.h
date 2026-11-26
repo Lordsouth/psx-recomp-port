@@ -30,6 +30,7 @@ std::string content_texture_problem(const uint8_t* b, size_t n);
 
 struct ContentPack {
     std::string id, version, folder;
+    std::string root;  /* the absolute folder that `folder` is relative to: root + "/" + folder is the pack's folder */
 };
 
 struct ContentOverride {
@@ -41,7 +42,8 @@ struct ContentEntry {
     std::string key;     /* <pack>:<type>/<name> */
     const ContentType* type;
     std::string pack;    /* its pack id; "stock" for stock content a pack overrides */
-    std::string folder;  /* "<pack folder>/<type dir>/<name>", under the packs folder; empty for stock */
+    std::string folder;  /* "<pack folder>/<type dir>/<name>", under root; empty for stock */
+    std::string root;    /* its pack's ContentPack::root; empty for stock */
     ContentValue data;   /* its file as written (checked); an empty table for stock */
     std::map<std::string, ContentOverride> overrides;  /* by field: "radius", "stats.hp" */
 };
@@ -75,8 +77,12 @@ struct ContentReport {
 /* Loads every pack in packs_dir (UTF-8; a missing folder holds no packs): checks, dependencies, load order, keys and
  * overrides (docs/CONTENT.md). A bad content folder, override or pack is refused whole and the rest loads. stock may
  * be nullptr when no catalog is available (content_check without a disc): stock: keys are then not checked, and the
- * report says so. Returns the number of problems. */
-int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out, ContentReport* report);
+ * report says so. Returns the number of problems.
+ * packs_dir as before, then each extra pack folder (itself one pack, e.g. mods/generated/dw15; a missing one holds no
+ * pack), reported as "<parent name>/<name>" ("generated/dw15"). Same rules, budgets and duplicate-id refusal across
+ * all of them. */
+int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out, ContentReport* report,
+                 const std::vector<std::string>& extra_packs = {});
 
 /* A loaded entry, or stock content a pack overrides; nullptr otherwise (a plain stock key is in StockCatalog). */
 const ContentEntry* content_find(const ContentRegistry* reg, const char* key);
@@ -86,8 +92,8 @@ const ContentEntry* content_find(const ContentRegistry* reg, const char* key);
 using ContentFields = std::map<std::string, const ContentValue*>;
 ContentFields content_fields(const ContentEntry& e);
 const ContentValue* content_field(const ContentFields& f, const char* name);
-/* The folder, under the packs folder, a file asset `field` of e is read from: the overriding pack's folder when another
- * pack's override set it (its paths are from that pack's root), else the entry's own folder. "" when none. */
+/* The absolute folder (root + "/" + folder) a file asset `field` of e is read from: the overriding pack's folder when
+ * another pack's override set it (its paths are from that pack's root), else the entry's own folder. "" when none. */
 std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry& e, const char* field);
 
 /* FNV-1a 64 over the load order (ids, versions) and every entry (key, data, overrides). No packs: 0xcbf29ce484222325. */

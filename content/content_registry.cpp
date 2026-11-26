@@ -18,6 +18,7 @@ using Folders = std::map<std::pair<const ContentType*, std::string>, bool>;  /* 
 
 struct Pack {
     std::string folder, id, version;
+    std::string base;             /* the absolute folder `folder` is relative to (ContentPack::root) */
     std::set<std::string> files;  /* relative to the pack folder */
     std::string odd_name;         /* a file name that is not valid Unicode, escaped */
     bool unreadable = false;      /* a file that cannot be opened or a folder that cannot be listed, at: */
@@ -114,7 +115,7 @@ struct Fnv {
 };
 
 /* Stage 1 for one pack, from the listing and its pack.toml. Throws only on a library failure. */
-void read_pack(Pack& p, const fs::path& root, const std::map<std::string, uintmax_t>& sizes, uintmax_t* launch_bytes,
+void read_pack(Pack& p, const std::map<std::string, uintmax_t>& sizes, uintmax_t* launch_bytes,
                std::vector<ContentProblem>& problems) {
     const std::string& folder = p.folder;
     if (!p.odd_name.empty())
@@ -161,7 +162,7 @@ void read_pack(Pack& p, const fs::path& root, const std::map<std::string, uintma
     const ContentType& pack_type = *content_type("pack");
     const size_t before = problems.size();
     bool odd = false;
-    if (!content_check_file(pack_type, path_u8(root / fs::u8path(folder + "/pack.toml"), &odd), folder, "pack.toml",
+    if (!content_check_file(pack_type, path_u8(fs::u8path(p.base) / fs::u8path(folder + "/pack.toml"), &odd), folder, "pack.toml",
                             "", p.files, &p.root, &problems))
         return;
     p.id = content_checked_str(p.root, pack_type, "id");
@@ -302,8 +303,8 @@ void check_asset(const char* name, const ContentValue& v, const ContentValue* da
  *   set (a model set here is read from this pack's folder, else from the pack that last set it, else the entry's);
  * - a model file set here is warned about only when the merged fields lack a skeleton or an effect_type.
  * Problems point into this pack's pack.toml at prefix (override."<key>".). */
-void check_merged(const ContentEntry& e, const std::vector<ContentLeaf>& leaves, const fs::path& root,
-                  const std::string& pack, const std::map<std::string, std::string>& folder_of,
+void check_merged(const ContentEntry& e, const std::vector<ContentLeaf>& leaves, const std::string& self_dir,
+                  const std::string& pack, const std::map<std::string, std::string>& dir_of,
                   const std::string& prefix, std::vector<ContentProblem>& problems,
                   std::vector<ContentProblem>& warnings) {
     ContentFields f = content_fields(e);
@@ -320,13 +321,13 @@ void check_merged(const ContentEntry& e, const std::vector<ContentLeaf>& leaves,
                                 "skeleton is for a model file; a stock model lends its own"});
         return;
     }
-    std::string folder = e.folder;
+    std::string dir = e.root + "/" + e.folder;
     const auto o = e.overrides.find("model");
     if (model_here)
-        folder = pack;
-    else if (o != e.overrides.end() && folder_of.count(o->second.pack))
-        folder = folder_of.at(o->second.pack);
-    if (sk) check_bones(root / fs::u8path(folder) / fs::u8path(rel), rel, *sk, pack, "pack.toml", prefix,
+        dir = self_dir;
+    else if (o != e.overrides.end() && dir_of.count(o->second.pack))
+        dir = dir_of.at(o->second.pack);
+    if (sk) check_bones(fs::u8path(dir) / fs::u8path(rel), rel, *sk, pack, "pack.toml", prefix,
                         sk_here ? "" : prefix + "model", problems);
     if (model_here)
         model_warnings(rel, sk, content_field(f, "effect_type"), pack, "pack.toml", prefix + "model", warnings);
@@ -345,7 +346,7 @@ void check_assets(const ContentValue& data, const fs::path& dir, const std::stri
 }
 
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
-void read_content(const Pack& p, const fs::path& root, std::vector<ContentEntry>& entries,
+void read_content(const Pack& p, std::vector<ContentEntry>& entries,
                   std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
     for (const auto& [key, has] : p.folders) {
         const ContentType& t = *key.first;
@@ -359,19 +360,20 @@ void read_content(const Pack& p, const fs::path& root, std::vector<ContentEntry>
             const size_t before = problems.size();
             ContentValue data;
             bool odd = false;
-            content_check_file(t, path_u8(root / fs::u8path(p.folder + "/" + dir + t.file), &odd), p.folder,
+            content_check_file(t, path_u8(fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir + t.file), &odd), p.folder,
                                dir + t.file, dir, p.files, &data, &problems);
             if (problems.size() == before && !std::strcmp(t.type, "digimon"))
-                check_assets(data, root / fs::u8path(p.folder + "/" + dir), p.folder, dir + t.file, problems,
+                check_assets(data, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), p.folder, dir + t.file, problems,
                              warnings);
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
-                                   p.folder + "/" + dir.substr(0, dir.size() - 1), std::move(data), {}});
+                                   p.folder + "/" + dir.substr(0, dir.size() - 1), p.base, std::move(data), {}});
         }
     }
 }
 
-void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out, ContentReport* report) {
+void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out, ContentReport* report,
+          const std::vector<std::string>& extra_packs) {
     std::vector<ContentProblem>& problems = report->problems;
     const auto resolves = [&](const std::string& key, const std::map<std::string, ContentEntry>& entries) {
         if (entries.count(key)) return true;
@@ -380,44 +382,76 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
 
     /* The walk of folder_content_sha256 (psxrecomp/runtime/src/mod_packages.cpp), so this reads exactly the files the
      * plan fingerprint hashes, named the same way. Everything below is derived from this one list. */
-    const fs::path root = fs::u8path(packs_dir);
     std::error_code ec;
-    std::map<std::string, Pack> packs;       /* by folder: the direct children of packs_dir (locked rule) */
-    std::map<std::string, uintmax_t> sizes;  /* by path under packs_dir */
-    if (fs::exists(root, ec)) {
-        if (!fs::is_directory(root, ec)) return problems.push_back({"", packs_dir, "", "not a folder"});
+    std::map<std::string, Pack> packs;       /* by folder: the direct children of packs_dir (locked rule), and each
+                                                extra pack folder as "<parent>/<name>" */
+    std::map<std::string, uintmax_t> sizes;  /* by path under the folder's root */
+    /* Walks dir, naming each file relative to base: its first part is the pack's folder, or all of `fixed`
+     * ("<parent>/<name>") when dir is one pack. False when dir cannot be listed. */
+    const auto walk = [&](const fs::path& dir, const fs::path& base, const std::string& fixed) {
+        bool base_odd = false;
+        const std::string base_u8 = fixed.empty() ? std::string(packs_dir) : path_u8(base, &base_odd);
+        const auto cut = [&](const std::string& rel) {
+            return fixed.empty() ? rel.find('/') : rel.size() > fixed.size() ? fixed.size() : std::string::npos;
+        };
+        const auto pack_of = [&](const std::string& rel, size_t slash) -> Pack& {
+            Pack& p = packs[rel.substr(0, slash)];
+            p.base = base_u8;
+            return p;
+        };
         /* An entry no one else can read (the framework hashes it as "<path>\0unreadable\n") refuses only its pack. */
         const auto unreadable = [&](const std::string& rel, size_t slash) {
-            Pack& p = packs[rel.substr(0, slash)];
+            Pack& p = pack_of(rel, slash);
             if (p.unreadable) return;
             p.unreadable = true;
             p.unreadable_at = slash == std::string::npos ? "" : rel.substr(slash + 1);
         };
-        for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code entry_ec;
             if (it->is_directory(entry_ec)) {
                 fs::directory_iterator probe(it->path(), entry_ec);
                 if (entry_ec) {
                     bool odd = false;
-                    const std::string rel = path_u8(it->path().lexically_relative(root), &odd);
-                    unreadable(rel, rel.find('/'));
+                    const std::string rel = path_u8(it->path().lexically_relative(base), &odd);
+                    unreadable(rel, cut(rel));
                     it.disable_recursion_pending();
                 }
                 continue;
             }
             if (!it->is_regular_file(ec)) continue;
             bool odd = false;
-            const std::string rel = path_u8(it->path().lexically_relative(root), &odd);
-            const size_t slash = rel.find('/');
+            const std::string rel = path_u8(it->path().lexically_relative(base), &odd);
+            const size_t slash = cut(rel);
             if (slash == std::string::npos) continue;  /* a file beside the packs is no pack */
-            Pack& p = packs[rel.substr(0, slash)];
+            Pack& p = pack_of(rel, slash);
             if (odd && p.odd_name.empty()) p.odd_name = rel.substr(slash + 1);
             p.files.insert(rel.substr(slash + 1));
             std::error_code size_ec;
             sizes[rel] = it->file_size(size_ec);
             if (size_ec || !reads_whole(it->path(), sizes[rel])) unreadable(rel, slash);
         }
-        if (ec) return problems.push_back({"", packs_dir, "", "cannot list: " + ec.message()});
+        return !ec;
+    };
+    const fs::path root = fs::u8path(packs_dir);
+    if (fs::exists(root, ec)) {
+        if (!fs::is_directory(root, ec)) return problems.push_back({"", packs_dir, "", "not a folder"});
+        if (!walk(root, root, "")) return problems.push_back({"", packs_dir, "", "cannot list: " + ec.message()});
+    }
+    std::set<std::string> seen;
+    for (const std::string& x : extra_packs) {
+        ec.clear();
+        fs::path dir = fs::absolute(fs::u8path(x), ec).lexically_normal();
+        if (!dir.has_filename()) dir = dir.parent_path();
+        if (!dir.has_parent_path() || !dir.parent_path().has_filename()) continue;
+        bool odd = false;
+        const std::string fixed = path_u8(dir.parent_path().filename(), &odd) + "/" + path_u8(dir.filename(), &odd);
+        if (!seen.insert(fixed).second || !fs::exists(dir, ec)) continue;  /* a missing folder holds no pack */
+        if (!fs::is_directory(dir, ec)) {
+            problems.push_back({"", x, "", "not a folder"});
+            continue;
+        }
+        if (!walk(dir, dir.parent_path().parent_path(), fixed))
+            problems.push_back({fixed, "", "", "cannot list: " + ec.message()});
     }
     report->found = (int)packs.size();
 
@@ -427,7 +461,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
     for (auto& [folder, p] : packs) {
         p.folder = folder;
         try {
-            read_pack(p, root, sizes, &launch_bytes, problems);
+            read_pack(p, sizes, &launch_bytes, problems);
         } catch (const std::exception& e) {
             p.ok = false;
             problems.push_back({folder, "", "", std::string("cannot read: ") + e.what()});
@@ -533,7 +567,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
         launch_bytes += p->content_bytes;
         try {
             std::vector<ContentEntry> mine;
-            read_content(*p, root, mine, problems, report->warnings);
+            read_content(*p, mine, problems, report->warnings);
             for (ContentEntry& e : mine) found.push_back(std::move(e));
         } catch (const std::exception& e) {
             problems.push_back({p->folder, "", "", std::string("cannot read: ") + e.what()});
@@ -578,10 +612,11 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
     /* Stage 5, overrides, in load order. A bad [override."<key>"] table is refused whole. */
     std::map<std::string, ContentPackReport> reports;  /* by pack id */
     std::map<std::string, std::map<std::string, std::vector<std::string>>> setters;  /* key -> field -> pack ids */
-    std::map<std::string, std::string> folder_of;
+    std::map<std::string, std::string> folder_of, dir_of;
     for (Pack* p : admitted) {
         reports[p->id] = {p->folder, p->id, p->version, true, {}, {}};
         folder_of[p->id] = p->folder;
+        dir_of[p->id] = p->base + "/" + p->folder;
         const ContentValue* ov = get(p->root, "override");
         if (!ov) continue;
         for (const auto& [key, table] : ov->as_table()) {
@@ -616,14 +651,14 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                         problems.push_back({p->folder, "pack.toml", field, "unknown key " + quoted(ref)});
                 if (!std::strcmp(t->type, "digimon") && (l.field == "model" || l.field == "texture" ||
                                                          l.field == "chart.icon"))
-                    check_asset(l.field.c_str(), *l.value, nullptr, root / fs::u8path(p->folder), p->folder,
+                    check_asset(l.field.c_str(), *l.value, nullptr, fs::u8path(dir_of[p->id]), p->folder,
                                 "pack.toml", where + "." + l.field, problems, report->warnings);
             }
             const auto it = entries.find(key);
             if (problems.size() == before && it != entries.end() && it->second.pack != "stock")
-                check_merged(it->second, leaves, root, p->folder, folder_of, where + ".", problems, report->warnings);
+                check_merged(it->second, leaves, dir_of[p->id], p->folder, dir_of, where + ".", problems, report->warnings);
             if (problems.size() != before) continue;
-            ContentEntry& e = entries.emplace(key, ContentEntry{key, t, "stock", "", ContentValue::table_type{}, {}})
+            ContentEntry& e = entries.emplace(key, ContentEntry{key, t, "stock", "", "", ContentValue::table_type{}, {}})
                                   .first->second;
             for (const ContentLeaf& l : leaves) {
                 e.overrides[l.field] = {p->id, *l.value};
@@ -661,7 +696,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
     for (const auto& [key, e] : entries)
         if (e.pack != "stock") reports[e.pack].contents.push_back(key);
     for (Pack* p : admitted) {
-        out->packs.push_back({p->id, p->version, p->folder});
+        out->packs.push_back({p->id, p->version, p->folder, p->base});
         report->packs.push_back(reports[p->id]);
     }
     for (const auto& [folder, p] : packs)
@@ -669,12 +704,13 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
 }
 }  // namespace
 
-int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out, ContentReport* report) {
+int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out, ContentReport* report,
+                 const std::vector<std::string>& extra_packs) {
     *out = {};
     *report = {};
     report->stock_checked = stock != nullptr;
     try {
-        load(packs_dir, stock, out, report);
+        load(packs_dir, stock, out, report, extra_packs);
     } catch (const std::exception& e) {
         *out = {};
         report->problems.push_back({"", packs_dir, "", std::string("cannot load: ") + e.what()});
@@ -707,9 +743,9 @@ const ContentValue* content_field(const ContentFields& f, const char* name) {
 
 std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry& e, const char* field) {
     const auto o = e.overrides.find(field);
-    if (o == e.overrides.end()) return e.folder;
+    if (o == e.overrides.end()) return e.folder.empty() ? "" : e.root + "/" + e.folder;
     for (const ContentPack& p : reg.packs)
-        if (p.id == o->second.pack) return p.folder;
+        if (p.id == o->second.pack) return p.root + "/" + p.folder;
     return "";
 }
 

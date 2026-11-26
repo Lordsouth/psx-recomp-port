@@ -463,6 +463,71 @@ def report_packs(err):
     return re.findall(r"(?m)^pack (\S+) (\S+) ", err)
 
 
+class GeneratedFolders(unittest.TestCase):
+    """Pack folders beside the packs folder (content_check check --pack <folder>): a generated pack, one pack itself,
+    reported as "<parent>/<name>", with the packs folder's rules, budgets and duplicate-id refusal."""
+
+    @staticmethod
+    def extra(tmp, pid="gen", model=None, parent="generated", name="dw15"):
+        """A pack folder tmp/<parent>/<name> whose Digimon x has the file model model.mmd (a 3-object TMD)."""
+        folder = os.path.join(tmp, parent, name)
+        os.makedirs(os.path.join(folder, "digimon", "x"))
+        with open(os.path.join(folder, "pack.toml"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(pack_toml(pid))
+        with open(os.path.join(folder, "digimon", "x", "digimon.toml"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(digimon(model=model or FILE_MODEL))
+        with open(os.path.join(folder, "digimon", "x", "model.mmd"), "wb") as f:
+            f.write(tmd_mmd())
+        return folder
+
+    @staticmethod
+    def packs(tmp, packs):
+        d = os.path.join(tmp, "packs")
+        os.makedirs(d)
+        write_packs(d, packs)
+        return d
+
+    def test_extra_pack_folder_loads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, {"mine": (pack_toml("mine"), {"a": digimon()})})
+            code, out, err = run(CHECK, "check", packs, "--pack", self.extra(tmp))
+            self.assertEqual((code, out), (0, []), err)
+            self.assertIn("pack gen 1.0.0 (generated/dw15)\n  gen:digimon/x\n", err)
+            self.assertIn("content: 2 pack(s), 2 loaded", err)
+            # its file model's bytes come from its own folder: a skeleton object past the 3 objects it holds is
+            # refused, naming the count read there
+            bad = self.extra(tempfile.mkdtemp(dir=tmp), model=FILE_MODEL.replace("[2, 1]", "[3, 1]"))
+            code, out, err = run(CHECK, "check", packs, "--pack", bad)
+            self.assertEqual((code, out), (1, ["generated/dw15/digimon/x/digimon.toml:skeleton[3]: object 3 is not in "
+                                               "'model.mmd', which has 3 objects (0 to 2)"]), err)
+            # a missing extra folder holds no pack
+            code, out, err = run(CHECK, "check", packs, "--pack", os.path.join(tmp, "none", "dw15"))
+            self.assertEqual((code, out), (0, []), err)
+            self.assertIn("content: 1 pack(s), 1 loaded", err)
+
+    def test_override_reads_the_generated_pack_folder(self):
+        # a pack in the packs folder that overrides the skeleton of a generated pack's file model is checked against
+        # the model in the generated folder
+        ov = '[[depends]]\nid = "gen"\n[override."gen:digimon/x"]\nskeleton = [[-1, -1], [3, 0]]\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, {"mine": (pack_toml("mine", ov), {})})
+            code, out, err = run(CHECK, "check", packs, "--pack", self.extra(tmp))
+        self.assertEqual((code, out), (1, ["mine/pack.toml:override.\"gen:digimon/x\".skeleton[1]: object 3 is not in "
+                                           "'model.mmd', which has 3 objects (0 to 2)"]), err)
+
+    def test_player_pack_dw15_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, {"mine": (pack_toml("dw15"), {"a": digimon()}),
+                                     "other": (pack_toml("other"), {"b": digimon()})})
+            code, out, err = run(CHECK, "check", packs, "--pack", self.extra(tmp, pid="dw15"))
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["generated/dw15/pack.toml:id: pack id 'dw15' is also used by: mine",
+                               "mine/pack.toml:id: pack id 'dw15' is also used by: generated/dw15"])
+        self.assertEqual(report_packs(err), [("other", "1.0.0")])
+        self.assertIn("refused pack mine (dw15 1.0.0)", err)
+        self.assertIn("refused pack generated/dw15 (dw15 1.0.0)", err)
+
+
 class Loader(unittest.TestCase):
     """The pack loader (content_load): keys, dependencies, order, overrides, the font, budgets."""
 

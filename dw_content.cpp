@@ -815,19 +815,24 @@ void content_activate() {
         char path[1024] = {0};
         psx_mod_current_resource_path("packs", path, sizeof path);
         ContentReport rep;
-        content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep);
+        const std::vector<std::string> extras;  /* the generated pack folders (none yet), each hashed after the packs */
+        content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep, extras);
         rep.stock_source = source;  /* after the load, which starts the report afresh */
         std::string edges;
         build_slots(&edges);
-        content_assets_activate(&g_stock, &g_reg, path);
+        content_assets_activate(&g_stock, &g_reg);
         g_packs_dir = path;
         content_saves_activate(&g_reg, bind_key, plan_log);
-        uint8_t folder[32], cat[40];
+        uint8_t folder[32];
         folder_sha256(path, folder);
         const uint64_t h = content_registry_hash(&g_reg);
+        /* registry hash || folder_sha256(packs) || folder_sha256(each extra, in order): with no extras, the bytes the
+         * hash has always covered, so a save state keeps its namespace. */
+        std::vector<uint8_t> cat(40 + 32 * extras.size());
         for (int i = 0; i < 8; ++i) cat[i] = (uint8_t)(h >> (8 * i));
-        std::memcpy(cat + 8, folder, 32);
-        psx_sha256_compute(cat, sizeof cat, g_hash);
+        std::memcpy(cat.data() + 8, folder, 32);
+        for (size_t i = 0; i < extras.size(); ++i) folder_sha256(extras[i], cat.data() + 40 + 32 * i);
+        psx_sha256_compute(cat.data(), cat.size(), g_hash);
         std::vector<char> text(16384);
         content_report_text(&rep, text.data(), text.size());
         std::string report = text.data();
@@ -858,7 +863,7 @@ void content_activate() {
         g_slots_ready = false;
         content_slots_set_digimon(nullptr);
         content_saves_activate(nullptr, nullptr, nullptr);
-        content_assets_activate(&g_stock, &g_reg, std::string());
+        content_assets_activate(&g_stock, &g_reg);
         static const char marker[] = "dw.content: no packs, activation failed";
         psx_sha256_compute((const uint8_t*)marker, sizeof marker - 1, g_hash);
         g_active = true;

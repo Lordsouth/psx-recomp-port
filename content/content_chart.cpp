@@ -61,8 +61,14 @@ ChartIcon icon_of(const ContentRegistry& reg, const std::string& key, int specie
             if (content_chart_stock_icon(st, s)) return *ref = s, ChartIcon::Stock;
             return ChartIcon::Placeholder;
         }
-        return *ref = content_asset_folder(reg, *content_find(&reg, key.c_str()), "chart.icon") + "/" + s,
-               ChartIcon::File;
+        /* named under the packs folder, as reports say it (content_icon_build reads the absolute file) */
+        const ContentEntry& e = *content_find(&reg, key.c_str());
+        const auto o = e.overrides.find("chart.icon");
+        std::string folder = e.folder;
+        if (o != e.overrides.end())
+            for (const ContentPack& p : reg.packs)
+                if (p.id == o->second.pack) folder = p.folder;
+        return *ref = folder + "/" + s, ChartIcon::File;
     }
     if (species >= 1 && species <= CHART_STOCK_ICONS)
         return *ref = STOCK_TEXTURE + st.digimon[species], ChartIcon::Stock;

@@ -51,7 +51,6 @@ const std::string STOCK_MODEL = "stock:model/", STOCK_TEXTURE = "stock:texture/"
 
 const StockCatalog* g_stock;
 const ContentRegistry* g_reg;
-std::string g_packs;
 int32_t g_place_from = -1, g_place_to = -1;  /* debug only (content_assets_place) */
 
 void log_line(const std::string& s) {
@@ -126,9 +125,9 @@ uint32_t name_row(uint32_t v) {
 std::map<std::string, std::vector<uint8_t>> g_files;
 
 bool read_pack_file(const ContentEntry& e, const char* field, const std::string& rel, std::vector<uint8_t>* out) {
-    const std::string folder = g_reg ? content_asset_folder(*g_reg, e, field) : e.folder;
+    const std::string folder = g_reg ? content_asset_folder(*g_reg, e, field) : e.root + "/" + e.folder;  /* absolute */
     if (folder.empty()) return false;
-    const std::string path = g_packs + "/" + folder + "/" + rel;
+    const std::string path = folder + "/" + rel;
     auto it = g_files.find(path);
     if (it == g_files.end()) {
         std::ifstream in(fs::u8path(path), std::ios::binary);
@@ -357,10 +356,9 @@ int ov_place_arg(struct CPUState* cpu) {
 #define FN_BRACKET 0x8005D550u            /* STD_renderBracketDigimon (STD_REL.BIN) */
 }  // namespace
 
-void content_assets_activate(const StockCatalog* stock, const ContentRegistry* reg, const std::string& packs_dir) {
+void content_assets_activate(const StockCatalog* stock, const ContentRegistry* reg) {
     g_stock = stock;
     g_reg = reg;
-    g_packs = packs_dir;
     g_files.clear();
     g_place_from = g_place_to = -1;
 }

@@ -19,9 +19,8 @@
 #include <string>
 #include <vector>
 
-/* At activation (dw_content.cpp): the stock catalog, the registry and the packs folder, read for the rest of the
- * session. */
-void content_assets_activate(const StockCatalog* stock, const ContentRegistry* reg, const std::string& packs_dir);
+/* At activation (dw_content.cpp): the stock catalog and the registry, read for the rest of the session. */
+void content_assets_activate(const StockCatalog* stock, const ContentRegistry* reg);
 
 /* fill_slot's asset rows for value v, from the entry's model, texture, voice, skeleton and effect_type fields (each
  * may be nullptr): the model's name row, skeleton and bone count (a stock:model key's lender's; a model file's own
