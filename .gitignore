@@ -96,3 +96,14 @@ starvation_dump.jsonl
 
 # Download cache of tools/stage_overlay_toolchain.py (pinned Python + tcc)
 /.cache/
+
+# Disc-derived assets and generated packs: never commit (tools/check_tracked_assets.py)
+/mods/packs/
+/mods/cache/
+/mods/generated/
+*.mmd
+*.efe
+*.vhb
+*.vab
+*.tim
+!/tests/**/*.synthetic.*
