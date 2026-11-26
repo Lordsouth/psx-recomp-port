@@ -4231,21 +4231,26 @@ hard failure left. `folder_sha256` (the port's arena hash) does the same, and `v
 checks it against the formula with a held file, a held folder and a byte-locked file (the launch goes on each time).
 Generic; `mod_packages_test` locks a file's bytes and checks the folder hash against the formula.
 
-Feature-owned generated folders (psxrecomp `bca1268e` and `4ff80a0e`, Part 3's converted pack in
+Feature-owned generated folders (psxrecomp `bca1268e`, `0ffb919c` and `4ff80a0e`, Part 3's converted pack in
 `mods/generated/dw15/`): a format-9 preparer may fill a contents-identity folder of its own feature.
 `ModPrepareContext::folders` names where each of the feature's `identity = "contents"` folder resources resolves now
 (its selection, else its default, mods root applied); the preparer writes there and returns that path with no
-`sha256`, the binding becomes the path, and `resolve()` hashes the folder like any contents resource. Any other path is
-refused ("preparer output for <id> is not its folder"), and a path-identity folder output is still refused. With the
-feature off the folder is not resolved, so its contents reach neither the fingerprint nor `savestate_fingerprint`: the
-toggle-off plan stays as before and every save-state slot keeps its namespace (`bca1268e`). `psx_mod_resource_path(package,
-feature, id, out, size)` reads a committed plan resource's path by explicit ids, 0 when that feature is not in the plan,
-so `dw.content` (package `dw.core`) can read the toggle package's folder without relying on activation order;
-`psx_mod_current_resource_path` is now that call with the running plugin's own ids (`4ff80a0e`). Generic;
-`mod_packages_test` (the prepared folder hashes by the formula and a changed file moves the fingerprint; a wrong path
-and a path-identity output are refused; off, before and after preparing, both fingerprints equal the package without
-the folder whatever it holds) and `mod_runtime_test` `plan_resource_path` (one package's plugin reads another's folder
-while it is on, 0 while it is off, for an unknown id and for a buffer one byte short) cover them.
+`sha256`, the binding becomes the path, and `resolve()` hashes the folder like any contents resource. A folder at its
+default (the mods-root default, as `resolve()` computes it) is not written to `state.toml` (psxrecomp `0ffb919c`): an
+absolute path there won over the default for good, so a moved install or a `state.toml` copied from another install
+sent the preparer into the other install's folder, and prepare-then-off left the path behind; a non-default selection
+is kept. Any other path is refused ("preparer output for <id> is not its folder"), and a path-identity folder output is
+still refused. With the feature off the folder is not resolved, so its contents reach neither the fingerprint nor
+`savestate_fingerprint`: the toggle-off plan stays as before and every save-state slot keeps its namespace
+(`bca1268e`). `psx_mod_resource_path(package, feature, id, out, size)` reads a committed plan resource's path by
+explicit ids, 0 when that feature is not in the plan, so `dw.content` (package `dw.core`) can read the toggle package's
+folder without relying on activation order; `psx_mod_current_resource_path` is now that call with the running plugin's
+own ids (`4ff80a0e`). Generic; `mod_packages_test` (the prepared folder hashes by the formula and a changed file moves
+the fingerprint; a wrong path and a path-identity output are refused; off, before and after preparing, both
+fingerprints equal the package without the folder whatever it holds; the saved state holds no folder path, a state
+copied to another mods root binds that root's folder, and prepare-then-off saves the never-prepared state byte for
+byte) and `mod_runtime_test` `plan_resource_path` (one package's plugin reads another's folder while it is on, 0 while
+it is off, for an unknown id and for a buffer one byte short) cover them.
 
 ---
 
