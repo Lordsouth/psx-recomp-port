@@ -58,14 +58,18 @@ class Invariant(unittest.TestCase):
         self.assertEqual([p["pkg"] for p, _, _ in bad], ["other.mod"])
 
     def test_a_read_the_site_entry_allows_only_its_address(self):
-        """The shipped player_menu entry allows Save Anywhere's 0x800B95A4 alone: another dw.vanilla.qol patch
-        inside tickPlayerMenu is one the replacement ignores, so it fails."""
+        """The shipped player_menu entry allows Save Anywhere's word at 0x800B95A4 alone: another dw.vanilla.qol patch
+        inside tickPlayerMenu, or one that runs past that word, is one the replacement ignores, so it fails."""
         hook = "function override dw.content:player_menu"
         ranges = c.function_ranges({0x800B94D4: hook}, {"main": [(0x800B94D4, "tickPlayerMenu"), (0x800B9800, "x")]})
         bad, ok = c.invariant_violations(self.patches([("dw.vanilla.qol", 0x800B95A4)]), ranges, None)
         self.assertEqual(([at for _, at, _ in ok], bad), ([("main", 0x800B95A4)], []))
         bad, ok = c.invariant_violations(self.patches([("dw.vanilla.qol", 0x800B95A8)]), ranges, None)
         self.assertEqual(([at for _, at, _ in bad], ok), ([("main", 0x800B95A8)], []))
+        wide = dict(self.patches([("dw.vanilla.qol", 0x800B95A4)])[0])   # 8 bytes from the word: past it, so it fails
+        wide["hi"] = wide["lo"] + 8
+        bad, ok = c.invariant_violations([wide], ranges, None)
+        self.assertEqual(([at for _, at, _ in bad], ok), ([("main", 0x800B95A4)], []))
 
     def test_a_hook_it_cannot_place_fails_the_check(self):
         """A hooked function no symbol file starts (or a file's last symbol) is named and fails the check, never

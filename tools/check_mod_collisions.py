@@ -55,8 +55,9 @@ CONFLICTS = {}        # "pkg/feature" -> its feature conflicts (symmetric in the
 
 
 MAIN_BASE = 0x80090000   # SLUS_010.32 file offset 0 (its header) sits at 0x80090000, its code at 0x80090800
-# (hooked function's why, patching package) -> None (a wrap: any of its patches) or the patch addresses allowed (a
-# replacement that reads those sites: any other patch of the package there still fails): allowed hits of THE INVARIANT.
+# (hooked function's why, patching package) -> None (a wrap: any of its patches) or the words allowed (a replacement
+# that reads those sites: a patch there must be that one word; any other patch of the package there still fails):
+# allowed hits of THE INVARIANT.
 ALLOW = {
     # STD_renderBracketDigimon: dw.content's override lends a pack Digimon's model type and calls the original
     # (func_override_call_original, content_assets.cpp ov_bracket) or declines, so the roster's guarded edits inside
@@ -186,7 +187,8 @@ def invariant_violations(patches, ranges, files, allow=ALLOW):
         for r in ranges:
             if r[0] == at[0] and at[1] < r[2] and at[1] + (p["hi"] - p["lo"]) > r[1]:
                 key = (r[3], p["pkg"])
-                ((ok if key in allow and (allow[key] is None or at[1] in allow[key]) else bad)).append((p, at, r))
+                fits = key in allow and (allow[key] is None or (at[1] in allow[key] and p["hi"] - p["lo"] <= 4))
+                (ok if fits else bad).append((p, at, r))
     return bad, ok
 
 
