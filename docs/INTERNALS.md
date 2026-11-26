@@ -4286,6 +4286,19 @@ A nested player's folder leaves no empty parent in the stage (psxrecomp `8899d5d
 the setup archive carried it. Parents up to `mods/` are now removed once empty; one holding anything else stays.
 Generic; `mod_user_folders_test` `test_a_nested_default_leaves_no_empty_parent`.
 
+Rebuilt shards link the function exit and replace hooks (psxrecomp `bba0c35f`, overlay ABI v36). The emitter calls
+`psx_mod_function_exit` at the `jr $ra` of every `mod_function_exit_funcs` function and `psx_mod_function_replace` at
+the entry of every `mod_function_replace_funcs` one, overlay shards included, but a shard links only against the
+dispatch preamble, which forwarded neither. So every shard holding one (renderMap 0x800D57EC's region, 0x800E2544's,
+0x800FF7F8's) failed to link with `undefined symbol`, autocompile latched off after three failed runs and the rest of
+the overlay code stayed interpreted: `chooser_parity`'s rebuilt half never got a tickConditions shard, in every
+`game.log` from 2026-11-25 on. `OverlayCallbacks` gains both (appended last), the preamble forwards them after flushing
+cycles (NULL: no exit call, the replacement declines) and `init_callbacks` fills them. Generic; `mod_runtime_test`
+`test_rebuilt_shard_hooks` loads `mod_hook_shard_fixture` (a shard built as `compile_overlays.py` builds one, which did
+not link before) and calls both hooks through it; `test_overlay_widescreen_callbacks` covers the forwarders. The
+change moves the codegen hash, so after building a dev tree rebuild the recompiler (`ninja -C psxrecomp/recompiler/build
+psxrecomp-game`) and restage `tools/stage_overlay_toolchain.py build-debug`, or autocompile refuses the stale emitter.
+
 ---
 
 ## 9. Known issues and open work
