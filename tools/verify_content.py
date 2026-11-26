@@ -107,6 +107,12 @@ from mips_reloc import scan_image                          # noqa: E402
 from verify_roster_training import ROSTER_STATE, force, fresh, seed_cards   # noqa: E402
 from verify_evoguide import named                          # noqa: E402
 
+
+def setup(g, target):
+    """A setup force(): one that gives up stops the mode, so it never carries on with the wrong partner."""
+    if not force(g, target):
+        raise RuntimeError("setup: force(%d) failed, partner %d" % (target, g.partner_type))
+
 ROOT = os.path.dirname(HERE)
 LAYOUT = os.path.join(ROOT, "content", "dw_content_layout.inc")
 PKG = lambda pid, fid, on=True: ('\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n[[feature]]\npackage_id = "%s"\nid = "%s"\n'
@@ -374,7 +380,7 @@ def hooks(a):
         g.d.cmd("overlay_native_on" if native else "overlay_native_off")
         c0 = r.counters()
         g.warp(112 if g.current_screen != 112 else 106)       # a map load: loadMMD, getEntityModelComponent
-        force(g, 3 if g.partner_type != 3 else 4)               # an evolution: EVL calls loadMMDAsync
+        setup(g, 3 if g.partner_type != 3 else 4)               # an evolution: EVL calls loadMMDAsync
         g.advance(120)                                          # the field: tickConditions
         c1 = r.counters()
         row = {h: delta(c0, c1, h) for h in hooks_}
@@ -975,7 +981,7 @@ def slots_free(a):
             return slot_finish(r, "slots_free")
         f.enter()
         if g.partner_type != AGUMON:          # the tester borrows AGUM.MMD: the resident model must be that one
-            force(g, AGUMON)
+            setup(g, AGUMON)
         check(g.partner_type == AGUMON, "the partner is Agumon (%d)" % g.partner_type)
         fresh(g)
         v = bind(r, [TESTER])[TESTER]
@@ -1109,7 +1115,7 @@ def slots_evolve(a):
             return slot_finish(r, "slots_evolve")
         f.enter()
         g.set("evo_timer", 0)
-        force(g, KOROMON)
+        setup(g, KOROMON)
         check(g.partner_type == KOROMON, "the partner is Koromon (%d)" % g.partner_type)
         fresh(g)
         g.set("evo_timer", 0)
@@ -1310,11 +1316,11 @@ def model_partner(a):
             return slot_finish(r, "model_partner")
         f.enter()
         if g.partner_type != AGUMON:
-            force(g, AGUMON)
+            setup(g, AGUMON)
         check(g.partner_type == AGUMON, "the partner is Agumon (%d)" % g.partner_type)
         snap = g.d.read(PARTNER_BUFFER, len(agum))
         check(mmd_same(g, PARTNER_BUFFER, agum), "Agumon's resident model has AGUM.MMD's header and animations")
-        force(g, GABUMON)
+        setup(g, GABUMON)
         check(g.partner_type == GABUMON and g.d.read(PARTNER_BUFFER, len(agum)) != snap,
               "the partner is Gabumon, another model (%d)" % g.partner_type)
         got = vlall_read(g, disc)
@@ -1347,7 +1353,7 @@ def model_partner(a):
             if native:
                 g.d.cmd("autocompile_run")
                 g.advance(120)
-            force(g, GABUMON)
+            setup(g, GABUMON)
             c0 = r.counters()
             check(force(g, v) and g.partner_type == v and g.d.read(PARTNER_BUFFER, len(agum)) == snap,
                   "%s: the evolution into the tester finished with Agumon's model resident" % label)
@@ -1392,7 +1398,7 @@ def model_file(a):
               "model file has no skeleton until part 3" in rep and key in rep,
               "the pack loads with the model-file warning in the report")
         f.enter()
-        force(g, GABUMON)
+        setup(g, GABUMON)
         v = bind(r, [key])[key]
         check(v == FIRST_SLOT, "the file-model Digimon is bound to %s" % v)
         if isinstance(v, int):
@@ -1469,7 +1475,7 @@ def model_enemy(a):
             g.warp(HOME)
         r.cmd("slot place off")
         if g.partner_type != AGUMON:
-            force(g, AGUMON)
+            setup(g, AGUMON)
         check(bind(r, [TESTER])[TESTER] == v, "the tester is bound to %d again" % v)
         g.d.write_bytes(struct.pack("<i", v), PARTNER_TYPE)      # Agumon's model is the tester's: no reload needed
         g.d.cmd("overlay_native_off")        # the battle overlay interpreted (native code on: an earlier run, report)
@@ -1519,7 +1525,7 @@ def texture(a):
             return slot_finish(r, "texture")
         f.enter()
         if g.partner_type == AGUMON:
-            force(g, GABUMON)
+            setup(g, GABUMON)
         check(texture_match(g, component(g, PARTNER_MODEL), row) < 0.5, "the partner's area does not hold the row yet")
         v = bind(r, [TESTER])[TESTER]
         check(force(g, v) and g.partner_type == v, "the partner evolved into the tester (%d)" % g.partner_type)
@@ -2980,11 +2986,11 @@ def evolve_in(a):
         f.enter()
         g.set("evo_timer", 0)
         if g.partner_type != AGUMON:          # setup: Agumon's model as the game loads it, the reference
-            force(g, AGUMON)
+            setup(g, AGUMON)
         check(g.partner_type == AGUMON, "setup: the partner is Agumon (%d)" % g.partner_type)
         snap = g.d.read(PARTNER_BUFFER, len(agum))
         g.set("evo_timer", 0)
-        force(g, KOROMON)                     # setup: a stock In-Training partner
+        setup(g, KOROMON)                     # setup: a stock In-Training partner
         check(g.partner_type == KOROMON and g.d.read(PARTNER_BUFFER, len(agum)) != snap,
               "setup: the partner is Koromon, another model (%d)" % g.partner_type)
         fresh(g)
@@ -3043,7 +3049,7 @@ def tester_partner(r):
     f.enter()
     g.set("evo_timer", 0)
     if g.partner_type != AGUMON:
-        force(g, AGUMON)
+        setup(g, AGUMON)
     v = bind(r, [TESTER])[TESTER]
     check(v == FIRST_SLOT, "setup: the tester is bound to %s" % v)
     ok = isinstance(v, int) and force(g, v) and g.partner_type == v
@@ -3455,8 +3461,8 @@ def overrides(a):
         check(g.d.read(dd + GREYMON * DD_STRIDE, DD_STRIDE) == stock, "Greymon's live row is the stock row")
         hash_pack = g.d.read(ARENA + L["CONTENT_OFF_REGISTRY_HASH"], 32)
         f.enter()
-        force(g, 4)
-        force(g, AGUMON)
+        setup(g, 4)
+        setup(g, AGUMON)
         # PartnerEntity.name is the name the player gave (the naming screen, full-width pairs; loadSavegame copies it,
         # main_menu.c:5037): an evolution leaves it, so the 14-byte copies (registerBattleData, main_menu.c:5243)
         # never see a species name. Recorded, not judged.

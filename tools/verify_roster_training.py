@@ -115,9 +115,13 @@ def fresh(g):
     g.d.write_bytes(struct.pack("<hh", 12, 0), HOUR)
 
 
+class ForceRefused(RuntimeError):
+    """force() would not poke a game that is not idle: carrying on from here is unsafe, so no caller may."""
+
+
 def force(g, target):
-    """Setup only: the evolution sequence with the target supplied (as tools/dwtest.py does). Refused (False, said)
-    unless the game is idle: poking tamer 6 / partner 13 over a running training session or an unfinished evolution
+    """Setup only: the evolution sequence with the target supplied (as tools/dwtest.py does). False when it gave up.
+    Raises ForceRefused unless the game is idle: poking tamer 6 / partner 13 over a running training session or an unfinished evolution
     orphans the evolution and leaves a stale EVL object, which later sends the guest to PC 0
     (.superpowers/sdd/2026-11-24-chart-and-move-pages/crash-114-report.md)."""
     for _ in range(10):                                # a moment to settle, no input
@@ -125,9 +129,8 @@ def force(g, target):
             break
         g.advance(30)
     if not idle(g):
-        print("force(%d): refused, the game is not idle (tamer_state %d, partner_state %d)"
-              % (target, g.tamer_state, g.partner_state), flush=True)
-        return False
+        raise ForceRefused("force(%d): refused, the game is not idle (tamer_state %d, partner_state %d)"
+                           % (target, g.tamer_state, g.partner_state))
     fresh(g)
     if g.script_sync_bit == 0:
         g.set("script_sync_bit", 1)
@@ -312,7 +315,11 @@ def main():
             return 2
         print("card partner: type %d %s" % (g.partner_type, g.digimon_record(g.partner_type)["name"]), flush=True)
         for i, (row, t) in enumerate(plan):
-            if session(row, t) is False:
+            try:
+                ran = session(row, t)
+            except ForceRefused as e:
+                ran = check(False, "map %d: %s" % (row, e))
+            if ran is False:
                 check(False, "plan stopped after the failed setup: %d row(s) not run %s" % (len(plan) - i - 1,
                                                                                          plan[i + 1:]))
                 break
