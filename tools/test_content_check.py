@@ -6,6 +6,7 @@ Each tests/content/<case>/ is a packs folder (what <exe>/mods/packs holds).
 CONTENT_CHECK_DIR overrides where the two executables are looked for.
 """
 import filecmp
+import hashlib
 import json
 import os
 import re
@@ -1470,9 +1471,18 @@ class Dw15Convert(unittest.TestCase):
             with open(p, "wb") as f:
                 f.write(t)
 
+        def old_version_listed(d):
+            """An older converter's own consistent pack: generated.sha256 lists the edited pack.toml's hash."""
+            old_version(d)
+            sums = os.path.join(d, "generated.sha256")
+            h = hashlib.sha256(raw(os.path.join(d, "pack.toml"))).hexdigest()
+            t = re.sub(rb"(?m)^[0-9a-f]{64}  pack\.toml$", ("%s  pack.toml" % h).encode(), raw(sums))
+            with open(sums, "wb") as f:
+                f.write(t)
+
         edits = {"one byte of a model.mmd": flip_byte, "a deleted texture.tim":
                  lambda d: os.remove(os.path.join(d, texture)), "a stray file": stray,
-                 "converter_version = 0": old_version}
+                 "converter_version = 0": old_version, "converter_version = 0, listed": old_version_listed}
         for what, edit in edits.items():
             with self.subTest(what):
                 d = os.path.join(self.fresh_dir(), "dw15")
@@ -1480,6 +1490,8 @@ class Dw15Convert(unittest.TestCase):
                 edit(d)
                 self.assertNotEqual(tree(d), clean)
                 self.assertTrue(self.state(d).startswith("stale: "), self.state(d))
+                if what.endswith("listed"):
+                    self.assertEqual(self.state(d), "stale: converter_version 0, now 1")
                 code, out, err = self.convert(d)
                 self.assertEqual((code, out), (0, ["built 42 Digimon"]), err)
                 self.assertEqual(self.state(d), "fresh")

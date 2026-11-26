@@ -326,7 +326,8 @@ static std::vector<std::string> list_arg(const std::string& s) {
 }
 
 /* content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin> [--fail-at-lba <n>, test build only]:
- * both images hashed and refused by name and hash unless they are the two dw15_convert reads, then converted. */
+ * both images hashed and converted; dw15_convert refuses an image whose hash is not the one it reads, and the
+ * message is prefixed with that image's path. */
 static int convert_dw15(int argc, char** argv) {
     const char* paths[2] = {nullptr, nullptr};  /* stock, 1.5 */
     long long fail_at = -1;
@@ -342,16 +343,12 @@ static int convert_dw15(int argc, char** argv) {
     }
     if (!paths[0] || !paths[1]) return usage();
     static const char* const WANT[2] = {DW15_SOURCE_SHA256, DW15_TARGET_SHA256};
-    static const char* const WHAT[2] = {"the Digimon World (USA) disc image", "the Digimon World 1.5 image"};
     std::string have[2];
     for (int k = 0; k < 2; ++k) {
         uint8_t h[32];
         if (psx_sha256_file(fs::u8path(paths[k]), h) != PsxFileHashResult::Ok)
             return std::fprintf(stderr, "content_check: cannot read %s\n", paths[k]), 1;
         have[k] = hex_of(std::vector<uint8_t>(h, h + 32));
-        if (have[k] != WANT[k])
-            return std::fprintf(stderr, "content_check: %s is not %s (SHA-256 %s, want %s)\n", paths[k], WHAT[k],
-                                have[k].c_str(), WANT[k]), 1;
     }
     std::ifstream files[2] = {std::ifstream(fs::u8path(paths[0]), std::ios::binary),
                               std::ifstream(fs::u8path(paths[1]), std::ios::binary)};
@@ -366,8 +363,12 @@ static int convert_dw15(int argc, char** argv) {
     const fs::path out = fs::u8path(argv[2]);
     const bool fresh = dw15_pack_state(out) == "fresh";
     std::string error;
-    if (!dw15_convert({reader(0, -1), reader(1, fail_at), have[0], have[1]}, out, &error))
-        return std::fprintf(stderr, "content_check: %s\n", error.c_str()), 1;
+    if (!dw15_convert({reader(0, -1), reader(1, fail_at), have[0], have[1]}, out, &error)) {
+        std::string where;
+        for (int k = 0; k < 2; ++k)
+            if (have[k] != WANT[k]) where += std::string(paths[k]) + ": ";
+        return std::fprintf(stderr, "content_check: %s%s\n", where.c_str(), error.c_str()), 1;
+    }
     if (fresh) return std::printf("fresh\n"), 0;
     std::error_code ec;
     int n = 0;
