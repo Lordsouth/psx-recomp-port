@@ -40,7 +40,8 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
               and fresh2, a Fresh into its own In-Training train2. Each is bound and made the partner; before the hour
               the Evolution Guide shows the target (train2 unbound) and binds nothing; at the Fresh hour (evoTimer 6)
               the game's own decision picks the first into (1.5's 0x801F9940 rule), train2 bound at that moment with
-              refs 1; the scene plays to its end and evoTimer is 0.
+              refs 1; the scene plays to its end and evoTimer is 0. Then Botamon, a stock Fresh: its guide lists only
+              Koromon, not the pack's frombota whose from names Botamon (the stock pair always wins).
 
   py -3.12 tools/verify_dw15.py thin_slice --build <abs build-debug> --seed <card dir> --port 12000
 """
@@ -654,18 +655,21 @@ def with_dw15(a):
 
 # ---- a pack Fresh evolves into its first into (1.5's 0x801F9940 rule) ----------------------------------------------
 FRESH_PACK = "dw.freshtest"
-FRESH1, FRESH2, TRAIN2 = ("%s:digimon/%s" % (FRESH_PACK, n) for n in ("fresh1", "fresh2", "train2"))
+BOTAMON = 1
+FRESH1, FRESH2, TRAIN2 =("%s:digimon/%s" % (FRESH_PACK, n) for n in ("fresh1", "fresh2", "train2"))
 EVOGUIDE = '[[feature]]\npackage_id = "dw.evoguide"\nid = "evoguide"\nenabled = true\n'
 
 
 def fresh_pack(d):
     """The synthetic pack, from the test pack's tester (stock model, texture and voice keys; no game data): two Freshes,
-    one into Koromon, one into its own In-Training train2."""
+    one into Koromon, one into its own In-Training train2; and frombota, an In-Training whose from names Botamon (a
+    stock Fresh, whose pair always wins, so the guide must not list it). `into` below is the [evolution] line."""
     tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
     head, tail = tester[:tester.index("[evolution]")], tester[tester.index("[gains]"):]
     rows = {"fresh1": ("Freshone", "fresh", 'into = ["stock:digimon/koromon"]'),
             "fresh2": ("Freshtwo", "fresh", 'into = ["%s"]' % TRAIN2),
-            "train2": ("Traintwo", "in_training", None)}
+            "train2": ("Traintwo", "in_training", None),
+            "frombota": ("Frombota", "in_training", 'from = ["stock:digimon/botamon"]')}
     os.makedirs(d)
     with open(os.path.join(d, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write('format = 1\nid = "%s"\nversion = "1.0.0"\ncontent_system = "1.0"\n' % FRESH_PACK)
@@ -770,6 +774,20 @@ def run_fresh(r):
             name = g.digimon_record(g.partner_type)["name"]
             check(name == "Traintwo", "%s: the partner's species name is train2's (%r)" % (label, name))
         r.shot(label)
+    # A stock Fresh (Botamon) lists only its stock pair: frombota's from names it, but the pair always wins.
+    ok = force(g, BOTAMON) and g.partner_type == BOTAMON
+    if not check(ok, "botamon: the partner evolved into Botamon (%d)" % g.partner_type):
+        return
+    calm(g)
+    g.set("evo_timer", 0)
+    guide(g, "open")
+    s = wait_fresh_model(g)
+    cands = [guide(g, "t %d" % i) for i in range(s["n"])]
+    lines = guide(g, "lines")
+    guide(g, "close")
+    print("MEASURE botamon guide: pick %d, candidates %s" % (s["pick"], [(c["t"], c["name"]) for c in cands]), flush=True)
+    check([c["t"] for c in cands] == [KOROMON] and s["pick"] == KOROMON and "Frombota" not in lines,
+          "botamon: the guide lists only Koromon, its stock pair, not frombota (%s)" % [c["name"] for c in cands])
 
 
 def md5(path):

@@ -387,7 +387,7 @@ that moment (Slots, below). Up to 32 pack candidates are considered for one Digi
 mod report says when a Digimon has more. Things to know:
 
 - **A Fresh Digimon is never scored.** The four stock Freshes keep the game's fixed rule (Botamon into Koromon and
-  so on), so naming a stock Fresh in `from` has no effect. A pack Fresh evolves into its first candidate: its stock
+  so on), so naming a stock Fresh in `from` has no effect (the Evolution Guide does not list it either). A pack Fresh evolves into its first candidate: its stock
   `into` targets first, in order, then its pack `into` targets and every Digimon whose `from` names it, in key order
   (Digimon World 1.5's rule: the first entry of its path). A pack target is given a slot at that moment. A pack Fresh
   with no candidate does not evolve.

@@ -1682,7 +1682,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - at activation `build_slots` makes, for every source key, the candidate keys: each entry (pack Digimon or stock
     override) whose merged `evolution.from` names the source, and the source's own merged `evolution.into`, sorted by
     key, each once; more than 32 is reported in the activation text;
-  - `dw_evo_choose` takes the species' wide row first, then `dw_content_evo_edges` (all four choosers), skipping any
+  - `dw_evo_choose` takes the species' wide row first, then `dw_content_evo_edges` (all four choosers, except a stock Fresh, whose pair always wins), skipping any
     species already a candidate (a repeat would add its
     stats to the Rookie and Champion mean twice). A stock target among them is scored from the arena's rows; a pack
     Digimon from the registry: level, name, and requirements encoded by `encode_req`, the same encoder that writes a
@@ -1705,7 +1705,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     body would return the caller's stale `$v0`: on the unfixed build a pack Fresh's decision wrote 1, Botamon, into
     `EVOLUTION_TARGET`, `verify_dw15.py fresh` port 12800). An unbound pick is bound by the game's own call through
     the same block as the other three (bind, ref 1 for the pending target, -1 with no slot free); the guide's call
-    binds nothing. `pick_defined` is therefore always 1. Still one owner (`dw.content:fresh`), no patch in the body.
+    binds nothing. `pick_defined` is therefore always 1. A stock Fresh fetches no edges, so the guide never lists a
+    pack Digimon whose `from` names it (that evolution can never happen). Still one owner (`dw.content:fresh`), no patch in the body.
     Test: `tools/verify_dw15.py fresh` (a synthetic pack generated in a temp folder).
 - **Debug command** `content slot` (counts), `content slot bind <key>...` (queued, made at the next VBlank on the
   emulation thread) and `content slot log [from]` (the results, paged).

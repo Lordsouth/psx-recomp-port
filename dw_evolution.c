@@ -257,7 +257,9 @@ int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, int bind) {
             via[n++] = NULL;
         }
     }
-    ne = which >= 1 && which <= 4 ? dw_content_evo_edges(current, edges, DW_EVO_EDGES) : 0;
+    /* a stock Fresh's pair always wins: no edge is listed for it (an edge naming it could never happen) */
+    ne = which >= 1 && which <= 4 && !(which == 1 && dw_evo_fresh_target(current, -1) != -1)
+        ? dw_content_evo_edges(current, edges, DW_EVO_EDGES) : 0;
     for (i = 0; i < ne; i++) {               /* each species once: a repeat would count its stats twice */
         const int32_t t = edges[i].stock || edges[i].id >= 0 ? edges[i].id : DW_EVO_UNBOUND(edges[i].entry);
         for (k = 0; k < n && to[k] != t; k++) {}
