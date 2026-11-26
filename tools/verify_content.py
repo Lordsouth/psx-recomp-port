@@ -2720,7 +2720,7 @@ def raised_missing_pack(a):
     loads (the partner is stock): the raised key is not refused, and the next save's entry still lists it. Relaunched
     with a dw.test that is loaded but no longer has the tester (its one Digimon is another), the save made then still
     lists it (final review M3). With the pack back, Continue has the tester raised again."""
-    lacks = os.path.join(a.build, "verify_content", "raised_missing_pack_lacks")
+    lacks = os.path.join(a.build, "verify_content", "raised_missing_pack_lacks_pack")   # not a Run's own folder
     shutil.rmtree(lacks, ignore_errors=True)
     os.makedirs(os.path.join(lacks, "digimon", "other"))
     shutil.copy2(os.path.join(TEST_PACK, "pack.toml"), lacks)

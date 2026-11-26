@@ -2307,7 +2307,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   the stamped entry's keys this session has no move for, as `raised` does (one stamp lookup serves `raised` and
   `moves_learned`); a load sets each key it can and logs the rest ("N learned moves (M kept)"). The caps: a pack folder
   is one Digimon or one move, so the worst full card holds every pack in both lists (50,286,907 B, 23,042 items, within
-  48 MiB and the new 24,576).
+  48 MiB and the new 24,576). That worst case counts one name per folder: carried keys of a pack that no longer has
+  them (`carry`) can add names past it, with no per-string cap. A record that would pass 48 MiB or 24,576 items does
+  not read back, so `record_bytes` refuses the write: the record on disk is left as it was, the save logs an ERROR
+  and loads with its stand-ins (`content.save.unrecorded`).
 - `content moves` prints the list size, pages, page, label and the learned bits set; `content moves oracle` runs, at
   tickConditions' next entry, every `hasMove` (through the game's `_hasMove`), `learnMove`, `getEquippedSlot` and
   `equipMove` case with the overrides switched off (the stock bodies) and on, and the ids past 63: one no move holds
