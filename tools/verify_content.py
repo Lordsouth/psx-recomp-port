@@ -34,8 +34,8 @@
                    is resident in an NPC slot; a battle against it runs, and getOriginalType answers its slot value.
   texture          the tester's ALLTIM row (stock key) is in VRAM after it evolves in, and a generated pack's
                    texture.tim (file) is in VRAM when that Digimon is placed on a map.
-  model_file       a generated pack's model.mmd (file): warned at load, zeroed skeleton row, served on an evolution
-                   into it, and the game keeps running (drawing is unsupported until part 3).
+  model_file       a generated pack's model.mmd (file), no skeleton or effect_type: warned at load (both), zeroed
+                   skeleton row, served on an evolution into it, and the game keeps running.
   Saves and pack variables (docs/INTERNALS.md 3.6, "Saves and pack variables"), Save Anywhere on:
   save_load        [--roster] the tester as partner is saved: the card names a stock stand-in, the record beside it
                    the key; relaunched and Continued, the partner is the tester with the same stats, moves and
@@ -66,8 +66,8 @@
                    game plays the scene to its end (no force, no savestate); model, name, control, the binding held.
   evolve_out       the tester evolves into Greymon by the native Rookie chooser: the shards stay in the arena's
                    scratch, Greymon's model loads, the next map load frees the slot.
-  fight            the tester fights in the battle room: every move and the finisher play, getOriginalType answers its
-                   value, the battle is won and control returns.
+  fight            the tester fights in the battle room: every move and the finisher play and hit (counted until the
+                   battle is over, land_moves), getOriginalType answers its value, the battle is won and control returns.
   roster_parity    roster on with the pack: every species keeps its rows 0-179 (against a roster run with no packs),
                    bound or not; verify_roster_evolution.py passes with the pack installed.
   The final review's fixes:
@@ -1367,9 +1367,9 @@ def model_partner(a):
 
 def model_file(a):
     """A generated pack whose Digimon's model is a file (AGUM.MMD's bytes copied from the disc into the build folder,
-    never the repo): the loader warns (no skeleton until part 3); bound, its slot's skeleton pointer is the zeroed slot
-    bones row; the partner evolves into it, the async read is served from the file, the scene finishes and the game
-    keeps running with the 0-bone species as partner. Whether it is drawn is not judged (unsupported until part 3)."""
+    never the repo) with no skeleton and no effect_type: the loader warns of both; bound, its slot's skeleton pointer is
+    the zeroed slot bones row; the partner evolves into it, the async read is served from the file, the scene finishes
+    and the game keeps running with the 0-bone species as partner (not drawn: verify_dw15.py thin_slice draws one)."""
     from dw_tables import DEFAULT_BIN, Disc
     agum = Disc(DEFAULT_BIN).read("AGUM.MMD")
     src = os.path.join(a.build, "verify_content", "modelfile_pack")
@@ -1394,9 +1394,9 @@ def model_file(a):
         if not check(r.wait_filled(), "dw.content filled the arena"):
             return slot_finish(r, "model_file")
         rep = r.report()
-        check("warning: dw.modelfile/digimon/filemodel/digimon.toml:model: 'model.mmd' is loaded and served, but a "
-              "model file has no skeleton until part 3" in rep and key in rep,
-              "the pack loads with the model-file warning in the report")
+        where = "warning: dw.modelfile/digimon/filemodel/digimon.toml:model: 'model.mmd' has no "
+        check(where + "skeleton: it is served but not drawn" in rep and where + "effect_type: its moves animate but "
+              "never hit" in rep and key in rep, "the pack loads with both model-file warnings in the report")
         f.enter()
         setup(g, GABUMON)
         v = bind(r, [key])[key]
@@ -3185,14 +3185,68 @@ def evolve_out(a):
     return slot_finish(r, "evolve_out")
 
 
+def equip_moves(g, s, fin_anim=None):
+    """The partner's battle moves (BaseStats.movesPrio and moves, include/dw/entity.h): the animations in s (three),
+    then the finisher's, or none (0xFF)."""
+    g.d.write_bytes(bytes([34, 33, 33, 0] + s + [0xFF if fin_anim is None else fin_anim]), PARTNER_STATS + 8)
+
+
+def land_moves(r, v, anims, fin_anim=None, timeout=360):
+    """In a battle with value v as the partner: its move animations anims, three equipped at a time (fin_anim in the
+    finisher slot, pressed with square whenever its meter is full), until each has played. The enemies' HP is held up
+    meanwhile; a damage event is an enemy's HP falling below what the tool last wrote, credited to the partner's last
+    move animation. Once every move has played the enemies are let fall, and events are still counted until the battle
+    state has left the fight, so a hit that lands after its animation (the finisher's) is not lost. Returns (casts by
+    animation, damage events by animation)."""
+    g, f = r.g, r.f
+    h16 = lambda at: struct.unpack("<h", g.d.read(at, 2))[0]
+    moves = anims + ([fin_anim] if fin_anim is not None else [])
+    sets = [(anims * 2)[k:k + 3] for k in range(0, len(anims), 3)]   # three at a time, every move once
+    equip_moves(g, sets[0], fin_anim)
+    enemies = f.enemies()
+    seen, last, phase = {}, None, 0
+    written, hits, playing = {}, {}, None   # the HP last written per enemy; damage events by animation
+    t0 = time.time()
+    while time.time() - t0 < timeout and f.gstate() in BATTLE and g.partner_type == v:
+        anim = g.d.read(PARTNER_ANIM, 1)[0]
+        if anim != last and anim in moves:
+            seen[anim] = seen.get(anim, 0) + 1
+        if anim in moves:
+            playing = anim                  # the partner's last move: the one its hit belongs to
+        last = anim
+        done = all(seen.get(x) for x in moves)
+        if phase + 1 < len(sets) and all(seen.get(x) for x in sets[phase]):
+            phase += 1
+            equip_moves(g, sets[phase], fin_anim)
+        g.d.write_bytes(struct.pack("<hh", 9999, 9999), PARTNER_MAX_HP + 4)
+        for s in enemies:
+            at = NPC_BASE + NPC_SIZE * s + 0x4C
+            hp = h16(at)
+            if s in written and hp < written[s]:
+                hits[playing] = hits.get(playing, 0) + 1
+                written[s] = hp             # the next drop is counted from here
+            if done:                        # let them fall: from 1, the killing blow still counts
+                if written.get(s, 2) > 1 and hp > 1:
+                    g.d.write_bytes(struct.pack("<h", 1), at)
+                    written[s] = 1
+            elif s not in written or hp < 5000:
+                g.d.write_bytes(struct.pack("<h", 9000), at)
+                written[s] = 9000
+        if fin_anim is not None:
+            g.route("2:square,2:none", poll_s=0.02)    # the finisher, whenever its meter is full
+        else:
+            time.sleep(0.02)
+    return seen, hits
+
+
 def fight(a):
     """The tester, the partner by a real evolution, fights a stock enemy in the battle room. Each of its seven moves
     (three equipped at a time) and its finisher (the square button when the meter is full) play, the enemies'
-    HP falls below what the tool last wrote while they play (the finisher's too), getOriginalType answers the tester's value, the enemy falls, the battle ends and control returns on
+    HP falls below what the tool last wrote while they play (the finisher's too, counted until the battle is over:
+    land_moves), getOriginalType answers the tester's value, the enemy falls, the battle ends and control returns on
     the room. The battle banner shows the model lender's glyphs (Ruling P), not judged here."""
     r = slot_run(a, "fight")
     g, f, check = r.g, r.f, r.check
-    h16 = lambda at: struct.unpack("<h", g.d.read(at, 2))[0]
     try:
         if not check(r.wait_filled(), "dw.content filled the arena"):
             return slot_finish(r, "fight")
@@ -3209,50 +3263,16 @@ def fight(a):
         check(len(normal) >= 3 and len(fin) == 1, "the tester's live move list: %s" % moves)
         anims = [0x2E + i for i in normal]   # an equipped move is its animation, 0x2E + its slot in the list
         fin_anim = 0x2E + fin[0]
-        sets = [(anims * 2)[k:k + 3] for k in range(0, len(anims), 3)]   # three at a time, every move once
-
-        def equip(s):
-            g.d.write_bytes(bytes([34, 33, 33, 0] + s + [fin_anim]), PARTNER_STATS + 8)
-
         g.d.write_bytes(struct.pack("<4h", 400, 400, 400, 500), PARTNER_STATS)
-        equip(sets[0])
+        equip_moves(g, anims[:3], fin_anim)
         g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), PARTNER_MAX_HP)
         c0 = r.counters()
         started = r.battle()
         check(started, "a battle starts in room %d with the tester as partner" % BATTLE_ROOM)
         room = f.screen()
         if started:
-            enemies = f.enemies()
-            check(g.partner_type == v and enemies, "the tester fights %s" % [f.npc(s)["type"] for s in enemies])
-            seen, last, phase = {}, None, 0
-            written, hits, playing = {}, {}, None   # the HP last written per enemy; damage events by animation
-            t0 = time.time()
-            while time.time() - t0 < 360 and f.gstate() in BATTLE:
-                anim = g.d.read(PARTNER_ANIM, 1)[0]
-                if anim != last and anim in anims + [fin_anim]:
-                    seen[anim] = seen.get(anim, 0) + 1
-                if anim in anims + [fin_anim]:
-                    playing = anim                  # the partner's last move: the one its hit belongs to
-                last = anim
-                done = all(seen.get(x) for x in anims + [fin_anim])
-                if phase + 1 < len(sets) and all(seen.get(x) for x in sets[phase]):
-                    phase += 1
-                    equip(sets[phase])
-                g.d.write_bytes(struct.pack("<hh", 9999, 9999), PARTNER_MAX_HP + 4)
-                for s in enemies:
-                    at = NPC_BASE + NPC_SIZE * s + 0x4C
-                    hp = h16(at)
-                    if done:                        # nothing is counted once the tool lets them fall
-                        if hp > 1:
-                            g.d.write_bytes(struct.pack("<h", 1), at)
-                        continue
-                    if s in written and hp < written[s]:
-                        hits[playing] = hits.get(playing, 0) + 1
-                        written[s] = hp             # the next drop is counted from here
-                    if s not in written or hp < 5000:
-                        g.d.write_bytes(struct.pack("<h", 9000), at)
-                        written[s] = 9000
-                g.route("2:square,2:none", poll_s=0.02)    # the finisher, whenever its meter is full
+            check(g.partner_type == v and f.enemies(), "the tester fights %s" % [f.npc(s)["type"] for s in f.enemies()])
+            seen, hits = land_moves(r, v, anims, fin_anim)
             print("MEASURE casts by animation %s (moves %s, finisher %d); damage events by the move playing %s"
                   % (seen, anims, fin_anim, hits), flush=True)
             for i, x in zip(normal, anims):
