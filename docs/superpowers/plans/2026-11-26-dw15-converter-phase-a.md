@@ -10,9 +10,15 @@ own disc, with stock unchanged while the toggle is off.
 **Architecture:** Two new `digimon.toml` fields fill the slot's bone row and `getOriginalType` answer inside
 dw.content's existing overrides. A C++ converter (`content/dw15_convert.cpp`) reads 1.5 through two sector readers: the
 developer's images offline (`content_check convert-dw15`), and in the game a generic psxrecomp export of `dw.1_5`'s
-patched disc. A media preparer on a new `dw.core` feature runs it at Play into `mods/generated/dw15/`, a
-contents-identity folder resource of that feature (a second generic psxrecomp upgrade), and dw.content scans that pack
-folder beside `mods/packs`.
+patched disc. A media preparer on a new one-feature package, `dw.dw15digimon`, runs it at Play into
+`mods/generated/dw15/`, a contents-identity folder resource of that feature (a generic psxrecomp upgrade), and
+dw.content scans that pack folder beside `mods/packs`.
+
+The toggle has its own package rather than a `dw.core` feature for a measured reason. `canonical_resolution`
+(`psxrecomp/runtime/src/mod_packages.cpp:701-753`) writes every feature of an active package into the fingerprint,
+disabled ones too (`feature:<id>=disabled`), and `dw.core` is always active and `isolated`. A disabled toggle inside
+`dw.core` would therefore change the toggle-off fingerprint and orphan every existing save-state slot. A package with
+no enabled feature is not active (`resolve`, `:4225`), so it is absent from the fingerprint.
 
 **Tech Stack:** C/C++17 (`dw_content.cpp`, `dw_evolution.c`, `content/*.cpp`), psxrecomp runtime (`mod_packages.cpp`,
 `mod_runtime.cpp`, their tests), Python 3 tools (`tools/test_content_check.py`, `tools/verify_content.py`, new
@@ -132,6 +138,8 @@ into code; never copy rows, names or skeleton bytes into anything committed.
 - **Stock stays stock.**
   - With the toggle off: no packs, behaviour as before Phase A, and every existing verify suite unchanged.
   - The fingerprint is unaffected by whatever lies in `mods/generated/`.
+  - The toggle-off `mod_plan` equals `build-p2-base`'s, so every existing save-state slot keeps its namespace.
+  - The `dw.core` manifest does not change in Phase A.
 - **Deterministic output.** Sorted order, LF, binary writes, no timestamps or paths in output, and byte-identical across
   runs and folders.
 - **Docs.**
@@ -162,6 +170,7 @@ into code; never copy rows, names or skeleton bytes into anything committed.
 
 1. **Toggle off leaves stock byte-identical in behaviour and fingerprint, with a leftover generated folder on disk.**
    Expected:
+   - `mod_plan` equals `build-p2-base`'s with the same `state.toml` (the pre-Part-3 baseline);
    - `mod_plan` is the same as with no `mods/generated/` at all;
    - toggling off → on → off returns to it;
    - the mod report names no `dw15`;
@@ -176,13 +185,14 @@ into code; never copy rows, names or skeleton bytes into anything committed.
    `test_wrong_image_refused_nothing_written` and `test_read_failure_leaves_old_pack`, Task 7
    `verify_dw15.py convert_fault`.
 4. **Determinism across runs and folders.** Two conversions into different temp folders give identical file hashes. A
-   third run onto a fresh folder rewrites nothing (mtimes unchanged). No output byte depends on a path. Test: Task 5
+   rerun onto the same folder rewrites nothing (mtimes unchanged). No output byte depends on a path. Test: Task 5
    `test_two_runs_identical`, `test_rerun_rewrites_nothing`.
 5. **A player pack with id `dw15`.** The existing duplicate-id rule refuses both and names both folders
    (`generated/dw15` and the player's). Every other pack loads. Test: Task 6 `test_player_pack_dw15_refused`, Task 7
    `verify_dw15.py dup_id`.
-6. **1.5 turned on with the toggle on.** The toggle gives way: the preparer does not run, nothing is written, and the
-   fingerprint carries no generated folder. Test: Task 7 `verify_dw15.py with_dw15`.
+6. **1.5 turned on with the toggle on.** The game never runs both. Ticking either one turns the other off, as for every
+   feature `dw.1_5` lists. A hand-edited `state.toml` with both on is refused with the conflict diagnostic naming
+   both. dw.content is inert under 1.5, so the folder is never loaded. Test: Task 7 `verify_dw15.py with_dw15`.
 
 ---
 
@@ -297,7 +307,8 @@ into code; never copy rows, names or skeleton bytes into anything committed.
   - the partner buffer holds `model.mmd` (`mmd_same`);
   - **draws, as state**: for each bone i, `PARTNER_POSITION_DATA[i].obj.tmd` is the partner TMD's object table + 28 ×
     object (NULL for -1), and the bare twin forced in the same boot has none;
-  - a screenshot of each is saved to the run folder as evidence, not judged;
+  - a screenshot of each, same position and camera, is saved to the run folder. The pixel difference between the two
+    inside the partner's screen box is above zero;
   - **hits**: in the battle room a regular move's animation plays and the enemy's HP falls while it plays (`land_moves`).
 
 - [ ] **Step 1: Write failing offline tests** (`test_content_check.py` class `FileModel`). Fixture MMDs are synthetic,
@@ -367,11 +378,14 @@ into code; never copy rows, names or skeleton bytes into anything committed.
     folder".
   - Every other output rule is unchanged.
   ```c
-  /* mod_plugins.h: a resource of another feature of the running plugin's own package; 0 when that feature is not in
-   * the committed plan (off), or the plugin is not running. Same-package only. */
-  int psx_mod_current_package_resource_path(const char* feature_id, const char* resource_id, char* out,
-                                            uint32_t out_size);
+  /* mod_plugins.h: the committed plan's resolved path of package_id/feature_id's resource_id; 0 when that feature
+   * is not in the committed plan (off, or its package inactive) or the path does not fit. Plugins are linked trusted
+   * code; this reads the plan only, like psx_mod_current_resource_path does for the plugin's own feature. */
+  int psx_mod_resource_path(const char* package_id, const char* feature_id, const char* resource_id, char* out,
+                            uint32_t out_size);
   ```
+  - Why it is needed: dw.content (package `dw.core`, feature `core`) must read the toggle package's folder.
+    Activation order between two packages' plugins is not something to rely on.
 
 - [ ] **Step 1: Write failing framework tests.**
   - `mod_packages_test`:
@@ -384,16 +398,17 @@ into code; never copy rows, names or skeleton bytes into anything committed.
       fingerprint nor `savestate_fingerprint` changes when the folder's contents change, and both equal those of the
       package without the folder.
     - `folder_output_needs_contents_identity`: a path-identity directory output is still refused.
-  - `mod_runtime_test` `package_resource_path_other_feature`:
-    - a plugin on feature A reads feature B's resource while B is on;
-    - it gets 0 while B is off;
-    - it gets 0 for another package's feature.
+  - `mod_runtime_test` `plan_resource_path`:
+    - a plugin of package P reads package Q's feature resource while Q's feature is on;
+    - it gets 0 while that feature is off (Q is inactive);
+    - it gets 0 for an unknown resource id;
+    - it gets 0 when `out_size` is too small.
 - [ ] **Step 2:** Build them in `psxrecomp/runtime/build-tests-verify` and run. Expect FAIL.
 - [ ] **Step 3:** Implement and document in `MOD_PACKAGES.md` (format 9: "a preparer may fill a contents-identity folder
       of its own feature").
 - [ ] **Step 4:** Run `mod_packages_test`, `mod_runtime_test` and `builtin_mod_manifests_test`. All pass.
 - [ ] **Step 5:** Make two commits in `psxrecomp/`: `mod packages: a preparer may fill a contents-identity folder of
-      its own feature` and `mod plugins: read a resource of another feature of the plugin's own package`.
+      its own feature` and `mod plugins: read a committed plan resource's path by package, feature and id`.
 - [ ] **Step 6:** Write the INTERNALS §8 entry (both hashes, generic, the tests). Port commit:
       `docs: framework fork, feature-owned generated folders`.
 
@@ -421,8 +436,11 @@ into code; never copy rows, names or skeleton bytes into anything committed.
                                      std::string* error = nullptr);
   ```
   - It reads the package's declaration from the manager, never `plan.disc_deltas`.
-  - It verifies the source by the disc's SHA-256 only when it builds the cache. A verified cache is keyed by both
-    hashes, so a cache hit needs no disc hash.
+  - It compares the disc's SHA-256 with `source_sha256` on every call, the cache-hit path included. Otherwise a wrong
+    disc beside a good cache would mix cached sectors with wrong stock ones.
+  - It reuses the runtime's digest of the session disc when `disc_path` is the committed one: `mod_runtime_commit`
+    sets `s.disc_sha256` before `mod_runtime_prepare_resources`, `mod_runtime.cpp:2995-3007`; verify that. It hashes
+    only when no digest exists.
   - `read_target` serves cached sectors and otherwise the source.
   - It may be called from a preparer.
 
@@ -430,9 +448,11 @@ into code; never copy rows, names or skeleton bytes into anything committed.
       6-sector image):
   - `patched_disc_feature_off`: the package's feature disabled. `read_target` gives the patched sectors, including
     appended ones, and `read_source` the stock ones. The cache file appears.
-  - `patched_disc_cache_hit`: the second call does not read the disc. Prove it by deleting the image after the first
-    call.
+  - `patched_disc_cache_hit`: the second call does not apply the patch. Prove it by deleting the package's `.bps`
+    after the first call: the second call still succeeds, and the cache file's bytes are unchanged.
   - `patched_disc_wrong_source`: a different image fails with "not the source" and writes no cache.
+  - `patched_disc_wrong_source_with_cache`: a good cache exists, and a different image still fails with "not the
+    source". No reader is returned.
   - `patched_disc_corrupt_cache_rebuilt`
   - `patched_disc_unknown_package`
 - [ ] **Step 2:** Run. Expect FAIL.
@@ -529,7 +549,8 @@ into code; never copy rows, names or skeleton bytes into anything committed.
       into `tempfile.mkdtemp()` folders:
   - `test_converts_42_and_checks_clean`:
     - exit 0, and `content_check check <parent> --disc <stock>` reports pack `dw15` loaded with 42 Digimon;
-    - no problem, and no warning other than those the rules imply;
+    - no problem and no warning line. Any warning is either a converter defect or a ruling to report, never a test
+      to loosen;
     - 39 `model.mmd` and 42 `texture.tim`;
     - 18 `voice =` lines and 24 without;
     - every own model has `skeleton` and every Digimon `effect_type`.
@@ -591,72 +612,90 @@ into code; never copy rows, names or skeleton bytes into anything committed.
 
 **Files:**
 - Modify:
-  - `tools/gen_content_core.py` `manifest_text`: package `prepare`, the feature, its constraint, conflicts and
-    resource; the description no longer says "never listed".
+  - `tools/gen_content_core.py`: a second manifest `manifest_dw15_text()`, written to
+    `mods/preloaded/packages/dw.dw15digimon/1.0.0/manifest.toml` and compared by `--check`. The `dw.core` manifest is
+    unchanged.
   - `tools/gen_content_core.py:180-181`: the Part 2 parked comment fix (declines also on an unreadable catalog).
-  - `mods/preloaded/packages/dw.core/1.0.0/manifest.toml`: regenerated.
-  - `dw_content.cpp`: register the preparer; read the generated folder at activation.
-  - `tools/check_dw15_compat.py`: only if it reports the new feature; resolve it by its own rules.
-- Create: `content/dw15_prepare.cpp` (preparer and probe; plugin source list only)
+  - `dw_content.cpp`: read the generated folder at activation.
+  - `CMakeLists.txt`: the new source in the plugin list.
+  - `tools/check_dw15_compat.py` / `dw.1_5`'s conflicts list: only if the compat tool reports the new feature. Resolve
+    it by that tool's own rules.
+- Create: `content/dw15_prepare.cpp` (preparer and probe, registered in a static constructor), the generated
+  `dw.dw15digimon` manifest
 - Test: `tools/verify_dw15.py` modes `toggle`, `stale`, `convert_fault`, `dup_id`, `with_dw15`
 
 **Interfaces:**
 - Consumes:
-  - `ModPrepareContext::folders` and `psx_mod_current_package_resource_path` (Task 3);
+  - `ModPrepareContext::folders` and `psx_mod_resource_path` (Task 3);
   - `mod_runtime_open_patched_disc` (Task 4);
   - `dw15_pack_state` and `dw15_convert` (Task 5);
   - `content_load(..., extra_packs)` (Task 6).
-- Produces (manifest, generated):
+- Produces (generated manifest, its own package; no plugin, no patch):
   ```toml
-  prepare = "dw.content.dw15"                       # package level
+  format_version = 14  id = "dw.dw15digimon"  version = "1.0.0"  name = "1.5 Digimon"
+  save_compatibility = "isolated"  prepare = "dw.content.dw15"  [[target]] game_id = "SLUS-01032"
   [[feature]]  id = "dw15-digimon"  name = "1.5 Digimon (built from your disc)"  group = "Roster"
                default_enabled = false  conflicts = ["dw.1_5/dw15"]
                description = "Builds Digimon World 1.5's 42 new Digimon from your disc and the 1.5 patch this app
                ships, into mods/generated/dw15, at Play. They load beside every other pack."
-  [[constraint]] feature = "dw15-digimon"  kind = "requires_feature"  requires_feature = "core"
   [[resource]] feature = "dw15-digimon"  id = "generated"  label = "1.5 Digimon pack"  format = "directory"
                default = "generated/dw15"  default_root = "mods"  identity = "contents"  hidden = true  required = true
   ```
-  - Preparer `dw.content.dw15`, registered with `mod_register_media_preparer` in a static constructor:
-    - Feature `core`: returns true with no outputs.
-    - Feature `dw15-digimon`, when `dw15_pack_state(folders["generated"]) == "fresh"`: returns the folder.
+  - No `[[requirement]]` on `dw.core/core`. Deriving `core` beside 1.5 would refuse the plan, and `core` is on
+    whenever 1.5 is off anyway.
+  - Preparer `dw.content.dw15`, registered with `mod_register_media_preparer`. It is only ever called for
+    `dw15-digimon`, the package's one feature:
+    - When `dw15_pack_state(folders["generated"]) == "fresh"`: outputs `{"generated": folder}` and returns true.
     - Otherwise it calls `mod_runtime_open_patched_disc("dw.1_5", "dw15", disc_path)`, checks that both hashes equal
       the converter's constants (else "dw.1_5's patch is not the one this converter reads"), runs `dw15_convert` with
-      progress, and returns the folder.
+      progress, then outputs the folder.
     - Errors come back as reason `1.5 Digimon: <cause>`.
     - The test seam `DW15_CONVERT_FAULT=<lba>` makes the target reader fail at that LBA, as `DW_CONTENT_FAULT` does.
-  - Probe: true when the state is `fresh`, false otherwise. A false only means full preparation.
-  - Activation: `psx_mod_current_package_resource_path("dw15-digimon", "generated")` gives the extra pack folder for
-    `content_load`. When it answers 0 there is no extra pack folder.
+    - Each call adds 1 to counter `content.dw15.prepare`.
+  - Probe: when fresh, the same outputs as the preparer and true. The output and required-resource checks run after
+    the probe too (`mod_packages.cpp:4181-4190`). Otherwise false, which only means full preparation.
+  - dw.content activation: `psx_mod_resource_path("dw.dw15digimon", "dw15-digimon", "generated")` gives the extra
+    pack folder for `content_load`. 0 means none.
 
 - [ ] **Step 1: Write failing tests** in `tools/verify_dw15.py`. Each enables the toggle by writing
       `build-debug/mods/state.toml` and restores it (md5 checked) in a `finally`:
   - `toggle`:
-    1. Off with a stale `build-debug/mods/generated/dw15` holding junk: `mod_plan` equals the run with no
-       `mods/generated` at all, the report has no `dw15`, and `parity` checks pass (call `verify_content.parity`'s
-       body).
-    2. On: the pack is built during preparation, and before the first frame the report lists `dw15` with 42 Digimon.
-       `mod_plan` differs and contains the folder's hash (equal to `folder_content_sha256` recomputed by the tool).
+    1. Off with a stale `build-debug/mods/generated/dw15` holding junk:
+       - `mod_plan` equals `build-p2-base`'s with the same `state.toml` (one extra launch of that build), and equals a
+         `build-debug` run with no `mods/generated` at all;
+       - the report has no `dw15`;
+       - `parity` checks pass (call `verify_content.parity`'s body).
+    2. On:
+       - the pack is built during preparation;
+       - before the first frame the report lists `dw15` with 42 Digimon;
+       - `mod_plan` differs and contains the folder's hash (equal to `folder_content_sha256` recomputed by the tool).
     3. Off again: `mod_plan` equals step 1.
   - `stale`: a byte changed in one `model.mmd` and a stray file added. The next launch rebuilds, so
     `generated.sha256` equals the clean run's and the stray file is gone.
-  - `convert_fault`: with `DW15_CONVERT_FAULT=165772` and no pack, the commit fails with the message in the run's
-    output and no `mods/generated/dw15` (or `.tmp`) exists. With a good pack present and a forced stale stamp, the
-    pack is byte-identical after the failure.
+  - `convert_fault`:
+    - with `DW15_CONVERT_FAULT=165772` and no pack, the commit fails with the message in the run's output and no
+      `mods/generated/dw15` (or `.tmp`) exists;
+    - with a good pack present and a forced stale stamp, the pack is byte-identical after the failure.
   - `dup_id`: a player pack `mods/packs/mine` with `id = "dw15"` and the toggle on. The report refuses both, naming
     `mine` and `generated/dw15`, and the game plays.
-  - `with_dw15`: `dw.1_5/dw15` on together with the toggle. The toggle gives way, as the other features 1.5 lists do:
-    no preparer call (counter `content.dw15.prepare` stays 0), no folder written, `mod_plan` without it.
-    `check_dw15_compat.py` passes. If that selection fails to resolve instead of giving way, use the mechanism that
-    already makes `core` give way: list the toggle where `dw.1_5`'s conflicts are maintained, by that file's own rules.
-    A check inside the plugin alone is not enough, because the folder would still be fingerprinted.
+  - `with_dw15`: a hand-edited `state.toml` with `dw.1_5/dw15` and the toggle both on.
+    - The plan is refused with the feature-conflict diagnostic naming both (`resolve`, `mod_packages.cpp:4245-4250`),
+      or one of the two gives way. Either way the game never runs both: `mod_plan` never holds the folder beside
+      `dw15`.
+    - Record which happens.
+    - `check_dw15_compat.py` passes.
+    - Ticking either one in the selection (`psx_mod_feature_enable`) turns the other off.
 - [ ] **Step 2:** Run (fresh port each). Expect FAIL.
 - [ ] **Step 3:** Implement. Run `gen_content_core.py` to regenerate and `--check`.
-- [ ] **Step 4:** Run the five modes, `verify_content.py parity` and `load`, `check_dw15_compat.py`,
-      `check_mod_collisions.py` (full output), `test_content_check.py` and `verify_setup_package.py` on a fresh
-      `build-setup` stage (no `mods/generated` is staged; `mod_user_folders.py` drops it as a `default_root = "mods"`
-      folder). PASS.
-- [ ] **Step 5:** Commit: `content: the 1.5 Digimon toggle builds its pack at Play (dw.core feature, media preparer)`.
+- [ ] **Step 4:** Run these, all PASS:
+  - the five modes;
+  - `verify_content.py parity` and `load`;
+  - `check_dw15_compat.py`;
+  - `check_mod_collisions.py` (full output);
+  - `test_content_check.py`;
+  - `verify_setup_package.py` on a fresh `build-setup` stage: no `mods/generated` is staged, because
+    `mod_user_folders.py` drops it as a `default_root = "mods"` folder, and the new manifest is in the catalog.
+- [ ] **Step 5:** Commit: `content: the 1.5 Digimon toggle builds its pack at Play (dw.dw15digimon, media preparer)`.
 
 ### Task 8: Pack Fresh evolution
 
