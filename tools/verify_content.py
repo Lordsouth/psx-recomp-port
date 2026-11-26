@@ -2717,8 +2717,16 @@ def raised_savestate(a):
 
 def raised_missing_pack(a):
     """The tester is raised, then the partner becomes Greymon and the game is saved. Relaunched with no packs, Continue
-    loads (the partner is stock): the raised key is not refused, and the next save's entry still lists it. With the
-    pack back, Continue has the tester raised again."""
+    loads (the partner is stock): the raised key is not refused, and the next save's entry still lists it. Relaunched
+    with a dw.test that is loaded but no longer has the tester (its one Digimon is another), the save made then still
+    lists it (final review M3). With the pack back, Continue has the tester raised again."""
+    lacks = os.path.join(a.build, "verify_content", "raised_missing_pack_lacks")
+    shutil.rmtree(lacks, ignore_errors=True)
+    os.makedirs(os.path.join(lacks, "digimon", "other"))
+    shutil.copy2(os.path.join(TEST_PACK, "pack.toml"), lacks)
+    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    with open(os.path.join(lacks, "digimon", "other", "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(tester.replace('name = "Tester"', 'name = "Other"'))
     r = slot_run(a, "raised_missing_pack", SAVE_ANYWHERE)
     g, f, check = r.g, r.f, r.check
     try:
@@ -2771,6 +2779,18 @@ def raised_missing_pack(a):
         e = newest_entry(r.cards)
         check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and TESTER in raised_keys(e),
               "saved from the state, the new entry still lists %s (%s)" % (TESTER, e.get("raised")))
+        r = repack(r, a, "raised_missing_pack_lacks", SAVE_ANYWHERE, {"dw.test": lacks}, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the session with a dw.test that lacks the tester filled the arena")
+        f.enter()
+        check(g.partner_type == GREYMON and r.cmd("get dw.test:digimon/other").startswith("pack dw.test")
+              and r.cmd("get " + TESTER).startswith("unknown key"),
+              "Continue loaded with dw.test loaded but no tester in it (partner %d, tester raised %s)"
+              % (g.partner_type, raised(r, TESTER)))
+        s0, _rec = save_anywhere(r)
+        e = newest_entry(r.cards)
+        check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and TESTER in raised_keys(e),
+              "the pack is loaded but lacks the tester: the save still lists %s (%s)" % (TESTER, e.get("raised")))
         r = repack(r, a, "raised_missing_pack_back", SAVE_ANYWHERE, {"dw.test": TEST_PACK}, 1)
         g, f, check = r.g, r.f, r.check
         check(r.wait_filled(), "the session with the pack back filled the arena")

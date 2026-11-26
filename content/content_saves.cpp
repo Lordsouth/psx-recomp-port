@@ -232,7 +232,7 @@ bool find_save(const std::vector<Entry>& es, const std::string& path, int slot, 
 /* ---- the stamp (Ruling R11) --------------------------------------------------------------------------------------
  * The record entry this game came from (the save loaded, or the last one written), in the arena so savestates, rewind
  * and new sessions carry it: word 0 = 1 | card << 8 | slot << 16 (0: none), word 1 the checksum, word 2 the payload
- * hash. A save copies the raised strings of packs this session cannot set from that entry, as the record on disk
+ * hash. A save copies the raised and learned keys this session cannot set from that entry, as the record on disk
  * holds it (the stamped card's record, then .bak; another card's is only read). Once the entry has rotated out of
  * the record (four a slot), they are gone. */
 constexpr uint32_t STAMP = A + CONTENT_OFF_SAVE_STAMP;
@@ -245,16 +245,22 @@ void stamp_set(int card, const Entry& e) {
 
 void stamp_clear() { psx_mod_write_word(STAMP, 0); }
 
-/* A record's entries read only: nothing moved, repaired or written (another card's record). None when it is missing
- * or unreadable; content_record_lookup then searches its .bak, read only too. */
-std::vector<Entry> read_only_entries(const std::string& path) {
+/* A record's entries read only: nothing moved, repaired or written (another card's record). None when it is missing,
+ * unreadable or larger than a record can be (CONTENT_RECORD_MAX_BYTES, checked before reading; the parse caps the
+ * items); content_record_lookup then searches its .bak, read only too. Nothing thrown leaves it (a save is running). */
+std::vector<Entry> read_only_entries(const std::string& path) try {
     std::vector<Entry> out;
     std::string err;
+    std::error_code ec;
     if (path.empty()) return out;
+    const auto size = fs::file_size(fs::u8path(path), ec);
+    if (ec || size > CONTENT_RECORD_MAX_BYTES) return out;
     std::ifstream in(fs::u8path(path), std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (!text.empty()) content_record_parse(text, &out, &err);
     return out;
+} catch (...) {
+    return {};
 }
 
 /* The stamped entry, from the record of the card the stamp names (this card's, as read: es; the other card's read
@@ -286,6 +292,30 @@ std::map<std::string, std::string> by_pack(const std::vector<std::string>& keys)
         s += (s.empty() ? k.substr(0, colon) : std::string()) + " " + k.substr(slash + 1);
     }
     return out;
+}
+
+/* The stamped entry's "<pack> <name>..." strings merged into the session's (by_pack's map): every name the session's
+ * set lacks is carried, of a pack not loaded, of one that no longer has that Digimon or move, or of stock with no disc
+ * catalog. A key the session can set was set when the save loaded, so the merge only adds what it cannot set: a pack
+ * change never loses a save's progress (mods compatible with everything). */
+void carry(std::map<std::string, std::string>* m, const std::vector<std::string>& stamped) {
+    for (const std::string& s : stamped) {
+        std::istringstream in(s);
+        std::string pack, name;
+        in >> pack;
+        std::vector<std::string> have;
+        const auto it = m->find(pack);
+        if (it != m->end()) {
+            std::istringstream h(it->second);
+            for (h >> name; h >> name;) have.push_back(name);
+        }
+        while (in >> name)
+            if (std::find(have.begin(), have.end(), name) == have.end()) {
+                std::string& out = (*m)[pack];
+                out += (out.empty() ? pack : std::string()) + " " + name;
+                have.push_back(name);
+            }
+    }
 }
 
 /* A list's strings, the first CONTENT_RECORD_RAISED_MAX (256 packs: more than one record list holds) with an ERROR. */
@@ -472,22 +502,14 @@ void content_save_record(uint32_t ra) {
     const std::string path = record_path(card);
     const Record rec = read_record(path);
     const std::vector<Entry>& all = rec.entries;
-    /* Raised and learned: one string per pack from the arena's sets, and the strings of packs this session cannot set
-     * carried from the entry of the save this game came from (the stamp): for raised a missing pack, or stock with no
-     * disc catalog; for learned a pack with no move past 63 in this session (missing, or adding none). */
+    /* Raised and learned: one string per pack from the arena's sets, plus every key this session cannot set carried
+     * from the entry of the save this game came from (the stamp; carry above). */
     std::map<std::string, std::string> raised = by_pack(dw_content_raised_keys());
     std::map<std::string, std::string> learned = by_pack(dw_content_learned_keys());
     if (rec.ok) {
         const Entry st = stamped_entry(all, path, card);
-        for (const std::string& s : st.raised) {
-            const std::string pack = s.substr(0, s.find(' '));
-            if (!raised.count(pack) && (pack == "stock" ? g_reg->stock.digimon.empty() : !pack_index(pack)))
-                raised[pack] = s;
-        }
-        for (const std::string& s : st.moves_learned) {
-            const std::string pack = s.substr(0, s.find(' '));
-            if (!learned.count(pack) && !dw_content_moves_of_pack(pack)) learned[pack] = s;
-        }
+        carry(&raised, st.raised);
+        carry(&learned, st.moves_learned);
     }
     e.raised = capped(raised, e.slot, "raised Digimon", "content.save.raised_over_limit");
     e.moves_learned = capped(learned, e.slot, "learned moves", "content.save.learned_over_limit");
@@ -667,8 +689,8 @@ void content_load_restore(uint32_t p) {
         ++n;
     }
     if (dropped) psx_mod_counter_add("content.save.var_pack_missing", dropped);
-    /* Raised: a key this session cannot set never blocks the load. A pack that is not loaded keeps its string in the
-     * record, and the stamp lets the next save copy it from this entry. */
+    /* Raised: a key this session cannot set never blocks the load. It stays in the record, and the stamp lets the
+     * next save copy it from this entry (carry). */
     uint32_t raised = 0, kept = 0;
     for (const std::string& r : e->raised) {
         std::istringstream in(r);
@@ -682,10 +704,10 @@ void content_load_restore(uint32_t p) {
         kept += unset;
         if (unset)
             say("WARNING: " + std::to_string(unset) + " raised Digimon of " + pack + " are not set: no such Digimon in "
-                "this session" + (pack == "stock" || pack_index(pack) ? "" : " (the pack is not loaded: carried into "
-                "the next save)"));
+                "this session" + (pack == "stock" || pack_index(pack) ? "" : " (the pack is not loaded)") +
+                "; carried into the next save");
     }
-    /* Learned moves past 63, the same way: a pack with no such move in this session keeps its string in the record. */
+    /* Learned moves past 63, the same way: a key with no such move in this session stays in the record. */
     uint32_t learned = 0, learned_kept = 0;
     for (const std::string& r : e->moves_learned) {
         std::istringstream in(r);
@@ -699,7 +721,7 @@ void content_load_restore(uint32_t p) {
         learned_kept += unset;
         if (unset)
             say("WARNING: " + std::to_string(unset) + " learned moves of " + pack + " are not set: no such move in "
-                "this session" + (dw_content_moves_of_pack(pack) ? "" : " (carried into the next save)"));
+                "this session; carried into the next save");
     }
     stamp_set(card_now(), *e);
     char cs[16];

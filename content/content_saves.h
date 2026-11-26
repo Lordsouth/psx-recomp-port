@@ -81,7 +81,6 @@ int dw_content_key_raised(const std::string& key);       /* hasDigimonRaised for
 std::vector<std::string> dw_content_learned_keys();      /* the keys set, for a save's record entry */
 bool dw_content_learn_key(const std::string& key);       /* false: no such move past 63 in this session */
 void dw_content_learned_clear();                         /* a load or new game: only that save's moves */
-bool dw_content_moves_of_pack(const std::string& pack);  /* the list holds a move of the pack past 63 */
 
 /* The save, load and refusal lines, from byte `from` (the `content save log` command). Any thread. */
 std::string content_save_log(size_t from);
