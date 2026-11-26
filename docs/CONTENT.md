@@ -386,8 +386,11 @@ first, in the game's order, then the pack candidates in key order: every Digimon
 that moment (Slots, below). Up to 32 pack candidates are considered for one Digimon, the first 32 in key order; the
 mod report says when a Digimon has more. Things to know:
 
-- **A Fresh Digimon evolves by the game's fixed rule** (Botamon into Koromon and so on), never by scores, so naming a
-  Fresh Digimon in `from` has no effect.
+- **A Fresh Digimon is never scored.** The four stock Freshes keep the game's fixed rule (Botamon into Koromon and
+  so on), so naming a stock Fresh in `from` has no effect. A pack Fresh evolves into its first candidate: its stock
+  `into` targets first, in order, then its pack `into` targets and every Digimon whose `from` names it, in key order
+  (Digimon World 1.5's rule: the first entry of its path). A pack target is given a slot at that moment. A pack Fresh
+  with no candidate does not evolve.
 - **A tie keeps the earlier candidate.** The In-Training chooser takes the highest score, so a pack candidate must
   score more than every stock target. The Rookie and Champion choosers compare the mean of the stats each qualifying
   candidate asks for, as the game does.

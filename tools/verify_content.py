@@ -747,12 +747,16 @@ def chooser_parity(a):
                 badw.append(t)
         check(not badw, "the wide paths equal the stock-format copy's non-negative ids, in order (rows %s differ)"
               % badw[:12])
-        # Fresh's fall-through: no Fresh species falls through, so call it on others.
-        extra = [evo_state(1, sp, [100] * 6, 0, 20, 50, 50, 0, 6, 0, 0) for sp in (0, 2, 3, 62, 114, 200, 254)]
-        got = chooser_run(r, extra)
-        check(all(x[0] == x[1] and s16(x[1]) == -32477 and (x[2] & 12) == 12 for x in got),
-              "Fresh on 7 other species returns the caller's $v0 as an int16 (-32477) and zeroes evoTimer, as the "
-              "stock body does (%s)" % sorted({(s16(x[0]), s16(x[1])) for x in got}))
+        # Fresh on other species: the stock body falls through (the caller's $v0 as an int16, -32477); the replacement
+        # picks the first to[] of the wide row, or -1 with none (1.5's 0x801F9940 rule, Phase A Task 8). Both zero
+        # evoTimer. No stock Fresh reaches either.
+        sps = (0, 2, 3, 62, 114, 200, 254)
+        first = [next((b for b in wide[sp * 16 + 8:sp * 16 + 16] if b != 0xFF), -1) for sp in sps]
+        got = chooser_run(r, [evo_state(1, sp, [100] * 6, 0, 20, 50, 50, 0, 6, 0, 0) for sp in sps])
+        check(all(s16(x[0]) == -32477 and s16(x[1]) == want and (x[2] & 12) == 12 for x, want in zip(got, first)),
+              "Fresh on 7 other species: the stock body returns the caller's $v0 as an int16 (-32477), the "
+              "replacement the first to[] or -1 (want %s), both zero evoTimer (%s)"
+              % (first, [(s16(x[0]), s16(x[1])) for x in got]))
         # No 127 limit: a wide row naming id 200, whose requirements this state meets, picks it (native only: no
         # stock-format row can name 200).
         wrow = ARENA + L["CONTENT_OFF_EVO_PATHS"] + 3 * 16

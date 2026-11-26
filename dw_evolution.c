@@ -23,16 +23,19 @@
  *   - a qualifier with no stat requirement divides by zero; the R3000 (no break emitted) leaves LO = -1 for a
  *     non-negative total, +1 for a negative one;
  *   - the Rookie chooser falls back to Numemon (11) at evoTimer >= 96;
- *   - Fresh never sets $v0 on its fall-through: it returns the caller's $v0, as an int16 (sll/sra), and zeroes
- *     evoTimer on every call -- the zero point every later threshold counts from.
+ *   - Fresh maps the four stock Freshes (1, 15, 29, 43) to their In-Training forms and zeroes evoTimer on every
+ *     call -- the zero point every later threshold counts from.
  * What changes: ids are 0-254, never truncated to int8, and a path holds up to eight targets. Stock content has no
- * id above 127 and no row past six, so its answers are the stock ones.
+ * id above 127 and no row past six, so its answers are the stock ones. And Fresh on any other species (a pack Fresh)
+ * picks its first candidate, as 1.5's chooser at 0x801F9940 picks the first to[] entry, or -1 with none; the stock
+ * body returns the caller's $v0 there (sll/sra of an uninitialised register), which no stock Fresh reaches.
  *
  * PACK CANDIDATES (Ruling M', docs/INTERNALS.md 3.6 "Rotating slots"). After the wide row come the registry's
  * candidates for the species (dw_content_evo_edges: the pack entries whose evolution.from names it, and its own
  * evolution.into, in key order), each species once. A pack Digimon is scored from the registry and never counts as
- * raised. When one wins the game's own call, it is bound to a slot there and then and the slot value returned; the
- * Evolution Guide's call binds nothing. Without packs there are no such candidates. */
+ * raised. When one wins the game's own call (or is a pack Fresh's first candidate), it is bound to a slot there and
+ * then and the slot value returned; the Evolution Guide's call binds nothing. Without packs there are no such
+ * candidates. */
 #include <stdio.h>
 #include <string.h>
 
@@ -233,7 +236,7 @@ static void read_partner(DwEvoModel* m) {
             if (moves[i] & (1u << b)) m->techs++;
 }
 
-int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, uint32_t v0, int bind) {
+int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, int bind) {
     int32_t to[DW_EVO_CANDIDATES];
     const DwEvoEdge* via[DW_EVO_CANDIDATES];
     DwEvoEdge edges[DW_EVO_EDGES];
@@ -254,7 +257,7 @@ int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, uint32_t v0, in
             via[n++] = NULL;
         }
     }
-    ne = which >= 2 && which <= 4 ? dw_content_evo_edges(current, edges, DW_EVO_EDGES) : 0;
+    ne = which >= 1 && which <= 4 ? dw_content_evo_edges(current, edges, DW_EVO_EDGES) : 0;
     for (i = 0; i < ne; i++) {               /* each species once: a repeat would count its stats twice */
         const int32_t t = edges[i].stock || edges[i].id >= 0 ? edges[i].id : DW_EVO_UNBOUND(edges[i].entry);
         for (k = 0; k < n && to[k] != t; k++) {}
@@ -264,26 +267,33 @@ int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, uint32_t v0, in
         }
     }
 
-    if (which == 1) {                        /* no score: list the path, pick what getFresh returns */
+    if (which < 1 || which > 4) {
+        m->pick = -1;                        /* no chooser for this level */
+        return m->pick;
+    }
+    if (which == 1) {                        /* no score: list the path */
         for (i = 0; i < n; i++) {
             DwEvoCandidate* c = &m->c[m->n++];
             memset(c, 0, sizeof *c);
             c->target = (int16_t)to[i];
-            read_name(to[i], c->name);
-            c->level = level_of(to[i]);
+            if (via[i] && !via[i]->stock) {  /* a pack Digimon: the registry's name and level */
+                c->entry = via[i]->entry;
+                memcpy(c->name, via[i]->name, sizeof c->name);
+                c->level = via[i]->level;
+            } else {
+                read_name(to[i], c->name);
+                c->level = level_of(to[i]);
+            }
             c->mean = -1;
         }
-        m->pick = (int16_t)dw_evo_fresh_target(current, (int32_t)v0);
-        m->pick_defined = dw_evo_fresh_target(current, -1) != -1;
-        if (m->pick > 0)
+        if (dw_evo_fresh_target(current, -1) != -1) {   /* a stock Fresh: getFresh's own pairs */
+            m->pick = (int16_t)dw_evo_fresh_target(current, -1);
             read_name(m->pick, m->pick_name);
-        return m->pick;
+            return m->pick;
+        }
+        bi = n ? 0 : -1;                     /* any other: the first to[] (1.5's 0x801F9940), else none */
     }
-    if (which < 2 || which > 4) {
-        m->pick = -1;                        /* no chooser for this level */
-        return m->pick;
-    }
-    for (i = 0; i < n; i++) {
+    for (i = 0; which > 1 && i < n; i++) {
         DwEvoCandidate* c = &m->c[m->n++];
         const int8_t s = score_candidate(m, current, to[i], via[i], bi >= 0 ? &m->c[bi] : NULL, c);
         if (which == 2) {                    /* getInTrainingEvolutionTarget */
@@ -339,7 +349,7 @@ int dw_evo_model(DwEvoModel* m) {
     read_name(m->partner, m->name);
     m->level = level_of(m->partner);
     m->threshold = m->level == 1 ? 6 : m->level == 2 ? 24 : m->level == 3 ? 72 : m->level == 4 ? 144 : 0;
-    dw_evo_choose(m, m->partner, m->level, 0xFFFFFFFFu, 0);
+    dw_evo_choose(m, m->partner, m->level, 0);
     return 1;
 }
 
@@ -351,7 +361,7 @@ static int replace(struct CPUState* cpu, int which) {
     int32_t pick;
     if (dw_evo_native_off || !dw_content_ready())
         return 0;                            /* the stock body runs */
-    pick = dw_evo_choose(&m, (int32_t)cpu->gpr[4], which, cpu->gpr[2], 1);
+    pick = dw_evo_choose(&m, (int32_t)cpu->gpr[4], which, 1);
     if (which == 1)
         psx_mod_write_half(PARA + PARA_TIMER, 0);
     cpu->gpr[2] = (uint32_t)(int32_t)(int16_t)pick;

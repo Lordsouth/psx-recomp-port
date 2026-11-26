@@ -36,6 +36,12 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
               conflict naming both; check_dw15_compat.py passes; ticking either in the selection (psx_mod_feature_enable,
               the test verb `content select test`) turns the other off.
 
+  fresh       a synthetic pack dw.freshtest (stock keys only, written to a temp folder): fresh1, a Fresh into Koromon,
+              and fresh2, a Fresh into its own In-Training train2. Each is bound and made the partner; before the hour
+              the Evolution Guide shows the target (train2 unbound) and binds nothing; at the Fresh hour (evoTimer 6)
+              the game's own decision picks the first into (1.5's 0x801F9940 rule), train2 bound at that moment with
+              refs 1; the scene plays to its end and evoTimer is 0.
+
   py -3.12 tools/verify_dw15.py thin_slice --build <abs build-debug> --seed <card dir> --port 12000
 """
 import argparse
@@ -56,10 +62,10 @@ import dw15_scratch                                                             
 from field_drive import LEFT, PARTNER_MAX_HP, PARTNER_STATS, RIGHT                                       # noqa: E402
 from verify_chart import png_pixels                                                          # noqa: E402
 from dwdbg import Dead                                                                       # noqa: E402
-from verify_content import (ARENA, BATTLE_ROOM, DD_STRIDE, FIRST_SLOT, L, PARTNER_BUFFER, PARTNER_MODEL, PKG,  # noqa: E402
-                            ROOT, TEST_PACK, TESTER, Run, bind, component, equip_moves, folder_hash, force,
-                            install_packs, land_moves, mmd_same, original_answer, parity_checks, served, slot_finish,
-                            slot_run)
+from verify_content import (ARENA, BATTLE_ROOM, DD_STRIDE, EVO_TARGET, FIRST_SLOT, KOROMON, L, N_SLOTS,  # noqa: E402
+                            PARTNER_BUFFER, PARTNER_MODEL, PKG, ROOT, TEST_PACK, TESTER, Run, bind, component,
+                            equip_moves, folder_hash, force, install_packs, land_moves, mmd_same, original_answer,
+                            parity_checks, scene_to, served, slot_finish, slot_run, slot_table)
 
 T = 207                                # the thin slice's 1.5 species: an own model (findings: not a stock-model one)
 KEY, BARE = "dw15scratch:digimon/t%d" % T, "dw15scratch:digimon/t%dbare" % T
@@ -646,13 +652,134 @@ def with_dw15(a):
     return 1 if fails else 0
 
 
+# ---- a pack Fresh evolves into its first into (1.5's 0x801F9940 rule) ----------------------------------------------
+FRESH_PACK = "dw.freshtest"
+FRESH1, FRESH2, TRAIN2 = ("%s:digimon/%s" % (FRESH_PACK, n) for n in ("fresh1", "fresh2", "train2"))
+EVOGUIDE = '[[feature]]\npackage_id = "dw.evoguide"\nid = "evoguide"\nenabled = true\n'
+
+
+def fresh_pack(d):
+    """The synthetic pack, from the test pack's tester (stock model, texture and voice keys; no game data): two Freshes,
+    one into Koromon, one into its own In-Training train2."""
+    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    head, tail = tester[:tester.index("[evolution]")], tester[tester.index("[gains]"):]
+    rows = {"fresh1": ("Freshone", "fresh", 'into = ["stock:digimon/koromon"]'),
+            "fresh2": ("Freshtwo", "fresh", 'into = ["%s"]' % TRAIN2),
+            "train2": ("Traintwo", "in_training", None)}
+    os.makedirs(d)
+    with open(os.path.join(d, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "%s"\nversion = "1.0.0"\ncontent_system = "1.0"\n' % FRESH_PACK)
+    for n, (name, level, into) in rows.items():
+        os.makedirs(os.path.join(d, "digimon", n))
+        text = head.replace('name = "Tester"', 'name = "%s"' % name).replace('level = "rookie"', 'level = "%s"' % level)
+        text += ("[evolution]\n%s\n\n" % into if into else "") + tail
+        with open(os.path.join(d, "digimon", n, "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+
+def fresh(a):
+    tmp = tempfile.mkdtemp(prefix="freshtest_")
+    try:
+        pack = os.path.join(tmp, FRESH_PACK)
+        fresh_pack(pack)
+        p = subprocess.run([os.path.join(a.build, "content_check.exe"), "check", tmp], capture_output=True, text=True)
+        print("content_check: exit %d\n%s" % (p.returncode, (p.stdout + p.stderr).strip()), flush=True)
+        if p.returncode:
+            print("RESULT fresh: FAIL the synthetic pack does not check", flush=True)
+            return 1
+        next_port(a)
+        r = slot_run(a, "fresh", EVOGUIDE, packs={FRESH_PACK: pack})
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        run_fresh(r)
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return slot_finish(r, "fresh")
+
+
+def run_fresh(r):
+    from verify_evoguide import guide, wait_fresh_model
+    from verify_roster_training import fresh as calm
+    g, f, check = r.g, r.f, r.check
+    if not check(r.wait_filled(), "dw.content filled the arena"):
+        return
+    rep = r.report()
+    check(all(k in rep for k in (FRESH1, FRESH2, TRAIN2)) and "problem:" not in rep, "the synthetic pack loads")
+    f.enter()
+    for key, label in ((FRESH1, "fresh1"), (FRESH2, "fresh2")):
+        g.set("evo_timer", 0)
+        v = bind(r, [key])[key]
+        if not check(isinstance(v, int), "%s: bound (%s)" % (label, v)):
+            return
+        ok = force(g, v) and g.partner_type == v
+        if not check(ok, "%s: the partner evolved into it (%d, value %d)" % (label, g.partner_type, v)):
+            return
+        calm(g)
+        g.set("evo_timer", 0)
+        # The Evolution Guide, before the hour: the target, nothing bound.
+        guide(g, "open")
+        s = wait_fresh_model(g)
+        cands = [guide(g, "t %d" % i) for i in range(s["n"])]
+        lines = guide(g, "lines")
+        guide(g, "close")
+        print("MEASURE %s guide: pick %d defined %d, candidates %s" % (label, s["pick"], s["defined"],
+              [(c["t"], c["name"]) for c in cands]), flush=True)
+        want_name = "Koromon" if key == FRESH1 else "Traintwo"
+        pick = [c for c in cands if c["t"] == s["pick"]]
+        bound_before = {e for _v, e, _r, _f in slot_table(g) if e}
+        check(s["defined"] == 1 and pick and pick[0]["name"] == want_name and ("Now: %s" % want_name) in lines,
+              "%s: the guide's pick is %s (pick %d, 'Now: %s' drawn)" % (label, want_name, s["pick"], want_name))
+        if key == FRESH1:
+            check(s["pick"] == KOROMON, "%s: the guide's pick is Koromon's id %d (%d)" % (label, KOROMON, s["pick"]))
+        else:
+            check(s["pick"] < -1, "%s: the guide shows train2 unbound (pick %d)" % (label, s["pick"]))
+        # The game's own decision at the Fresh hour (6).
+        c0 = r.counters()
+        g.set("evolution_target", -1)
+        g.set("evo_timer", 6)
+        chosen = -1
+        for _ in range(300):
+            g.advance(10)
+            chosen = struct.unpack("<h", g.d.read(EVO_TARGET, 2))[0]
+            if chosen != -1:
+                break
+        c1 = r.counters()
+        handled = c1.get("content.chooser.handled.fresh", 0) - c0.get("content.chooser.handled.fresh", 0)
+        print("MEASURE %s decision: EVOLUTION_TARGET %d, handled.fresh %d, evo_timer %d"
+              % (label, chosen, handled, g.evo_timer), flush=True)
+        check(handled >= 1, "%s: the native Fresh chooser decided (%d)" % (label, handled))
+        if key == FRESH1:
+            want = KOROMON
+            check(chosen == KOROMON, "%s: the game's own decision chose Koromon (%d)" % (label, chosen))
+        else:
+            row = slot_table(g)[chosen - FIRST_SLOT] if FIRST_SLOT <= chosen < FIRST_SLOT + N_SLOTS else None
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            want = chosen
+            check(row is not None and row[1] and row[1] not in bound_before and row[2] == 1 and
+                  ("bound %s to %d" % (TRAIN2, chosen)) in log,
+                  "%s: the game's own decision chose train2, bound then to %d, refs 1 (%s)" % (label, chosen, row))
+        if r.fails:                          # a wrong target: never play its scene
+            return
+        played = scene_to(r, want)
+        g.advance(60)
+        check(played and g.partner_type == want, "%s: the scene finished, the partner is %d (%d)"
+              % (label, want, g.partner_type))
+        check(g.evo_timer == 0, "%s: the evolution timer is 0 (%d)" % (label, g.evo_timer))
+        if key == FRESH2:
+            name = g.digimon_record(g.partner_type)["name"]
+            check(name == "Traintwo", "%s: the partner's species name is train2's (%r)" % (label, name))
+        r.shot(label)
+
+
 def md5(path):
     return hashlib.md5(open(path, "rb").read()).hexdigest() if os.path.exists(path) else None
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("thin_slice", "toggle", "stale", "convert_fault", "dup_id", "with_dw15"))
+    ap.add_argument("mode", choices=("thin_slice", "toggle", "stale", "convert_fault", "dup_id", "with_dw15",
+                                     "fresh"))
     ap.add_argument("--port", type=int, default=12000)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -664,7 +791,7 @@ def main():
     absent = [s for s in states if s not in keep]
     try:
         return {"thin_slice": thin_slice, "toggle": toggle, "stale": stale, "convert_fault": convert_fault,
-                "dup_id": dup_id, "with_dw15": with_dw15}[a.mode](a)
+                "dup_id": dup_id, "with_dw15": with_dw15, "fresh": fresh}[a.mode](a)
     finally:
         for s, b in keep.items():
             open(s, "wb").write(b)

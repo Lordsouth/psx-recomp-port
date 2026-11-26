@@ -61,14 +61,16 @@ typedef struct {
     int16_t pick;             /* the chooser's result right now, -1 none; DW_EVO_UNBOUND(entry) when an unbound pack
                                  Digimon would win (the guide's view: only the game's own call binds it) */
     char pick_name[21];
-    int pick_defined;         /* 0: a Fresh fall-through returns a stale register */
+    int pick_defined;         /* always 1 now (a pack Fresh picks its first candidate); kept for the guide's format */
 } DwEvoModel;
 
 /* The chooser `which` (1 Fresh, 2 In-Training, 3 Rookie, 4 Champion) for species `current`, over the partner's
- * live values. v0 is the caller's $v0: Fresh's fall-through returns it as an int16. The candidates are the wide row,
- * then the registry's (dw_content_evo_edges), each species once. With `bind`, a pack Digimon that wins is bound to a
- * slot and the value returned (-1 if no slot is free, reported); without it nothing is written. Returns the pick. */
-int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, uint32_t v0, int bind);
+ * live values. Fresh maps the four stock Freshes to their pairs; any other species' Fresh chooser picks its first
+ * candidate, or -1 with none (1.5's 0x801F9940 rule). The candidates are the wide row, then
+ * the registry's (dw_content_evo_edges), each species once. With `bind`, a pack Digimon that wins (or is the Fresh
+ * pick) is bound to a slot and the value returned (-1 if no slot is free, reported); without it nothing is written.
+ * Returns the pick. */
+int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, int bind);
 /* The partner's own chooser right now, for the guide. 0 when the arena is not filled this session (1.5). */
 int dw_evo_model(DwEvoModel* m);
 

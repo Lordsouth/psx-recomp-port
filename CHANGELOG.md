@@ -48,6 +48,9 @@ World 1.5: the content system steps aside while 1.5 is ticked.
   warns the same. A refused save-state slot says only "Load failed slot N", not why.
 - In Versus mode, a Battle Mode registration of a pack Digimon fights as itself (its
   pack installed), with the lender's portrait, Expanded Roster on or off.
+- A pack's Fresh Digimon now evolves, into its first evolution target (as Digimon
+  World 1.5 does), and the Evolution Guide names that target. Before, it could turn
+  into Botamon or not evolve at all.
 
 **New: the evolution chart grows pages.** Every Digimon you can raise now has a place
 on the evolution chart. The first page is the original chart, unchanged; when there

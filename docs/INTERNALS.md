@@ -1588,8 +1588,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     row: each stat below, at and above its need (HP and MP compare /10), the highest stat for Rookie targets, care and
     weight at and past the +-5 range, each bonus at its threshold, the technique count. Then stats at 0, at the cap and
     negative, raised flags all clear, all set and mixed, and evoTimer at each decision hour (Numemon's 95/96 among
-    them). A floor of 45 states per species. Extra checks: Fresh on 7 species that fall through returns -32477, the
-    caller's `$v0` as an int16, as the stock body does; a wide row naming 200 is chosen (no 127 limit); and a
+    them). A floor of 45 states per species. Extra checks: Fresh on 7 species that are no stock Fresh, where the
+    stock body falls through to -32477 (the caller's `$v0` as an int16) and the replacement picks the first `to[]` of
+    the wide row or -1 (1.5's rule, below; both zero evoTimer); a wide row naming 200 is chosen (no 127 limit); and a
     qualifier with no stat requirement. No scored stock row is like that (only the In-Training rows 2, 16, 30, 44,
     which Fresh never scores), so one is written into the arena's `EVO_REQ` row of Agumon's first Rookie target (5),
     and native is compared with the stock body over 60 states. With the count zero the
@@ -1681,8 +1682,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - at activation `build_slots` makes, for every source key, the candidate keys: each entry (pack Digimon or stock
     override) whose merged `evolution.from` names the source, and the source's own merged `evolution.into`, sorted by
     key, each once; more than 32 is reported in the activation text;
-  - `dw_evo_choose` takes the species' wide row first, then `dw_content_evo_edges` (In-Training, Rookie and Champion
-    only: the Fresh chooser is a fixed mapping), skipping any species already a candidate (a repeat would add its
+  - `dw_evo_choose` takes the species' wide row first, then `dw_content_evo_edges` (all four choosers), skipping any
+    species already a candidate (a repeat would add its
     stats to the Rookie and Champion mean twice). A stock target among them is scored from the arena's rows; a pack
     Digimon from the registry: level, name, and requirements encoded by `encode_req`, the same encoder that writes a
     slot's `EVO_REQ` row (HP and MP /10 except for a Rookie target, whose stats are flags; `previous_form` is a stock
@@ -1698,6 +1699,14 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     `from` and `into` add candidates, the stock paths stay;
   - `content_schema`'s caps for `evolution.from` and `into` are 32 (were the stock 5 and 6).
   - With no packs there are no edges and `dw_content_evo_edges` returns at once: `chooser_parity` is unchanged.
+  - **A pack Fresh (Part 3 Phase A Task 8).** The Fresh chooser keeps the four stock pairs (1, 15, 29, 43). Any other
+    species picks its first candidate (wide row, then edges in key order), as 1.5's own `getFreshEvolutionTarget`
+    (its jump to `0x801F9940`) takes the first `to[]` entry; with none the pick is -1 and nothing evolves (the stock
+    body would return the caller's stale `$v0`: on the unfixed build a pack Fresh's decision wrote 1, Botamon, into
+    `EVOLUTION_TARGET`, `verify_dw15.py fresh` port 12800). An unbound pick is bound by the game's own call through
+    the same block as the other three (bind, ref 1 for the pending target, -1 with no slot free); the guide's call
+    binds nothing. `pick_defined` is therefore always 1. Still one owner (`dw.content:fresh`), no patch in the body.
+    Test: `tools/verify_dw15.py fresh` (a synthetic pack generated in a temp folder).
 - **Debug command** `content slot` (counts), `content slot bind <key>...` (queued, made at the next VBlank on the
   emulation thread) and `content slot log [from]` (the results, paged).
 - **Tests** (`tools/verify_content.py`, the test pack `packs/dw.test` copied into `<exe>/mods/packs` for the run):
@@ -3140,8 +3149,8 @@ the panel's pick is the game's pick by construction. Its quirks are the stock
 ones: the raised rule compares against the best so far, Rookie and Champion keep
 the stat total of a losing qualifier (GAME.md 12.2), the Rookie chooser falls
 back to Numemon at evoTimer 96, a qualifier with no stat requirement divides by
-zero (no `break` is emitted, so LO reads -1), and a Fresh partner gets
-`getFreshEvolutionTarget`'s mapping. `hasDigimonRaised` is `dw_species_raised()`
+zero (no `break` is emitted, so LO reads -1), and a stock Fresh partner gets
+`getFreshEvolutionTarget`'s mapping (a pack Fresh its first candidate, §3.6). `hasDigimonRaised` is `dw_species_raised()`
 in `dw_roster_flags.c`, the one function the roster's replacement and the
 chooser call, so the answer follows whichever bank is live. Nothing is written to
 guest memory. Closed, the plugin computes nothing.
