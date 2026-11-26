@@ -144,7 +144,9 @@ def shot(r, name):
 def walked_shot(r, v, name):
     """After an evolution the partner stands behind the Tamer, hidden from the camera; and its root location cannot be
     written (its animation's momentum holds it). So the Tamer walks right for a second and the partner, following, comes
-    out beside him; settled, its screen box and a screenshot are taken, and the Tamer walks back."""
+    out beside him; settled, its screen box and a screenshot are taken, and the Tamer walks back. (Seen: a written
+    location reverted within two frames for the 17-bone model and held for the 0-bone twin; the momentum cause is
+    inferred.)"""
     r.f.walk(RIGHT, 1)
     r.g.advance(90)
     box, proj = screen_box(r.g, v)

@@ -1263,6 +1263,7 @@ class FileModel(unittest.TestCase):
         naming the count) equals the TMD header parsed here, is at least 1, and is greater than the highest object the
         stock skeleton of its first species names."""
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        sys.dont_write_bytecode = True  # dw_tables is imported from tools/: leave no __pycache__
         from dw_tables import Disc
         d = Disc(DISC)
         skel_ptrs, names_at, data_at = 0x8011CE60, 0x8011D19C, 0x8012CEB4  # DIGIMON_SKELETONS, MMD names, DIGIMON_DATA

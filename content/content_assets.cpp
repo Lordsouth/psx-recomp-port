@@ -415,7 +415,8 @@ bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentVal
         const int d = effect_type->is_integer() ? (int)effect_type->as_integer()
                       : is(effect_type, pre)    ? stock_digimon(effect_type->as_string().str.substr(pre.size()))
                                                 : -1;
-        if (d < 0 || d > 0xB0) return *why = "effect_type: not a stock Digimon with effect tables", false;
+        if (d < 0) return *why = "effect_type: no stock Digimon has " + toml::format(*effect_type), false;
+        /* past 0xB0 the stock answer is -1, no effect tables: as for stock 177-179 */
         psx_mod_write_half(A + CONTENT_OFF_ORIGINAL_TYPES + v * 2, (uint16_t)original_answer((uint32_t)d));
     }
     if (is(texture, STOCK_TEXTURE) && stock_digimon(texture->as_string().str.substr(STOCK_TEXTURE.size())) < 0)
