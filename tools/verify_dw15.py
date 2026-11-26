@@ -21,9 +21,9 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
   at Play; dw.content loads it beside mods/packs). Each mode writes <build>/mods/state.toml and restores it, and
   removes mods/generated and mods/packs, in a finally. A mode launches several games, each on the next port up from
   --port.
-  toggle      off with a junk generated folder: mod_plan equals build-p2-base's and a build-debug run's with no
-              mods/generated, the report names no dw15, verify_content parity's checks pass; on: the pack is built
-              during preparation, the report lists dw15 with 42 Digimon at activation, mod_plan differs, the report's
+  toggle      off with a junk generated folder: mod_plan equals the --baseline build's (build-p2-release) and a
+              build-debug run's with no mods/generated, the report names no dw15, verify_content parity's checks
+              pass; on: the pack is built during preparation, the report lists dw15 with 42 Digimon at activation, mod_plan differs, the report's
               generated folder hash is folder_content_sha256's and the arena hash covers it; off again (an explicit
               enabled = false): the first mod_plan.
   stale       a byte changed in one model.mmd and a stray file: the next launch rebuilds it to the clean bytes.
@@ -309,7 +309,7 @@ def run_thin_slice(r, disc, pairs, effect, mmd):
 
 
 # ---- the launcher toggle (dw.dw15digimon) --------------------------------------------------------------------------
-P2_BASE = os.path.join(ROOT, "build-p2-base")         # --baseline's default: the build whose mod_plan toggle-off equals
+BASELINE = os.path.join(ROOT, "build-p2-release")      # --baseline's default: a pre-Part-3 build (Task 7 ruling)
 TOGGLE_ON = PKG("dw.dw15digimon", "dw15-digimon")
 TOGGLE_OFF = PKG("dw.dw15digimon", "dw15-digimon", False)   # as an untick persists it
 DW15_ON = PKG("dw.1_5", "dw15")
@@ -443,7 +443,7 @@ def toggle(a):
     plans = {}
     fails = []
     try:
-        # 1. Off. The baseline (build-p2-base) and build-debug with no mods/generated, the same state.toml.
+        # 1. Off. The --baseline build (build-p2-release) and build-debug with no mods/generated, one state.toml.
         shutil.rmtree(os.path.dirname(gen), ignore_errors=True)
         plans["p2"] = baseline_plan(a)
         r = launch(a, "toggle_no_generated", "")
@@ -657,7 +657,7 @@ def main():
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--dw15", default=dw15_scratch.DW15_BIN)
-    ap.add_argument("--baseline", default=P2_BASE, help="toggle: the build whose toggle-off mod_plan must equal")
+    ap.add_argument("--baseline", default=BASELINE, help="toggle: the build whose toggle-off mod_plan must equal")
     a = ap.parse_args()
     states = [os.path.join(b, "mods", "state.toml") for b in (a.build, a.baseline)]   # toggle launches the baseline
     keep = {s: open(s, "rb").read() for s in states if os.path.exists(s)}
