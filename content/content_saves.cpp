@@ -13,8 +13,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -24,7 +22,6 @@
 extern "C" void dw_roster_saves_remap_moves(uint32_t at, uint32_t from, uint32_t to, int fin_too);  /* dw_roster_saves.c */
 
 namespace {
-namespace fs = std::filesystem;
 
 constexpr uint32_t A = CONTENT_ARENA_BASE;
 constexpr uint32_t VARS = A + CONTENT_OFF_PACK_VARS;
@@ -245,41 +242,24 @@ void stamp_set(int card, const Entry& e) {
 
 void stamp_clear() { psx_mod_write_word(STAMP, 0); }
 
-/* A record's entries read only: nothing moved, repaired or written (another card's record). None when it is missing,
- * unreadable or larger than a record can be (CONTENT_RECORD_MAX_BYTES, checked before reading; the parse caps the
- * items); content_record_lookup then searches its .bak, read only too. Nothing thrown leaves it (a save is running). */
-std::vector<Entry> read_only_entries(const std::string& path) try {
-    std::vector<Entry> out;
-    std::string err;
-    std::error_code ec;
-    if (path.empty()) return out;
-    const auto size = fs::file_size(fs::u8path(path), ec);
-    if (ec || size > CONTENT_RECORD_MAX_BYTES) return out;
-    std::ifstream in(fs::u8path(path), std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (!text.empty()) content_record_parse(text, &out, &err);
-    return out;
-} catch (...) {
-    return {};
-}
-
 /* The stamped entry, from the record of the card the stamp names (this card's, as read: es; the other card's read
- * only), record then .bak: its raised and learned strings. Empty when there is no stamp or no such entry (said). */
+ * only, content_record_read_only), record then .bak: its raised and learned strings. Empty when there is no stamp or
+ * no such entry (said, with why: content_record_missing). */
 Entry stamped_entry(const std::vector<Entry>& es, const std::string& path, int card) {
     const uint32_t w = psx_mod_read_word(STAMP);
     if (!(w & 1)) return {};
     const int scard = (int)(w >> 8 & 0xFF);
     const std::string spath = scard == card ? path : record_path(scard);
-    const std::vector<Entry> other = scard == card ? std::vector<Entry>() : read_only_entries(spath);
+    std::string unread;
+    const std::vector<Entry> other = scard == card ? std::vector<Entry>() : content_record_read_only(spath, &unread);
     Entry got;
     bool bak = false;
     std::string err;
     if (content_record_lookup(spath, scard == card ? es : other, (int)(w >> 16 & 0xFF), psx_mod_read_word(STAMP + 4),
                               psx_mod_read_word(STAMP + 8), &got, &bak, &err))
         return got;
-    say("WARNING: the record entry this game came from is no longer in " + (spath.empty() ? "memory card " +
-        std::to_string(scard + 1) + "'s record" : spath) + (err.empty() ? "" : " (" + err + ")") +
-        ": raised Digimon and learned moves of packs not loaded are not carried into this save");
+    say("WARNING: " + content_record_missing(spath.empty() ? "memory card " + std::to_string(scard + 1) + "'s record"
+                                                           : spath, unread, err));
     return {};
 }
 

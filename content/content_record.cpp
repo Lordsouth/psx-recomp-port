@@ -244,13 +244,17 @@ bool replace_durable(const fs::path& to, const std::string& bytes, std::string* 
     return true;
 }
 
-/* 0: no file; 1: read; -1: cannot be read. */
+/* 0: no file; 1: read; -1: cannot be read, with *out the reason. A file larger than a record can be
+ * (CONTENT_RECORD_MAX_BYTES) is refused by its size before any of it is read, with the parse's own refusal. */
 int slurp(const fs::path& p, std::string* out) {
     std::error_code ec;
     if (!fs::exists(p, ec)) return 0;
+    const auto size = fs::file_size(p, ec);
+    if (!ec && size > CONTENT_RECORD_MAX_BYTES) return *out = content_too_large(CONTENT_RECORD_MAX_BYTES), -1;
     std::ifstream in(p, std::ios::binary);
     out->assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return in.eof() || !in.fail() ? 1 : -1;
+    if (in.eof() || !in.fail()) return 1;
+    return *out = "it cannot be read", -1;
 }
 
 /* f renamed to <f>.unreadable (-2 ... -999 when taken), never written over: it may be all that is left of some keys.
@@ -268,9 +272,9 @@ std::string move_aside(const std::string& f, std::string* err) {
     return std::string(u.begin(), u.end());
 }
 
-/* A file text as entries: true, or false with *err. */
+/* A file text as entries (slurp's got and text): true, or false with *err. */
 bool parse_file(int got, const std::string& text, std::vector<RecordEntry>* out, std::string* err) {
-    if (got < 0) return *err = "it cannot be read", false;
+    if (got < 0) return *err = text, false;
     if (!content_record_parse(text, out, err)) return out->clear(), false;
     return true;
 }
@@ -286,7 +290,8 @@ bool content_record_load(const std::string& path, std::vector<RecordEntry>* out,
     const int got = slurp(main, &text);
     if (got && parse_file(got, text, out, err)) return true;
     std::vector<RecordEntry> back;
-    const bool bak_ok = slurp(bak, &btext) == 1 && parse_file(1, btext, &back, &berr);
+    const int bgot = slurp(bak, &btext);
+    const bool bak_ok = bgot && parse_file(bgot, btext, &back, &berr);
     if (!got && !bak_ok) return true;  /* no record (or only a broken backup of one moved away): a new one */
     if (!bak_ok) {
         if (fs::exists(bak)) *err += "; its backup " + path + ".bak cannot be read either (" + berr + ")";
@@ -395,6 +400,27 @@ bool content_record_lookup(const std::string& path, const std::vector<RecordEntr
     const RecordEntry* e = content_record_load_backup(path, &bak, err) ? find(bak) : nullptr;
     if (e) *out = *e, *from_bak = true;
     return e != nullptr;
+}
+
+std::vector<RecordEntry> content_record_read_only(const std::string& path, std::string* why) try {
+    std::vector<RecordEntry> out;
+    std::string text;
+    why->clear();
+    if (path.empty()) return out;
+    const int got = slurp(fs::u8path(path), &text);
+    if (got) parse_file(got, text, &out, why);
+    return out;
+} catch (const std::exception& ex) {
+    return *why = ex.what(), std::vector<RecordEntry>();
+} catch (...) {
+    return *why = "it could not be read", std::vector<RecordEntry>();
+}
+
+std::string content_record_missing(const std::string& name, const std::string& unread, const std::string& bak_err) {
+    return "the record entry this game came from " +
+           (unread.empty() ? "is gone from " + name : "was not searched for: " + name + " cannot be read (" + unread + ")") +
+           "; " + (bak_err.empty() ? "its .bak does not hold it either" : bak_err) +
+           ": raised Digimon and learned moves of packs not loaded are not carried into this save";
 }
 
 bool content_record_load_backup(const std::string& path, std::vector<RecordEntry>* out, std::string* err) try {

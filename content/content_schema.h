@@ -96,6 +96,8 @@ bool content_check_file(const ContentType& type, const std::string& file, const 
  * files' depth and list caps, its own byte and file-entry caps, then parsed. False with *err when refused. */
 bool content_parse_toml(const std::string& text, ContentValue* root, std::string* err, size_t max_bytes,
                         int max_file_items);
+/* Its refusal of a text over max_bytes ("larger than <n> KiB"), for a reader that checks a file's size first. */
+std::string content_too_large(size_t max_bytes);
 /* A top-level Str field's value, only when it passes that field's own checks; otherwise empty. */
 std::string content_checked_str(const ContentValue& root, const ContentType& type, const char* key);
 

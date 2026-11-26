@@ -26,6 +26,7 @@ CHECK = os.path.join(BIN, "content_check" + EXE)
 CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
 # content_check reads stock names from this disc (../disc/ from its folder), or the committed list without it
 DISC = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
+RECORD_CAP = 48 * 1024 * 1024  # CONTENT_RECORD_MAX_BYTES
 
 # A model file with neither skeleton nor effect_type: two warnings, in this order (content_registry.cpp check_asset).
 def model_warns(where, rel):
@@ -1060,7 +1061,7 @@ class RecordFile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rec = os.path.join(d, "card1.content.toml")
             find = lambda slot, checksum, payload: run(CHECK_TEST, "record-find", rec, str(slot), str(checksum),
-                                                       payload)[1]
+                                                       payload)[1][:1]   # found where, not the warning
             self.assertEqual(run(CHECK_TEST, "record-add", rec, "1", "9", "f")[:2], (0, ["saved 1"]))  # another slot
             for checksum, payload in ((1, "a"), (2, "b"), (3, "c")):
                 self.assertEqual(run(CHECK_TEST, "record-add", rec, "0", str(checksum), payload)[0], 0)
@@ -1083,10 +1084,52 @@ class RecordFile(unittest.TestCase):
             code, out, _ = run(CHECK_TEST, "record-find", rec, "0", "7", "1234abcd")
             self.assertEqual(code, 0)
             self.assertEqual(out[0], "missing")
-            self.assertTrue(len(out) == 2 and out[1].startswith("note: its backup ") and "not searched" in out[1], out)
+            self.assertEqual(len(out), 2, out)
+            self.assertTrue(out[1].startswith("warning: the record entry ") and "; its backup " in out[1] and
+                            "not searched" in out[1], out)
             self.assertEqual(read(rec + ".bak"), "this is [not toml\n")
-            os.remove(rec + ".bak")                                 # no backup at all: nothing to say
-            self.assertEqual(run(CHECK_TEST, "record-find", rec, "0", "7", "1234abcd")[1], ["missing"])
+            os.remove(rec + ".bak")                                 # no backup at all: the plain miss
+            self.assertEqual(run(CHECK_TEST, "record-find", rec, "0", "7", "1234abcd")[1][0], "missing")
+
+    def test_missing_entry_warning_text(self):
+        """A save whose record entry is not found gets one warning naming why: the entry is gone from the record and
+        its .bak, or the record (another card's, read only) is over its size cap, so it was never searched; the old
+        text said "no longer in" for both (content_record_missing, as content_saves' stamped_entry says it)."""
+        tail = ": raised Digimon and learned moves of packs not loaded are not carried into this save"
+        with tempfile.TemporaryDirectory() as d:
+            rec = os.path.join(d, "card1.content.toml")
+            self.write(rec, record_text([self.entry(0, 1)]))
+            self.write(rec + ".bak", record_text([self.entry(0, 1)]))
+            self.assertEqual(run(CHECK_TEST, "record-find", rec, "0", "7", "1234abcd")[:2], (0, [
+                "missing", "warning: the record entry this game came from is gone from %s; its .bak does not hold it "
+                           "either%s" % (rec, tail)]))
+            with open(rec, "r+b") as f:                             # over the cap: refused by its size, not read
+                f.truncate(RECORD_CAP + 1)
+            self.assertEqual(run(CHECK_TEST, "record-find", rec, "0", "7", "1234abcd", "--other-card")[:2], (0, [
+                "missing", "warning: the record entry this game came from was not searched for: %s cannot be read "
+                           "(larger than %d KiB); its .bak does not hold it either%s" % (rec, RECORD_CAP // 1024, tail)]))
+            self.assertEqual(os.path.getsize(rec), RECORD_CAP + 1)  # another card's record: read only, left as it is
+
+    def test_bak_over_cap_not_read(self):
+        """A .bak 1 B over the record cap is refused by its size before any of it is read, with the cap the primary
+        record's read names: beside an unreadable record, the load says the .bak cannot be read and why. The .bak is
+        held locked against reads while it loads (Windows), so a read of it would fail with some other reason."""
+        with tempfile.TemporaryDirectory() as d:
+            rec = os.path.join(d, "card1.content.toml")
+            self.write(rec, "this is [not toml\n")
+            with open(rec + ".bak", "wb") as f:
+                f.truncate(RECORD_CAP + 1)
+            with open(rec + ".bak", "r+b") as f:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, RECORD_CAP + 1)
+                code, out, _ = run(CHECK_TEST, "record-load", rec)
+                if os.name == "nt":
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, RECORD_CAP + 1)
+            self.assertEqual(code, 1, out)
+            self.assertTrue(out[0].startswith("unreadable: ") and out[0].endswith(
+                "; its backup %s.bak cannot be read either (larger than %d KiB)" % (rec, RECORD_CAP // 1024)), out)
+            self.assertEqual((read(rec), os.path.getsize(rec + ".bak")), ("this is [not toml\n", RECORD_CAP + 1))
 
     def test_move_aside_with_no_free_name_writes_nothing(self):
         """move_aside takes <record>.unreadable, then -2 .. -999; with every name taken it moves and writes nothing."""

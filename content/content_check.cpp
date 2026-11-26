@@ -495,20 +495,25 @@ int main(int argc, char** argv) {
         if (!content_record_save_new(argv[3], entries, &err)) return std::printf("not saved: %s\n", err.c_str()), 1;
         return std::printf("saved %zu\n", entries.size()), 0;
     }
+    /* record-find ... --other-card: the record read only, as the game reads another card's (content_record_read_only) */
+    const bool other_card = argc == 7 && std::string(argv[1]) == "record-find" && std::string(argv[6]) == "--other-card";
+    if (other_card) --argc;
     if (argc == 6 && (std::string(argv[1]) == "record-add" || std::string(argv[1]) == "record-find")) {
         RecordEntry e;
         e.slot = std::atoi(argv[3]);
         e.checksum = (uint32_t)std::strtoul(argv[4], nullptr, 10);
         e.payload = (uint32_t)std::strtoul(argv[5], nullptr, 16);
         std::vector<RecordEntry> entries;
-        std::string err, note;
-        if (!content_record_load(argv[2], &entries, &err, &note)) return std::printf("unreadable: %s\n", err.c_str()), 1;
+        std::string err, note, unread;
+        if (other_card) entries = content_record_read_only(argv[2], &unread);
+        else if (!content_record_load(argv[2], &entries, &err, &note))
+            return std::printf("unreadable: %s\n", err.c_str()), 1;
         if (std::string(argv[1]) == "record-find") {
             RecordEntry got;
             bool bak = false;
             const bool found = content_record_lookup(argv[2], entries, e.slot, e.checksum, e.payload, &got, &bak, &err);
             std::printf("%s\n", !found ? "missing" : bak ? "backup" : "record");
-            if (!err.empty()) std::printf("note: %s\n", err.c_str());
+            if (!found) std::printf("warning: %s\n", content_record_missing(argv[2], unread, err).c_str());
             return 0;
         }
         e.packs = {"dw.test 1.0.0"};

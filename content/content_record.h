@@ -93,6 +93,14 @@ bool content_record_save_new(const std::string& path, const std::vector<RecordEn
 /* <path>.bak's entries, read only (never moved or written): false when it is missing, or with *err when it cannot be
  * read (or reading it failed): then it is not searched, which the caller logs. */
 bool content_record_load_backup(const std::string& path, std::vector<RecordEntry>* out, std::string* err);
+/* The record at path read only (another card's: nothing moved, repaired or written): its entries, or none when it
+ * is missing, or, with *why, when it cannot be read or is larger than a record can be (refused by its size before any
+ * of it is read). Nothing is thrown (a save is running). */
+std::vector<RecordEntry> content_record_read_only(const std::string& path, std::string* why);
+/* The warning for a save whose entry is in neither the record nor its .bak (content_record_lookup), naming why: the
+ * record name read was searched and the entry is gone from it, or it could not be read (unread: the reason, over its
+ * size cap say); then that the .bak does not hold it, or bak_err when the .bak could not be searched. */
+std::string content_record_missing(const std::string& name, const std::string& unread, const std::string& bak_err);
 /* The record after a save's entry e: every other slot's entries, this slot's CONTENT_RECORD_PER_SLOT - 1 newest
  * others (the saves the card may still hold, should this write never land) in order, then e (which replaces an entry
  * of the same save). */

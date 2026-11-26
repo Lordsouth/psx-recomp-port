@@ -706,9 +706,11 @@ std::string content_checked_str(const ContentValue& root, const ContentType& typ
     return {};
 }
 
+std::string content_too_large(size_t max_bytes) { return "larger than " + std::to_string(max_bytes / 1024) + " KiB"; }
+
 bool content_parse_toml(const std::string& text, ContentValue* root, std::string* err, size_t max_bytes,
                         int max_file_items) {
-    if (text.size() > max_bytes) return *err = "larger than " + std::to_string(max_bytes / 1024) + " KiB", false;
+    if (text.size() > max_bytes) return *err = content_too_large(max_bytes), false;
     const std::string shape = toml_shape_problem(text, max_file_items);
     if (!shape.empty()) return *err = shape, false;
     try {
