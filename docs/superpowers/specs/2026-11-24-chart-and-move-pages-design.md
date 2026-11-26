@@ -121,7 +121,8 @@ Decided in conversation (2026-11-24). The how was the builder's call except wher
   is refused now.
 - **The detail box** reads the Digimon's evolutions from the registry by key, for every page, and replaces the Part 1
   stop-gap copy for rows 0-127 as the stock chart's source. *Amended (final review M5):* what is removed is the
-  chart's 9 sites retargeted to that copy (`renderEvoChartDetail` is excluded); the arena's `EVO_PATHS_STOCK` copy
+  chart's 6 sites retargeted to that copy (`renderEvoChartDetail` is excluded; `gen_content_core.py` lists its
+  `EVO_PATHS_STOCK` 6 and `DIGIMON_DATA` 2); the arena's `EVO_PATHS_STOCK` copy
   itself stays, because `fill_wide_paths` builds the wide paths the native choosers read from it, and the detail box
   takes its stock edges from it. *Builder's calls:*
   - It shows every edge, including ones packs added to a stock Digimon (parity is promised only with no packs).

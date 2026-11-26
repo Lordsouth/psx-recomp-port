@@ -2260,12 +2260,16 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   dw.content is inert, and also wherever the stock body is already right, so the stock body runs there:
   - `hasMove`/`learnMove` take only ids 64 to 64 + 16,383 (the learned set below) that a move holds (`dw_move_get`
     non-NULL), charged 16 and 24 cycles; every other id, 0-63 with `learnMove`'s paired bits included, is the stock
-    body's. So `evl.c`'s `learnMove(0xFF)` (a Digimon none of whose list moves is of its element) sets no arena bit
-    for a move added later; with no added move every call is the stock body's. **Id space, for the moves part:** the
-    callers pass a battle move id, and the list index equals it only below 0x3A. Stock callers stay below 0x3A
-    (`battle_ui.c` `usedMoves`, `battle_main.c:2551`; evl's candidates; `tamer.c`, `script_common.c`), except a
-    script's `learnMove` (a script value) and that 0xFF. Battle ids 0x40-0x79 are real stock moves, so before an
-    added move is learned in battle the moves part must map list index to battle id (or the reverse) here;
+    body's. So `src/evl/evl.c:1449`'s `learnMove(best)`, with `best` 0xFF when none of the new Digimon's list moves
+    is of its element (`:1442-1448`), sets no arena bit for a move added later; with no added move every call is the
+    stock body's. **Id space, for the moves part:** the callers pass a battle move id, and the list index equals it
+    only below 0x3A. `learnMove`'s callers: `battle_ui.c:274`, `partner_impl.c:501,505` (2, 0x2B),
+    `src/trn/trn_reward.c:865`, that evl call, and a script's (`script_interp.c:2479`, a script value); `hasMove`'s:
+    `battle_ui.c:239`, `game_menu.c` (2324, 3132, 3282), `script_common.c:2479,2505`, `tamer.c:727` and the script's
+    `_hasMove` (`script_interp.c:2681`). The final review found the stock ones below 0x3A (`usedMoves` holds only such
+    ids, `battle_main.c:2551`; evl's candidates are at most 0x39) except the script value and that 0xFF. Battle ids
+    0x40-0x79 are real stock moves, so before an added move is learned in battle the moves part must map list index
+    to battle id (or the reverse) here;
   - `tickDigimonMenu` takes the screen only when a page 2 exists; `getEquippedSlot` and `renderDigimonMovesSelected`
     only on pages 2+ or the page label;
   - `equipMove` and `renderDigimonMoveBox` read the partner's move list, a `DIGIMON_DATA` row, so they take every call
