@@ -746,7 +746,7 @@ animation table's offset, indexed by anim id, and `startAnimation` ignores an id
   `getOriginalType(type)` is not listed the script aborts (`src/btl/battle_effect.c:4660-4678`): the animation plays, MP is paid, nothing
   can hit [inferred]. The effect-type rule: a species' moves hit as the type `getOriginalType` answers for it, so a species with its own
   model but no effect tables of its own hits when it is answered a stock type whose lists hold its moves. Digimon World 1.5 does
-  exactly that: each of its new species has an `ORIGINAL_DIGIMON_TYPES` row naming a stock type (1 to 57 for the 42 the port
+  exactly that: each of the 42 has an `ORIGINAL_DIGIMON_TYPES` row naming a stock type (1 to 57 for the 42 the port
   converts) [M]. The port's pack field `effect_type` is that row: a 1.5 species with its own model, answered its 1.5 row, landed a
   regular move in the battle room, and one of each level did the same [run 2026-11-26, `tools/verify_dw15.py thin_slice` port 12003,
   `levels_fight` port 13125]. `getOriginalType` returns -1 for any type above 0xB0 (`slti at,a0,0xB1` at 0x800D9A44,

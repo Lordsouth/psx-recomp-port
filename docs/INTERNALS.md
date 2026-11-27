@@ -4423,7 +4423,8 @@ ABI 35 after this change; psxrecomp `ef119741` updates it to 36 (docs only).
     its name on the Tech screen, the second hit, versus); until then a converted Digimon whose 1.5 finisher is new uses
     its effect type's stock finisher, and whether that finisher hits is recorded per species, not judged
     (`levels_fight`). Also the `sleep_anim` pack field (1.5's swap of the sleep call at 0x800DDB30, see GAME.md
-    §11.2), with `dw.content` owning that call.
+    §11.2), with `dw.content` owning that call. And the converted Ultimate's second move (animation 47) never cast in
+    two `levels_fight` runs — check before finishers.
   - **Open, Phase C:** voices of their own (a pack's VBALL section and VLALL chunk); the 24 converted Digimon with
     their own voices are silent until then.
   - **Open, framework (after Phase A):** more emitted calls no shard can link (datashard, vsync HLE,
