@@ -559,6 +559,20 @@ int main(int argc, char** argv) {
         for (const ContentProblem& p : report.conflicts) std::printf("%s\n", content_problem_text(p).c_str());
         for (const ContentProblem& p : report.warnings) std::printf("warning: %s\n", content_problem_text(p).c_str());
         check_move_slots(bin, stock, reg);
+        /* Each [finisher] as the game resolves it (content_finisher_resolve), with the mod report. */
+        for (const auto& [key, e] : reg.entries) {
+            ContentFinisher fin;
+            std::string field, why;
+            if (std::string(e.type->type) != "digimon" ||
+                content_finisher_resolve(content_fields(e), stock, &fin, &field, &why) != 1)
+                continue;
+            std::error_code ec;
+            const auto size = fs::file_size(fs::u8path(content_asset_folder(reg, e, "finisher")) / fs::u8path(fin.effect), ec);
+            std::fprintf(stderr, "finisher: %s: stand_in %d (%s), two_hit %s, name '%s', row %s, effect %s %llu B\n",
+                         key.c_str(), fin.stand_in, fin.stand_in_from, fin.two_hit ? "true" : "false",
+                         (const char*)fin.name, hex_of(std::vector<uint8_t>(fin.row, fin.row + 16)).c_str(),
+                         fin.effect.c_str(), (unsigned long long)(ec ? 0 : size));
+        }
         /* The chart: warnings with the others, placement with the mod report; icon sources with this disc's art (as
          * the game reports it: expected from the disc's files, not built; content_disc_art_expected). */
         std::string chart;

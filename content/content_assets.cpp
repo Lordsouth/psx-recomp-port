@@ -443,6 +443,13 @@ int content_lender_move_slots(int stock_id, const ContentEntry* e, const Content
     return -1;
 }
 
+bool content_finisher_effect_bytes(const ContentEntry& e, const std::string& rel, std::vector<uint8_t>* out) try {
+    return read_pack_file(e, "finisher", rel, out) && out->size() >= CONTENT_EFFECT_MIN &&
+           out->size() <= CONTENT_EFFECT_MAX;
+} catch (...) {
+    return false;
+}
+
 void content_assets_place(int32_t from, int32_t to) {
     g_place_from = from < 0 ? -1 : from;
     g_place_to = to;

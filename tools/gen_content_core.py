@@ -84,6 +84,8 @@ REST = [
     ("CHART_STATE", 32, 1),           # Part 2 Task 4 (dw_chart.cpp): u16 page, u16 detail page, +8 a name for drawString
     ("LEARNED_EXTRA", 1, LEARNED_BITS // 8),   # Part 2 Task 7 (dw_moves.cpp): learned moves 64 and up, one bit each
     ("MOVE_STATE", 16, 1),            # Part 2 Task 7 (dw_moves.cpp): u16 Tech page, i16 the row the page label left
+    ("FINISHER_LEND", 256, 1),        # Part 3 Phase B (content_finisher.cpp): this fight's lent finishers, 4 records
+    #                                   {u8 id, u8 type, u8 multiplier, u8 flags}, then 4 names of 20 B
 ]
 
 

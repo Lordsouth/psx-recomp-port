@@ -25,6 +25,7 @@ std::vector<std::string> key_names(const char* const* names, size_t n) {
 constexpr uint32_t EXE_BASE = 0x80090000;    /* SLUS_010.32 file offset 0 (dw_tables.Disc.ex) */
 constexpr uint32_t DIGIMON_DATA = 0x8012CEB4, DIGIMON_STRIDE = 52, N_DIGIMON = 180;
 constexpr uint32_t MOVE_NAMES = 0x80126054, N_MOVES = 122;
+constexpr uint32_t MOVE_DATA = 0x8012623C;  /* Move[122], 16 B rows (include/dw/move.h) */
 constexpr uint32_t MMD_NAMES = 0x8011D19C;  /* char*[180], PTR_DIGIMON_FILE_NAMES (gen_content_core.py) */
 constexpr uint32_t EVO_CHART_BOXES = 0x80124544, N_CHART_BOXES = 61;  /* 8-byte rows {i16 x, i16 y, ...} */
 
@@ -168,6 +169,11 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
     content_stock_build(d.data(), d.size(), m.data(), m.size(), o.data(), o.size(), out);
     out->model_extents = extents;
     out->files = files;
+    for (uint32_t i = 0; i < N_MOVES; ++i) {  /* the finisher rows' pristine copy (content_finisher.h) */
+        const uint32_t at = MOVE_NAMES + i * 4 - EXE_BASE;
+        out->move_names.push_back(at + 4 <= exe.size() ? u32(exe, at) : 0);
+    }
+    out->move_data.assign(exe.begin() + (MOVE_DATA - EXE_BASE), exe.begin() + (MOVE_DATA - EXE_BASE) + N_MOVES * 16);
     for (uint32_t i = 0; i < N_DIGIMON; ++i) {
         const uint32_t at = MMD_NAMES + i * 4 - EXE_BASE;
         const std::string name = upper(at + 4 <= exe.size() ? cstr(u32(exe, at), 16) : "");

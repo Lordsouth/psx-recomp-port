@@ -3,6 +3,7 @@
 
 #include "content_chart.h"
 #include "content_icons.h"
+#include "content_text.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -346,8 +347,26 @@ void check_assets(const ContentValue& data, const fs::path& dir, const std::stri
                     warnings);
 }
 
+/* A [finisher] table on a Digimon's fields f: resolved against the catalog (content_finisher_resolve), its effect
+ * file (relative to dir) within one EFEDAT entry. Problems point at prefix + "finisher...". */
+void check_finisher(const ContentFields& f, const StockCatalog* stock, const fs::path& dir, const std::string& pack,
+                    const std::string& path, const std::string& prefix, std::vector<ContentProblem>& problems) {
+    static const StockCatalog none;
+    ContentFinisher fin;
+    std::string field, why;
+    const int r = content_finisher_resolve(f, stock ? *stock : none, &fin, &field, &why);
+    if (r < 0) return problems.push_back({pack, path, prefix + field, why});
+    if (r == 0 || !fin.effect.compare(0, 6, "stock:")) return;  /* a stock: effect key: an unknown key, said already */
+    std::error_code ec;
+    const uintmax_t size = fs::file_size(dir / fs::u8path(fin.effect), ec);
+    if (ec || size < CONTENT_EFFECT_MIN || size > CONTENT_EFFECT_MAX)
+        problems.push_back({pack, path, prefix + "finisher.effect",
+                            "'" + fin.effect + "' is " + std::to_string(ec ? 0 : size) + " B; an effect is 52 B to "
+                            "20,480 B (0x5000), one EFEDAT entry"});
+}
+
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
-void read_content(const Pack& p, std::vector<ContentEntry>& entries,
+void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentEntry>& entries,
                   std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
     for (const auto& [key, has] : p.folders) {
         const ContentType& t = *key.first;
@@ -363,9 +382,13 @@ void read_content(const Pack& p, std::vector<ContentEntry>& entries,
             bool odd = false;
             content_check_file(t, path_u8(fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir + t.file), &odd), p.folder,
                                dir + t.file, dir, p.files, &data, &problems);
-            if (problems.size() == before && !std::strcmp(t.type, "digimon"))
+            if (problems.size() == before && !std::strcmp(t.type, "digimon")) {
                 check_assets(data, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), p.folder, dir + t.file, problems,
                              warnings);
+                ContentEntry probe{"", &t, p.id, "", "", data, {}};
+                check_finisher(content_fields(probe), stock, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir),
+                               p.folder, dir + t.file, "", problems);
+            }
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
                                    p.folder + "/" + dir.substr(0, dir.size() - 1), p.base, std::move(data), {}});
@@ -568,7 +591,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
         launch_bytes += p->content_bytes;
         try {
             std::vector<ContentEntry> mine;
-            read_content(*p, mine, problems, report->warnings);
+            read_content(*p, stock, mine, problems, report->warnings);
             for (ContentEntry& e : mine) found.push_back(std::move(e));
         } catch (const std::exception& e) {
             problems.push_back({p->folder, "", "", std::string("cannot read: ") + e.what()});
@@ -658,6 +681,15 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
             const auto it = entries.find(key);
             if (problems.size() == before && it != entries.end() && it->second.pack != "stock")
                 check_merged(it->second, leaves, dir_of[p->id], p->folder, dir_of, where + ".", problems, report->warnings);
+            if (problems.size() == before && !std::strcmp(t->type, "digimon")) {  /* a [finisher] on the merged fields */
+                ContentFields merged;
+                if (it != entries.end()) merged = content_fields(it->second);
+                bool here = false;
+                for (const ContentLeaf& l : leaves) merged[l.field] = l.value, here = here || l.field == "finisher";
+                if (here)
+                    check_finisher(merged, stock, fs::u8path(dir_of[p->id]), p->folder, "pack.toml", where + ".",
+                                   problems);
+            }
             if (problems.size() != before) continue;
             ContentEntry& e = entries.emplace(key, ContentEntry{key, t, "stock", "", "", ContentValue::table_type{}, {}})
                                   .first->second;
@@ -720,9 +752,13 @@ int content_load(const char* packs_dir, const StockCatalog* stock, ContentRegist
 }
 
 namespace {
-void flatten(const ContentValue& t, const std::string& pre, ContentFields* out) {
+/* A Table field's sub-table is flattened into dotted names; any other value, a key-or-table field's table among them
+ * (a [finisher]), stays whole under its name, as an override sets it. */
+void flatten(const ContentValue& t, const std::string& pre, const ContentField* fields, size_t n, ContentFields* out) {
     for (const auto& [k, v] : t.as_table()) {
-        if (v.is_table()) flatten(v, pre + k + ".", out);
+        const ContentField* f = std::find_if(fields, fields + n, [&](const ContentField& x) { return k == x.name; });
+        if (v.is_table() && (f == fields + n || (f->kind == FieldKind::Table && !f->max_items)))
+            flatten(v, pre + k + ".", f == fields + n ? nullptr : f->fields, f == fields + n ? 0 : f->n_fields, out);
         else if (pre.size() || k != "format") (*out)[pre + k] = &v;
     }
 }
@@ -730,7 +766,7 @@ void flatten(const ContentValue& t, const std::string& pre, ContentFields* out) 
 
 ContentFields content_fields(const ContentEntry& e) {
     ContentFields f;
-    if (e.data.is_table()) flatten(e.data, "", &f);
+    if (e.data.is_table()) flatten(e.data, "", e.type ? e.type->fields : nullptr, e.type ? e.type->n : 0, &f);
     for (const auto& [field, ov] : e.overrides) f[field] = &ov.value;
     return f;
 }
@@ -762,6 +798,99 @@ uint64_t content_registry_hash(const ContentRegistry* reg) {
         for (const auto& [field, o] : e.overrides) f.add(field), f.add(o.pack), f.value(o.value);
     }
     return f.h;
+}
+
+namespace {
+/* A stock key's id ("stock:<type>/<name>" in names), the id itself for a whole number, else -1. */
+int stock_id_of(const ContentValue& v, const std::vector<std::string>& names, const std::string& prefix) {
+    if (v.is_integer()) return (int)v.as_integer();
+    if (!v.is_string() || v.as_string().str.compare(0, prefix.size(), prefix)) return -1;
+    const auto it = std::find(names.begin(), names.end(), v.as_string().str.substr(prefix.size()));
+    return it == names.end() ? -1 : (int)(it - names.begin());
+}
+std::string text_of(const ContentValue& v) { return v.is_string() ? "'" + v.as_string().str + "'" : toml::format(v); }
+}  // namespace
+
+int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, ContentFinisher* out, std::string* field,
+                             std::string* why) {
+    const ContentValue* fin = content_field(f, "finisher");
+    if (!fin || !fin->is_table()) return 0;
+    *out = {};
+    const auto refuse = [&](const char* at, const std::string& m) { return *field = at, *why = m, -1; };
+    const auto& t = fin->as_table();
+    const auto get = [&](const char* k) -> const ContentValue* {
+        const auto it = t.find(k);
+        return it == t.end() ? nullptr : &it->second;
+    };
+    const ContentValue* name = get("name");
+    const ContentValue* numbers = get("numbers");
+    const ContentValue* effect = get("effect");
+    if (!name || !numbers || !effect) return refuse("finisher", "a [finisher] table needs effect, name and numbers");
+    ContentError err;
+    if (content_text_to_game(name->as_string().str.c_str(), out->name, sizeof out->name, &err) < 0)
+        return refuse("finisher.name", err.message);
+    out->effect = effect->as_string().str;
+    if (const ContentValue* v = get("two_hit")) out->two_hit = v->as_boolean();
+    const std::string MOVE = "stock:move/";
+    const auto finisher_id = [&](const ContentValue& v, const char* at, int* id) {
+        *id = stock_id_of(v, st.moves, MOVE);
+        if (*id >= 0 && (*id < 0x3A || *id > 0x70))
+            return refuse(at, text_of(v) + " is move " + std::to_string(*id) + ", not a finisher (58-112, 0x3A-0x70)");
+        return 0;
+    };
+    if (numbers->is_table()) {
+        const auto& n = numbers->as_table();
+        const auto num = [&](const char* k) { return n.count(k) ? n.at(k).as_integer() : 0; };
+        const uint32_t dist = (uint32_t)num("distance");
+        const uint16_t power = (uint16_t)num("power");
+        out->row[0] = (uint8_t)dist, out->row[1] = (uint8_t)(dist >> 8), out->row[2] = (uint8_t)(dist >> 16);
+        out->row[3] = (uint8_t)(dist >> 24), out->row[4] = (uint8_t)power, out->row[5] = (uint8_t)(power >> 8);
+        static const char* const bytes[] = {"mp", "iframes", "range", "special", "status", "accuracy", "status_chance",
+                                            "flags"};
+        for (int i = 0; i < 8; ++i) out->row[6 + i] = (uint8_t)num(bytes[i]);
+        out->row[15] = (uint8_t)num("multiplier");
+    } else {
+        if (finisher_id(*numbers, "finisher.numbers", &out->numbers) < 0) return -1;
+        if (out->numbers >= 0 && st.move_data.size() >= (size_t)(out->numbers + 1) * 16)
+            std::copy_n(st.move_data.begin() + out->numbers * 16, 16, out->row);
+    }
+    if (const ContentValue* v = get("stand_in")) {
+        if (finisher_id(*v, "finisher.stand_in", &out->stand_in) < 0) return -1;
+        out->stand_in_from = "given";
+        return 1;
+    }
+    if (!numbers->is_table()) {
+        out->stand_in = out->numbers;
+        out->stand_in_from = "numbers'";
+        return 1;
+    }
+    /* effect_type's Digimon, else (a stock model, no effect_type) the model's lender: whose effect tables it uses */
+    int d = -1;
+    std::string who;
+    if (const ContentValue* et = content_field(f, "effect_type")) {
+        d = stock_id_of(*et, st.digimon, "stock:digimon/");
+        who = "effect_type's Digimon " + text_of(*et);
+        out->stand_in_from = "effect_type's";
+    } else if (const ContentValue* m = content_field(f, "model")) {
+        const int mi = stock_id_of(*m, st.models, "stock:model/");
+        for (size_t i = 0; mi >= 0 && i < st.digimon_model.size() && d < 0; ++i)
+            if (st.digimon_model[i] == mi) d = (int)i;
+        if (mi >= 0) {  /* a model file lends nothing */
+            who = "its model lender (" + text_of(*m) + ")";
+            out->stand_in_from = "its model lender's";
+            if (st.digimon_model.empty()) return 1;  /* no disc: unknown */
+        }
+    }
+    if (d >= 0 && (size_t)d >= st.digimon_moves.size()) return 1;  /* no disc: unknown, not refused */
+    if (d >= 0) {
+        const auto& b = st.digimon_moves[d];
+        size_t n = 0;
+        while (n < b.size() && b[n] != 0xFF) ++n;
+        if (n && b[n - 1] >= 0x3A && b[n - 1] <= 0x70) return out->stand_in = b[n - 1], 1;
+    }
+    return refuse("finisher.stand_in", "none given, numbers is not a stock key, and " +
+                                           (who.empty() ? std::string("it has no effect_type") : who + " has no finisher") +
+                                           ": name one (stand_in = \"stock:move/<name>\")");
 }
 
 void content_report_text(const ContentReport* r, char* buf, size_t cap) {

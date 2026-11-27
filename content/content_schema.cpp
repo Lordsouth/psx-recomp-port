@@ -231,6 +231,34 @@ constexpr ContentField GAINS[] = {
     I("speed", true, 0, 999, "EvoStatsGains.speed, include/dw/evl.h:35"),
     I("brains", true, 0, 999, "EvoStatsGains.brains, include/dw/evl.h:36"),
 };
+/* The 16-byte Move row (include/dw/move.h), MOVE_DATA 0x8012623C: what a lent finisher id's row holds in a fight. */
+constexpr ContentField NUMBERS[] = {
+    I("distance", true, 0, 2147483647, "Move.distance int32 (+0): the squared reach"),
+    I("power", true, 0, 9999, "Move.power int16 (+4); damage is capped at 9999"),
+    I("mp", true, 0, 255, "Move.mp u8 (+6): MP cost / 3 (the Tech screen does not show it)"),
+    I("iframes", true, 0, 255, "Move.iframes u8 (+7)"),
+    I("range", true, 0, 255, "Move.range u8 (+8)"),
+    I("special", true, 0, 255, "Move.special u8 (+9)"),
+    I("status", true, 0, 255, "Move.status u8 (+10)"),
+    I("accuracy", true, 0, 255, "Move.accuracy u8 (+11)"),
+    I("status_chance", true, 0, 255, "Move.statusChance u8 (+12)"),
+    I("flags", true, 0, 255, "Move.flags u8 (+13)"),
+    I("multiplier", false, 0, 255, "the row's last byte (+15): a damage multiplier on a lent finisher, 0 or 1 x1 "
+                                   "(Digimon World 1.5's rule); omitted: 0"),
+};
+/* A Digimon's own finisher, lent a free finisher id for each fight (content_finisher.h). */
+constexpr ContentField FINISHER[] = {
+    A("effect", true, "effect", ".efe", "an EFEDAT entry's bytes (EfeFileHeader, include/dw/efe.h): 52 B to 20,480 B; "
+                                        "its effect id (+0x30) is rewritten to the lent id when served"),
+    X("name", true, 1, 16, "the name the fight draws (MOVE_NAMES); UTF-8 the US font draws, at most 16 bytes in the "
+                           "game's encoding (content_text.h)"),
+    {"numbers", K::Ref, true, 0x3A, 0x70, 0, 0, nullptr, "move", nullptr, NUMBERS, sizeof NUMBERS / sizeof NUMBERS[0],
+     "a stock finisher's key (58-112) whose row it uses, or its own row", nullptr},
+    B("two_hit", false, "Digimon World 1.5's second hit: x2 damage; omitted: false"),
+    R("stand_in", false, "move", 0x3A, 0x70, "the stock finisher its move list holds outside fights (evolution, the "
+                                             "classifiers); omitted: numbers when it is a key, else effect_type's "
+                                             "Digimon's own finisher"),
+};
 constexpr ContentField CHART[] = {
     A("icon", false, "texture", ".tim", "port-defined: its chart icon (content_chart.h)"),
     B("hidden", false, "port-defined: left off the chart (content_chart.h)"),
@@ -248,7 +276,9 @@ constexpr ContentField DIGIMON[] = {
     I("drop_chance", false, 0, 100, "DigimonPara.dropChance, include/dw/params.h:29; percent; omitted: 0"),
     T("stats", false, STATS, "port-defined, read by part 4: base stats for eggs and starters"),
     L(R("moves", true, "move", 0, 121, "DigimonPara.moves[16], include/dw/params.h:30; MOVE_DATA[122], src/main/item.c:124"), 1, 16),
-    R("finisher", false, "move", 0x3A, 0x70, "the last entry of DigimonPara.moves, include/dw/params.h:30; finishers 0x3A-0x70"),
+    {"finisher", K::Ref, false, 0x3A, 0x70, 0, 0, nullptr, "move", nullptr, FINISHER,
+     sizeof FINISHER / sizeof FINISHER[0], "the last entry of DigimonPara.moves, include/dw/params.h:30; finishers "
+     "0x3A-0x70: a stock finisher, or a table: its own effect, name and numbers (content_finisher.h)", nullptr},
     A("model", true, "model", ".mmd", "the MMD loadMMD (0x800A1F68) reads"),
     L(P("skeleton", false, -1, 127, "a model file's bones: [object, parent] each, SkeletonBone {s8 objIndex, s8 parentIndex}, include/dw/model.h:10-13; DIGIMON_SKELETONS[type], read by initializeDigimonObject (src/main/model.c:2800); object -1 or one of the model's TMD objects, parent -1 or an earlier bone; 34 bones at most, PARTNER_POSITION_DATA's; a stock:model key lends its own"), 1, 34),
     R("effect_type", false, "digimon", 0, 0xB0, "the stock Digimon whose effect tables its moves use: ORIGINAL_DIGIMON_TYPES, what getOriginalType (src/main/effect_common.c:320) answers for it; a stock key or id; omitted: its model lender's, none for a model file"),
@@ -423,6 +453,7 @@ void check_value(Ctx& c, const ContentField& f, const Value& v, const std::strin
     }
     case K::Ref: {
         const bool ids = f.max >= f.min;
+        if (f.fields && v.is_table()) return check_table(c, f.fields, f.n_fields, v, where + ".", false);
         if (ids && v.is_integer()) {
             if (v.as_integer() < f.min || v.as_integer() > f.max)
                 c.add(where, std::to_string(v.as_integer()) + " is out of range " + range(f.min, f.max));
@@ -431,7 +462,8 @@ void check_value(Ctx& c, const ContentField& f, const Value& v, const std::strin
         if (v.is_string() && v.as_string().str.size() > CONTENT_KEY_MAX) return c.add(where, too_long(CONTENT_KEY_MAX));
         if (v.is_string() && is_key(v.as_string().str, f.ref)) return;
         return c.add(where, std::string("expected a ") + f.ref + " key (<pack>:" + f.ref + "/<name>)" +
-                                (ids ? " or a stock " + std::string(f.ref) + " id " + range(f.min, f.max) : ""));
+                                (ids ? " or a stock " + std::string(f.ref) + " id " + range(f.min, f.max) : "") +
+                                (f.fields ? " or a table" : ""));
     }
     case K::Asset: {
         if (!v.is_string()) return c.add(where, "expected text in quotes");
@@ -770,7 +802,7 @@ void content_field_refs(const ContentField& f, const ContentValue& v, const std:
         one.max_items = 0;
         const auto& a = v.as_array();
         for (size_t i = 0; i < a.size(); ++i) content_field_refs(one, a[i], where + "[" + std::to_string(i) + "]", out);
-    } else if (f.kind == K::Table && f.fields && v.is_table()) {
+    } else if ((f.kind == K::Table || f.kind == K::Ref) && f.fields && v.is_table()) {
         for (size_t i = 0; i < f.n_fields; ++i) {
             const auto it = v.as_table().find(f.fields[i].name);
             if (it != v.as_table().end()) content_field_refs(f.fields[i], it->second, where + "." + f.fields[i].name, out);
@@ -820,9 +852,10 @@ std::string schema_value(const ContentField& f) {
     case K::Ref: {
         const std::string key = "{\"type\":\"string\",\"maxLength\":" + std::to_string(CONTENT_KEY_MAX) + ",\"pattern\":" +
                                 js(std::string("^[a-z0-9]+(\\.[a-z0-9]+)*:") + f.ref + "/[a-z0-9_]+$") + "}";
-        if (f.max < f.min) return key;
+        const std::string table = f.fields ? "," + schema_object(f.fields, f.n_fields, 0) : "";
+        if (f.max < f.min) return table.empty() ? key : "{\"anyOf\":[" + key + table + "]}";
         return "{\"anyOf\":[" + key + ",{\"type\":\"integer\",\"minimum\":" + std::to_string(f.min) +
-               ",\"maximum\":" + std::to_string(f.max) + "}]}";
+               ",\"maximum\":" + std::to_string(f.max) + "}" + table + "]}";
     }
     case K::Asset:
         return "{\"type\":\"string\",\"maxLength\":" + std::to_string(CONTENT_ASSET_PATH_MAX) + "}";

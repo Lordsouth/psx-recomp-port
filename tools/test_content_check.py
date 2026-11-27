@@ -2096,6 +2096,117 @@ class Template(unittest.TestCase):
             self.assertNotEqual(code, 0)
 
 
+NUMBERS = ("distance = 250000\npower = 123\nmp = 7\niframes = 3\nrange = 1\nspecial = 2\nstatus = 4\naccuracy = 90\n"
+           "status_chance = 10\nflags = 1\n")   # synthetic: no game row
+FWHERE = "p/digimon/a/digimon.toml:"
+EFE_CAP = 20480
+
+
+class Finisher(unittest.TestCase):
+    """A Digimon's own finisher (docs/CONTENT.md, "[finisher]"): `finisher` is a stock key, or a table of effect, name,
+    numbers, two_hit and stand_in (synthetic packs; the effect bytes are not an effect, only their size is checked)."""
+
+    @staticmethod
+    def pack(table, effect=bytes(0x400), extra=None, effect_type='"stock:digimon/agumon"', **edits):
+        """content_check over pack p, Digimon a: the good example with its `finisher = 59` line replaced by `table`
+        (text appended after the file; None: the line stays), effect_type set, other lines edited (digimon()),
+        finisher.efe of the given bytes: (code, stdout lines, stderr)."""
+        text = digimon(lifespan="360\neffect_type = %s" % effect_type, **edits)
+        if table is not None:
+            text = re.sub(r"(?m)^finisher = .*\n", "", text) + "\n" + table
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"p": (pack_toml("p"), {"a": text})})
+            with open(os.path.join(tmp, "p", "digimon", "a", "finisher.efe"), "wb") as fh:
+                fh.write(effect)
+            return run(CHECK, "check", tmp, *(extra or []))
+
+    @staticmethod
+    def table(name='"Fire Claw"', numbers=NUMBERS, more='stand_in = "stock:move/blaze_blast"\n', effect='"finisher.efe"'):
+        return ("[finisher]\neffect = %s\nname = %s\n%s\n[finisher.numbers]\n%s" % (effect, name, more, numbers)
+                if numbers.count("=") > 1 else "[finisher]\neffect = %s\nname = %s\nnumbers = %s\n%s" % (
+                    effect, name, numbers, more))
+
+    def test_table_ok(self):
+        code, out, err = self.pack(self.table())
+        self.assertEqual((code, out), (0, []), err)
+
+    def test_key_form_still_valid(self):
+        code, out, err = self.pack(None)
+        self.assertEqual((code, out), (0, []), err)
+        code, out, err = self.pack(None, finisher='"stock:move/pepper_breath"')
+        self.assertEqual((code, out), (0, []), err)
+
+    def test_effect_too_big(self):
+        code, out, _ = self.pack(self.table(), effect=bytes(20481))
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 1, out)
+        self.assertTrue(out[0].startswith(FWHERE + "finisher.effect: 'finisher.efe' is 20481 B"), out)
+        self.assertIn("20,480", out[0])
+        self.assertEqual(self.pack(self.table(), effect=bytes(20480))[:2], (0, []))
+        code, out, _ = self.pack(self.table(), effect=bytes(0x33))  # shorter than the 13-word header
+        self.assertEqual((code, len(out)), (1, 1), out)
+        self.assertTrue(out[0].startswith(FWHERE + "finisher.effect: 'finisher.efe' is 51 B"), out)
+
+    def test_name_glyphs(self):
+        code, out, _ = self.pack(self.table(name='"Fire Cléw"'))
+        self.assertEqual((code, out), (1, [FWHERE + "finisher.name: the game's font cannot draw 'é' (U+00E9)"]))
+        code, out, _ = self.pack(self.table(name='"%s"' % ("A" * 17)))
+        self.assertEqual((code, out), (1, [FWHERE + "finisher.name: longer than 16 bytes in the game's text"]))
+        self.assertEqual(self.pack(self.table(name='"%s"' % ("A" * 16)))[:2], (0, []))
+
+    def test_numbers_range(self):
+        code, out, _ = self.pack(self.table(numbers='"stock:move/spit_fire"'))
+        self.assertEqual(code, 1)
+        self.assertEqual(out, [FWHERE + "finisher.numbers: 'stock:move/spit_fire' is move 2, not a finisher "
+                                        "(58-112, 0x3A-0x70)"])
+        code, out, _ = self.pack(self.table(numbers=NUMBERS.replace("power = 123", "power = 10000")))
+        self.assertEqual((code, out), (1, [FWHERE + "finisher.numbers.power: 10000 is out of range 0..9999"]))
+        self.assertEqual(self.pack(self.table(numbers='"stock:move/high_electro_shocker"', more=""))[:2], (0, []))
+
+    @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s: a stock Digimon's finisher comes from it" % DISC)
+    def test_stand_in_default(self):
+        code, out, err = self.pack(self.table(more=""))
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("finisher: p:digimon/a: stand_in 59 (effect_type's)", err)
+        code, out, _ = self.pack(self.table(more=""), effect_type='"stock:digimon/botamon"')
+        self.assertEqual(code, 1)
+        self.assertEqual(out, [FWHERE + "finisher.stand_in: none given, numbers is not a stock key, and effect_type's "
+                                        "Digimon 'stock:digimon/botamon' has no finisher: name one "
+                                        "(stand_in = \"stock:move/<name>\")"])
+        code, out, err = self.pack(self.table(numbers='"stock:move/blaze_blast"', more=""),
+                                   effect_type='"stock:digimon/botamon"')
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("finisher: p:digimon/a: stand_in 58 (numbers')", err)
+
+    def test_two_hit_default(self):
+        code, out, err = self.pack(self.table())
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("finisher: p:digimon/a: stand_in 58 (given), two_hit false, name 'Fire Claw', row "
+                      "90d003007b0007030102045a0a010000, effect finisher.efe 1024 B\n", err)
+        code, out, err = self.pack(self.table(more='stand_in = "stock:move/blaze_blast"\ntwo_hit = true\n'))
+        self.assertIn("two_hit true", err)
+        code, out, err = self.pack(self.table(numbers=NUMBERS + "multiplier = 3\n"))
+        self.assertIn("row 90d003007b0007030102045a0a010003", err)
+
+    def test_override_table(self):
+        """Another pack's [override] sets the whole table; its effect is read from that pack's folder."""
+        ov = '[override."p:digimon/a".finisher]\neffect = "o.efe"\nname = "Other"\nnumbers = "stock:move/blaze_blast"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"p": (pack_toml("p"), {"a": digimon()}),
+                              "o": (pack_toml("o", 'depends = [{id = "p"}]\n' + ov), {})})
+            for size, want in ((0x600, 0), (EFE_CAP + 1, 1)):
+                with open(os.path.join(tmp, "o", "o.efe"), "wb") as fh:
+                    fh.write(bytes(size))
+                code, out, err = run(CHECK, "check", tmp)
+                self.assertEqual(code, want, out)
+                if not want:
+                    self.assertIn("finisher: p:digimon/a: stand_in 58 (numbers'), two_hit false, name 'Other', row ", err)
+                    self.assertIn("effect o.efe 1536 B\n", err)
+                else:
+                    self.assertEqual(out, ['o/pack.toml:override."p:digimon/a".finisher.effect: \'o.efe\' is 20481 B; an '
+                                           'effect is 52 B to 20,480 B (0x5000), one EFEDAT entry'])
+
+
 class TestTypes(unittest.TestCase):
     """test_widget exists only in content_check_test: the registry is type-generic."""
 

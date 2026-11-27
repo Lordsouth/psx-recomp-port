@@ -26,6 +26,10 @@ struct StockCatalog {
     /* From a disc only: every file's extent (lba, bytes) by its upper-case base name (names are unique on the disc,
      * GAME.md 2.2), for content_disc_art (content_icons.h). */
     std::map<std::string, std::pair<uint32_t, uint32_t>> files;
+    /* From a disc only: MOVE_DATA's 122 rows of 16 B (0x8012623C) and MOVE_NAMES' 122 words (0x80126054) as the disc's
+     * executable holds them, the pristine copy a lent finisher row is restored from (content_finisher.h). */
+    std::vector<uint8_t> move_data;
+    std::vector<uint32_t> move_names;
 };
 
 /* How many move slots a model's animation table holds: its entries less the 0x2E before the first move (GAME.md

@@ -42,7 +42,8 @@ enum class FieldKind {
     Text,  /* text the game draws: UTF-8 the US font can draw, min..max bytes in the game's encoding (content_text.h) */
     Bool,
     Enum,  /* one of `values` */
-    Ref,   /* a key "<pack>:<ref>/<name>", or a stock id in min..max when max >= min */
+    Ref,   /* a key "<pack>:<ref>/<name>", or a stock id in min..max when max >= min; with `fields`, or a table of those
+              fields (content_fields keeps the whole value under the field's name) */
     Asset, /* a file in the content folder (ending in `ext` if set), or "stock:<ref>/<name>" */
     Table, /* `fields`; a table with no fields takes anything (the loader checks it) */
 };

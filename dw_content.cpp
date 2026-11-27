@@ -26,6 +26,7 @@
  * callback. */
 #include "content/content_assets.h"
 #include "content/content_chart.h"
+#include "content/content_finisher.h"
 #include "content/content_icons.h"
 #include "content/content_registry.h"
 #include "content/content_saves.h"
@@ -362,6 +363,22 @@ bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::v
     return true;
 }
 
+/* A [finisher] table among f stands as its stand_in id in the move list outside fights (content_finisher.h): f's
+ * "finisher" then points at *hold, that id. all: the Digimon's fields the table is resolved with (effect_type's default).
+ * False with *why when it cannot be resolved. */
+bool finisher_at_rest(Fields& f, const Fields& all, ContentValue* hold, std::string* why) {
+    const ContentValue* v = field(f, "finisher");
+    if (!v || !v->is_table()) return true;
+    ContentFinisher cf;
+    std::string at, w;
+    if (content_finisher_resolve(all, g_stock, &cf, &at, &w) != 1 || cf.stand_in < 0)
+        return *why = "finisher: " + (w.empty() ? std::string("its stand_in is unknown (no stock catalog from the disc)")
+                                                : at + ": " + w), false;
+    *hold = ContentValue(static_cast<std::int64_t>(cf.stand_in));
+    f["finisher"] = hold;
+    return true;
+}
+
 void apply(const std::vector<Write>& w) {
     for (const Write& x : w)
         for (size_t i = 0; i < x.bytes.size(); ++i) psx_mod_write_byte(x.addr + (uint32_t)i, x.bytes[i]);
@@ -468,6 +485,8 @@ bool fill_slot(uint32_t v, const ContentEntry& e, std::string* why) {
         for (const char* f : {"model", "texture", "voice", "skeleton", "effect_type"}) rest.erase(f);
         std::vector<Write> w;
         std::string dropped;
+        ContentValue stand_in;
+        if (!finisher_at_rest(rest, all, &stand_in, why)) return false;
         const int slots = all.count("moves") || all.count("finisher")
                               ? content_lender_move_slots(-1, &e, field(all, "model")) : -1;
         if (!plan_entry(rest, v, &w, &later, why, slots, &dropped)) return false;
@@ -626,10 +645,13 @@ std::vector<std::string> apply_overrides() {
         Fields f;
         for (const auto& [name, ov] : e.overrides) f[name] = &ov.value;
         int slots = -1;
+        ContentValue stand_in;
         try {
             slots = f.count("moves") || f.count("finisher")
                         ? content_lender_move_slots(id, &e, nullptr) : -1;  /* it keeps its own model */
-            if (!plan_entry(f, (uint32_t)id, &w, &later, &why, slots, &dropped)) {
+            const Fields all = f;
+            if (!finisher_at_rest(f, all, &stand_in, &why) ||
+                !plan_entry(f, (uint32_t)id, &w, &later, &why, slots, &dropped)) {
                 lines.push_back("refused: " + key + ": " + why + "; nothing of it applied: " + who);
                 psx_mod_counter_add("content.override_refused", 1);
                 continue;
@@ -781,6 +803,7 @@ void content_activate() {
     std::memset(g_hash, 0, sizeof g_hash);
     content_slots_set_digimon(nullptr);
     content_saves_activate(nullptr, nullptr, nullptr);
+    content_finisher_activate(nullptr, nullptr);
     g_entries.clear();
     g_edges.clear();
     g_reg = {};
@@ -826,6 +849,7 @@ void content_activate() {
         std::string edges;
         build_slots(&edges);
         content_assets_activate(&g_stock, &g_reg);
+        content_finisher_activate(&g_stock, &g_reg);
         g_packs_dir = path;
         content_saves_activate(&g_reg, bind_key, plan_log);
         uint8_t folder[32];

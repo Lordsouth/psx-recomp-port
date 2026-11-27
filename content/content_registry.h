@@ -96,6 +96,26 @@ const ContentValue* content_field(const ContentFields& f, const char* name);
  * another pack's override set it (its paths are from that pack's root), else the entry's own folder. "" when none. */
 std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry& e, const char* field);
 
+/* A Digimon's own finisher, `finisher` as a table (docs/CONTENT.md, "[finisher]"; content_finisher.h lends it). The
+ * effect is one EFEDAT entry's bytes: at least its 13-word header, at most what the CD read of an effect fills
+ * (addFileReadRequest's 0x5000, src/btl/battle_effect.c:1614). */
+#define CONTENT_EFFECT_MIN 0x34u
+#define CONTENT_EFFECT_MAX 0x5000u
+struct ContentFinisher {
+    uint8_t row[16] = {};      /* the MOVE_DATA row a fight lends: inline numbers, or the numbers key's stock row */
+    uint8_t name[17] = {};     /* the game's bytes (content_text_to_game), NUL-terminated */
+    int numbers = -1;          /* a numbers key's stock id; -1 inline */
+    int stand_in = -1;         /* the id its move list holds outside fights; -1 unknown (no disc catalog) */
+    const char* stand_in_from = "";  /* "given", "numbers'", "effect_type's", "its model lender's" */
+    bool two_hit = false;
+    std::string effect;        /* the effect file, relative to the folder content_asset_folder(.., "finisher") gives */
+};
+/* f: a Digimon's fields (content_fields), st: the catalog. 0: `finisher` is no table; 1: resolved into *out; -1:
+ * refused, *field ("finisher.<part>") and *why say why. A row or stand_in the catalog cannot give (no disc: no
+ * MOVE_DATA rows, no stock move lists) is left zero / -1, never refused. */
+int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, ContentFinisher* out, std::string* field,
+                             std::string* why);
+
 /* FNV-1a 64 over the load order (ids, versions) and every entry (key, data, overrides). No packs: 0xcbf29ce484222325. */
 uint64_t content_registry_hash(const ContentRegistry* reg);
 
