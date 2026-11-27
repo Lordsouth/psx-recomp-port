@@ -2421,6 +2421,8 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   tool from the image; each as the partner, its model resident and drawn), `evolve_15` (an edge into a stock Digimon by
   the native chooser, a converted Fresh into its first `into` at the hour, save and Continue) and `levels_fight` (one
   of each level fights; a regular move lands; the interim finisher's hit is recorded, not judged).
+  `--roster` turns the Expanded Roster on in every launch: `smoke42 --roster` passed with the roster's rows filled,
+  all 42 bound and drawn, 1.5's species 114 in a pack slot beside the roster's own 114 [run 2026-11-27, port 13520].
 
 ---
 
