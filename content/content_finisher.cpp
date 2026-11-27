@@ -87,7 +87,7 @@ void content_finisher_activate(const StockCatalog* stock, const ContentRegistry*
         if (std::string(e.type->type) != "digimon") continue;
         ContentFinisher f;
         std::string field, why;
-        const int r = content_finisher_resolve(content_fields(e), *stock, &f, &field, &why);
+        const int r = content_finisher_resolve(content_fields(e), *stock, &f, &field, &why, key);
         if (r == 1 && f.stand_in >= 0) g_specs[key] = f;
         else if (r != 0) log_line("ERROR: " + key + ": " + (r < 0 ? field + ": " + why : "its finisher's stand_in is "
                                   "unknown") + "; its finisher is not lent");
@@ -175,12 +175,12 @@ bool content_finisher_effect(int efe_id, uint32_t buf) try {
 }
 
 namespace {
-/* BTL_initializeEFEEngine(char* base) (BTL_REL 0x8006605C, src/btl/battle_effect.c:2122). loadBattleData calls it after
- * the fighters are set (COMBAT_DATA's entityIds, ENEMY_COUNT) and before it builds the EFE list from DIGIMON_DATA's
- * move rows (src/main/btl.c:455-475): restore, then lend. Declines. */
-int ov_efe_init_btl(struct CPUState*) {
-    if (!active()) return 0;
-    DW_HOOK_COUNT("content.finisher.hook.efe_init");
+/* Lend to the fight's fighters: ENTITY_TABLE[COMBAT_DATA->player.entityIds[i]]->type, i = 0..ENEMY_COUNT. Every mode
+ * sets them before its *_initializeEFEEngine and builds its EFE list from them and DIGIMON_DATA's move rows after it:
+ * BTL loadBattleData (src/main/btl.c:455-475; its caller picked the fighters), STD STD_initializeCombat then
+ * STD_combatSetup each round (src/std/std_main.c:4170-4172, 3966-3980), VS VS__combatInit then VS__combatSetup
+ * (src/vs/vs_combat.c:321-324, 799-813). */
+void lend_fighters() {
     const uint32_t cd = psx_mod_read_word(COMBAT_DATA_PTR);
     const int last = (int16_t)psx_mod_read_half(ENEMY_COUNT);
     int types[MAX_LENDS], n = 0;
@@ -190,48 +190,86 @@ int ov_efe_init_btl(struct CPUState*) {
         types[n++] = p >= 0x80000000u && p < 0x80200000u ? (int)psx_mod_read_word(p) : -1;
     }
     content_finisher_lend(types, n);
-    return 0;
 }
 
-/* BTL_removeCombatObjects(void) (BTL_REL 0x80058F98, src/btl/battle_main.c:818): every BTL exit, win, loss or flight,
- * passes it (BTL_deinitializeCombat). Restore. Declines. */
-int ov_combat_end_btl(struct CPUState*) {
-    if (!active()) return 0;
-    DW_HOOK_COUNT("content.finisher.hook.combat_end");
-    content_finisher_restore();
-    return 0;
-}
-
-/* BTL_handleEFEFileLoaded(EfeLoad* load) (BTL_REL 0x800657EC, src/btl/battle_effect.c:1859): the file queue's finish
- * callback (a jalr, tickFileReadQueue) once the CD read of effect ld->moves[-1] into ld->model->mmdPtr ends, before
- * BTL_setupLoadedEFEFile parses it. EfeLoad: moves at +8, model at +0x10; ModelComponent: mmdPtr at +0xC
- * (include/dw/efe.h, model.h). Declines, so the stock body arms the setup. */
-int ov_efe_loaded_btl(struct CPUState* cpu) {
-    if (!active()) return 0;
-    DW_HOOK_COUNT("content.finisher.hook.efe_loaded");
-    const uint32_t ld = cpu->gpr[4];
-    if (ld < 0x80000000u || ld >= 0x80200000u) return 0;
+/* *_handleEFEFileLoaded(EfeLoad* ld) (a0): the file queue's finish callback (a jalr, tickFileReadQueue) once the CD
+ * read of effect ld->moves[-1] into ld->model->mmdPtr ends, before *_setupLoadedEFEFile parses it. EfeLoad: moves at
+ * +8, model at +0x10; ModelComponent: mmdPtr at +0xC (include/dw/efe.h, model.h). */
+void serve(uint32_t ld) {
+    if (ld < 0x80000000u || ld >= 0x80200000u) return;
     const uint32_t moves = psx_mod_read_word(ld + 8), model = psx_mod_read_word(ld + 0x10);
-    if (moves < 0x80000002u || moves >= 0x80200000u || model < 0x80000000u || model >= 0x80200000u) return 0;
+    if (moves < 0x80000002u || moves >= 0x80200000u || model < 0x80000000u || model >= 0x80200000u) return;
     const uint32_t buf = psx_mod_read_word(model + 0xC);
     if (buf >= 0x80000000u && buf + CONTENT_EFFECT_MAX <= 0x80200000u)
         content_finisher_effect((int16_t)psx_mod_read_half(moves - 2), buf);
-    return 0;
 }
 
-#define FN_BTL_EFE_INIT 0x8006605Cu    /* BTL_initializeEFEEngine (#defines: gen_content_core.py check_hooked reads them) */
+/* Each override: inert unless active(), counted by its caller's backend (a literal name per hook: DW_HOOK_COUNT keeps
+ * it static), then the action. Declines, so the stock body runs. */
+#define FINISHER_HOOK(fn, counter, action)               \
+    int fn(struct CPUState* cpu) {                       \
+        (void)cpu;                                       \
+        if (!active()) return 0;                         \
+        DW_HOOK_COUNT("content.finisher.hook." counter); \
+        action;                                          \
+        return 0;                                        \
+    }
+
+/* *_initializeEFEEngine(char* base): restore, then lend. BTL_REL 0x8006605C (src/btl/battle_effect.c:2122), STD_REL
+ * 0x8006E744 (src/std/std_effect.c:2227), VS_REL 0x80064814 (src/vs/vs_effect.c:1858). */
+FINISHER_HOOK(ov_efe_init_btl, "efe_init", lend_fighters())
+FINISHER_HOOK(ov_efe_init_std, "efe_init_std", lend_fighters())
+FINISHER_HOOK(ov_efe_init_vs, "efe_init_vs", lend_fighters())
+/* Every exit of a fight (win, loss, flight; each tournament round; a versus result) passes these: restore.
+ * BTL_removeCombatObjects (BTL_REL 0x80058F98, src/btl/battle_main.c:818, from BTL_deinitializeCombat);
+ * STD_removeCombatObjects (STD_REL 0x80060998, std_main.c:1546, from STD_deinitializeCombat, :4532);
+ * VS__deinitializeStatusEffects (the USA main executable's 0x800F4AA8, vs_combat.c:1370, from VS__deinitializeCombat,
+ * :1268). */
+FINISHER_HOOK(ov_combat_end_btl, "combat_end", content_finisher_restore())
+FINISHER_HOOK(ov_combat_end_std, "combat_end_std", content_finisher_restore())
+FINISHER_HOOK(ov_combat_end_vs, "combat_end_vs", content_finisher_restore())
+/* *_handleEFEFileLoaded: serve. BTL_REL 0x800657EC (battle_effect.c:1859), STD_REL 0x8006DED4 (std_effect.c:1964),
+ * VS_REL 0x80063FA4 (vs_effect.c:1595). */
+FINISHER_HOOK(ov_efe_loaded_btl, "efe_loaded", serve(cpu->gpr[4]))
+FINISHER_HOOK(ov_efe_loaded_std, "efe_loaded_std", serve(cpu->gpr[4]))
+FINISHER_HOOK(ov_efe_loaded_vs, "efe_loaded_vs", serve(cpu->gpr[4]))
+#undef FINISHER_HOOK
+
+/* The addresses as #defines: gen_content_core.py's override scan (check_hooked, check_mod_collisions.py) reads them. */
+#define FN_BTL_EFE_INIT 0x8006605Cu    /* BTL_initializeEFEEngine */
 #define FN_BTL_COMBAT_END 0x80058F98u  /* BTL_removeCombatObjects */
 #define FN_BTL_EFE_LOADED 0x800657ECu  /* BTL_handleEFEFileLoaded */
+#define FN_STD_EFE_INIT 0x8006E744u    /* STD_initializeEFEEngine */
+#define FN_STD_COMBAT_END 0x80060998u  /* STD_removeCombatObjects */
+#define FN_STD_EFE_LOADED 0x8006DED4u  /* STD_handleEFEFileLoaded */
+#define FN_VS_EFE_INIT 0x80064814u     /* VS_initializeEFEEngine */
+#define FN_VS_COMBAT_END 0x800F4AA8u   /* VS__deinitializeStatusEffects (main executable) */
+#define FN_VS_EFE_LOADED 0x80063FA4u   /* VS_handleEFEFileLoaded */
 }  // namespace
 
 PSX_MOD_CONSTRUCTOR(content_finisher_register) {
-    /* Each function's first four words in BTL_REL.BIN on the stock disc: STD and VS hold other words there. */
+    /* Each function's first four words on the stock disc: in its overlay (BTL_REL, STD_REL, VS_REL.BIN), or the main
+     * executable for VS__deinitializeStatusEffects. The three *_initializeEFEEngine prologues are the same four words
+     * at three addresses: no other overlay holds a guard's words at its address (checked over every *_REL.BIN). */
     static const uint32_t g_efe_init[] = {0x27BDFFE8u, 0xAFBF0014u, 0xAFB00010u, 0x00808021u};
-    static const uint32_t g_combat_end[] = {0x27BDFFE0u, 0xAFBF0018u, 0xAFB10014u, 0xAFB00010u};
-    static const uint32_t g_efe_loaded[] = {0x00802821u, 0x3C048006u, 0xAF8095A0u, 0x08038E49u};
+    static const uint32_t g_end_btl[] = {0x27BDFFE0u, 0xAFBF0018u, 0xAFB10014u, 0xAFB00010u};
+    static const uint32_t g_end_std[] = {0x27BDFFE0u, 0xAFBF0018u, 0xAFB10014u, 0x8F859220u};
+    static const uint32_t g_end_vs[] = {0x27BDFFE0u, 0xAFBF0018u, 0x3C018013u, 0xAFB10014u};
+    static const uint32_t g_loaded_btl[] = {0x00802821u, 0x3C048006u, 0xAF8095A0u, 0x08038E49u};
+    static const uint32_t g_loaded_std[] = {0x00802821u, 0x3C048007u, 0xAF80968Cu, 0x08038E49u};
+    static const uint32_t g_loaded_vs[] = {0x00802821u, 0x3C048006u, 0xAF8097B8u, 0x08038E49u};
     psx_mod_register_function_override("dw.content:efe_init_btl", FN_BTL_EFE_INIT, ov_efe_init_btl, g_efe_init, 4, 0);
-    psx_mod_register_function_override("dw.content:combat_end_btl", FN_BTL_COMBAT_END, ov_combat_end_btl, g_combat_end,
+    psx_mod_register_function_override("dw.content:combat_end_btl", FN_BTL_COMBAT_END, ov_combat_end_btl, g_end_btl, 4,
+                                       0);
+    psx_mod_register_function_override("dw.content:efe_loaded_btl", FN_BTL_EFE_LOADED, ov_efe_loaded_btl, g_loaded_btl,
                                        4, 0);
-    psx_mod_register_function_override("dw.content:efe_loaded_btl", FN_BTL_EFE_LOADED, ov_efe_loaded_btl, g_efe_loaded,
+    psx_mod_register_function_override("dw.content:efe_init_std", FN_STD_EFE_INIT, ov_efe_init_std, g_efe_init, 4, 0);
+    psx_mod_register_function_override("dw.content:combat_end_std", FN_STD_COMBAT_END, ov_combat_end_std, g_end_std, 4,
+                                       0);
+    psx_mod_register_function_override("dw.content:efe_loaded_std", FN_STD_EFE_LOADED, ov_efe_loaded_std, g_loaded_std,
                                        4, 0);
+    psx_mod_register_function_override("dw.content:efe_init_vs", FN_VS_EFE_INIT, ov_efe_init_vs, g_efe_init, 4, 0);
+    psx_mod_register_function_override("dw.content:combat_end_vs", FN_VS_COMBAT_END, ov_combat_end_vs, g_end_vs, 4, 0);
+    psx_mod_register_function_override("dw.content:efe_loaded_vs", FN_VS_EFE_LOADED, ov_efe_loaded_vs, g_loaded_vs, 4,
+                                       0);
 }

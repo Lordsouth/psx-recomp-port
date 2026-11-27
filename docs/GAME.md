@@ -1980,6 +1980,43 @@ clear awards a Machinedramon registration (115, slots 0x2E/0x30/0x32) in slot 39
   22, 61, 3 / 17, 61, the buffer reads the roster ids back, both renderers clamp 66 and up to cell 63 (row 0, inside the
   table), and 105 v 68 and 112 v 112 played to a result; on plain 1.5 the same cards read the stand-ins and played.
 
+### 15.7 A match's fighters and effects, in all three modes
+
+A field battle (`BTL_REL`), a tournament match (`STD_REL`) and a versus match (`VS_REL`) keep their fighters in the
+same place and load their move effects the same way:
+- **The fighters** are `COMBAT_DATA_PTR` (0x80134D4C) `->player.entityIds[0..ENEMY_COUNT]` (`ENEMY_COUNT` i16
+  0x80134D6C), each an index into `ENTITY_TABLE`, the partner's 1 first. A field battle's are picked by `startBattle`
+  (`src/main/btl.c:210-344`, 6.1). A tournament round sets `ENEMY_COUNT` 1 and entityIds {1, the opponent's entity} in
+  `STD_initializeCombat` (`src/std/std_main.c:4170-4172`), once per round: `STD_combatMain` (`:5582-5614`) is called
+  for each match by `STD_runMatch` (`src/std/std_setup.c:409`). Versus sets {1, 2} in `VS__combatInit`
+  (`src/vs/vs_combat.c:321-324`): player 1's fighter is `PARTNER_ENTITY`, player 2's `NPC_ENTITIES[0]` (15.6).
+- **The effect list.** Each mode then calls its `*_initializeEFEEngine` and right after builds the list from every
+  fighter's `stats.base.moves[4]`, as `DIGIMON_DATA[type].moves[anim - 0x2E] + 0x100` (`src/main/btl.c:455-475`,
+  `src/std/std_main.c:3966-3980`, `src/vs/vs_combat.c:799-813`; `VS__combatSetup` is main-executable code at 0x800F34F0
+  in the USA build, `config/us/symbols.txt`). Each file's CD read ends in the mode's `*_handleEFEFileLoaded` through the
+  file queue (BTL 0x800657EC, STD 0x8006DED4, VS 0x80063FA4). `EFE_LOADED_MOVE_DATA` (0x80139A0C) and the effect
+  model slots (`UNKNOWN_MODEL` 0x80137218) are the main executable's, shared by all three; `LOAD_EFE_STATE`
+  (0x80134E85) is BTL's alone, while STD and VS keep their `isBusy` on the stack (`src/std/std_main.c:3950`).
+- **The end.** Every result passes one teardown: `BTL_removeCombatObjects`, `STD_removeCombatObjects` from
+  `STD_deinitializeCombat` for each round's win, loss or draw (`src/std/std_main.c:4531-4532`), and
+  `VS__deinitializeStatusEffects` from `VS__deinitializeCombat` for all three versus results
+  (`src/vs/vs_combat.c:1267-1268`, `:2474-2512`; main executable 0x800F4AA8 in the USA build). `GAME_STATE` is 4 during a tournament or versus match
+  (`src/std/std_main.c:4035`, `src/vs/vs_combat.c:868`).
+- **Finishers.** A tournament opponent's `moves[3]` is the first entry 0x3A-0x70 of its move list
+  (`src/std/std_setup.c:391-397`), so its finisher effect is in the list. The player fires the finisher with input
+  0x80 while `fighter[0].finisherProgress` equals `finisherGoal` (FighterData +0x1A and +0x18), in a tournament
+  (`src/std/std_hud.c:530-536`) and in versus (`src/vs/vs_combat.c:2662-2672`).
+- **Moving a map NPC by hand** (a test poke): each frame's root motion rewrites `posData->location` from the entity's
+  `anim.locX/Y/Z` (Entity +0x10, the position << 15; `src/main/anim.c:491-497`), so both must be written; writing the
+  location alone is undone on the next frame [run 2026-11-27].
+- **In the port** [run 2026-11-27, `tools/verify_finishers.py lend_std`, `lend_vs`, `lend_two`]: a pack Digimon's lent
+  finisher was in each mode's effect list and the overrides at the three addresses above fired: once per round at a
+  tournament's init and teardown (rounds 1 and 2), once each in a versus match, once each in a field battle with two
+  pack fighters and a stock Vermilimon (trigger 1 set; the Vermilimon moved on screen). A tournament match's end shows
+  the partner's stats until a button press, then the bracket; a versus match's fighters were `[pack Digimon, Agumon]`
+  with Agumon's finisher 59 loaded as the stock file. A tournament opponent's finisher effect was in the list when its
+  list has one (fighters 180 and 4: 66).
+
 ## 16. Menus: the evolution chart and the Tech screen
 
 The stock chart and Tech grid from the decomp, and how Digimon World 1.5 pages them, measured for the port's own

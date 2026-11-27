@@ -110,11 +110,12 @@ struct ContentFinisher {
     bool two_hit = false;
     std::string effect;        /* the effect file, relative to the folder content_asset_folder(.., "finisher") gives */
 };
-/* f: a Digimon's fields (content_fields), st: the catalog. 0: `finisher` is no table; 1: resolved into *out; -1:
- * refused, *field ("finisher.<part>") and *why say why. A row or stand_in the catalog cannot give (no disc: no
- * MOVE_DATA rows, no stock move lists) is left zero / -1, never refused. */
+/* f: a Digimon's fields (content_fields), st: the catalog, key: the entry's key (a stock Digimon's implicit
+ * effect_type is itself). 0: `finisher` is no table; 1: resolved into *out; -1: refused, *field ("finisher.<part>")
+ * and *why say why. A row or stand_in the catalog cannot give (no disc: no MOVE_DATA rows, no stock move lists; no
+ * catalog: no names) is left zero / -1, never refused. */
 int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, ContentFinisher* out, std::string* field,
-                             std::string* why);
+                             std::string* why, const std::string& key = "");
 
 /* FNV-1a 64 over the load order (ids, versions) and every entry (key, data, overrides). No packs: 0xcbf29ce484222325. */
 uint64_t content_registry_hash(const ContentRegistry* reg);

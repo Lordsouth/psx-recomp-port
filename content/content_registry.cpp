@@ -347,14 +347,16 @@ void check_assets(const ContentValue& data, const fs::path& dir, const std::stri
                     warnings);
 }
 
-/* A [finisher] table on a Digimon's fields f: resolved against the catalog (content_finisher_resolve), its effect
- * file (relative to dir) within one EFEDAT entry. Problems point at prefix + "finisher...". */
+/* A [finisher] table on a Digimon's fields f (entry key: a stock Digimon's own finisher is its default): resolved
+ * against the catalog (content_finisher_resolve), its effect file (relative to dir) within one EFEDAT entry. Problems
+ * point at prefix + "finisher...". */
 void check_finisher(const ContentFields& f, const StockCatalog* stock, const fs::path& dir, const std::string& pack,
-                    const std::string& path, const std::string& prefix, std::vector<ContentProblem>& problems) {
+                    const std::string& path, const std::string& prefix, std::vector<ContentProblem>& problems,
+                    const std::string& key = "") {
     static const StockCatalog none;
     ContentFinisher fin;
     std::string field, why;
-    const int r = content_finisher_resolve(f, stock ? *stock : none, &fin, &field, &why);
+    const int r = content_finisher_resolve(f, stock ? *stock : none, &fin, &field, &why, key);
     if (r < 0) return problems.push_back({pack, path, prefix + field, why});
     if (r == 0 || !fin.effect.compare(0, 6, "stock:")) return;  /* a stock: effect key: an unknown key, said already */
     std::error_code ec;
@@ -688,7 +690,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                 for (const ContentLeaf& l : leaves) merged[l.field] = l.value, here = here || l.field == "finisher";
                 if (here)
                     check_finisher(merged, stock, fs::u8path(dir_of[p->id]), p->folder, "pack.toml", where + ".",
-                                   problems);
+                                   problems, key);
             }
             if (problems.size() != before) continue;
             ContentEntry& e = entries.emplace(key, ContentEntry{key, t, "stock", "", "", ContentValue::table_type{}, {}})
@@ -812,7 +814,7 @@ std::string text_of(const ContentValue& v) { return v.is_string() ? "'" + v.as_s
 }  // namespace
 
 int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, ContentFinisher* out, std::string* field,
-                             std::string* why) {
+                             std::string* why, const std::string& key) {
     const ContentValue* fin = content_field(f, "finisher");
     if (!fin || !fin->is_table()) return 0;
     *out = {};
@@ -864,14 +866,25 @@ int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, Con
         out->stand_in_from = "numbers'";
         return 1;
     }
-    /* effect_type's Digimon, else (a stock model, no effect_type) the model's lender: whose effect tables it uses */
+    /* effect_type's Digimon (a stock Digimon's implicit effect_type is itself), else (a stock model, no effect_type)
+     * the model's lender: whose effect tables it uses. A key no catalog names (no disc) leaves it unknown. */
     int d = -1;
     std::string who;
+    const std::string DIGI = "stock:digimon/";
     if (const ContentValue* et = content_field(f, "effect_type")) {
-        d = stock_id_of(*et, st.digimon, "stock:digimon/");
+        d = stock_id_of(*et, st.digimon, DIGI);
         who = "effect_type's Digimon " + text_of(*et);
         out->stand_in_from = "effect_type's";
+        if (st.digimon.empty()) return 1;  /* no catalog: unknown */
+    } else if (!key.compare(0, DIGI.size(), DIGI)) {
+        const auto it = std::find(st.digimon.begin(), st.digimon.end(), key.substr(DIGI.size()));
+        if (it == st.digimon.end()) return 1;  /* no catalog: unknown */
+        d = (int)(it - st.digimon.begin());
+        who = "the stock Digimon itself ('" + key + "')";
+        out->stand_in_from = "its own";
     } else if (const ContentValue* m = content_field(f, "model")) {
+        if (st.models.empty() && m->is_string() && !m->as_string().str.compare(0, 12, "stock:model/"))
+            return 1;  /* no catalog: unknown */
         const int mi = stock_id_of(*m, st.models, "stock:model/");
         for (size_t i = 0; mi >= 0 && i < st.digimon_model.size() && d < 0; ++i)
             if (st.digimon_model[i] == mi) d = (int)i;

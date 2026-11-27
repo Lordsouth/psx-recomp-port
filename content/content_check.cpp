@@ -564,7 +564,7 @@ int main(int argc, char** argv) {
             ContentFinisher fin;
             std::string field, why;
             if (std::string(e.type->type) != "digimon" ||
-                content_finisher_resolve(content_fields(e), stock, &fin, &field, &why) != 1)
+                content_finisher_resolve(content_fields(e), stock, &fin, &field, &why, key) != 1)
                 continue;
             std::error_code ec;
             const auto size = fs::file_size(fs::u8path(content_asset_folder(reg, e, "finisher")) / fs::u8path(fin.effect), ec);

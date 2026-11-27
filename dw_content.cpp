@@ -364,14 +364,14 @@ bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::v
 }
 
 /* A [finisher] table among f stands as its stand_in id in the move list outside fights (content_finisher.h): f's
- * "finisher" then points at *hold, that id. all: the Digimon's fields the table is resolved with (effect_type's default).
- * False with *why when it cannot be resolved. */
-bool finisher_at_rest(Fields& f, const Fields& all, ContentValue* hold, std::string* why) {
+ * "finisher" then points at *hold, that id. all: the Digimon's fields the table is resolved with (effect_type's default),
+ * key: its entry's (a stock Digimon's own finisher is the default). False with *why when it cannot be resolved. */
+bool finisher_at_rest(Fields& f, const Fields& all, ContentValue* hold, std::string* why, const std::string& key = "") {
     const ContentValue* v = field(f, "finisher");
     if (!v || !v->is_table()) return true;
     ContentFinisher cf;
     std::string at, w;
-    if (content_finisher_resolve(all, g_stock, &cf, &at, &w) != 1 || cf.stand_in < 0)
+    if (content_finisher_resolve(all, g_stock, &cf, &at, &w, key) != 1 || cf.stand_in < 0)
         return *why = "finisher: " + (w.empty() ? std::string("its stand_in is unknown (no stock catalog from the disc)")
                                                 : at + ": " + w), false;
     *hold = ContentValue(static_cast<std::int64_t>(cf.stand_in));
@@ -650,7 +650,7 @@ std::vector<std::string> apply_overrides() {
             slots = f.count("moves") || f.count("finisher")
                         ? content_lender_move_slots(id, &e, nullptr) : -1;  /* it keeps its own model */
             const Fields all = f;
-            if (!finisher_at_rest(f, all, &stand_in, &why) ||
+            if (!finisher_at_rest(f, all, &stand_in, &why, key) ||
                 !plan_entry(f, (uint32_t)id, &w, &later, &why, slots, &dropped)) {
                 lines.push_back("refused: " + key + ": " + why + "; nothing of it applied: " + who);
                 psx_mod_counter_add("content.override_refused", 1);

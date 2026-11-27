@@ -2107,7 +2107,7 @@ class Finisher(unittest.TestCase):
     numbers, two_hit and stand_in (synthetic packs; the effect bytes are not an effect, only their size is checked)."""
 
     @staticmethod
-    def pack(table, effect=bytes(0x400), extra=None, effect_type='"stock:digimon/agumon"', **edits):
+    def pack(table, effect=bytes(0x400), extra=None, effect_type='"stock:digimon/agumon"', exe=CHECK, **edits):
         """content_check over pack p, Digimon a: the good example with its `finisher = 59` line replaced by `table`
         (text appended after the file; None: the line stays), effect_type set, other lines edited (digimon()),
         finisher.efe of the given bytes: (code, stdout lines, stderr)."""
@@ -2118,7 +2118,7 @@ class Finisher(unittest.TestCase):
             write_packs(tmp, {"p": (pack_toml("p"), {"a": text})})
             with open(os.path.join(tmp, "p", "digimon", "a", "finisher.efe"), "wb") as fh:
                 fh.write(effect)
-            return run(CHECK, "check", tmp, *(extra or []))
+            return run(exe, "check", tmp, *(extra or []))
 
     @staticmethod
     def table(name='"Fire Claw"', numbers=NUMBERS, more='stand_in = "stock:move/blaze_blast"\n', effect='"finisher.efe"'):
@@ -2205,6 +2205,44 @@ class Finisher(unittest.TestCase):
                 else:
                     self.assertEqual(out, ['o/pack.toml:override."p:digimon/a".finisher.effect: \'o.efe\' is 20481 B; an '
                                            'effect is 52 B to 20,480 B (0x5000), one EFEDAT entry'])
+
+    @staticmethod
+    def stock_override(name, no_disc=False):
+        """A pack overriding stock Digimon `name` with a [finisher] table of inline numbers, no stand_in and no
+        effect_type: (code, stdout lines, stderr)."""
+        ov = ('[override."stock:digimon/%s".finisher]\neffect = "o.efe"\nname = "Own"\n\n'
+              '[override."stock:digimon/%s".finisher.numbers]\n%s' % (name, name, NUMBERS))
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(os.path.join(tmp, "packs"), {"o": (pack_toml("o", ov), {})})
+            with open(os.path.join(tmp, "packs", "o", "o.efe"), "wb") as fh:
+                fh.write(bytes(0x400))
+            return run(no_disc_copy(tmp) if no_disc else CHECK, "check", os.path.join(tmp, "packs"))
+
+    @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s: a stock Digimon's finisher comes from it" % DISC)
+    def test_stock_override_own_finisher(self):
+        """A stock Digimon's implicit effect_type is itself: its own finisher is the stand_in; none, refused."""
+        code, out, err = self.stock_override("agumon")
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("finisher: stock:digimon/agumon: stand_in 59 (its own)", err)
+        code, out, _ = self.stock_override("botamon")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ['o/pack.toml:override."stock:digimon/botamon".finisher.stand_in: none given, numbers is '
+                               "not a stock key, and the stock Digimon itself ('stock:digimon/botamon') has no "
+                               "finisher: name one (stand_in = \"stock:move/<name>\")"])
+
+    def test_no_disc_unknown(self):
+        """No disc (the committed names, no move lists): an effect_type key, a numbers key and a stock Digimon's own
+        finisher leave the stand_in unknown, never refused (content_registry.h)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = no_disc_copy(tmp)
+            for table, want in ((self.table(more=""), "stand_in -1 (effect_type's)"),
+                                (self.table(numbers='"stock:move/blaze_blast"', more=""), "stand_in 58 (numbers')")):
+                code, out, err = self.pack(table, exe=exe)
+                self.assertEqual((code, out), (0, []), err)
+                self.assertIn("finisher: p:digimon/a: " + want, err)
+        code, out, err = self.stock_override("botamon", no_disc=True)
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("finisher: stock:digimon/botamon: stand_in -1 (its own)", err)
 
 
 class TestTypes(unittest.TestCase):
