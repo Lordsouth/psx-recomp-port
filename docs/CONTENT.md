@@ -531,7 +531,8 @@ number, only keys.
   pack Digimon come with parts 7-8.
 - **What it holds.** Every per-species row the game reads for that number: the `DIGIMON_DATA` row, the skeleton,
   model name, battle-banner name, bracket icon, versus portrait and effect type (from the stock Digimon a
-  `stock:model/` key names; for a model file, its own `skeleton` and `effect_type` fields), the voice (from a `stock:voice/` key), raise data, evolution requirements and paths,
+  `stock:model/` key names; for a model file, its own `skeleton` and `effect_type` fields), the voice (from a
+  `stock:voice/` key), raise data, evolution requirements and paths,
   gains, the item-take distance and the training animations. Its model and texture are read when the game loads them
   (Assets). Its evolution chart box is the layout's (`[chart]`), whether bound or not. Not yet: a voice file of its
   own (part 3).
