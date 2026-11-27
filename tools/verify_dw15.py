@@ -60,6 +60,8 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
               battle room: a regular move lands (verify_content.land_moves) and getOriginalType answers; its finisher
               plays, and its damage events are recorded in levels_fight/finishers.json (a Phase B input), not judged.
 
+  --roster turns the Expanded Roster on for every mode, as verify_content's --roster does (its Run adds ROSTER_STATE).
+
   py -3.12 tools/verify_dw15.py thin_slice --build <abs build-debug> --seed <card dir> --port 12000
 """
 import argparse
@@ -489,9 +491,10 @@ def toggle(a):
             plans["none"] = r.g.plan()
         finally:
             r.g.shutdown()
-        # ... and with a stale generated folder holding junk: parity's checks too.
+        # ... and with a stale generated folder holding junk: parity's checks too. Stale dw15 output (its pack.toml
+        # says [generated] by = "dw15_convert"): the only non-empty folder the converter replaces.
         os.makedirs(gen)
-        open(os.path.join(gen, "pack.toml"), "w", newline="\n").write(JUNK_PACK)
+        open(os.path.join(gen, "pack.toml"), "w", newline="\n").write(JUNK_PACK + '[generated]\nby = "dw15_convert"\n')
         open(os.path.join(gen, "junk.bin"), "wb").write(os.urandom(4096))
         r = launch(a, "toggle_off", "")
         try:
@@ -1212,6 +1215,7 @@ def main():
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--dw15", default=dw15_scratch.DW15_BIN)
     ap.add_argument("--baseline", default=BASELINE, help="toggle: the build whose toggle-off mod_plan must equal")
+    ap.add_argument("--roster", action="store_true", help="the Expanded Roster on in every launch (verify_content.Run)")
     a = ap.parse_args()
     states = [os.path.join(b, "mods", "state.toml") for b in (a.build, a.baseline)]   # toggle launches the baseline
     keep = {s: open(s, "rb").read() for s in states if os.path.exists(s)}
