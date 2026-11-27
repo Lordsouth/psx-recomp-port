@@ -121,7 +121,8 @@ def partner_state(g, v):
     bones = i32(g, ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + v * DD_STRIDE + 20)
     pm = component(g, PARTNER_MODEL)
     tmd = struct.unpack("<3I", g.d.read(pm["model"], 12)) if 0x80000000 <= pm["model"] < 0x80200000 else None
-    links = [struct.unpack("<I", g.d.read(POSITION_DATA + k * POS_STRIDE + POS_TMD, 4))[0] for k in range(MAX_BONES)]
+    pos = g.d.read(POSITION_DATA, MAX_BONES * POS_STRIDE)          # one request: smoke42 makes 42 of these
+    links = [struct.unpack_from("<I", pos, k * POS_STRIDE + POS_TMD)[0] for k in range(MAX_BONES)]
     return {"value": v, "skeleton_ptr": skel, "bone_row_at": row_at,
             "bone_row": g.d.read(skel, 2 * min(bones, 64)).hex() if bones > 0 else "", "bone_count": bones,
             "original_type": struct.unpack("<h", g.d.read(ARENA + L["CONTENT_OFF_ORIGINAL_TYPES"] + v * 2, 2))[0],
