@@ -75,9 +75,10 @@ const ContentValue* get(const ContentValue& table, const char* key) {
     const auto it = table.as_table().find(key);
     return it == table.as_table().end() ? nullptr : &it->second;
 }
-/* the problem's pack folder and path for an entry */
+/* the problem's pack folder and path for an entry: its folder is "<pack folder>/<type dir>/<name>", and the pack
+   folder may hold a '/' itself (a generated pack's "generated/dw15") */
 ContentProblem entry_problem(const ContentEntry& e, const std::string& field, const std::string& message) {
-    const size_t slash = e.folder.find('/');
+    const size_t slash = e.folder.rfind('/', e.folder.rfind('/') - 1);
     return {e.folder.substr(0, slash), e.folder.substr(slash + 1) + "/" + e.type->file, field, message};
 }
 std::vector<std::pair<std::string, std::string>> entry_refs(const ContentEntry& e) {
@@ -688,9 +689,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                                         "override.\"" + (key.size() > 48 ? key.substr(0, 45) + "..." : key) +
                                             "\".chart.icon", msg});
         else
-            report->warnings.push_back({e.folder.substr(0, e.folder.find('/')),
-                                        e.folder.substr(e.folder.find('/') + 1) + "/" + e.type->file, "chart.icon",
-                                        msg});
+            report->warnings.push_back(entry_problem(e, "chart.icon", msg));
     }
 
     for (const auto& [key, e] : entries)
