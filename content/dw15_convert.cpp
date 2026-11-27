@@ -524,6 +524,25 @@ std::string utf8(const fs::path& p) {
     const auto u = p.u8string();
     return std::string(u.begin(), u.end());
 }
+
+/* Whether the converter may replace or clear p: nothing there, an empty folder, or a folder whose pack.toml says
+   [generated] by = "dw15_convert". Anything else is someone else's and is left alone. */
+bool ours(const fs::path& p) {
+    std::error_code ec;
+    if (!fs::exists(p, ec)) return !ec;
+    if (!fs::is_directory(p, ec)) return false;
+    if (fs::is_empty(p, ec)) return !ec;
+    std::ifstream f(p / "pack.toml", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    ContentValue root;
+    std::string err;
+    if (!f || !content_parse_toml(text, &root, &err, CONTENT_TOML_MAX_BYTES, CONTENT_TOML_FILE_ITEMS)) return false;
+    try {
+        return root.at("generated").at("by").as_string().str == "dw15_convert";
+    } catch (const std::exception&) {
+        return false;
+    }
+}
 }  // namespace
 
 std::string dw15_pack_state(const fs::path& out_dir) {
@@ -590,13 +609,16 @@ bool dw15_convert(const Dw15Inputs& in, const fs::path& out_dir, std::string* er
     fs::path out = out_dir;
     if (!out.has_filename()) out = out.parent_path();  /* "dir/" names dir */
     if (dw15_pack_state(out) == "fresh") return true;
+    const fs::path tmp = sibling(out, ".tmp"), old = sibling(out, ".old");
+    for (const fs::path& p : {out, tmp, old})
+        if (!ours(p))
+            return *error = utf8(p) + " is neither an empty folder nor a dw15_convert pack; it is left as it is", false;
     std::map<std::string, std::vector<uint8_t>> files;
     try {
         files = build(in, progress);
     } catch (const std::exception& e) {
         return *error = e.what(), false;
     }
-    const fs::path tmp = sibling(out, ".tmp"), old = sibling(out, ".old");
     std::error_code ec;
     const auto failed = [&](const std::string& why) {
         fs::remove_all(tmp, ec);
@@ -605,7 +627,11 @@ bool dw15_convert(const Dw15Inputs& in, const fs::path& out_dir, std::string* er
     };
     fs::remove_all(tmp, ec);
     fs::remove_all(old, ec);
-    for (const auto& [rel, b] : files) {
+    std::vector<std::string> order{"pack.toml"};  /* first, so a .tmp an interrupted run leaves is still ours() */
+    for (const auto& kv : files)
+        if (kv.first != "pack.toml") order.push_back(kv.first);
+    for (const std::string& rel : order) {
+        const std::vector<uint8_t>& b = files.at(rel);
         const fs::path p = tmp / fs::u8path(rel);
         fs::create_directories(p.parent_path(), ec);
         std::ofstream f(p, std::ios::binary);
@@ -616,7 +642,7 @@ bool dw15_convert(const Dw15Inputs& in, const fs::path& out_dir, std::string* er
     if (had && (fs::rename(out, old, ec), ec)) return failed("cannot move " + utf8(out) + " aside: " + ec.message());
     if (fs::rename(tmp, out, ec), ec) {
         const std::string why = "cannot move the new pack into " + utf8(out) + ": " + ec.message();
-        if (had) fs::rename(old, out, ec);
+        if (had && (fs::rename(old, out, ec), ec)) return failed(why + "; the previous pack is left at " + utf8(old));
         return failed(why);
     }
     fs::remove_all(old, ec);

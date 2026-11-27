@@ -1531,8 +1531,11 @@ class Dw15Convert(unittest.TestCase):
     def test_two_runs_identical(self):
         a = self.built()
         b = os.path.join(self.fresh_dir(), "elsewhere", "dw15")
+        os.makedirs(b)  # an empty folder and an empty .old are the converter's to replace
+        os.makedirs(b + ".old")
         code, out, err = self.convert(b)
         self.assertEqual((code, out), (0, ["built 42 Digimon"]), err)
+        self.assertFalse(os.path.exists(b + ".old"))
         self.assertEqual(raw(os.path.join(a, "generated.sha256")), raw(os.path.join(b, "generated.sha256")))
         self.assertEqual(tree(a), tree(b))
 
@@ -1604,6 +1607,31 @@ class Dw15Convert(unittest.TestCase):
                 self.assertEqual((code, out), (0, ["built 42 Digimon"]), err)
                 self.assertEqual(self.state(d), "fresh")
                 self.assertEqual(tree(d), clean)
+
+    def test_refuses_what_it_did_not_write(self):
+        """out (or its .tmp / .old sibling) that is neither absent, an empty folder nor a dw15_convert pack is refused,
+        the error names it, and nothing is touched."""
+        base = self.fresh_dir()
+
+        def keep(d):
+            os.makedirs(d)
+            with open(os.path.join(d, "keep.txt"), "wb") as f:
+                f.write(b"keep")
+            return d
+
+        afile = os.path.join(base, "afile")
+        with open(afile, "wb") as f:
+            f.write(b"keep")
+        cases = {"a folder with keep.txt": (keep(os.path.join(base, "mine")),) * 2, "a file": (afile, afile),
+                 "a foreign .tmp": (os.path.join(base, "a"), keep(os.path.join(base, "a.tmp"))),
+                 "a foreign .old": (os.path.join(base, "b"), keep(os.path.join(base, "b.old")))}
+        for what, (out, named) in cases.items():
+            with self.subTest(what):
+                before = (sorted(os.listdir(base)), tree(base))
+                code, lines, err = self.convert(out)
+                self.assertEqual(code, 1, lines)
+                self.assertIn(named, "\n".join(lines) + err)
+                self.assertEqual((sorted(os.listdir(base)), tree(base)), before)
 
     def test_missing_state(self):
         self.assertEqual(self.state(os.path.join(self.fresh_dir(), "none")), "missing")
