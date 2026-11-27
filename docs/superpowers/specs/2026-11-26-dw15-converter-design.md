@@ -182,6 +182,36 @@ collision checker (full output read), and silent game runs. Smoke all 42 in one 
 boot per Digimon. Voices are verified by state (the pack's bytes in the loaded bank, key-on events), never by ear; the
 owner may listen on their own launcher.
 
+## Phase B amendments (2026-11-27, measured offline; evidence in the git-ignored recon `preflight-b.md`)
+
+- **`[finisher]` table, final shape.** `effect` (file, at most 20,480 B), `name` (1-16 bytes, the game font's glyphs),
+  `numbers` (a `stock:move/<name>` key or an inline table `distance, power, mp, iframes, range, special, status,
+  accuracy, status_chance, flags, multiplier` = the 16-byte `Move` row, `include/dw/move.h`, with `multiplier` its last
+  byte), `two_hit` (bool), and `stand_in` (a stock finisher key). `stand_in` is the id the Digimon's row holds outside
+  fights (evolution, the classifiers that test 0x3A-0x70); omitted, it is `numbers` when that is a stock key, else the
+  `effect_type` Digimon's stock finisher; if neither exists, `content_check` refuses the table. `finisher` stays valid
+  as a plain `stock:move/` key.
+- **Amends "the second hit":** 1.5's Growlmon change is a damage multiplier on the same hit (x2 for its finisher), not a
+  second hit. The same 1.5 helper also multiplies by a row's last byte: row 112, Gatomon's, is x3. `two_hit = true`
+  means x2; otherwise the numbers' `multiplier` (0 or 1 = x1) applies. Only a lent finisher is ever multiplied, so no
+  stock damage changes (no stock row has a non-zero last byte).
+- **Amends B, effect serving:** pack effect bytes are written at `BTL/STD/VS_handleEFEFileLoaded` (a pre-hook that
+  declines), not at `getEFEDATEntry` / `addFileReadRequest`: a synchronous read override stalls the EFE loader. The
+  stock CD read of slot L still happens, so load timing is unchanged. The header's effect id (+0x30) becomes `0x100+L`;
+  nothing else in the bytes changes.
+- **L and the pristine rows (was left to the builder):** at every `*_initializeEFEEngine` the lend first restores, then
+  picks, per distinct pack type with a `[finisher]` among the fighters (fighter order), the lowest free id in
+  `0x3A-0x6F` that no fighter's move list holds. Restore rewrites every row `0x3A-0x70` of `MOVE_DATA` and
+  `MOVE_NAMES` that differs from the verified disc exe's, plus each pack row's `stand_in`; it also runs at
+  `*_removeCombatObjects` / `VS__deinitializeStatusEffects`. A savestate loaded mid-fight therefore heals at the next
+  fight at the latest. The lend record lives in the arena (`FINISHER_LEND`, 256 B).
+- **Tech screen:** a scoped lend around `drawDigimonMovesText` and `renderDigimonMovesView` shows a pack finisher's
+  name, power, range and status there too.
+- **`sleep_anim` (was left to the builder): a field.** `sleep_anim = <animation index>` replaces animation 11 in
+  `partnerTickSleep`'s going-to-sleep step only, as 1.5's stub does; the other four index-11 moments stay stock. A
+  partial override of `partnerTickSleep` (0 patches, no owner) handles that one step for a pack Digimon with the field
+  and declines otherwise. The converter writes 20 for the two 1.5 species in its quirk table.
+
 ## Left to the builder
 
 - The exact shape of the two generic psxrecomp upgrades (preparer filling its feature's contents-identity
