@@ -38,6 +38,8 @@ bool prepare(const ModPrepareContext& c, std::map<std::string, fs::path>& out, s
     if (fresh_output(c, out)) return true;
     const auto folder = c.folders.find(RESOURCE);
     if (folder == c.folders.end()) return reason = "the generated folder has no path", false;
+    /* Opening the patched disc applies 1.5's patch when its delta is not cached: shown before that wait. */
+    if (c.progress && !c.progress(0.0f, "Patching the disc to Digimon World 1.5")) return reason = "cancelled", false;
     ModPatchedDisc disc;
     std::string error;
     if (!PSXRecompV4::mod_runtime_open_patched_disc("dw.1_5", "dw15", c.disc_path, disc, &error))
