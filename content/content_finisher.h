@@ -32,6 +32,10 @@ void content_finisher_restore(void);
 /* Restore, then lend each distinct fighter type with a [finisher] (fighter_types: count species values, fighter
  * order). */
 void content_finisher_lend(const int* fighter_types, int count);
+/* The Tech screen's scope (dw_moves.cpp): when species t has a [finisher] table and no lend is recorded (a fight's
+ * lend, or an enclosing scope's, is never wiped), content_finisher_lend(&t, 1) and return its id L with *stand_in its
+ * finisher at rest; the caller restores before it returns. 0, nothing written, otherwise. */
+int content_finisher_lend_one(int t, int* stand_in);
 /* For effect id 0x100 + L of a live lend: the lender's effect zero-padded to 20,480 B, +0x30 = efe_id, written at
  * guest_buf. False (nothing written) for any other id. */
 bool content_finisher_effect(int efe_id, uint32_t guest_buf);

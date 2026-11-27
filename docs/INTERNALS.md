@@ -2285,7 +2285,15 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     only on pages 2+ or the page label;
   - `equipMove` and `renderDigimonMoveBox` read the partner's move list, a `DIGIMON_DATA` row, so they take every call
     (credit `FO_CREDIT_SELF`): `gen_content_core.py` `EXCLUDE`s both (their 3 + 1 `DIGIMON_DATA` sites, 8 patch words),
-    and page 1 repeats the stock body's calls in order over the arena's row, quirks included (GAME.md 16.5).
+    and page 1 repeats the stock body's calls in order over the arena's row, quirks included (GAME.md 16.5);
+  - `dw.content:moves_text` and `moves_view` wrap `drawDigimonMovesText` and `renderDigimonMovesView` (Part 3 Phase
+    B, `FO_CREDIT_SELF`, one function `ov_moves_scope`): for a partner with a `[finisher]` table and no lend recorded,
+    `content_finisher_lend_one` lends it its own id L for the call, `EQUIPPED_MOVES[3]` holding the stand_in reads L
+    during it (and goes back to the stand_in after, the original's own sub-state-3 write of L included), the original
+    runs, the rows are restored. Nothing lives past the call, so a frame boundary (savestate, rewind, netplay) sees the
+    rows at rest. The recorded-lend check keeps a fight's lend whole and makes the nested call (the view calls the
+    text in `MENU_STATE` 0 and 9) a pass-through, so today only `moves_view` lends. Any other partner declines.
+    `tools/verify_finishers.py tech_screen`.
   With no packs every Tech screen call is the stock body's except those two, and `tools/verify_moves.py parity`
   compares their frames against a build whose bodies are stock.
 - The move list (`dw_moves.h`): `dw_move_count()`, `dw_move_get(i)`, `DwMove {key, name, icon, battle_ok}`. Indices

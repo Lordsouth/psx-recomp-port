@@ -50,10 +50,17 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
           no fighter's list, each effect slot holds its own pack's bytes, Vermilimon's finisher effect, row and name are
           the disc's, and after the win every row is the disc's and both finisher bytes their stand_ins.
 
+  tech_screen  The lend species as partner on the field, its Tech tab opened (no fight): each draw call lends its own id
+          for the call only (content.finisher.lend and .restore move), so between frames and after the screen every
+          row is the disc's, the record clear and EQUIPPED_MOVES[3] the stand_in (0 written there before). With a
+          lend recorded (as a fight's) the screen lends nothing and leaves the record and rows as they are, and the
+          stock code draws the stand_in's row; with that row and name written with the declared ones it draws the
+          reference. The pack screen's box equals the reference pixel for pixel and differs from the stand_in's.
+
   Each launch takes the next port up from --port. state.toml is restored and mods/packs removed in a finally.
 
-  py -3.12 tools/verify_finishers.py lend|lend_std|lend_vs|lend_two --build <abs build-debug> --seed <card dir>
-      --port 14000 [--cold]
+  py -3.12 tools/verify_finishers.py lend|lend_std|lend_vs|lend_two|tech_screen --build <abs build-debug>
+      --seed <card dir> --port 14000 [--cold]
 """
 import argparse
 import hashlib
@@ -619,6 +626,123 @@ def two_run(a, sa, sb, disc, pack):
     return finish(r, "lend_two")
 
 
+TRI, MENU_STATE, DIGIMON_TAB, MENU_CURSOR = 0x80134D30, 0x80134D34, 0x80134D36, 0x80123E8C   # verify_chart
+EQUIPPED = 0x80134234                          # EQUIPPED_MOVES[4]: [3] is the Tech tab's finisher row
+BOX = (10, 31, 310, 221)                       # the Digimon menu's box (createMenuBox 1: -0x96, -0x59, 300 x 0xBE)
+
+
+def tech_frames(r, name):
+    """The distinct crops of the Digimon menu's box over the last 24 frames of the display ring: {sha1: png}."""
+    from verify_chart import png_pixels
+    r.g.advance(40)
+    f0, got = r.g.d.frame(), {}
+    for k in range(2, 26):
+        p = os.path.join(r.out, "%s_%02d.png" % (name, k))
+        try:
+            r.g.d.cmd("display_ring_get", frame=f0 - k, path=p)
+        except Exception:
+            continue
+        w, h, px = png_pixels(p)
+        x0, y0, x1, y1 = (BOX[0] * w // 320, BOX[1] * h // 240, BOX[2] * w // 320, BOX[3] * h // 240)
+        crop = b"".join(px[(y * w + x0) * 3:(y * w + x1) * 3] for y in range(y0, y1))
+        got.setdefault(hashlib.sha1(crop).hexdigest(), p)
+    return got
+
+
+def tech_open(r):
+    """The field menu's Digimon item, then the Tech tab: -> the tab drew (MENU_STATE 1)."""
+    g, i16 = r.g, lambda at: struct.unpack("<h", r.g.d.read(at, 2))[0]
+    g.route("4:triangle,40:none")
+    for _ in range(8):
+        if i16(MENU_CURSOR) == 2:
+            break
+        g.route("4:right,20:none")
+    g.route("4:cross,40:none")
+    g.route("4:right,40:none")
+    return r.f.wait_for(lambda: r.g.d.read(MENU_STATE, 1)[0] == 1 and r.g.d.read(DIGIMON_TAB, 1)[0] == 1, 10)
+
+
+def tech_close(r):
+    for _ in range(5):
+        r.g.route("4:triangle,40:none")
+        if r.g.tamer_state == 0:
+            return True
+    return False
+
+
+def tech_run(a, s, disc, pack):
+    """tech_screen: the pack partner's Tech tab shows its own finisher's name and numbers, pixel for pixel as the stock
+    code draws them from a stock row holding them; the rows are pristine around every frame and after."""
+    r = launch(a, "finishers_tech", pack)
+    g, check = r.g, r.check
+    try:
+        got = partner_of(r, s, disc)
+        if not got:
+            return finish(r, "tech_screen")
+        fn, v, _regular, _fin_anim = got
+        sid = s["stand_in"]
+        fn.at_rest("at rest")
+        g.d.write_bytes(bytes([0]), EQUIPPED + 3)       # what the card left there: the screen sets it (sub-state 3)
+        c0 = fn.counters("content.")
+        # 1. The scope: the partner's own finisher, lent for each call only.
+        check(tech_open(r), "the Tech tab is open (MENU_STATE 1)")
+        mine = tech_frames(r, "tech_pack")
+        c1 = fn.counters("content.")
+        moved = {k: c1.get(k, 0) - c0.get(k, 0) for k in ("content.finisher.lend", "content.finisher.restore",
+                                                         "content.moves.finisher_scope")}
+        check(all(moved.values()), "the open tab lends and restores at each call (%s)" % moved)
+        check(g.d.read(EQUIPPED + 3, 1)[0] == sid, "open: EQUIPPED_MOVES[3] is the stand_in %d between frames (%d)"
+              % (sid, g.d.read(EQUIPPED + 3, 1)[0]))
+        fn.at_rest("open, between frames")
+        check(tech_close(r), "the menu closed")
+        check(g.d.read(EQUIPPED + 3, 1)[0] == sid, "closed: EQUIPPED_MOVES[3] is the stand_in %d (%d)"
+              % (sid, g.d.read(EQUIPPED + 3, 1)[0]))
+        fn.at_rest("after the screen")
+        # 2. A lend recorded (as a fight's): the scope declines, the stock code draws the stand_in's own row.
+        fake = bytes([0x6F, 0xFF, 0, 0])
+        g.d.write_bytes(fake, LEND)
+        c0 = fn.counters("content.")
+        check(tech_open(r), "with a lend recorded: the Tech tab is open")
+        stock = tech_frames(r, "tech_stock")
+        check(tech_close(r), "the menu closed")
+        # 3. The same, the stand_in's stock row and name written with the declared ones: the reference.
+        name_at = LEND + 16 + 60                       # the 4th name row, which the scope's single lend never writes
+        g.d.write_bytes(s["name"] + b"\0", name_at)
+        g.d.write_bytes(s["row"], MOVE_DATA + 16 * sid)
+        g.d.write_bytes(struct.pack("<I", name_at), MOVE_NAMES + 4 * sid)
+        check(tech_open(r), "with a lend recorded and row %d written: the Tech tab is open" % sid)
+        ref = tech_frames(r, "tech_reference")
+        check(tech_close(r), "the menu closed")
+        c1 = fn.counters("content.")
+        moved = {k: c1.get(k, 0) - c0.get(k, 0) for k in ("content.finisher.lend", "content.finisher.restore",
+                                                         "content.moves.finisher_scope")}
+        check(not any(moved.values()) and g.d.read(LEND, 16) == fake + bytes(12) and
+              g.d.read(MOVE_DATA + 16 * sid, 16) == s["row"],
+              "a recorded lend survives the screen: nothing lent or restored, the record and row %d as written (%s)"
+              % (sid, moved))
+        print("MEASURE frames: pack %s, stock %s, reference %s" % (sorted(mine.values()), sorted(stock.values()),
+                                                                 sorted(ref.values())), flush=True)
+        check(mine and set(mine) == set(ref), "the Tech tab shows the declared name, power, range and status: its box "
+              "equals the stock code's drawing of a row holding them (%d / %d frames)" % (len(mine), len(ref)))
+        check(stock and not set(stock) & set(ref), "the reference differs from the stand_in's own row (%d frames)"
+              % len(stock))
+        # 4. Rows back, record clear; the scope once more, then every row at rest.
+        g.d.write_bytes(fn.pristine[0][16 * sid:16 * sid + 16], MOVE_DATA + 16 * sid)
+        g.d.write_bytes(fn.pristine[1][4 * sid:4 * sid + 4], MOVE_NAMES + 4 * sid)
+        g.d.write_bytes(bytes(16), LEND)
+        check(tech_open(r), "the Tech tab is open again")
+        again = tech_frames(r, "tech_again")
+        check(set(again) == set(mine), "it draws as the first time (%d frames)" % len(again))
+        check(tech_close(r), "the menu closed")
+        check(g.d.read(EQUIPPED + 3, 1)[0] == sid, "closed: EQUIPPED_MOVES[3] is the stand_in %d" % sid)
+        fn.at_rest("at the end")
+        dead = r.alive()
+        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "tech_screen")
+
+
 def species_for(a, mode):
     """lend's species (A); lend_two also B: the lowest other 1.5 id whose finisher is another 1.5-only row."""
     from dw_tables import DEFAULT_BIN, Disc
@@ -652,7 +776,7 @@ def md5(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("lend", "lend_std", "lend_vs", "lend_two"))
+    ap.add_argument("mode", choices=("lend", "lend_std", "lend_vs", "lend_two", "tech_screen"))
     ap.add_argument("--port", type=int, default=14000)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -664,7 +788,7 @@ def main():
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
         return {"lend": lend, "lend_std": new_mode(std_run), "lend_vs": new_mode(vs_run),
-                "lend_two": new_mode(two_run)}[a.mode](a)
+                "lend_two": new_mode(two_run), "tech_screen": new_mode(tech_run)}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

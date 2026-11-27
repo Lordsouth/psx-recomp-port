@@ -148,6 +148,17 @@ void content_finisher_lend(const int* types, int count) {
     if (n) psx_mod_counter_add("content.finisher.lend", (uint32_t)n);
 }
 
+int content_finisher_lend_one(int t, int* stand_in) {
+    if (!active()) return 0;
+    const ContentFinisher* f = spec_of(t);
+    if (!f || !finisher_byte(t)) return 0;
+    for (uint32_t i = 0; i < 16; i += 4)
+        if (psx_mod_read_word(LEND + i)) return 0;  /* a live lend */
+    content_finisher_lend(&t, 1);
+    *stand_in = f->stand_in;
+    return psx_mod_read_byte(LEND);
+}
+
 bool content_finisher_effect(int efe_id, uint32_t buf) try {
     if (!active()) return false;
     for (uint32_t i = 0; i < MAX_LENDS; ++i) {

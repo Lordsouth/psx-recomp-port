@@ -2135,6 +2135,13 @@ before this one.
   read from frames]. `PLAYTIME_FRAMES` keeps counting with the Tech grid up, about one tick per 3 display frames
   (the 20 Hz tick), so the learned icons' blink (`% 20 < 10`, `renderDigimonMoveBox`) runs there [run 2026-11-25,
   Save Anywhere on, no other mods].
+- **The finisher row.** The Tech tab's lower panel is `EQUIPPED_MOVES[3]` (`0x80134237`): `drawDigimonMovesText`'s
+  sub-state 3 sets it to `entityGetTechFromAnim(partner, base.moves[3])` and draws `MOVE_NAMES[it]` into the text
+  area once as the tab opens (`src/main/game_menu.c:4098-4105`); `renderDigimonMovesView`'s `MENU_STATE` 1 draws
+  `MOVE_DATA[it]`'s power, range and status every frame (`:2802-2825`). `drawDigimonMovesText` is called only from
+  `renderDigimonMovesView` (`MENU_STATE` 0 and 9) [decomp]. The menu opens only on the field: `addGameMenu` is called
+  from `tamerTickWalkingState` and the inventory at `GAME_STATE` 0, and `startBattle` sets `GAME_STATE` 1 and calls
+  `closeTriangleMenu` before the fight (`src/main/tamer.c:510-528, 837-841`; `src/main/inventory.c:386-389`) [decomp].
 - **1.5 adds a page label**, "Page n", under the "Techs" heading at the left (text at (18, 119)-(61, 129), in the
   heading's yellow); while selected the grid frame goes away and the label blinks white and yellow [run, read from
   frames]. Left from column 1 puts the cursor on it: `MOVE_SELECT_BOX` reads (-71, 166), and the row it came from is

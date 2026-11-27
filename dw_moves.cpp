@@ -15,6 +15,9 @@
  *     (dw.core leaves their bodies unpatched: gen_content_core.py EXCLUDE): page 1 repeats the stock body's calls in
  *     stock order over the arena's row, so with no packs and the roster off the frames are the stock ones
  *     (tools/verify_moves.py parity).
+ *   - drawDigimonMovesText and renderDigimonMovesView (:4048, :2752) are wraps: a partner with a [finisher] table
+ *     has its own finisher's name and numbers lent for the call (Part 3 Phase B; ov_moves_scope below); any other
+ *     partner declines.
  *
  * THE MOVE LIST (dw_moves.h). The stock techniques 0x00-0x39 by key (the registry's stock catalog), then the moves
  * a later part adds, from index 64 (DW_MOVE_FIRST_EXTRA): 0x3A-0x3F hold no move, so learnedMoves' bits 58-63 stay
@@ -44,6 +47,7 @@
  * the chart's are. hasMove and learnMove on an id past 63 are charged their stock bodies' straight-line length. */
 #include "dw_moves.h"
 
+#include "content/content_finisher.h"
 #include "content/content_registry.h"
 #include "content/content_text.h"
 #include "content/dw_content_layout.inc"
@@ -69,6 +73,8 @@ const ContentRegistry* dw_content_registry();  /* dw_content.cpp: null while dw.
 #define FN_TECH_BOX 0x800BFCB4u       /* renderDigimonMoveBox */
 #define FN_HAS_MOVE 0x800E5EB4u       /* hasMove */
 #define FN_LEARN_MOVE 0x800E5F14u     /* learnMove */
+#define FN_MOVES_TEXT 0x800BF20Cu     /* drawDigimonMovesText (wrapped) */
+#define FN_MOVES_VIEW 0x800BC2E0u     /* renderDigimonMovesView (wrapped) */
 
 namespace {
 /* ---- the game (USA executable; decomp config/us/symbols.txt) ------------------------------------------------- */
@@ -532,6 +538,31 @@ int ov_tick(CPUState* cpu) {
     return 1;
 }
 
+/* ---- drawDigimonMovesText, renderDigimonMovesView (game_menu.c:4048, :2752): a pack finisher's row ------------ */
+/* The Tech tab's finisher row is EQUIPPED_MOVES[3]: drawDigimonMovesText's sub-state 3 sets it from the partner's
+ * finisher animation (entityGetTechFromAnim, the arena's move list) and draws MOVE_NAMES[it] into the text area;
+ * renderDigimonMovesView's state 1 draws MOVE_DATA[it]'s power, range and status every frame. Outside fights a pack
+ * finisher is its stand_in there (content_finisher.h), so the wrap lends the partner its own id L for the call
+ * (Ruling R1): EQUIPPED_MOVES[3] holding the stand_in is L during it, the original runs, then L goes back to the
+ * stand_in (sub-state 3's own write of L included) and the rows are restored. Nothing outlives the call, so savestates,
+ * rewind and netplay see the rows at rest. A partner without a [finisher] table, or a lend already recorded (a fight's;
+ * renderDigimonMovesView's scope around its own drawDigimonMovesText call), declines: the stock body runs untouched.
+ * The menu opens only on the field (GAME_STATE 0, tamerTickWalkingState) and startBattle closes it first, so no fight
+ * lend is live here today. */
+int ov_moves_scope(CPUState* cpu) {
+    if (!ready()) return 0;
+    int stand_in = -1;
+    const int L = content_finisher_lend_one((int)psx_mod_read_word(PARTNER), &stand_in);
+    if (!L) return 0;
+    count("content.moves.finisher_scope");
+    const uint32_t EQ3 = EQUIPPED + 3;
+    if (psx_mod_read_byte(EQ3) == stand_in) psx_mod_write_byte(EQ3, (uint8_t)L);
+    func_override_call_original(cpu);
+    if (psx_mod_read_byte(EQ3) == L) psx_mod_write_byte(EQ3, (uint8_t)stand_in);
+    content_finisher_restore();
+    return 1;
+}
+
 /* ---- the oracle (`content moves oracle`): the stock bodies against the replacements --------------------------- */
 std::mutex g_oracle_mu;
 int g_oracle_queued = 0;  /* 1: the whole oracle; 2: ids past 63 only (a test build with fakes, `moves past63`) */
@@ -762,4 +793,11 @@ PSX_MOD_CONSTRUCTOR(dw_moves_register) {
     psx_mod_register_function_override("dw.content:tech_box", FN_TECH_BOX, ov_box, g_box, 4, FO_CREDIT_SELF);
     psx_mod_register_function_override("dw.content:has_move", FN_HAS_MOVE, ov_has, g_has, 4, HAS_CYCLES);
     psx_mod_register_function_override("dw.content:learn_move", FN_LEARN_MOVE, ov_learn, g_learn, 4, LEARN_CYCLES);
+    /* Wraps (the original runs through func_override_call_original): FO_CREDIT_SELF. */
+    static const uint32_t g_moves_text[] = {0x27BDFFE0u, 0xAFBF0010u, 0x278287BCu, 0x84450000u};
+    static const uint32_t g_moves_view[] = {0x27BDFFC0u, 0xAFBF003Cu, 0xAFB40038u, 0xAFB30034u};
+    psx_mod_register_function_override("dw.content:moves_text", FN_MOVES_TEXT, ov_moves_scope, g_moves_text, 4,
+                                       FO_CREDIT_SELF);
+    psx_mod_register_function_override("dw.content:moves_view", FN_MOVES_VIEW, ov_moves_scope, g_moves_view, 4,
+                                       FO_CREDIT_SELF);
 }
