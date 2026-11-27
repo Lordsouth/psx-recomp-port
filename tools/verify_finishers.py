@@ -32,7 +32,9 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
           Then a second launch, the same Digimon with no [finisher]: no content.finisher counter moves and the rows
           stay the disc's through a fight.
   --cold  the whole mode with native overlay code off (overlay_native_off).
-  The modes below are warm (native overlay code on) and check each fight's hook calls: none interpreted.
+  The modes below run with native overlay code on and check that each fight's hooks fired. lend_two and lend_std's
+  round 2 also check that no hook call was interpreted; lend_std's round 1 and the versus match run a newly loaded
+  overlay, so only that each hook fired is checked there (the warm/cold judge proper is lend's).
   lend_std  The same species through a Grade D cup (entered as verify_cups' poke writes it): rounds 1 and 2 each lend
           once and restore twice (the lend's own restore and the round's end), the record, row, name and effect slot as
           in lend, the opponent's own finisher effect stock, the rows the disc's between rounds and after the cup; in
@@ -395,12 +397,15 @@ def std_run(a, s, disc, pack):
                     casts, hits = fn.finisher_hit(fin_anim, timeout=60, fill=True)
                     check(casts >= 1 and hits >= 1, "%s: the finisher (animation 0x%X) played and the opponent's HP "
                           "fell after it started (%d casts, %d damage events)" % (label, fin_anim, casts, hits))
-                while f.gstate() == 4:                   # won: the opponent to 1 HP (verify_cups' poke)
+                end = time.time() + 120
+                while f.gstate() == 4 and time.time() < end:   # won: the opponent to 1 HP (verify_cups' poke)
                     for p in fn.foes():
                         if struct.unpack("<h", g.d.read(p + 0x4C, 2))[0] > 1:
                             g.d.write_bytes(struct.pack("<h", 1), p + 0x4C)
                     g.d.write_bytes(struct.pack("<h", 9999), PARTNER_MAX_HP + 4)
                     time.sleep(0.25)
+                if not check(f.gstate() != 4, "%s: the match ended within 120 s" % label):
+                    break
                 if n <= 2:
                     d = deltas(fn, c0)
                     check(d["restore"] == 2, "%s: restored twice, at the lend and at the round's end (%s)" % (label, d))

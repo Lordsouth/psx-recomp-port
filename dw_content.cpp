@@ -364,8 +364,9 @@ bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::v
 }
 
 /* A [finisher] table among f stands as its stand_in id in the move list outside fights (content_finisher.h): f's
- * "finisher" then points at *hold, that id. all: the Digimon's fields the table is resolved with (effect_type's default),
- * key: its entry's (a stock Digimon's own finisher is the default). False with *why when it cannot be resolved. */
+ * "finisher" then points at *hold, that id. all: the Digimon's fields the table is resolved with (effect_type's
+ * default), key: its entry's (a stock Digimon's own finisher is the default). False with *why when it cannot be
+ * resolved. */
 bool finisher_at_rest(Fields& f, const Fields& all, ContentValue* hold, std::string* why, const std::string& key = "") {
     const ContentValue* v = field(f, "finisher");
     if (!v || !v->is_table()) return true;

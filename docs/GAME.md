@@ -2000,8 +2000,8 @@ same place and load their move effects the same way:
 - **The end.** Every result passes one teardown: `BTL_removeCombatObjects`, `STD_removeCombatObjects` from
   `STD_deinitializeCombat` for each round's win, loss or draw (`src/std/std_main.c:4531-4532`), and
   `VS__deinitializeStatusEffects` from `VS__deinitializeCombat` for all three versus results
-  (`src/vs/vs_combat.c:1267-1268`, `:2474-2512`; main executable 0x800F4AA8 in the USA build). `GAME_STATE` is 4 during a tournament or versus match
-  (`src/std/std_main.c:4035`, `src/vs/vs_combat.c:868`).
+  (`src/vs/vs_combat.c:1267-1268`, `:2474-2512`; main executable 0x800F4AA8 in the USA build). `GAME_STATE` is 4
+  during a tournament or versus match (`src/std/std_main.c:4035`, `src/vs/vs_combat.c:868`).
 - **Finishers.** A tournament opponent's `moves[3]` is the first entry 0x3A-0x70 of its move list
   (`src/std/std_setup.c:391-397`), so its finisher effect is in the list. The player fires the finisher with input
   0x80 while `fighter[0].finisherProgress` equals `finisherGoal` (FighterData +0x1A and +0x18), in a tournament

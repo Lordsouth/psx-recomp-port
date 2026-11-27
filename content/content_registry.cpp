@@ -877,9 +877,9 @@ int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, Con
         out->stand_in_from = "effect_type's";
         if (st.digimon.empty()) return 1;  /* no catalog: unknown */
     } else if (!key.compare(0, DIGI.size(), DIGI)) {
+        if (st.digimon.empty()) return 1;  /* no catalog: unknown */
         const auto it = std::find(st.digimon.begin(), st.digimon.end(), key.substr(DIGI.size()));
-        if (it == st.digimon.end()) return 1;  /* no catalog: unknown */
-        d = (int)(it - st.digimon.begin());
+        d = it == st.digimon.end() ? -1 : (int)(it - st.digimon.begin());
         who = "the stock Digimon itself ('" + key + "')";
         out->stand_in_from = "its own";
     } else if (const ContentValue* m = content_field(f, "model")) {
