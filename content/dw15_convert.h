@@ -23,6 +23,8 @@ struct Dw15Inputs {
 std::string dw15_pack_state(const std::filesystem::path& out_dir);
 
 /* Checks both hashes against the constants before reading a sector. Fresh: writes nothing, returns true.
+ * out_dir, "<out_dir>.tmp" and "<out_dir>.old" must each be absent, an empty folder or a folder whose pack.toml says
+ * [generated] by = "dw15_convert"; anything else is refused, naming it, with nothing touched.
  * Otherwise builds the pack in "<out_dir>.tmp", then swaps it in (old to "<out_dir>.old", tmp to out_dir, old
  * removed). On any failure nothing at out_dir changes and the temp folder is removed. progress gets 0..1 as the
  * species are read; returning false cancels (an error). */

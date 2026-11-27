@@ -2375,7 +2375,9 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   feature). A fresh folder (`dw15_pack_state`) is returned as it is. Otherwise it opens 1.5's sectors with
   `mod_runtime_open_patched_disc("dw.1_5", "dw15", disc)` (§8, "A package's patched disc"), checks both hashes, and runs
   `dw15_convert`, which writes `<folder>.tmp` and swaps it in (the old folder moved to `.old` and removed): a failure
-  leaves the folder as it was and the commit is refused with "1.5 Digimon: <cause>". `DW15_CONVERT_FAULT=<lba>` fails
+  leaves the folder as it was. It replaces or clears the folder, `.tmp` and `.old` only when each is absent, an empty
+  folder or a dw15 pack (its `pack.toml` says `[generated] by = "dw15_convert"`); anything else is refused, naming the
+  path, with nothing touched. Either refuses the commit with "1.5 Digimon: <cause>". `DW15_CONVERT_FAULT=<lba>` fails
   the 1.5 reader at that sector (a test seam, always compiled). Activation reads the folder with
   `psx_mod_resource_path("dw.dw15digimon", "dw15-digimon", "generated")`, 0 while the feature is off. The **probe**
   (the cached-prepare path) answers only from a fresh folder and never opens the patched disc, but only worker-safe
