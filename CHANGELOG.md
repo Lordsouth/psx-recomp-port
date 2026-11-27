@@ -11,13 +11,31 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ## Unreleased
 
+**New: Digimon World 1.5's Digimon in the original game.** Tick **"1.5 Digimon (built
+from your disc)"** in the launcher (Roster) and its 42 new Digimon join the original
+game as a content pack, beside the Expanded Roster and every other pack. The pack is
+built on your machine at Play, from your own disc and the 1.5 patch the app already
+ships, into `mods/generated/dw15/`, and rebuilt by itself if a file in it changes;
+nothing from either game is in the download. They evolve (their new Fresh lines
+included), draw with their own models and fight. Not there yet: signature finishers
+(a Digimon whose 1.5 finisher is new uses a stock one for now), 24 voices of their own
+(those Digimon are silent for now) and 1.5's sleep animation (two sleep in their stock
+pose). The toggle and the full Digimon World 1.5 cannot be on together. Unticked,
+nothing changes: no pack, the same save-state slots.
+
+- **A pack Digimon can have a model of its own.** A model file now draws, with its
+  bones (`skeleton`), and its moves hit (`effect_type`); see docs/CONTENT.md.
+- **Hooked overlay code runs natively again.** Overlay code holding a function that a
+  mod hooks at its exit or replaces could not be compiled for a while, so it stayed
+  interpreted (slower); it is compiled again.
+
 **New: content packs (the foundation).** New Digimon can now be added from plain
 folders, with no code: put a pack in `mods/packs/` in your game folder and it loads
 when the game starts. A pack Digimon is a real species in the game: the game's own
 evolution rules can choose it (and it evolves on into stock Digimon), it fights with
 its moves and finisher, it is named and drawn on the field and in battle, and it
-saves. It borrows a stock Digimon's model, texture and voice by name; models of its
-own come later. With no packs, the game plays exactly as before, with or without the
+saves. It borrows a stock Digimon's model, texture and voice by name, or has a model
+of its own. With no packs, the game plays exactly as before, with or without the
 Expanded Roster. The modders' tool `content_check` checks a pack with the game's own
 loader and makes a template to start from; [docs/CONTENT.md](docs/CONTENT.md) is the
 full guide. Not on Digimon
@@ -41,14 +59,14 @@ World 1.5: the content system steps aside while 1.5 is ticked.
   or add, remove or change a pack, and the slots saved before are not offered until
   the same selection is back.
 - **Known limits.** A pack Digimon's battle banner shows the name of the Digimon
-  whose model it borrows (the banner draws katakana, not letters). A model file of
-  its own is loaded but not drawn yet. A Digimon can use only as many moves as its
+  whose model it borrows (the banner draws katakana, not letters); one with a model
+  file of its own has an empty banner. A Digimon can use only as many moves as its
   model has animations for (on a borrowed model, the lender's count): the port drops
   the moves past that, keeps the finisher, and warns, and `content_check --disc`
   warns the same. A refused save-state slot says only "Load failed slot N", not why.
 - In Versus mode, a Battle Mode registration of a pack Digimon fights as itself (its
   pack installed), with the lender's portrait, Expanded Roster on or off.
-- A pack's Fresh Digimon now evolves, into its first evolution target (as Digimon
+- **A pack's Fresh Digimon now evolves**, into its first evolution target (as Digimon
   World 1.5 does), and the Evolution Guide names that target. Before, it could turn
   into Botamon or not evolve at all.
 

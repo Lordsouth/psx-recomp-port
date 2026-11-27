@@ -79,6 +79,7 @@ others. A folder in a pack that is not a content type (`notes/`, `art-sources/`)
 | `[[depends]]` | no | One table per pack this one needs: `id`, an optional `version` range such as `">=1.0.0, <2.0.0"` (comma means "and"), and `optional = true` to use the pack when present but never refuse without it. Up to 64. |
 | `load_after` | no | Pack ids to load before this one when they are present. A hint, not a dependency. |
 | `[override."<key>"]` | no | Fields to change on content another pack or the stock game defines (see Overrides). |
+| `[generated]` | no | Written by a converter, never by hand (Generated packs, below): `by` (the converter, `dw15_convert`), `converter_version`, and `source_sha256` and `target_sha256` (the two disc images it read). |
 
 Two packs with the same `id` are both reported, by folder, and neither loads.
 
@@ -109,6 +110,35 @@ refused before its content is reached (dependencies, these limits).
 **A file name that is not valid Unicode** (Windows allows a lone UTF-16 surrogate) refuses its own pack only:
 `odd: a file name is not valid Unicode (bad\uD800.txt); nothing in it is read`. The fingerprint hashes it under the
 same escaped name.
+
+### Generated packs — built in Part 3
+
+A converter can write a pack on your machine, from your own disc. The first is the launcher's **"1.5 Digimon (built
+from your disc)"** (Roster group; its own package, `dw.dw15digimon`). Ticked, it builds Digimon World 1.5's 42 new
+Digimon at Play, from your disc and the 1.5 patch the app ships, into **`mods/generated/dw15/`** as pack `dw15`. The
+game loads it beside `mods/packs/` and every other mod. Nothing from either game ships with the app.
+
+- **When it is built.** At Play, before the game fingerprints its mods, and only when the folder is missing or stale:
+  its `[generated]` table names another converter version or other images, or a file differs from what
+  `generated.sha256` lists (a changed byte, a missing file, a stray file). The whole folder is then rebuilt. A build
+  that fails leaves the folder as it was and the launch is refused with the reason.
+- **To edit it, copy it into `mods/packs/` under another id:** change `id` in `pack.toml`, change every `dw15:` key
+  in the Digimon files (`from`, `into`, `previous_form`) to the new id, and delete the `[generated]` table and
+  `generated.sha256`. A `dw15:` key left in the copy names the generated pack: with the toggle off that folder is
+  refused (the key does not resolve), with it on the copy evolves into the generated Digimon. The generated folder is
+  output: an edit there is undone at the next Play. The copy's keys are its own (`<id>:digimon/<name>`), so saves keyed
+  to `dw15` still need the toggle.
+- **The duplicate-id rule applies.** A pack in `mods/packs/` with the id `dw15` is refused together with the generated
+  one, and the mod report names both folders (`mine` and `generated/dw15`).
+- **Unticked,** the folder is neither loaded nor fingerprinted, and nothing is deleted: save-state slots and the
+  netplay pack check are as they were before it was ticked.
+- **Digimon World 1.5 itself (`dw.1_5`)** and the toggle cannot both be on: ticking one unticks the other.
+- **Keys** are the 1.5 name, lowercased, with everything but `a-z` and `0-9` removed. Two converted Digimon with the
+  same name: the higher 1.5 id gets `_<id>`.
+- **Not reproduced yet:** signature finishers (a Digimon whose 1.5 finisher is new uses its effect type's stock
+  finisher for now), the 24 voices of their own (those Digimon are silent for now; the others share a stock voice),
+  and 1.5's sleep animation (two of them sleep in their stock pose). Later Part 3 phases add them, and the pack is
+  rebuilt by itself (`converter_version`).
 
 ## Keys — built in Part 1
 
@@ -273,7 +303,9 @@ and names the part of the work that reads it.
 | `stats` | no | `hp`, `mp` 1-9999; `off`, `def`, `speed`, `brains` 1-999 | Not a stock table. Part 4 reads it for eggs and starters. The caps are the game's (`EVL_clampBaseStats`, `src/evl/evl.c:1534-1554`). |
 | `moves` | yes | 1-16 move keys or stock moves 0-121 | `DigimonPara.moves[16]` (`params.h:30`). Stock moves are `MOVE_DATA`'s 122 rows (`src/main/item.c:124`). |
 | `finisher` | no | move key or stock finisher 58-112 (0x3A-0x70) | The last entry of the same `moves[16]` row. In every stock row that has a finisher, it is the last entry (92 rows, read from the game). `moves` plus the finisher can be 16 at most. |
-| `model` | yes | `.mmd` file of at most 100,352 B (0x18800), or `stock:model/<name>` | What `loadMMD` (0x800A1F68) and the evolution scene's `loadMMDAsync` read. A file must fit the partner buffer, or the folder is refused. A stock model also lends its skeleton and the battle screens' rows (Assets, below). |
+| `model` | yes | `.mmd` file of at most 100,352 B (0x18800), or `stock:model/<name>` | What `loadMMD` (0x800A1F68) and the evolution scene's `loadMMDAsync` read. A file must fit the partner buffer, or the folder is refused. A file draws with its `skeleton`; a stock model lends its own skeleton and the battle screens' rows (Assets, below). |
+| `skeleton` | no | 1-34 `[object, parent]` pairs | Only beside a model file (a stock model lends its own: writing one there is an error). `DIGIMON_SKELETONS[type]`, one `{s8 object, s8 parent}` per bone (`include/dw/model.h:10-13`), read by `initializeDigimonObject` (`src/main/model.c:2800`) when the Digimon becomes the partner or appears on a map; the bone count goes to `DigimonPara.boneCount` (`params.h:22`). Each object is -1 (no mesh) or one of the model's TMD objects, each parent -1 (the root) or an earlier bone. 34 bones at most: the partner's `PARTNER_POSITION_DATA` slots. A model file without one is served but not drawn, and `content_check` and the mod report warn. |
+| `effect_type` | no | `stock:digimon/<name>`, or a stock id 0-176 | The stock Digimon whose effect tables its moves use: what `getOriginalType` (0x800D9A3C, `src/main/effect_common.c:320`) answers for it, stock's answer for that Digimon. A move hits only when that type is on the move's effect list (GAME.md §11.2). Omitted: its model lender's; a model file has none, so its moves animate but never hit, and `content_check` warns. Must be a stock Digimon: the effect tables are on the disc. |
 | `texture` | yes | `.tim` file that is one ALLTIM row, or `stock:texture/<name>` | Its row of ALLTIM, as `loadDigimonTexture` (0x800A1D40) reads it: 9 sectors. A file must be a 4-bit TIM with a 16-colour CLUT of 1-16 rows and an image of at most 256 x 128 pixels (64 x 128 in VRAM halfwords), 18,432 B at most, as every stock row is; anything else refuses the folder. |
 | `voice` | no | a file or `stock:voice/<name>` | Its voice: a stock key gives it that Digimon's battle voice (`VBALL_SOUND`) and, as a partner, its field voice (VLALL, which the game picks per species for types 1-65 and gives every other species chunk 15, GAME.md §11.1). With none, it makes no sound. A voice file of its own comes with part 3: until then it is reported as not applied yet. |
 | `egg`, `starter` | no | true/false | Not a stock table. Part 4 reads them: it can hatch from an egg, or be a new game's partner. |
@@ -387,10 +419,11 @@ that moment (Slots, below). Up to 32 pack candidates are considered for one Digi
 mod report says when a Digimon has more. Things to know:
 
 - **A Fresh Digimon is never scored.** The four stock Freshes keep the game's fixed rule (Botamon into Koromon and
-  so on), so naming a stock Fresh in `from` has no effect (the Evolution Guide does not list it either). A pack Fresh evolves into its first candidate: its stock
-  `into` targets first, in order, then its pack `into` targets and every Digimon whose `from` names it, in key order
-  (Digimon World 1.5's rule: the first entry of its path). A pack target is given a slot at that moment. A pack Fresh
-  with no candidate does not evolve.
+  so on): naming a stock Fresh in a pack Digimon's `from` has no effect, and neither does an override's `into` on a
+  stock Fresh (the Evolution Guide lists neither). A pack Fresh evolves into its first candidate: its stock `into`
+  targets first, in order, then its pack `into` targets and every Digimon whose `from` names it, in key order (Digimon
+  World 1.5's rule: the first entry of its path). A pack target is given a slot at that moment. A pack Fresh with no
+  candidate does not evolve.
 - **A tie keeps the earlier candidate.** The In-Training chooser takes the highest score, so a pack candidate must
   score more than every stock target. The Rookie and Champion choosers compare the mean of the stats each qualifying
   candidate asks for, as the game does.
@@ -435,8 +468,9 @@ own finisher); eggs and starters (part 4).
 - `content_check` and the game's loader check the files against the game's limits: a `model` file must fit the
   partner buffer (8 B to 100,352 B), and a `texture` file must be one ALLTIM row (the `texture` row of the field table). One
   that does not refuses the folder: `my.pack/digimon/x/digimon.toml:texture: 'texture.tim' is not one ALLTIM row: its
-  CLUT is not 16 colours by 1 to 16 rows`. *Not checked yet:* the evolution scene's scratch (GAME.md), and the
-  64-bone cap of a model file's skeleton, which a file cannot give yet (below).
+  CLUT is not 16 colours by 1 to 16 rows`. A `skeleton` beside a model file is checked
+  against it: 1 to 34 bones, each object one of the file's TMD objects, each parent an earlier bone. *Not checked yet:*
+  the evolution scene's scratch (GAME.md).
 - **How the game gets them (Part 1).** Nothing is copied when a Digimon is given a slot. When the game reads its model
   or texture, the read is answered from the pack's file, or from the game's own file a stock key names, read from the
   player's disc. A stock Digimon's reads are never touched.
@@ -452,13 +486,13 @@ own finisher); eggs and starters (part 4).
   without a disc it cannot read the models and does not check it.
 - **What a stock model lends.** `stock:model/<name>` lends the model of the lowest stock id that uses that file, and with
   it that Digimon's skeleton, its battle-banner name and cup bracket icon (the bracket rows), its versus portrait with
-  the Expanded Roster on, and the type its moves' effects play as (`getOriginalType`). The banner cannot spell a pack
-  name: the game draws katakana there and counts half the letters of the name (GAME.md §15.5).
-- **A model file of its own** loads, with a warning from `content_check` and in the mod report, and the game is
-  served its bytes, but drawing it is **not supported until part 3**: there is no field for a skeleton yet, so such a
-  Digimon gets no bones (an empty skeleton). That it becomes the partner through an evolution without crashing was run
-  (`model_file`); how it looks was not judged. Its banner, icon and effect type are empty, icon 1 and none. Use a
-  `stock:model/` key: that is the supported route in Part 1.
+  the Expanded Roster on, and the type its moves' effects play as (`getOriginalType`; `effect_type` replaces it). The
+  banner cannot spell a pack name: the game draws katakana there and counts half the letters of the name (GAME.md
+  §15.5).
+- **A model file of its own draws** (Part 3) with its `skeleton`, and its moves hit through `effect_type`; the example
+  under "A Digimon with a model of its own" below has both. Without a `skeleton` it is served but not drawn (no
+  bones), and without an `effect_type` its moves animate but never hit; `content_check` and the mod report warn about
+  each. Its battle-banner name is empty and its cup bracket icon is icon 1: it has no lender for those rows.
 - **A file another pack sets by override** (`[override."<key>"] model = "m.mmd"`) is read from that pack's folder, its
   path from the pack's root, and checked there like the Digimon's own files.
 - **If a file cannot be read** when the game asks for it (removed, or changed so it no longer fits), the game is given
@@ -760,6 +794,64 @@ brains = 100
 [chart]
 icon = "stock:texture/agumon" # a .tim file in this folder, or a stock Digimon's chart icon (stock 1-61)
 hidden = false                # true: left off the evolution chart
+```
+
+### A Digimon with a model of its own — built in Part 3
+
+A model file draws once it has a `skeleton`, and its moves hit once it has an `effect_type`. The values below are made
+up: write your model's own bones (one pair per bone, in the order its animations move them) and its own move list (a
+move plays the model's animation `0x2E +` its slot).
+
+`my.pack/digimon/filemon/digimon.toml`, beside its `model.mmd` and `texture.tim`:
+
+```toml
+format = 1
+
+name = "Filemon"
+level = "rookie"
+type = "data"
+special = ["earth"]
+radius = 90
+height = 260
+weight = 25
+drop_item = 0
+drop_chance = 0
+
+moves = [3, 2, 0, 5]
+finisher = 59
+
+model = "model.mmd"           # at most 100,352 B
+skeleton = [[0, -1], [1, 0], [2, 1], [3, 1], [-1, 0], [4, 4], [5, 4]]   # [object, parent] per bone, 34 at most
+effect_type = "stock:digimon/agumon"   # its moves use Agumon's effect tables
+texture = "texture.tim"       # one ALLTIM row
+voice = "stock:voice/agumon"
+
+[raise]
+hunger_hours = [8, 13, 19]
+energy_cap = 30
+energy_threshold = 15
+energy_usage = 5
+poop_timer = 24
+poop_size = 6
+favorite_food = 0
+sleep_cycle = 2
+favored_region = 1
+training_type = 0
+view_x = 0
+view_y = 100
+view_z = -400
+
+[training_anims]
+offense = 46
+offense_hit_frame = 10
+mp = 47
+mp_hit_frame = 10
+
+[evolution]
+from = ["stock:digimon/koromon"]
+
+[evolution.requirements]
+weight = 25
 ```
 
 ## The test pack: a modded Digimon, end to end — built in Part 1

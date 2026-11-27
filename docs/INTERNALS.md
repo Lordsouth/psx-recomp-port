@@ -1682,12 +1682,12 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - at activation `build_slots` makes, for every source key, the candidate keys: each entry (pack Digimon or stock
     override) whose merged `evolution.from` names the source, and the source's own merged `evolution.into`, sorted by
     key, each once; more than 32 is reported in the activation text;
-  - `dw_evo_choose` takes the species' wide row first, then `dw_content_evo_edges` (all four choosers, except a stock Fresh, whose pair always wins), skipping any
-    species already a candidate (a repeat would add its
-    stats to the Rookie and Champion mean twice). A stock target among them is scored from the arena's rows; a pack
-    Digimon from the registry: level, name, and requirements encoded by `encode_req`, the same encoder that writes a
-    slot's `EVO_REQ` row (HP and MP /10 except for a Rookie target, whose stats are flags; `previous_form` is a stock
-    id, a bound value or -1);
+  - `dw_evo_choose` takes the species' wide row first, then `dw_content_evo_edges` (all four choosers, except a stock
+    Fresh, whose pair always wins), skipping any species already a candidate (a repeat would add its stats to the Rookie
+    and Champion mean twice). A stock target among them is scored from the arena's rows; a pack Digimon from the
+    registry: level, name, and requirements encoded by `encode_req`, the same encoder that writes a slot's `EVO_REQ` row
+    (HP and MP /10 except for a Rookie target, whose stats are flags; `previous_form` is a stock id, a bound value or
+    -1);
   - a pack Digimon is raised for the raised rule when the per-save raised set holds its entry (`raised_of` asks
     `dw_key_raised(entry)`, "Raised flags" below), never through a trigger: the card's flags are by byte value, and
     a slot's value names another Digimon next session;
@@ -1700,14 +1700,14 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - `content_schema`'s caps for `evolution.from` and `into` are 32 (were the stock 5 and 6).
   - With no packs there are no edges and `dw_content_evo_edges` returns at once: `chooser_parity` is unchanged.
   - **A pack Fresh (Part 3 Phase A Task 8).** The Fresh chooser keeps the four stock pairs (1, 15, 29, 43). Any other
-    species picks its first candidate (wide row, then edges in key order), as 1.5's own `getFreshEvolutionTarget`
-    (its jump to `0x801F9940`) takes the first `to[]` entry; with none the pick is -1 and nothing evolves (the stock
-    body would return the caller's stale `$v0`: on the unfixed build a pack Fresh's decision wrote 1, Botamon, into
-    `EVOLUTION_TARGET`, `verify_dw15.py fresh` port 12800). An unbound pick is bound by the game's own call through
-    the same block as the other three (bind, ref 1 for the pending target, -1 with no slot free); the guide's call
-    binds nothing. `pick_defined` is therefore always 1. A stock Fresh fetches no edges, so the guide never lists a
-    pack Digimon whose `from` names it (that evolution can never happen). Still one owner (`dw.content:fresh`), no patch in the body.
-    Test: `tools/verify_dw15.py fresh` (a synthetic pack generated in a temp folder).
+    species picks its first candidate (wide row, then edges in key order), as 1.5's own `getFreshEvolutionTarget` (its
+    jump to `0x801F9940`) takes the first `to[]` entry; with none the pick is -1 and nothing evolves (the stock body
+    would return the caller's stale `$v0`: on the unfixed build a pack Fresh's decision wrote 1, Botamon, into
+    `EVOLUTION_TARGET`, `verify_dw15.py fresh` port 12800). An unbound pick is bound by the game's own call through the
+    same block as the other three (bind, ref 1 for the pending target, -1 with no slot free); the guide's call binds
+    nothing. `pick_defined` is therefore always 1. A stock Fresh fetches no edges, so the guide never lists a pack
+    Digimon whose `from` names it (that evolution can never happen). Still one owner (`dw.content:fresh`), no patch in
+    the body. Test: `tools/verify_dw15.py fresh` (a synthetic pack generated in a temp folder).
 - **Debug command** `content slot` (counts), `content slot bind <key>...` (queued, made at the next VBlank on the
   emulation thread) and `content slot log [from]` (the results, paged).
 - **Tests** (`tools/verify_content.py`, the test pack `packs/dw.test` copied into `<exe>/mods/packs` for the run):
@@ -1764,11 +1764,11 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     row, -1 for Agumon, which would have made the tester's moves fail every EFE list. A lender of 112 or more has no
     stock banner or icon row with the roster off: the arena holds the overlay bytes past the 112-row tables, as stock
     reads them;
-  - for a model file, no lender: bone count 0 with `SKELETONS[v]` pointing at the slot's zeroed bones row, an empty
-    banner, icon 1, versus cell 66, original type -1, and `skeleton` reported as not applied yet. The schema has no
-    skeleton field; part 3 brings one. The loader and `content_check` warn about a model file (`ContentReport::warnings`,
-    printed as `warning: ...`, never refused, Ruling Q). `model_file` evolves the partner into one: served, the scene
-    finishes, the game runs on; drawing is not judged;
+  - for a model file, no lender: an empty banner, icon 1, versus cell 66; its bones and original type come from
+    `skeleton` and `effect_type` (Part 3, below), else bone count 0 with `SKELETONS[v]` pointing at the slot's zeroed
+    bones row and original type -1. The loader and `content_check` warn about a model file missing either
+    (`ContentReport::warnings`, printed as `warning: ...`, never refused, Ruling Q). `model_file` evolves the partner
+    into one with neither: served, the scene finishes, the game runs on;
   - `VBALL_SOUND[v]` from a `stock:voice/` key; a voice file is not applied yet (part 3). The partner (field) voice:
     `loadPartnerSounds` (0x800C64E0) and `loadVLALL` (0x800E9154) pick VLALL chunk `DIGIMON_VLALL_SOUND_ID[type]` for
     types 1-65, else 15 (GAME.md §11.1), so stock picks it per species. Two declining overrides
@@ -2057,8 +2057,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     name.
   - **P.** A slot species' battle banner is its model lender's row: the USA banner draws katakana glyph indices
     (`strlen/2` glyphs), so a pack name cannot be encoded into it. Pack banners come with part 3.
-  - **Q.** A file-valued `model` is served but not drawn until part 3 (no skeleton field yet): `content_check` and the
-    loader warn, never refuse, and `SKELETONS[v]` points at the zeroed slot bones row.
+  - **Q.** A file-valued `model` with no `skeleton` is served but not drawn (Part 3 added the field, "Part 3 Phase
+    A" below): `content_check` and the loader warn, never refuse, and `SKELETONS[v]` points at the zeroed slot bones
+    row.
   - **T.** A Battle Mode registration of a pack Digimon is bound on demand when Versus reads the card, so it fights as
     itself (pack installed); in the main game it stays its stand-in, its key carried in the record.
   - **V.** `dw.core` owns the 13 + 13 Versus portrait words (13 at each of the two renderers, the fighter select and
@@ -2338,6 +2339,86 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   and Continue, no page 2 without them), and `verify_setup_package.py` fails a staged binary holding the verb's text
   ("move test add") or `dw_move_add_test`. Learning one in the test pokes its `LEARNED_EXTRA` bit; `moves past63`
   proves `learnMove` on a fake's id sets that bit.
+
+#### Part 3 Phase A: file models, generated packs, the 1.5 converter, pack Fresh
+
+Spec `docs/superpowers/specs/2026-11-26-dw15-converter-design.md`; the modder contract is CONTENT.md ("Generated
+packs", the Digimon table's `skeleton` and `effect_type`). No new function override and no patch: everything extends
+`dw.content`'s existing owners, and the `dw.core` manifest is unchanged. Everything declines under `dw.1_5/dw15`
+(`dw15_live`, as above).
+
+- **File models draw and hit (Task 2).** `skeleton` (`FieldKind::IntPair`, 1-34 `[object, parent]`) and `effect_type`
+  (a stock Digimon key or id 0-0xB0), both optional. Checked in three places: the schema (`digimon_cross_checks`: a
+  parent is -1 or an earlier bone, a skeleton beside a `stock:model/` key is an error, `effect_type` must be stock),
+  the loader against the file (`check_bones`: each object below `content_mmd_object_count`, the TMD header's object
+  count), and two warnings for a model file without either (`model_warnings`, never a refusal). `content_assets_fill`
+  writes a model file's pairs into the slot's bone row (`CONTENT_OFF_SLOT_BONES`, 34 pairs at most, the loader's
+  limit) with `SKELETONS[v]` pointing at it, and the count into `DIGIMON_DATA[v]` +20; `initializeDigimonObject`
+  (`src/main/model.c:2800`) then links each bone's `PARTNER_POSITION_DATA` object to the TMD's object table + 28 x its
+  object (NULL for -1). `effect_type` sets `ORIGINAL_TYPES[v]` to stock `getOriginalType(d)` (-1 past 0xB0, no effect
+  tables, as for 177-179) after any lender's answer, and the existing `getOriginalType` override serves the slot's row.
+  Tests: `verify_dw15.py thin_slice` (the links as state, a screenshot against a twin with no skeleton, a regular move
+  lands) and `smoke42` (all 42 converted Digimon), `test_content_check.py FileModel`.
+- **Generated pack folders (Task 6).** `content_load(..., extra_packs)`: each extra folder is one pack, keyed
+  `<parent>/<name>` (`generated/dw15`), walked by the same code as `mods/packs/` (budgets, unreadable files and the
+  duplicate-id refusal shared, so a player's `mods/packs/mine` with id `dw15` refuses both and names both folders).
+  Entries carry their absolute `root`; every asset read joins it (`content_asset_folder`). The arena hash is
+  sha256(registry hash || `folder_sha256(packs)` || `folder_sha256(each extra)`): with no extra the bytes, and the
+  report, are as before. The report adds `generated pack folder: <path>, folder sha256 <hex>` when one exists.
+  `content_check check <dir> --pack <folder>` (repeatable) checks the same way. Test: `GeneratedFolders`.
+- **The toggle and its preparer (Task 7).** Package `dw.dw15digimon` (generated by `gen_content_core.py`, `--check`ed):
+  its own package because a disabled `dw.core` feature moved the toggle-off fingerprint (measured), and a feature's
+  resources reach the fingerprint only while it is on. Feature `dw15-digimon` (conflicts `dw.1_5/dw15`), resource
+  `generated` (format 14, a `directory` with `identity = "contents"`, default `generated/dw15` under `mods`, hidden,
+  required), preparer `dw.content.dw15` (`content/dw15_prepare.cpp`, a format-9 media preparer: §8 "Feature-owned
+  generated folders"). For any other feature it answers true with no output (the preparer is called once per enabled
+  feature). A fresh folder (`dw15_pack_state`) is returned as it is. Otherwise it opens 1.5's sectors with
+  `mod_runtime_open_patched_disc("dw.1_5", "dw15", disc)` (§8, "A package's patched disc"), checks both hashes, and runs
+  `dw15_convert`, which writes `<folder>.tmp` and swaps it in (the old folder moved to `.old` and removed): a failure
+  leaves the folder as it was and the commit is refused with "1.5 Digimon: <cause>". `DW15_CONVERT_FAULT=<lba>` fails
+  the 1.5 reader at that sector (a test seam, always compiled). Activation reads the folder with
+  `psx_mod_resource_path("dw.dw15digimon", "dw15-digimon", "generated")`, 0 while the feature is off. The **probe**
+  (the cached-prepare path) answers only from a fresh folder and never opens the patched disc, but only worker-safe
+  titles reach it, and this title builds with `PSX_LAUNCHER_MOD_COMMIT_WORKER_SAFE=OFF` (build-debug, build-setup and
+  release caches): no run exercises it. With 1.5 and the toggle both hand-enabled in `state.toml` the preparer builds
+  the pack before the plan is refused (accepted: the game never runs both, and the launcher's tick makes the state
+  unreachable). `check_dw15_compat.py` lists `dw.dw15digimon` as always exclusive (its slots are the ids 1.5 uses).
+  `content select test <package> <feature> <0|1>` (test builds only) drives the selection.
+- **The converter (Task 5; Task 9 left it at `converter_version = 1`).** `content/dw15_convert.cpp`, offline through
+  `content_check convert-dw15 <out> --disc <stock> --dw15 <1.5 image>`. Both SHA-256s are checked before anything is
+  read. 1.5's data is read through its own file table (0x801F1000), never the ISO directory (stale stock ALLTIM, VBALL
+  and VLALL entries), and its exe after the entry stub's three copies. The 42 species: 114 and 180-216, 220-222, 240.
+  The rules:
+  - key: the `DigimonPara.name`, lowercased, non-alphanumerics removed; a clash among the 42 gives the higher id
+    `_<id>`;
+  - model: a file below LBA 162318 (the stock disc's) is a `stock:model/` key (3 species), anything else is
+    `model.mmd` with `skeleton` from 1.5's `DIGIMON_SKELETONS` and its bone count (1-34, objects in the TMD, parents
+    earlier); `effect_type` is 1.5's `ORIGINAL_TYPES` row, a stock type for all 42;
+  - moves: the row's entries before its finisher, each `MOVE_DATA` row stock's; the finisher is kept when its row is
+    stock's, else it is the effect type's stock Digimon's own finisher (the interim rule until Phase B), else none;
+  - `special` is packed from the first (ruling T5-b: 19 rows have a hole the schema cannot write, so their later
+    specials move up a place, which shifts the learn-chance and training-reward slot they index);
+  - a negative minimum battles requirement is written 0 (T5-a, always met either way); HP and MP requirements x10,
+    except a Rookie's flags; edges are written from the 1.5 side only, and a Fresh whose first `into` would be dropped
+    is an error (P8); type 114's gains come from row 3, which 1.5's EVL reads for it;
+  - voice: the lowest stock id with the same (VBALL, VLALL) pair, else none (24 species silent until Phase C);
+    `starter` from 1.5's starting-move table (0x801F9F60); texture: the row of 1.5's ALLTIM copy.
+
+  Any value the rules do not fix is an error naming the species id. The output is deterministic: sorted, LF, binary
+  writes, no timestamps or paths; `pack.toml`'s `[generated]` (by, `converter_version`, both SHA-256s) and
+  `generated.sha256` (every file's hash, sorted) make `dw15_pack_state` answer fresh or the first stale reason.
+  Tests: `test_content_check.py Dw15Convert` (needs both images: two runs byte-identical, the stale reasons, the
+  fault leaves the old pack).
+- **A pack Fresh evolves (Task 8):** "Rotating slots" above, "A pack Fresh". The guide hides pack edges from a stock
+  Fresh.
+- **1.5's sleep animation (Task 9)** is not reproduced: GAME.md §11.2 has the measured swap and why a model edit is not
+  equivalent; Phase B adds a field.
+- **Game tests** (`tools/verify_dw15.py`, toggle modes write `state.toml` and remove `mods/generated` after):
+  `thin_slice`, `toggle` (off against `build-p2-release`, on, off again), `stale`, `convert_fault`, `dup_id`,
+  `with_dw15`, `fresh`, and Task 11's three: `smoke42` (all 42 bound in one boot; each row against 1.5's, read by the
+  tool from the image; each as the partner, its model resident and drawn), `evolve_15` (an edge into a stock Digimon by
+  the native chooser, a converted Fresh into its first `into` at the hour, save and Continue) and `levels_fight` (one
+  of each level fights; a regular move lands; the interim finisher's hit is recorded, not judged).
 
 ---
 
@@ -3151,10 +3232,11 @@ ones: the raised rule compares against the best so far, Rookie and Champion keep
 the stat total of a losing qualifier (GAME.md 12.2), the Rookie chooser falls
 back to Numemon at evoTimer 96, a qualifier with no stat requirement divides by
 zero (no `break` is emitted, so LO reads -1), and a stock Fresh partner gets
-`getFreshEvolutionTarget`'s mapping (a pack Fresh its first candidate, §3.6). `hasDigimonRaised` is `dw_species_raised()`
-in `dw_roster_flags.c`, the one function the roster's replacement and the
-chooser call, so the answer follows whichever bank is live. Nothing is written to
-guest memory. Closed, the plugin computes nothing.
+`getFreshEvolutionTarget`'s mapping (a pack Fresh its first candidate, §3.6).
+`hasDigimonRaised` is `dw_species_raised()` in `dw_roster_flags.c`, the one
+function the roster's replacement and the chooser call, so the answer follows
+whichever bank is live. Nothing is written to guest memory. Closed, the plugin
+computes nothing.
 
 The tables are the content system's arena (§3.6): the wide paths, `EVO_REQ`,
 `EVO_GAINS` and `DIGIMON_DATA`. The roster's rows, Evolution Unbound's walls
@@ -4264,22 +4346,22 @@ it is off, for an unknown id and for a buffer one byte short) cover them.
 
 A package's patched disc can be read whatever its feature's state (psxrecomp `7ca06415`, for Part 3's converter, which
 reads 1.5's sectors from a media preparer while `dw.1_5/dw15` is off): the runtime builds the delta cache only for a
-delta in the plan (`materialize_disc_delta`). `mod_runtime_open_patched_disc(package, feature, disc, out, &error)`
-reads that package's own `[[disc_delta]]` from the manager, never the plan, and checks the disc's SHA-256 against
+delta in the plan (`materialize_disc_delta`). `mod_runtime_open_patched_disc(package, feature, disc, out, &error)` reads
+that package's own `[[disc_delta]]` from the manager, never the plan, and checks the disc's SHA-256 against
 `source_sha256` on every call, the cache-hit path included, before the cache is looked at (a good cache beside another
 disc would mix cached sectors with that disc's). For the committed session disc it reuses the digest
-`mod_runtime_commit` and `mod_runtime_prepare_resources` take before any preparer runs, and hashes only another disc.
-It then takes the same verified cache file (`mods/cache/disc_delta_<src16>_<tgt16>.sectors`), or applies the BPS,
-verifies `target_sha256` and writes the cache, through the existing `load_delta_cache` / `build_delta_sectors` /
+`mod_runtime_commit` and `mod_runtime_prepare_resources` take before any preparer runs, and hashes only another disc. It
+then takes the same verified cache file (`mods/cache/disc_delta_<src16>_<tgt16>.sectors`), or applies the BPS, verifies
+`target_sha256` and writes the cache, through the existing `load_delta_cache` / `build_delta_sectors` /
 `write_delta_cache` (`build_delta_sectors` now takes the disc path instead of the session's). `out` carries both hashes,
 both sector counts and raw 2352-byte `read_source` / `read_target` readers (cached sectors, else the source), any
 thread, serialized, on the disc's own `ISOReader`, never the overlaid one. Every failure names the package/feature and
-its cause and leaves `out` untouched. Generic; `mod_runtime_test` on the synthetic 6-sector delta: `patched_disc_feature_off`
-(both images byte for byte with the feature off, appended sectors included, the cache written, the session still
-stock), `patched_disc_cache_hit` (the `.bps` deleted, the second call succeeds and the cache bytes are unchanged),
-`patched_disc_wrong_source` ("not the source" with that disc's sha256, no cache), `patched_disc_wrong_source_with_cache`
-(refused beside a good cache, no reader), `patched_disc_corrupt_cache_rebuilt` (rebuilt byte for byte) and
-`patched_disc_unknown_package` (also a feature with no delta).
+its cause and leaves `out` untouched. Generic; `mod_runtime_test` on the synthetic 6-sector delta:
+`patched_disc_feature_off` (both images byte for byte with the feature off, appended sectors included, the cache
+written, the session still stock), `patched_disc_cache_hit` (the `.bps` deleted, the second call succeeds and the cache
+bytes are unchanged), `patched_disc_wrong_source` ("not the source" with that disc's sha256, no cache),
+`patched_disc_wrong_source_with_cache` (refused beside a good cache, no reader), `patched_disc_corrupt_cache_rebuilt`
+(rebuilt byte for byte) and `patched_disc_unknown_package` (also a feature with no delta).
 
 A nested player's folder leaves no empty parent in the stage (psxrecomp `8899d5db`, Part 3's `mods/generated/dw15`):
 `mod_user_folders.py` dropped the folder a `default = "generated/dw15"` names but left `mods/generated/` empty, and
@@ -4297,7 +4379,11 @@ cycles (NULL: no exit call, the replacement declines) and `init_callbacks` fills
 `test_rebuilt_shard_hooks` loads `mod_hook_shard_fixture` (a shard built as `compile_overlays.py` builds one, which did
 not link before) and calls both hooks through it; `test_overlay_widescreen_callbacks` covers the forwarders. The
 change moves the codegen hash, so after building a dev tree rebuild the recompiler (`ninja -C psxrecomp/recompiler/build
-psxrecomp-game`) and restage `tools/stage_overlay_toolchain.py build-debug`, or autocompile refuses the stale emitter.
+psxrecomp-game psxrecomp-bios`) and restage `tools/stage_overlay_toolchain.py build-debug`, or autocompile refuses the
+stale emitter (`FATAL: STALE RECOMPILER BINARY`). The stage step also rewrites `overlay_toolchain/compiler.txt` with
+the optimising compiler it finds (`psxrecomp_cli.overlay_compiler`), which may be another clang install than the one
+named before: put the old line back if a pinned compiler matters. psxrecomp's `docs/MMX6_MODERN_SDK_BRIDGE.md` named
+ABI 35 after this change; psxrecomp `ef119741` updates it to 36 (docs only).
 
 ---
 
@@ -4308,10 +4394,15 @@ psxrecomp-game`) and restage `tools/stage_overlay_toolchain.py build-debug`, or 
   tamer state 20 with an empty box; the same step passed in Task 5's 7545, 7572 and 7574, in Task 11's three
   reproductions of that setup (9450, 9453, 9456) and in the Part 1 sweep's `market` runs without a pack. Not traced:
   it has not come back on any binary since. Rerun that setup if a market evolution ever stalls again.
-* **The debug connection sometimes fails a harness run** (Part 1: about 4 of 95 game runs in Task 11, and some in
-  Tasks 9-10): a launch whose debug server never answers within 120 s, or a connect timeout (10060) mid-run. Each
-  passed when run again on a new port with nothing changed. The harness has no retry on purpose, so a real hang is
-  never masked; the debug server's accept loop has not been looked at.
+* **The debug connection sometimes fails a harness run** (Part 1: about 4 of 95 game runs in Task 11, and some in Tasks
+  9-10): a launch whose debug server never answers within 120 s, or a connect timeout (10060) mid-run. Each passed when
+  run again on a new port with nothing changed. The harness has no retry on purpose, so a real hang is never masked; the
+  debug server's accept loop has not been looked at. Part 3 Task 11's sweep (2026-11-27) saw more: 7 connect timeouts
+  (WinError 10060) in 85 tool runs, at any point of a run (90 s after the arena filled, mid battle, mid `force` loop, in
+  a tight state poll), the game still ticking frames when one was checked (heartbeat); the long, request-heavy modes
+  (`verify_dw15.py smoke42`, `levels_fight`) hit it most. The harness opens one connection per request and the server
+  closes first, so thousands of server-side TIME_WAIT entries pile up on the game's port during a run; whether that is
+  the cause is not known.
 * **Content system edges left open by the Part 1 final review** (2026-11-24; the other seven were fixed the same day,
   see the 2026-11-24 known-issues commits):
   - **The isolated save-state scope takes an unhashed resource by its declared id** (psxrecomp 0ef82339, for the
@@ -4323,6 +4414,22 @@ psxrecomp-game`) and restage `tools/stage_overlay_toolchain.py build-debug`, or 
   - ~~**Per-save "raised" flags for pack Digimon have no owner yet.**~~ **CLOSED:** a pack Digimon's flag, and stock
     63-65's with the roster off, is kept by key in the arena's raised set and the save's content record (§3.6
     "Raised flags").
+* **Part 3 (the 1.5 converter): Phase A closed these, Phases B and C own the rest** (§3.6 "Part 3 Phase A").
+  - ~~**A pack's model file is served but not drawn** (Ruling Q).~~ **CLOSED:** `skeleton` draws it and
+    `effect_type` makes its moves hit (`verify_dw15.py thin_slice`, `smoke42`).
+  - ~~**A pack Fresh does not evolve** (the stock chooser knew only the four stock Freshes).~~ **CLOSED:** it evolves
+    into its first candidate (`verify_dw15.py fresh`, `evolve_15`).
+  - **Open, Phase B:** signature finishers (a per-fight lend of an unused finisher-range row, the pack's effect served,
+    its name on the Tech screen, the second hit, versus); until then a converted Digimon whose 1.5 finisher is new uses
+    its effect type's stock finisher, and whether that finisher hits is recorded per species, not judged
+    (`levels_fight`). Also the `sleep_anim` pack field (1.5's swap of the sleep call at 0x800DDB30, see GAME.md
+    §11.2), with `dw.content` owning that call.
+  - **Open, Phase C:** voices of their own (a pack's VBALL section and VLALL chunk); the 24 converted Digimon with
+    their own voices are silent until then.
+  - **Open, framework (after Phase A):** more emitted calls no shard can link (datashard, vsync HLE,
+    `gte_ws_set_suppress`, `psx_game_option_store`, the widescreen bg2d and mmx6 calls; Digimon World hits none), and
+    the interpreter fires neither the exit nor the replace hook, so such plugins now differ by backend (rebuilt and
+    static fire, interpreted does not). The preparer's probe is untested until a worker-safe title uses it.
 
 * ~~A battle can halt at its result box after a one-off write of the partner's whole
   stat and HP/MP blocks.~~ **CLOSED 2026-11-15: a test-harness fault, not the port and
