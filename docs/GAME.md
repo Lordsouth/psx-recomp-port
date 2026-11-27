@@ -2012,10 +2012,13 @@ same place and load their move effects the same way:
 - **In the port** [run 2026-11-27, `tools/verify_finishers.py lend_std`, `lend_vs`, `lend_two`]: a pack Digimon's lent
   finisher was in each mode's effect list and the overrides at the three addresses above fired: once per round at a
   tournament's init and teardown (rounds 1 and 2), once each in a versus match, once each in a field battle with two
-  pack fighters and a stock Vermilimon (trigger 1 set; the Vermilimon moved on screen). A tournament match's end shows
-  the partner's stats until a button press, then the bracket; a versus match's fighters were `[pack Digimon, Agumon]`
-  with Agumon's finisher 59 loaded as the stock file. A tournament opponent's finisher effect was in the list when its
-  list has one (fighters 180 and 4: 66).
+  pack fighters and a stock Vermilimon (trigger 1 set; the Vermilimon moved on screen). A versus match's fighters were
+  `[pack Digimon, Agumon]` with Agumon's finisher 59 loaded as the stock file. A tournament opponent's finisher effect
+  was in the list when its list has one (fighters 180 and 4: 66). With a converted pack Digimon (its own model) as the
+  partner, after round 1 the cup stood on the partner's stat screen (round 2's intro) until a button press, with or
+  without a `[finisher]`. `STD_runIntro` waits while the partner's animation plays (`animFlag & 1`) or until a CONFIRM
+  press (`src/std/std_main.c:1920-1930`), and `tools/verify_cups.py` completes whole cups with no press, so the cause
+  (that model's intro animation, or the test's pokes of the partner's HP and stats) is not established.
 
 ## 16. Menus: the evolution chart and the Tech screen
 
