@@ -6,8 +6,8 @@
 Checks every tracked file for: disc-derived extensions (.mmd .efe .vhb .vab .tim,
 except tests/**/*.synthetic.*), paths under mods/packs|cache|generated, and any
 2048-byte aligned chunk equal to a non-blank user-data sector of a given disc.
-Default discs: the stock image and the 1.5 image, when present.
-Exit 0 clean, 1 with one line per offending file.
+Default discs: the stock image and the 1.5 image, when present; a --disc that is missing fails.
+Exit 0 clean ("ok (no disc scanned)" when no disc was scanned), 1 with one line per offending file.
 """
 import argparse, fnmatch, hashlib, subprocess, sys
 from pathlib import Path
@@ -41,6 +41,9 @@ def main():
     for d in discs:
         if d.exists():
             hashes[d.name] = disc_hashes(d)
+        elif a.disc:
+            print(f"disc image missing: {d}")
+            return 1
         else:
             print(f"skip scan: disc image missing: {d}")
     files = subprocess.run(["git", "-C", str(a.repo), "ls-files", "-z"], check=True,
@@ -70,7 +73,7 @@ def main():
     print("\n".join(bad))
     if bad:
         return 1
-    print("ok: no disc-derived assets tracked")
+    print("ok: no disc-derived assets tracked" if hashes else "ok (no disc scanned)")
     return 0
 
 

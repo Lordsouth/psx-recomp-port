@@ -83,6 +83,27 @@ class Case(unittest.TestCase):
         self.add("b.dat", blank + one + two)
         self.assertEqual(self.run_tool()[0], 0)
 
+    def test_named_disc_missing_fails(self):
+        self.add("a.txt", b"hello")
+        gone = self.dir / "gone.bin"
+        r = subprocess.run([sys.executable, str(TOOL), "--disc", str(self.disc), "--disc", str(gone), "--repo",
+                            str(self.repo)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(str(gone), r.stdout + r.stderr)
+        self.assertNotIn("ok:", r.stdout + r.stderr)
+
+    def test_no_disc_scanned_says_so(self):
+        """No --disc and neither default image beside a copy of the tool: clean, but it says nothing was scanned."""
+        tool = self.dir / "tools" / TOOL.name
+        tool.parent.mkdir()
+        tool.write_bytes(TOOL.read_bytes())
+        self.add("a.txt", b"hello")
+        r = subprocess.run([sys.executable, "-B", str(tool), "--repo", str(self.repo)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "ok (no disc scanned)")
+        code, out = self.run_tool()
+        self.assertEqual((code, out.splitlines()[-1]), (0, "ok: no disc-derived assets tracked"))
+
     def test_real_repo_passes(self):
         discs = [d for d in (STOCK, DW15) if d.exists()]
         if len(discs) < 2:
