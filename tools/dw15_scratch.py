@@ -76,6 +76,17 @@ def toml_value(v):
     return "[" + ", ".join(toml_value(x) for x in v) + "]"
 
 
+def file_table(exe):
+    """1.5's own file table: {UPPER-CASE last path component: (LBA, size)}, the first entry of a name winning."""
+    files, k = {}, 0
+    while True:
+        lba, size, path = struct.unpack("<3I", exe.at(FILE_TABLE + 12 * k, 12))
+        if (lba, size) == (0, 0):
+            return files
+        files.setdefault(exe.at(path, 64).split(b"\0")[0].decode("ascii").split("\\")[-1].upper(), (lba, size))
+        k += 1
+
+
 def read_species(dw15, t):
     """Species t's digimon.toml fields and files from the 1.5 image."""
     want = load_manifests()["dw.1_5"]["disc_delta"][0]["target_sha256"]
@@ -84,13 +95,7 @@ def read_species(dw15, t):
         raise SystemExit("%s is not the 1.5 image (SHA-256 %s, want %s)" % (dw15, have, want))
     disc = Disc(dw15)
     exe = Exe(disc.file("/SLUS_010.32"), RELOCATED)
-    files, k = {}, 0
-    while True:
-        lba, size, path = struct.unpack("<3I", exe.at(FILE_TABLE + 12 * k, 12))
-        if (lba, size) == (0, 0):
-            break
-        files.setdefault(exe.at(path, 64).split(b"\0")[0].decode("ascii").split("\\")[-1].upper(), (lba, size))
-        k += 1
+    files = file_table(exe)
     word = lambda a: struct.unpack("<I", exe.at(a, 4))[0]
     row = exe.at(DIGIMON_DATA + t * ROW, ROW)
     bones, radius, height, attr, level = struct.unpack_from("<ihhBB", row, 20)

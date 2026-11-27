@@ -4407,6 +4407,17 @@ ABI 35 after this change; psxrecomp `ef119741` updates it to 36 (docs only).
   (`verify_dw15.py smoke42`, `levels_fight`) hit it most. The harness opens one connection per request and the server
   closes first, so thousands of server-side TIME_WAIT entries pile up on the game's port during a run; whether that is
   the cause is not known.
+  Part 3 Phase B Task 1 read the client (`tools/dwdbg.py` `Dbg.raw`) and the server's accept path against that evidence
+  and found no cause in the port's own client: it makes one `create_connection` per request with a 35 s timeout (long
+  enough that a 10060 is a SYN the kernel never answered, not a slow reply), reads one framed reply, and closes the
+  socket on every path, so nothing is left open and there is nothing to retry. The server side is one I/O thread that
+  accepts, serves one request at a time (waiting up to 30 s for the emu thread) and closes first, on a listen backlog
+  of 16, so a serial client never queues. What fits the evidence is a kernel-level SYN drop: Phase A's runs ended with
+  1350 to 4366 server-side TIME_WAIT entries on the game's port, and a new SYN whose client port still has a TIME_WAIT
+  entry on the server is ignored until the entry's sequence check passes, which the client sees as a 10060 after its
+  35 s. This is a hypothesis: it was not reproduced (about 1 run in 12), and one case (13282, few requests) does not
+  fit it. A client that closed first with `SO_LINGER` 0 would stop the pile-up; it was not tried because without a
+  reproduction a transport change would only be a guess. Tools do not retry, so a 10060 is rerun once on a fresh port.
 * **Content system edges left open by the Part 1 final review** (2026-11-24; the other seven were fixed the same day,
   see the 2026-11-24 known-issues commits):
   - **The isolated save-state scope takes an unhashed resource by its declared id** (psxrecomp 0ef82339, for the
@@ -4427,8 +4438,12 @@ ABI 35 after this change; psxrecomp `ef119741` updates it to 36 (docs only).
     its name on the Tech screen, the second hit, versus); until then a converted Digimon whose 1.5 finisher is new uses
     its effect type's stock finisher, and whether that finisher hits is recorded per species, not judged
     (`levels_fight`). Also the `sleep_anim` pack field (1.5's swap of the sleep call at 0x800DDB30, see GAME.md
-    §11.2), with `dw.content` owning that call. And the converted Ultimate's second move (animation 47) never cast in
-    two `levels_fight` runs — check before finishers.
+    §11.2), with `dw.content` owning that call. And the converted Ultimate's second move (animation 47, tech 45) never cast in
+    two Phase A `levels_fight` runs. Phase B Task 1 forced it as a command (COMBAT_DATA currentCommand 8, the move in
+    all three equipped slots, 30 s in the battle room): 0 casts, its MP cost 55 against MP 9957, range 1, distance 0,
+    flags 0, so it is not MP or distance; the partner played only idle, walk, hit and one other move's animation (the
+    animations seen: 33, 34, 36, 37, 40, 48). Recorded, no data change: `levels_fight` now equips only castable moves
+    and leaves it out of the landing, so the mode no longer waits on it. Why it never plays is open for Phase B.
   - **Open, Phase C:** voices of their own (a pack's VBALL section and VLALL chunk); the 24 converted Digimon with
     their own voices are silent until then.
   - **Open, framework (after Phase A):** more emitted calls no shard can link (datashard, vsync HLE,
