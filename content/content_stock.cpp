@@ -86,7 +86,8 @@ int content_mmd_move_slots(const uint8_t* mmd, size_t size) {
 int content_anim_ends(const uint8_t* tbl, size_t n, uint32_t id, int bones) {
     const auto half = [&](size_t at) { return (uint32_t)tbl[at] | (uint32_t)tbl[at + 1] << 8; };
     if (!tbl || (size_t)id * 4 + 4 > n) return -1;
-    const uint32_t e = half((size_t)id * 4) | half((size_t)id * 4 + 2) << 16;
+    /* every offset in size_t: an entry is a file's word, up to 0xFFFFFFFF, and must not wrap past n */
+    const size_t e = half((size_t)id * 4) | (size_t)half((size_t)id * 4 + 2) << 16;
     if (!e || e + 2 > n) return -1;
     const uint32_t head = half(e), frames = head & 0x7FFF;  /* frameCount; bit 15: each bone has a scale too */
     size_t p = e + 2 * (1 + (size_t)std::max(0, bones - 1) * ((head & 0x8000) ? 9 : 6));
@@ -105,7 +106,7 @@ int content_anim_ends(const uint8_t* tbl, size_t n, uint32_t id, int bones) {
             p += 4;
         } else if (op == 0x0000) {  /* a key frame: entries {instruction, divisor, one value per flag 0x4000 >> i} */
             for (p += 2; p + 2 <= n && (half(p) & 0x8000);) {
-                uint32_t k = 0;
+                size_t k = 0;
                 for (uint32_t f = (half(p) >> 6) & 0x1FF; f; f &= f - 1) ++k;
                 p += 4 + 2 * k;
             }

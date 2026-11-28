@@ -2293,6 +2293,14 @@ class SleepAnim(unittest.TestCase):
         self.assertEqual(self.pack(12, mmd=anim_mmd(empty=12)),
                          (1, [self.WHERE + "'model.mmd''s animation 12 is empty or cannot be read"]))
 
+    def test_sleep_anim_offset_past_the_file(self):
+        """An entry whose offset is near 0xFFFFFFFF (offset + 2 would wrap in 32 bits) is refused, never read."""
+        mmd = bytearray(anim_mmd())
+        table = struct.unpack_from("<I", mmd, 4)[0]
+        struct.pack_into("<I", mmd, table + 4 * 12, 0xFFFFFFFE)
+        self.assertEqual(self.pack(12, mmd=bytes(mmd)),
+                         (1, [self.WHERE + "'model.mmd''s animation 12 is empty or cannot be read"]))
+
     def test_sleep_anim_range(self):
         code, out = self.pack(256)
         self.assertEqual(code, 1)

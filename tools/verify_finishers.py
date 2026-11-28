@@ -604,6 +604,24 @@ def tech_frames(r, name):
     return got
 
 
+def hold_quiet(g, tries=40):
+    """Hold the guest at a VBlank present (host_pause) where no mod override is live (snapshot_status
+    callback_active false), so no Tech-screen draw call is mid-lend: the "between frames" reads then see a whole
+    frame's state. A present inside a wrap's original call (the lend in flight) is let go one frame on. -> True with
+    the pause held (the caller pops it), False with none held."""
+    for _ in range(tries):
+        g.d.cmd("host_pause", on=1)
+        f0, f1, end = g.d.frame(), None, time.time() + 5
+        while f1 != f0 and time.time() < end:           # held once the frame counter stops
+            time.sleep(0.1)
+            f0, f1 = g.d.frame(), f0
+        if f1 == f0 and not g.d.cmd("snapshot_status").get("callback_active"):
+            return True
+        g.d.cmd("host_pause", on=0)
+        g.advance(1)
+    return False
+
+
 def tech_open(r):
     """The field menu's Digimon item, then the Tech tab: -> the tab drew (MENU_STATE 1)."""
     g, i16 = r.g, lambda at: struct.unpack("<h", r.g.d.read(at, 2))[0]
@@ -646,9 +664,13 @@ def tech_run(a, s, disc, pack):
         moved = {k: c1.get(k, 0) - c0.get(k, 0) for k in ("content.finisher.lend", "content.finisher.restore",
                                                          "content.moves.finisher_scope")}
         check(all(moved.values()), "the open tab lends and restores at each call (%s)" % moved)
-        e3 = g.d.read(EQUIPPED + 3, 1)[0]                 # one read: the game runs on, a draw call lends meanwhile
-        check(e3 == sid, "open: EQUIPPED_MOVES[3] is the stand_in %d between frames (%d)" % (sid, e3))
-        fn.at_rest("open, between frames")
+        if check(hold_quiet(g), "open: the guest is held between frames with no override live"):
+            try:
+                e3 = g.d.read(EQUIPPED + 3, 1)[0]
+                check(e3 == sid, "open: EQUIPPED_MOVES[3] is the stand_in %d between frames (%d)" % (sid, e3))
+                fn.at_rest("open, between frames")
+            finally:
+                g.d.cmd("host_pause", on=0)
         check(tech_close(r), "the menu closed")
         check(g.d.read(EQUIPPED + 3, 1)[0] == sid, "closed: EQUIPPED_MOVES[3] is the stand_in %d (%d)"
               % (sid, g.d.read(EQUIPPED + 3, 1)[0]))
