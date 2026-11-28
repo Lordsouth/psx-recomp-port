@@ -31,10 +31,10 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
             executable's file queue, so it counts as .other); warm, native overlay code on, none interpreted.
           Then a second launch, the same Digimon with no [finisher]: no content.finisher counter moves and the rows
           stay the disc's through a fight.
-  --cold  the whole mode with native overlay code off (overlay_native_off).
-  The modes below run with native overlay code on and check that each fight's hooks fired. lend_two and lend_std's
-  round 2 also check that no hook call was interpreted; lend_std's round 1 and the versus match run a newly loaded
-  overlay, so only that each hook fired is checked there (the warm/cold judge proper is lend's).
+  --cold  the whole mode with native overlay code off (overlay_native_off), in every mode.
+  The modes below check that each fight's hooks fired. lend_two and lend_std's round 2 also judge the backend as lend
+  does (warm: none interpreted; --cold: init and teardown interpreted); lend_std's round 1 and the versus match run a
+  newly loaded overlay, so only that each hook fired is checked there.
   lend_std  The same species through a Grade D cup (entered as verify_cups' poke writes it): rounds 1 and 2 each lend
           once and restore twice (the lend's own restore and the round's end), the record, row, name and effect slot as
           in lend, the opponent's own finisher effect stock, the rows the disc's between rounds and after the cup; in
@@ -57,14 +57,8 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
           stock code draws the stand_in's row; with that row and name written with the declared ones it draws the
           reference. The pack screen's box equals the reference pixel for pixel and differs from the stand_in's.
 
-  multiplier  The lend species with synthetic numbers (two_hit on, multiplier 3, status_chance 0) as partner in the
-          battle room, the defenders' def and HP pinned (HP 30000: a capped hit is measured, not a kill). A savestate
-          made after the finisher is cast, before it hits, is replayed with no input; damage is each foe's drop of
-          current HP - hpDamageBuffer. Two replays with the record poked to x1 agree (else nothing is judged); as lent
-          (two_hit) is exactly x2, the record poked to flags 0 (multiplier 3) x3, to multiplier 0 x1, and to an id it
-          does not lend (the cast row is no longer the lent L) x1; with the partner's off raised so x1 lands in
-          5000-9998, two_hit gives 9999. The damage_btl wrap handles exactly the multiplied hits (interpreted with
-          --cold, not without).
+  multiplier  A lent finisher's damage multiplier, as lent and with its record poked
+          (tools/finisher_verify_multiplier.py).
 
   Each launch takes the next port up from --port. state.toml is restored and mods/packs removed in a finally.
 
@@ -87,9 +81,10 @@ import dw15_scratch                                                             
 from dw15_verify_common import FINISHER, ROOT, next_port                                    # noqa: E402
 from dwdbg import pad_word                                                                   # noqa: E402
 from field_drive import (BATTLE, CURRENT_MENU, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE,        # noqa: E402
-                         PARTNER_ANIM, PARTNER_LIVES, PARTNER_MAX_HP, PARTNER_STATS, PSTAT_BASE)
-from finisher_verify_common import (COMBAT_DATA_PTR, ENTITY_MOVES, FINISHER_GOAL, LEND,      # noqa: E402
-                                    MOVE_DATA, MOVE_NAMES, PACK, Fin, build_pack, candidates, pick, resolved, u32)
+                         PARTNER_LIVES, PARTNER_MAX_HP, PARTNER_STATS, PSTAT_BASE)
+from finisher_verify_common import (ENTITY_MOVES, LEND, MOVE_DATA, MOVE_NAMES, PACK, Fin,    # noqa: E402
+                                    build_pack, candidates, finish, launch, partner_of, pick, resolved, species_key)
+from finisher_verify_multiplier import multiplier                                            # noqa: E402
 from verify_content import (AGUMON, BATTLE_ROOM, PARA, Run, TITLE_CURSOR,                 # noqa: E402
                             VS_BUFFER_PTR, VS_PLAYER_INDEX, bind, equip_moves, install_packs, land_moves, place,
                             read_record, save_anywhere, setup, slot_table)
@@ -278,59 +273,6 @@ def lend(a):
         return lend_run(a, s, disc, pack) | plain_run(a, s, disc, plain)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-
-
-def launch(a, name, pack, state="", cards=None):
-    """A Run on the next port with the scratch pack installed (pack None: already there); r.cleanup removes it."""
-    next_port(a)
-    cleanup = install_packs(a, {PACK: pack}) if pack else (lambda: None)
-    try:
-        r = Run(a, name, state, cards=cards)
-    except BaseException:
-        cleanup()
-        raise
-    r.cleanup = cleanup
-    return r
-
-
-def finish(r, label):
-    try:
-        return r.finish(label)
-    finally:
-        r.cleanup()
-
-
-def species_key(s):
-    return "%s:digimon/%s" % (PACK, s["key"])
-
-
-def partner_of(r, s, disc, **kw):
-    """In the world, s bound and made the partner by a real evolution, its regular moves and finisher equipped, then
-    native overlay code rebuilt: -> (Fin, value, its first three regular animations, its finisher's) or None."""
-    g, check = r.g, r.check
-    g.d.cmd("overlay_native_off" if r.a.cold else "overlay_native_on")
-    if not check(r.wait_filled(), "dw.content filled the arena"):
-        return None
-    rep = r.report()
-    check(species_key(s) in rep and "problem:" not in rep and "refused" not in rep,
-          "the report lists %s with no problem" % species_key(s))
-    r.f.enter()
-    fresh(g)
-    v = bind(r, [species_key(s)])[species_key(s)]
-    if not check(isinstance(v, int), "%s is bound (%s)" % (species_key(s), v)):
-        return None
-    setup(g, v)
-    g.set("evo_timer", 0)
-    fn = Fin(r, r.a, s, disc, v, **kw)
-    moves = fn.dd_moves(v)
-    regular = [0x2E + i for i, m in enumerate(moves) if m != 0xFF and m not in FINISHER][:3]
-    fin_anim = 0x2E + moves.index(s["stand_in"])
-    g.d.write_bytes(struct.pack("<4h", 400, 400, 400, 500), PARTNER_STATS)
-    equip_moves(g, regular, fin_anim)
-    if not r.a.cold:
-        g.d.cmd("autocompile_run")
-        g.advance(120)
-    return fn, v, regular, fin_anim
 
 
 def deltas(fn, c0, names=("lend", "restore", "effect")):
@@ -636,114 +578,6 @@ def two_run(a, sa, sb, disc, pack):
     return finish(r, "lend_two")
 
 
-FIGHTER, DAMAGE_BUFFER = 0x168, 0x2E    # CombatData.fighter[i]: hpDamageBuffer int16 (include/dw/combat.h)
-FOE_HP = 30000                         # above any one hit: a capped hit (9999) is measured, never a kill
-
-
-def synthetic(s):
-    """multiplier's numbers: s's row with byte 15 (the multiplier) 3, status_chance 0 (no status drains HP in a
-    measured window), two_hit on."""
-    row = bytearray(s["row"])
-    row[12], row[15] = 0, 3
-    return dict(s, row=bytes(row), two_hit=1)
-
-
-def mult_run(a, s, disc, pack):
-    """multiplier: one fight, a savestate made after the finisher is cast and before it hits, replayed with no input.
-    Each replay's damage to each foe is its effective HP drop (current HP - hpDamageBuffer)."""
-    r = launch(a, "finishers_multiplier" + ("_cold" if a.cold else ""), pack)
-    g, check = r.g, r.check
-    h16 = lambda at: struct.unpack("<h", g.d.read(at, 2))[0]
-    try:
-        got = partner_of(r, s, disc)
-        if not got:
-            return finish(r, "multiplier")
-        fn, v, regular, fin_anim = got
-        if not fn.start("multiplier"):
-            return finish(r, "multiplier")
-        Lid = fn.lent("multiplier")
-        rec = LEND + 4 * next(i for i, x in enumerate(fn.record()) if x[1] == v)
-        cd = u32(g.d.read(COMBAT_DATA_PTR, 4))
-        foes = [(p, cd + FIGHTER * i + DAMAGE_BUFFER) for i, (p, _t) in enumerate(fn.fighters()) if i]
-        for p, _b in foes:                                  # defender stats pinned: def, max and current HP
-            g.d.write_bytes(struct.pack("<h", 100), p + 0x3A)
-            g.d.write_bytes(struct.pack("<h", FOE_HP), p + 0x48)
-            g.d.write_bytes(struct.pack("<h", FOE_HP), p + 0x4C)
-        equip_moves(g, [0xFF] * 3, fin_anim)
-        t0 = time.time()
-        while time.time() - t0 < 60 and g.d.read(PARTNER_ANIM, 1)[0] != fin_anim:
-            g.d.write_bytes(g.d.read(cd + FINISHER_GOAL, 2), cd + FINISHER_GOAL + 2)  # the meter full
-            g.route("2:square,2:none", poll_s=0.02)
-        g.route("1:none", poll_s=0.02)
-        if not check(g.d.read(PARTNER_ANIM, 1)[0] == fin_anim, "the finisher (animation 0x%X) is cast" % fin_anim):
-            return finish(r, "multiplier")
-        g.savestate("save", 2)
-        power = struct.unpack_from("<h", s["row"], 4)[0]
-        free = next(m for m in range(0x6F, 0x3A, -1) if m != Lid and m not in
-                    {x for _p, t in fn.fighters() for x in fn.dd_moves(t)})
-
-        def replay(label, rec_bytes=None, off=400):
-            """Load, poke (the record's id/multiplier/flags, the partner's off), let it play: -> per-foe damage."""
-            g.savestate("load", 2)
-            if rec_bytes:
-                g.d.write_bytes(bytes(rec_bytes), rec)
-            g.d.write_bytes(struct.pack("<h", off), PARTNER_STATS)
-            pre = "content.finisher.hook.damage_btl."
-            c0 = fn.counters(pre)
-            eff = lambda: [h16(p + 0x4C) - h16(b) for p, b in foes]
-            start = prev = eff()
-            f0, changed = g.d.frame(), None
-            while g.d.frame() - f0 < 1500 and not (changed and g.d.frame() - changed > 120):
-                cur = eff()
-                if cur != prev:
-                    prev, changed = cur, g.d.frame()
-                time.sleep(0.02)
-            c1 = fn.counters(pre)
-            d = {k[len(pre):]: c1[k] - c0.get(k, 0) for k in c1 if c1[k] != c0.get(k, 0)}
-            dmg = [x - y for x, y in zip(start, prev)]
-            print("MEASURE %s: damage %s (start %s), wrap calls %s" % (label, dmg, start, d), flush=True)
-            check(start == [FOE_HP] * len(foes), "%s: no hit before the replay is measured (%s)" % (label, start))
-            return dmg, d
-
-        cap = lambda d, k: [max(1, min(9999, x * k)) if x else 0 for x in d]
-        base, nb = replay("x1 (record multiplier 1, flags 0)", [Lid, v, 1, 0])
-        again, _ = replay("x1 again", [Lid, v, 1, 0])
-        if check(any(base) and base == again, "the replay is deterministic and the finisher hits: two x1 replays "
-                 "give the same damage (%s, %s)" % (base, again)):
-            lent, nl = replay("as lent (two_hit, multiplier 3)")
-            check(lent == cap(base, 2), "two_hit gives exactly x2 (%s, want %s)" % (lent, cap(base, 2)))
-            x3, n3 = replay("x3 (flags 0)", [Lid, v, 3, 0])
-            check(x3 == cap(base, 3), "multiplier 3 gives x3 (%s, want %s)" % (x3, cap(base, 3)))
-            x0, n0 = replay("x0 (multiplier 0, flags 0)", [Lid, v, 0, 0])
-            check(x0 == base, "multiplier 0 gives x1 (%s, want %s)" % (x0, base))
-            other, no = replay("the same row under an id the record does not lend", [free, v, 3, 1])
-            check(other == base, "a finisher of the same row that is not the lent L is never multiplied (%s, want %s)"
-                  % (other, base))
-            check(sum(nl.values()) and sum(n3.values()) and not sum(nb.values()) and not sum(n0.values()) and
-                  not sum(no.values()), "the wrap handles exactly the multiplied hits (as lent %s, x3 %s; x1 %s, x0 "
-                  "%s, not lent %s)" % (nl, n3, nb, n0, no))
-            interp = sum(n.get("interp", 0) for n in (nl, n3))
-            check(interp if a.cold else not interp, "%s, the wrap's calls %s interpreted (%s, %s)"
-                  % ("cold" if a.cold else "warm", "were" if a.cold else "were not", nl, n3))
-            hi = max(base)
-            off = max(1, min(32767, int(6500 * (400 + power) / hi) - power))
-            cbase, _ = replay("cap: x1, off %d" % off, [Lid, v, 1, 0], off)
-            clent, _ = replay("cap: as lent, off %d" % off, None, off)
-            m = max(cbase)
-            check(5000 <= m < 9999 and clent == cap(cbase, 2) and max(clent) == 9999,
-                  "two_hit is capped at 9999 (x1 %s, as lent %s)" % (cbase, clent))
-        g.savestate("load", 2)
-        land_moves(r, v, regular, fin_anim)
-        fn.control("multiplier", fn.win)
-        fn.at_rest("after the fight")
-        dead = r.alive()
-        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
-        print("MEASURE counters %s" % json.dumps(fn.counters(), sort_keys=True), flush=True)
-    except Exception as e:
-        check(False, "exception: %r" % (e,))
-    return finish(r, "multiplier" + (" --cold" if a.cold else ""))
-
-
 TRI, MENU_STATE, DIGIMON_TAB, MENU_CURSOR = 0x80134D30, 0x80134D34, 0x80134D36, 0x80123E8C   # verify_chart
 EQUIPPED = 0x80134234                          # EQUIPPED_MOVES[4]: [3] is the Tech tab's finisher row
 BOX = (10, 31, 310, 221)                       # the Digimon menu's box (createMenuBox 1: -0x96, -0x59, 300 x 0xBE)
@@ -866,7 +700,7 @@ def species_for(a, mode):
     from dw_tables import DEFAULT_BIN, Disc
     disc = Disc(DEFAULT_BIN)
     s = pick(a, disc)
-    specs = [synthetic(s) if mode == "multiplier" else s] + (
+    specs = [s] + (
         [next(c for c in candidates(a, disc) if c["fin"] != s["fin"])] if mode == "lend_two" else [])
     for x in specs:
         print("PICK 1.5 id %d (%s): EFEDAT file %d, two_hit %d, stand_in %d, effect_type %d, lists %s"
@@ -907,8 +741,7 @@ def main():
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
         return {"lend": lend, "lend_std": new_mode(std_run), "lend_vs": new_mode(vs_run),
-                "lend_two": new_mode(two_run), "tech_screen": new_mode(tech_run),
-                "multiplier": new_mode(mult_run)}[a.mode](a)
+                "lend_two": new_mode(two_run), "tech_screen": new_mode(tech_run), "multiplier": multiplier}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

@@ -1,6 +1,7 @@
 """The shared parts of verify_finishers.py's modes: the test species picked from the 1.5 image, the scratch pack built
-at run time, and Fin, one launch's checks of the lend, the effect, the hooks and the fight (content/content_finisher.h).
-Nothing 1.5-derived is written to the repo: the pack goes to a per-run temp folder."""
+at run time, a launch with it installed, the partner made of it, and Fin, one launch's checks of the lend, the effect,
+the hooks and the fight (content/content_finisher.h). Nothing 1.5-derived is written to the repo: the pack goes to a
+per-run temp folder."""
 import json
 import os
 import re
@@ -10,10 +11,11 @@ import subprocess
 import time
 
 import dw15_scratch
-from dw15_verify_common import DW15_MOVE_DATA, FINISHER, ROOT, dw15_species
+from dw15_verify_common import DW15_MOVE_DATA, FINISHER, ROOT, dw15_species, next_port
 from field_drive import (BATTLE, CURRENT_COMMAND, ENEMY_COUNT, HOVERED_COMMAND, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE,
-                         PARTNER_ANIM, PARTNER_LIVES, PARTNER_MAX_HP)
-from verify_content import ARENA, DD_STRIDE, ENTITY_TABLE, L, equip_moves
+                         PARTNER_ANIM, PARTNER_LIVES, PARTNER_MAX_HP, PARTNER_STATS)
+from verify_content import ARENA, DD_STRIDE, ENTITY_TABLE, L, Run, bind, equip_moves, install_packs, setup
+from verify_roster_training import fresh
 
 MOVE_DATA, MOVE_NAMES = 0x8012623C, 0x80126054
 LEND = ARENA + L["CONTENT_OFF_FINISHER_LEND"]   # 4 records {id, type, multiplier, flags}, then 4 names of 20 B
@@ -398,3 +400,56 @@ class Fin:
         while time.time() < end and g.d.read(CURRENT_COMMAND, 1)[0] != 1 and self.f.gstate() in BATTLE:
             g.route("6:cross,12:none")
         self.check(g.d.read(CURRENT_COMMAND, 1)[0] == 1, "%s: the Tamer runs" % label)
+
+
+def launch(a, name, pack, state="", cards=None):
+    """A Run on the next port with the scratch pack installed (pack None: already there); r.cleanup removes it."""
+    next_port(a)
+    cleanup = install_packs(a, {PACK: pack}) if pack else (lambda: None)
+    try:
+        r = Run(a, name, state, cards=cards)
+    except BaseException:
+        cleanup()
+        raise
+    r.cleanup = cleanup
+    return r
+
+
+def finish(r, label):
+    try:
+        return r.finish(label)
+    finally:
+        r.cleanup()
+
+
+def species_key(s):
+    return "%s:digimon/%s" % (PACK, s["key"])
+
+
+def partner_of(r, s, disc, **kw):
+    """In the world, s bound and made the partner by a real evolution, its regular moves and finisher equipped, then
+    native overlay code rebuilt: -> (Fin, value, its first three regular animations, its finisher's) or None."""
+    g, check = r.g, r.check
+    g.d.cmd("overlay_native_off" if r.a.cold else "overlay_native_on")
+    if not check(r.wait_filled(), "dw.content filled the arena"):
+        return None
+    rep = r.report()
+    check(species_key(s) in rep and "problem:" not in rep and "refused" not in rep,
+          "the report lists %s with no problem" % species_key(s))
+    r.f.enter()
+    fresh(g)
+    v = bind(r, [species_key(s)])[species_key(s)]
+    if not check(isinstance(v, int), "%s is bound (%s)" % (species_key(s), v)):
+        return None
+    setup(g, v)
+    g.set("evo_timer", 0)
+    fn = Fin(r, r.a, s, disc, v, **kw)
+    moves = fn.dd_moves(v)
+    regular = [0x2E + i for i, m in enumerate(moves) if m != 0xFF and m not in FINISHER][:3]
+    fin_anim = 0x2E + moves.index(s["stand_in"])
+    g.d.write_bytes(struct.pack("<4h", 400, 400, 400, 500), PARTNER_STATS)
+    equip_moves(g, regular, fin_anim)
+    if not r.a.cold:
+        g.d.cmd("autocompile_run")
+        g.advance(120)
+    return fn, v, regular, fin_anim
