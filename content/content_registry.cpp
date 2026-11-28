@@ -374,8 +374,10 @@ void check_finisher(const ContentFields& f, const StockCatalog* stock, const fs:
 
 /* sleep_anim on a Digimon's fields f (entry key) against the animation table it is drawn with: a stock Digimon's own
  * model, whatever an override names (fill_slot keeps it); else a stock:model key's (the disc's count) or a model
- * file's (relative to dir). A count no disc gives is unknown, never refused. A problem points at field, said with
- * suffix. */
+ * file's (relative to dir). Called only once the model's own asset check passed (a listed, relative path within
+ * CONTENT_MODEL_MAX); the file is still read no further than that cap. A count no disc gives is unknown, never
+ * refused. Only the bound is checked: an entry of 0 inside it is the hook's to decline. A problem points at field,
+ * said with suffix. */
 void check_sleep_anim(const ContentFields& f, const StockCatalog* stock, const fs::path& dir, const std::string& key,
                       const std::string& pack, const std::string& path, const std::string& field,
                       const std::string& suffix, std::vector<ContentProblem>& problems) {
@@ -404,9 +406,13 @@ void check_sleep_anim(const ContentFields& f, const StockCatalog* stock, const f
         if (!stock || mi >= (int)stock->model_anims.size() || stock->model_anims[mi] < 0) return;  /* unknown */
         rel = MODEL + stock->models[mi];
         n = stock->model_anims[mi];
-    } else {
-        std::ifstream in(dir / fs::u8path(rel), std::ios::binary);
-        const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    } else {  /* the path the model's asset check resolved and passed: at most the partner buffer is read */
+        const fs::path file = dir / fs::u8path(rel);
+        std::error_code ec;
+        const uintmax_t size = fs::file_size(file, ec);
+        std::vector<uint8_t> b(ec || size > CONTENT_MODEL_MAX ? 0 : (size_t)size);
+        std::ifstream in(file, std::ios::binary);
+        if (!b.empty() && !in.read(reinterpret_cast<char*>(b.data()), (std::streamsize)b.size())) b.clear();
         const int slots = content_mmd_move_slots(b.data(), b.size());
         n = slots < 0 ? -1 : slots + 0x2E;
     }
@@ -439,11 +445,14 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
             if (problems.size() == before && !std::strcmp(t.type, "digimon")) {
                 check_assets(data, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), p.folder, dir + t.file, problems,
                              warnings);
+                const bool assets_ok = problems.size() == before;  /* the model file listed, in the pack, in size */
                 ContentEntry probe{"", &t, p.id, "", "", data, {}};
                 check_finisher(content_fields(probe), stock, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir),
                                p.folder, dir + t.file, "", problems);
-                check_sleep_anim(content_fields(probe), stock, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir),
-                                 "", p.folder, dir + t.file, "sleep_anim", "", problems);
+                if (assets_ok)
+                    check_sleep_anim(content_fields(probe), stock,
+                                     fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), "", p.folder,
+                                     dir + t.file, "sleep_anim", "", problems);
             }
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,

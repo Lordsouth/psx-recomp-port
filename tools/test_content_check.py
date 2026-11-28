@@ -2280,6 +2280,14 @@ class SleepAnim(unittest.TestCase):
         self.assertEqual(self.pack(11, mmd=bytes(mmd)), (1, [self.WHERE + "the animation table of 'model.mmd' cannot "
                                                              "be read"]))
 
+    def test_oversized_model_is_the_model_check_alone(self):
+        """sleep_anim is checked only once the model passed its own asset check: an oversized model file is refused
+        there, once, and never read for its table."""
+        code, out = self.pack(0x2E + 8, mmd=tmd_mmd() + bytes(0x18800))   # past its table too: not said
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 1, out)
+        self.assertTrue(out[0].startswith("s/digimon/a/digimon.toml:model: 'model.mmd' is "), out)
+
     @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s to read AGUM.MMD's table from" % DISC)
     def test_stock_model(self):
         self.assertEqual(self.pack(53, model='"stock:model/agum"'), (0, []))

@@ -300,8 +300,10 @@ constexpr uint32_t TAMER = 0x8015576Cu, PARTNER = 0x801557A8u;  /* Entity: type 
 constexpr uint32_t START_ANIMATION = 0x800C1A04u, SLEEP_SITE_RA = 0x800DDB38u;
 constexpr int32_t SLEEP_CYCLES = 24;  /* the stock body's instructions on this path, besides the call (not measured) */
 
-/* id is an entry of the table at tbl: its entries are offsets from it and it ends where the lowest non-zero one
- * points (content_mmd_move_slots). The loader checked the model's table; this covers a model the read fell back to. */
+/* id is a non-zero entry of the table at tbl: its entries are offsets from it and it ends where the lowest non-zero
+ * one points (content_mmd_move_slots). The loader checked the bound of the model's table; this covers a model the
+ * read fell back to, and an entry of 0 (startAnimation would start nothing, and sub-state 3 would wait on the idle
+ * started in sub-state 1, which may never end). */
 bool in_table(uint32_t tbl, uint32_t id) {
     if (tbl < 0x80000000u || tbl >= 0x80200000u) return false;
     uint32_t end = 0x80200000u - tbl;
@@ -309,7 +311,7 @@ bool in_table(uint32_t tbl, uint32_t id) {
         const uint32_t e = psx_mod_read_word(tbl + at);
         if (e && e < end) end = e;
     }
-    return id * 4 + 4 <= end;
+    return id * 4 + 4 <= end && psx_mod_read_word(tbl + id * 4) != 0;
 }
 
 int ov_sleep(struct CPUState* cpu) {
