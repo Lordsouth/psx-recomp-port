@@ -37,9 +37,11 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
               the test verb `content select test`) turns the other off.
 
   fresh       a synthetic pack dw.freshtest (stock keys only, written to a temp folder): fresh1, a Fresh into Koromon,
-              and fresh2, a Fresh into its own In-Training train2. Each is bound and made the partner; before the hour
-              the Evolution Guide shows the target (train2 unbound) and binds nothing; at the Fresh hour (evoTimer 6)
-              the game's own decision picks the first into (1.5's 0x801F9940 rule), train2 bound at that moment with
+              and fresh2, a Fresh into its own In-Training train2, then Koromon; and dw.aheadtest, whose keys sort
+              first, with ahead, whose from names both. Each Fresh is bound and made the partner; before the hour the
+              Evolution Guide lists its own into, its stock row, then ahead, and shows the target (train2 unbound),
+              binding nothing; at the Fresh hour (evoTimer 6) the game's own decision picks the first own into (1.5's
+              0x801F9940 rule; another pack's from never redirects it), train2 bound at that moment with
               refs 1; the scene plays to its end and evoTimer is 0. Then Botamon, a stock Fresh: its guide lists only
               Koromon, not the pack's frombota whose from names Botamon (the stock pair always wins).
 

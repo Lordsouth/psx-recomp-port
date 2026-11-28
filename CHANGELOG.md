@@ -22,6 +22,11 @@ own effect, name and numbers) and 1.5's sleep animation. Not there yet: 24 voice
 their own (those Digimon are silent for now). The toggle and the full Digimon World 1.5
 cannot be on together. Unticked, nothing changes: no pack, the same save-state slots.
 
+**Fixed: another pack can no longer redirect a pack's Fresh Digimon.** A pack Fresh now
+evolves into the first Digimon its own `into` lists, even when another pack's Digimon
+names it in `from` (before, a pack whose name sorted first could take it over, the 1.5
+Digimon's Fresh lines among them). The Evolution Guide shows the same target.
+
 - **A pack Digimon can have a model of its own.** A model file now draws, with its
   bones (`skeleton`), and its moves hit (`effect_type`); see docs/CONTENT.md.
 - **Hooked overlay code runs natively again.** Overlay code holding a function that a

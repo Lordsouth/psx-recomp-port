@@ -13,24 +13,29 @@ from verify_content import (FIRST_SLOT, KOROMON, N_SLOTS, TEST_PACK, bind, force
 from verify_roster_training import fresh as calm_partner                                     # noqa: E402
 
 FRESH_PACK = "dw.freshtest"
+AHEAD_PACK = "dw.aheadtest"                  # sorts before FRESH_PACK, so its keys come first in key order
 BOTAMON = 1
-FRESH1, FRESH2, TRAIN2 =("%s:digimon/%s" % (FRESH_PACK, n) for n in ("fresh1", "fresh2", "train2"))
+FRESH1, FRESH2, TRAIN2 = ("%s:digimon/%s" % (FRESH_PACK, n) for n in ("fresh1", "fresh2", "train2"))
 EVOGUIDE = '[[feature]]\npackage_id = "dw.evoguide"\nid = "evoguide"\nenabled = true\n'
+# Two Freshes: fresh1 into Koromon; fresh2 into its own In-Training train2, then Koromon (its own into, in list order,
+# comes before its stock row). frombota, an In-Training whose from names Botamon (a stock Fresh, whose pair always
+# wins, so the guide must not list it). The value's last item is the [evolution] line.
+FRESH_ROWS = {"fresh1": ("Freshone", "fresh", 'into = ["stock:digimon/koromon"]'),
+              "fresh2": ("Freshtwo", "fresh", 'into = ["%s", "stock:digimon/koromon"]' % TRAIN2),
+              "train2": ("Traintwo", "in_training", None),
+              "frombota": ("Frombota", "in_training", 'from = ["stock:digimon/botamon"]')}
+# Another pack, whose keys sort first: ahead, an In-Training whose from names fresh1 and fresh2. It is their last
+# candidate, after their own into and their stock row, so it never redirects them.
+AHEAD_ROWS = {"ahead": ("Aheadone", "in_training", 'from = ["%s", "%s"]' % (FRESH1, FRESH2))}
 
 
-def fresh_pack(d):
-    """The synthetic pack, from the test pack's tester (stock model, texture and voice keys; no game data): two Freshes,
-    one into Koromon, one into its own In-Training train2; and frombota, an In-Training whose from names Botamon (a
-    stock Fresh, whose pair always wins, so the guide must not list it). `into` below is the [evolution] line."""
+def fresh_pack(d, pack_id, rows):
+    """A synthetic pack, from the test pack's tester (stock model, texture and voice keys; no game data)."""
     tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
     head, tail = tester[:tester.index("[evolution]")], tester[tester.index("[gains]"):]
-    rows = {"fresh1": ("Freshone", "fresh", 'into = ["stock:digimon/koromon"]'),
-            "fresh2": ("Freshtwo", "fresh", 'into = ["%s"]' % TRAIN2),
-            "train2": ("Traintwo", "in_training", None),
-            "frombota": ("Frombota", "in_training", 'from = ["stock:digimon/botamon"]')}
     os.makedirs(d)
     with open(os.path.join(d, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write('format = 1\nid = "%s"\nversion = "1.0.0"\ncontent_system = "1.0"\n' % FRESH_PACK)
+        fh.write('format = 1\nid = "%s"\nversion = "1.0.0"\ncontent_system = "1.0"\n' % pack_id)
     for n, (name, level, into) in rows.items():
         os.makedirs(os.path.join(d, "digimon", n))
         text = head.replace('name = "Tester"', 'name = "%s"' % name).replace('level = "rookie"', 'level = "%s"' % level)
@@ -42,15 +47,16 @@ def fresh_pack(d):
 def fresh(a):
     tmp = tempfile.mkdtemp(prefix="freshtest_")
     try:
-        pack = os.path.join(tmp, FRESH_PACK)
-        fresh_pack(pack)
+        pack, ahead = os.path.join(tmp, FRESH_PACK), os.path.join(tmp, AHEAD_PACK)
+        fresh_pack(pack, FRESH_PACK, FRESH_ROWS)
+        fresh_pack(ahead, AHEAD_PACK, AHEAD_ROWS)
         p = subprocess.run([os.path.join(a.build, "content_check.exe"), "check", tmp], capture_output=True, text=True)
         print("content_check: exit %d\n%s" % (p.returncode, (p.stdout + p.stderr).strip()), flush=True)
         if p.returncode:
             print("RESULT fresh: FAIL the synthetic pack does not check", flush=True)
             return 1
         next_port(a)
-        r = slot_run(a, "fresh", EVOGUIDE, packs={FRESH_PACK: pack})
+        r = slot_run(a, "fresh", EVOGUIDE, packs={FRESH_PACK: pack, AHEAD_PACK: ahead})
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     try:
@@ -87,6 +93,9 @@ def run_fresh(r):
         print("MEASURE %s guide: pick %d defined %d, candidates %s" % (label, s["pick"], s["defined"],
               [(c["t"], c["name"]) for c in cands]), flush=True)
         want_name = "Koromon" if key == FRESH1 else "Traintwo"
+        order = ["Koromon", "Aheadone"] if key == FRESH1 else ["Traintwo", "Koromon", "Aheadone"]
+        check([c["name"] for c in cands] == order, "%s: the guide lists its own into, its stock row, then the other "
+              "pack's from edge: %s (%s)" % (label, order, [c["name"] for c in cands]))
         pick = [c for c in cands if c["t"] == s["pick"]]
         bound_before = {e for _v, e, _r, _f in slot_table(g) if e}
         check(s["defined"] == 1 and pick and pick[0]["name"] == want_name and ("Now: %s" % want_name) in lines,

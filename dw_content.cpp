@@ -1485,26 +1485,31 @@ extern "C" void dw_content_versus(uint32_t buffer) {
 int dw_content_ready(void) { return g_active && g_filled; }
 
 /* The chooser's registry candidates for species `current` (Ruling M'): the entries whose evolution.from names it and
- * its own evolution.into, in key order. A stock target carries its id (its rows are the arena's); a pack target its
- * entry index, its bound value or -1, and its level, name and requirements from the registry. None without packs. */
-int dw_content_evo_edges(int32_t current, DwEvoEdge* out, int cap) {
+ * its own evolution.into, in key order; with `own_first`, its own evolution.into first, in list order and marked own,
+ * then the rest in key order. A stock target carries its id (its rows are the arena's); a pack target its entry index,
+ * its bound value or -1, and its level, name and requirements from the registry. None without packs. */
+int dw_content_evo_edges(int32_t current, DwEvoEdge* out, int cap, int own_first) {
     if (!g_active || !g_filled || g_edges.empty()) return 0;
     try {
-        const auto it = g_edges.find(key_of(current));
+        const std::string src = key_of(current);
+        const auto it = g_edges.find(src);
         if (it == g_edges.end()) return 0;
         int n = 0;
-        for (const std::string& key : it->second) {
-            if (n >= cap) break;
+        std::vector<std::string> own;
+        const auto emit = [&](const std::string& key, bool mine) {
+            if (n >= cap || std::find(own.begin(), own.end(), key) != own.end()) return;
+            if (mine) own.push_back(key);
             DwEvoEdge& e = out[n];
             std::memset(&e, 0, sizeof e);
+            e.own = mine;
             const int s = stock_id(key);
             if (s >= 0) {
                 e.id = s, e.stock = 1;
                 ++n;
-                continue;
+                return;
             }
             e.entry = entry_index_of(key);
-            if (!e.entry) continue;
+            if (!e.entry) return;
             const Fields f = fields_of(*g_entries[e.entry - 1]);
             e.id = slot_of(g_slots, e.entry);
             e.level = (uint8_t)level_of(f);
@@ -1516,7 +1521,14 @@ int dw_content_evo_edges(int32_t current, DwEvoEdge* out, int cap) {
             for (int i = 0; i < DW_REQ_COUNT; ++i) e.req[i] = (int16_t)(req[2 * i] | req[2 * i + 1] << 8);
             e.flags = req[26];
             ++n;
+        };
+        const auto self = g_reg.entries.find(src);
+        if (own_first && self != g_reg.entries.end()) {
+            const Fields f = fields_of(self->second);
+            if (const ContentValue* into = field(f, "evolution.into"))
+                for (const auto& t : into->as_array()) emit(t.as_string().str, true);
         }
+        for (const std::string& key : it->second) emit(key, false);
         return n;
     } catch (...) {
         return 0;

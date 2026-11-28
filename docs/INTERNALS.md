@@ -1700,7 +1700,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - `content_schema`'s caps for `evolution.from` and `into` are 32 (were the stock 5 and 6).
   - With no packs there are no edges and `dw_content_evo_edges` returns at once: `chooser_parity` is unchanged.
   - **A pack Fresh (Part 3 Phase A Task 8).** The Fresh chooser keeps the four stock pairs (1, 15, 29, 43). Any other
-    species picks its first candidate (wide row, then edges in key order), as 1.5's own `getFreshEvolutionTarget` (its
+    species picks its first candidate (since Phase B Task 8 its own `evolution.into` in list order, then the wide row,
+    then the other entries' `from` edges in key order: `dw_content_evo_edges`' `own_first`, so another pack whose key
+    sorts first cannot redirect it; the guide reads the same list), as 1.5's own `getFreshEvolutionTarget` (its
     jump to `0x801F9940`) takes the first `to[]` entry; with none the pick is -1 and nothing evolves (the stock body
     would return the caller's stale `$v0`: on the unfixed build a pack Fresh's decision wrote 1, Botamon, into
     `EVOLUTION_TARGET`, `verify_dw15.py fresh` port 12800). An unbound pick is bound by the game's own call through the

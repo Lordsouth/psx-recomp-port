@@ -66,8 +66,9 @@ typedef struct {
 
 /* The chooser `which` (1 Fresh, 2 In-Training, 3 Rookie, 4 Champion) for species `current`, over the partner's
  * live values. Fresh maps the four stock Freshes to their pairs; any other species' Fresh chooser picks its first
- * candidate, or -1 with none (1.5's 0x801F9940 rule). The candidates are the wide row, then
- * the registry's (dw_content_evo_edges), each species once. With `bind`, a pack Digimon that wins (or is the Fresh
+ * candidate, or -1 with none (1.5's 0x801F9940 rule). The candidates are the wide row, then the registry's
+ * (dw_content_evo_edges), each species once; for such a Fresh, its own evolution.into in list order comes first, then
+ * the wide row, then the others' from edges in key order. With `bind`, a pack Digimon that wins (or is the Fresh
  * pick) is bound to a slot and the value returned (-1 if no slot is free, reported); without it nothing is written.
  * Returns the pick. */
 int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, int bind);
@@ -105,16 +106,17 @@ int dw_content_ready(void);
 
 /* A registry evolution candidate (dw_content.cpp). stock: id is a stock or roster species, scored from the arena's
  * rows. Otherwise a pack Digimon: entry is its registry entry index, id its bound value or -1, and level, name and req
- * (an EVO_REQ row: req[DW_REQ_*], flags) come from the registry. */
+ * (an EVO_REQ row: req[DW_REQ_*], flags) come from the registry. own: from the species' own evolution.into. */
 typedef struct {
     int32_t id;
     uint32_t entry;
-    uint8_t stock, level, flags;
+    uint8_t stock, level, flags, own;
     char name[21];
     int16_t req[DW_REQ_COUNT];
 } DwEvoEdge;
-/* The registry candidates of species `current`, at most cap; 0 when no pack names it (always, without packs). */
-int dw_content_evo_edges(int32_t current, DwEvoEdge* out, int cap);
+/* The registry candidates of species `current`, at most cap, in key order; with own_first, its own evolution.into
+ * first, in list order (marked own). 0 when no pack names it (always, without packs). */
+int dw_content_evo_edges(int32_t current, DwEvoEdge* out, int cap, int own_first);
 /* Is the Digimon a pack hides from lists (chart.hidden) species `species`, or DW_EVO_UNBOUND(entry) for a pack Digimon
  * with no slot yet? The Evolution Guide leaves it out. 0 without packs. */
 int dw_content_hidden_species(uint32_t species);

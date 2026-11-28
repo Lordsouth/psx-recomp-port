@@ -422,10 +422,10 @@ mod report says when a Digimon has more. Things to know:
 
 - **A Fresh Digimon is never scored.** The four stock Freshes keep the game's fixed rule (Botamon into Koromon and
   so on): naming a stock Fresh in a pack Digimon's `from` has no effect, and neither does an override's `into` on a
-  stock Fresh (the Evolution Guide lists neither). A pack Fresh evolves into its first candidate: its stock `into`
-  targets first, in order, then its pack `into` targets and every Digimon whose `from` names it, in key order (Digimon
-  World 1.5's rule: the first entry of its path). A pack target is given a slot at that moment. A pack Fresh with no
-  candidate does not evolve.
+  stock Fresh (the Evolution Guide lists neither). A pack Fresh evolves into its first candidate: its own `into`
+  first, in the order listed, then every other Digimon whose `from` names it, in key order (Digimon World 1.5's rule:
+  the first entry of its path). Another pack's `from` cannot take over a Fresh that has an `into`. A pack target is
+  given a slot at that moment. A pack Fresh with no candidate does not evolve.
 - **A tie keeps the earlier candidate.** The In-Training chooser takes the highest score, so a pack candidate must
   score more than every stock target. The Rookie and Champion choosers compare the mean of the stats each qualifying
   candidate asks for, as the game does.

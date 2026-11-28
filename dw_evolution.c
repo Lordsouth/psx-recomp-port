@@ -32,9 +32,11 @@
  *
  * PACK CANDIDATES (Ruling M', docs/INTERNALS.md 3.6 "Rotating slots"). After the wide row come the registry's
  * candidates for the species (dw_content_evo_edges: the pack entries whose evolution.from names it, and its own
- * evolution.into, in key order), each species once. A pack Digimon is scored from the registry and never counts as
- * raised. When one wins the game's own call (or is a pack Fresh's first candidate), it is bound to a slot there and
- * then and the slot value returned; the Evolution Guide's call binds nothing. Without packs there are no such
+ * evolution.into, in key order), each species once. A pack Fresh's own evolution.into comes first, in list order,
+ * then the wide row, then the other entries' from edges in key order: another pack whose key sorts first cannot take
+ * it over. A pack Digimon is scored from the registry and never counts as raised. When one wins the game's own call
+ * (or is a pack Fresh's first candidate), it is bound to a slot there and then and the slot value returned; the
+ * Evolution Guide's call (the same candidates, so the same pick) binds nothing. Without packs there are no such
  * candidates. */
 #include <stdio.h>
 #include <string.h>
@@ -240,27 +242,34 @@ int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, int bind) {
     int32_t to[DW_EVO_CANDIDATES];
     const DwEvoEdge* via[DW_EVO_CANDIDATES];
     DwEvoEdge edges[DW_EVO_EDGES];
-    int i, b, k, n = 0, ne, failed = 0;
+    int i, j, b, k, n = 0, ne, n_own, failed = 0;
     int bi = -1;                             /* the leading candidate (stock: int8 currentBest) */
     int8_t best_points = 0;                  /* getInTrainingEvolutionTarget: int8 bestScore */
     int16_t best_mean = 0, total = 0, count = 0;
+    const int pack_fresh = which == 1 && dw_evo_fresh_target(current, -1) == -1;
 
     read_partner(m);
     m->n = 0;
     m->pick_defined = 1;
     m->pick_name[0] = 0;
-    for (i = 0; i < DW_EVO_SLOTS; i++) {     /* the wide row, then the registry's candidates (Ruling M') */
+    /* a stock Fresh's pair always wins: no edge is listed for it (an edge naming it could never happen) */
+    ne = which >= 1 && which <= 4 && (which != 1 || pack_fresh)
+        ? dw_content_evo_edges(current, edges, DW_EVO_EDGES, pack_fresh) : 0;
+    for (i = 0; i < ne && edges[i].own; i++) {   /* a pack Fresh's own into first, in list order (none for the rest) */
+        to[n] = edges[i].stock || edges[i].id >= 0 ? edges[i].id : DW_EVO_UNBOUND(edges[i].entry);
+        via[n++] = &edges[i];
+    }
+    n_own = n;
+    for (j = 0; j < DW_EVO_SLOTS; j++) {     /* the wide row, then the registry's candidates (Ruling M') */
         const uint8_t t = (current >= 0 && current < (int32_t)CONTENT_N_ROWS)
-            ? psx_mod_read_byte(PATHS + (uint32_t)current * CONTENT_STRIDE_EVO_PATHS + PATH_TO + (uint32_t)i) : NONE;
-        if (t != NONE) {
+            ? psx_mod_read_byte(PATHS + (uint32_t)current * CONTENT_STRIDE_EVO_PATHS + PATH_TO + (uint32_t)j) : NONE;
+        for (k = 0; k < n_own && to[k] != t; k++) {}
+        if (t != NONE && k == n_own) {
             to[n] = t;
             via[n++] = NULL;
         }
     }
-    /* a stock Fresh's pair always wins: no edge is listed for it (an edge naming it could never happen) */
-    ne = which >= 1 && which <= 4 && !(which == 1 && dw_evo_fresh_target(current, -1) != -1)
-        ? dw_content_evo_edges(current, edges, DW_EVO_EDGES) : 0;
-    for (i = 0; i < ne; i++) {               /* each species once: a repeat would count its stats twice */
+    for (; i < ne; i++) {                    /* each species once: a repeat would count its stats twice */
         const int32_t t = edges[i].stock || edges[i].id >= 0 ? edges[i].id : DW_EVO_UNBOUND(edges[i].entry);
         for (k = 0; k < n && to[k] != t; k++) {}
         if (k == n) {
