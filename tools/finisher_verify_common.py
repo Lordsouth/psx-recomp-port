@@ -50,10 +50,10 @@ def efe_lists(b):
     return out
 
 
-def candidates(a, disc):
-    """Every converted species whose finisher is a 1.5-only row and whose effect's compatibility lists hold its
-    effect_type, read here from the 1.5 image, by 1.5 id: [{key, id, level, fin, slot, two_hit, row, name, effect,
-    stand_in, effect_type, lists}]. Picked by rule, never by name."""
+def remapped(a, disc):
+    """Every converted species with a non-zero effect-remap entry whose move is its finisher (those the converter gives
+    a [finisher] table), read here from the 1.5 image, by 1.5 id: [{key, id, level, fin, slot, two_hit, row, name,
+    effect, stand_in, effect_type, lists}]. name is the model's last 16 bytes as 1.5 holds them (ASCII)."""
     from check_dw15_compat import RELOCATED, Disc as Image, Exe
     img = Image(a.dw15)
     exe = Exe(img.file("/SLUS_010.32"), RELOCATED)
@@ -69,13 +69,9 @@ def candidates(a, disc):
         if not r or fin < 0 or r >> 9 != fin:
             continue
         numbers = exe.at(DW15_MOVE_DATA + 16 * fin, 16)
-        if numbers == disc.ex(MOVE_DATA + 16 * fin, 16):
-            continue                                            # a stock row: not the 1.5-only case
         slot = r & 0xFF
         effect = img.user((efedat + (178 + slot) * 10) * 2048, EFE)
         lists, ot = efe_lists(effect), sp[t]["ot"]
-        if not any(ot in x for x in lists):        # [21, 143] lists are in every file, dead (preflight Q3)
-            continue
         word = struct.unpack("<I", exe.at(dw15_scratch.MMD_NAMES + 4 * t, 4))[0]
         mmd = exe.at(word, 16).split(b"\0")[0].decode("ascii").upper() + ".MMD"
         lba, size = files[mmd]
@@ -83,6 +79,18 @@ def candidates(a, disc):
         out.append(dict(key=sp[t]["key"], id=t, level=row[29], fin=fin, slot=slot, two_hit=(r >> 8) & 1, row=numbers,
                         name=name, effect=effect, stand_in=sp[t]["finisher"], effect_type=ot, lists=lists))
     return out
+
+
+def candidates(a, disc):
+    """remapped's species whose finisher is a 1.5-only row and whose effect's compatibility lists hold its effect_type
+    ([21, 143] lists are in every file, dead: preflight Q3). Picked by rule, never by name."""
+    return [s for s in remapped(a, disc) if s["row"] != disc.ex(MOVE_DATA + 16 * s["fin"], 16)
+            and any(s["effect_type"] in x for x in s["lists"])]
+
+
+def game_text(b):
+    """ASCII as the game's text (content_text.cpp): ' and " are the Shift-JIS pairs 81 75 and 81 76."""
+    return b.replace(b"'", b"\x81\x75").replace(b'"', b"\x81\x76")
 
 
 def pick(a, disc):

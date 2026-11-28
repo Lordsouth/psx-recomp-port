@@ -16,6 +16,11 @@
  * move_names) is rewritten, every pack row's finisher byte is set to its stand_in, and the record is cleared. It reads
  * no record, so a savestate that brought lent rows back without one heals at the next fight at the latest.
  *
+ * THE MULTIPLIER (Digimon World 1.5's damage helper): each record keeps its row's byte 15 and two_hit (flags bit 0).
+ * Wraps of *_calculateDamage (BTL, STD; VS_rollAttackOutcome in versus) multiply a hit's damage when the move is a lent
+ * L cast by its lender's type: x2 with two_hit, else x byte 15 (0 and 1 are x1), clamped to 1-9999. They call the
+ * original first, so dw.core's patches inside it run. Any other move, a stock finisher included, is never multiplied.
+ *
  * L depends only on guest state (the fighters' types and move lists) and the session's registry, so every peer and a
  * replayed savestate agree. Nothing here writes guest memory while dw.content is inert (Digimon World 1.5, another
  * executable) or when no pack declares a [finisher] table: stock stays stock. Emulation thread only.

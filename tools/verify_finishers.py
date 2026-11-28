@@ -61,10 +61,14 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
           (tools/finisher_verify_multiplier.py).
   sleep   A pack Digimon's sleep_anim when put to bed; the other index-11 moments and a Digimon without it stay stock
           (tools/finisher_verify_sleep.py).
+  finishers12  The converted pack (toggle on): each of its Digimon with a [finisher] fights with it; its own effect, the
+          hit, the shout's name, the rows after. sleep15: a converted species 1.5's sleep stub names goes to bed with
+          the stub's animation; a stock Digimon overridden with a [finisher] table and sleep_anim
+          (tools/finisher_verify_converted.py).
 
   Each launch takes the next port up from --port. state.toml is restored and mods/packs removed in a finally.
 
-  py -3.12 tools/verify_finishers.py lend|lend_std|lend_vs|lend_two|tech_screen|multiplier|sleep
+  py -3.12 tools/verify_finishers.py lend|lend_std|lend_vs|lend_two|tech_screen|multiplier|sleep|finishers12|sleep15
       --build <abs build-debug> --seed <card dir> --port 14000 [--cold]
 """
 import argparse
@@ -86,6 +90,7 @@ from field_drive import (BATTLE, CURRENT_MENU, IS_SCRIPT_PAUSED, NPC_BASE, NPC_S
                          PARTNER_LIVES, PARTNER_MAX_HP, PARTNER_STATS, PSTAT_BASE)
 from finisher_verify_common import (ENTITY_MOVES, LEND, MOVE_DATA, MOVE_NAMES, PACK, Fin,    # noqa: E402
                                     build_pack, candidates, finish, launch, partner_of, pick, resolved, species_key)
+from finisher_verify_converted import finishers12, sleep15                                    # noqa: E402
 from finisher_verify_multiplier import multiplier                                            # noqa: E402
 from finisher_verify_sleep import sleep                                                      # noqa: E402
 from verify_content import (AGUMON, BATTLE_ROOM, PARA, Run, TITLE_CURSOR,                 # noqa: E402
@@ -754,7 +759,8 @@ def md5(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("lend", "lend_std", "lend_vs", "lend_two", "tech_screen", "multiplier", "sleep"))
+    ap.add_argument("mode", choices=("lend", "lend_std", "lend_vs", "lend_two", "tech_screen", "multiplier", "sleep",
+                                     "finishers12", "sleep15"))
     ap.add_argument("--port", type=int, default=14000)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -767,7 +773,7 @@ def main():
     try:
         return {"lend": lend, "lend_std": new_mode(std_run), "lend_vs": new_mode(vs_run),
                 "lend_two": new_mode(two_run), "tech_screen": new_mode(tech_run), "multiplier": multiplier,
-                "sleep": sleep}[a.mode](a)
+                "sleep": sleep, "finishers12": finishers12, "sleep15": sleep15}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

@@ -136,6 +136,50 @@ class Invariant(unittest.TestCase):
                 self.assertEqual(sum(n in bad for _a, n, _o in fns.values()), 1, bad)
 
 
+# Rows 0x3A-0x70 of MOVE_DATA and MOVE_NAMES: content_finisher.cpp lends one per pack fighter for each fight and puts
+# every one back to the disc's at the fight's end, so a manifest patching them would be undone (or fight the lend).
+FINISHER_ROWS = [("MOVE_DATA", 0x8012623C + 16 * 0x3A, 0x8012623C + 16 * 0x71),
+                 ("MOVE_NAMES", 0x80126054 + 4 * 0x3A, 0x80126054 + 4 * 0x71)]
+
+
+def finisher_row_hits(patches, exe=None):
+    """The patches writing a byte of FINISHER_ROWS: a main_exe patch by address, a disc_user one inside SLUS_010.32
+    (exe: the (start, end) of its bytes on the disc) by its offset there + MAIN_BASE.
+    -> [(table, package, address)]."""
+    out = []
+    for p in patches:
+        lo, hi = p["lo"], p["hi"]
+        if p["target"] == "disc_user" and exe and exe[0] <= lo < exe[1]:
+            lo, hi = lo - exe[0] + c.MAIN_BASE, hi - exe[0] + c.MAIN_BASE
+        elif p["target"] != "main_exe":
+            continue
+        out += [(name, p["pkg"], lo) for name, a, b in FINISHER_ROWS if lo < b and hi > a]
+    return out
+
+
+class FinisherRows(unittest.TestCase):
+    def test_the_rule_catches_a_patch_in_the_rows(self):
+        pats = Invariant.patches(self, [("in.mod", 0x8012623C + 16 * 0x70 + 12),
+                                        ("names.mod", 0x80126054 + 4 * 0x3A),
+                                        ("before.mod", 0x8012623C + 16 * 0x3A - 4),
+                                        ("after.mod", 0x80126054 + 4 * 0x71)])
+        self.assertEqual(sorted((t, pkg) for t, pkg, _a in finisher_row_hits(pats)),
+                         [("MOVE_DATA", "in.mod"), ("MOVE_NAMES", "names.mod")])
+        at = 5000 + 0x8012623C + 16 * 0x40 - c.MAIN_BASE        # a disc_user patch of the executable at 5000
+        disc = [{"target": "disc_user", "lo": at, "pkg": "d", "feature": "f"}]
+        disc[0]["hi"] = disc[0]["lo"] + 4
+        self.assertEqual([t for t, _p, _a in finisher_row_hits(disc, (5000, 5000 + 0x100000))], ["MOVE_DATA"])
+        self.assertEqual(finisher_row_hits(disc), [])
+
+    def test_no_manifest_patches_the_finisher_rows(self):
+        """Every manifest, shipped or not; a disc_user patch of the executable too when the disc is here."""
+        exe, disc = None, os.path.join(c.ROOT, "disc", "Digimon World (USA).bin")
+        if os.path.exists(disc):
+            from dw_tables import Disc
+            lba, size = Disc(disc).files["SLUS_010.32"]
+            exe = (lba * 2048, lba * 2048 + size)
+        self.assertEqual(finisher_row_hits(c.load_patches(True), exe), [])
+
 
 class OverrideAddresses(unittest.TestCase):
     """gen_content_core.override_addresses: an override's #define resolves in its own file first."""

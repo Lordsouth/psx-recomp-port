@@ -255,6 +255,7 @@ int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, int bind) {
     /* a stock Fresh's pair always wins: no edge is listed for it (an edge naming it could never happen) */
     ne = which >= 1 && which <= 4 && (which != 1 || pack_fresh)
         ? dw_content_evo_edges(current, edges, DW_EVO_EDGES, pack_fresh) : 0;
+    /* dw_content_evo_edges emits every own entry before any other, so the own entries are exactly this prefix */
     for (i = 0; i < ne && edges[i].own; i++) {   /* a pack Fresh's own into first, in list order (none for the rest) */
         to[n] = edges[i].stock || edges[i].id >= 0 ? edges[i].id : DW_EVO_UNBOUND(edges[i].entry);
         via[n++] = &edges[i];
