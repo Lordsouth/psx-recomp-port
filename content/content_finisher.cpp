@@ -1,5 +1,6 @@
 /* A Digimon's own finisher in a fight: the lend, the restore, the effect, and their battle hooks (content_finisher.h).
- * Decomp paths are relative to ../dw_decomp/. */
+ * Also its sleep animation (sleep_anim): the partnerTickSleep override at the end. Decomp paths are relative to
+ * ../dw_decomp/. */
 #include "content_finisher.h"
 #include "content_assets.h"
 #include "content_slots.h"
@@ -38,6 +39,7 @@ const StockCatalog* g_stock;
 const ContentRegistry* g_reg;
 std::map<std::string, ContentFinisher> g_specs;  /* by key: each Digimon (pack, or stock overridden) with a table */
 bool g_any;  /* a table, and the disc's pristine rows to restore from: else nothing here writes guest memory */
+std::map<std::string, uint8_t> g_sleep;  /* by key: each Digimon (pack, or stock overridden) with a sleep_anim */
 
 void log_line(const std::string& s) {
     std::printf("dw.content: %s\n", s.c_str());
@@ -46,16 +48,18 @@ void log_line(const std::string& s) {
 
 bool active() { return g_any && dw_content_ready(); }
 
-/* Species value t's finisher table, and its entry: a bound slot's pack Digimon, or a stock Digimon overridden. */
-const ContentFinisher* spec_of(int t, const ContentEntry** entry = nullptr) {
+/* Species value t's entry: a bound slot's pack Digimon, or a stock Digimon a pack overrides; else nullptr. */
+const ContentEntry* entry_of(int t) {
     if (t < 0 || t >= (int)CONTENT_N_ROWS) return nullptr;
-    const ContentEntry* e = nullptr;
-    if (t >= (int)CONTENT_N_STOCK) {
-        e = content_slot_entry((uint8_t)t);
-    } else if ((size_t)t < g_stock->digimon.size()) {
-        const auto it = g_reg->entries.find("stock:digimon/" + g_stock->digimon[t]);
-        e = it == g_reg->entries.end() ? nullptr : &it->second;
-    }
+    if (t >= (int)CONTENT_N_STOCK) return content_slot_entry((uint8_t)t);
+    if ((size_t)t >= g_stock->digimon.size()) return nullptr;
+    const auto it = g_reg->entries.find("stock:digimon/" + g_stock->digimon[t]);
+    return it == g_reg->entries.end() ? nullptr : &it->second;
+}
+
+/* Species value t's finisher table, and its entry. */
+const ContentFinisher* spec_of(int t, const ContentEntry** entry = nullptr) {
+    const ContentEntry* e = entry_of(t);
     const auto s = e ? g_specs.find(e->key) : g_specs.end();
     if (s == g_specs.end()) return nullptr;
     if (entry) *entry = e;
@@ -81,13 +85,17 @@ void content_finisher_activate(const StockCatalog* stock, const ContentRegistry*
     g_stock = stock;
     g_reg = reg;
     g_specs.clear();
+    g_sleep.clear();
     g_any = false;
     if (!stock || !reg) return;
     for (const auto& [key, e] : reg->entries) {
         if (std::string(e.type->type) != "digimon") continue;
+        const ContentFields fields = content_fields(e);
+        const ContentValue* sleep = content_field(fields, "sleep_anim");
+        if (sleep && sleep->is_integer()) g_sleep[key] = (uint8_t)sleep->as_integer();  /* 0-255: the schema's */
         ContentFinisher f;
         std::string field, why;
-        const int r = content_finisher_resolve(content_fields(e), *stock, &f, &field, &why, key);
+        const int r = content_finisher_resolve(fields, *stock, &f, &field, &why, key);
         if (r == 1 && f.stand_in >= 0) g_specs[key] = f;
         else if (r != 0) log_line("ERROR: " + key + ": " + (r < 0 ? field + ": " + why : "its finisher's stand_in is "
                                   "unknown") + "; its finisher is not lent");
@@ -281,6 +289,42 @@ DAMAGE_WRAP(ov_damage_std, "damage_std")
 DAMAGE_WRAP(ov_damage_vs, "damage_vs")
 #undef DAMAGE_WRAP
 
+/* partnerTickSleep (src/main/partner.c:278), sub-state 2: once the tamer's animation ends, the partner plays 11 and
+ * sub-state 3 follows (:303-308, the jal at 0x800DDB30). For a partner whose entry has a sleep_anim, the override does
+ * that with sleep_anim: startAnimation(partner, sleep_anim) run as the site's own call (return address 0x800DDB38),
+ * then the sub-state byte, then it returns as the stock body would. Every other call declines, so the rest of the
+ * sleep (the fade, sleepRegen, the save prompt, the wake-up) and every other index-11 moment stay stock. */
+constexpr uint32_t PARTNER_SUB_STATE = 0x80134C5Cu;  /* int8 */
+constexpr uint32_t TAMER = 0x8015576Cu, PARTNER = 0x801557A8u;  /* Entity: type +0, animPtr +8, animFrame +0x1C,
+                                                                 * frameCount +0x1E (include/dw/entity.h) */
+constexpr uint32_t START_ANIMATION = 0x800C1A04u, SLEEP_SITE_RA = 0x800DDB38u;
+constexpr int32_t SLEEP_CYCLES = 24;  /* the stock body's instructions on this path, besides the call (not measured) */
+
+/* id is an entry of the table at tbl: its entries are offsets from it and it ends where the lowest non-zero one
+ * points (content_mmd_move_slots). The loader checked the model's table; this covers a model the read fell back to. */
+bool in_table(uint32_t tbl, uint32_t id) {
+    if (tbl < 0x80000000u || tbl >= 0x80200000u) return false;
+    uint32_t end = 0x80200000u - tbl;
+    for (uint32_t at = 0; at <= id * 4 && at + 4 <= end; at += 4) {
+        const uint32_t e = psx_mod_read_word(tbl + at);
+        if (e && e < end) end = e;
+    }
+    return id * 4 + 4 <= end;
+}
+
+int ov_sleep(struct CPUState* cpu) {
+    if (g_sleep.empty() || !dw_content_ready() || (int8_t)psx_mod_read_byte(PARTNER_SUB_STATE) != 2) return 0;
+    const ContentEntry* e = entry_of((int)psx_mod_read_word(PARTNER));
+    const auto s = e ? g_sleep.find(e->key) : g_sleep.end();
+    if (s == g_sleep.end() || (int16_t)psx_mod_read_half(TAMER + 0x1C) < (int16_t)psx_mod_read_half(TAMER + 0x1E) ||
+        !in_table(psx_mod_read_word(PARTNER + 8), s->second))
+        return 0;
+    DW_HOOK_COUNT("content.sleep.hook");
+    psx_mod_call_guest(cpu, START_ANIMATION, SLEEP_SITE_RA, PARTNER, s->second, 0, 0);
+    psx_mod_write_byte(PARTNER_SUB_STATE, 3);
+    return 1;
+}
+
 /* The addresses as #defines: gen_content_core.py's override scan (check_hooked, check_mod_collisions.py) reads them. */
 #define FN_BTL_EFE_INIT 0x8006605Cu    /* BTL_initializeEFEEngine */
 #define FN_BTL_COMBAT_END 0x80058F98u  /* BTL_removeCombatObjects */
@@ -294,6 +338,7 @@ DAMAGE_WRAP(ov_damage_vs, "damage_vs")
 #define FN_BTL_DAMAGE 0x8005BEB8u      /* BTL_calculateDamage */
 #define FN_STD_DAMAGE 0x80063EA0u      /* STD_calculateDamage */
 #define FN_VS_DAMAGE 0x8005BB24u       /* VS_rollAttackOutcome */
+#define FN_PARTNER_SLEEP 0x800DDA08u   /* partnerTickSleep (main executable) */
 }  // namespace
 
 PSX_MOD_CONSTRUCTOR(content_finisher_register) {
@@ -331,4 +376,7 @@ PSX_MOD_CONSTRUCTOR(content_finisher_register) {
                                        FO_CREDIT_SELF);
     psx_mod_register_function_override("dw.content:damage_vs", FN_VS_DAMAGE, ov_damage_vs, g_damage_vs, 4,
                                        FO_CREDIT_SELF);
+    /* partnerTickSleep: its stock prologue. The guest call charges its own cycles. */
+    static const uint32_t g_sleep_guard[] = {0x83829130u, 0x27BDFFE8u, 0x2C410008u, 0x102000B7u};
+    psx_mod_register_function_override("dw.content:sleep", FN_PARTNER_SLEEP, ov_sleep, g_sleep_guard, 4, SLEEP_CYCLES);
 }

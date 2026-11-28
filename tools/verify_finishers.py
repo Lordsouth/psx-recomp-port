@@ -59,11 +59,13 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
 
   multiplier  A lent finisher's damage multiplier, as lent and with its record poked
           (tools/finisher_verify_multiplier.py).
+  sleep   A pack Digimon's sleep_anim when put to bed; the other index-11 moments and a Digimon without it stay stock
+          (tools/finisher_verify_sleep.py).
 
   Each launch takes the next port up from --port. state.toml is restored and mods/packs removed in a finally.
 
-  py -3.12 tools/verify_finishers.py lend|lend_std|lend_vs|lend_two|tech_screen|multiplier --build <abs build-debug>
-      --seed <card dir> --port 14000 [--cold]
+  py -3.12 tools/verify_finishers.py lend|lend_std|lend_vs|lend_two|tech_screen|multiplier|sleep
+      --build <abs build-debug> --seed <card dir> --port 14000 [--cold]
 """
 import argparse
 import hashlib
@@ -85,6 +87,7 @@ from field_drive import (BATTLE, CURRENT_MENU, IS_SCRIPT_PAUSED, NPC_BASE, NPC_S
 from finisher_verify_common import (ENTITY_MOVES, LEND, MOVE_DATA, MOVE_NAMES, PACK, Fin,    # noqa: E402
                                     build_pack, candidates, finish, launch, partner_of, pick, resolved, species_key)
 from finisher_verify_multiplier import multiplier                                            # noqa: E402
+from finisher_verify_sleep import sleep                                                      # noqa: E402
 from verify_content import (AGUMON, BATTLE_ROOM, PARA, Run, TITLE_CURSOR,                 # noqa: E402
                             VS_BUFFER_PTR, VS_PLAYER_INDEX, bind, equip_moves, install_packs, land_moves, place,
                             read_record, save_anywhere, setup, slot_table)
@@ -729,7 +732,7 @@ def md5(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("lend", "lend_std", "lend_vs", "lend_two", "tech_screen", "multiplier"))
+    ap.add_argument("mode", choices=("lend", "lend_std", "lend_vs", "lend_two", "tech_screen", "multiplier", "sleep"))
     ap.add_argument("--port", type=int, default=14000)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -741,7 +744,8 @@ def main():
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
         return {"lend": lend, "lend_std": new_mode(std_run), "lend_vs": new_mode(vs_run),
-                "lend_two": new_mode(two_run), "tech_screen": new_mode(tech_run), "multiplier": multiplier}[a.mode](a)
+                "lend_two": new_mode(two_run), "tech_screen": new_mode(tech_run), "multiplier": multiplier,
+                "sleep": sleep}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

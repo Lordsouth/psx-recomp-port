@@ -30,6 +30,9 @@ struct StockCatalog {
      * executable holds them, the pristine copy a lent finisher row is restored from (content_finisher.h). */
     std::vector<uint8_t> move_data;
     std::vector<uint32_t> move_names;
+    /* From a disc only: each models[i]'s animation table entry count (content_mmd_move_slots + 0x2E), -1 unreadable,
+     * for sleep_anim (content_registry.cpp). */
+    std::vector<int> model_anims;
 };
 
 /* How many move slots a model's animation table holds: its entries less the 0x2E before the first move (GAME.md

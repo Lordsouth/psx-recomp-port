@@ -18,7 +18,11 @@
  *
  * L depends only on guest state (the fighters' types and move lists) and the session's registry, so every peer and a
  * replayed savestate agree. Nothing here writes guest memory while dw.content is inert (Digimon World 1.5, another
- * executable) or when no pack declares a [finisher] table: stock stays stock. Emulation thread only. */
+ * executable) or when no pack declares a [finisher] table: stock stays stock. Emulation thread only.
+ *
+ * THE SLEEP ANIMATION (sleep_anim, the same file): an override of partnerTickSleep handles only its sub-state 2 for a
+ * partner whose entry has a sleep_anim, starting that entry of its animation table where stock starts 11 (the call at
+ * 0x800DDB30, partner.c:303-308). It declines every other call, and declines outright while no pack declares one. */
 #pragma once
 #include "content_registry.h"
 

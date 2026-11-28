@@ -169,6 +169,22 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
     content_stock_build(d.data(), d.size(), m.data(), m.size(), o.data(), o.size(), out);
     out->model_extents = extents;
     out->files = files;
+    for (const auto& [lba, size] : extents) {  /* the header's sector, then the two from the table's: a table holds at
+                                                * most 0x2E + 16 entries, and the rest of the file is left zero */
+        std::string head, table;
+        int n = -1;
+        if (size >= 8 && extent(read, ctx, lba, std::min(size, 2048u), &head)) {
+            const uint32_t at = u32(head, 4) / 2048 * 2048;
+            if (at < size && extent(read, ctx, lba + at / 2048, std::min(size - at, 4096u), &table)) {
+                std::vector<uint8_t> b(size);
+                std::copy(head.begin(), head.end(), b.begin());
+                std::copy(table.begin(), table.end(), b.begin() + at);
+                const int slots = content_mmd_move_slots(b.data(), b.size());
+                n = slots < 0 ? -1 : slots + 0x2E;
+            }
+        }
+        out->model_anims.push_back(n);
+    }
     for (uint32_t i = 0; i < N_MOVES; ++i) {  /* the finisher rows' pristine copy (content_finisher.h) */
         const uint32_t at = MOVE_NAMES + i * 4 - EXE_BASE;
         out->move_names.push_back(at + 4 <= exe.size() ? u32(exe, at) : 0);

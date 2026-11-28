@@ -282,6 +282,8 @@ constexpr ContentField DIGIMON[] = {
     A("model", true, "model", ".mmd", "the MMD loadMMD (0x800A1F68) reads"),
     L(P("skeleton", false, -1, 127, "a model file's bones: [object, parent] each, SkeletonBone {s8 objIndex, s8 parentIndex}, include/dw/model.h:10-13; DIGIMON_SKELETONS[type], read by initializeDigimonObject (src/main/model.c:2800); object -1 or one of the model's TMD objects, parent -1 or an earlier bone; 34 bones at most, PARTNER_POSITION_DATA's; a stock:model key lends its own"), 1, 34),
     R("effect_type", false, "digimon", 0, 0xB0, "the stock Digimon whose effect tables its moves use: ORIGINAL_DIGIMON_TYPES, what getOriginalType (src/main/effect_common.c:320) answers for it; a stock key or id; omitted: its model lender's, none for a model file"),
+    I("sleep_anim", false, 0, 255, "the animation it plays going to bed, in place of 11 (partnerTickSleep, "
+                                   "src/main/partner.c:303-308); an entry of its model's animation table; omitted: 11"),
     A("texture", true, "texture", ".tim", "the ALLTIM row loadDigimonTexture (0x800A1D40) reads"),
     A("voice", false, "voice", nullptr, "its voice; omitted: none"),
     B("egg", false, "port-defined, read by part 4"),

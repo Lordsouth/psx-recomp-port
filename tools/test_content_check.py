@@ -2245,6 +2245,77 @@ class Finisher(unittest.TestCase):
         self.assertIn("finisher: stock:digimon/botamon: stand_in -1 (its own)", err)
 
 
+class SleepAnim(unittest.TestCase):
+    """sleep_anim (docs/CONTENT.md): the entry of its model's animation table the Digimon plays when put to bed, in
+    place of 11. A synthetic model file of N = 0x2E + 8 entries (tmd_mmd), or a stock model's table read from the
+    disc (AGUM.MMD: 54, GAME.md 11.2)."""
+    WHERE = "s/digimon/a/digimon.toml:sleep_anim: "
+
+    @staticmethod
+    def pack(anim, model=FILE_MODEL, ov="", mmd=None):
+        """content_check over pack s, Digimon a with sleep_anim = anim (None: no line) on the given model (model.mmd:
+        tmd_mmd() unless given), pack.toml lines ov: (code, stdout lines)."""
+        text = digimon(model=model, lifespan="360" + ("" if anim is None else "\nsleep_anim = %d" % anim))
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"s": (pack_toml("s", ov), {"a": text})})
+            with open(os.path.join(tmp, "s", "digimon", "a", "model.mmd"), "wb") as fh:
+                fh.write(tmd_mmd() if mmd is None else mmd)
+            return run(CHECK, "check", tmp)[:2]
+
+    def test_sleep_anim_ok(self):
+        self.assertEqual(self.pack(0x2E + 8 - 1), (0, []))     # N - 1, the table's last entry
+
+    def test_sleep_anim_out_of_table(self):
+        self.assertEqual(self.pack(0x2E + 8), (1, [self.WHERE + "'model.mmd' has 54 animations (0 to 53): no entry "
+                                                   "54"]))
+
+    def test_sleep_anim_range(self):
+        code, out = self.pack(256)
+        self.assertEqual(code, 1)
+        self.assertTrue(len(out) == 1 and out[0].startswith(self.WHERE), out)
+
+    def test_unreadable_model(self):
+        mmd = bytearray(tmd_mmd())
+        mmd[4:8] = struct.pack("<I", len(mmd))                 # the table's offset past the file: its TMD still reads
+        self.assertEqual(self.pack(11, mmd=bytes(mmd)), (1, [self.WHERE + "the animation table of 'model.mmd' cannot "
+                                                             "be read"]))
+
+    @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s to read AGUM.MMD's table from" % DISC)
+    def test_stock_model(self):
+        self.assertEqual(self.pack(53, model='"stock:model/agum"'), (0, []))
+        self.assertEqual(self.pack(54, model='"stock:model/agum"'),
+                         (1, [self.WHERE + "'stock:model/agum' has 54 animations (0 to 53): no entry 54"]))
+
+    def test_override_of_a_pack_digimon(self):
+        """An override is checked on the merged fields: the model the entry draws with."""
+        ok = '[override."s:digimon/a"]\nsleep_anim = 53\n'
+        self.assertEqual(self.pack(None, ov=ok), (0, []))
+        bad = '[override."s:digimon/a"]\nsleep_anim = 54\n'
+        self.assertEqual(self.pack(None, ov=bad), (1, ['s/pack.toml:override."s:digimon/a".sleep_anim: \'model.mmd\' '
+                                                      "has 54 animations (0 to 53): no entry 54"]))
+        smaller = '[override."s:digimon/a"]\nmodel = "m2.mmd"\n'   # the entry's sleep_anim against the new model
+        with tempfile.TemporaryDirectory() as tmp:
+            text = digimon(model=FILE_MODEL, lifespan="360\nsleep_anim = 50")
+            write_packs(tmp, {"s": (pack_toml("s", smaller), {"a": text})})
+            with open(os.path.join(tmp, "s", "digimon", "a", "model.mmd"), "wb") as fh:
+                fh.write(tmd_mmd())
+            with open(os.path.join(tmp, "s", "m2.mmd"), "wb") as fh:
+                fh.write(tmd_mmd(slots=2))
+            code, out = run(CHECK, "check", tmp)[:2]
+        self.assertEqual((code, out), (1, ['s/pack.toml:override."s:digimon/a".model: \'m2.mmd\' has 48 animations (0 '
+                                           "to 47): no entry 50 (sleep_anim)"]))
+
+    @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s: a stock Digimon's own model" % DISC)
+    def test_override_of_a_stock_digimon(self):
+        """A stock Digimon keeps its own model (Agumon's AGUM.MMD), whatever an override names."""
+        code, out = load({"s": (pack_toml("s", '[override."stock:digimon/agumon"]\nsleep_anim = 53\n'), {})})[:2]
+        self.assertEqual((code, out), (0, []))
+        ov = '[override."stock:digimon/agumon"]\nmodel = "stock:model/mame"\nsleep_anim = 54\n'
+        code, out = load({"s": (pack_toml("s", ov), {})})[:2]
+        self.assertEqual((code, out), (1, ['s/pack.toml:override."stock:digimon/agumon".sleep_anim: \'stock:model/agum'
+                                           "' has 54 animations (0 to 53): no entry 54"]))
+
+
 class TestTypes(unittest.TestCase):
     """test_widget exists only in content_check_test: the registry is type-generic."""
 

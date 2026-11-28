@@ -305,6 +305,16 @@ void check_asset(const char* name, const ContentValue& v, const ContentValue* da
  *   set (a model set here is read from this pack's folder, else from the pack that last set it, else the entry's);
  * - a model file set here is warned about only when the merged fields lack a skeleton or an effect_type.
  * Problems point into this pack's pack.toml at prefix (override."<key>".). */
+/* The folder pack Digimon e's merged model file is read from: this pack's (self_dir) when this table set it, else the
+ * pack that last set it, else the entry's own. */
+std::string model_dir(const ContentEntry& e, bool model_here, const std::string& self_dir,
+                      const std::map<std::string, std::string>& dir_of) {
+    const auto o = e.overrides.find("model");
+    if (model_here) return self_dir;
+    if (o != e.overrides.end() && dir_of.count(o->second.pack)) return dir_of.at(o->second.pack);
+    return e.root + "/" + e.folder;
+}
+
 void check_merged(const ContentEntry& e, const std::vector<ContentLeaf>& leaves, const std::string& self_dir,
                   const std::string& pack, const std::map<std::string, std::string>& dir_of,
                   const std::string& prefix, std::vector<ContentProblem>& problems,
@@ -323,12 +333,7 @@ void check_merged(const ContentEntry& e, const std::vector<ContentLeaf>& leaves,
                                 "skeleton is for a model file; a stock model lends its own"});
         return;
     }
-    std::string dir = e.root + "/" + e.folder;
-    const auto o = e.overrides.find("model");
-    if (model_here)
-        dir = self_dir;
-    else if (o != e.overrides.end() && dir_of.count(o->second.pack))
-        dir = dir_of.at(o->second.pack);
+    const std::string dir = model_dir(e, model_here, self_dir, dir_of);
     if (sk) check_bones(fs::u8path(dir) / fs::u8path(rel), rel, *sk, pack, "pack.toml", prefix,
                         sk_here ? "" : prefix + "model", problems);
     if (model_here)
@@ -367,6 +372,53 @@ void check_finisher(const ContentFields& f, const StockCatalog* stock, const fs:
                             "20,480 B (0x5000), one EFEDAT entry"});
 }
 
+/* sleep_anim on a Digimon's fields f (entry key) against the animation table it is drawn with: a stock Digimon's own
+ * model, whatever an override names (fill_slot keeps it); else a stock:model key's (the disc's count) or a model
+ * file's (relative to dir). A count no disc gives is unknown, never refused. A problem points at field, said with
+ * suffix. */
+void check_sleep_anim(const ContentFields& f, const StockCatalog* stock, const fs::path& dir, const std::string& key,
+                      const std::string& pack, const std::string& path, const std::string& field,
+                      const std::string& suffix, std::vector<ContentProblem>& problems) {
+    const ContentValue* s = content_field(f, "sleep_anim");
+    const ContentValue* m = content_field(f, "model");
+    if (!s || !s->is_integer()) return;
+    const std::string DIGI = "stock:digimon/", MODEL = "stock:model/";
+    int mi = -1;
+    std::string rel;
+    if (!key.compare(0, DIGI.size(), DIGI)) {
+        const auto& d = stock ? stock->digimon : std::vector<std::string>();
+        const auto it = std::find(d.begin(), d.end(), key.substr(DIGI.size()));
+        const size_t i = (size_t)(it - d.begin());
+        mi = it == d.end() || i >= stock->digimon_model.size() ? -1 : stock->digimon_model[i];
+        if (mi < 0) return;
+    } else if (m && m->is_string() && !m->as_string().str.compare(0, MODEL.size(), MODEL)) {
+        const auto& names = stock ? stock->models : std::vector<std::string>();
+        mi = (int)(std::find(names.begin(), names.end(), m->as_string().str.substr(MODEL.size())) - names.begin());
+    } else if (m && m->is_string()) {
+        rel = m->as_string().str;
+    } else {
+        return;
+    }
+    int n = -1;
+    if (rel.empty()) {
+        if (!stock || mi >= (int)stock->model_anims.size() || stock->model_anims[mi] < 0) return;  /* unknown */
+        rel = MODEL + stock->models[mi];
+        n = stock->model_anims[mi];
+    } else {
+        std::ifstream in(dir / fs::u8path(rel), std::ios::binary);
+        const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const int slots = content_mmd_move_slots(b.data(), b.size());
+        n = slots < 0 ? -1 : slots + 0x2E;
+    }
+    const std::string name = quoted(std::as_const(rel));  /* the file's name, not std::quoted */
+    if (n < 0)
+        problems.push_back({pack, path, field, "the animation table of " + name + " cannot be read" + suffix});
+    else if (s->as_integer() >= n)
+        problems.push_back({pack, path, field, name + " has " + std::to_string(n) + " animations (0 to " +
+                                                   std::to_string(n - 1) + "): no entry " +
+                                                   std::to_string(s->as_integer()) + suffix});
+}
+
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
 void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentEntry>& entries,
                   std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
@@ -390,6 +442,8 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
                 ContentEntry probe{"", &t, p.id, "", "", data, {}};
                 check_finisher(content_fields(probe), stock, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir),
                                p.folder, dir + t.file, "", problems);
+                check_sleep_anim(content_fields(probe), stock, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir),
+                                 "", p.folder, dir + t.file, "sleep_anim", "", problems);
             }
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
@@ -686,11 +740,23 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
             if (problems.size() == before && !std::strcmp(t->type, "digimon")) {  /* a [finisher] on the merged fields */
                 ContentFields merged;
                 if (it != entries.end()) merged = content_fields(it->second);
-                bool here = false;
-                for (const ContentLeaf& l : leaves) merged[l.field] = l.value, here = here || l.field == "finisher";
+                bool here = false, sleep_here = false, model_here = false;
+                for (const ContentLeaf& l : leaves) {
+                    merged[l.field] = l.value;
+                    here = here || l.field == "finisher";
+                    sleep_here = sleep_here || l.field == "sleep_anim";
+                    model_here = model_here || l.field == "model";
+                }
                 if (here)
                     check_finisher(merged, stock, fs::u8path(dir_of[p->id]), p->folder, "pack.toml", where + ".",
                                    problems, key);
+                if (sleep_here || model_here)  /* a stock Digimon has no model file: its dir is never read */
+                    check_sleep_anim(merged, stock,
+                                     fs::u8path(it == entries.end() ? dir_of[p->id]
+                                                                    : model_dir(it->second, model_here, dir_of[p->id],
+                                                                                dir_of)),
+                                     key, p->folder, "pack.toml", where + (sleep_here ? ".sleep_anim" : ".model"),
+                                     sleep_here ? "" : " (sleep_anim)", problems);
             }
             if (problems.size() != before) continue;
             ContentEntry& e = entries.emplace(key, ContentEntry{key, t, "stock", "", "", ContentValue::table_type{}, {}})
