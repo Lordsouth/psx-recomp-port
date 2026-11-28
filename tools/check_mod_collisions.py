@@ -63,6 +63,13 @@ ALLOW = {
     # (func_override_call_original, content_assets.cpp ov_bracket) or declines, so the roster's guarded edits inside
     # it always run, in its stock body.
     ("function override dw.content:bracket", "dw.vanilla.roster"): None,
+    # BTL_calculateDamage, STD_calculateDamage, VS_rollAttackOutcome: dw.content's damage wraps multiply a lent pack
+    # finisher's damage after calling the original (func_override_call_original, content_finisher.cpp DAMAGE_WRAP) or
+    # decline, so dw.core's guarded edits inside them (the lui/addiu pair moving DIGIMON_DATA[defender].special to the
+    # arena) always run, in their stock bodies.
+    ("function override dw.content:damage_btl", "dw.core"): None,
+    ("function override dw.content:damage_std", "dw.core"): None,
+    ("function override dw.content:damage_vs", "dw.core"): None,
     # tickPlayerMenu: Save Anywhere's 0x800B95A4 rewrites `addiu v0, zero, 6` before Triangle's exit store of
     # TRIANGLE_MENU_STATE to 4 (stock states 4 and 6 run the same code, gen_save_anywhere.py:36), freeing 6 for its
     # save machine. dw.content's player_menu replacement (dw_chart.cpp tri_exit_state) reads that word from guest

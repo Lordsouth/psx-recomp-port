@@ -25,8 +25,8 @@ constexpr uint32_t MOVE_DATA = 0x8012623Cu;   /* Move[122], 16 B (include/dw/mov
 constexpr uint32_t MOVE_NAMES = 0x80126054u;  /* char*[122] */
 constexpr uint32_t FIRST = 0x3A, LAST = 0x70, LEND_LAST = 0x6F;  /* finisher ids; 0x70 is never lent */
 constexpr uint32_t LEND = A + CONTENT_OFF_FINISHER_LEND;          /* 4 records {id, type, multiplier, flags} */
-constexpr uint32_t LEND_NAMES = LEND + 16, NAME_ROW = 20;         /* then 4 names, NUL-terminated */
 constexpr int MAX_LENDS = 4;                                       /* CombatData.fighter[4] (include/dw/combat.h) */
+constexpr uint32_t LEND_NAMES = LEND + MAX_LENDS * 4, NAME_ROW = 20;  /* then 4 names, NUL-terminated */
 constexpr uint8_t FLAG_TWO_HIT = 1;
 constexpr uint32_t COMBAT_DATA_PTR = 0x80134D4Cu;  /* CombatData*: player.entityIds[4] at +0x66C */
 constexpr uint32_t ENTITY_IDS = 0x66Cu;
@@ -110,8 +110,8 @@ void content_finisher_restore(void) {
         const uint32_t at = f ? finisher_byte(t) : 0;
         if (at && psx_mod_read_byte(at) != (uint8_t)f->stand_in) psx_mod_write_byte(at, (uint8_t)f->stand_in);
     }
-    for (uint32_t i = 0; i < 16; i += 4)
-        if (psx_mod_read_word(LEND + i)) psx_mod_write_word(LEND + i, 0);
+    for (uint32_t i = 0; i < MAX_LENDS; ++i)
+        if (psx_mod_read_word(LEND + i * 4)) psx_mod_write_word(LEND + i * 4, 0);
     psx_mod_counter_add("content.finisher.restore", 1);
 }
 
@@ -152,8 +152,8 @@ int content_finisher_lend_one(int t, int* stand_in) {
     if (!active()) return 0;
     const ContentFinisher* f = spec_of(t);
     if (!f || !finisher_byte(t)) return 0;
-    for (uint32_t i = 0; i < 16; i += 4)
-        if (psx_mod_read_word(LEND + i)) return 0;  /* a live lend */
+    for (uint32_t i = 0; i < MAX_LENDS; ++i)
+        if (psx_mod_read_word(LEND + i * 4)) return 0;  /* a live lend */
     content_finisher_lend(&t, 1);
     *stand_in = f->stand_in;
     return psx_mod_read_byte(LEND);
@@ -246,6 +246,41 @@ FINISHER_HOOK(ov_efe_loaded_std, "efe_loaded_std", serve(cpu->gpr[4]))
 FINISHER_HOOK(ov_efe_loaded_vs, "efe_loaded_vs", serve(cpu->gpr[4]))
 #undef FINISHER_HOOK
 
+/* The multiplier of move m cast by the Digimon entity at attacker: the record whose L is m and whose type is the
+ * attacker's (int32 at +0): two_hit gives 2 (1.5's "second hit" is twice the damage of the one hit), else its row's
+ * byte 15, 0 counting as 1. 1 for anything else: only a lent L is ever multiplied. */
+int multiplier(uint32_t attacker, int m) {
+    if (attacker < 0x80000000u || attacker >= 0x80200000u) return 1;
+    const uint32_t t = psx_mod_read_word(attacker);
+    for (uint32_t i = 0; i < MAX_LENDS; ++i) {
+        const uint32_t rec = psx_mod_read_word(LEND + i * 4);  /* {L, type, multiplier, flags}, little-endian */
+        if ((rec & 0xFF) && (int)(rec & 0xFF) == m && (rec >> 8 & 0xFF) == t)
+            return rec >> 24 & FLAG_TWO_HIT ? 2 : std::max(1, (int)(rec >> 16 & 0xFF));
+    }
+    return 1;
+}
+
+/* *_calculateDamage(DigimonEntity* attacker, DigimonEntity* defender, int16_t move) -> v0, the damage 1-9999: every
+ * hit's damage (BTL_REL 0x8005BEB8, src/btl/battle_main.c:1988, called at :2142 and :2193; STD_REL 0x80063EA0,
+ * std_main.c:5967; VS_rollAttackOutcome, VS_REL 0x8005BB24, vs_main.c:346, the same function). A wrap: when the move
+ * is a lent L cast by its lender's type with a multiplier above 1, the original runs (func_override_call_original:
+ * dw.core's guarded patches inside it run, tools/check_mod_collisions.py ALLOW) and v0 = max(1, min(9999, v0 * k)).
+ * Otherwise it declines before anything runs, so the original runs once, as stock. */
+#define DAMAGE_WRAP(fn, counter)                                                                  \
+    int fn(struct CPUState* cpu) {                                                                \
+        if (!active()) return 0;                                                                  \
+        const int k = multiplier(cpu->gpr[4], (int16_t)cpu->gpr[6]);                              \
+        if (k <= 1) return 0;                                                                     \
+        DW_HOOK_COUNT("content.finisher.hook." counter);                                          \
+        func_override_call_original(cpu);                                                         \
+        cpu->gpr[2] = (uint32_t)std::clamp<int64_t>((int64_t)(int32_t)cpu->gpr[2] * k, 1, 9999); \
+        return 1;                                                                                 \
+    }
+DAMAGE_WRAP(ov_damage_btl, "damage_btl")
+DAMAGE_WRAP(ov_damage_std, "damage_std")
+DAMAGE_WRAP(ov_damage_vs, "damage_vs")
+#undef DAMAGE_WRAP
+
 /* The addresses as #defines: gen_content_core.py's override scan (check_hooked, check_mod_collisions.py) reads them. */
 #define FN_BTL_EFE_INIT 0x8006605Cu    /* BTL_initializeEFEEngine */
 #define FN_BTL_COMBAT_END 0x80058F98u  /* BTL_removeCombatObjects */
@@ -256,6 +291,9 @@ FINISHER_HOOK(ov_efe_loaded_vs, "efe_loaded_vs", serve(cpu->gpr[4]))
 #define FN_VS_EFE_INIT 0x80064814u     /* VS_initializeEFEEngine */
 #define FN_VS_COMBAT_END 0x800F4AA8u   /* VS__deinitializeStatusEffects (main executable) */
 #define FN_VS_EFE_LOADED 0x80063FA4u   /* VS_handleEFEFileLoaded */
+#define FN_BTL_DAMAGE 0x8005BEB8u      /* BTL_calculateDamage */
+#define FN_STD_DAMAGE 0x80063EA0u      /* STD_calculateDamage */
+#define FN_VS_DAMAGE 0x8005BB24u       /* VS_rollAttackOutcome */
 }  // namespace
 
 PSX_MOD_CONSTRUCTOR(content_finisher_register) {
@@ -283,4 +321,14 @@ PSX_MOD_CONSTRUCTOR(content_finisher_register) {
     psx_mod_register_function_override("dw.content:combat_end_vs", FN_VS_COMBAT_END, ov_combat_end_vs, g_end_vs, 4, 0);
     psx_mod_register_function_override("dw.content:efe_loaded_vs", FN_VS_EFE_LOADED, ov_efe_loaded_vs, g_loaded_vs, 4,
                                        0);
+    /* The damage wraps (BTL_REL and STD_REL hold the same four words at their two addresses; VS_REL its own). Wraps
+     * charge their own cycles: the original runs. */
+    static const uint32_t g_damage[] = {0x27BDFFD0u, 0xAFBF0020u, 0xAFB3001Cu, 0xAFB20018u};
+    static const uint32_t g_damage_vs[] = {0x27BDFFD8u, 0xAFBF0018u, 0x3C038012u, 0xAFB10014u};
+    psx_mod_register_function_override("dw.content:damage_btl", FN_BTL_DAMAGE, ov_damage_btl, g_damage, 4,
+                                       FO_CREDIT_SELF);
+    psx_mod_register_function_override("dw.content:damage_std", FN_STD_DAMAGE, ov_damage_std, g_damage, 4,
+                                       FO_CREDIT_SELF);
+    psx_mod_register_function_override("dw.content:damage_vs", FN_VS_DAMAGE, ov_damage_vs, g_damage_vs, 4,
+                                       FO_CREDIT_SELF);
 }

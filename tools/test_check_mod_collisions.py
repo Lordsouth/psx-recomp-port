@@ -99,6 +99,42 @@ class Invariant(unittest.TestCase):
         bad, _ = c.invariant_violations([std, vs], ranges, files, allow=set())
         self.assertEqual([at for _, at, _ in bad], [("STD_REL.BIN", 0x8005D5B0)])
 
+    def test_the_damage_wraps_are_allowed_each_by_its_own_entry(self):
+        """dw.content's three damage wraps (registered by the port) each hold a dw.core patch: the shipped ALLOW passes
+        all three; without one entry the check fails, naming that function."""
+        import contextlib
+        import io
+        from unittest import mock
+        import gen_content_core as g
+        fns = {"BTL_REL.BIN": (0x8005BEB8, "BTL_calculateDamage", "damage_btl"),
+               "STD_REL.BIN": (0x80063EA0, "STD_calculateDamage", "damage_std"),
+               "VS_REL.BIN": (0x8005BB24, "VS_rollAttackOutcome", "damage_vs")}
+        hooked = g.hooked_functions()
+        for _f, (at, _n, oid) in fns.items():
+            self.assertEqual(hooked.get(at), "function override dw.content:" + oid)
+        files, symbols, pats = [], {}, []
+        for k, (f, (at, name, _oid)) in enumerate(sorted(fns.items())):
+            lba = 1000 * (k + 1)
+            files.append((lba * 2048, lba * 2048 + 0x40000, f))
+            symbols[f] = [(at, name), (at + 0x100, "next")]
+            p = {"target": "disc_user", "lo": lba * 2048 + at + 0x64 - 0x80052AE0, "pkg": "dw.core", "feature": "core"}
+            p["hi"] = p["lo"] + 4
+            pats.append(p)
+        mine = {at: hooked[at] for at, _n, _o in fns.values()}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(c.invariant_report(pats, mine, symbols, files), 0, out.getvalue())
+        self.assertEqual(out.getvalue().count("  allowed: dw.core / core"), 3, out.getvalue())
+        for at, name, oid in fns.values():
+            with mock.patch.dict(c.ALLOW):
+                del c.ALLOW[("function override dw.content:" + oid, "dw.core")]
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(c.invariant_report(pats, mine, symbols, files), 1, out.getvalue())
+                bad = out.getvalue().split("VIOLATION")[1]
+                self.assertIn(name, bad)
+                self.assertEqual(sum(n in bad for _a, n, _o in fns.values()), 1, bad)
+
 
 
 class OverrideAddresses(unittest.TestCase):

@@ -879,7 +879,9 @@ int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, Con
     } else if (!key.compare(0, DIGI.size(), DIGI)) {
         if (st.digimon.empty()) return 1;  /* no catalog: unknown */
         const auto it = std::find(st.digimon.begin(), st.digimon.end(), key.substr(DIGI.size()));
-        d = it == st.digimon.end() ? -1 : (int)(it - st.digimon.begin());
+        /* not from a pack: an override of a key the catalog lacks is refused first ("unknown key", resolves) */
+        if (it == st.digimon.end()) return refuse("finisher", "'" + key + "' is not a stock Digimon");
+        d = (int)(it - st.digimon.begin());
         who = "the stock Digimon itself ('" + key + "')";
         out->stand_in_from = "its own";
     } else if (const ContentValue* m = content_field(f, "model")) {
