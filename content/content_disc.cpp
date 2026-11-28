@@ -37,5 +37,11 @@ int content_stock_from_disc(const char* bin_path, StockCatalog* out, std::string
                  (f ? ": " + *error : "");
         return -1;
     }
+    const std::string bin = bin_path;
+    const auto extents = out->model_extents;
+    out->model_bytes = [bin, extents](int i, std::vector<uint8_t>* b) {
+        return i >= 0 && (size_t)i < extents.size() && extents[i].second <= 0x18800u &&  /* CONTENT_MODEL_MAX */
+               content_disc_read(bin.c_str(), extents[i].first, extents[i].second, b);
+    };
     return 0;
 }

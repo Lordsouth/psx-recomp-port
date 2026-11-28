@@ -380,8 +380,10 @@ class Fin:
     def win(self):
         if self.f.gstate() in BATTLE:
             self.g.d.write_bytes(struct.pack("<h", 9999), PARTNER_MAX_HP + 4)
-        for s in self.f.enemies():
-            self.g.d.write_bytes(struct.pack("<h", 1), NPC_BASE + NPC_SIZE * s + 0x4C)
+        for s in self.f.enemies():               # down to 1, never back up from 0: that undoes a kill
+            at = NPC_BASE + NPC_SIZE * s + 0x4C
+            if struct.unpack("<h", self.g.d.read(at, 2))[0] > 1:
+                self.g.d.write_bytes(struct.pack("<h", 1), at)
 
     def lose_hold(self):
         g = self.g
@@ -402,10 +404,11 @@ class Fin:
         self.check(g.d.read(CURRENT_COMMAND, 1)[0] == 1, "%s: the Tamer runs" % label)
 
 
-def launch(a, name, pack, state="", cards=None):
-    """A Run on the next port with the scratch pack installed (pack None: already there); r.cleanup removes it."""
+def launch(a, name, pack, state="", cards=None, folder=PACK):
+    """A Run on the next port with pack installed as <build>/mods/packs/<folder> (pack None: already there);
+    r.cleanup removes it."""
     next_port(a)
-    cleanup = install_packs(a, {PACK: pack}) if pack else (lambda: None)
+    cleanup = install_packs(a, {folder: pack}) if pack else (lambda: None)
     try:
         r = Run(a, name, state, cards=cards)
     except BaseException:

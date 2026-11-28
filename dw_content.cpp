@@ -832,6 +832,16 @@ void content_activate() {
         if (fault) throw std::runtime_error(std::string("DW_CONTENT_FAULT=") + fault);
         std::string err, source;
         g_have_stock = content_stock_from_iso(disc_sector, nullptr, &g_stock, &err) == 0;
+        g_stock.model_bytes = [](int i, std::vector<uint8_t>* b) {  /* a stock model's bytes, for sleep_anim */
+            if (i < 0 || (size_t)i >= g_stock.model_extents.size()) return false;
+            const auto [lba, size] = g_stock.model_extents[i];
+            if (size > CONTENT_MODEL_MAX) return false;
+            b->assign(((size_t)size + 2047) / 2048 * 2048, 0);
+            for (uint32_t k = 0; k * 2048 < size; ++k)
+                if (!disc_sector(nullptr, lba + k, reinterpret_cast<char*>(b->data()) + k * 2048)) return false;
+            b->resize(size);
+            return true;
+        };
         source = g_have_stock ? "stock keys from the disc (" + std::to_string(g_stock.digimon.size()) + " Digimon, " +
                                     std::to_string(g_stock.moves.size()) + " moves, " +
                                     std::to_string(g_stock.models.size()) + " models)"

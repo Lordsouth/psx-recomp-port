@@ -297,14 +297,6 @@ void check_asset(const char* name, const ContentValue& v, const ContentValue* da
     }
 }
 
-/* An override of pack Digimon e, checked against its fields as they will be bound: the entry's own, the overrides
- * already applied, then this table's leaves (the fill reads the merged fields). Each accepted override leaves the
- * merged fields valid, so a later one is checked against what an earlier one set:
- * - a skeleton beside a stock model is refused (the fill would drop it);
- * - a skeleton against a model file: each object must be one of its TMD's objects, whichever of the two this table
- *   set (a model set here is read from this pack's folder, else from the pack that last set it, else the entry's);
- * - a model file set here is warned about only when the merged fields lack a skeleton or an effect_type.
- * Problems point into this pack's pack.toml at prefix (override."<key>".). */
 /* The folder pack Digimon e's merged model file is read from: this pack's (self_dir) when this table set it, else the
  * pack that last set it, else the entry's own. */
 std::string model_dir(const ContentEntry& e, bool model_here, const std::string& self_dir,
@@ -315,6 +307,14 @@ std::string model_dir(const ContentEntry& e, bool model_here, const std::string&
     return e.root + "/" + e.folder;
 }
 
+/* An override of pack Digimon e, checked against its fields as they will be bound: the entry's own, the overrides
+ * already applied, then this table's leaves (the fill reads the merged fields). Each accepted override leaves the
+ * merged fields valid, so a later one is checked against what an earlier one set:
+ * - a skeleton beside a stock model is refused (the fill would drop it);
+ * - a skeleton against a model file: each object must be one of its TMD's objects, whichever of the two this table
+ *   set (a model set here is read from this pack's folder, else from the pack that last set it, else the entry's);
+ * - a model file set here is warned about only when the merged fields lack a skeleton or an effect_type.
+ * Problems point into this pack's pack.toml at prefix (override."<key>".). */
 void check_merged(const ContentEntry& e, const std::vector<ContentLeaf>& leaves, const std::string& self_dir,
                   const std::string& pack, const std::map<std::string, std::string>& dir_of,
                   const std::string& prefix, std::vector<ContentProblem>& problems,
@@ -373,11 +373,12 @@ void check_finisher(const ContentFields& f, const StockCatalog* stock, const fs:
 }
 
 /* sleep_anim on a Digimon's fields f (entry key) against the animation table it is drawn with: a stock Digimon's own
- * model, whatever an override names (fill_slot keeps it); else a stock:model key's (the disc's count) or a model
- * file's (relative to dir). Called only once the model's own asset check passed (a listed, relative path within
- * CONTENT_MODEL_MAX); the file is still read no further than that cap. A count no disc gives is unknown, never
- * refused. Only the bound is checked: an entry of 0 inside it is the hook's to decline. A problem points at field,
- * said with suffix. */
+ * model, whatever an override names (fill_slot keeps it); else a stock:model key's (its lender's bones) or a model
+ * file's (relative to dir; its skeleton's bones). The entry must exist, start an animation and end
+ * (content_anim_ends): partnerTickSleep waits for its end with the clock stopped. Called only once the model's own
+ * asset check passed (a listed, relative path within CONTENT_MODEL_MAX); the file is still read no further than that
+ * cap. A stock model with no disc to read it from is unknown, never refused. A problem points at field, said with
+ * suffix. */
 void check_sleep_anim(const ContentFields& f, const StockCatalog* stock, const fs::path& dir, const std::string& key,
                       const std::string& pack, const std::string& path, const std::string& field,
                       const std::string& suffix, std::vector<ContentProblem>& problems) {
@@ -385,44 +386,62 @@ void check_sleep_anim(const ContentFields& f, const StockCatalog* stock, const f
     const ContentValue* m = content_field(f, "model");
     if (!s || !s->is_integer()) return;
     const std::string DIGI = "stock:digimon/", MODEL = "stock:model/";
-    int mi = -1;
+    const bool stock_key = !key.compare(0, DIGI.size(), DIGI);
+    const bool stock_model = m && m->is_string() && !m->as_string().str.compare(0, MODEL.size(), MODEL);
+    std::vector<uint8_t> b;
     std::string rel;
-    if (!key.compare(0, DIGI.size(), DIGI)) {
-        const auto& d = stock ? stock->digimon : std::vector<std::string>();
-        const auto it = std::find(d.begin(), d.end(), key.substr(DIGI.size()));
-        const size_t i = (size_t)(it - d.begin());
-        mi = it == d.end() || i >= stock->digimon_model.size() ? -1 : stock->digimon_model[i];
-        if (mi < 0) return;
-    } else if (m && m->is_string() && !m->as_string().str.compare(0, MODEL.size(), MODEL)) {
-        const auto& names = stock ? stock->models : std::vector<std::string>();
-        mi = (int)(std::find(names.begin(), names.end(), m->as_string().str.substr(MODEL.size())) - names.begin());
-    } else if (m && m->is_string()) {
-        rel = m->as_string().str;
-    } else {
-        return;
-    }
-    int n = -1;
-    if (rel.empty()) {
-        if (!stock || mi >= (int)stock->model_anims.size() || stock->model_anims[mi] < 0) return;  /* unknown */
+    int bones = 0;
+    if (stock_key || stock_model) {
+        if (!stock || !stock->model_bytes) return;  /* no disc: unknown */
+        const auto& d = stock->digimon;
+        int di = -1, mi = -1;
+        if (stock_key) {
+            const auto it = std::find(d.begin(), d.end(), key.substr(DIGI.size()));
+            di = it == d.end() ? -1 : (int)(it - d.begin());
+            mi = di >= 0 && (size_t)di < stock->digimon_model.size() ? stock->digimon_model[di] : -1;
+        } else {
+            const auto& names = stock->models;
+            const auto it = std::find(names.begin(), names.end(), m->as_string().str.substr(MODEL.size()));
+            mi = it == names.end() ? -1 : (int)(it - names.begin());
+            for (size_t i = 0; mi >= 0 && i < stock->digimon_model.size() && di < 0; ++i)  /* its lender: model_donor */
+                if (stock->digimon_model[i] == mi) di = (int)i;
+        }
+        if (mi < 0 || di < 0 || (size_t)di >= stock->digimon_bones.size() || !stock->model_bytes(mi, &b)) return;
         rel = MODEL + stock->models[mi];
-        n = stock->model_anims[mi];
-    } else {  /* the path the model's asset check resolved and passed: at most the partner buffer is read */
+        bones = stock->digimon_bones[di];
+    } else if (m && m->is_string()) {  /* the path the model's asset check resolved and passed */
+        rel = m->as_string().str;
         const fs::path file = dir / fs::u8path(rel);
         std::error_code ec;
         const uintmax_t size = fs::file_size(file, ec);
-        std::vector<uint8_t> b(ec || size > CONTENT_MODEL_MAX ? 0 : (size_t)size);
+        b.assign(ec || size > CONTENT_MODEL_MAX ? 0 : (size_t)size, 0);
         std::ifstream in(file, std::ios::binary);
         if (!b.empty() && !in.read(reinterpret_cast<char*>(b.data()), (std::streamsize)b.size())) b.clear();
-        const int slots = content_mmd_move_slots(b.data(), b.size());
-        n = slots < 0 ? -1 : slots + 0x2E;
+        const ContentValue* sk = content_field(f, "skeleton");
+        bones = sk && sk->is_array() ? (int)std::min<size_t>(sk->as_array().size(), 34) : 0;  /* fill_slot's count */
+    } else {
+        return;
     }
     const std::string name = quoted(std::as_const(rel));  /* the file's name, not std::quoted */
-    if (n < 0)
-        problems.push_back({pack, path, field, "the animation table of " + name + " cannot be read" + suffix});
-    else if (s->as_integer() >= n)
-        problems.push_back({pack, path, field, name + " has " + std::to_string(n) + " animations (0 to " +
-                                                   std::to_string(n - 1) + "): no entry " +
-                                                   std::to_string(s->as_integer()) + suffix});
+    const long long id = s->as_integer();
+    const int slots = content_mmd_move_slots(b.data(), b.size());
+    if (slots < 0)
+        return problems.push_back({pack, path, field, "the animation table of " + name + " cannot be read" + suffix});
+    const int n = slots + 0x2E;
+    std::string why;
+    if (id >= n) {
+        why = name + " has " + std::to_string(n) + " animations (0 to " + std::to_string(n - 1) + "): no entry " +
+              std::to_string(id);
+    } else {
+        const uint32_t table = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
+        const int ends = content_anim_ends(b.data() + table, b.size() - table, (uint32_t)id, bones);
+        if (ends == 0)
+            why = name + "'s animation " + std::to_string(id) + " loops forever (an idle or a walk): sleep_anim must "
+                  "name a one-shot animation, as bedtime waits for its end";
+        else if (ends < 0)
+            why = name + "'s animation " + std::to_string(id) + " is empty or cannot be read";
+    }
+    if (!why.empty()) problems.push_back({pack, path, field, why + suffix});
 }
 
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */

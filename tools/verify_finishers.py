@@ -646,8 +646,8 @@ def tech_run(a, s, disc, pack):
         moved = {k: c1.get(k, 0) - c0.get(k, 0) for k in ("content.finisher.lend", "content.finisher.restore",
                                                          "content.moves.finisher_scope")}
         check(all(moved.values()), "the open tab lends and restores at each call (%s)" % moved)
-        check(g.d.read(EQUIPPED + 3, 1)[0] == sid, "open: EQUIPPED_MOVES[3] is the stand_in %d between frames (%d)"
-              % (sid, g.d.read(EQUIPPED + 3, 1)[0]))
+        e3 = g.d.read(EQUIPPED + 3, 1)[0]                 # one read: the game runs on, a draw call lends meanwhile
+        check(e3 == sid, "open: EQUIPPED_MOVES[3] is the stand_in %d between frames (%d)" % (sid, e3))
         fn.at_rest("open, between frames")
         check(tech_close(r), "the menu closed")
         check(g.d.read(EQUIPPED + 3, 1)[0] == sid, "closed: EQUIPPED_MOVES[3] is the stand_in %d (%d)"

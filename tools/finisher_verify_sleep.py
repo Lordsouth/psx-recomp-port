@@ -12,6 +12,8 @@ per-run temp folder.
     40), and the partner wakes (state 1) with the Tamer in control;
   - a fight won in the battle room: the victory plays the stock pair, 11 on the Tamer and 0x2A on the partner
     (src/btl/battle_main.c:904-905), and never N.
+  - entry N of the partner's table in RAM pointed at entry 0 (its idle, which loops forever), bed again: the hook
+    declines (no content.sleep count), stock 11 plays and bedtime ends as stock.
   Then a second launch, the same Tester with no sleep_anim: 11 in sub-state 3, the same evolution end, bed and victory,
   and no content.sleep counter moves (with no pack declaring sleep_anim the override declines before anything).
   --cold: native overlay code off. partnerTickSleep is main-executable code, so its calls count as compiled either way.
@@ -23,9 +25,9 @@ import struct
 import tempfile
 import time
 
-from dw15_verify_common import next_port
 from field_drive import CURRENT_COMMAND, MENU_CURSOR, NPC_BASE, NPC_SIZE, PARTNER_ANIM, PARTNER_MAX_HP, TAMER
-from verify_content import PARA, TEST_PACK, TESTER, Run, bind, equip_moves, install_packs
+from finisher_verify_common import finish, launch
+from verify_content import PARA, TEST_PACK, TESTER, bind, equip_moves
 from verify_roster_training import fresh, idle
 from verify_versus import TARGET_MENU
 
@@ -156,17 +158,13 @@ def victory(r, label):
 
 def sleep_run(a, pack, n, frames_n, frames_11, declared):
     label = "sleep" + ("" if declared else " (no sleep_anim)") + (" --cold" if a.cold else "")
-    next_port(a)
-    cleanup = install_packs(a, {"dw.test": pack})
+    r = launch(a, "finishers_sleep" + ("" if declared else "_plain") + ("_cold" if a.cold else ""), pack,
+               folder="dw.test")
     try:
-        r = Run(a, "finishers_sleep" + ("" if declared else "_plain") + ("_cold" if a.cold else ""), "")
-        try:
-            sleep_checks(r, a, n, frames_n, frames_11, declared, label)
-        except Exception as e:
-            r.check(False, "exception: %r" % (e,))
-        return r.finish(label)
-    finally:
-        cleanup()
+        sleep_checks(r, a, n, frames_n, frames_11, declared, label)
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return finish(r, label)
 
 
 def sleep_checks(r, a, n, frames_n, frames_11, declared, label):
@@ -204,6 +202,17 @@ def sleep_checks(r, a, n, frames_n, frames_11, declared, label):
     if not declared:
         check(not any(k.startswith("content.sleep.") for k in r.counters()), "%s: no content.sleep counter exists"
               % label)
+    else:   # the hook's own net: entry N of the table in RAM pointed at entry 0 (the idle, which loops forever)
+        tbl = struct.unpack("<I", g.d.read(PARTNER + 8, 4))[0]
+        keep, idle0 = g.d.read(tbl + 4 * n, 4), g.d.read(tbl, 4)
+        g.d.write_bytes(idle0, tbl + 4 * n)
+        c1 = r.counters()
+        woke = bed(r, 11, frames_11, label + ", entry %d made a loop in RAM" % n)
+        d = {k: x - c1.get(k, 0) for k, x in r.counters().items() if k.startswith("content.sleep.")
+             and x != c1.get(k, 0)}
+        check(woke and not d, "%s: the hook declined a looping entry (stock 11 played, bedtime ended; content.sleep "
+              "moved %s)" % (label, d))
+        g.d.write_bytes(keep, tbl + 4 * n)
     dead = r.alive()
     check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
 

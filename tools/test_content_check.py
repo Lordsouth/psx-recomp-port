@@ -2245,21 +2245,34 @@ class Finisher(unittest.TestCase):
         self.assertIn("finisher: stock:digimon/botamon: stand_in -1 (its own)", err)
 
 
+def anim_mmd(slots=8, loop=None, empty=None, bones=4):
+    """tmd_mmd's layout with animations tickAnimation can play (src/main/anim.c:276-340) for a Digimon of bones bones:
+    each entry a one-shot (frameCount 10, the header startAnimation reads, then a key frame at 11, never reached);
+    entry loop instead loops forever (a 0x1000 loop of count 0xFF closed by a 0x2000 at frame 10), entry empty is 0."""
+    tmd = struct.pack("<3I", 0x41, 0, 3) + bytes(28 * 3)
+    n = 0x2E + slots
+    head = struct.pack("<H", 10) + bytes(2 * 6 * (bones - 1))
+    once, forever = head + struct.pack("<H", 0x000B), head + struct.pack("<4H", 0x10FF, 0x0001, 0x200A, 0x0001)
+    entries = [0 if i == empty else 4 * n + (len(once) if i == loop else 0) for i in range(n)]
+    return struct.pack("<II", 8, 8 + len(tmd)) + tmd + struct.pack("<%dI" % n, *entries) + once + forever
+
+
 class SleepAnim(unittest.TestCase):
     """sleep_anim (docs/CONTENT.md): the entry of its model's animation table the Digimon plays when put to bed, in
-    place of 11. A synthetic model file of N = 0x2E + 8 entries (tmd_mmd), or a stock model's table read from the
-    disc (AGUM.MMD: 54, GAME.md 11.2)."""
+    place of 11. It must exist and end: bedtime waits for its end with the clock stopped. A synthetic model file of
+    N = 0x2E + 8 entries (anim_mmd, 4 bones as FILE_MODEL's skeleton), or a stock model's table read from the disc
+    (AGUM.MMD: 54, GAME.md 11.2; its entries 0-4 are idles and walks, which loop)."""
     WHERE = "s/digimon/a/digimon.toml:sleep_anim: "
 
     @staticmethod
     def pack(anim, model=FILE_MODEL, ov="", mmd=None):
         """content_check over pack s, Digimon a with sleep_anim = anim (None: no line) on the given model (model.mmd:
-        tmd_mmd() unless given), pack.toml lines ov: (code, stdout lines)."""
+        anim_mmd() unless given), pack.toml lines ov: (code, stdout lines)."""
         text = digimon(model=model, lifespan="360" + ("" if anim is None else "\nsleep_anim = %d" % anim))
         with tempfile.TemporaryDirectory() as tmp:
             write_packs(tmp, {"s": (pack_toml("s", ov), {"a": text})})
             with open(os.path.join(tmp, "s", "digimon", "a", "model.mmd"), "wb") as fh:
-                fh.write(tmd_mmd() if mmd is None else mmd)
+                fh.write(anim_mmd() if mmd is None else mmd)
             return run(CHECK, "check", tmp)[:2]
 
     def test_sleep_anim_ok(self):
@@ -2268,6 +2281,17 @@ class SleepAnim(unittest.TestCase):
     def test_sleep_anim_out_of_table(self):
         self.assertEqual(self.pack(0x2E + 8), (1, [self.WHERE + "'model.mmd' has 54 animations (0 to 53): no entry "
                                                    "54"]))
+
+    def test_sleep_anim_loops_forever(self):
+        """An entry that loops forever (an idle or a walk) is refused; the same table's one-shot entries load."""
+        self.assertEqual(self.pack(53, mmd=anim_mmd(loop=53)),
+                         (1, [self.WHERE + "'model.mmd''s animation 53 loops forever (an idle or a walk): sleep_anim "
+                                           "must name a one-shot animation, as bedtime waits for its end"]))
+        self.assertEqual(self.pack(52, mmd=anim_mmd(loop=53)), (0, []))
+
+    def test_sleep_anim_empty_entry(self):
+        self.assertEqual(self.pack(12, mmd=anim_mmd(empty=12)),
+                         (1, [self.WHERE + "'model.mmd''s animation 12 is empty or cannot be read"]))
 
     def test_sleep_anim_range(self):
         code, out = self.pack(256)
@@ -2291,8 +2315,12 @@ class SleepAnim(unittest.TestCase):
     @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s to read AGUM.MMD's table from" % DISC)
     def test_stock_model(self):
         self.assertEqual(self.pack(53, model='"stock:model/agum"'), (0, []))
+        self.assertEqual(self.pack(12, model='"stock:model/agum"'), (0, []))
         self.assertEqual(self.pack(54, model='"stock:model/agum"'),
                          (1, [self.WHERE + "'stock:model/agum' has 54 animations (0 to 53): no entry 54"]))
+        self.assertEqual(self.pack(0, model='"stock:model/agum"'),
+                         (1, [self.WHERE + "'stock:model/agum''s animation 0 loops forever (an idle or a walk): "
+                                           "sleep_anim must name a one-shot animation, as bedtime waits for its end"]))
 
     def test_override_of_a_pack_digimon(self):
         """An override is checked on the merged fields: the model the entry draws with."""
@@ -2306,7 +2334,7 @@ class SleepAnim(unittest.TestCase):
             text = digimon(model=FILE_MODEL, lifespan="360\nsleep_anim = 50")
             write_packs(tmp, {"s": (pack_toml("s", smaller), {"a": text})})
             with open(os.path.join(tmp, "s", "digimon", "a", "model.mmd"), "wb") as fh:
-                fh.write(tmd_mmd())
+                fh.write(anim_mmd())
             with open(os.path.join(tmp, "s", "m2.mmd"), "wb") as fh:
                 fh.write(tmd_mmd(slots=2))
             code, out = run(CHECK, "check", tmp)[:2]

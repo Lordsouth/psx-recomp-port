@@ -83,6 +83,39 @@ int content_mmd_move_slots(const uint8_t* mmd, size_t size) {
     return entries >= 0x2E ? entries - 0x2E : -1;
 }
 
+int content_anim_ends(const uint8_t* tbl, size_t n, uint32_t id, int bones) {
+    const auto half = [&](size_t at) { return (uint32_t)tbl[at] | (uint32_t)tbl[at + 1] << 8; };
+    if (!tbl || (size_t)id * 4 + 4 > n) return -1;
+    const uint32_t e = half((size_t)id * 4) | half((size_t)id * 4 + 2) << 16;
+    if (!e || e + 2 > n) return -1;
+    const uint32_t head = half(e), frames = head & 0x7FFF;  /* frameCount; bit 15: each bone has a scale too */
+    size_t p = e + 2 * (1 + (size_t)std::max(0, bones - 1) * ((head & 0x8000) ? 9 : 6));
+    bool endless = false;
+    for (; p + 2 <= n;) {
+        const uint32_t w = half(p), op = w & 0xF000;
+        if (op == 0x1000) {  /* a loop's start: count in the low byte, 0xFF never counts down */
+            endless = endless || (w & 0xFF) == 0xFF;
+            p += 2;
+            continue;
+        }
+        if (op > 0x4000) return -1;  /* tickAnimation's switch has no case: the instruction never advances */
+        if ((w & 0xFFF) > frames) return 1;  /* never reached before frameCount ends the animation */
+        if (op == 0x2000) {
+            if (endless) return 0;
+            p += 4;
+        } else if (op == 0x0000) {  /* a key frame: entries {instruction, divisor, one value per flag 0x4000 >> i} */
+            for (p += 2; p + 2 <= n && (half(p) & 0x8000);) {
+                uint32_t k = 0;
+                for (uint32_t f = (half(p) >> 6) & 0x1FF; f; f &= f - 1) ++k;
+                p += 4 + 2 * k;
+            }
+        } else {
+            p += op == 0x3000 ? 8 : 4;  /* a texture move, a sound */
+        }
+    }
+    return -1;
+}
+
 int content_mmd_object_count(const uint8_t* mmd, size_t size) {
     const auto word = [&](size_t at) {
         return (uint32_t)mmd[at] | (uint32_t)mmd[at + 1] << 8 | (uint32_t)mmd[at + 2] << 16 | (uint32_t)mmd[at + 3] << 24;
@@ -169,22 +202,6 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
     content_stock_build(d.data(), d.size(), m.data(), m.size(), o.data(), o.size(), out);
     out->model_extents = extents;
     out->files = files;
-    for (const auto& [lba, size] : extents) {  /* the header's sector, then the two from the table's: a table holds at
-                                                * most 0x2E + 16 entries, and the rest of the file is left zero */
-        std::string head, table;
-        int n = -1;
-        if (size >= 8 && extent(read, ctx, lba, std::min(size, 2048u), &head)) {
-            const uint32_t at = u32(head, 4) / 2048 * 2048;
-            if (at < size && extent(read, ctx, lba + at / 2048, std::min(size - at, 4096u), &table)) {
-                std::vector<uint8_t> b(size);
-                std::copy(head.begin(), head.end(), b.begin());
-                std::copy(table.begin(), table.end(), b.begin() + at);
-                const int slots = content_mmd_move_slots(b.data(), b.size());
-                n = slots < 0 ? -1 : slots + 0x2E;
-            }
-        }
-        out->model_anims.push_back(n);
-    }
     for (uint32_t i = 0; i < N_MOVES; ++i) {  /* the finisher rows' pristine copy (content_finisher.h) */
         const uint32_t at = MOVE_NAMES + i * 4 - EXE_BASE;
         out->move_names.push_back(at + 4 <= exe.size() ? u32(exe, at) : 0);
@@ -198,6 +215,7 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
         const size_t mv = DIGIMON_DATA + i * DIGIMON_STRIDE + 35 - EXE_BASE;
         out->digimon_moves.emplace_back(exe.begin() + mv, exe.begin() + mv + 16);
         out->digimon_level.push_back((uint8_t)exe[DIGIMON_DATA + i * DIGIMON_STRIDE + 29 - EXE_BASE]);
+        out->digimon_bones.push_back((int)u32(exe, DIGIMON_DATA + i * DIGIMON_STRIDE + 20 - EXE_BASE));
     }
     const auto i16 = [&](uint32_t addr) {
         return (int)(int16_t)((uint8_t)exe[addr - EXE_BASE] | (uint8_t)exe[addr + 1 - EXE_BASE] << 8);

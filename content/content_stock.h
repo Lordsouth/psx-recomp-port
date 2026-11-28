@@ -3,6 +3,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -30,9 +31,11 @@ struct StockCatalog {
      * executable holds them, the pristine copy a lent finisher row is restored from (content_finisher.h). */
     std::vector<uint8_t> move_data;
     std::vector<uint32_t> move_names;
-    /* From a disc only: each models[i]'s animation table entry count (content_mmd_move_slots + 0x2E), -1 unreadable,
-     * for sleep_anim (content_registry.cpp). */
-    std::vector<int> model_anims;
+    /* From a disc only, for sleep_anim (content_registry.cpp): each Digimon's boneCount (DIGIMON_DATA +20), and
+     * models[i]'s bytes, set by the side that read the disc (content_stock_from_disc; dw_content.cpp's activation).
+     * Empty: no disc, so a stock model's table is unknown. */
+    std::vector<int> digimon_bones;
+    std::function<bool(int model, std::vector<uint8_t>* out)> model_bytes;
 };
 
 /* How many move slots a model's animation table holds: its entries less the 0x2E before the first move (GAME.md
@@ -40,6 +43,14 @@ struct StockCatalog {
  * where the lowest non-zero one points (the first animation's data follows it). -1 when the bytes are not such a
  * file. An equipped move n plays animation 0x2E + n, so a move list longer than this reads past the table. */
 int content_mmd_move_slots(const uint8_t* mmd, size_t size);
+
+/* Entry id of an animation table as tickAnimation plays it (src/main/anim.c:276-340). tbl: the table (the file's
+ * second word on, or animPtr in RAM), n bytes of it readable; its entries are offsets from it. bones: the drawn
+ * Digimon's boneCount, which sizes the header startAnimation reads before the instructions (anim.c:216-270).
+ * 1: it plays to its frameCount. 0: it loops forever, a 0x1000 loop of count 0xFF closed by a 0x2000 within its frames
+ * (an idle or a walk), so an animation that waits for its end never ends. -1: entry 0 (startAnimation starts nothing)
+ * or it cannot be read (past n, or an instruction tickAnimation does not advance past). */
+int content_anim_ends(const uint8_t* tbl, size_t n, uint32_t id, int bones);
 
 /* The TMD's object count: the file's first word is the TMD's offset (loadMMD, src/main/model.c:3356), the TMD a header
  * {id 0x41, flags, nobj} and nobj 28-byte objects (TMDModel, include/dw/model.h). A skeleton bone's object indexes

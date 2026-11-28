@@ -300,26 +300,30 @@ constexpr uint32_t TAMER = 0x8015576Cu, PARTNER = 0x801557A8u;  /* Entity: type 
 constexpr uint32_t START_ANIMATION = 0x800C1A04u, SLEEP_SITE_RA = 0x800DDB38u;
 constexpr int32_t SLEEP_CYCLES = 24;  /* the stock body's instructions on this path, besides the call (not measured) */
 
-/* id is a non-zero entry of the table at tbl: its entries are offsets from it and it ends where the lowest non-zero
- * one points (content_mmd_move_slots). The loader checked the bound of the model's table; this covers a model the
- * read fell back to, and an entry of 0 (startAnimation would start nothing, and sub-state 3 would wait on the idle
- * started in sub-state 1, which may never end). */
-bool in_table(uint32_t tbl, uint32_t id) {
-    if (tbl < 0x80000000u || tbl >= 0x80200000u) return false;
-    uint32_t end = 0x80200000u - tbl;
-    for (uint32_t at = 0; at <= id * 4 && at + 4 <= end; at += 4) {
-        const uint32_t e = psx_mod_read_word(tbl + at);
-        if (e && e < end) end = e;
+/* Entry id of the table species t is drawn with (animPtr at tbl) starts an animation that ends (content_anim_ends,
+ * with t's DIGIMON_DATA boneCount). The loader checked the model's own table; this covers a model the read fell back
+ * to, whose entry may be missing, empty or a loop (an idle or a walk: sub-state 3 would wait for its end forever, with
+ * the clock stopped). The model's bytes from the table on, at most CONTENT_MODEL_MAX, are read once per bedtime. */
+bool sleep_anim_ends(uint32_t tbl, uint32_t id, int t) {
+    if (tbl < 0x80000000u || tbl >= 0x80200000u || t < 0 || t >= (int)CONTENT_N_ROWS) return false;
+    const uint32_t n = std::min<uint32_t>(CONTENT_MODEL_MAX, 0x80200000u - tbl) & ~3u;
+    std::vector<uint8_t> b(n);
+    for (uint32_t k = 0; k < n; k += 4) {
+        const uint32_t w = psx_mod_read_word(tbl + k);
+        for (int j = 0; j < 4; ++j) b[k + j] = (uint8_t)(w >> (8 * j));
     }
-    return id * 4 + 4 <= end && psx_mod_read_word(tbl + id * 4) != 0;
+    const int bones = (int)psx_mod_read_word(A + CONTENT_OFF_DIGIMON_DATA + (uint32_t)t * CONTENT_STRIDE_DIGIMON_DATA +
+                                             20);
+    return content_anim_ends(b.data(), n, id, bones) == 1;
 }
 
 int ov_sleep(struct CPUState* cpu) {
     if (g_sleep.empty() || !dw_content_ready() || (int8_t)psx_mod_read_byte(PARTNER_SUB_STATE) != 2) return 0;
-    const ContentEntry* e = entry_of((int)psx_mod_read_word(PARTNER));
+    const int t = (int)psx_mod_read_word(PARTNER);
+    const ContentEntry* e = entry_of(t);
     const auto s = e ? g_sleep.find(e->key) : g_sleep.end();
     if (s == g_sleep.end() || (int16_t)psx_mod_read_half(TAMER + 0x1C) < (int16_t)psx_mod_read_half(TAMER + 0x1E) ||
-        !in_table(psx_mod_read_word(PARTNER + 8), s->second))
+        !sleep_anim_ends(psx_mod_read_word(PARTNER + 8), s->second, t))
         return 0;
     DW_HOOK_COUNT("content.sleep.hook");
     psx_mod_call_guest(cpu, START_ANIMATION, SLEEP_SITE_RA, PARTNER, s->second, 0, 0);
