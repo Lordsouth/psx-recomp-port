@@ -17,11 +17,10 @@ game as a content pack, beside the Expanded Roster and every other pack. The pac
 built on your machine at Play, from your own disc and the 1.5 patch the app already
 ships, into `mods/generated/dw15/`, and rebuilt by itself if a file in it changes;
 nothing from either game is in the download. They evolve (their new Fresh lines
-included), draw with their own models and fight. Not there yet: signature finishers
-(a Digimon whose 1.5 finisher is new uses a stock one for now), 24 voices of their own
-(those Digimon are silent for now) and 1.5's sleep animation (two sleep in their stock
-pose). The toggle and the full Digimon World 1.5 cannot be on together. Unticked,
-nothing changes: no pack, the same save-state slots.
+included), draw with their own models and fight, with 1.5's signature finishers (their
+own effect, name and numbers) and 1.5's sleep animation. Not there yet: 24 voices of
+their own (those Digimon are silent for now). The toggle and the full Digimon World 1.5
+cannot be on together. Unticked, nothing changes: no pack, the same save-state slots.
 
 - **A pack Digimon can have a model of its own.** A model file now draws, with its
   bones (`skeleton`), and its moves hit (`effect_type`); see docs/CONTENT.md.

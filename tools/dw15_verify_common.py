@@ -108,8 +108,8 @@ def dw15_species(path, disc):
     is the converter's (the name lower-cased, non-alphanumerics removed, a clash gives the higher id "_<id>"). facts:
     id, level, own (a model file, not a stock model), pairs (its skeleton: 1.5's own, or the stock lender's), mmd (the
     stock model's file name, or None), ot (1.5's ORIGINAL_TYPES row: effect_type's stock Digimon), finisher and its
-    rule (kept: 1.5's row is stock's; interim: effect_type's stock Digimon's own finisher, the converter's rule until
-    Phase B; none), and dd: the DIGIMON_DATA row the bind must write (bytes 0-50), special packed (ruling T5-b), the
+    rule (kept: 1.5's row is stock's; interim: effect_type's stock Digimon's own finisher; none) - the byte its move
+    list holds at rest, a remapped species' [finisher] stand_in since converter_version 2 - and dd: the DIGIMON_DATA row the bind must write (bytes 0-50), special packed (ruling T5-b), the
     bone count the skeleton's."""
     from check_dw15_compat import RELOCATED, Disc as Image, Exe
     img = Image(path)

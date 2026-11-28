@@ -1444,6 +1444,7 @@ class FileModel(unittest.TestCase):
 DW15 = os.path.normpath(os.path.join(ROOT, "..", "dw15-release", "patched", "digimon_world_1_5_test1.bin"))
 DW15_TARGET_SHA256 = "c51099d7b2cf44401eca5a54f7838f85205bccfff207b72dc2de7675ec6b8826"
 DW15_FAULT_LBA = 166798  # the ALLTIM copy's row 114 (165772 + 114 * 9), a sector the converter must read
+DW15_VERSION = 2  # DW15_CONVERTER_VERSION
 
 
 def tree(d):
@@ -1578,7 +1579,7 @@ class Dw15Convert(unittest.TestCase):
 
         def old_version(d):
             p = os.path.join(d, "pack.toml")
-            t = raw(p).replace(b"converter_version = 1\n", b"converter_version = 0\n")
+            t = raw(p).replace(b"converter_version = %d\n" % DW15_VERSION, b"converter_version = 0\n")
             with open(p, "wb") as f:
                 f.write(t)
 
@@ -1602,7 +1603,7 @@ class Dw15Convert(unittest.TestCase):
                 self.assertNotEqual(tree(d), clean)
                 self.assertTrue(self.state(d).startswith("stale: "), self.state(d))
                 if what.endswith("listed"):
-                    self.assertEqual(self.state(d), "stale: converter_version 0, now 1")
+                    self.assertEqual(self.state(d), "stale: converter_version 0, now %d" % DW15_VERSION)
                 code, out, err = self.convert(d)
                 self.assertEqual((code, out), (0, ["built 42 Digimon"]), err)
                 self.assertEqual(self.state(d), "fresh")
@@ -1650,8 +1651,8 @@ class Dw15Convert(unittest.TestCase):
         shutil.copytree(self.built(), d)
         p = os.path.join(d, "pack.toml")  # stale first, so the converter runs and reaches the fault
         with open(p, "wb") as f:
-            f.write(raw(os.path.join(self.built(), "pack.toml")).replace(b"converter_version = 1\n",
-                                                                           b"converter_version = 0\n"))
+            f.write(raw(os.path.join(self.built(), "pack.toml")).replace(
+                b"converter_version = %d\n" % DW15_VERSION, b"converter_version = 0\n"))
         self.assertTrue(self.state(d).startswith("stale: "))
         before = tree(d)
         code, out, err = self.convert(d, "--fail-at-lba", str(DW15_FAULT_LBA), exe=CHECK_TEST)
@@ -1689,6 +1690,125 @@ class Dw15Convert(unittest.TestCase):
         b = tomllib.loads(read(os.path.join(want, "digimon.toml")))
         for f in ("skeleton", "effect_type"):
             self.assertEqual(a[f], b[f], f)
+
+    @classmethod
+    def facts(cls):
+        """Read here from the two images, independently of the converter: keys {key: 1.5 id} (the converter's rule),
+        remap {id: (move, two_hit, slot)} (the u16 at 0x801F07E0 + 2(id - 180), when not 0), sleep {id: anim} (the stub
+        at 0x801F9F80: li t1, <type> ... li a1, <anim> pairs up to its j), efe(slot) (EFEDAT record 178 + slot, 10
+        sectors, through 1.5's file table), row15(move) and stock_row(move) (MOVE_DATA)."""
+        if getattr(cls, "_facts", None):
+            return cls._facts
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        from check_dw15_compat import RELOCATED, Disc, Exe
+        from dw15_scratch import file_table
+        disc, stock = Disc(DW15), Disc(DISC)
+        cls.addClassCleanup(lambda: [x.close() for d in (disc, stock) for x in (d.m, d.f)])
+        exe = Exe(disc.file("/SLUS_010.32"), RELOCATED)
+        sexe = Exe(stock.file("/SLUS_010.32"))
+        u16 = lambda a: struct.unpack("<H", exe.at(a, 2))[0]
+        keys = {}
+        for t in [114] + list(range(180, 217)) + [220, 221, 222, 240]:
+            key = re.sub(rb"[^a-z0-9]", b"", exe.at(0x801F4300 + t * 0x34, 20).split(b"\0")[0].lower()).decode()
+            keys[key + "_%d" % t if key in keys else key] = t
+        remap = {t: (u16(0x801F07E0 + 2 * (t - 180)) >> 9, u16(0x801F07E0 + 2 * (t - 180)) >> 8 & 1,
+                     u16(0x801F07E0 + 2 * (t - 180)) & 0xFF) for t in keys.values() if t >= 180}
+        remap = {t: r for t, r in remap.items() if any(r)}
+        sleep, a, t = {}, 0x801F9F80, None
+        while True:
+            w = struct.unpack("<I", exe.at(a, 4))[0]
+            if w >> 26 == 2:
+                break
+            if w >> 16 == 0x2409:
+                t = w & 0xFFFF
+            elif w >> 16 == 0x2405:
+                sleep[t] = w & 0xFFFF
+            a += 4
+        lba = file_table(exe)["EFEDAT.EFE"][0]
+        cls._facts = dict(keys=keys, remap=remap, sleep=sleep,
+                          efe=lambda slot: disc.user((lba + (178 + slot) * 10) * 2048, 20480),
+                          row15=lambda m: exe.at(0x8012ABEC + 16 * m, 16),
+                          stock_row=lambda m: sexe.at(0x8012623C + 16 * m, 16))
+        return cls._facts
+
+    def tomls(self):
+        pack = self.built()
+        return {k: read(os.path.join(pack, "digimon", k, "digimon.toml")) for k in self.facts()["keys"]}
+
+    def test_finishers_written(self):
+        """Exactly the species with a remap entry have a [finisher]: effect the EFEDAT record unchanged (+0x30 still
+        1.5's id; the lent id is written when served), numbers 1.5's row (a stock key when stock's row is the same),
+        two_hit the remap bit, name the MMD's last 16 B, stand_in a stock finisher. content_check resolves each."""
+        pack, f, tomls = self.built(), self.facts(), self.tomls()
+        want = sorted(k for k, t in f["keys"].items() if t in f["remap"])
+        self.assertTrue(want)
+        self.assertEqual(sorted(k for k, t in tomls.items() if re.search(r"(?m)^\[finisher\]$", t)), want)
+        code, out, err = run(CHECK, "check", os.path.dirname(pack), "--disc", DISC)
+        self.assertEqual((code, out), (0, []), err)
+        lines = dict(re.findall(r"(?m)^finisher: dw15:digimon/([a-z0-9_]+): (.*)$", err))
+        self.assertEqual(sorted(lines), want, err)
+        for k in want:
+            move, two, slot = f["remap"][f["keys"][k]]
+            m = re.fullmatch(r"stand_in (\d+) \(given\), two_hit (true|false), name '(.*)', row ([0-9a-f]{32}), "
+                             r"effect finisher\.efe (\d+) B", lines[k])
+            self.assertTrue(m, lines[k])
+            efe = raw(os.path.join(pack, "digimon", k, "finisher.efe"))
+            tail = raw(os.path.join(pack, "digimon", k, "model.mmd"))[-16:].split(b"\0")[0].decode("ascii")
+            self.assertIn(int(m.group(1)), range(0x3A, 0x71), k)
+            self.assertEqual(m.group(2), "true" if two else "false", k)
+            self.assertIn('\nname = "%s"\n' % tail, tomls[k].split("\n[finisher]\n")[1], k)  # stderr: game bytes
+            self.assertEqual(m.group(4), f["row15"](move).hex(), k)
+            self.assertEqual((efe, int(m.group(5))), (f["efe"](slot), 20480), k)
+            self.assertEqual(struct.unpack_from("<i", efe, 0x30)[0], 0x1B2 + slot, k)
+            keyed = bool(re.search(r'(?m)^numbers = "stock:move/[a-z0-9_]+"$', tomls[k]))
+            self.assertEqual(keyed, f["row15"](move) == f["stock_row"](move), k)
+        for k in set(f["keys"]) - set(want):
+            self.assertFalse(os.path.exists(os.path.join(pack, "digimon", k, "finisher.efe")), k)
+
+    def test_sleep_written(self):
+        f, tomls = self.facts(), self.tomls()
+        self.assertTrue(f["sleep"])
+        self.assertEqual(set(f["sleep"].values()), {20})
+        got = {k: int(n) for k, t in tomls.items() for n in re.findall(r"(?m)^sleep_anim = (\d+)$", t)}
+        self.assertEqual(got, {k: 20 for k, t in f["keys"].items() if t in f["sleep"]})
+
+    def test_version_2_rebuilds(self):
+        """A version-1 pack (its own consistent generated.sha256) is stale, and the converter rebuilds it."""
+        good = self.built()
+        d = os.path.join(self.fresh_dir(), "dw15")
+        shutil.copytree(good, d)
+        p, sums = os.path.join(d, "pack.toml"), os.path.join(d, "generated.sha256")
+        t = raw(p).replace(b"converter_version = %d\n" % DW15_VERSION, b"converter_version = 1\n")
+        with open(p, "wb") as fh:
+            fh.write(t)
+        s = re.sub(rb"(?m)^[0-9a-f]{64}  pack\.toml$", b"%s  pack.toml" % hashlib.sha256(t).hexdigest().encode(),
+                   raw(sums))
+        with open(sums, "wb") as fh:
+            fh.write(s)
+        self.assertEqual(self.state(d), "stale: converter_version 1, now %d" % DW15_VERSION)
+        code, out, err = self.convert(d)
+        self.assertEqual((code, out), (0, ["built 42 Digimon"]), err)
+        self.assertEqual(tree(d), tree(good))
+
+    def test_tmp_pack_toml_atomic(self):
+        """A .tmp an interrupted pack.toml write leaves (only pack.toml.part) does not block the next conversion; one
+        holding anything else besides is still refused."""
+        d = os.path.join(self.fresh_dir(), "dw15")
+        os.makedirs(d + ".tmp")
+        open(os.path.join(d + ".tmp", "pack.toml.part"), "wb").close()
+        code, out, err = self.convert(d)
+        self.assertEqual((code, out), (0, ["built 42 Digimon"]), err)
+        self.assertFalse(os.path.exists(d + ".tmp"))
+        self.assertEqual(tree(d), tree(self.built()))
+        e = os.path.join(self.fresh_dir(), "dw15")
+        os.makedirs(e + ".tmp")
+        for n in ("pack.toml.part", "keep.txt"):
+            open(os.path.join(e + ".tmp", n), "wb").close()
+        code, out, err = self.convert(e)
+        self.assertEqual(code, 1, out)
+        self.assertIn(e + ".tmp", "\n".join(out) + err)
+        self.assertEqual(sorted(os.listdir(e + ".tmp")), ["keep.txt", "pack.toml.part"])
 
     def test_no_output_in_repo(self):
         self.built()
@@ -2153,6 +2273,9 @@ class Finisher(unittest.TestCase):
         code, out, _ = self.pack(self.table(name='"%s"' % ("A" * 17)))
         self.assertEqual((code, out), (1, [FWHERE + "finisher.name: longer than 16 bytes in the game's text"]))
         self.assertEqual(self.pack(self.table(name='"%s"' % ("A" * 16)))[:2], (0, []))
+        code, out, err = self.pack(self.table(name="\"Rex's\""))  # a Shift-JIS pair prints as text
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("name 'Rex\\x81\\x75s'", err)
 
     def test_numbers_range(self):
         code, out, _ = self.pack(self.table(numbers='"stock:move/spit_fire"'))

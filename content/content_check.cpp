@@ -568,9 +568,15 @@ int main(int argc, char** argv) {
                 continue;
             std::error_code ec;
             const auto size = fs::file_size(fs::u8path(content_asset_folder(reg, e, "finisher")) / fs::u8path(fin.effect), ec);
+            std::string name;  /* the game's bytes; a Shift-JIS pair's (an apostrophe's) as \xNN, so the line is text */
+            for (size_t i = 0, pair = 0; fin.name[i]; ++i) {
+                pair = pair == 2 ? 1 : fin.name[i] >= 0x80 ? 2 : 0;  /* 2 a pair's first byte, 1 its second */
+                name += pair ? "\\x" + hex_of(std::vector<uint8_t>(fin.name + i, fin.name + i + 1))
+                             : std::string(1, (char)fin.name[i]);
+            }
             std::fprintf(stderr, "finisher: %s: stand_in %d (%s), two_hit %s, name '%s', row %s, effect %s %llu B\n",
                          key.c_str(), fin.stand_in, fin.stand_in_from, fin.two_hit ? "true" : "false",
-                         (const char*)fin.name, hex_of(std::vector<uint8_t>(fin.row, fin.row + 16)).c_str(),
+                         name.c_str(), hex_of(std::vector<uint8_t>(fin.row, fin.row + 16)).c_str(),
                          fin.effect.c_str(), (unsigned long long)(ec ? 0 : size));
         }
         /* The chart: warnings with the others, placement with the mod report; icon sources with this disc's art (as

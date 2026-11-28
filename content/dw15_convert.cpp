@@ -7,6 +7,7 @@
 #include "content_registry.h"
 #include "content_schema.h"
 #include "content_stock.h"
+#include "content_text.h"
 #include "psx_sha256.h"
 
 #include <algorithm>
@@ -43,6 +44,9 @@ constexpr uint32_t REWRITTEN_GAINS_ROW = 3;                         /* 1.5 reads
 constexpr uint32_t EVO_PATHS = 0x8008CF20, PATH_ROW = 0x18;         /* [type - 1]: i16 from[5] +0, i16 into[7] +10 */
 constexpr uint32_t STARTERS = 0x801F9F60, N_STARTERS = 4;           /* {u16 species, u8 move, u8 anim} */
 constexpr uint32_t ALLTIM_ROW = 9;                                  /* sectors per ALLTIM row, at [type * 9] */
+constexpr uint32_t REMAP = 0x801F07E0;  /* u16 [type - 180], 0 none: finisher move b9-15, two-hit b8, slot b0-7 */
+constexpr uint32_t EFE_FIRST = 178, EFE_ID = 0x1B2, EFE_SECTORS = 10;  /* a slot's EFEDAT record and its header id */
+constexpr uint32_t SLEEP_STUB = 0x801F9F80, SLEEP_STUB_MAX = 64;    /* li t1, <type> ... li a1, <anim> pairs, then j */
 /* The stock image */
 constexpr uint32_t STOCK_MOVE_DATA = 0x8012623C;                    /* [move] */
 constexpr uint32_t STOCK_VBALL = 0x80127F40, STOCK_VLALL = 0x80127EFC;  /* u8 [type]; VLALL for 1-65, else 15 */
@@ -207,6 +211,22 @@ struct Converter {
     const Inputs& in;
     Image& img;
     std::map<uint32_t, std::string> keys;  /* converted id -> key */
+    std::map<uint32_t, uint32_t> sleep;    /* converted id -> the animation 1.5's sleep stub plays in place of 11 */
+
+    /* 1.5's sleep stub (GAME.md 11.2): each li t1, <type> it compares is followed by the li a1, <anim> it forces. */
+    void read_sleep() {
+        int64_t type = -1;
+        for (uint32_t i = 0;; ++i) {
+            if (i == SLEEP_STUB_MAX) throw Fail("1.5's sleep stub has no jump to startAnimation");
+            const uint32_t w = in.dw15.u32(SLEEP_STUB + 4 * i);
+            if (w >> 26 == 2) return;
+            if (w >> 16 == 0x2409) type = w & 0xFFFF;
+            if (w >> 16 != 0x2405) continue;
+            if (type < 0 || !keys.count((uint32_t)type))
+                throw Fail("1.5's sleep stub forces an animation for type " + std::to_string(type) + ", not converted");
+            sleep[(uint32_t)type] = w & 0xFFFF;
+        }
+    }
 
     /* A species id as a key: a converted one's dw15 key, a stock one's stock key, or "" (dropped). */
     std::string ref(int id) const {
@@ -270,9 +290,12 @@ struct Converter {
         const int ot = r.i16(ORIGINAL_TYPES + 2 * t);
         if (ot < 0 || (size_t)ot >= in.st.digimon.size())
             throw fail(t, "its original type " + std::to_string(ot) + " is not a stock Digimon");
-        moves(t, row, ot, kv);
+        const auto [listed, fin] = moves(t, row, ot, kv);
+        const uint16_t remap = t >= 180 ? (uint16_t)r.i16(REMAP + 2 * (t - 180)) : 0;
+        if (!remap && fin >= 0) kv("finisher", std::to_string(in_range(t, "finisher", fin)));
 
         /* The model: a file the stock disc holds is its stock model; else the file, with its skeleton. */
+        std::vector<uint8_t> own;
         const std::string mmd = upper(r.cstr(r.u32(MMD_NAMES + 4 * t), 16));
         const auto f = in.files.find(mmd + ".MMD");
         if (mmd.empty() || f == in.files.end()) throw fail(t, "its MMD '" + mmd + "' is not in the file table");
@@ -283,10 +306,10 @@ struct Converter {
             kv("model", quote("stock:model/" + lower(mmd)));
         } else {
             if (f->second.second > CONTENT_MODEL_MAX) throw fail(t, "its MMD is larger than the partner buffer");
-            const std::vector<uint8_t> b = img.extent(f->second.first, f->second.second);
-            (*files)[dir + "model.mmd"] = b;
+            own = img.extent(f->second.first, f->second.second);
+            (*files)[dir + "model.mmd"] = own;
             kv("model", quote("model.mmd"));
-            kv("skeleton", skeleton(t, row, b));
+            kv("skeleton", skeleton(t, row, own));
         }
         kv("effect_type", quote("stock:digimon/" + in.st.digimon[ot]));
         (*files)[dir + "texture.tim"] = texture(t);
@@ -298,6 +321,7 @@ struct Converter {
                 kv("starter", "true");
                 break;
             }
+        if (sleep.count(t)) num("sleep_anim", sleep.at(t));
 
         s += "\n[raise]\n";
         std::vector<std::string> hunger;
@@ -334,18 +358,71 @@ struct Converter {
         const uint32_t g = EVO_GAINS + (t == REWRITTEN ? REWRITTEN_GAINS_ROW : t) * GAINS_ROW;
         const char* gains[6] = {"hp", "mp", "off", "def", "speed", "brains"};
         for (uint32_t i = 0; i < 6; ++i) num(std::string("gains.") + gains[i], r.i16(g + 2 * i));
+        if (remap) finisher(t, remap, listed, fin, own, s, &(*files)[dir + "finisher.efe"]);
         (*files)[dir + "digimon.toml"] = std::vector<uint8_t>(s.begin(), s.end());
     }
 
-    /* moves: the row's entries before the finisher, each with stock's MOVE_DATA row. finisher: kept when its row is
-     * stock's, else effect_type's stock Digimon's own finisher, else none. */
+    /* A remapped species' own finisher (1.5's effect remap): its EFEDAT record whole (ruling R2: no header parsing; +0x30
+     * keeps 1.5's id, the lent id is written when served), the name in its MMD's last 16 B, numbers as a stock key when
+     * 1.5's row is stock's, else inline (byte 15 the multiplier), and Phase A's interim finisher as the stand_in. */
+    void finisher(uint32_t t, uint16_t remap, int listed, int fin, const std::vector<uint8_t>& mmd, std::string& s,
+                  std::vector<uint8_t>* efe) const {
+        const Ram& r = in.dw15;
+        const int move = remap >> 9;
+        const uint32_t slot = remap & 0xFF, rec = EFE_FIRST + slot;
+        if (move != listed)
+            throw fail(t, "finisher: the remap's move " + std::to_string(move) + " is not its move list's finisher");
+        if (fin < 0 || (size_t)fin >= in.st.moves.size()) throw fail(t, "finisher: no stock finisher to stand in");
+        if (mmd.size() < 16) throw fail(t, "finisher: a stock model holds no name of its own");
+        std::string name;
+        for (size_t i = mmd.size() - 16; i < mmd.size() && mmd[i]; ++i) name += (char)mmd[i];
+        uint8_t game[17];
+        ContentError err;
+        const bool toml = std::all_of(name.begin(), name.end(),  /* printable ASCII a TOML string holds as is */
+                                      [](char c) { return c >= 0x20 && c <= 0x7E && c != '"' && c != '\\'; });
+        if (name.empty() || !toml || content_text_to_game(name.c_str(), game, sizeof game, &err) < 0)
+            throw fail(t, "finisher: its MMD's last 16 B are no name the game draws" +
+                              (err.message.empty() ? "" : ": " + err.message));
+        const auto f = in.files.find("EFEDAT.EFE");
+        if (f == in.files.end()) throw Fail("EFEDAT.EFE is not in the 1.5 file table");
+        if ((uint64_t)(rec + 1) * EFE_SECTORS * 2048 > f->second.second)
+            throw fail(t, "finisher: EFEDAT has no record " + std::to_string(rec));
+        *efe = img.extent(f->second.first + rec * EFE_SECTORS, EFE_SECTORS * 2048);
+        if (Ram::word(efe->data() + 0x30) != EFE_ID + slot)
+            throw fail(t, "finisher: EFEDAT record " + std::to_string(rec) + "'s header is not effect " +
+                              std::to_string(EFE_ID + slot));
+        const std::vector<uint8_t> row = r.bytes(MOVE_DATA + move * MOVE_ROW, MOVE_ROW);
+        const std::string MOVE = "stock:move/";
+        s += "\n[finisher]\neffect = \"finisher.efe\"\nname = " + quote(name) + "\n";
+        const bool stock = (size_t)move < in.st.moves.size() &&
+                           row == in.stock.bytes(STOCK_MOVE_DATA + move * MOVE_ROW, MOVE_ROW);
+        if (stock) s += "numbers = " + quote(MOVE + in.st.moves[move]) + "\n";
+        s += std::string("two_hit = ") + (remap & 0x100 ? "true" : "false") + "\n";
+        s += "stand_in = " + quote(MOVE + in.st.moves[fin]) + "\n";
+        if (stock) return;
+        if (row[14]) throw fail(t, "finisher: its row's byte 14 is " + std::to_string(row[14]) + ", not 0");
+        s += "\n[finisher.numbers]\n";
+        const auto n = [&](const char* k, long long v) {
+            s += std::string(k) + " = " + std::to_string(in_range(t, std::string("finisher.numbers.") + k, v)) + "\n";
+        };
+        n("distance", (int32_t)Ram::word(&row[0]));
+        n("power", (int16_t)(row[4] | row[5] << 8));
+        static const char* const bytes[] = {"mp", "iframes", "range", "special", "status", "accuracy",
+                                            "status_chance", "flags"};
+        for (int i = 0; i < 8; ++i) n(bytes[i], row[6 + i]);
+        n("multiplier", row[15]);
+    }
+
+    /* moves: the row's entries before the finisher, each with stock's MOVE_DATA row. Returns {the list's finisher, the
+     * finisher written}: kept when its row is stock's, else effect_type's stock Digimon's own finisher; -1 none. */
     template <class KV>
-    void moves(uint32_t t, uint32_t row, int ot, const KV& kv) const {
+    std::pair<int, int> moves(uint32_t t, uint32_t row, int ot, const KV& kv) const {
         const Ram& r = in.dw15;
         std::vector<int> list_;
         for (uint32_t i = 0; i < 16 && r.u8(row + 35 + i) != 0xFF; ++i) list_.push_back(r.u8(row + 35 + i));
         int fin = -1;
         if (!list_.empty() && list_.back() >= 0x3A && list_.back() <= 0x70) fin = list_.back(), list_.pop_back();
+        const int listed = fin;
         const auto stock_row = [&](int m) {
             return (size_t)m < in.st.moves.size() && r.bytes(MOVE_DATA + m * MOVE_ROW, MOVE_ROW) ==
                                                          in.stock.bytes(STOCK_MOVE_DATA + m * MOVE_ROW, MOVE_ROW);
@@ -362,7 +439,7 @@ struct Converter {
             const auto end = std::find(b.begin(), b.end(), 0xFF);
             fin = end != b.begin() && *(end - 1) >= 0x3A && *(end - 1) <= 0x70 ? *(end - 1) : -1;
         }
-        if (fin >= 0) kv("finisher", std::to_string(in_range(t, "finisher", fin)));
+        return {listed, fin};
     }
 
     std::string skeleton(uint32_t t, uint32_t row, const std::vector<uint8_t>& mmd) const {
@@ -500,6 +577,7 @@ std::map<std::string, std::vector<uint8_t>> build(const Dw15Inputs& in, const st
     const Inputs data = read_inputs(stock, dw15);
     Converter c{data, dw15, {}};
     c.make_keys();
+    c.read_sleep();
     std::map<std::string, std::vector<uint8_t>> files;
     const std::vector<uint32_t> ids = species();
     for (size_t i = 0; i < ids.size(); ++i) {
@@ -526,12 +604,18 @@ std::string utf8(const fs::path& p) {
 }
 
 /* Whether the converter may replace or clear p: nothing there, an empty folder, or a folder whose pack.toml says
-   [generated] by = "dw15_convert". Anything else is someone else's and is left alone. */
-bool ours(const fs::path& p) {
+   [generated] by = "dw15_convert"; with part_ok (the .tmp) also one holding only pack.toml.part, what a run interrupted
+   while writing its first file leaves. Anything else is someone else's and is left alone. */
+bool ours(const fs::path& p, bool part_ok) {
     std::error_code ec;
     if (!fs::exists(p, ec)) return !ec;
     if (!fs::is_directory(p, ec)) return false;
     if (fs::is_empty(p, ec)) return !ec;
+    size_t n = 0;
+    bool part = false;
+    for (auto it = fs::directory_iterator(p, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+        ++n, part = it->path().filename() == "pack.toml.part" && it->is_regular_file(ec);
+    if (part_ok && !ec && n == 1 && part) return true;
     std::ifstream f(p / "pack.toml", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     ContentValue root;
@@ -611,7 +695,7 @@ bool dw15_convert(const Dw15Inputs& in, const fs::path& out_dir, std::string* er
     if (dw15_pack_state(out) == "fresh") return true;
     const fs::path tmp = sibling(out, ".tmp"), old = sibling(out, ".old");
     for (const fs::path& p : {out, tmp, old})
-        if (!ours(p))
+        if (!ours(p, p == tmp))
             return *error = utf8(p) + " is neither an empty folder nor a dw15_convert pack; it is left as it is", false;
     std::map<std::string, std::vector<uint8_t>> files;
     try {
@@ -627,16 +711,18 @@ bool dw15_convert(const Dw15Inputs& in, const fs::path& out_dir, std::string* er
     };
     fs::remove_all(tmp, ec);
     fs::remove_all(old, ec);
-    std::vector<std::string> order{"pack.toml"};  /* first, so a .tmp an interrupted run leaves is still ours() */
+    /* pack.toml first, written whole under a temporary name, so a .tmp an interrupted run leaves is still ours() */
+    std::vector<std::string> order{"pack.toml"};
     for (const auto& kv : files)
         if (kv.first != "pack.toml") order.push_back(kv.first);
     for (const std::string& rel : order) {
         const std::vector<uint8_t>& b = files.at(rel);
-        const fs::path p = tmp / fs::u8path(rel);
+        const fs::path p = tmp / fs::u8path(rel), w = rel == "pack.toml" ? sibling(p, ".part") : p;
         fs::create_directories(p.parent_path(), ec);
-        std::ofstream f(p, std::ios::binary);
+        std::ofstream f(w, std::ios::binary);
         if (!f.write((const char*)b.data(), (std::streamsize)b.size()) || (f.close(), !f))
-            return failed("cannot write " + utf8(p));
+            return failed("cannot write " + utf8(w));
+        if (w != p && (fs::rename(w, p, ec), ec)) return failed("cannot rename " + utf8(w) + ": " + ec.message());
     }
     const bool had = fs::exists(out, ec);
     if (had && (fs::rename(out, old, ec), ec)) return failed("cannot move " + utf8(out) + " aside: " + ec.message());

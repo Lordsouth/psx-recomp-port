@@ -238,7 +238,7 @@ def convert_fault(a):
     build_clean(a, gen)
     toml = os.path.join(gen, "pack.toml")
     text = open(toml, encoding="utf-8").read()
-    open(toml, "w", encoding="utf-8", newline="\n").write(text.replace("converter_version = 1", "converter_version = 0"))
+    open(toml, "w", encoding="utf-8", newline="\n").write(re.sub(r"(?m)^converter_version = \d+$", "converter_version = 0", text))
     before = files_of(gen)
     print("stamped stale: %s" % pack_state(a, gen), flush=True)
     log = refused_launch(a, "convert_fault_stale", TOGGLE_ON, env)

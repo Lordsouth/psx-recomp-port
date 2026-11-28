@@ -135,10 +135,12 @@ game loads it beside `mods/packs/` and every other mod. Nothing from either game
 - **Digimon World 1.5 itself (`dw.1_5`)** and the toggle cannot both be on: ticking one unticks the other.
 - **Keys** are the 1.5 name, lowercased, with everything but `a-z` and `0-9` removed. Two converted Digimon with the
   same name: the higher 1.5 id gets `_<id>`.
-- **Not reproduced yet:** signature finishers (a Digimon whose 1.5 finisher is new uses its effect type's stock
-  finisher for now), the 24 voices of their own (those Digimon are silent for now; the others share a stock voice),
-  and 1.5's sleep animation (two of them sleep in their stock pose). Later Part 3 phases add them, and the pack is
-  rebuilt by itself (`converter_version`).
+- **Signature finishers and sleep:** each Digimon 1.5 gives a finisher of its own (1.5's effect remap) gets a
+  `[finisher]` table: its effect file, its name, its numbers (a stock key when 1.5's row is that stock row) and
+  `two_hit`, with the stock finisher it held before as `stand_in`. The Digimon whose bedtime animation 1.5 swaps get
+  `sleep_anim`.
+- **Not reproduced yet:** the 24 voices of their own (those Digimon are silent for now; the others share a stock
+  voice). A later Part 3 phase adds them, and the pack is rebuilt by itself (`converter_version`).
 
 ## Keys — built in Part 1
 

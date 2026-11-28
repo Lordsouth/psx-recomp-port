@@ -2405,7 +2405,8 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
     `model.mmd` with `skeleton` from 1.5's `DIGIMON_SKELETONS` and its bone count (1-34, objects in the TMD, parents
     earlier); `effect_type` is 1.5's `ORIGINAL_TYPES` row, a stock type for all 42;
   - moves: the row's entries before its finisher, each `MOVE_DATA` row stock's; the finisher is kept when its row is
-    stock's, else it is the effect type's stock Digimon's own finisher (the interim rule until Phase B), else none;
+    stock's, else it is the effect type's stock Digimon's own finisher (the interim rule; since version 2 a remapped
+    species' `stand_in`, below), else none;
   - `special` is packed from the first (ruling T5-b: 19 rows have a hole the schema cannot write, so their later
     specials move up a place, which shifts the learn-chance and training-reward slot they index);
   - a negative minimum battles requirement is written 0 (T5-a, always met either way); HP and MP requirements x10,
@@ -2421,8 +2422,20 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   fault leaves the old pack).
 - **A pack Fresh evolves (Task 8):** "Rotating slots" above, "A pack Fresh". The guide hides pack edges from a stock
   Fresh.
-- **1.5's sleep animation (Task 9)** is not reproduced: GAME.md §11.2 has the measured swap and why a model edit is not
-  equivalent; Phase B adds a field.
+- **1.5's sleep animation (Task 9)**: GAME.md §11.2 has the measured swap and why a model edit is not equivalent;
+  Phase B's converter writes the `sleep_anim` field instead (below).
+- **Finishers and sleep (Phase B Task 7, `converter_version = 2`).** A species with a non-zero effect-remap entry
+  (GAME.md §11.2) gets `finisher.efe` (its `EFEDAT.EFE` record, all 20,480 B: ruling R2, no header parsing; +0x30
+  keeps 1.5's id, the lent id is written when served) and a `[finisher]` table in place of its `finisher = <id>` line:
+  `name` from the MMD's last 16 B, `numbers` a stock key when 1.5's row equals stock's byte for byte, else
+  `[finisher.numbers]` with byte 15 as `multiplier`, `two_hit` the remap's bit 8, and `stand_in` the finisher version
+  1 wrote (Phase A's interim one). The remap's move must be the move list's finisher, the header's id `0x1B2 + slot`,
+  byte 14 zero, the model a file; anything else is an error. Each type the sleep stub (0x801F9F80) compares gets
+  `sleep_anim` = the id it forces. Other species are as version 1 wrote them. `pack.toml` is written to
+  `.tmp/pack.toml.part` and renamed, and a `.tmp` holding only that file is the converter's to clear, so an
+  interrupted first write never blocks the next run. `content_check` prints a finisher name's Shift-JIS pair bytes as
+  `\xNN`, so its stderr stays text. Tests: `Dw15Convert` `test_finishers_written`, `test_sleep_written`,
+  `test_version_2_rebuilds`, `test_tmp_pack_toml_atomic`.
 - **Game tests** (`tools/verify_dw15.py`, toggle modes write `state.toml` and remove `mods/generated` after):
   `thin_slice`, `toggle` (off against `build-p2-release`, on, off again), `stale`, `convert_fault`, `dup_id`,
   `with_dw15`, `fresh`, and Task 11's three: `smoke42` (all 42 bound in one boot; each row against 1.5's, read by the
