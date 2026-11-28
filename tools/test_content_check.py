@@ -1444,7 +1444,8 @@ class FileModel(unittest.TestCase):
 DW15 = os.path.normpath(os.path.join(ROOT, "..", "dw15-release", "patched", "digimon_world_1_5_test1.bin"))
 DW15_TARGET_SHA256 = "c51099d7b2cf44401eca5a54f7838f85205bccfff207b72dc2de7675ec6b8826"
 DW15_FAULT_LBA = 166798  # the ALLTIM copy's row 114 (165772 + 114 * 9), a sector the converter must read
-DW15_VERSION = 2  # DW15_CONVERTER_VERSION
+DW15_VERSION = int(re.search(r"(?m)^#define DW15_CONVERTER_VERSION (\d+)$",
+                             read(os.path.join(ROOT, "content", "dw15_convert.h"))).group(1))
 
 
 def tree(d):
@@ -1716,7 +1717,7 @@ class Dw15Convert(unittest.TestCase):
                      u16(0x801F07E0 + 2 * (t - 180)) & 0xFF) for t in keys.values() if t >= 180}
         remap = {t: r for t, r in remap.items() if any(r)}
         sleep, a, t = {}, 0x801F9F80, None
-        while True:
+        for _ in range(64):  # the converter's SLEEP_STUB_MAX
             w = struct.unpack("<I", exe.at(a, 4))[0]
             if w >> 26 == 2:
                 break
@@ -1725,6 +1726,8 @@ class Dw15Convert(unittest.TestCase):
             elif w >> 16 == 0x2405:
                 sleep[t] = w & 0xFFFF
             a += 4
+        else:
+            raise AssertionError("1.5's sleep stub has no jump within 64 words")
         lba = file_table(exe)["EFEDAT.EFE"][0]
         cls._facts = dict(keys=keys, remap=remap, sleep=sleep,
                           efe=lambda slot: disc.user((lba + (178 + slot) * 10) * 2048, 20480),
@@ -1748,6 +1751,9 @@ class Dw15Convert(unittest.TestCase):
         self.assertEqual((code, out), (0, []), err)
         lines = dict(re.findall(r"(?m)^finisher: dw15:digimon/([a-z0-9_]+): (.*)$", err))
         self.assertEqual(sorted(lines), want, err)
+        code, out, err = run(CHECK, "stock-keys", "--disc", DISC)  # the disc's names, as the converter reads them
+        self.assertEqual(code, 0, err)
+        moves = {int(i): k for i, k in re.findall(r"^\| (\d+) \| `(stock:move/[a-z0-9_]+)` \|", "\n".join(out), re.M)}
         for k in want:
             move, two, slot = f["remap"][f["keys"][k]]
             m = re.fullmatch(r"stand_in (\d+) \(given\), two_hit (true|false), name '(.*)', row ([0-9a-f]{32}), "
@@ -1761,8 +1767,9 @@ class Dw15Convert(unittest.TestCase):
             self.assertEqual(m.group(4), f["row15"](move).hex(), k)
             self.assertEqual((efe, int(m.group(5))), (f["efe"](slot), 20480), k)
             self.assertEqual(struct.unpack_from("<i", efe, 0x30)[0], 0x1B2 + slot, k)
-            keyed = bool(re.search(r'(?m)^numbers = "stock:move/[a-z0-9_]+"$', tomls[k]))
-            self.assertEqual(keyed, f["row15"](move) == f["stock_row"](move), k)
+            keyed = re.findall(r'(?m)^numbers = "(stock:move/[a-z0-9_]+)"$', tomls[k])
+            want_keyed = [moves[move]] if f["row15"](move) == f["stock_row"](move) else []
+            self.assertEqual(keyed, want_keyed, k)
         for k in set(f["keys"]) - set(want):
             self.assertFalse(os.path.exists(os.path.join(pack, "digimon", k, "finisher.efe")), k)
 
