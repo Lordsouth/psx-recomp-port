@@ -101,6 +101,13 @@ std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry&
  * (addFileReadRequest's 0x5000, src/btl/battle_effect.c:1614). */
 #define CONTENT_EFFECT_MIN 0x34u
 #define CONTENT_EFFECT_MAX 0x5000u
+/* An effect's header (EfeFileHeader, include/dw/efe.h) against the n bytes of its file. Each mode's loader trusts it
+ * (BTL_setupLoadedEFEFile state 0x15, src/btl/battle_effect.c:1786-1821; STD and VS the same): the EFE heap moves on
+ * by tmdEnd + 0x34, and startScript, initScript, uvAnims, uvAnimsEnd and subEffects are offsets from +0x34, where the
+ * load writes each of the numSubEffects 28-byte EfeSubEffect entries (efe.h). So: 0 <= tmdStart <= tmdEnd,
+ * tmdEnd + 0x34 <= n, each offset in [0, n - 0x34), and subEffects + 28 x numSubEffects <= n - 0x34 (numSubEffects
+ * >= 0). "" when it holds, else what does not. */
+std::string content_effect_header_problem(const uint8_t* b, size_t n);
 struct ContentFinisher {
     uint8_t row[16] = {};      /* the MOVE_DATA row a fight lends: inline numbers, or the numbers key's stock row */
     uint8_t name[17] = {};     /* the game's bytes (content_text_to_game), NUL-terminated */

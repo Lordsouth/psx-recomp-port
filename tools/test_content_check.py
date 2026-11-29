@@ -2274,6 +2274,44 @@ class Finisher(unittest.TestCase):
         self.assertEqual((code, len(out)), (1, 1), out)
         self.assertTrue(out[0].startswith(FWHERE + "finisher.effect: 'finisher.efe' is 51 B"), out)
 
+    def test_effect_header_bounds(self):
+        """The loader trusts the header (EfeFileHeader): a TMD, offset or sub-effect list past the file refuses it."""
+        def efe(**w):
+            fields = ["startScript", "initScript", "uvAnims", "uvAnimsEnd", "subEffects", "tmdStart", "tmdEnd",
+                      "timStart", "timEnd", "dataEnd", "unk28", "numSubEffects", "effectId"]
+            return struct.pack("<13i", *[w.get(f, 0) for f in fields]) + bytes(0x400 - 0x34)
+        data = 0x400 - 0x34
+        code, out, _ = self.pack(self.table(), effect=efe(tmdEnd=0x5000))
+        self.assertEqual((code, out), (1, [FWHERE + "finisher.effect: 'finisher.efe': its TMD (tmdStart 0, tmdEnd "
+                                           "20480) is not inside its %d B after the header; the game's effect loader "
+                                           "would read past it" % data]))
+        for bad, what in ((dict(tmdStart=8, tmdEnd=4), "its TMD"), (dict(initScript=data), "its initScript"),
+                          (dict(subEffects=-4), "its subEffects"), (dict(subEffects=data - 28, numSubEffects=2),
+                                                                     "its 2 sub-effects of 28 B")):
+            code, out, _ = self.pack(self.table(), effect=efe(**bad))
+            self.assertEqual(code, 1, (bad, out))
+            self.assertIn(": " + what, out[0])
+        ok = efe(tmdStart=0, tmdEnd=data, startScript=data - 2, subEffects=data - 56, numSubEffects=2)
+        self.assertEqual(self.pack(self.table(), effect=ok)[:2], (0, []))
+
+    @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s: the stand_in chain reads its move lists" % DISC)
+    def test_override_effect_type_rechecks_the_table(self):
+        """A later pack's effect_type feeds the stand_in chain of a table set before: it is checked again."""
+        text = re.sub(r"(?m)^finisher = .*\n", "", digimon(lifespan='360\neffect_type = "stock:digimon/agumon"'))
+        text += "\n" + self.table(more="")
+        for et, want in (('"stock:digimon/greymon"', []),
+                         ('"stock:digimon/botamon"', ['o/pack.toml:override."p:digimon/a".finisher.stand_in: none '
+                                                      "given, numbers is not a stock key, and effect_type's Digimon "
+                                                      "'stock:digimon/botamon' has no finisher: name one (stand_in = "
+                                                      '"stock:move/<name>")'])):
+            ov = 'depends = [{id = "p"}]\n[override."p:digimon/a"]\neffect_type = %s\n' % et
+            with tempfile.TemporaryDirectory() as tmp:
+                write_packs(tmp, {"p": (pack_toml("p"), {"a": text}), "o": (pack_toml("o", ov), {})})
+                with open(os.path.join(tmp, "p", "digimon", "a", "finisher.efe"), "wb") as fh:
+                    fh.write(bytes(0x400))
+                code, out, err = run(CHECK, "check", tmp)
+            self.assertEqual((code, out), (1 if want else 0, want), err)
+
     def test_name_glyphs(self):
         code, out, _ = self.pack(self.table(name='"Fire Cléw"'))
         self.assertEqual((code, out), (1, [FWHERE + "finisher.name: the game's font cannot draw 'é' (U+00E9)"]))

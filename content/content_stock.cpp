@@ -207,7 +207,9 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
         const uint32_t at = MOVE_NAMES + i * 4 - EXE_BASE;
         out->move_names.push_back(at + 4 <= exe.size() ? u32(exe, at) : 0);
     }
-    out->move_data.assign(exe.begin() + (MOVE_DATA - EXE_BASE), exe.begin() + (MOVE_DATA - EXE_BASE) + N_MOVES * 16);
+    if (MOVE_DATA - EXE_BASE + N_MOVES * 16 <= exe.size())  /* else empty: content_finisher lends nothing */
+        out->move_data.assign(exe.begin() + (MOVE_DATA - EXE_BASE),
+                              exe.begin() + (MOVE_DATA - EXE_BASE) + N_MOVES * 16);
     for (uint32_t i = 0; i < N_DIGIMON; ++i) {
         const uint32_t at = MMD_NAMES + i * 4 - EXE_BASE;
         const std::string name = upper(at + 4 <= exe.size() ? cstr(u32(exe, at), 16) : "");

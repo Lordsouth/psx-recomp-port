@@ -141,7 +141,8 @@ void content_finisher_lend(const int* types, int count) {
         if (!at || std::find(lent.begin(), lent.end(), t) != lent.end()) continue;
         uint32_t L = FIRST;
         while (L <= LEND_LAST && used[L]) ++L;
-        if (L > LEND_LAST) break;  /* at most 4 x 16 ids are held: 54 never run out */
+        if (L > LEND_LAST) break;  /* four lists can hold all 54 (a pack move list takes any id 0-121): the lends
+                                    * stop, and the fighters not lent keep their stand_in */
         used[L] = true;
         lent.push_back(t);
         write_bytes(MOVE_DATA + L * 16, f->row, 16);
@@ -178,7 +179,8 @@ bool content_finisher_effect(int efe_id, uint32_t buf) try {
         if (!f || !content_finisher_effect_bytes(*e, f->effect, &b)) {
             psx_mod_counter_add("content.finisher.effect_failed", 1);
             log_line("ERROR: finisher id " + std::to_string(L) + ": its effect '" + (f ? f->effect : "") +
-                     "' could not be read; stock effect " + std::to_string(efe_id) + " plays instead");
+                     "' could not be read or its header does not fit it; stock effect " + std::to_string(efe_id) +
+                     " plays instead");
             return false;
         }
         b.resize(CONTENT_EFFECT_MAX, 0);  /* no tail of the stock file read into the buffer is left */

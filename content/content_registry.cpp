@@ -300,8 +300,8 @@ void check_asset(const char* name, const ContentValue& v, const ContentValue* da
 /* The folder pack Digimon e's merged model file is read from: this pack's (self_dir) when this table set it, else the
  * pack that last set it, else the entry's own. */
 std::string model_dir(const ContentEntry& e, bool model_here, const std::string& self_dir,
-                      const std::map<std::string, std::string>& dir_of) {
-    const auto o = e.overrides.find("model");
+                      const std::map<std::string, std::string>& dir_of, const char* field = "model") {
+    const auto o = e.overrides.find(field);
     if (model_here) return self_dir;
     if (o != e.overrides.end() && dir_of.count(o->second.pack)) return dir_of.at(o->second.pack);
     return e.root + "/" + e.folder;
@@ -367,9 +367,16 @@ void check_finisher(const ContentFields& f, const StockCatalog* stock, const fs:
     std::error_code ec;
     const uintmax_t size = fs::file_size(dir / fs::u8path(fin.effect), ec);
     if (ec || size < CONTENT_EFFECT_MIN || size > CONTENT_EFFECT_MAX)
+        return problems.push_back({pack, path, prefix + "finisher.effect",
+                                   "'" + fin.effect + "' is " + std::to_string(ec ? 0 : size) + " B; an effect is 52 B "
+                                   "to 20,480 B (0x5000), one EFEDAT entry"});
+    std::vector<uint8_t> b((size_t)size);
+    std::ifstream in(dir / fs::u8path(fin.effect), std::ios::binary);
+    const std::string bad = in.read((char*)b.data(), (std::streamsize)size)
+                                ? content_effect_header_problem(b.data(), b.size()) : "it cannot be read";
+    if (!bad.empty())
         problems.push_back({pack, path, prefix + "finisher.effect",
-                            "'" + fin.effect + "' is " + std::to_string(ec ? 0 : size) + " B; an effect is 52 B to "
-                            "20,480 B (0x5000), one EFEDAT entry"});
+                            "'" + fin.effect + "': " + bad + "; the game's effect loader would read past it"});
 }
 
 /* sleep_anim on a Digimon's fields f (entry key) against the animation table it is drawn with: a stock Digimon's own
@@ -768,16 +775,22 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
             if (problems.size() == before && !std::strcmp(t->type, "digimon")) {  /* a [finisher] on the merged fields */
                 ContentFields merged;
                 if (it != entries.end()) merged = content_fields(it->second);
-                bool here = false, sleep_here = false, model_here = false;
+                bool here = false, sleep_here = false, model_here = false, type_here = false;
                 for (const ContentLeaf& l : leaves) {
                     merged[l.field] = l.value;
                     here = here || l.field == "finisher";
                     sleep_here = sleep_here || l.field == "sleep_anim";
                     model_here = model_here || l.field == "model";
+                    type_here = type_here || l.field == "effect_type";
                 }
-                if (here)
-                    check_finisher(merged, stock, fs::u8path(dir_of[p->id]), p->folder, "pack.toml", where + ".",
-                                   problems, key);
+                /* effect_type and model feed the stand_in chain: a table set before is checked again; its effect
+                 * is read from the folder that set it */
+                if (here || ((type_here || model_here) && it != entries.end()))
+                    check_finisher(merged, stock,
+                                   fs::u8path(it == entries.end() ? dir_of[p->id]
+                                                                  : model_dir(it->second, here, dir_of[p->id], dir_of,
+                                                                              "finisher")),
+                                   p->folder, "pack.toml", where + ".", problems, key);
                 if (sleep_here || model_here)  /* a stock Digimon has no model file: its dir is never read */
                     check_sleep_anim(merged, stock,
                                      fs::u8path(it == entries.end() ? dir_of[p->id]
@@ -906,6 +919,24 @@ int stock_id_of(const ContentValue& v, const std::vector<std::string>& names, co
 }
 std::string text_of(const ContentValue& v) { return v.is_string() ? "'" + v.as_string().str + "'" : toml::format(v); }
 }  // namespace
+
+std::string content_effect_header_problem(const uint8_t* b, size_t n) {
+    if (!b || n < CONTENT_EFFECT_MIN) return "it is shorter than its 13-word header";
+    const auto w = [&](int i) {
+        return (int64_t)(int32_t)(b[4 * i] | b[4 * i + 1] << 8 | b[4 * i + 2] << 16 | (uint32_t)b[4 * i + 3] << 24);
+    };
+    const int64_t data = (int64_t)n - 0x34, tmd_start = w(5), tmd_end = w(6), subs = w(4), count = w(11);
+    const std::string in = " is not inside its " + std::to_string(data) + " B after the header";
+    if (tmd_start < 0 || tmd_start > tmd_end || tmd_end > data)
+        return "its TMD (tmdStart " + std::to_string(tmd_start) + ", tmdEnd " + std::to_string(tmd_end) + ")" + in;
+    static const char* const OFFSETS[] = {"startScript", "initScript", "uvAnims", "uvAnimsEnd", "subEffects"};
+    for (int i = 0; i < 5; ++i)
+        if (w(i) < 0 || w(i) >= data) return std::string("its ") + OFFSETS[i] + " (" + std::to_string(w(i)) + ")" + in;
+    if (count < 0 || subs + 28 * count > data)
+        return "its " + std::to_string(count) + " sub-effects of 28 B from " + std::to_string(subs) + " run past its " +
+               std::to_string(data) + " B after the header";
+    return "";
+}
 
 int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, ContentFinisher* out, std::string* field,
                              std::string* why, const std::string& key) {

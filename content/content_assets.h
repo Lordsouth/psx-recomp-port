@@ -36,7 +36,8 @@ bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentVal
 int content_lender_move_slots(int stock_id, const ContentEntry* e, const ContentValue* model);
 
 /* A [finisher] table's effect file `rel` of e (content_finisher.h), read once a session from the folder its finisher was
- * set in; false when it cannot be read or is outside 52 B to 20,480 B. Emulation thread. */
+ * set in; false when it cannot be read, is outside 52 B to 20,480 B or its header does not fit it
+ * (content_effect_header_problem). Emulation thread. */
 bool content_finisher_effect_bytes(const ContentEntry& e, const std::string& rel, std::vector<uint8_t>* out);
 
 /* The debug map record (`content slot place`): from the next map load on, species `from`'s map records,
