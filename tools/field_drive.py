@@ -55,6 +55,7 @@ class Field:
         g = self.g
         free = lambda: (g.partner_type and g.tamer_state == 0 and self.gstate() == 0
                         and self.screen() != 238 and self.i32(IS_SCRIPT_PAUSED) == 1)
+        t0 = time.time()
         for _ in range(12):
             g.route("6:start,150:none")
         g.advance(120)
@@ -64,6 +65,7 @@ class Field:
             if free() and i % 5 == 0:
                 g.advance(120)
                 if free():
+                    print("TIMING continue %.1f s (%d crosses)" % (time.time() - t0, i + 1), flush=True)
                     return
         shot = self.shot("continue_stall") or g.artifact_shot(os.path.join(tempfile.gettempdir(), "continue_stall.png"))
         raise RuntimeError("never reached the world from CONTINUE GAME (partner_type %s, tamer_state %s, game state %s, "

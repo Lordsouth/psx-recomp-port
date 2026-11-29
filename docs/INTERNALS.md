@@ -4230,6 +4230,20 @@ These drive the game and read guest memory, so a claim in this document can be
 re-checked rather than believed. Each takes `--port` and runs against a
 sandbox memory card seeded from `saves/`; none of them touches your own saves.
 
+**Seed card and wall time.** Pass `--build` and `--seed` as absolute paths: the game runs from the build folder, so a
+relative card path names `build-debug/build-debug/...`, the game finds no save and CONTINUE stalls. The usual seed,
+`hdb-rewind`, holds a save made at the very start: every CONTINUE replays Jijimon's opening questions, the name entry
+and the arrival scene, about 150 crosses and 78 s per launch. `tools/make_world_seed.py make` plays that opening once
+and saves with Save Anywhere the moment the player is in control (at the hour the opening left); `check` continues on
+both cards, saves each at once and compares the saves. The new seed (`C:/Users/boura/hdb-world`, outside the repo)
+reaches control in 16 crosses, 23 s against 78 s in the same session, and its save differs from the opening's only in
+the clocks, the checksum, the partner's position, three partner timers that tick by the minute (`poopLevel`,
+`areaEffectTimer`, `foodLevel`) and `npcMaps` (saved, never read: GAME.md 9.1) [run 2026-11-29, ports 17400, 17410].
+Every launch prints `TIMING launch` and `TIMING continue` lines, so a run's log shows where its wall time went. The
+game runs headless at whatever the machine allows (145 frames/s on the field when idle, under 50 with other work
+running, measured the same evening); the debug server's `turbo` adds nothing there [run 2026-11-29, ports 17350,
+17450, 17455]. Tests that rely on the opening scene itself still want `hdb-rewind`.
+
 | Tool | Answers |
 |---|---|
 | `ws_sweep.py` | does the widescreen backdrop cover the frame **while walking**? Stops every 12 frames in four directions. Aspect-agnostic |
@@ -4248,6 +4262,7 @@ sandbox memory card seeded from `saves/`; none of them touches your own saves.
 | `verify_bugfixes.py` | the four stock bug fixes in `dw.vanilla.qol`: `evoitem`, `sleep`, `techwipe [--set word\|pairs\|late]` and `jukebox` each set the bug up and let the game's code run it; `--off` unticks that fix, the control where the stock bug must show; `--dw15` runs on Digimon World 1.5, `--roster` ticks Expanded Roster too; every run first reads each `main_exe` fix's word back from guest memory, and `evoitem` reads the EVL one while the overlay is resident (`GAME.md` 12.2) |
 | `dis_script.py` | disassembles a DG script or a MAPHEAD section from your disc; prints only (`GAME.md` 4) |
 | `dw_tables.py` | writes the map records, species and moves as CSV under `build/tables/`. Derived game data, so it refuses a tracked folder |
+| `make_world_seed.py` | a seed card whose save is in the world, so CONTINUE skips Jijimon's opening; `check` proves it starts where the opening ended |
 | `fight_sim.py` | an estimate of a fight against `BOSS`, from your disc's move data, and how the stock bosses compare (`GAME.md` 7.17) |
 
 The pattern they all follow: **a verdict is a guest-memory read, never a**
@@ -4495,6 +4510,16 @@ stale emitter (`FATAL: STALE RECOMPILER BINARY`). The stage step also rewrites `
 the optimising compiler it finds (`psxrecomp_cli.overlay_compiler`), which may be another clang install than the one
 named before: put the old line back if a pinned compiler matters. psxrecomp's `docs/MMX6_MODERN_SDK_BRIDGE.md` named
 ABI 35 after this change; psxrecomp `ef119741` updates it to 36 (docs only).
+
+The debug server lets the client close first (psxrecomp `1603ec46`). One connection per request with the server
+closing first left thousands of TIME_WAIT entries on the server's side, keyed by client ports the client's allocator
+knows nothing of; once it wrapped back to 49152, a connect from a port still held there was silently dropped and the
+test died on WinError 10060 (about 1 run in 10 in the Phase B sweep, more as tests got faster). The drop was caught
+with `tools/dwdbg.py`'s socket report: the port still LISTENING, 6,720 server-side TIME_WAIT entries on consecutive
+client ports from 49152 [run 2026-11-29, port 17420]. `psx_debug_socket_finish` waits up to 1 s (cancellable) for the
+client's FIN, then closes, so the client holds the TIME_WAIT and its allocator skips the port: 0 server-side, about
+7,500 client-side in a run after [run 2026-11-29, port 17430]. A request costs one frame's wait either way (17 ms
+measured). Generic; `debug_socket_shutdown_test` covers client-first, a client that holds on (bounded) and a cancel.
 
 ---
 

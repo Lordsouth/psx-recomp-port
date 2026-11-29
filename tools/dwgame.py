@@ -210,12 +210,14 @@ class Game:
                                 stdout=log, stderr=subprocess.STDOUT,
                                 env=child_env)
         d = Dbg(port=port)
-        deadline = time.time() + boot_timeout
+        t0 = time.time()
+        deadline = t0 + boot_timeout
         while time.time() < deadline:
             if proc.poll() is not None:
                 raise Dead("process exited during boot (code %s)" % proc.returncode)
             try:
                 d.frame()
+                print("TIMING launch %.1f s" % (time.time() - t0), flush=True)   # where a run's wall time goes
                 return cls(d, proc, log_path)
             except (Dead, Wedge, CmdError):
                 time.sleep(0.5)
