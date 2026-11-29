@@ -2528,7 +2528,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   measured through each wrap [run 2026-11-29, ports 17288, 17233]), `lend_two` (two pack fighters and a stock finisher
   in one fight), `tech_screen`, `multiplier` (x2, x3, x0, the cap, a stock id never multiplied), `sleep` (synthetic),
   and on the converted pack `finishers12` (all twelve, each with its own effect, hit and shout name, rows pristine
-  after) and `sleep15` (a stub species sleeps with 20; a stock Digimon overridden with a `[finisher]` table and
+  after; [run 2026-11-29, port 17340, the merged build]) and `sleep15` (a stub species sleeps with 20; a stock Digimon overridden with a `[finisher]` table and
   `sleep_anim`). Each mode takes `--cold`.
 
 ---

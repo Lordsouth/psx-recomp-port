@@ -37,6 +37,21 @@ BITS = {
 IDLE = 0xFFFF
 
 
+def _port_sockets(port):
+    """The OS's sockets on this port when a connect fails, so a drop says whether the
+    server still listens and what is queued on it (WinError 10060 investigation)."""
+    import subprocess
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        return " [netstat failed: %s]" % e
+    mine = [" ".join(l.split()) for l in out.splitlines() if (":%d " % port) in l + " "]
+    states = {}
+    for l in mine:
+        states[l.split()[-2] if len(l.split()) > 4 else "?"] = states.get(l.split()[-2], 0) + 1
+    return " [sockets on :%d: %s; first %d: %s]" % (port, states, min(len(mine), 25), " | ".join(mine[:25]))
+
+
 class Dead(RuntimeError):
     """The process is gone -- connection refused or reset."""
 
@@ -127,6 +142,7 @@ class Dbg:
         self.port = port
         self.timeout = timeout
         self._id = 0
+        self._seen = False        # a request has succeeded: a later connect failure is a drop, not a boot wait
 
     # ---- core ------------------------------------------------------------
     def raw(self, name, **params):
@@ -146,7 +162,8 @@ class Dbg:
         try:
             s = socket.create_connection((HOST, self.port), timeout=self.timeout)
         except (ConnectionRefusedError, OSError) as e:
-            raise Dead("cannot connect to %s:%d (%s)" % (HOST, self.port, e))
+            raise Dead("cannot connect to %s:%d (%s)%s" % (HOST, self.port, e,
+                                                          _port_sockets(self.port) if self._seen else ""))
         try:
             f = s.makefile("rwb")
             f.write((line + "\n").encode())
@@ -161,6 +178,7 @@ class Dbg:
                 s.close()
             except OSError:
                 pass
+        self._seen = True
         reply = json.loads(text)
         # The wedge reply uses 'err' and carries no id, unlike a normal error.
         if reply.get("ok") is False and "err" in reply and "id" not in reply:

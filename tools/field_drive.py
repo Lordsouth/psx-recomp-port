@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import struct
+import tempfile
 import time
 
 UP, RIGHT, DOWN, LEFT = 0x0010, 0x0020, 0x0040, 0x0080
@@ -64,7 +65,11 @@ class Field:
                 g.advance(120)
                 if free():
                     return
-        raise RuntimeError("never reached the world from CONTINUE GAME")
+        shot = self.shot("continue_stall") or g.artifact_shot(os.path.join(tempfile.gettempdir(), "continue_stall.png"))
+        raise RuntimeError("never reached the world from CONTINUE GAME (partner_type %s, tamer_state %s, game state %s, "
+                           "screen %s, script paused %s, frame %s, shot %s)"
+                           % (g.partner_type, g.tamer_state, self.gstate(), self.screen(), self.i32(IS_SCRIPT_PAUSED),
+                              g.d.frame(), shot))
 
     @property
     def species(self):
