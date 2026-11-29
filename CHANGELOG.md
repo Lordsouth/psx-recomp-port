@@ -22,16 +22,29 @@ own effect, name and numbers) and 1.5's sleep animation. Not there yet: 24 voice
 their own (those Digimon are silent for now). The toggle and the full Digimon World 1.5
 cannot be on together. Unticked, nothing changes: no pack, the same save-state slots.
 
-**Fixed: another pack can no longer redirect a pack's Fresh Digimon.** A pack Fresh now
-evolves into the first Digimon its own `into` lists, even when another pack's Digimon
-names it in `from` (before, a pack whose name sorted first could take it over, the 1.5
-Digimon's Fresh lines among them). The Evolution Guide shows the same target.
-
 - **A pack Digimon can have a model of its own.** A model file now draws, with its
   bones (`skeleton`), and its moves hit (`effect_type`); see docs/CONTENT.md.
 - **Hooked overlay code runs natively again.** Overlay code holding a function that a
   mod hooks at its exit or replaces could not be compiled for a while, so it stayed
   interpreted (slower); it is compiled again.
+
+**New: a pack Digimon's own finisher and sleep animation.** A `[finisher]` table gives a
+pack Digimon, or a stock one by override, a finisher of its own: its own effect, name and
+numbers, with Digimon World 1.5's double and triple damage. Each fight lends it a free
+finisher id for that fight and puts the game's finisher back when the fight ends, so it
+works in field battles, tournaments and Versus, beside any other pack; the Tech screen
+and the battle shout show its name. `sleep_anim` picks the animation the partner plays
+going to bed. The 1.5 Digimon use both. See docs/CONTENT.md.
+
+- **Known limits.** A savestate made mid-fight and loaded without the finisher's pack
+  shows the pack's name and numbers on that stock finisher until the game restarts; a
+  soft reset mid-fight leaves them until the next fight. With a 1.5 Digimon as partner,
+  a tournament's second-round intro waits for a button press.
+
+**Fixed: another pack can no longer redirect a pack's Fresh Digimon.** A pack Fresh now
+evolves into the first Digimon its own `into` lists, even when another pack's Digimon
+names it in `from` (before, a pack whose name sorted first could take it over, the 1.5
+Digimon's Fresh lines among them). The Evolution Guide shows the same target.
 
 **New: content packs (the foundation).** New Digimon can now be added from plain
 folders, with no code: put a pack in `mods/packs/` in your game folder and it loads

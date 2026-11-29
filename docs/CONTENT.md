@@ -304,10 +304,11 @@ and names the part of the work that reads it.
 | `drop_chance` | no | 0-100 % | `DigimonPara.dropChance` (`params.h:29`). Default 0. |
 | `stats` | no | `hp`, `mp` 1-9999; `off`, `def`, `speed`, `brains` 1-999 | Not a stock table. Part 4 reads it for eggs and starters. The caps are the game's (`EVL_clampBaseStats`, `src/evl/evl.c:1534-1554`). |
 | `moves` | yes | 1-16 move keys or stock moves 0-121 | `DigimonPara.moves[16]` (`params.h:30`). Stock moves are `MOVE_DATA`'s 122 rows (`src/main/item.c:124`). |
-| `finisher` | no | move key or stock finisher 58-112 (0x3A-0x70) | The last entry of the same `moves[16]` row. In every stock row that has a finisher, it is the last entry (92 rows, read from the game). `moves` plus the finisher can be 16 at most. |
+| `finisher` | no | move key or stock finisher 58-112 (0x3A-0x70), or a `[finisher]` table | The last entry of the same `moves[16]` row. In every stock row that has a finisher, it is the last entry (92 rows, read from the game). `moves` plus the finisher can be 16 at most. A `[finisher]` table (below) gives it a finisher of its own, and the row holds its `stand_in`. |
 | `model` | yes | `.mmd` file of at most 100,352 B (0x18800), or `stock:model/<name>` | What `loadMMD` (0x800A1F68) and the evolution scene's `loadMMDAsync` read. A file must fit the partner buffer, or the folder is refused. A file draws with its `skeleton`; a stock model lends its own skeleton and the battle screens' rows (Assets, below). |
 | `skeleton` | no | 1-34 `[object, parent]` pairs | Only beside a model file (a stock model lends its own: writing one there is an error). `DIGIMON_SKELETONS[type]`, one `{s8 object, s8 parent}` per bone (`include/dw/model.h:10-13`), read by `initializeDigimonObject` (`src/main/model.c:2800`) when the Digimon becomes the partner or appears on a map; the bone count goes to `DigimonPara.boneCount` (`params.h:22`). Each object is -1 (no mesh) or one of the model's TMD objects, each parent -1 (the root) or an earlier bone. 34 bones at most: the partner's `PARTNER_POSITION_DATA` slots. A model file without one is served but not drawn, and `content_check` and the mod report warn. |
 | `effect_type` | no | `stock:digimon/<name>`, or a stock id 0-176 | The stock Digimon whose effect tables its moves use: what `getOriginalType` (0x800D9A3C, `src/main/effect_common.c:320`) answers for it, stock's answer for that Digimon. A move hits only when that type is on the move's effect list (GAME.md §11.2). Omitted: its model lender's; a model file has none, so its moves animate but never hit, and `content_check` warns. Must be a stock Digimon: the effect tables are on the disc. |
+| `sleep_anim` | no | 0-255, an entry of its model's animation table | The animation it plays going to bed, in place of 11: `partnerTickSleep` starts 11 in its sub-state 2 (`src/main/partner.c:303-308`, the call at 0x800DDB30). It must be a one-shot animation (below). Default: 11, as stock. |
 | `texture` | yes | `.tim` file that is one ALLTIM row, or `stock:texture/<name>` | Its row of ALLTIM, as `loadDigimonTexture` (0x800A1D40) reads it: 9 sectors. A file must be a 4-bit TIM with a 16-colour CLUT of 1-16 rows and an image of at most 256 x 128 pixels (64 x 128 in VRAM halfwords), 18,432 B at most, as every stock row is; anything else refuses the folder. |
 | `voice` | no | a file or `stock:voice/<name>` | Its voice: a stock key gives it that Digimon's battle voice (`VBALL_SOUND`) and, as a partner, its field voice (VLALL, which the game picks per species for types 1-65 and gives every other species chunk 15, GAME.md §11.1). With none, it makes no sound. A voice file of its own comes with part 3: until then it is reported as not applied yet. |
 | `egg`, `starter` | no | true/false | Not a stock table. Part 4 reads them: it can hatch from an egg, or be a new game's partner. |
@@ -455,8 +456,88 @@ should be reachable; and for a Rookie target a stat left out is never the "marke
 highest stat must be one that is marked (GAME.md §8.9). So for a Rookie, write `1` on each stat that may be the
 partner's highest, HP and MP included. The port writes these flags as they are and does not divide them by 10.
 
-**Planned for Digimon:** signature finishers with their own effect and name (part 3: then `finisher` can name a pack's
-own finisher); eggs and starters (part 4).
+**`[finisher]`** (built in Part 3). A finisher of its own, with its own effect, name and numbers, in place of a stock
+finisher id. `finisher = <key or id>` still names a stock finisher.
+
+| Field | Req. | Range | What it is |
+|---|---|---|---|
+| `effect` | yes | `.efe` file, 52 B to 20,480 B (0x5000) | The effect its finisher plays: one `EFEDAT.EFE` entry's bytes (`EfeFileHeader`, `include/dw/efe.h:155-169`, then its script). The effect id at +0x30 is rewritten when the file is served, so any value there works. The game trusts the rest of the header, so it must fit the file: its TMD ends at most 0x34 B before the file's end, and its scripts, UV animations and sub-effect list lie in the bytes after the header (GAME.md §15.7). |
+| `name` | yes | 1-16 bytes | The name the battle shout and the Tech screen show (`MOVE_NAMES`). UTF-8 the game's font draws, at most 16 bytes in the game's text: `'` and `"` take two bytes each (Text). |
+| `numbers` | yes | stock finisher key or id 58-112, or a table | The 16-byte `Move` row it fights with (`include/dw/move.h`): a stock finisher's row, or its own (`[finisher.numbers]`, below). |
+| `two_hit` | no | true/false | Digimon World 1.5's "second hit": twice the damage of the one hit. Default false. |
+| `stand_in` | no | stock finisher key or id 58-112 | The stock finisher its move list holds outside fights (below). |
+
+`[finisher.numbers]`, every field required except `multiplier`:
+
+| Field | Range | `Move` field |
+|---|---|---|
+| `distance` | 0-2147483647 | `distance` (int32, +0): the squared reach. |
+| `power` | 0-9999 | `power` (+4). Damage is capped at 9999. |
+| `mp` | 0-255 | +6: the MP cost / 3. The Tech screen does not show it. |
+| `iframes`, `range`, `special`, `status`, `accuracy`, `status_chance`, `flags` | 0-255 | +7 to +13, as a stock row holds them. |
+| `multiplier` | 0-255 | +15: Digimon World 1.5's damage multiplier (0 and 1 are x1; its triple finisher is 3). Default 0. |
+
+- **In a fight.** Each fight (a field battle, each tournament round, a versus match) lends every fighter with a
+  `[finisher]` a finisher id of its own for that fight: the lowest of 58-111 (0x3A-0x6F) that no fighter's move list
+  holds. That id's row, name and effect are the Digimon's own until the fight ends, when every finisher row is put back
+  as the game has it. There is no cap on how many pack finishers exist; a fight has four fighters at most. The Tech
+  screen shows the finisher's own name and numbers.
+- **The stand_in.** Outside fights its move list holds a stock finisher in its place, the one evolution and the game's
+  move checks see. It is `stand_in` when given, else `numbers` when that is a key, else the finisher of `effect_type`'s
+  stock Digimon (with a `stock:model/` key and no `effect_type`, the model lender's). An override of a stock Digimon
+  defaults to that Digimon's own finisher. With none of these the Digimon is refused, naming `finisher.stand_in`.
+  Without a disc `content_check` cannot read the stock move lists, so it leaves the stand_in unknown and does not
+  refuse it.
+- **`two_hit` and `multiplier`** apply only to this finisher, cast by this Digimon: `two_hit` doubles each hit's damage
+  and wins over `multiplier`; otherwise `multiplier` multiplies it (0 and 1 leave it as it is). The damage stays within
+  1-9999. Digimon World 1.5 lets a non-zero byte 15 win instead, which differs only when both are set, and no converted
+  Digimon sets both. With a `numbers` key the row is that stock finisher's, and byte 15 is 0 in every stock row.
+- **The effect** is the file, whatever finisher id it is lent. Its script lists the species it hits for, and a move
+  hits only when the Digimon's `effect_type` is on one of those lists (GAME.md §11.2): give it an effect that lists
+  it. A file outside 52 B-20,480 B, or whose header points past it, refuses the Digimon; if one slips through (the
+  file changed after the check), the stock effect of the lent id plays instead. An `[override."<key>".finisher]` replaces the whole table, and
+  its effect is read from the overriding pack's folder.
+
+**`sleep_anim`** (built in Part 3). The partner plays this entry of its model's animation table when it goes to bed,
+and bedtime waits for it to end, so it must be a one-shot animation. `content_check --disc` and the game's loader
+refuse, naming `sleep_anim`, an entry past the table, an empty one, one that loops forever (an idle or a walk) and a
+table that cannot be read. If one still gets through (a model file changed after the check), the game plays stock 11
+instead. The other moments that play 11 on the partner stay stock: the end of an evolution, rebirth and a liked meal.
+An override of a stock Digimon's `sleep_anim` is checked against its own model.
+
+```toml
+# A pack Digimon's own finisher and bedtime (values made up; the rest of digimon.toml as in the example below).
+sleep_anim = 12                       # a one-shot entry of its model's table
+
+[finisher]
+effect = "finisher.efe"               # one EFEDAT.EFE entry, beside digimon.toml
+name = "Prism Howl"
+two_hit = false
+stand_in = "stock:move/pepper_breath" # outside fights its move list holds this stock finisher
+
+[finisher.numbers]
+distance = 250000
+power = 450
+mp = 30
+iframes = 1
+range = 2
+special = 0
+status = 0
+accuracy = 100
+status_chance = 0
+flags = 0
+multiplier = 0
+```
+
+**Known limits of `[finisher]`:**
+- A savestate made mid-fight and loaded in a session without the finisher's pack keeps the lent row: that stock
+  finisher shows the pack's name and numbers until the game restarts.
+- A soft reset or a quit mid-fight leaves the lent row until the next fight, and until then the Tech screen may show
+  the stand_in's name and numbers.
+- With a converted 1.5 Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits for a
+  button press. The cause is not established (GAME.md §15.7).
+
+**Planned for Digimon:** eggs and starters (part 4).
 
 ## Assets — built in Part 1
 

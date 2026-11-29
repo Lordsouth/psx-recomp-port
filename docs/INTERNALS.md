@@ -2447,6 +2447,89 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   `--roster` turns the Expanded Roster on in every launch: `smoke42 --roster` passed with the roster's rows filled,
   all 42 bound and drawn, 1.5's species 114 in a pack slot beside the roster's own 114 [run 2026-11-27, port 13520].
 
+#### Part 3 Phase B: signature finishers and the sleep animation
+
+Plan `docs/superpowers/plans/2026-11-27-dw15-finishers-phase-b.md`, spec "Phase B amendments" in
+`docs/superpowers/specs/2026-11-26-dw15-converter-design.md`, preflight `.superpowers/sdd/2026-11-26-part3-recon/`
+`preflight-b.md`. The modder contract is CONTENT.md (`[finisher]`, `sleep_anim`); the game facts are GAME.md §7.8 (1.5's
+multiplier), §11.2 (the effect remap, the sleep stub) and §15.7 (each mode's fighters, effect list and teardown, the
+effect id check). Everything is `content/content_finisher.{h,cpp}` plus the Tech screen's scope in `dw_moves.cpp`; every
+hook is a `dw.content:` function override, one owner each, each guarded by the disc's first four words of its function
+(`tools/scan_hook_guards.py`: each guard only in its own file), and each declines (returns 0, the stock body runs)
+unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the layout gains `FINISHER_LEND` (256 B).
+
+- **Stock stays stock.** `content_finisher_activate` (every activation) resolves each Digimon entry with a `[finisher]`
+  table (`content_finisher_resolve`, shared with `content_check`, which prints a `finisher:` line per table on stderr)
+  and collects each `sleep_anim`. Every finisher hook is inert unless at least one table resolved, the verified disc's
+  pristine `MOVE_DATA` and `MOVE_NAMES` rows were read (`StockCatalog::move_data`, `move_names`, from `SLUS_010.32`) and
+  `dw_content_ready()` (so nothing runs under `dw.1_5` or on another executable); the sleep hook is inert while no entry
+  has a `sleep_anim`. Then no Phase B hook reads or writes guest memory, and the toggle-off `mod_plan` equals
+  `build-p2-release`'s (the overrides are not in the plan).
+- **At rest** a table's Digimon holds its `stand_in` as the last entry of its move list (`dw_content.cpp`
+  `finisher_at_rest`, for a slot's row and a stock override's). The stand_in chain is `stand_in`, else the `numbers`
+  key, else effect_type's stock Digimon's finisher (a stock entry's implicit effect_type is itself), else the stock
+  model lender's; with no disc catalog it is unknown, never refused, and such a table is not lent (logged).
+- **The lend** (`efe_init_btl/_std/_vs` on `*_initializeEFEEngine`: BTL 0x8006605C, STD 0x8006E744, VS 0x80064814). The
+  fighters are `COMBAT_DATA_PTR->player.entityIds[0..ENEMY_COUNT]` (GAME.md §15.7). Restore first, then each distinct
+  fighter type with a table, in fighter order, is lent the lowest L in 0x3A-0x6F that no fighter's 16-entry move list
+  holds and no earlier lend took (0x70 is never lent: `entityGetTechFromAnim` reaches it for H-Kabuterimon). Up to four
+  lends a fight (`CombatData.fighter[4]`). The lend writes `MOVE_DATA[L]` (the numbers), `MOVE_NAMES[L]` (a pointer to
+  the arena copy of the name: every fight name site reads `MOVE_NAMES[entityGetTechFromAnim(..)]`, the command shout
+  included), the arena `DIGIMON_DATA` finisher byte = L, and the record. L depends only on guest state and the session's
+  registry, so peers and a replayed savestate agree. No table in the game is indexed by finisher id (a decomp grep found
+  only 0x3A-0x71 range tests).
+- **The record** (arena `FINISHER_LEND`): 4 records `{u8 L, u8 type, u8 multiplier (row byte 15), u8 flags (bit 0
+  two_hit)}` (L 0: empty), then 4 names of 20 B. A savestate carries it with the rows.
+- **The effect** (`efe_loaded_btl/_std/_vs` on `*_handleEFEFileLoaded`: BTL 0x800657EC, STD 0x8006DED4, VS 0x80063FA4,
+  entered from the executable's file queue, so their calls never count as `.interp`). The fight's EFE list asks for
+  0x100 + L, the stock CD read of slot L runs unchanged (load timing as stock), and the hook writes the pack's effect
+  over the buffer, zero-padded to 20,480 B, its header id (+0x30) = 0x100 + L: a mismatch would stop the list at -3
+  (GAME.md §15.7). The file is read once per session from the folder that set the finisher
+  (`content_finisher_effect_bytes`) and checked for size (52 B-20,480 B) and header (`content_effect_header_problem`:
+  the TMD, the five offsets and the sub-effect list inside the file, GAME.md §15.7), as the loader checks it; a file
+  that fails at serve time is not served (`content.finisher.effect_failed`, logged) and the stock slot-L effect plays.
+  The setup rewrites part of the buffer in place afterwards (measured: the header and most of the body stay the file's).
+- **The restore** (`combat_end_btl/_std/_vs`: `BTL_removeCombatObjects` 0x80058F98, `STD_removeCombatObjects`
+  0x80060998, `VS__deinitializeStatusEffects` 0x800F4AA8 in the main executable; every result passes one of them, and
+  every lend restores first). Each row 0x3A-0x70 of `MOVE_DATA` and `MOVE_NAMES` that differs from the pristine copy is
+  rewritten, every table's finisher byte is set to its stand_in, and the record is cleared. It reads no record, so lent
+  rows a savestate brought back without one heal at the next fight at the latest. Rulings: a mid-fight savestate loaded
+  in a session with no `[finisher]` pack keeps its lent row until the game restarts (restoring with no tables would
+  break "stock stays stock"); a soft reset or quit mid-fight leaves it until the next fight (CONTENT.md, known limits).
+  `tools/test_check_mod_collisions.py` `FinisherRows` asserts that no manifest patches rows 0x3A-0x70 of either table.
+- **The multiplier** (`damage_btl/_std/_vs`, wraps of `BTL_calculateDamage` 0x8005BEB8, `STD_calculateDamage`
+  0x80063EA0 and `VS_rollAttackOutcome` 0x8005BB24, `FO_CREDIT_SELF`). When the move is a lent L cast by its lender's
+  type and k > 1 (k = 2 with two_hit, else max(1, byte 15)), the wrap calls the original (`func_override_call_original`)
+  and sets v0 = clamp(v0 x k, 1, 9999); otherwise it declines before anything runs. Each function holds dw.core's
+  guarded lui/addiu pair (the arena `DIGIMON_DATA[defender].special`), which runs in the stock body: the three are the
+  only new `ALLOW` entries in `tools/check_mod_collisions.py` (six `allowed:` lines, two words each). Versus has no 1.5
+  equivalent; the port multiplies there too, for parity.
+- **The Tech screen** lends the partner's own id for each draw call only (§3.6 "The move pages", `moves_text` and
+  `moves_view`; `content_finisher_lend_one` refuses while any lend is recorded, so a fight's lend is never wiped).
+- **The sleep animation** (`dw.content:sleep` on `partnerTickSleep` 0x800DDA08, main executable). It acts only in
+  sub-state 2 (int8 0x80134C5C) for a partner whose entry has a `sleep_anim`, once the Tamer's animation has ended
+  (`animFrame >= frameCount`, as the stock `slt`), and only when the entry is inside the partner's drawn table, non-zero
+  and not an endless loop (the hook scans the instruction stream; the loader refuses such an entry wherever the table is
+  readable). Then it runs `startAnimation(partner, sleep_anim)` as the site's own call (`psx_mod_call_guest`, return
+  address 0x800DDB38), writes sub-state 3 and returns as the stock body would; otherwise it declines, so stock 11 plays.
+  The rest of bedtime and every other index-11 moment stay stock. `[override."stock:digimon/<x>"] sleep_anim` is
+  honoured, checked against that Digimon's own model (`StockCatalog::model_anims`, each disc model's entry count).
+- **Counters.** `content.finisher.lend`, `.restore`, `.effect` (`.effect_failed`), `content.moves.finisher_scope`,
+  and per hook `content.finisher.hook.<name>.<backend>` / `content.sleep.hook.<backend>`. Warm, an overlay hook's calls
+  count as `.other` or `.static`; cold (`overlay_native_off`), init and teardown count as `.interp`.
+- **The converter** (version 2, "Part 3 Phase A" above) writes `[finisher]` for the species with an effect-remap entry
+  and `sleep_anim` for the stub's types.
+- **Tests.** Offline: `test_content_check.py` `Finisher` (the effect's header bounds among them), `SleepAnim`,
+  `Dw15Convert` (`test_finishers_written`, `test_sleep_written`), `test_check_mod_collisions.py` (the damage wraps'
+  entries, `FinisherRows`). In the game, `tools/verify_finishers.py`: `lend` (a normal fight: the lend, the effect, the
+  hit, savestate, record loss, scribbled rows, lose, flee; a no-table launch moves no counter), `lend_std` (a cup's
+  rounds) and `lend_vs` (a versus match), both declaring x3 and replaying the cast against a record poked to x1 (3.0
+  measured through each wrap [run 2026-11-29, ports 17230, 17233]), `lend_two` (two pack fighters and a stock finisher
+  in one fight), `tech_screen`, `multiplier` (x2, x3, x0, the cap, a stock id never multiplied), `sleep` (synthetic),
+  and on the converted pack `finishers12` (all twelve, each with its own effect, hit and shout name, rows pristine
+  after) and `sleep15` (a stub species sleeps with 20; a stock Digimon overridden with a `[finisher]` table and
+  `sleep_anim`). Each mode takes `--cold`.
+
 ---
 
 ## 4. Mod packages
@@ -4452,21 +4535,26 @@ ABI 35 after this change; psxrecomp `ef119741` updates it to 36 (docs only).
   - ~~**Per-save "raised" flags for pack Digimon have no owner yet.**~~ **CLOSED:** a pack Digimon's flag, and stock
     63-65's with the roster off, is kept by key in the arena's raised set and the save's content record (§3.6
     "Raised flags").
-* **Part 3 (the 1.5 converter): Phase A closed these, Phases B and C own the rest** (§3.6 "Part 3 Phase A").
+* **Part 3 (the 1.5 converter): Phases A and B closed these, Phase C owns the rest** (§3.6 "Part 3 Phase A",
+  "Part 3 Phase B").
   - ~~**A pack's model file is served but not drawn** (Ruling Q).~~ **CLOSED:** `skeleton` draws it and
     `effect_type` makes its moves hit (`verify_dw15.py thin_slice`, `smoke42`).
   - ~~**A pack Fresh does not evolve** (the stock chooser knew only the four stock Freshes).~~ **CLOSED:** it evolves
-    into its first candidate (`verify_dw15.py fresh`, `evolve_15`).
-  - **Open, Phase B:** signature finishers (a per-fight lend of an unused finisher-range row, the pack's effect served,
-    its name on the Tech screen, the second hit, versus); until then a converted Digimon whose 1.5 finisher is new uses
-    its effect type's stock finisher, and whether that finisher hits is recorded per species, not judged
-    (`levels_fight`). Also the `sleep_anim` pack field (1.5's swap of the sleep call at 0x800DDB30, see GAME.md
-    §11.2), with `dw.content` owning that call. And the converted Ultimate's second move (animation 47, tech 45) never cast in
-    two Phase A `levels_fight` runs. Phase B Task 1 forced it as a command (COMBAT_DATA currentCommand 8, the move in
-    all three equipped slots, 30 s in the battle room): 0 casts, its MP cost 55 against MP 9957, range 1, distance 0,
-    flags 0, so it is not MP or distance; the partner played only idle, walk, hit and one other move's animation (the
-    animations seen: 33, 34, 36, 37, 40, 48). Recorded, no data change: `levels_fight` now equips only castable moves
-    and leaves it out of the landing, so the mode no longer waits on it. Why it never plays is open for Phase B.
+    into its first candidate (`verify_dw15.py fresh`, `evolve_15`); since Phase B its own `into` comes first.
+  - ~~**Open, Phase B:** signature finishers and the `sleep_anim` field.~~ **CLOSED:** a `[finisher]` table is lent a
+    free finisher id per fight in field battles, tournaments and versus, its effect served, its name on the Tech screen
+    and in the shout, 1.5's x2 and x3 kept; `sleep_anim` replaces bedtime's 11; the converter writes both
+    (`verify_finishers.py`, every mode; `finishers12` and `sleep15` on the converted pack).
+  - **Open after Phase B (parked):**
+    - The converted Ultimate's second move (animation 47, tech 45) never casts. Phase A's two `levels_fight` runs saw 0
+      casts, and Phase B Task 1 forced it as a command (COMBAT_DATA currentCommand 8, the move in all three equipped
+      slots, 30 s in the battle room): 0 casts, its MP cost 55 against MP 9957, range 1, distance 0, flags 0, so it is
+      not MP or distance; the partner played only idle, walk, hit and one other move's animation (33, 34, 36, 37, 40,
+      48). `levels_fight` equips only castable moves and leaves it out of the landing.
+    - With a converted Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits on the
+      partner's stat screen for a button press, with or without a `[finisher]` (GAME.md §15.7). Not established why.
+    - An `[override."<key>".finisher]` is resolved against the entry before the merge (`content_registry.cpp`, the
+      override check), so a second override pack's other fields are not seen by it; a rare multi-pack edge.
   - **Open, Phase C:** voices of their own (a pack's VBALL section and VLALL chunk); the 24 converted Digimon with
     their own voices are silent until then.
   - **Open, framework (after Phase A):** more emitted calls no shard can link (datashard, vsync HLE,
