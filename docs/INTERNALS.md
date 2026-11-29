@@ -2487,7 +2487,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   (GAME.md §15.7). The file is read once per session from the folder that set the finisher
   (`content_finisher_effect_bytes`) and checked for size (52 B-20,480 B) and header (`content_effect_header_problem`:
   the TMD, the five offsets and the sub-effect list inside the file, GAME.md §15.7), as the loader checks it; a file
-  that fails at serve time is not served (`content.finisher.effect_failed`, logged) and the stock slot-L effect plays.
+  that fails at serve time is not served (`content.finisher.effect_failed`, logged) and the stock slot-L effect plays
+  [not run: by reading the code; no test changes a pack's file mid-session].
   The setup rewrites part of the buffer in place afterwards (measured: the header and most of the body stay the file's).
 - **The restore** (`combat_end_btl/_std/_vs`: `BTL_removeCombatObjects` 0x80058F98, `STD_removeCombatObjects`
   0x80060998, `VS__deinitializeStatusEffects` 0x800F4AA8 in the main executable; every result passes one of them, and
@@ -4553,8 +4554,9 @@ ABI 35 after this change; psxrecomp `ef119741` updates it to 36 (docs only).
       48). `levels_fight` equips only castable moves and leaves it out of the landing.
     - With a converted Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits on the
       partner's stat screen for a button press, with or without a `[finisher]` (GAME.md §15.7). Not established why.
-    - An `[override."<key>".finisher]` is resolved against the entry before the merge (`content_registry.cpp`, the
-      override check), so a second override pack's other fields are not seen by it; a rare multi-pack edge.
+    - An `[override."<key>".finisher]` is checked against the merged entry, and checked again when a later override
+      pack sets `effect_type` or `model` (`content_registry.cpp`, the override check); a later pack's other fields
+      do not trigger a recheck. None of them feeds the check today.
   - **Open, Phase C:** voices of their own (a pack's VBALL section and VLALL chunk); the 24 converted Digimon with
     their own voices are silent until then.
   - **Open, framework (after Phase A):** more emitted calls no shard can link (datashard, vsync HLE,

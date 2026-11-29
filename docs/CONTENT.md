@@ -495,7 +495,7 @@ finisher id. `finisher = <key or id>` still names a stock finisher.
 - **The effect** is the file, whatever finisher id it is lent. Its script lists the species it hits for, and a move
   hits only when the Digimon's `effect_type` is on one of those lists (GAME.md §11.2): give it an effect that lists
   it. A file outside 52 B-20,480 B, or whose header points past it, refuses the Digimon; if one slips through (the
-  file changed after the check), the stock effect of the lent id plays instead. An `[override."<key>".finisher]`
+  file changed after the check), the stock effect of the lent id plays instead (by the code; not yet tested in the game). An `[override."<key>".finisher]`
   replaces the whole table, and its effect is read from the overriding pack's folder.
 
 **`sleep_anim`** (built in Part 3). The partner plays this entry of its model's animation table when it goes to bed,
