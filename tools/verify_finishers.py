@@ -39,7 +39,9 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
           once and restore twice (the lend's own restore and the round's end), the record, row, name and effect slot as
           in lend, the opponent's own finisher effect stock, the rows the disc's between rounds and after the cup; in
           round 1 the finisher plays and the opponent's HP falls after it starts (the meter written full: rounds run on
-          a timer). The STD hooks each fire per round.
+          a timer). The STD hooks each fire per round. lend_std and lend_vs declare multiplier 3 (no two_hit): replayed
+          from a savestate made as the finisher is cast, its hit as lent is 3 x its hit with the record poked to x1, and
+          damage_std / damage_vs handles only the multiplied one (the ratio is printed).
   lend_vs The same species registered in Battle Mode slot 0 (slot 1 Agumon) and saved (Save Anywhere); a new session
           reads the card in Battle Mode (registration 0 bound on demand), player 2 holds the same registrations and
           picks Agumon (pad 2), and in the match: the lend, the served effect, Agumon's own finisher 59 kept stock (the
@@ -91,7 +93,7 @@ from field_drive import (BATTLE, CURRENT_MENU, IS_SCRIPT_PAUSED, NPC_BASE, NPC_S
 from finisher_verify_common import (ENTITY_MOVES, LEND, MOVE_DATA, MOVE_NAMES, PACK, Fin,    # noqa: E402
                                     build_pack, candidates, finish, launch, partner_of, pick, resolved, species_key)
 from finisher_verify_converted import finishers12, sleep15                                    # noqa: E402
-from finisher_verify_multiplier import multiplier                                            # noqa: E402
+from finisher_verify_multiplier import multiplier, ratio                                            # noqa: E402
 from finisher_verify_sleep import sleep                                                      # noqa: E402
 from verify_content import (AGUMON, BATTLE_ROOM, PARA, Run, TITLE_CURSOR,                 # noqa: E402
                             VS_BUFFER_PTR, VS_PLAYER_INDEX, bind, equip_moves, install_packs, land_moves, place,
@@ -361,6 +363,7 @@ def std_run(a, s, disc, pack):
                         fn.effects(label, Lid, state=False)
                     fn.stock_finishers(label)
                 if n == 1:
+                    ratio(r, fn, v, fin_anim, label, "damage_std", s["row"][15])
                     casts, hits = fn.finisher_hit(fin_anim, timeout=60, fill=True)
                     check(casts >= 1 and hits >= 1, "%s: the finisher (animation 0x%X) played and the opponent's HP "
                           "fell after it started (%d casts, %d damage events)" % (label, fin_anim, casts, hits))
@@ -483,6 +486,7 @@ def vs_run(a, s, disc, pack):
         if Lid:
             fn.effects("versus", Lid, state=False)
         fn.stock_finishers("versus", require=True)
+        ratio(r2, fn, v, fin_anim, "versus", "damage_vs", s["row"][15])
         casts, hits = fn.finisher_hit(fin_anim, timeout=60, fill=True)
         check(casts >= 1 and hits >= 1, "versus: the finisher (animation 0x%X) played and Agumon's HP fell after it "
               "started (%d casts, %d damage events)" % (fin_anim, casts, hits))
@@ -742,6 +746,8 @@ def species_for(a, mode):
 def new_mode(run):
     def mode(a):
         disc, specs = species_for(a, a.mode)
+        if a.mode in ("lend_std", "lend_vs"):        # x3 declared: the STD / VS damage wrap multiplies its hit
+            specs[0] = dict(specs[0], row=specs[0]["row"][:15] + bytes([3]), two_hit=0)
         tmp = tempfile.mkdtemp(prefix="verify_finishers_")
         try:
             pack, out = build_pack(a, specs, tmp)
