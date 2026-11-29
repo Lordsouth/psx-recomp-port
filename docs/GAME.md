@@ -2010,11 +2010,12 @@ same place and load their move effects the same way:
   twelve converted finishers].
 - **The effect's header is trusted.** `EfeFileHeader` is 13 i32 words: `startScript`, `initScript`, `uvAnims`,
   `uvAnimsEnd`, `subEffects`, `tmdStart`, `tmdEnd`, `timStart`, `timEnd`, `dataEnd`, an unknown, `numSubEffects`,
-  `effectId` (`include/dw/efe.h`). The loader's state 0x15 checks none of them: it moves the EFE heap on by
-  `tmdEnd + 0x34`, takes the scripts, the UV animations and the sub-effects at `+0x34 +` their offsets, and clears the
-  `inst` of each of the `numSubEffects` 28-byte `EfeSubEffect` entries (`src/btl/battle_effect.c:1786-1821`) [decomp].
-  Every stock `EFEDAT.EFE` entry keeps them inside its 20,480 B but the last (index 121, which holds only 0xCD bytes),
-  and so do 1.5's twelve finisher files [disc, M, 2026-11-29]. The port refuses a pack effect that does not (CONTENT.md, `[finisher]`).
+  `effectId` (`include/dw/efe.h`). The loader's state 0x15 checks none of them: it moves the EFE heap on by `tmdEnd +
+  0x34`, takes the scripts, the UV animations and the sub-effects at `+0x34 +` their offsets, and clears the `inst` of
+  each of the `numSubEffects` 28-byte `EfeSubEffect` entries (`src/btl/battle_effect.c:1786-1821`) [decomp]. Every stock
+  `EFEDAT.EFE` entry keeps them inside its 20,480 B but the last (index 121, which holds only 0xCD bytes), and so do
+  1.5's twelve finisher files [disc, M, 2026-11-29]. The port refuses a pack effect that does not (CONTENT.md,
+  `[finisher]`).
 - **The end.** Every result passes one teardown: `BTL_removeCombatObjects`, `STD_removeCombatObjects` from
   `STD_deinitializeCombat` for each round's win, loss or draw (`src/std/std_main.c:4531-4532`), and
   `VS__deinitializeStatusEffects` from `VS__deinitializeCombat` for all three versus results

@@ -2524,7 +2524,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   entries, `FinisherRows`). In the game, `tools/verify_finishers.py`: `lend` (a normal fight: the lend, the effect, the
   hit, savestate, record loss, scribbled rows, lose, flee; a no-table launch moves no counter), `lend_std` (a cup's
   rounds) and `lend_vs` (a versus match), both declaring x3 and replaying the cast against a record poked to x1 (3.0
-  measured through each wrap [run 2026-11-29, ports 17230, 17233]), `lend_two` (two pack fighters and a stock finisher
+  measured through each wrap [run 2026-11-29, ports 17288, 17233]), `lend_two` (two pack fighters and a stock finisher
   in one fight), `tech_screen`, `multiplier` (x2, x3, x0, the cap, a stock id never multiplied), `sleep` (synthetic),
   and on the converted pack `finishers12` (all twelve, each with its own effect, hit and shout name, rows pristine
   after) and `sleep15` (a stub species sleeps with 20; a stock Digimon overridden with a `[finisher]` table and
