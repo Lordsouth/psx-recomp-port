@@ -103,8 +103,9 @@ def pick(a, disc):
 
 def build_pack(a, specs, tmp, table=True):
     """The scratch pack: the converted folders of specs, their evolution edges dropped (they name the converted pack's
-    keys), and with table each `finisher = <id>` line replaced by a [finisher] table. -> (pack folder, content_check's
-    result)."""
+    keys), the converter's own [finisher] table (converter_version 2) taken back to its `finisher = <stand_in>` line,
+    and with table that line replaced by a [finisher] table read here from the image. -> (pack folder, content_check's
+    result: the pack alone)."""
     conv = os.path.join(tmp, "conv")
     if not os.path.isdir(conv):
         out = subprocess.run([os.path.join(a.build, "content_check.exe"), "convert-dw15", conv, "--disc",
@@ -112,7 +113,7 @@ def build_pack(a, specs, tmp, table=True):
                              capture_output=True, text=True)
         if out.returncode:
             raise SystemExit("convert-dw15 failed: %s %s" % (out.stdout, out.stderr))
-    pack = os.path.join(tmp, "pack_table" if table else "pack_plain")
+    pack = os.path.join(tmp, "table" if table else "plain", PACK)   # its own parent: content_check sees it alone
     shutil.rmtree(pack, ignore_errors=True)
     os.makedirs(pack)
     with open(os.path.join(pack, "pack.toml"), "w", newline="\n") as fh:
@@ -122,6 +123,10 @@ def build_pack(a, specs, tmp, table=True):
         shutil.copytree(os.path.join(conv, "digimon", s["key"]), d)
         text = open(os.path.join(d, "digimon.toml"), encoding="utf-8").read()
         text = re.sub(r"(?m)^(from|into) = .*\n", "", text)
+        if "[finisher]" in text:              # converter_version 2's own table: back to version 1's stand_in line
+            text = re.sub(r"(?ms)^\[finisher(?:\.numbers)?\]\n.*?(?=^\[|\Z)", "", text)
+            text = re.sub(r"(?m)^(moves = .*)$", r"\1\nfinisher = %d" % s["stand_in"], text, count=1)
+            os.remove(os.path.join(d, "finisher.efe"))
         if table:
             text = re.sub(r"(?m)^finisher = .*\n", "", text)
             r = s["row"]
