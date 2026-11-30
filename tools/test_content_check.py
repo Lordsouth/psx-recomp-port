@@ -2287,6 +2287,10 @@ class VoiceField(unittest.TestCase):
     def test_voice_body_past_the_end(self):
         self.refused(vab_chunk(4000)[:-8], "the file ends inside its body")
 
+    def test_voice_header_past_the_end(self):
+        # the VAG size table is never read past the file's end (a serve-time buffer is the file's exact size)
+        self.refused(vab_chunk(4000)[:2000], "the file ends inside its VAB header")
+
     def test_voice_bare_file_still_loads(self):
         code, out = self.check('voice = "x.vhb"', {"x.vhb": vab_chunk(4000)})
         self.assertEqual((code, out), (0, ["warning: example/digimon/example/digimon.toml:voice: 'x.vhb' is not "

@@ -983,13 +983,14 @@ std::string content_voice_problem(const uint8_t* b, size_t n, bool field) {
     if (vb <= vh || vb - vh > 0x1000)
         return "its VAB header is " + std::to_string((int64_t)(vb - vh)) +
                " B; the game's header buffer holds 4,096 B (0x1000)";
+    if (vb > n) return "the file ends inside its VAB header";  /* before the size table is read: it lies below vb */
     const uint32_t programs = u16(vh + 0x12), vags = u16(vh + 0x16);
     if (!programs || programs > 128) return "it has " + std::to_string(programs) + " programs; the game plays program 0";
     const uint64_t table = vh + 32 + 128 * 16 + (uint64_t)programs * 16 * 32;
     if (vags > 255 || table + 2 * 256 > vb) return "its VAG size table is not inside its header";
     uint64_t body = 0;
     for (uint32_t i = 0; i <= vags; ++i) body += (uint64_t)u16(table + 2 * i) << 3;
-    if (vb > n || body > n - vb) return "the file ends inside its body";
+    if (body > n - vb) return "the file ends inside its body";
     if (body > window)
         return "its body is " + std::to_string(body) + " B; the " + (field ? "field" : "battle") +
                " bank's sound memory holds " + (field ? "30,720 B (0x7800)" : "10,240 B (0x2800)");
