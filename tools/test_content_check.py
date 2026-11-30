@@ -1800,6 +1800,16 @@ class Dw15Convert(unittest.TestCase):
         code, out, err = run(CHECK, "check", os.path.dirname(pack))
         self.assertEqual((code, out), (0, []), err)
 
+    def test_starters_written(self):
+        """Exactly 1.5's four starters have a [starter] table, each naming the move 1.5's starter table gives (Veemon and
+        Guilmon Spit Fire, Wormmon Poison Claw, Renamon Sonic Jab, GAME.md 3.2); no `starter = true` is left."""
+        tomls = self.tomls()
+        got = {k: re.search(r'(?m)^\[starter\]\nmove = "(stock:move/[a-z_]+)"$', t) for k, t in tomls.items()}
+        got = {k: m.group(1) for k, m in got.items() if m}
+        self.assertEqual(got, {"veemon": "stock:move/spit_fire", "guilmon": "stock:move/spit_fire",
+                               "wormmon": "stock:move/poison_claw", "renamon": "stock:move/sonic_jab"})
+        self.assertFalse([k for k, t in tomls.items() if re.search(r"(?m)^starter = ", t)])
+
     def test_previous_version_rebuilds(self):
         """A pack of the previous converter_version (its own consistent generated.sha256) is stale, and the converter
         rebuilds it."""
@@ -2266,6 +2276,32 @@ def vab_chunk(body=9920, header=3104, magic=b"pBAV", programs=1, pad_to=0):
             struct.pack_into("<H", hdr, table - vh + 2 * i, s >> 3)
     b = struct.pack("<II", vh, vh + header) + bytes(4) + bytes(hdr) + bytes(body)
     return b + bytes(max(0, pad_to - len(b)))
+
+
+class Starter(unittest.TestCase):
+    """A new game's first partner (docs/CONTENT.md, "starter"): true, or a table naming its starting move, which must be
+    one of its moves (the fixture's moves are [2, 0, 4, 5, 3, 43, 41])."""
+    WHERE = "example/digimon/example/digimon.toml:"
+
+    def check(self, starter_toml):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_good(tmp, lambda t: t.replace("starter = false", starter_toml))
+            return run(CHECK, "check", tmp)[:2]
+
+    def test_starter_true(self):
+        self.assertEqual(self.check("starter = true"), (0, []))
+
+    def test_starter_bare_false(self):
+        self.assertEqual(self.check("starter = false"), (0, []))
+
+    def test_starter_table_move(self):
+        self.assertEqual(self.check('starter = { move = "stock:move/sonic_jab" }'), (0, []))   # 43, sixth
+        self.assertEqual(self.check("starter = { move = 4 }"), (0, []))
+
+    def test_starter_move_not_in_moves(self):
+        code, out = self.check('starter = { move = "stock:move/poison_claw" }')            # 37: not in its moves
+        self.assertEqual((code, out), (1, [self.WHERE + "starter.move: 'stock:move/poison_claw' is not one of its "
+                                                        "moves"]))
 
 
 class VoiceField(unittest.TestCase):

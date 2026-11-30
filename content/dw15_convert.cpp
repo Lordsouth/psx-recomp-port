@@ -318,12 +318,18 @@ struct Converter {
         kv("texture", quote("texture.tim"));
         const std::string v = voice(t);
         if (!v.empty()) kv("voice", quote(v));
-        for (uint32_t i = 0; i < N_STARTERS; ++i)
+        if (sleep.count(t)) num("sleep_anim", sleep.at(t));
+        for (uint32_t i = 0; i < N_STARTERS; ++i)  /* {u16 species, u8 move, u8 anim}: anim = 0x2E + the move's slot */
             if ((uint16_t)r.i16(STARTERS + 4 * i) == t) {
-                kv("starter", "true");
+                const uint32_t move = r.u8(STARTERS + 4 * i + 2), anim = r.u8(STARTERS + 4 * i + 3);
+                uint32_t slot = 0;
+                while (slot < 16 && r.u8(row + 35 + slot) != 0xFF && r.u8(row + 35 + slot) != move) ++slot;
+                if (slot == 16 || r.u8(row + 35 + slot) != move || anim != 0x2E + slot || move >= in.st.moves.size())
+                    throw fail(t, "its starting move " + std::to_string(move) + " (animation " + std::to_string(anim) +
+                                      ") is not its move list's slot " + std::to_string(slot));
+                s += "\n[starter]\nmove = " + quote("stock:move/" + in.st.moves[move]) + "\n";
                 break;
             }
-        if (sleep.count(t)) num("sleep_anim", sleep.at(t));
         if (v.empty()) {  /* a voice of its own: both whole chunks, each one the game's loader accepts */
             const auto [vb, vl] = chunks(t);
             (*files)[dir + "voice_battle.vhb"] = chunk(t, "VBALL.VHB", vb, VBALL_SECTORS, false);

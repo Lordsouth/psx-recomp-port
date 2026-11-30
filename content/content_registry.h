@@ -136,6 +136,12 @@ struct ContentFinisher {
 int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, ContentFinisher* out, std::string* field,
                              std::string* why, const std::string& key = "");
 
+/* A starter's starting move (docs/CONTENT.md, "starter"; content_starter.h): its table's move, else its first move.
+ * Returns the stock move id (a stock key resolved through stock, which may be nullptr) or -1 when it cannot be named,
+ * -2 when f is no starter (`starter` absent or false). *index (may be nullptr) is its slot in `moves`, -1 when it is not
+ * one of them. */
+int content_starter_move(const ContentFields& f, const StockCatalog* stock, int* index);
+
 /* FNV-1a 64 over the load order (ids, versions) and every entry (key, data, overrides). No packs: 0xcbf29ce484222325. */
 uint64_t content_registry_hash(const ContentRegistry* reg);
 

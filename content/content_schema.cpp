@@ -266,6 +266,12 @@ constexpr ContentField VOICE[] = {
     A("field", false, "voice", ".vhb", "one VLALL.VHB chunk (15 sectors, src/main/sound.c:686): its field voice as the "
                                        "partner; omitted: none"),
 };
+/* A new game's first partner (content_starter.h): its starting move, learned and equipped in its move-list slot. */
+constexpr ContentField STARTER[] = {
+    R("move", false, "move", 0, 121, "the move it starts with, learned (learnMove) and equipped in its slot of moves "
+                                     "(moves[0] = 0x2E + index, src/main/partner_impl.c:496-503); one of its moves; "
+                                     "omitted: its first move"),
+};
 constexpr ContentField CHART[] = {
     A("icon", false, "texture", ".tim", "port-defined: its chart icon (content_chart.h)"),
     B("hidden", false, "port-defined: left off the chart (content_chart.h)"),
@@ -296,7 +302,9 @@ constexpr ContentField DIGIMON[] = {
      "its voice: a stock Digimon's (stock:voice/<name>), or a table of its own battle and field chunks; omitted: none",
      nullptr},
     B("egg", false, "port-defined, read by part 4"),
-    B("starter", false, "port-defined, read by part 4"),
+    {"starter", K::Bool, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, STARTER, sizeof STARTER / sizeof STARTER[0],
+     "port-defined: a new game can start with it (content_starter.h); true, or a table naming its starting move",
+     nullptr},
     T("raise", true, RAISE, "RaiseData (28 B), include/dw/partner.h:6-22"),
     T("training_anims", true, TRAINING, "the training animation tables, src/trn/trn_reward.c:55 and src/trn2/trn2_off.c:41 (relocated by tools/gen_roster_mod.py:112-115)"),
     T("evolution", false, EVOLUTION, "EVOLUTION_PATHS and EVOLUTION_REQS, include/dw/evl.h:40-61"),
@@ -452,7 +460,8 @@ void check_value(Ctx& c, const ContentField& f, const Value& v, const std::strin
         return;
     }
     case K::Bool:
-        if (!v.is_boolean()) return c.add(where, "expected true or false");
+        if (f.fields && v.is_table()) return check_table(c, f.fields, f.n_fields, v, where + ".", false);
+        if (!v.is_boolean()) return c.add(where, f.fields ? "expected true, false or a table" : "expected true or false");
         return;
     case K::Enum: {
         std::string all;
@@ -814,7 +823,8 @@ void content_field_refs(const ContentField& f, const ContentValue& v, const std:
         one.max_items = 0;
         const auto& a = v.as_array();
         for (size_t i = 0; i < a.size(); ++i) content_field_refs(one, a[i], where + "[" + std::to_string(i) + "]", out);
-    } else if ((f.kind == K::Table || f.kind == K::Ref || f.kind == K::Asset) && f.fields && v.is_table()) {
+    } else if ((f.kind == K::Table || f.kind == K::Ref || f.kind == K::Asset || f.kind == K::Bool) && f.fields &&
+               v.is_table()) {
         for (size_t i = 0; i < f.n_fields; ++i) {
             const auto it = v.as_table().find(f.fields[i].name);
             if (it != v.as_table().end()) content_field_refs(f.fields[i], it->second, where + "." + f.fields[i].name, out);
@@ -855,7 +865,8 @@ std::string schema_value(const ContentField& f) {
         return "{\"type\":\"array\",\"minItems\":2,\"maxItems\":2,\"items\":{\"type\":\"integer\",\"minimum\":" +
                std::to_string(f.min) + ",\"maximum\":" + std::to_string(f.max) + "}}";
     case K::Bool:
-        return "{\"type\":\"boolean\"}";
+        return f.fields ? "{\"anyOf\":[{\"type\":\"boolean\"}," + schema_object(f.fields, f.n_fields, 0) + "]}"
+                        : "{\"type\":\"boolean\"}";
     case K::Enum: {
         std::string o = "{\"enum\":[";
         for (const char* const* e = f.values; *e; ++e) o += (e == f.values ? "" : ",") + js(*e);

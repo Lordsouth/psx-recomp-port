@@ -133,6 +133,8 @@ game loads it beside `mods/packs/` and every other mod. Nothing from either game
 - **Unticked,** the folder is neither loaded nor fingerprinted, and nothing is deleted: save-state slots and the
   netplay pack check are as they were before it was ticked.
 - **Digimon World 1.5 itself (`dw.1_5`)** and the toggle cannot both be on: ticking one unticks the other.
+- **Starters:** 1.5's four (Veemon, Wormmon, Renamon, Guilmon) get a `[starter]` table naming the move 1.5 starts them
+  with (`converter_version` 4).
 - **Keys** are the 1.5 name, lowercased, with everything but `a-z` and `0-9` removed. Two converted Digimon with the
   same name: the higher 1.5 id gets `_<id>`.
 - **Signature finishers and sleep:** each Digimon 1.5 gives a finisher of its own (1.5's effect remap) gets a
@@ -300,10 +302,10 @@ and names the part of the work that reads it.
 | `radius` | yes | 1-32767 | `DigimonPara.radius` (`params.h:23`). |
 | `height` | yes | 1-32767 | `DigimonPara.height` (`params.h:24`). |
 | `weight` | yes | 1-99 | `RaiseData.defaultWeight` (`include/dw/partner.h:18`): the weight it is given on evolving. The game keeps weight in 1-99 (GAME.md §8.2). |
-| `lifespan` | no | 1-32767 hours | Not a stock table. Part 4 reads it for eggs and starters: `PartnerPara.remainingLifetime` (`params.h:70`). Default 360. |
+| `lifespan` | no | 1-32767 hours | Not a stock table: `PartnerPara.remainingLifetime` (`params.h:70`) when it starts a new game as a starter (and, with Part 4's eggs, when it hatches). Omitted: what the game gives, 360, or more with a longer-life mod. |
 | `drop_item` | no | item key or stock item 0-127 | `DigimonPara.dropItem` (`params.h:28`). |
 | `drop_chance` | no | 0-100 % | `DigimonPara.dropChance` (`params.h:29`). Default 0. |
-| `stats` | no | `hp`, `mp` 1-9999; `off`, `def`, `speed`, `brains` 1-999 | Not a stock table. Part 4 reads it for eggs and starters. The caps are the game's (`EVL_clampBaseStats`, `src/evl/evl.c:1534-1554`). |
+| `stats` | no | `hp`, `mp` 1-9999; `off`, `def`, `speed`, `brains` 1-999 | Not a stock table: its base stats when it starts a new game as a starter (written once the intro is over: the intro script sets the stock starting stats for any partner, GAME.md §3.2), and, with Part 4's eggs, when it hatches. Omitted: what the game gives. The caps are the game's (`EVL_clampBaseStats`, `src/evl/evl.c:1534-1554`). |
 | `moves` | yes | 1-16 move keys or stock moves 0-121 | `DigimonPara.moves[16]` (`params.h:30`). Stock moves are `MOVE_DATA`'s 122 rows (`src/main/item.c:124`). |
 | `finisher` | no | move key or stock finisher 58-112 (0x3A-0x70), or a `[finisher]` table | The last entry of the same `moves[16]` row. In every stock row that has a finisher, it is the last entry (92 rows, read from the game). `moves` plus the finisher can be 16 at most. A `[finisher]` table (below) gives it a finisher of its own, and the row holds its `stand_in`. |
 | `model` | yes | `.mmd` file of at most 100,352 B (0x18800), or `stock:model/<name>` | What `loadMMD` (0x800A1F68) and the evolution scene's `loadMMDAsync` read. A file must fit the partner buffer, or the folder is refused. A file draws with its `skeleton`; a stock model lends its own skeleton and the battle screens' rows (Assets, below). |
@@ -312,7 +314,8 @@ and names the part of the work that reads it.
 | `sleep_anim` | no | 0-255, an entry of its model's animation table | The animation it plays going to bed, in place of 11: `partnerTickSleep` starts 11 in its sub-state 2 (`src/main/partner.c:303-308`, the call at 0x800DDB30). It must be a one-shot animation (below). Default: 11, as stock. |
 | `texture` | yes | `.tim` file that is one ALLTIM row, or `stock:texture/<name>` | Its row of ALLTIM, as `loadDigimonTexture` (0x800A1D40) reads it: 9 sectors. A file must be a 4-bit TIM with a 16-colour CLUT of 1-16 rows and an image of at most 256 x 128 pixels (64 x 128 in VRAM halfwords), 18,432 B at most, as every stock row is; anything else refuses the folder. |
 | `voice` | no | `stock:voice/<name>`, or a `[voice]` table | Its voice: a stock key gives it that Digimon's battle voice (`VBALL_SOUND`) and, as a partner, its field voice (VLALL, which the game picks per species for types 1-65 and gives every other species chunk 15, GAME.md §11.1). A `[voice]` table (below) gives it voices of its own. With none, it gets battle chunk 0 and field chunk 15, what the game gives a type it has no voice for (whether those are silent is not checked). A bare file (`voice = "x.vhb"`) is accepted but not applied, and `content_check` and the mod report say so. |
-| `egg`, `starter` | no | true/false | Not a stock table. Part 4 reads them: it can hatch from an egg, or be a new game's partner. |
+| `starter` | no | true/false, or a `[starter]` table | A new game can start with it, beside Agumon and Gabumon: a list opens after Jijimon's questions when any pack declares a starter. `[starter] move = <move key or stock move id>` is the move it starts with, learned and equipped in its slot; it must be one of its `moves`. `true`: its first move. |
+| `egg` | no | true/false | Not a stock table. Part 4 reads it: it can hatch from an egg. |
 | `[raise]` | yes | see below | `RaiseData` (28 B, `partner.h:6-22`), what a partner needs day to day. |
 | `[training_anims]` | yes | see below | The two training animation tables (`src/trn/trn_reward.c:55`, `src/trn2/trn2_off.c:41`). |
 | `[evolution]` | no | see below | `EVOLUTION_PATHS` and `EVOLUTION_REQS` (`include/dw/evl.h:40-61`). |

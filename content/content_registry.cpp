@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -419,6 +420,20 @@ void check_finisher(const ContentFields& f, const StockCatalog* stock, const fs:
  * asset check passed (a listed, relative path within CONTENT_MODEL_MAX); the file is still read no further than that
  * cap. A stock model with no disc to read it from is unknown, never refused. A problem points at field, said with
  * suffix. */
+/* A starter's move (content_starter_move) must be one of its moves; a problem points at prefix + "starter.move". */
+void check_starter(const ContentFields& f, const StockCatalog* stock, const std::string& pack, const std::string& path,
+                   const std::string& prefix, std::vector<ContentProblem>& problems) {
+    const ContentValue* s = content_field(f, "starter");
+    if (!s || !s->is_table() || !s->as_table().count("move")) return;
+    int index = -1;
+    content_starter_move(f, stock, &index);
+    if (index >= 0) return;
+    const ContentValue& m = s->as_table().at("move");
+    problems.push_back({pack, path, prefix + "starter.move",
+                        (m.is_integer() ? std::to_string(m.as_integer()) : quoted(m.is_string() ? m.as_string().str : ""))
+                            + " is not one of its moves"});
+}
+
 void check_sleep_anim(const ContentFields& f, const StockCatalog* stock, const fs::path& dir, const std::string& key,
                       const std::string& pack, const std::string& path, const std::string& field,
                       const std::string& suffix, std::vector<ContentProblem>& problems) {
@@ -508,6 +523,7 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
                 ContentEntry probe{"", &t, p.id, "", "", data, {}};
                 check_finisher(content_fields(probe), stock, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir),
                                p.folder, dir + t.file, "", problems);
+                check_starter(content_fields(probe), stock, p.folder, dir + t.file, "", problems);
                 if (assets_ok)
                     check_sleep_anim(content_fields(probe), stock,
                                      fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), "", p.folder,
@@ -811,10 +827,11 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
             if (problems.size() == before && !std::strcmp(t->type, "digimon")) {  /* a [finisher] on the merged fields */
                 ContentFields merged;
                 if (it != entries.end()) merged = content_fields(it->second);
-                bool here = false, sleep_here = false, model_here = false, type_here = false;
+                bool here = false, sleep_here = false, model_here = false, type_here = false, starter_here = false;
                 for (const ContentLeaf& l : leaves) {
                     merged[l.field] = l.value;
                     here = here || l.field == "finisher";
+                    starter_here = starter_here || l.field == "starter" || l.field == "moves";
                     sleep_here = sleep_here || l.field == "sleep_anim";
                     model_here = model_here || l.field == "model";
                     type_here = type_here || l.field == "effect_type";
@@ -827,6 +844,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                                                                   : model_dir(it->second, here, dir_of[p->id], dir_of,
                                                                               "finisher")),
                                    p->folder, "pack.toml", where + ".", problems, key);
+                if (starter_here) check_starter(merged, stock, p->folder, "pack.toml", where + ".", problems);
                 if (sleep_here || model_here)  /* a stock Digimon has no model file: its dir is never read */
                     check_sleep_anim(merged, stock,
                                      fs::u8path(it == entries.end() ? dir_of[p->id]
@@ -1000,6 +1018,36 @@ std::string content_voice_problem(const uint8_t* b, size_t n, bool field) {
         return "its body is " + std::to_string(body) + " B; the " + (field ? "field" : "battle") +
                " bank's sound memory holds " + (field ? "30,720 B (0x7800)" : "10,240 B (0x2800)");
     return "";
+}
+
+int content_starter_move(const ContentFields& f, const StockCatalog* stock, int* index) {
+    if (index) *index = -1;
+    const ContentValue* s = content_field(f, "starter");
+    const ContentValue* moves = content_field(f, "moves");
+    if (!s || (s->is_boolean() && !s->as_boolean()) || (!s->is_boolean() && !s->is_table())) return -2;
+    /* A move as "#<id>" when it names a stock move, else its own text: a key the catalog cannot resolve still compares */
+    const auto norm = [&](const ContentValue& v) -> std::string {
+        if (v.is_integer()) return "#" + std::to_string(v.as_integer());
+        if (!v.is_string()) return "";
+        const std::string& t = v.as_string().str;
+        const std::string pre = "stock:move/";
+        if (stock && !t.compare(0, pre.size(), pre))
+            for (size_t i = 0; i < stock->moves.size(); ++i)
+                if (stock->moves[i] == t.substr(pre.size())) return "#" + std::to_string(i);
+        return t;
+    };
+    std::vector<std::string> list;
+    if (moves && moves->is_array())
+        for (const ContentValue& m : moves->as_array()) list.push_back(norm(m));
+    std::string want;
+    if (s->is_table() && s->as_table().count("move")) want = norm(s->as_table().at("move"));
+    else if (!list.empty()) want = list[0];
+    for (size_t i = 0; i < list.size(); ++i)
+        if (list[i] == want) {
+            if (index) *index = (int)i;
+            break;
+        }
+    return want.size() > 1 && want[0] == '#' ? std::atoi(want.c_str() + 1) : -1;
 }
 
 int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, ContentFinisher* out, std::string* field,

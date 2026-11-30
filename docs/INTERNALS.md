@@ -2485,6 +2485,10 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   interrupted first write never blocks the next run. `content_check` prints a finisher name's Shift-JIS pair bytes as
   `\xNN`, so its stderr stays text. Tests: `Dw15Convert` `test_finishers_written`, `test_sleep_written`,
   `test_previous_version_rebuilds` (was `test_version_2_rebuilds`), `test_tmp_pack_toml_atomic`.
+- **Starters (Part 4 Phase A, `converter_version = 4`).** Each species in 1.5's starter table (0x801F9F60, `{u16
+  species, u8 move, u8 anim}`) gets `[starter] move = <stock move key>` in place of `starter = true`; the anim must be
+  0x2E + the move's slot in its list, else an error. Tests: `Dw15Convert` `test_starters_written`,
+  `test_previous_version_rebuilds`.
 - **Voices (Phase C, `converter_version = 3`).** Each species `voice()` finds no stock pair for (exactly 24, else an
   error) gets `voice_battle.vhb` (its whole 7-sector chunk of 1.5's `VBALL.VHB`, through 1.5's file table) and
   `voice_field.vhb` (its whole 15-sector chunk of `VLALL.VHB`), each checked by `content_voice_problem`, and a
