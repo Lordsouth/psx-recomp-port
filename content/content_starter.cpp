@@ -44,7 +44,10 @@ constexpr uint32_t SCRIPT_STATE_2 = 0x80134FFAu;   /* newGameStateMachine's stat
 constexpr uint32_t CHANGED = 0x80134EECu;          /* buttons pressed this frame */
 constexpr uint32_t DDATA = A + CONTENT_OFF_DIGIMON_DATA;
 constexpr uint32_t CLEAR_TEXT = 0x8010CBC4u, DRAW_STRING = 0x8010CF24u;  /* clearTextSubArea, drawString */
-constexpr int ROWS = 5, ROW_H = 12, TEXT_V = 0xC0, TEXT_W = 128;          /* the list's rows in the text area */
+constexpr int ROWS = 6, ROW_H = 12, TEXT_V = 0xC0, TEXT_W = 120;  /* six rows (1.5's four starters and the stock two),
+                                                                   * put in the text area in two columns of three, so
+                                                                   * they stay in v 0xC0-0xE3 (the bottom rows of the
+                                                                   * area did not draw) */
 /* Where the stock dialogue box sits (screen x 32-290, y 42-100): renderBorderBox takes screen coordinates,
  * renderString coordinates from the screen's centre (160, 120), as in the menus. */
 constexpr int BOX_X = 32, BOX_Y = 38, BOX_W = 258, BOX_H = ROWS * ROW_H + 10;
@@ -162,11 +165,12 @@ void tick_list(Guest& g) {
     }
     const uint32_t name = g.scratch + 0x40u;
     g.border(BOX_X, BOX_Y, BOX_W, BOX_H, 0xBEBEBE, 0x3C3C3C, 0x10, 0x28, 0x50, Z_BOX);
-    g.call(CLEAR_TEXT, {(int32_t)g.rect(0, 0, TEXT_V, TEXT_W, ROWS * ROW_H)});
+    g.call(CLEAR_TEXT, {(int32_t)g.rect(0, 0, TEXT_V, 256, (ROWS + 1) / 2 * ROW_H)});
     for (int r = 0; r < ROWS && top + r < n; ++r) {
         row_name(top + r, name);
-        g.call(DRAW_STRING, {(int32_t)name, 0, TEXT_V + r * ROW_H});
-        g.string(top + r == cur ? 3 : 0, LIST_X, LIST_Y + r * ROW_H, TEXT_W, ROW_H, 0, TEXT_V + r * ROW_H, Z_TEXT, 0);
+        const int u = r / ((ROWS + 1) / 2) * 128, v = TEXT_V + r % ((ROWS + 1) / 2) * ROW_H;  /* u + TEXT_W <= 255 */
+        g.call(DRAW_STRING, {(int32_t)name, u, v});
+        g.string(top + r == cur ? 3 : 0, LIST_X, LIST_Y + r * ROW_H, TEXT_W, ROW_H, u, v, Z_TEXT, 0);
     }
 }
 

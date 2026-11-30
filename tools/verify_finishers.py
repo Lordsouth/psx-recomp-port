@@ -783,7 +783,7 @@ def main():
     finally:
         if keep is not None:
             open(state, "wb").write(keep)
-        for d in ("generated", "packs"):
+        for d in ("generated",):                # packs: each mode's install_packs cleanup removes only its own
             shutil.rmtree(os.path.join(a.build, "mods", d), ignore_errors=True)
         print("state.toml md5 after restore: %s" % md5(state), flush=True)
         shutil.rmtree(os.path.join(HERE, "__pycache__"), ignore_errors=True)

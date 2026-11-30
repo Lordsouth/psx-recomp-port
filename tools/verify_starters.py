@@ -23,7 +23,8 @@ content/content_starter.h). Silent (Game.launch); --build and --seed absolute.
           mod's 720; plain starts with its first move.
 
   chooser  The converted 1.5 pack (toggle on): Jijimon's second answer (0) opens the list on Agumon (row 0) with
-          Agumon, Gabumon, then 1.5's guilmon, renamon, veemon, wormmon by key; four Downs reach veemon (row 4), X: the
+          Agumon, Gabumon, then 1.5's guilmon, renamon, veemon, wormmon by key, all six showing (wormmon, row 5, is
+          reached without scrolling); five Downs and an Up reach veemon (row 4), X: the
           new game starts with Veemon (raised), Spit Fire learned in slot 0. A screenshot of the open list is kept.
   many_starters  Nine scratch starters (s1-s9, from the tester): the list scrolls (its top row moves past 0) and the
           last row, s9, can be chosen and is the partner.
@@ -299,14 +300,18 @@ def list_open(g):
     return g.d.read(STARTER_STATE + 2, 1)[0] == 1
 
 
-def pick(r, downs, seen):
-    """At the open list: note its state, take a screenshot, press Down `downs` times, note the cursor, press X."""
+def pick(r, downs, seen, ups=0):
+    """At the open list: note its state, take a screenshot, press Down `downs` times (noting the state there), then Up
+    `ups` times, note the cursor, press X."""
     g = r.g
     g.advance(30)
     seen["open"] = g.d.read(STARTER_STATE, 8)
     seen["shot"] = g.artifact_shot(os.path.join(r.out, "starter_list.png"))
     for _ in range(downs):
         g.route("6:down,12:none")
+    seen["deep"] = g.d.read(STARTER_STATE, 8)
+    for _ in range(ups):
+        g.route("6:up,12:none")
     seen["after"] = g.d.read(STARTER_STATE, 8)
     g.route("6:cross,30:none")
 
@@ -320,12 +325,15 @@ def chooser(a):
         if not toggle_ready(r):
             return finish(r, "chooser")
         seen, c0 = {}, r.counters()
-        r.f.new_game((0, 0), hooks=[(lambda: list_open(g), lambda: pick(r, 4, seen))])
+        r.f.new_game((0, 0), hooks=[(lambda: list_open(g), lambda: pick(r, 5, seen, ups=1))])
         o, af = seen.get("open", b"\0" * 8), seen.get("after", b"\0" * 8)
         print("MEASURE list: open %s, after the Downs %s, shot %s" % (o.hex(" "), af.hex(" "), seen.get("shot")),
               flush=True)
         check(o[2] == 1 and o[3] == 0 and o[6] == 8, "the list opened on Agumon after answer 0 (%s)" % o.hex(" "))
-        check(af[3] == 4, "four Downs reach row 4, veemon (cursor %d)" % af[3])
+        dp = seen.get("deep", bytes(8))
+        check(dp[3] == 5 and dp[4] == 0, "all six rows show: wormmon (row 5) is reached without scrolling (cursor %d, "
+                                         "top %d)" % (dp[3], dp[4]))
+        check(af[3] == 4, "five Downs and an Up land on row 4, veemon (cursor %d)" % af[3])
         check(g.partner_type >= 180 and r.cmd("raised dw15:digimon/veemon").strip() == "1",
               "the new game starts with Veemon (partner %d)" % g.partner_type)
         check(g.d.read(MOVES, 1)[0] == 0x2E and learned(g, 2), "Spit Fire learned, equipped in slot 0")
@@ -439,7 +447,7 @@ def main():
     finally:
         if keep is not None:
             open(state, "wb").write(keep)
-        for d in ("packs", "generated"):
+        for d in ("generated",):                # packs: each mode's install_packs cleanup removes only its own
             shutil.rmtree(os.path.join(a.build, "mods", d), ignore_errors=True)
         print("state.toml md5 after restore: %s" % md5(state), flush=True)
 

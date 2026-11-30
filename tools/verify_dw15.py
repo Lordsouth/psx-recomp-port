@@ -116,7 +116,7 @@ def main():
                 os.remove(s)
                 print("removed %s (there was none)" % s, flush=True)
         if a.mode != "thin_slice":
-            for d in ("generated", "packs"):
+            for d in ("generated",):            # packs: each mode's install_packs cleanup removes only its own
                 shutil.rmtree(os.path.join(a.build, "mods", d), ignore_errors=True)
             print("state.toml md5 after restore: %s" % ", ".join(
                 "%s %s (%s)" % (s, md5(s), "as before" if md5(s) == hashlib.md5(b).hexdigest() else "CHANGED")

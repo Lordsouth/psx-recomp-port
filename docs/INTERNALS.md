@@ -2613,13 +2613,13 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
 - **The list** (`starter_questions`, only when a pack declares a starter; stock Digimon made starters by an override
   are not listed yet): Jijimon's second question runs as stock; when his answer lands (state 8 or 9, before the
   original writes pstat 0xFE) the list opens on that answer's Digimon (Agumon for 0, Gabumon for 1), then pack
-  starters by key, five rows, scrolling. While it is open the original is not called and the state waits. X on
+  starters by key, six rows (1.5's four starters and the two stock ones show at once), scrolling past six. While it is open the original is not called and the state waits. X on
   Agumon or Gabumon sets state 8 or 9; on a pack starter it binds the key (`dw_content_bind_key`), chooses it and
   keeps the answer's state, so pstat 0xFE stays Jijimon's answer; the original then runs and the scene goes on. The
   answered selection's box stays open (state 8/9's next dialogue reuses it: closing it stalled the scene), so the list
   is drawn over it, nearer in the ordering table: `renderBorderBox` (screen coordinates) and names put in the text
-  area at v 0xC0 with `drawString` and drawn with `renderString` (from the screen's centre), the cursor row in colour
-  3. `STARTER_STATE` +2 open, +3 cursor, +4 top row, +6 the answer's state, +7 answered (it does not reopen).
+  area in two columns of three (u 0 and 128, v 0xC0-0xE3: the area's bottom rows did not draw) with `drawString` and drawn with `renderString` (from the screen's centre), the cursor row in colour
+  3. `STARTER_STATE` +0 pending, +1 value, +2 open, +3 cursor, +4 top row, +6 the answer's state, +7 answered (it does not reopen).
 - **Debug:** `content slot starter <key>` binds and chooses at the next VBlank; `slot starter off` clears.
 - **Tests** (`tools/verify_starters.py`, new games on blank cards, one folder per launch): `stock` (no pack: Agumon
   and Gabumon with stock moves, the hooks fired, no `content.starter` counter) [run 2026-11-30, port 17750];

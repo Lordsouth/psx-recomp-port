@@ -1063,7 +1063,9 @@ std::string slot_command(std::istringstream& in) {
         const size_t from = arg.empty() ? 0 : std::stoul(arg);
         return from < g_slot_log.size() ? g_slot_log.substr(from) : std::string();
     }
-    if (!verb.empty()) return "usage: slot [bind <key>... | place <stock type> <key> | place off | log [from]]\n";
+    if (!verb.empty())
+        return "usage: slot [bind <key>... | place <stock type> <key> | place off | starter <key> | starter off | "
+               "log [from]]\n";
     uint32_t bound = 0, reserved = 0;
     for (uint32_t i = 0; i < CONTENT_N_SLOTS; ++i) {
         const uint32_t row = A + CONTENT_OFF_SLOT_TABLE + i * CONTENT_SLOT_ROW;
