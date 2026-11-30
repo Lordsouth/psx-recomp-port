@@ -1561,6 +1561,21 @@ Nine VAB slots with fixed SPU addresses and RAM headers (`src/main/sound.c:22-56
 | 8 | ESALL.VHB or SB.VHB | `0x3B800` | map bank (`sound.c:729`), or `loadSB` in battle (`src/main/btl.c:408`) | `MAP_SOUND_PARA` |
 
 - A chunk starts with u32 vhOffset and vbOffset (`include/dw/sound.h:8-11`); FAALL's third and fourth words bound its SEQ data (`src/main/sound.c:748`). `MAP_SOUND_PARA` (`0x80127FF4`, 22 rows) holds start and count in half sectors. The bank is the low 5 bits of the row's flags (`src/main/map.c:4212-4214`), and a reload of the current bank is skipped (`src/main/sound.c:723`). `DIGIMON_VLALL_SOUND_ID` and `DIGIMON_VBALL_SOUND_ID` map type to chunk (`src/main/sound.c:58`, `:694-707`). Types outside 1..65 use VLALL chunk 15. So the partner (field) voice is chosen per species for types 1-65 only: `loadPartnerSounds` (`src/main/sound.c:676-692`) and `loadVLALL` (the evolution scene, `src/main/sound_async.c:269-307`) read 15 sectors of VLALL at chunk * 15, then the battle voice through `VBALL_SOUND`. Agumon and Gabumon share chunk 1 [disc]. The file queue keeps a finished request's file name and position until the slot is reused, so the chunk an evolution read can be seen there afterwards: chunk 1 for an evolution into Gabumon; the general buffer did not still hold it after the scene [run 2026-11-23, `t8/probe_voice.py`; `tools/verify_content.py model_partner`].
+- Both voice banks go through `GENERAL_BUFFER`: the sync loaders read it with `readFileSectors` and parse it at once
+  (`readVHBFileSectors`, `src/main/sound.c:439-470`); `readVBALLSection` queues its read with
+  `loadSoundFinishCallback` (`src/main/sound_async.c:217-229`), which the queue runs after the CD read, before
+  `loadSoundCompleteCallback` parses the buffer (`src/main/file_queue.c:151-176`); `loadVLALL` queues the battle read
+  first, then the field read with no callback, and the scene uploads it later with `waitForSoundBufferLoading(3)`
+  (`src/main/sound_async.c:269-307`, `src/evl/evl.c:539`, `src/dooa/dooa.c:1104`) [code]. The three hooks a
+  consumption-point serve needs fired on a stock evolution (queue 4, finish callback 3, upload 1) and a stock fight
+  (queue 2, finish callback 3) [run 2026-11-30, port 17510].
+- Digimon World 1.5 keeps both strides: its `loadDigimonSounds` reads 7 sectors at chunk * 7, its `loadVLALL` 15 at
+  chunk * 15 [M: the words at 0x800C6580, 0x800E9154]. For a type outside 1-65 its field chunk comes from two stubs
+  (0x801F94C0 from `loadPartnerSounds`, 0x801F9540 from `loadVLALL`): type 114 gets 16; a type of 180 or more the byte
+  at `0x801F924C + type`, 0 giving 15, else its low 7 bits; any other 15 [M, disassembled]. Its VBALL.VHB is 665
+  sectors (95 chunks), its VLALL.VHB 600 (40 chunks), through its own file table [M]. Every chunk its 42 new species
+  use has a 3,104-byte header (one program), battle bodies of at most 9,920 B ending by 13,036 B, and field bodies of
+  at most 27,408 B ending by 30,524 B [M].
 - `playSound(vab, value)`: on slots 0, 1 and 8, program value/16 and note value%16 + 0x3C; on slots 3-7, program 0 and note value (`src/main/sound.c:641-648`). Effects take voices 10-23 (`src/main/sound.c:567-588`). An animation's sound instruction with bank 4 means the entity's own vab (`src/main/anim.c:339-345`). An oversized VAB body silently overwrites the next bank, and SPU RAM is full by design, about 27 KB slack in pieces, with reverb at `0x7B7C0` [Horizon].
 - `SET_BGM` (op 0x5D) takes a font, 1..0x21 (`src/main/sound.c:755`). A font holds several tracks: its SEQ block is copied to `SEQ_BUFFER`, the first word / 4 is the track count, and each word is a track's offset; a track past the end plays track 0 (`src/main/sound.c:480-485`). Fonts 0x1D-0x20 play some tracks once; the rest loop forever (`src/main/sound.c:496-503`).
 - Pstat 245, set in the opening bytes of 224 of the 239 MAPHEAD row sections on our disc, picks the track (`src/main/script_interp.c:1584-1637`), and `updateBGM` applies it every clock tick (`src/main/clock.c:171`). Mode 0: track 0 at hours 6-20, else 1. Mode 1: track 0. Modes 2-4: fonts 6, 0x0B, 0x0F, track 2. Modes 5-10: fonts 0x15, 0x1A, 0x1B, tracks 0 and 1 in turn.

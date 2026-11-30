@@ -1771,12 +1771,41 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     bones row and original type -1. The loader and `content_check` warn about a model file missing either
     (`ContentReport::warnings`, printed as `warning: ...`, never refused, Ruling Q). `model_file` evolves the partner
     into one with neither: served, the scene finishes, the game runs on;
-  - `VBALL_SOUND[v]` from a `stock:voice/` key; a voice file is not applied yet (part 3). The partner (field) voice:
+  - `VBALL_SOUND[v]` from a `stock:voice/` key, `v` itself for a `[voice]` table with a battle file (below), else 0.
+    The partner (field) voice:
     `loadPartnerSounds` (0x800C64E0) and `loadVLALL` (0x800E9154) pick VLALL chunk `DIGIMON_VLALL_SOUND_ID[type]` for
     types 1-65, else 15 (GAME.md §11.1), so stock picks it per species. Two declining overrides
     (`dw.content:voice_field`, `voice_evolve`) put the voice key's Digimon in the type argument for a bound slot, and
     the stock body reads that Digimon's chunk (and the VBALL row the bind copied from it anyway). `model_partner`
     checks the chunk an evolution leaves in `GENERAL_BUFFER`: Agumon's for the tester, against an Agumon control.
+  - **A voice of its own (Part 3 Phase C, `content/content_voice.{h,cpp}`).** Both banks are read into
+    `GENERAL_BUFFER` and parsed from there, and `loadVLALL` queues the battle read before the field read, so a pack's
+    bytes are written where the buffer is consumed, never where a read is queued (an instant serve at queue time would
+    be overwritten by the earlier-queued CD read, and the battle request carries a callback only the queue runs):
+    - the sync loaders (`loadPartnerSounds`, `loadDigimonSounds`: the field partner, Versus): `read_sectors` asks
+      content_voice first. VBALL, 7 sectors at a sentinel offset `v * 7` (`VBALL_SOUND[v] = v`; stock chunks are 0-70,
+      `VBALL.VHB` is 497 sectors [disc]) gets slot v's battle bytes; VLALL chunk 15 gets its field bytes while
+      `VOICE_PENDING[3]` names it;
+    - the async battle bank (`readVBALLSection`: an evolution, a fight's enemies, a cup opponent): `voice_queue`
+      (`addFileReadRequestSection`, 0x800E3AF4) rewrites a sentinel offset to chunk 0, so the stock CD read of a real
+      chunk runs with stock timing, and marks the bank it fills (`isRunning` = `&SOUND_BUFFERS[vab].isLoading`,
+      0x8012BB74 + 8 vab + 6) in `VOICE_PENDING[vab]`; `voice_loaded` (`loadSoundFinishCallback`, 0x800E8C04, which
+      the queue runs once the CD read is done and before `loadSoundCompleteCallback` parses) writes the bytes into
+      `SOUND_BUFFERS[vab].buffer`;
+    - the async field bank (`loadVLALL`: an evolution, a rebirth): `voice_evolve` sets `VOICE_PENDING[3]`, and
+      `voice_upload` (`uploadSoundBuffer`, 0x800E8E4C, reached from `waitForSoundBufferLoading(3)`) writes them before
+      the upload.
+    `VOICE_PENDING` (arena, one byte per vab) is rewritten on every voice request, stock ones included (cleared), and
+    cleared when served, so it never leaks into a stock load; it is guest RAM, so a savestate between the queued read
+    and its callback still serves [not run: by reading the code]. Any VBALL offset past the file that names no
+    servable slot never reaches the disc: it becomes chunk 0, with an ERROR line. A file that cannot be served at
+    that moment (`content_voice_file_bytes`: read once a session, `content_voice_problem`) leaves what a slot with no
+    voice gets, battle chunk 0 and field chunk 15, with an ERROR line and `content.serve.failed`. Counters:
+    `content.serve.voice_battle`, `voice_field`, `voice_queue_rewrite`; `content.hook.voice_queue`, `voice_loaded`,
+    `voice_upload` count every call. The three new hooks hold no core patch (`check_mod_collisions.py --all`; the
+    core's two VBALL_SOUND retargets at 0x800E8FF8/FFC are inside `readVBALLSection`, which is not hooked). All three
+    fired on a stock evolution (queue 4, loaded 3, upload 1) and a stock fight (queue 2, loaded 3) [run 2026-11-30,
+    port 17510].
   - Not written: a chart row (the chart places it by key, "The chart layout" below).
 - **`getOriginalType`** (0x800D9A3C) holds the one ORIGINAL_TYPES retarget, so it is in `EXCLUDE` (Ruling I) and its
   site is dropped; its override (`dw.content:original_type`, credit 12 cycles, the stock body's length) answers a
@@ -2414,7 +2443,8 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   - a negative minimum battles requirement is written 0 (T5-a, always met either way); HP and MP requirements x10,
     except a Rookie's flags; edges are written from the 1.5 side only, and a Fresh whose first `into` would be dropped
     is an error (P8); type 114's gains come from row 3, which 1.5's EVL reads for it;
-  - voice: the lowest stock id with the same (VBALL, VLALL) pair, else none (24 species silent until Phase C);
+  - voice: the lowest stock id with the same (VBALL, VLALL) pair, else none (24 species; since version 3 a
+    `[voice]` table, below);
     `starter` from 1.5's starting-move table (0x801F9F60); texture: the row of 1.5's ALLTIM copy.
 
   Any value the rules do not fix is an error naming the species id. The output is deterministic: sorted, LF, binary
@@ -2437,7 +2467,13 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   `.tmp/pack.toml.part` and renamed, and a `.tmp` holding only that file is the converter's to clear, so an
   interrupted first write never blocks the next run. `content_check` prints a finisher name's Shift-JIS pair bytes as
   `\xNN`, so its stderr stays text. Tests: `Dw15Convert` `test_finishers_written`, `test_sleep_written`,
-  `test_version_2_rebuilds`, `test_tmp_pack_toml_atomic`.
+  `test_previous_version_rebuilds` (was `test_version_2_rebuilds`), `test_tmp_pack_toml_atomic`.
+- **Voices (Phase C, `converter_version = 3`).** Each species `voice()` finds no stock pair for (exactly 24, else an
+  error) gets `voice_battle.vhb` (its whole 7-sector chunk of 1.5's `VBALL.VHB`, through 1.5's file table) and
+  `voice_field.vhb` (its whole 15-sector chunk of `VLALL.VHB`), each checked by `content_voice_problem`, and a
+  `[voice]` table in place of a `voice` key. The chunks are the ones 1.5's own loaders pick (`chunks()`: GAME.md
+  §11.1). Tests: `Dw15Convert` `test_voices_written`; an independent Python read of the same chunks by the
+  disassembled rule gives the same 48 hashes [run 2026-11-30, `voice_probe.py` in the session scratchpad].
 - **Game tests** (`tools/verify_dw15.py`, toggle modes write `state.toml` and remove `mods/generated` after):
   `thin_slice`, `toggle` (off against `build-p2-release`, on, off again), `stale`, `convert_fault`, `dup_id`,
   `with_dw15`, `fresh`, and Task 11's three: `smoke42` (all 42 bound in one boot; each row against 1.5's, read by the
@@ -4582,8 +4618,7 @@ measured). Generic; `debug_socket_shutdown_test` covers client-first, a client t
     - An `[override."<key>".finisher]` is checked against the merged entry, and checked again when a later override
       pack sets `effect_type` or `model` (`content_registry.cpp`, the override check); a later pack's other fields
       do not trigger a recheck. None of them feeds the check today.
-  - **Open, Phase C:** voices of their own (a pack's VBALL section and VLALL chunk); the 24 converted Digimon with
-    their own voices are silent until then.
+  - **Done, Phase C:** voices of their own (`[voice]`, "Models, textures and voices"; the converter's version 3).
   - **Open, framework (after Phase A):** more emitted calls no shard can link (datashard, vsync HLE,
     `gte_ws_set_suppress`, `psx_game_option_store`, the widescreen bg2d and mmx6 calls; Digimon World hits none), and
     the interpreter fires neither the exit nor the replace hook, so such plugins now differ by backend (rebuilt and

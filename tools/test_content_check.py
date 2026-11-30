@@ -1780,20 +1780,42 @@ class Dw15Convert(unittest.TestCase):
         got = {k: int(n) for k, t in tomls.items() for n in re.findall(r"(?m)^sleep_anim = (\d+)$", t)}
         self.assertEqual(got, {k: 20 for k, t in f["keys"].items() if t in f["sleep"]})
 
-    def test_version_2_rebuilds(self):
-        """A version-1 pack (its own consistent generated.sha256) is stale, and the converter rebuilds it."""
+    def test_voices_written(self):
+        """Exactly 24 species (those whose VBALL/VLALL pair is no stock Digimon's) have a [voice] table and no voice key:
+        each file the whole chunk (7 and 15 sectors) starting with a pBAV header; the other 18 keep a stock key.
+        content_check accepts the pack."""
+        pack, tomls = self.built(), self.tomls()
+        own = sorted(k for k, t in tomls.items() if re.search(r"(?m)^\[voice\]$", t))
+        self.assertEqual(len(own), 24, own)
+        for k, t in tomls.items():
+            if k not in own:
+                self.assertRegex(t, r'(?m)^voice = "stock:voice/[a-z0-9_]+"$', k)
+                continue
+            self.assertNotRegex(t, r"(?m)^voice = ", k)
+            self.assertIn('\n[voice]\nbattle = "voice_battle.vhb"\nfield = "voice_field.vhb"\n', t, k)
+            for rel, n in (("voice_battle.vhb", 14336), ("voice_field.vhb", 30720)):
+                b = raw(os.path.join(pack, "digimon", k, rel))
+                vh = struct.unpack_from("<I", b, 0)[0]
+                self.assertEqual((len(b), b[vh:vh + 4]), (n, b"pBAV"), (k, rel))
+        code, out, err = run(CHECK, "check", os.path.dirname(pack))
+        self.assertEqual((code, out), (0, []), err)
+
+    def test_previous_version_rebuilds(self):
+        """A pack of the previous converter_version (its own consistent generated.sha256) is stale, and the converter
+        rebuilds it."""
         good = self.built()
         d = os.path.join(self.fresh_dir(), "dw15")
         shutil.copytree(good, d)
         p, sums = os.path.join(d, "pack.toml"), os.path.join(d, "generated.sha256")
-        t = raw(p).replace(b"converter_version = %d\n" % DW15_VERSION, b"converter_version = 1\n")
+        t = raw(p).replace(b"converter_version = %d\n" % DW15_VERSION,
+                           b"converter_version = %d\n" % (DW15_VERSION - 1))
         with open(p, "wb") as fh:
             fh.write(t)
         s = re.sub(rb"(?m)^[0-9a-f]{64}  pack\.toml$", b"%s  pack.toml" % hashlib.sha256(t).hexdigest().encode(),
                    raw(sums))
         with open(sums, "wb") as fh:
             fh.write(s)
-        self.assertEqual(self.state(d), "stale: converter_version 1, now %d" % DW15_VERSION)
+        self.assertEqual(self.state(d), "stale: converter_version %d, now %d" % (DW15_VERSION - 1, DW15_VERSION))
         code, out, err = self.convert(d)
         self.assertEqual((code, out), (0, ["built 42 Digimon"]), err)
         self.assertEqual(tree(d), tree(good))

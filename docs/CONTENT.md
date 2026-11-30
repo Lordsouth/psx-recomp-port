@@ -139,8 +139,9 @@ game loads it beside `mods/packs/` and every other mod. Nothing from either game
   `[finisher]` table: its effect file, its name, its numbers (a stock key when 1.5's row is that stock row) and
   `two_hit`, with the stock finisher it held before as `stand_in`. The Digimon whose bedtime animation 1.5 swaps get
   `sleep_anim`.
-- **Not reproduced yet:** the 24 voices of their own (those Digimon are silent for now; the others share a stock
-  voice). A later Part 3 phase adds them, and the pack is rebuilt by itself (`converter_version`).
+- **Voices:** the 18 Digimon whose voices are a stock Digimon's pair get that stock key; the other 24 get a `[voice]`
+  table with their own battle and field chunks, copied whole from 1.5's banks (`converter_version` 3; an older pack
+  is rebuilt by itself).
 
 ## Keys — built in Part 1
 

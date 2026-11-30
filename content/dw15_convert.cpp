@@ -51,6 +51,8 @@ constexpr uint32_t SLEEP_STUB = 0x801F9F80, SLEEP_STUB_MAX = 64;    /* li t1, <t
 constexpr uint32_t STOCK_MOVE_DATA = 0x8012623C;                    /* [move] */
 constexpr uint32_t STOCK_VBALL = 0x80127F40, STOCK_VLALL = 0x80127EFC;  /* u8 [type]; VLALL for 1-65, else 15 */
 constexpr uint32_t DEFAULT_VLALL = 15;
+constexpr uint32_t VBALL_SECTORS = 7, VLALL_SECTORS = 15;               /* a chunk of each bank (1.5's strides too) */
+constexpr uint32_t OWN_VOICES = 24;                                     /* species whose pair is no stock one's */
 
 constexpr uint32_t RAM_BASE = 0x80000000, RAM_SIZE = 0x200000;
 constexpr const char* LEVELS[] = {"fresh", "in_training", "rookie", "champion", "ultimate"};
@@ -322,6 +324,12 @@ struct Converter {
                 break;
             }
         if (sleep.count(t)) num("sleep_anim", sleep.at(t));
+        if (v.empty()) {  /* a voice of its own: both whole chunks, each one the game's loader accepts */
+            const auto [vb, vl] = chunks(t);
+            (*files)[dir + "voice_battle.vhb"] = chunk(t, "VBALL.VHB", vb, VBALL_SECTORS, false);
+            (*files)[dir + "voice_field.vhb"] = chunk(t, "VLALL.VHB", vl, VLALL_SECTORS, true);
+            s += "\n[voice]\nbattle = \"voice_battle.vhb\"\nfield = \"voice_field.vhb\"\n";
+        }
 
         s += "\n[raise]\n";
         std::vector<std::string> hunger;
@@ -473,11 +481,28 @@ struct Converter {
         return b;
     }
 
+    /* 1.5's (VBALL, VLALL) chunks for type t: VBALL_SOUND's row, and the field chunk 1.5's stubs pick for types past
+     * 65 (0x801F94C0, 0x801F9540; GAME.md 11.1): 114 gets 16, 180 and up the byte's low 7 bits (0: 15). */
+    std::pair<uint32_t, uint32_t> chunks(uint32_t t) const {
+        const uint32_t b = in.dw15.u8(VLALL + t);
+        return {in.dw15.u8(VBALL + t), t == REWRITTEN ? REWRITTEN_VLALL : b ? (b & 0x7F) : DEFAULT_VLALL};
+    }
+
+    /* Chunk c of 1.5's voice bank `file` (its file table's), `sectors` long, checked as the loader checks it. */
+    std::vector<uint8_t> chunk(uint32_t t, const char* file, uint32_t c, uint32_t sectors, bool field) const {
+        const auto f = in.files.find(file);
+        if (f == in.files.end()) throw Fail(std::string(file) + " is not in the 1.5 file table");
+        if ((uint64_t)(c + 1) * sectors * 2048 > f->second.second)
+            throw fail(t, std::string(file) + " has no chunk " + std::to_string(c));
+        std::vector<uint8_t> b = img.extent(f->second.first + c * sectors, sectors * 2048);
+        const std::string why = content_voice_problem(b.data(), b.size(), field);
+        if (!why.empty()) throw fail(t, std::string(file) + " chunk " + std::to_string(c) + " is not one: " + why);
+        return b;
+    }
+
     /* The lowest stock id whose (VBALL, VLALL) pair is this one's, as a voice key; "" when none is. */
     std::string voice(uint32_t t) const {
-        const uint32_t vb = in.dw15.u8(VBALL + t);
-        const uint32_t b = in.dw15.u8(VLALL + t);
-        const uint32_t vl = t == REWRITTEN ? REWRITTEN_VLALL : b ? (b & 0x7F) : DEFAULT_VLALL;
+        const auto [vb, vl] = chunks(t);
         for (uint32_t s = 0; s < in.st.digimon.size(); ++s) {
             const uint32_t svl = s >= 1 && s <= 65 ? in.stock.u8(STOCK_VLALL + s) : DEFAULT_VLALL;
             if (in.stock.u8(STOCK_VBALL + s) == vb && svl == vl) return "stock:voice/" + in.st.digimon[s];
@@ -584,6 +609,11 @@ std::map<std::string, std::vector<uint8_t>> build(const Dw15Inputs& in, const st
         if (progress && !progress((float)i / (float)ids.size())) throw Fail("cancelled");
         c.convert(ids[i], &files);
     }
+    const auto own_voices = std::count_if(files.begin(), files.end(), [](const auto& f) {
+        return f.first.size() > 16 && !f.first.compare(f.first.size() - 16, 16, "voice_battle.vhb");
+    });
+    if (own_voices != OWN_VOICES)
+        throw Fail(std::to_string(own_voices) + " species have a voice of their own, not " + std::to_string(OWN_VOICES));
     const std::string pack = "format = 1\nid = \"dw15\"\nname = \"Digimon World 1.5 Digimon\"\nversion = \"1.0.0\"\n"
                              "author = \"Capablemite (Digimon World 1.5), converted on your machine\"\n"
                              "content_system = \"1.0\"\n\n[generated]\nby = \"dw15_convert\"\n"
