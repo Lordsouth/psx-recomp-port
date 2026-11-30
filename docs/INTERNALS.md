@@ -1803,7 +1803,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     voice gets, battle chunk 0 and field chunk 15, with an ERROR line and `content.serve.failed`. Counters:
     `content.serve.voice_battle`, `voice_field`, `voice_queue_rewrite`; `content.hook.voice_queue`, `voice_loaded`,
     `voice_upload` count every call. The three new hooks hold no core patch (`check_mod_collisions.py --all`; the
-    core's two VBALL_SOUND retargets at 0x800E8FF8/FFC are inside `readVBALLSection`, which is not hooked). All three
+    core's two VBALL_SOUND retargets, 0x800C659C/A0 in `loadDigimonSounds` and 0x800E8FF8/FFC in `readVBALLSection`,
+    lie in functions no hook owns; the sync serve relies on the first). All three
     fired on a stock evolution (queue 4, loaded 3, upload 1) and a stock fight (queue 2, loaded 3) [run 2026-11-30,
     port 17510].
     `tools/verify_voices.py voices` (toggle on, the converted pack; expectations read from both images, never from the
@@ -1817,7 +1818,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     - evolving into Agumon gave its stock bodies back;
     - in a fight with ExVeemon (182, placed over Rockmon) and a stock Vermilimon, bank 5 held ExVeemon's battle
       body and bank 6 Vermilimon's stock chunk, and a KEYON started at 0x34000 [run 2026-11-30, ports 17610-17611,
-      57 checks].
+      57 checks]. Two pack enemies in one fight each get their own bytes because the queue starts request N+1's CD
+      read only once request N's callbacks are done (`src/main/file_queue.c:127`, `:169`) and each bank has its own
+      pending byte [not run: by reading the code]; likewise a stock enemy in a later fight on a pack enemy's bank,
+      whose request clears that byte.
     Versus is not run on its own: its loader, `loadDigimonSounds`, is the sync VBALL read the Continue check serves.
   - Not written: a chart row (the chart places it by key, "The chart layout" below).
 - **`getOriginalType`** (0x800D9A3C) holds the one ORIGINAL_TYPES retarget, so it is in `EXCLUDE` (Ruling I) and its

@@ -63,8 +63,8 @@ bool voice_bytes(uint32_t v, bool field, std::vector<uint8_t>* out) {
     const std::string rel = voice_file(v, field, &e);
     if (!rel.empty() && content_voice_file_bytes(*e, rel, field, out)) return true;
     log_error("value " + std::to_string(v) + (e ? " (" + e->key + ")" : std::string()) + ": its " +
-              (field ? "field" : "battle") + " voice '" + rel + "' could not be read or does not fit; that bank makes "
-              "no sound");
+              (field ? "field" : "battle") + " voice '" + rel + "' could not be read or does not fit; that bank gets "
+              "what a Digimon with no voice gets (battle chunk 0, field chunk 15)");
     return false;
 }
 

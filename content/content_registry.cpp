@@ -221,6 +221,11 @@ void check_voice(const ContentValue& v, const fs::path& dir, const std::string& 
         const auto it = v.as_table().find(bank);
         if (it == v.as_table().end() || !it->second.is_string()) continue;
         const std::string& rel = it->second.as_string().str;
+        if (!rel.compare(0, 6, "stock:")) {  /* the schema's asset form takes a stock key; a bank never does */
+            problems.push_back({pack, path, field + "." + bank, "a [voice] bank is a file of its own; a stock voice is "
+                                                                "voice = \"stock:voice/<name>\""});
+            continue;
+        }
         std::ifstream in(dir / fs::u8path(rel), std::ios::binary);
         std::vector<uint8_t> b(CONTENT_VOICE_FIELD_MAX + 1);
         in.read((char*)b.data(), (std::streamsize)b.size());

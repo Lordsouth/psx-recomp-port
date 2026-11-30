@@ -311,7 +311,7 @@ and names the part of the work that reads it.
 | `effect_type` | no | `stock:digimon/<name>`, or a stock id 0-176 | The stock Digimon whose effect tables its moves use: what `getOriginalType` (0x800D9A3C, `src/main/effect_common.c:320`) answers for it, stock's answer for that Digimon. A move hits only when that type is on the move's effect list (GAME.md §11.2). Omitted: its model lender's; a model file has none, so its moves animate but never hit, and `content_check` warns. Must be a stock Digimon: the effect tables are on the disc. |
 | `sleep_anim` | no | 0-255, an entry of its model's animation table | The animation it plays going to bed, in place of 11: `partnerTickSleep` starts 11 in its sub-state 2 (`src/main/partner.c:303-308`, the call at 0x800DDB30). It must be a one-shot animation (below). Default: 11, as stock. |
 | `texture` | yes | `.tim` file that is one ALLTIM row, or `stock:texture/<name>` | Its row of ALLTIM, as `loadDigimonTexture` (0x800A1D40) reads it: 9 sectors. A file must be a 4-bit TIM with a 16-colour CLUT of 1-16 rows and an image of at most 256 x 128 pixels (64 x 128 in VRAM halfwords), 18,432 B at most, as every stock row is; anything else refuses the folder. |
-| `voice` | no | `stock:voice/<name>`, or a `[voice]` table | Its voice: a stock key gives it that Digimon's battle voice (`VBALL_SOUND`) and, as a partner, its field voice (VLALL, which the game picks per species for types 1-65 and gives every other species chunk 15, GAME.md §11.1). A `[voice]` table (below) gives it voices of its own. With none, it makes no sound. A bare file (`voice = "x.vhb"`) is accepted but not applied, and `content_check` and the mod report say so. |
+| `voice` | no | `stock:voice/<name>`, or a `[voice]` table | Its voice: a stock key gives it that Digimon's battle voice (`VBALL_SOUND`) and, as a partner, its field voice (VLALL, which the game picks per species for types 1-65 and gives every other species chunk 15, GAME.md §11.1). A `[voice]` table (below) gives it voices of its own. With none, it gets battle chunk 0 and field chunk 15, what the game gives a type it has no voice for (whether those are silent is not checked). A bare file (`voice = "x.vhb"`) is accepted but not applied, and `content_check` and the mod report say so. |
 | `egg`, `starter` | no | true/false | Not a stock table. Part 4 reads them: it can hatch from an egg, or be a new game's partner. |
 | `[raise]` | yes | see below | `RaiseData` (28 B, `partner.h:6-22`), what a partner needs day to day. |
 | `[training_anims]` | yes | see below | The two training animation tables (`src/trn/trn_reward.c:55`, `src/trn2/trn2_off.c:41`). |
@@ -547,10 +547,10 @@ program 0 of it, the note an animation's sound instruction names.
   battle bank's sound memory).
 - **`field`**: one chunk of `VLALL.VHB`, the partner's field voice. At most 30,720 B (15 sectors), with a body of at
   most 30,720 B (0x7800, the field bank's sound memory).
-- Each is optional: a missing one makes no sound, as with no voice. The header must be at most 4,096 B (0x1000, the
+- Each is optional: a missing one gets what a Digimon with no voice gets (battle chunk 0, field chunk 15). The header must be at most 4,096 B (0x1000, the
   game's header buffer) and hold at least one program, and the samples must end inside the file. Anything else refuses
   the Digimon, naming `voice.battle` or `voice.field`. If a file still fails when it is needed (it changed after the
-  check), that bank makes no sound, and the mod log says why. An `[override."<key>".voice]` replaces the whole table,
+  check), that bank gets the same no-voice chunk instead, and the mod log says why. An `[override."<key>".voice]` replaces the whole table,
   and its files are read from the overriding pack's folder.
 
 ```toml

@@ -2293,6 +2293,12 @@ class VoiceField(unittest.TestCase):
         code, out = self.check(self.TABLE, {"battle.vhb": battle, "field.vhb": vab_chunk(27408)})
         self.assertEqual((code, out), (1, [self.WHERE + "battle: 'battle.vhb' is not a battle voice chunk: " + why]))
 
+    def test_voice_bank_stock_key_refused_plainly(self):
+        # a bank is a file; the stock form is the whole voice key, and the message says so
+        code, out = self.check('voice = { battle = "stock:voice/agumon" }', {})
+        self.assertEqual((code, out), (1, [self.WHERE + "battle: a [voice] bank is a file of its own; a stock "
+                                                        "voice is voice = \"stock:voice/<name>\""]))
+
     def test_voice_body_over_window(self):
         self.refused(vab_chunk(0x2810), "its body is 10256 B; the battle bank's sound memory holds 10,240 B (0x2800)")
 
