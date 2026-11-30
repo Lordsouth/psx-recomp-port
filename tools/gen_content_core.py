@@ -86,6 +86,8 @@ REST = [
     ("MOVE_STATE", 16, 1),            # Part 2 Task 7 (dw_moves.cpp): u16 Tech page, i16 the row the page label left
     ("FINISHER_LEND", 256, 1),        # Part 3 Phase B (content_finisher.cpp): this fight's lent finishers, 4 records
     #                                   {u8 id, u8 type, u8 multiplier, u8 flags}, then 4 names of 20 B
+    ("VOICE_PENDING", 16, 1),         # Part 3 Phase C (content_voice.cpp): u8 per sound bank (vab 0-9), the slot whose
+    #                                   own voice bytes the bank is waiting for; 0 none
 ]
 
 
