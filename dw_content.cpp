@@ -806,7 +806,7 @@ void content_activate() {
     content_slots_set_digimon(nullptr);
     content_saves_activate(nullptr, nullptr, nullptr);
     content_finisher_activate(nullptr, nullptr);
-    content_starter_activate(nullptr);
+    content_starter_activate(nullptr, nullptr);
     g_entries.clear();
     g_edges.clear();
     g_reg = {};
@@ -863,7 +863,7 @@ void content_activate() {
         build_slots(&edges);
         content_assets_activate(&g_stock, &g_reg);
         content_finisher_activate(&g_stock, &g_reg);
-        content_starter_activate(&g_stock);
+        content_starter_activate(&g_stock, &g_reg);
         g_packs_dir = path;
         content_saves_activate(&g_reg, bind_key, plan_log);
         uint8_t folder[32];
@@ -1647,6 +1647,11 @@ int dw_content_hidden_species(uint32_t species) {
 }
 
 int dw_content_key_value(const std::string& key) { return g_active && g_filled ? key_id(key) : -1; }
+
+int dw_content_bind_key(const std::string& key, std::string* why) {
+    if (!g_active || !g_filled) return *why = "the content system is not filled", -1;
+    return bind_key(key, why);
+}
 
 bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level) {
     const uint32_t e = entry_index_of(key);

@@ -22,6 +22,12 @@ content/content_starter.h). Silent (Game.launch); --build and --seed absolute.
   no_lifespan_no_write  plain chosen under Longer life (dw.vanilla.qol longer-life, 720 hours): its lifetime is the
           mod's 720; plain starts with its first move.
 
+  chooser  The converted 1.5 pack (toggle on): Jijimon's second answer (0) opens the list on Agumon (row 0) with
+          Agumon, Gabumon, then 1.5's guilmon, renamon, veemon, wormmon by key; four Downs reach veemon (row 4), X: the
+          new game starts with Veemon (raised), Spit Fire learned in slot 0. A screenshot of the open list is kept.
+  many_starters  Nine scratch starters (s1-s9, from the tester): the list scrolls (its top row moves past 0) and the
+          last row, s9, can be chosen and is the partner.
+
   py -3.12 tools/verify_starters.py stock --build <abs build-debug> --seed <abs card dir> --port 17700
 """
 import argparse
@@ -286,6 +292,84 @@ def no_lifespan_no_write(a):
     return finish(r, "no_lifespan_no_write")
 
 
+def list_open(g):
+    return g.d.read(STARTER_STATE + 2, 1)[0] == 1
+
+
+def pick(r, downs, seen):
+    """At the open list: note its state, take a screenshot, press Down `downs` times, note the cursor, press X."""
+    g = r.g
+    g.advance(30)
+    seen["open"] = g.d.read(STARTER_STATE, 8)
+    seen["shot"] = g.artifact_shot(os.path.join(r.out, "starter_list.png"))
+    for _ in range(downs):
+        g.route("6:down,12:none")
+    seen["after"] = g.d.read(STARTER_STATE, 8)
+    g.route("6:cross,30:none")
+
+
+def chooser(a):
+    from dw15_verify_common import TOGGLE_ON, launch, toggle_ready
+    r = launch(a, "starters_chooser", TOGGLE_ON, cards=blank_cards(a, "starters_chooser"))
+    r.cleanup = lambda: None
+    g, check = r.g, r.check
+    try:
+        if not toggle_ready(r):
+            return finish(r, "chooser")
+        seen, c0 = {}, r.counters()
+        r.f.new_game((0, 0), hooks=[(lambda: list_open(g), lambda: pick(r, 4, seen))])
+        o, af = seen.get("open", b"\0" * 8), seen.get("after", b"\0" * 8)
+        print("MEASURE list: open %s, after the Downs %s, shot %s" % (o.hex(" "), af.hex(" "), seen.get("shot")),
+              flush=True)
+        check(o[2] == 1 and o[3] == 0 and o[6] == 8, "the list opened on Agumon after answer 0 (%s)" % o.hex(" "))
+        check(af[3] == 4, "four Downs reach row 4, veemon (cursor %d)" % af[3])
+        check(g.partner_type >= 180 and r.cmd("raised dw15:digimon/veemon").strip() == "1",
+              "the new game starts with Veemon (partner %d)" % g.partner_type)
+        check(g.d.read(MOVES, 1)[0] == 0x2E and learned(g, 2), "Spit Fire learned, equipped in slot 0")
+        check(counter(r, c0, "content.starter.list_opened") == 1, "the list opened once")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "chooser")
+
+
+def make_many(tmp, n=9):
+    root = os.path.join(tmp, "dw.st")
+    t = open(TESTER_TOML, encoding="utf-8").read()
+    for i in range(1, n + 1):
+        d = os.path.join(root, "digimon", "s%d" % i)
+        os.makedirs(d)
+        x = t.replace('name = "Tester"', 'name = "S%d"' % i).replace("starter = false", "starter = true")
+        open(os.path.join(d, "digimon.toml"), "w", encoding="utf-8", newline="\n").write(x)
+    open(os.path.join(root, "pack.toml"), "w", encoding="utf-8", newline="\n").write(
+        'format = 1\nid = "dw.st"\nname = "Starter test"\nversion = "1.0.0"\nauthor = "verify_starters"\n'
+        'content_system = "1.0"\nload_after = []\n')
+    return root
+
+
+def many_starters(a):
+    tmp = tempfile.mkdtemp(prefix="verify_starters_")
+    cleanup = install_packs(a, {"dw.st": make_many(tmp)})
+    try:
+        r = Run(a, "starters_many", "", cards=blank_cards(a, "starters_many"))
+    except BaseException:
+        cleanup()
+        raise
+    r.cleanup = lambda: (cleanup(), shutil.rmtree(tmp, ignore_errors=True))
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        seen = {}
+        r.f.new_game((0, 0), hooks=[(lambda: list_open(g), lambda: pick(r, 10, seen))])   # 11 rows: the last is s9
+        af = seen.get("after", b"\0" * 8)
+        check(af[3] == 10 and af[4] > 0, "the cursor reached row 10 and the list scrolled (cursor %d, top %d)"
+              % (af[3], af[4]))
+        check(g.partner_type >= 180 and r.cmd("raised dw.st:digimon/s9").strip() == "1",
+              "the new game starts with s9 (partner %d)" % g.partner_type)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "many_starters")
+
+
 def relaunch_same(r, a, name, state):
     """A new session on the same cards (the save), fresh port, the earlier fails carried over."""
     cleanup = r.cleanup
@@ -304,21 +388,27 @@ def md5(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=("stock", "forced", "continue_after_choice", "stale_choice",
-                                     "no_lifespan_no_write"))
+                                     "no_lifespan_no_write", "chooser", "many_starters"))
     ap.add_argument("--port", type=int, default=17700)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--roster", action="store_true")
+    ap.add_argument("--dw15", default=None, help="chooser: the 1.5 image (dw15_scratch.DW15_BIN when omitted)")
     a = ap.parse_args()
+    if a.dw15 is None:
+        import dw15_scratch
+        a.dw15 = dw15_scratch.DW15_BIN
     state = os.path.join(a.build, "mods", "state.toml")
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
         return {"stock": stock, "forced": forced, "continue_after_choice": continue_after_choice,
-                "stale_choice": stale_choice, "no_lifespan_no_write": no_lifespan_no_write}[a.mode](a)
+                "stale_choice": stale_choice, "no_lifespan_no_write": no_lifespan_no_write, "chooser": chooser,
+                "many_starters": many_starters}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)
-        shutil.rmtree(os.path.join(a.build, "mods", "packs"), ignore_errors=True)
+        for d in ("packs", "generated"):
+            shutil.rmtree(os.path.join(a.build, "mods", d), ignore_errors=True)
         print("state.toml md5 after restore: %s" % md5(state), flush=True)
 
 

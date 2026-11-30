@@ -83,8 +83,8 @@ ALLOW = {
     ("function override dw.content:starter_init", "dw.core"): None,
     ("function override dw.content:starter_init", "dw.vanilla.qol"): None,
     # newGameStateMachine: dw.content's starter_questions wrap calls the original (func_override_call_original) on
-    # every frame the starter list is shut, so dw.core's retargets inside it run in its body; while the list is open
-    # the stock selection has not been shown, and the original runs again once a starter is chosen.
+    # every frame the starter list is shut, so dw.core's retargets inside it run in its body. While the list is open
+    # (only with a pack starter) the state waits at 8 or 9, whose stock code the original runs once a starter is chosen.
     ("function override dw.content:starter_questions", "dw.core"): None,
 }
 

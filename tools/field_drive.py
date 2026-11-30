@@ -75,7 +75,7 @@ class Field:
                            % (g.partner_type, g.tamer_state, self.gstate(), self.screen(), self.i32(IS_SCRIPT_PAUSED),
                               g.d.frame(), shot))
 
-    def new_game(self, answers=(0, 0), at_second=None):
+    def new_game(self, answers=(0, 0), at_second=None, hooks=()):
         """Title -> NEW GAME -> in control on the field. Jijimon's two selections (showNewGameSelection,
         src/shop/script_menu.c:1144-1260: SCRIPT_TEXTBOX_MODE 2, the next state 4 for the first and 8 for the second;
         the answer is the next state + the cursor, script_textbox.c:981) are answered by index: Down before X for 1.
@@ -89,7 +89,7 @@ class Field:
             g.route("6:start,150:none")
         g.advance(120)
         g.d.write_bytes(bytes([0x7F]), NAMING_CURRENT_LETTER)
-        asked = set()
+        asked, fired = set(), set()
         for i in range(1500):
             mode = g.d.read(SCRIPT_TEXTBOX_MODE, 1)[0]
             nxt = struct.unpack("<H", g.d.read(SCRIPT_NEXT_STATE_2, 2))[0]
@@ -100,6 +100,10 @@ class Field:
                     at_second()
                 if answers[0 if nxt == 4 else 1]:
                     g.route("6:down,20:none")
+            for k, (pred, act) in enumerate(hooks):    # a test's (condition, action) pairs, each run once
+                if k not in fired and pred():
+                    fired.add(k)
+                    act()
             if g.d.read(NAMING_CURRENT_LETTER, 1)[0] != 0x7F:
                 g.advance(30)
                 g.route("6:cross,20:none,6:start,20:none,6:cross,40:none")

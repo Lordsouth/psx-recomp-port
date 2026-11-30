@@ -16,8 +16,9 @@
 
 #include <string>
 
-/* At activation (dw_content.cpp): the stock catalog (nullptr when inert), to resolve a starter's move key. */
-void content_starter_activate(const StockCatalog* stock);
+/* At activation (dw_content.cpp): the stock catalog and the registry (nullptr when inert), to resolve a starter's
+ * move key and list the pack starters. */
+void content_starter_activate(const StockCatalog* stock, const ContentRegistry* reg);
 
 /* The new game starts with bound slot value `value` (a starter entry), or with the stock answer's Digimon for 0. False,
  * with *why, when value is bound to no starter. Emulation thread (the starter list, `content slot starter`). */

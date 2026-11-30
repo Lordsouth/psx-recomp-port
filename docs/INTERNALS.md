@@ -2610,6 +2610,16 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
     3.2), so `content_starter_vblank` waits for the intro's screen (238), then writes the `stats` leaves (and current
     HP/MP) once the field is in control off that screen (`content.starter.stats`). `content_fields` flattens a table
     field, so the leaves are `stats.hp` and so on.
+- **The list** (`starter_questions`, only when a pack declares a starter; stock Digimon made starters by an override
+  are not listed yet): Jijimon's second question runs as stock; when his answer lands (state 8 or 9, before the
+  original writes pstat 0xFE) the list opens on that answer's Digimon (Agumon for 0, Gabumon for 1), then pack
+  starters by key, five rows, scrolling. While it is open the original is not called and the state waits. X on
+  Agumon or Gabumon sets state 8 or 9; on a pack starter it binds the key (`dw_content_bind_key`), chooses it and
+  keeps the answer's state, so pstat 0xFE stays Jijimon's answer; the original then runs and the scene goes on. The
+  answered selection's box stays open (state 8/9's next dialogue reuses it: closing it stalled the scene), so the list
+  is drawn over it, nearer in the ordering table: `renderBorderBox` (screen coordinates) and names put in the text
+  area at v 0xC0 with `drawString` and drawn with `renderString` (from the screen's centre), the cursor row in colour
+  3. `STARTER_STATE` +2 open, +3 cursor, +4 top row, +6 the answer's state, +7 answered (it does not reopen).
 - **Debug:** `content slot starter <key>` binds and chooses at the next VBlank; `slot starter off` clears.
 - **Tests** (`tools/verify_starters.py`, new games on blank cards, one folder per launch): `stock` (no pack: Agumon
   and Gabumon with stock moves, the hooks fired, no `content.starter` counter) [run 2026-11-30, port 17750];
@@ -2619,6 +2629,10 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   2026-11-30, port 17830]; `stale_choice` (a pending value bound to nothing: Agumon, `content.starter.stale` 1) [run
   2026-11-30, port 17810]; `no_lifespan_no_write` (a starter with no lifespan under Longer life at 720 hours: 720; its
   first move in slot 0) [run 2026-11-30, port 17850]; `stock` again after these [run 2026-11-30, port 17860].
+  `chooser` (the converted 1.5 pack: the list opens on Agumon with Agumon, Gabumon, guilmon, renamon, veemon, wormmon;
+  four Downs and X start the game with Veemon, Spit Fire in slot 0) [run 2026-11-30, port 17900]; `many_starters`
+  (nine starters: the list scrolls, the ninth is chosen) [run 2026-11-30, port 17890]; `forced` and `stock` again
+  with the list in place [run 2026-11-30, ports 17910, 17920].
 
 ---
 

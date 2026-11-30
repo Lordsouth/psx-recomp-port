@@ -2,6 +2,8 @@
 #include "content_starter.h"
 #include "content_slots.h"
 
+#include "../dw_guest.h"
+
 #include "cpu_state.h"
 #include "func_override.h"
 #include "mod_plugins.h"
@@ -13,7 +15,12 @@ extern "C" {
 }
 
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <vector>
+
+int dw_content_bind_key(const std::string& key, std::string* why);              /* dw_content.cpp */
+bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level); /* dw_content.cpp */
 
 namespace {
 constexpr uint32_t A = CONTENT_ARENA_BASE;
@@ -29,6 +36,24 @@ constexpr uint32_t GAME_STATE = 0x80134F0Au, IS_SCRIPT_PAUSED = 0x80134FF4u, CUR
 constexpr uint32_t TAMER_STATE = 0x80134C91u;             /* i8 (field_drive's free test) */
 
 const StockCatalog* g_stock;
+const ContentRegistry* g_reg;
+std::vector<std::string> g_keys;  /* the pack starters by key, for the session (the registry is immutable) */
+
+/* The starter list (Jijimon's second answer opens it when a pack declares a starter). */
+constexpr uint32_t SCRIPT_STATE_2 = 0x80134FFAu;   /* newGameStateMachine's state (u16) */
+constexpr uint32_t CHANGED = 0x80134EECu;          /* buttons pressed this frame */
+constexpr uint32_t DDATA = A + CONTENT_OFF_DIGIMON_DATA;
+constexpr uint32_t CLEAR_TEXT = 0x8010CBC4u, DRAW_STRING = 0x8010CF24u;  /* clearTextSubArea, drawString */
+constexpr int ROWS = 5, ROW_H = 12, TEXT_V = 0xC0, TEXT_W = 128;          /* the list's rows in the text area */
+/* Where the stock dialogue box sits (screen x 32-290, y 42-100): renderBorderBox takes screen coordinates,
+ * renderString coordinates from the screen's centre (160, 120), as in the menus. */
+constexpr int BOX_X = 32, BOX_Y = 38, BOX_W = 258, BOX_H = ROWS * ROW_H + 10;
+constexpr int LIST_X = BOX_X + 16 - 160, LIST_Y = BOX_Y + 5 - 120;
+/* The answered selection's box stays open (state 8/9's next dialogue reuses it; closing it stalls the scene), so the
+ * list is drawn over it, nearer in the ordering table. */
+constexpr int Z_BOX = 1, Z_TEXT = 0;
+constexpr int CONFIRM = 0x40;
+constexpr uint32_t UP_KEY = 0x1000, DOWN_KEY = 0x4000;
 
 void log_error(const std::string& s) {
     std::printf("dw.content: ERROR: %s\n", s.c_str());
@@ -92,9 +117,81 @@ int ov_init(struct CPUState* cpu) try {
     return 1;
 }
 
-/* newGameStateMachine() (src/shop/script_menu.c:1144), every frame of Jijimon's questions. */
-int ov_questions(struct CPUState* cpu) {
+/* One row's name, in the game's encoding, into the guest scratch at `at` (20 bytes and a NUL). */
+void row_name(int row, uint32_t at) {
+    uint8_t name[21] = {0};
+    int level = 0;
+    if (row < 2) {
+        for (uint32_t i = 0; i < 20; ++i) name[i] = psx_mod_read_byte(DDATA + (row ? 17u : 3u) * CONTENT_STRIDE_DIGIMON_DATA + i);
+    } else {
+        dw_content_pack_info(g_keys[(size_t)row - 2], name, &level);
+    }
+    for (uint32_t i = 0; i < 21; ++i) psx_mod_write_byte(at + i, name[i]);
+}
+
+/* The list, one frame: Up and Down move (wrapping) and scroll ROWS at a time, X chooses. Stock Agumon and Gabumon are
+ * rows 0 and 1: choosing one sets the stock state for it (8 or 9). A pack starter is bound and chosen, and the state
+ * stays the stock answer's, so pstat 0xFE keeps Jijimon's answer. Either way the original then runs (states 8/9 write
+ * pstat 0xFE and go to 0x11). */
+void tick_list(Guest& g) {
+    const int n = 2 + (int)g_keys.size();
+    int cur = psx_mod_read_byte(ST + 3), top = psx_mod_read_byte(ST + 4);
+    const uint32_t in = psx_mod_read_word(CHANGED);
+    if (in & UP_KEY) cur = (cur + n - 1) % n, g.sound(2);
+    if (in & DOWN_KEY) cur = (cur + 1) % n, g.sound(2);
+    if (cur < top) top = cur;
+    if (cur >= top + ROWS) top = cur - ROWS + 1;
+    psx_mod_write_byte(ST + 3, (uint8_t)cur);
+    psx_mod_write_byte(ST + 4, (uint8_t)top);
+    if (g.key(CONFIRM)) {
+        const int answer = psx_mod_read_byte(ST + 6);
+        std::string why;
+        if (cur >= 2) {
+            const int v = dw_content_bind_key(g_keys[(size_t)cur - 2], &why);
+            if (v < 0 || !content_starter_choose((uint32_t)v, &why)) {
+                log_error("the starter " + g_keys[(size_t)cur - 2] + " cannot be chosen: " + why);
+                g.sound(0xB);
+                return;
+            }
+        }
+        psx_mod_write_half(SCRIPT_STATE_2, (uint16_t)(cur == 0 ? 8 : cur == 1 ? 9 : answer));
+        psx_mod_write_byte(ST + 2, 0);
+        psx_mod_write_byte(ST + 7, 1);  /* answered: the list does not open again in this scene */
+        g.sound(3);
+        return;
+    }
+    const uint32_t name = g.scratch + 0x40u;
+    g.border(BOX_X, BOX_Y, BOX_W, BOX_H, 0xBEBEBE, 0x3C3C3C, 0x10, 0x28, 0x50, Z_BOX);
+    g.call(CLEAR_TEXT, {(int32_t)g.rect(0, 0, TEXT_V, TEXT_W, ROWS * ROW_H)});
+    for (int r = 0; r < ROWS && top + r < n; ++r) {
+        row_name(top + r, name);
+        g.call(DRAW_STRING, {(int32_t)name, 0, TEXT_V + r * ROW_H});
+        g.string(top + r == cur ? 3 : 0, LIST_X, LIST_Y + r * ROW_H, TEXT_W, ROW_H, 0, TEXT_V + r * ROW_H, Z_TEXT, 0);
+    }
+}
+
+/* newGameStateMachine() (src/shop/script_menu.c:1144), every frame of Jijimon's questions. With a pack starter, his
+ * second answer (state 8 or 9, before the original writes pstat 0xFE) opens the list on that answer's Digimon. */
+int ov_questions(struct CPUState* cpu) try {
     DW_HOOK_COUNT("content.hook.starter_questions");
+    if (dw_content_ready() && !g_keys.empty()) {
+        const uint16_t st2 = psx_mod_read_half(SCRIPT_STATE_2);
+        if (!psx_mod_read_byte(ST + 2) && !psx_mod_read_byte(ST + 7) && (st2 == 8 || st2 == 9)) {
+            psx_mod_write_byte(ST + 2, 1);
+            psx_mod_write_byte(ST + 3, (uint8_t)(st2 - 8));
+            psx_mod_write_byte(ST + 4, 0);
+            psx_mod_write_byte(ST + 6, (uint8_t)st2);
+            DW_HOOK_COUNT("content.starter.list_opened");
+        }
+        if (psx_mod_read_byte(ST + 2)) {
+            Guest g(cpu);
+            tick_list(g);
+            return 1;  /* the state waits at 8/9 while the list is open */
+        }
+    }
+    func_override_call_original(cpu);
+    return 1;
+} catch (...) {
     func_override_call_original(cpu);
     return 1;
 }
@@ -112,7 +209,16 @@ int ov_scene(struct CPUState*) {
 #define FN_NEW_GAME_SCENE 0x800EF1E0u  /* newGameScene */
 }  // namespace
 
-void content_starter_activate(const StockCatalog* stock) { g_stock = stock; }
+void content_starter_activate(const StockCatalog* stock, const ContentRegistry* reg) {
+    g_stock = stock;
+    g_reg = reg;
+    g_keys.clear();
+    if (!reg) return;
+    for (const auto& [key, e] : reg->entries)  /* by key; stock Digimon made starters by an override: not yet */
+        if (e.pack != "stock" && e.type && !std::strcmp(e.type->type, "digimon") &&
+            content_starter_move(content_fields(e), stock, nullptr) != -2)
+            g_keys.push_back(key);
+}
 
 extern "C" uint32_t content_starter_redirect(uint32_t type) {
     if (!dw_content_ready() || !psx_mod_read_byte(ST) || psx_mod_read_word(MAIN_STATE) != 0) return type;
