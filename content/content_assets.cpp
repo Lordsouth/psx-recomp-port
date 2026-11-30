@@ -22,6 +22,7 @@
  * stock:texture key the lender's ALLTIM row (9 sectors at its extent), a file the pack's file. */
 #include "content_assets.h"
 #include "content_slots.h"
+#include "content_voice.h"
 
 #include "cpu_state.h"
 #include "func_override.h"
@@ -260,6 +261,7 @@ int ov_read_async(struct CPUState* cpu) {
 
 /* readFileSectors(char* path, void* buffer, int offset, int sectors) (0x800A361C, src/main/file.c:134). */
 int ov_read_sectors(struct CPUState* cpu) try {
+    if (content_voice_read_sectors(cpu)) return 1;
     const uint32_t off = cpu->gpr[6], v = off / 9;
     if (!dw_content_ready() || cpu->gpr[7] != 9 || off % 9 || v < CONTENT_N_STOCK || v >= CONTENT_N_ROWS ||
         !content_slot_entry((uint8_t)v))
@@ -305,6 +307,7 @@ int voice_species(uint32_t t) {
  * then the battle voice through VBALL_SOUND[type]. For a bound slot with a stock voice key the type argument becomes
  * that Digimon's, and the stock body runs: its VLALL chunk, and the VBALL row the bind copied from it anyway. */
 int ov_voice(struct CPUState* cpu) try {
+    content_voice_field_request(cpu->gpr[4]);  /* the field bank waits for a [voice] field file, or for nothing */
     const int d = voice_species(cpu->gpr[4]);
     if (d < 0) return 0;
     cpu->gpr[4] = (uint32_t)d;
@@ -423,9 +426,10 @@ bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentVal
         const int d = stock_digimon(voice->as_string().str.substr(STOCK_VOICE.size()));
         if (d < 0) return *why = "voice: no stock Digimon has " + voice->as_string().str, false;
         copy_guest(A + CONTENT_OFF_VBALL_SOUND + v, A + CONTENT_OFF_VBALL_SOUND + d, 1);
+    } else if (voice && voice->is_table()) {  /* its own battle chunk: a sentinel row, served (content_voice.h) */
+        if (voice->as_table().count("battle")) psx_mod_write_byte(A + CONTENT_OFF_VBALL_SOUND + v, (uint8_t)v);
     } else if (voice) {
-        later->push_back(voice->is_table() ? "voice (a voice table: served from Phase C Task 3)"
-                                           : "voice (a bare file: a voice of its own is a [voice] table)");
+        later->push_back("voice (a bare file: a voice of its own is a [voice] table)");
     }
     return true;
 }
@@ -447,6 +451,15 @@ int content_lender_move_slots(int stock_id, const ContentEntry* e, const Content
 bool content_finisher_effect_bytes(const ContentEntry& e, const std::string& rel, std::vector<uint8_t>* out) try {
     return read_pack_file(e, "finisher", rel, out) && out->size() >= CONTENT_EFFECT_MIN &&
            out->size() <= CONTENT_EFFECT_MAX && content_effect_header_problem(out->data(), out->size()).empty();
+} catch (...) {
+    return false;
+}
+
+bool content_voice_file_bytes(const ContentEntry& e, const std::string& rel, bool field, std::vector<uint8_t>* out) try {
+    if (!read_pack_file(e, "voice", rel, out) || !content_voice_problem(out->data(), out->size(), field).empty())
+        return false;
+    out->resize(field ? CONTENT_VOICE_FIELD_MAX : CONTENT_VOICE_BATTLE_MAX, 0);
+    return true;
 } catch (...) {
     return false;
 }

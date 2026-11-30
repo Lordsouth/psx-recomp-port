@@ -14,3 +14,15 @@
  * bytes it waits for (0 none); it is rewritten on every voice request, stock ones included, and lives in guest RAM, so
  * a savestate carries it. Emulation thread only. */
 #pragma once
+#include <cstdint>
+
+struct CPUState;
+
+/* loadPartnerSounds and loadVLALL (content_assets.cpp's voice_field and voice_evolve) call this on every call: the field
+ * bank (vab 3) waits for slot `type`'s field file when it has one, else for nothing. */
+void content_voice_field_request(uint32_t type);
+
+/* readFileSectors (content_assets.cpp's read_sectors) asks this first: a VBALL read at a slot's sentinel offset gets its
+ * battle bytes, and VLALL's chunk 15 its field bytes while the field bank waits for that slot (1, answered). A VBALL
+ * offset past the file that names no servable slot is rewritten to chunk 0 (0, the stock body runs). */
+int content_voice_read_sectors(struct CPUState* cpu);

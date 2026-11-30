@@ -7,7 +7,8 @@
  * addFileReadRequestPath). Each declines anything that is not a bound slot species' file, so stock reads take the
  * stock path untouched; a slot's own read is never declined (a stock fallback is served when its file fails).
  * getOriginalType answers a bound slot value from the arena the same way; the partner-voice loaders take the voice
- * key's Digimon for a slot; the cup bracket draws a slot's portrait as its model lender's.
+ * key's Digimon for a slot, and a slot's own [voice] chunks are served by content_voice.h; the cup bracket draws a
+ * slot's portrait as its model lender's.
  *
  * Host state here is immutable for the session (the catalog and the packs folder) except the debug placement, which
  * only the `content slot place` command sets. Nothing here throws. */
@@ -39,6 +40,11 @@ int content_lender_move_slots(int stock_id, const ContentEntry* e, const Content
  * set in; false when it cannot be read, is outside 52 B to 20,480 B or its header does not fit it
  * (content_effect_header_problem). Emulation thread. */
 bool content_finisher_effect_bytes(const ContentEntry& e, const std::string& rel, std::vector<uint8_t>* out);
+
+/* A [voice] table's file `rel` of e for bank `field` (content_voice.h), read once a session from the folder its voice was
+ * set in, zero-padded to the chunk the game reads; false when it cannot be read or is not one chunk of that bank
+ * (content_voice_problem). Emulation thread. */
+bool content_voice_file_bytes(const ContentEntry& e, const std::string& rel, bool field, std::vector<uint8_t>* out);
 
 /* The debug map record (`content slot place`): from the next map load on, species `from`'s map records,
  * LOAD_DIGIMON and SET_DIGIMON become value `to`. from < 0: off. Emulation thread only. */
