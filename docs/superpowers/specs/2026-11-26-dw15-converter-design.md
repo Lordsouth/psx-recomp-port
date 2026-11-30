@@ -212,6 +212,44 @@ owner may listen on their own launcher.
   partial override of `partnerTickSleep` (0 patches, no owner) handles that one step for a pack Digimon with the field
   and declines otherwise. The converter writes 20 for the two 1.5 species in its quirk table.
 
+## Phase C amendments (2026-11-30, measured offline on both images; the decomp's sound and file-queue code)
+
+- **1.5 keeps the game's strides.** Its `loadDigimonSounds` reads 7 sectors of VBALL at chunk * 7, its `loadVLALL`
+  15 of VLALL at chunk * 15 [M: the words at 0x800C6580 and 0x800E9154]. For types outside 1-65 the field chunk comes
+  from two 1.5 stubs (0x801F94C0 for `loadPartnerSounds`, 0x801F9540 for `loadVLALL`): type 114 gets 16, a type of
+  180 or more the byte at `0x801F924C + type` (0 gives 15, else its low 7 bits), any other 15 [M, disassembled]. That
+  is the rule the converter already applies.
+- **The 42 chunks fit the game's limits** [M]: every header (`vbOffset - vhOffset`) is 3,104 B, under the 0x1000-byte
+  RAM header buffers; battle bodies are at most 9,920 B, under the 0x2800 B SPU window of each battle bank (vab 4-7),
+  and end by 13,036 B, inside 7 sectors; field bodies are at most 27,408 B, under vab 3's 0x7800 B window, and end by
+  30,524 B, inside 15 sectors.
+- **Amends B, voices: served where the game consumes the buffer, not where it queues the read.** Both banks are read
+  into `GENERAL_BUFFER`, and `loadVLALL` queues the battle read before the field read, so bytes written at queue time
+  would be overwritten before `uploadSoundBuffer(3)` uses them. A bound slot with a battle file gets
+  `VBALL_SOUND[v] = v` (a sentinel: stock chunks are 0-70); the arena's `VOICE_PENDING` (one byte per vab) says which
+  slot a bank is waiting for, and is rewritten on every voice request, stock ones included (cleared), so it never
+  leaks:
+  - sync (`loadPartnerSounds`, `loadDigimonSounds`, Versus): the existing `readFileSectors` override serves VBALL at a
+    sentinel offset, and VLALL's chunk 15 when `VOICE_PENDING[3]` names a slot (set by `voice_field`);
+  - async battle bank (`readVBALLSection`: battle, cup, evolution): a declining override on
+    `addFileReadRequestSection` (0x800E3AF4) rewrites a sentinel offset to chunk 0, so the stock CD read of a real
+    chunk runs (stock timing) and an out-of-file offset never reaches the disc, and sets `VOICE_PENDING[vab]`; a
+    declining override on `loadSoundFinishCallback` (0x800E8C04, entered from the file queue) writes the pack's bytes
+    over the buffer before the stock callback parses it;
+  - async field bank (`loadVLALL`: evolution, rebirth): `voice_evolve` sets `VOICE_PENDING[3]`; a declining override
+    on `uploadSoundBuffer` (0x800E8E4C) writes the bytes before the upload.
+  A file that cannot be served at that moment leaves what a slot with no voice gets (battle chunk 0, field chunk 15),
+  with an ERROR line and `content.serve.failed`.
+- **The field, final shape.** `[voice]` with `battle = <file>` (one VBALL chunk) and `field = <file>` (one VLALL
+  chunk), each optional (a missing bank is silent, as with no voice). A chunk is the game's own: u32 vhOffset, u32
+  vbOffset, a `pBAV` VAB header with at least one program (`playSound` plays program 0), then the body. Limits: header
+  at most 0x1000 B, body inside the file and within the bank's SPU window (battle 0x2800 B, field 0x7800 B), file at
+  most 7 sectors (battle) or 15 (field). `voice = "stock:voice/<name>"` stays; a bare `voice = "<file>"` is still
+  accepted and not applied, now with a message naming `[voice]`.
+- **The converter (`converter_version` 3):** each of the 24 species whose (VBALL, VLALL) pair is no stock Digimon's
+  gets `voice_battle.vhb` (its whole 7-sector chunk) and `voice_field.vhb` (its whole 15-sector chunk), each checked
+  by the loader's validator; a count other than 24 is an error.
+
 ## Left to the builder
 
 - The exact shape of the two generic psxrecomp upgrades (preparer filling its feature's contents-identity
