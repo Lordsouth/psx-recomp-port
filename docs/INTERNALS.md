@@ -1806,6 +1806,19 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     core's two VBALL_SOUND retargets at 0x800E8FF8/FFC are inside `readVBALLSection`, which is not hooked). All three
     fired on a stock evolution (queue 4, loaded 3, upload 1) and a stock fight (queue 2, loaded 3) [run 2026-11-30,
     port 17510].
+    `tools/verify_voices.py voices` (toggle on, the converted pack; expectations read from both images, never from the
+    converter) checks by state: a bank's sound memory from its start (`spu_ram`: vab 3 0x2A000, 4 0x31800, enemy i
+    at vab i + 4, 0x34000 + 0x2800 (i - 1)) holds the first 4 KB of the chunk body, and `spu_events` shows a KEYON
+    inside the bank. A stock Agumon control matched its own stock chunks first, so the comparison works. Then:
+    - the 24 generated pairs equal 1.5's own chunks;
+    - the evolution into Veemon (1.5 id 114, value 180) served one field and one battle chunk and one queue
+      rewrite, and both banks held its bodies;
+    - Save Anywhere, relaunch and Continue (the sync loader) served both again, and both banks held them;
+    - evolving into Agumon gave its stock bodies back;
+    - in a fight with ExVeemon (182, placed over Rockmon) and a stock Vermilimon, bank 5 held ExVeemon's battle
+      body and bank 6 Vermilimon's stock chunk, and a KEYON started at 0x34000 [run 2026-11-30, ports 17610-17611,
+      57 checks].
+    Versus is not run on its own: its loader, `loadDigimonSounds`, is the sync VBALL read the Continue check serves.
   - Not written: a chart row (the chart places it by key, "The chart layout" below).
 - **`getOriginalType`** (0x800D9A3C) holds the one ORIGINAL_TYPES retarget, so it is in `EXCLUDE` (Ruling I) and its
   site is dropped; its override (`dw.content:original_type`, credit 12 cycles, the stock body's length) answers a
