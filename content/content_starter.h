@@ -8,3 +8,29 @@
  * lifespan; the roster flags' setDigimonRaised takes the same value. The choice applies only with MAIN_STATE 0 and is
  * cleared when newGameScene starts. With no pack starter nothing opens and nothing is written. Emulation thread only. */
 #pragma once
+#include <stdint.h>
+
+#ifdef __cplusplus
+#include "content_registry.h"
+#include "content_stock.h"
+
+#include <string>
+
+/* At activation (dw_content.cpp): the stock catalog (nullptr when inert), to resolve a starter's move key. */
+void content_starter_activate(const StockCatalog* stock);
+
+/* The new game starts with bound slot value `value` (a starter entry), or with the stock answer's Digimon for 0. False,
+ * with *why, when value is bound to no starter. Emulation thread (the starter list, `content slot starter`). */
+bool content_starter_choose(uint32_t value, std::string* why);
+
+/* Each VBlank (content_vblank): a chosen starter's stats, once the intro script that writes the stock starting stats
+ * is over (the field in control). */
+void content_starter_vblank();
+extern "C" {
+#endif
+/* setDigimonRaised's replacement (dw_roster_flags.c) maps its species through this: the chosen value while a choice is
+ * pending on a new game (MAIN_STATE 0), which clears it; else type. */
+uint32_t content_starter_redirect(uint32_t type);
+#ifdef __cplusplus
+}
+#endif

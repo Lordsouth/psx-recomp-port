@@ -31,6 +31,7 @@
 #include "content/content_registry.h"
 #include "content/content_saves.h"
 #include "content/content_slots.h"
+#include "content/content_starter.h"
 #include "content/content_text.h"
 
 #include "cpu_state.h"
@@ -805,6 +806,7 @@ void content_activate() {
     content_slots_set_digimon(nullptr);
     content_saves_activate(nullptr, nullptr, nullptr);
     content_finisher_activate(nullptr, nullptr);
+    content_starter_activate(nullptr);
     g_entries.clear();
     g_edges.clear();
     g_reg = {};
@@ -861,6 +863,7 @@ void content_activate() {
         build_slots(&edges);
         content_assets_activate(&g_stock, &g_reg);
         content_finisher_activate(&g_stock, &g_reg);
+        content_starter_activate(&g_stock);
         g_packs_dir = path;
         content_saves_activate(&g_reg, bind_key, plan_log);
         uint8_t folder[32];
@@ -990,6 +993,15 @@ void slot_queue_run() {
                    (content_var_set(pack, name, (int32_t)value, &why) ? " ok" : " refused: " + why) + "\n";
             continue;
         }
+        if (!key.compare(0, 8, "starter ")) {  /* "starter <key>" binds and chooses it; "starter off" clears */
+            const std::string k = key.substr(8);
+            const uint32_t e = k == "off" ? 0 : entry_index_of(k);
+            const int v = e ? slot_bind(g_slots, e, &why) : 0;
+            const bool ok = (k == "off" || v > 0) && content_starter_choose(v > 0 ? (uint32_t)v : 0, &why);
+            out += key + (ok ? " -> " + std::to_string(v) : " refused: " + (e ? why : std::string("not a pack Digimon")))
+                   + "\n";
+            continue;
+        }
         if (!key.compare(0, 6, "place ")) {
             std::istringstream in(key.substr(6));
             std::string from, k;
@@ -1038,6 +1050,13 @@ std::string slot_command(std::istringstream& in) {
         g_slot_queue.push_back("place " + from + (key.empty() ? "" : " " + key));
         return "queued " + std::to_string(g_slot_queue.size()) + "\n";
     }
+    if (verb == "starter") {
+        in >> arg;
+        if (arg.empty()) return "usage: slot starter <key> | starter off\n";
+        std::lock_guard<std::mutex> lock(g_slot_mu);
+        g_slot_queue.push_back("starter " + arg);
+        return "queued " + std::to_string(g_slot_queue.size()) + "\n";
+    }
     if (verb == "log") {
         in >> arg;
         std::lock_guard<std::mutex> lock(g_slot_mu);
@@ -1064,6 +1083,7 @@ void content_vblank() {
         return;
     }
     slot_queue_run();
+    content_starter_vblank();
     /* cheats.txt's "Shrink your own collision box" writes the old copy's DIGIMON_DATA[0].radius, which nothing reads
      * any more: carry a change of it into the live row. */
     const uint16_t r = psx_mod_read_half(STOCK_RADIUS0);

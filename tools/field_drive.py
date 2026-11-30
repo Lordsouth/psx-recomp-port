@@ -75,7 +75,7 @@ class Field:
                            % (g.partner_type, g.tamer_state, self.gstate(), self.screen(), self.i32(IS_SCRIPT_PAUSED),
                               g.d.frame(), shot))
 
-    def new_game(self, answers=(0, 0)):
+    def new_game(self, answers=(0, 0), at_second=None):
         """Title -> NEW GAME -> in control on the field. Jijimon's two selections (showNewGameSelection,
         src/shop/script_menu.c:1144-1260: SCRIPT_TEXTBOX_MODE 2, the next state 4 for the first and 8 for the second;
         the answer is the next state + the cursor, script_textbox.c:981) are answered by index: Down before X for 1.
@@ -96,6 +96,8 @@ class Field:
             if mode == 2 and nxt in (4, 8) and nxt not in asked:
                 asked.add(nxt)
                 g.advance(30)
+                if nxt == 8 and at_second:             # a test's hook at the second selection (the starter list's)
+                    at_second()
                 if answers[0 if nxt == 4 else 1]:
                     g.route("6:down,20:none")
             if g.d.read(NAMING_CURRENT_LETTER, 1)[0] != 0x7F:

@@ -2588,6 +2588,38 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   after; [run 2026-11-29, port 17340, the merged build]) and `sleep15` (a stub species sleeps with 20; a stock Digimon overridden with a `[finisher]` table and
   `sleep_anim`). Each mode takes `--cold`.
 
+#### Part 4 Phase A: starters
+
+- **What.** `content/content_starter.{h,cpp}`: a new game can start with a pack Digimon marked `starter` (CONTENT.md),
+  beside Agumon and Gabumon. The choice is the arena's `STARTER_STATE` (+0 pending, +1 value, +2-4 the list, +5 stats
+  pending), guest RAM, so savestates carry it.
+- **Hooks** (no core patch is owned: `initializePartner` 0x800A442C holds dw.core's table retargets and the
+  longer-life patch, `newGameStateMachine` 0x8010C7AC dw.core's retargets, so both are wraps that call the original,
+  allow-listed in `check_mod_collisions.py`; `newGameScene` 0x800EF1E0 has none):
+  - `starter_scene` (declining override of `newGameScene`) clears `STARTER_STATE`, so a choice never outlives its new
+    game's scene;
+  - `starter_init` (wrap of `initializePartner`): with a choice pending and `MAIN_STATE` 0 (a new game; Continue is 1)
+    it puts the chosen value in the type argument and runs the original (the stock body then leaves `moves[0]` and the
+    learned moves alone, since its two cases are types 3 and 17). After it: `moves[0] = 0x2E + slot` and
+    `learnMove(move)` as a guest call (`content_starter_move`), the lifetime when `lifespan` is given (nothing rewrites
+    either later, GAME.md 3.2), and a stats flag. A pending value no longer bound to a starter is dropped
+    (`content.starter.stale`, ERROR line) and the stock answer's Digimon starts;
+  - the roster flags' `setDigimonRaised` replacement (`dw_roster_flags.c`, its owner) maps its species through
+    `content_starter_redirect`, which gives the chosen value while pending on a new game and clears the choice;
+  - the stats: the intro script writes the stock starting stats with SET_STAT after `initializePartner` (GAME.md
+    3.2), so `content_starter_vblank` waits for the intro's screen (238), then writes the `stats` leaves (and current
+    HP/MP) once the field is in control off that screen (`content.starter.stats`). `content_fields` flattens a table
+    field, so the leaves are `stats.hp` and so on.
+- **Debug:** `content slot starter <key>` binds and chooses at the next VBlank; `slot starter off` clears.
+- **Tests** (`tools/verify_starters.py`, new games on blank cards, one folder per launch): `stock` (no pack: Agumon
+  and Gabumon with stock moves, the hooks fired, no `content.starter` counter) [run 2026-11-30, port 17750];
+  `forced` (a scratch pack's starter chosen at Jijimon's second selection: its value, raised, Agumon not; `moves[0]`
+  0x30 and its move learned, Spit Fire not; stats 111/222/33/44/55/66 and lifetime 500) [run 2026-11-30, port 17800].
+  `continue_after_choice` (a choice left pending in RAM before CONTINUE: the save's Agumon, nothing applied) [run
+  2026-11-30, port 17830]; `stale_choice` (a pending value bound to nothing: Agumon, `content.starter.stale` 1) [run
+  2026-11-30, port 17810]; `no_lifespan_no_write` (a starter with no lifespan under Longer life at 720 hours: 720; its
+  first move in slot 0) [run 2026-11-30, port 17850]; `stock` again after these [run 2026-11-30, port 17860].
+
 ---
 
 ## 4. Mod packages

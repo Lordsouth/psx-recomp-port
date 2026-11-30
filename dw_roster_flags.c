@@ -74,6 +74,7 @@
 #include "cpu_state.h"
 #include "dw_evolution.h"
 #include "mod_plugins.h"
+#include "content/content_starter.h"
 
 #define DW_SET_DIGIMON_RAISED 0x800FF7F8u
 #define DW_HAS_DIGIMON_RAISED 0x800FF824u
@@ -120,6 +121,7 @@ static uint32_t dw_trigger_byte(int32_t id, uint8_t* mask) {
 
 static int dw_set_digimon_raised(struct CPUState* cpu, uint32_t address) {
     (void)address;
+    cpu->gpr[4] = content_starter_redirect(cpu->gpr[4]); /* a new game's chosen starter (content_starter.h) */
     if (!dw_roster_active() && dw_content_raised_index(cpu->gpr[4]) < 0)
         return 0;                          /* vanilla: run the stock body */
     dw_species_set_raised(cpu->gpr[4], 1); /* $a0 = species */

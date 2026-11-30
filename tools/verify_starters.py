@@ -7,6 +7,21 @@ content/content_starter.h). Silent (Game.launch); --build and --seed absolute.
           hooks fired (starter_init once per new game, starter_questions every scene frame, starter_scene once) and
           no content.starter counter moved.
 
+  A scratch pack (dw.st, made here from the test pack's tester: Agumon's model, no game data) declares starters:
+  first (`[starter] move = 4`, its third move; stats 111/222/33/44/55/66; lifespan 500) and plain (`starter = true`, no
+  stats, no lifespan).
+  forced  `content slot starter dw.st:digimon/first` at Jijimon's second selection, then the new game: the partner is
+          first's bound value, moves[0] 0x30 (0x2E + slot 2), move 4 learned and Spit Fire not, base stats and current
+          HP/MP as declared once in control, lifetime 500, raised set for first and not for Agumon;
+          content.starter.applied 1.
+  continue_after_choice  a save made first (the stock new game, Save Anywhere); a new session leaves a choice of
+          first pending in RAM, as a new game abandoned mid-scene would, and CONTINUEs: the partner is the save's
+          Agumon (MAIN_STATE 1: the choice never applies), content.starter.applied 0.
+  stale_choice  STARTER_STATE written pending with value 250 (no Digimon) at the second selection: the partner is the
+          stock answer's Agumon, content.starter.stale 1.
+  no_lifespan_no_write  plain chosen under Longer life (dw.vanilla.qol longer-life, 720 hours): its lifetime is the
+          mod's 720; plain starts with its first move.
+
   py -3.12 tools/verify_starters.py stock --build <abs build-debug> --seed <abs card dir> --port 17700
 """
 import argparse
@@ -15,10 +30,11 @@ import os
 import shutil
 import struct
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from verify_content import ROOT, Run                                               # noqa: E402
+from verify_content import ARENA, L, ROOT, Run, install_packs, save_anywhere                                               # noqa: E402
 
 PARTNER_ENTITY = 0x801557A8
 MOVES = PARTNER_ENTITY + 0x44                    # DigimonEntity stats.base.moves[4] (as verify_content's P_MOVES)
@@ -39,6 +55,55 @@ def learned(g, move):
     """PARTNER_ENTITY.learnedMoves (+0x58, a bit per move id: learnMove, src/main/utils2.c)."""
     b = g.d.read(PARTNER_ENTITY + 0x58, 8)
     return bool(b[move // 8] >> (move % 8) & 1)
+
+
+STARTER_STATE = ARENA + L["CONTENT_OFF_STARTER_STATE"]
+TESTER_TOML = os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml")
+FIRST, PLAIN = "dw.st:digimon/first", "dw.st:digimon/plain"
+QOL_LONGER = ('\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n[[feature]]\npackage_id = "dw.vanilla.qol"\n'
+              'id = "longer-life"\nenabled = true\nvalues = { hours = 720 }\n')
+
+
+def make_pack(tmp):
+    """dw.st: first and plain, from the tester's file (stock keys only)."""
+    root = os.path.join(tmp, "dw.st")
+    t = open(TESTER_TOML, encoding="utf-8").read()
+    for name, starter, stats, life in (("first", "[starter]\nmove = 4\n", (111, 222, 33, 44, 55, 66), 500),
+                                       ("plain", "starter = true\n", None, None)):
+        d = os.path.join(root, "digimon", name)
+        os.makedirs(d)
+        x = t.replace('name = "Tester"', 'name = "%s"' % name.capitalize()).replace("starter = false\n", "")
+        x = x.replace("lifespan = 360\n", "" if life is None else "lifespan = %d\n" % life)
+        head, rest = x.split("[stats]", 1)
+        rest = rest.split("\n[", 1)[1]
+        stats_toml = "" if stats is None else (
+            "[stats]\nhp = %d\nmp = %d\noff = %d\ndef = %d\nspeed = %d\nbrains = %d\n\n" % stats)
+        table = starter.startswith("[")
+        top = head if table else head + starter
+        tables = (starter + "\n" if table else "") + stats_toml + "[" + rest
+        open(os.path.join(d, "digimon.toml"), "w", encoding="utf-8", newline="\n").write(top + tables)
+    open(os.path.join(root, "pack.toml"), "w", encoding="utf-8", newline="\n").write(
+        'format = 1\nid = "dw.st"\nname = "Starter test"\nversion = "1.0.0"\nauthor = "verify_starters"\n'
+        'content_system = "1.0"\nload_after = []\n')
+    return root
+
+
+def pack_run(a, name, state=""):
+    tmp = tempfile.mkdtemp(prefix="verify_starters_")
+    cleanup = install_packs(a, {"dw.st": make_pack(tmp)})
+    try:
+        r = Run(a, name, state, cards=blank_cards(a, name))
+    except BaseException:
+        cleanup()
+        raise
+    r.cleanup = lambda: (cleanup(), shutil.rmtree(tmp, ignore_errors=True))
+    return r
+
+
+def choose(r, key):
+    got = r.cmd("slot starter %s" % key)
+    r.check(got.startswith("queued"), "slot starter %s queued (%s)" % (key, got.strip()))
+    r.g.advance(10)
 
 
 def blank_cards(a, name):
@@ -118,13 +183,128 @@ def stock(a):
     return r.finish("stock")
 
 
+def stats_now(g):
+    off, de, spd, brn = struct.unpack("<4h", g.d.read(PARTNER_ENTITY + 0x38, 8))
+    hp, mp, chp, cmp_ = struct.unpack("<4h", g.d.read(PARTNER_ENTITY + 0x48, 8))
+    return (hp, mp, off, de, spd, brn), (chp, cmp_)
+
+
+def counter(r, c0, name):
+    return sum(v - c0.get(k, 0) for k, v in r.counters().items() if k.startswith(name))
+
+
+def finish(r, label):
+    try:
+        dead = r.alive()
+        r.check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    try:
+        return r.finish(label)
+    finally:
+        r.cleanup()
+
+
+def forced(a):
+    r = pack_run(a, "starters_forced")
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        c0 = r.counters()
+        r.f.new_game((0, 0), at_second=lambda: choose(r, FIRST))
+        v = g.partner_type
+        check(v >= 180 and r.cmd("raised %d" % v).strip() == "1", "the partner is first's bound value, raised (%d)" % v)
+        check(r.cmd("raised 3").strip() == "0", "Agumon is not raised")
+        check(g.d.read(MOVES, 1)[0] == 0x30, "moves[0] = 0x30, slot 2 (0x%X)" % g.d.read(MOVES, 1)[0])
+        check(learned(g, 4) and not learned(g, 2), "move 4 learned, Spit Fire not")
+        g.advance(60)
+        print("MEASURE after control: STARTER_STATE %s, screen %d, script paused %d, game state %d, tamer %d, "
+              "content.starter %s" % (g.d.read(STARTER_STATE, 8).hex(" "), r.f.screen(),
+                                      r.f.i32(0x80134FF4), r.f.gstate(), g.tamer_state,
+                                      {k: v for k, v in r.counters().items() if k.startswith("content.starter.")}),
+              flush=True)
+        base, cur = stats_now(g)
+        check(base == (111, 222, 33, 44, 55, 66) and cur == (111, 222), "stats as declared (%s, current %s)" % (base, cur))
+        life = struct.unpack("<h", g.d.read(PARA + 0x48, 2))[0]
+        check(life == 500, "lifetime 500 (%d)" % life)
+        check(counter(r, c0, "content.starter.applied") == 1, "content.starter.applied 1")
+        check(g.d.read(STARTER_STATE, 1)[0] == 0, "the choice is no longer pending")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "forced")
+
+
+def continue_after_choice(a):
+    from verify_roster_saves import SAVE_ANYWHERE
+    r = pack_run(a, "starters_continue", SAVE_ANYWHERE)
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.new_game((0, 0))
+        save_anywhere(r)
+        check(g.partner_type == 3, "the save's partner is Agumon")
+        r = relaunch_same(r, a, "starters_continue_2", SAVE_ANYWHERE)
+        g, check = r.g, r.check
+        check(r.wait_filled(), "the new session filled the arena")
+        c0 = r.counters()
+        choose(r, FIRST)                             # a choice left pending in RAM (as a new game abandoned mid-scene
+        check(g.d.read(STARTER_STATE, 1)[0] == 1, "the choice is pending before CONTINUE")   # would leave it)
+        r.f.enter()
+        check(g.partner_type == 3, "after CONTINUE the partner is the save's Agumon (%d)" % g.partner_type)
+        check(counter(r, c0, "content.starter.applied") == 0, "content.starter.applied 0")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "continue_after_choice")
+
+
+def stale_choice(a):
+    r = pack_run(a, "starters_stale")
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        c0 = r.counters()
+        r.f.new_game((0, 0), at_second=lambda: g.d.write_bytes(bytes([1, 250]), STARTER_STATE))
+        check(g.partner_type == 3, "the partner is the stock answer's Agumon (%d)" % g.partner_type)
+        check(counter(r, c0, "content.starter.stale") == 1, "content.starter.stale 1")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "stale_choice")
+
+
+def no_lifespan_no_write(a):
+    r = pack_run(a, "starters_life", QOL_LONGER)
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.new_game((0, 0), at_second=lambda: choose(r, PLAIN))
+        life = struct.unpack("<h", g.d.read(PARA + 0x48, 2))[0]
+        check(g.partner_type >= 180, "the partner is plain (%d)" % g.partner_type)
+        check(life == 720, "the lifetime is Longer life's 720 hours (%d)" % life)
+        check(g.d.read(MOVES, 1)[0] == 0x2E and learned(g, 2), "plain starts with its first move, Spit Fire, slot 0")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "no_lifespan_no_write")
+
+
+def relaunch_same(r, a, name, state):
+    """A new session on the same cards (the save), fresh port, the earlier fails carried over."""
+    cleanup = r.cleanup
+    r.g.shutdown()
+    a.port += 1
+    r2 = Run(a, name, state, cards=r.cards)
+    r2.fails[:0] = r.fails
+    r2.cleanup = cleanup
+    return r2
+
+
 def md5(path):
     return hashlib.md5(open(path, "rb").read()).hexdigest() if os.path.exists(path) else None
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("stock",))
+    ap.add_argument("mode", choices=("stock", "forced", "continue_after_choice", "stale_choice",
+                                     "no_lifespan_no_write"))
     ap.add_argument("--port", type=int, default=17700)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -133,7 +313,8 @@ def main():
     state = os.path.join(a.build, "mods", "state.toml")
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
-        return {"stock": stock}[a.mode](a)
+        return {"stock": stock, "forced": forced, "continue_after_choice": continue_after_choice,
+                "stale_choice": stale_choice, "no_lifespan_no_write": no_lifespan_no_write}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)
