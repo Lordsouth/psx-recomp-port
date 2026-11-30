@@ -108,6 +108,18 @@ std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry&
  * tmdEnd + 0x34 <= n, each offset in [0, n - 0x34), and subEffects + 28 x numSubEffects <= n - 0x34 (numSubEffects
  * >= 0). "" when it holds, else what does not. */
 std::string content_effect_header_problem(const uint8_t* b, size_t n);
+/* A Digimon's own voice (docs/CONTENT.md, "[voice]"; content_voice.h serves it): one chunk of the game's voice banks,
+ * u32 vhOffset, u32 vbOffset, a VAB header ("pBAV"), then the body. The game reads 7 sectors of VBALL.VHB (battle) or
+ * 15 of VLALL.VHB (field) into GENERAL_BUFFER, copies vbOffset - vhOffset bytes into a 0x1000-byte header buffer
+ * (VHB_HEADER_*, src/main/sound.c:25-29) and transfers the body into its bank's sound memory: 0x2800 B for each battle
+ * bank (vab 4-7), 0x7800 B for the field bank (vab 3) (VHB_SOUNDBUFFER_START, GAME.md 11.1). */
+#define CONTENT_VOICE_BATTLE_MAX 14336u   /* 7 sectors */
+#define CONTENT_VOICE_FIELD_MAX 30720u    /* 15 sectors */
+/* Why n bytes are not one battle (field false) or field voice chunk, or "": the size, the pBAV header at a 4-aligned
+ * vhOffset, a header of 1-0x1000 B that holds the VAG size table (after 32 + 128 x 16 + programs x 512 B), at least one
+ * program (playSound plays program 0, src/main/sound.c:641-648), and a body (the table's sizes, u16 << 3 each, for
+ * entries 0..vs) inside the file and within the bank's sound memory. */
+std::string content_voice_problem(const uint8_t* b, size_t n, bool field);
 struct ContentFinisher {
     uint8_t row[16] = {};      /* the MOVE_DATA row a fight lends: inline numbers, or the numbers key's stock row */
     uint8_t name[17] = {};     /* the game's bytes (content_text_to_game), NUL-terminated */

@@ -2229,6 +2229,71 @@ FWHERE = "p/digimon/a/digimon.toml:"
 EFE_CAP = 20480
 
 
+def vab_chunk(body=9920, header=3104, magic=b"pBAV", programs=1, pad_to=0):
+    """A generated voice chunk shaped like the game's (u32 vhOffset 12, u32 vbOffset, a VAB header whose VAG size
+    table ends the header, then the body; 3,104 B is the stock header with one program). Zero samples, no game data."""
+    vh = 12
+    table = vh + 32 + 128 * 16 + programs * 16 * 32
+    hdr = bytearray(header)
+    hdr[0:4] = magic
+    struct.pack_into("<HHH", hdr, 0x12, programs, 3, 3)
+    sizes = [0, body // 3 // 8 * 8, body // 3 // 8 * 8]
+    sizes.append(body - sum(sizes))
+    for i, s in enumerate(sizes):
+        if table - vh + 2 * i + 2 <= header:
+            struct.pack_into("<H", hdr, table - vh + 2 * i, s >> 3)
+    b = struct.pack("<II", vh, vh + header) + bytes(4) + bytes(hdr) + bytes(body)
+    return b + bytes(max(0, pad_to - len(b)))
+
+
+class VoiceField(unittest.TestCase):
+    """A Digimon's own voice (docs/CONTENT.md, "[voice]"): battle and field chunks within the game's limits."""
+
+    def check(self, voice_toml, files):
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = copy_good(tmp, lambda t: t.replace('voice = "stock:voice/agumon"', voice_toml))
+            for rel, b in files.items():
+                with open(os.path.join(pack, "digimon", "example", rel), "wb") as f:
+                    f.write(b)
+            return run(CHECK, "check", tmp)[:2]
+
+    TABLE = 'voice = { battle = "battle.vhb", field = "field.vhb" }'   # mid-file: a [voice] header would take the rest
+    WHERE = "example/digimon/example/digimon.toml:voice."
+
+    def test_voice_table_accepted(self):
+        self.assertEqual(self.check(self.TABLE, {"battle.vhb": vab_chunk(9920, pad_to=14336),
+                                                 "field.vhb": vab_chunk(27408, pad_to=30720)}), (0, []))
+
+    def test_voice_one_bank(self):
+        self.assertEqual(self.check('voice = { field = "field.vhb" }',{"field.vhb": vab_chunk(27408)}), (0, []))
+
+    def refused(self, battle, why):
+        code, out = self.check(self.TABLE, {"battle.vhb": battle, "field.vhb": vab_chunk(27408)})
+        self.assertEqual((code, out), (1, [self.WHERE + "battle: 'battle.vhb' is not a battle voice chunk: " + why]))
+
+    def test_voice_body_over_window(self):
+        self.refused(vab_chunk(0x2810), "its body is 10256 B; the battle bank's sound memory holds 10,240 B (0x2800)")
+
+    def test_voice_header_over_buffer(self):
+        self.refused(vab_chunk(4000, header=0x1004), "its VAB header is 4100 B; the game's header buffer holds 4,096 B "
+                                                     "(0x1000)")
+
+    def test_voice_bad_magic(self):
+        self.refused(vab_chunk(4000, magic=b"VABp"), "no VAB header (pBAV) at its vhOffset")
+
+    def test_voice_file_too_big(self):
+        self.refused(vab_chunk(4000, pad_to=14337), "14337 B is more than one battle chunk, 7 sectors (14,336 B)")
+
+    def test_voice_body_past_the_end(self):
+        self.refused(vab_chunk(4000)[:-8], "the file ends inside its body")
+
+    def test_voice_bare_file_still_loads(self):
+        code, out = self.check('voice = "x.vhb"', {"x.vhb": vab_chunk(4000)})
+        self.assertEqual((code, out), (0, ["warning: example/digimon/example/digimon.toml:voice: 'x.vhb' is not "
+                                           "applied: a voice of its own is a [voice] table (battle = <file>, field = "
+                                           "<file>)"]))
+
+
 class Finisher(unittest.TestCase):
     """A Digimon's own finisher (docs/CONTENT.md, "[finisher]"): `finisher` is a stock key, or a table of effect, name,
     numbers, two_hit and stand_in (synthetic packs; the effect bytes are not an effect, only their size is checked)."""

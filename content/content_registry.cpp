@@ -204,6 +204,32 @@ std::string texture_problem(const fs::path& file) {
     in.read((char*)b.data(), (std::streamsize)b.size());
     return content_texture_problem(b.data(), (size_t)in.gcount());
 }
+
+/* A Digimon's voice v (docs/CONTENT.md, "[voice]"): each file of its table one chunk of its bank (content_voice_problem);
+ * a bare file is accepted and not applied, which is warned. `field` is where a message points ("voice", or
+ * override."<key>".voice); dir is the folder its paths are relative to. */
+void check_voice(const ContentValue& v, const fs::path& dir, const std::string& pack, const std::string& path,
+                 const std::string& field, std::vector<ContentProblem>& problems,
+                 std::vector<ContentProblem>& warnings) {
+    if (v.is_string() && v.as_string().str.compare(0, 6, "stock:"))
+        warnings.push_back({pack, path, field, quoted(v.as_string().str) + " is not applied: a voice of its own is a "
+                                                                           "[voice] table (battle = <file>, field = "
+                                                                           "<file>)"});
+    if (!v.is_table()) return;
+    for (const bool bank_field : {false, true}) {
+        const char* bank = bank_field ? "field" : "battle";
+        const auto it = v.as_table().find(bank);
+        if (it == v.as_table().end() || !it->second.is_string()) continue;
+        const std::string& rel = it->second.as_string().str;
+        std::ifstream in(dir / fs::u8path(rel), std::ios::binary);
+        std::vector<uint8_t> b(CONTENT_VOICE_FIELD_MAX + 1);
+        in.read((char*)b.data(), (std::streamsize)b.size());
+        const std::string why = content_voice_problem(b.data(), (size_t)in.gcount(), bank_field);
+        if (!why.empty())
+            problems.push_back({pack, path, field + "." + bank, quoted(rel) + " is not a " + bank +
+                                                                    " voice chunk: " + why});
+    }
+}
 }  // namespace
 
 std::string content_texture_problem(const uint8_t* b, size_t n) {
@@ -346,6 +372,8 @@ void check_assets(const ContentValue& data, const fs::path& dir, const std::stri
     for (const char* name : {"model", "texture"})
         if (data.as_table().count(name))
             check_asset(name, data.as_table().at(name), &data, dir, pack, path, name, problems, warnings);
+    if (data.as_table().count("voice")) check_voice(data.as_table().at("voice"), dir, pack, path, "voice", problems,
+                                                    warnings);
     const auto chart = data.as_table().find("chart");
     if (chart != data.as_table().end() && chart->second.is_table() && chart->second.as_table().count("icon"))
         check_asset("chart.icon", chart->second.as_table().at("icon"), &data, dir, pack, path, "chart.icon", problems,
@@ -768,6 +796,9 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                                                          l.field == "chart.icon"))
                     check_asset(l.field.c_str(), *l.value, nullptr, fs::u8path(dir_of[p->id]), p->folder,
                                 "pack.toml", where + "." + l.field, problems, report->warnings);
+                if (!std::strcmp(t->type, "digimon") && l.field == "voice")
+                    check_voice(*l.value, fs::u8path(dir_of[p->id]), p->folder, "pack.toml", where + ".voice", problems,
+                                report->warnings);
             }
             const auto it = entries.find(key);
             if (problems.size() == before && it != entries.end() && it->second.pack != "stock")
@@ -935,6 +966,33 @@ std::string content_effect_header_problem(const uint8_t* b, size_t n) {
     if (count < 0 || subs + 28 * count > data)
         return "its " + std::to_string(count) + " sub-effects of 28 B from " + std::to_string(subs) + " run past its " +
                std::to_string(data) + " B after the header";
+    return "";
+}
+
+std::string content_voice_problem(const uint8_t* b, size_t n, bool field) {
+    const size_t max = field ? CONTENT_VOICE_FIELD_MAX : CONTENT_VOICE_BATTLE_MAX;
+    const uint32_t window = field ? 0x7800u : 0x2800u;
+    if (n > max)
+        return std::to_string(n) + " B is more than one " + (field ? "field chunk, 15 sectors (30,720 B)"
+                                                                   : "battle chunk, 7 sectors (14,336 B)");
+    const auto u16 = [&](size_t a) { return (uint32_t)(b[a] | b[a + 1] << 8); };
+    const auto u32 = [&](size_t a) { return u16(a) | u16(a + 2) << 16; };
+    if (!b || n < 8) return "it is shorter than its two offsets";
+    const uint64_t vh = u32(0), vb = u32(4);
+    if (vh < 8 || vh % 4 || vh + 32 > n || std::memcmp(b + vh, "pBAV", 4)) return "no VAB header (pBAV) at its vhOffset";
+    if (vb <= vh || vb - vh > 0x1000)
+        return "its VAB header is " + std::to_string((int64_t)(vb - vh)) +
+               " B; the game's header buffer holds 4,096 B (0x1000)";
+    const uint32_t programs = u16(vh + 0x12), vags = u16(vh + 0x16);
+    if (!programs || programs > 128) return "it has " + std::to_string(programs) + " programs; the game plays program 0";
+    const uint64_t table = vh + 32 + 128 * 16 + (uint64_t)programs * 16 * 32;
+    if (vags > 255 || table + 2 * 256 > vb) return "its VAG size table is not inside its header";
+    uint64_t body = 0;
+    for (uint32_t i = 0; i <= vags; ++i) body += (uint64_t)u16(table + 2 * i) << 3;
+    if (vb > n || body > n - vb) return "the file ends inside its body";
+    if (body > window)
+        return "its body is " + std::to_string(body) + " B; the " + (field ? "field" : "battle") +
+               " bank's sound memory holds " + (field ? "30,720 B (0x7800)" : "10,240 B (0x2800)");
     return "";
 }
 

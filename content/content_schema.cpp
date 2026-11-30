@@ -259,6 +259,13 @@ constexpr ContentField FINISHER[] = {
                                              "classifiers); omitted: numbers when it is a key, else effect_type's "
                                              "Digimon's own finisher"),
 };
+/* A Digimon's own voice (content_voice.h): one chunk of each of the game's voice banks (CONTENT_VOICE_*_MAX). */
+constexpr ContentField VOICE[] = {
+    A("battle", false, "voice", ".vhb", "one VBALL.VHB chunk (7 sectors at VBALL_SOUND[type] * 7, src/main/sound.c:703): "
+                                        "its battle voice, also the partner's in the field; omitted: none"),
+    A("field", false, "voice", ".vhb", "one VLALL.VHB chunk (15 sectors, src/main/sound.c:686): its field voice as the "
+                                       "partner; omitted: none"),
+};
 constexpr ContentField CHART[] = {
     A("icon", false, "texture", ".tim", "port-defined: its chart icon (content_chart.h)"),
     B("hidden", false, "port-defined: left off the chart (content_chart.h)"),
@@ -285,7 +292,9 @@ constexpr ContentField DIGIMON[] = {
     I("sleep_anim", false, 0, 255, "the animation it plays going to bed, in place of 11 (partnerTickSleep, "
                                    "src/main/partner.c:303-308); an entry of its model's animation table; omitted: 11"),
     A("texture", true, "texture", ".tim", "the ALLTIM row loadDigimonTexture (0x800A1D40) reads"),
-    A("voice", false, "voice", nullptr, "its voice; omitted: none"),
+    {"voice", K::Asset, false, 0, 0, 0, 0, nullptr, "voice", nullptr, VOICE, sizeof VOICE / sizeof VOICE[0],
+     "its voice: a stock Digimon's (stock:voice/<name>), or a table of its own battle and field chunks; omitted: none",
+     nullptr},
     B("egg", false, "port-defined, read by part 4"),
     B("starter", false, "port-defined, read by part 4"),
     T("raise", true, RAISE, "RaiseData (28 B), include/dw/partner.h:6-22"),
@@ -468,7 +477,8 @@ void check_value(Ctx& c, const ContentField& f, const Value& v, const std::strin
                                 (f.fields ? " or a table" : ""));
     }
     case K::Asset: {
-        if (!v.is_string()) return c.add(where, "expected text in quotes");
+        if (f.fields && v.is_table()) return check_table(c, f.fields, f.n_fields, v, where + ".", false);
+        if (!v.is_string()) return c.add(where, f.fields ? "expected text in quotes or a table" : "expected text in quotes");
         const std::string& s = v.as_string().str;
         if (s.compare(0, 6, "stock:") == 0) {
             if (s.size() > CONTENT_KEY_MAX) return c.add(where, too_long(CONTENT_KEY_MAX));
@@ -804,7 +814,7 @@ void content_field_refs(const ContentField& f, const ContentValue& v, const std:
         one.max_items = 0;
         const auto& a = v.as_array();
         for (size_t i = 0; i < a.size(); ++i) content_field_refs(one, a[i], where + "[" + std::to_string(i) + "]", out);
-    } else if ((f.kind == K::Table || f.kind == K::Ref) && f.fields && v.is_table()) {
+    } else if ((f.kind == K::Table || f.kind == K::Ref || f.kind == K::Asset) && f.fields && v.is_table()) {
         for (size_t i = 0; i < f.n_fields; ++i) {
             const auto it = v.as_table().find(f.fields[i].name);
             if (it != v.as_table().end()) content_field_refs(f.fields[i], it->second, where + "." + f.fields[i].name, out);
@@ -859,8 +869,10 @@ std::string schema_value(const ContentField& f) {
         return "{\"anyOf\":[" + key + ",{\"type\":\"integer\",\"minimum\":" + std::to_string(f.min) +
                ",\"maximum\":" + std::to_string(f.max) + "}" + table + "]}";
     }
-    case K::Asset:
-        return "{\"type\":\"string\",\"maxLength\":" + std::to_string(CONTENT_ASSET_PATH_MAX) + "}";
+    case K::Asset: {
+        const std::string text = "{\"type\":\"string\",\"maxLength\":" + std::to_string(CONTENT_ASSET_PATH_MAX) + "}";
+        return f.fields ? "{\"anyOf\":[" + text + "," + schema_object(f.fields, f.n_fields, 0) + "]}" : text;
+    }
     case K::Table:
         return f.fields ? schema_object(f.fields, f.n_fields, 0) : "{\"type\":\"object\"}";
     }

@@ -424,7 +424,8 @@ bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentVal
         if (d < 0) return *why = "voice: no stock Digimon has " + voice->as_string().str, false;
         copy_guest(A + CONTENT_OFF_VBALL_SOUND + v, A + CONTENT_OFF_VBALL_SOUND + d, 1);
     } else if (voice) {
-        later->push_back("voice (a voice file: part 3)");
+        later->push_back(voice->is_table() ? "voice (a voice table: served from Phase C Task 3)"
+                                           : "voice (a bare file: a voice of its own is a [voice] table)");
     }
     return true;
 }
