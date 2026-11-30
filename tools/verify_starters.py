@@ -28,6 +28,9 @@ content/content_starter.h). Silent (Game.launch); --build and --seed absolute.
   many_starters  Nine scratch starters (s1-s9, from the tester): the list scrolls (its top row moves past 0) and the
           last row, s9, can be chosen and is the partner.
 
+  save    first chosen and its new game played to the field, then saved (Save Anywhere); relaunched and CONTINUEd: the
+          partner is first again (bound anew), with the same moves[0], learned moves, stats and lifetime.
+
   py -3.12 tools/verify_starters.py stock --build <abs build-debug> --seed <abs card dir> --port 17700
 """
 import argparse
@@ -370,6 +373,35 @@ def many_starters(a):
     return finish(r, "many_starters")
 
 
+def save(a):
+    from verify_roster_saves import SAVE_ANYWHERE
+    r = pack_run(a, "starters_save", SAVE_ANYWHERE)
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.new_game((0, 0), at_second=lambda: choose(r, FIRST))
+        v = g.partner_type
+        check(v >= 180, "the partner is first (%d)" % v)
+        save_anywhere(r)
+        before = (g.d.read(MOVES, 1)[0], g.d.read(PARTNER_ENTITY + 0x58, 8), stats_now(g),
+                  struct.unpack("<h", g.d.read(PARA + 0x48, 2))[0])
+        r = relaunch_same(r, a, "starters_save_2", SAVE_ANYWHERE)
+        g, check = r.g, r.check
+        check(r.wait_filled(), "the new session filled the arena")
+        r.f.enter()
+        after = (g.d.read(MOVES, 1)[0], g.d.read(PARTNER_ENTITY + 0x58, 8), stats_now(g),
+                 struct.unpack("<h", g.d.read(PARA + 0x48, 2))[0])
+        print("MEASURE before the save %s, after CONTINUE %s" % (before, after), flush=True)
+        check(g.partner_type >= 180 and r.cmd("raised %s" % FIRST).strip() == "1",
+              "after CONTINUE the partner is first again, bound anew (%d)" % g.partner_type)
+        check(after[:3] == before[:3], "the same moves[0], learned moves and stats")
+        check(abs(after[3] - before[3]) <= 1, "the same lifetime, within the hour the clock may tick (%d, %d)"
+              % (before[3], after[3]))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "save")
+
+
 def relaunch_same(r, a, name, state):
     """A new session on the same cards (the save), fresh port, the earlier fails carried over."""
     cleanup = r.cleanup
@@ -388,7 +420,7 @@ def md5(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=("stock", "forced", "continue_after_choice", "stale_choice",
-                                     "no_lifespan_no_write", "chooser", "many_starters"))
+                                     "no_lifespan_no_write", "chooser", "many_starters", "save"))
     ap.add_argument("--port", type=int, default=17700)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -403,7 +435,7 @@ def main():
     try:
         return {"stock": stock, "forced": forced, "continue_after_choice": continue_after_choice,
                 "stale_choice": stale_choice, "no_lifespan_no_write": no_lifespan_no_write, "chooser": chooser,
-                "many_starters": many_starters}[a.mode](a)
+                "many_starters": many_starters, "save": save}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

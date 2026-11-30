@@ -2632,7 +2632,9 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `chooser` (the converted 1.5 pack: the list opens on Agumon with Agumon, Gabumon, guilmon, renamon, veemon, wormmon;
   four Downs and X start the game with Veemon, Spit Fire in slot 0) [run 2026-11-30, port 17900]; `many_starters`
   (nine starters: the list scrolls, the ninth is chosen) [run 2026-11-30, port 17890]; `forced` and `stock` again
-  with the list in place [run 2026-11-30, ports 17910, 17920].
+  with the list in place [run 2026-11-30, ports 17910, 17920]. `save` (the starter's new game saved with Save Anywhere,
+  relaunched and continued: bound anew, the same `moves[0]`, learned moves, stats and lifetime) [run 2026-11-30, port
+  17930].
 
 ---
 
