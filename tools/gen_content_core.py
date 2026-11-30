@@ -88,6 +88,8 @@ REST = [
     #                                   {u8 id, u8 type, u8 multiplier, u8 flags}, then 4 names of 20 B
     ("VOICE_PENDING", 16, 1),         # Part 3 Phase C (content_voice.cpp): u8 per sound bank (vab 0-9), the slot whose
     #                                   own voice bytes the bank is waiting for; 0 none
+    ("STARTER_STATE", 16, 1),         # Part 4 Phase A (content_starter.cpp): u8 pending, u8 value, u8 list open, u8 cursor,
+    #                                   u8 top row: the new game's chosen first partner
 ]
 
 

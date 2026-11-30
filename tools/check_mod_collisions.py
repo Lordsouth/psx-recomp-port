@@ -77,6 +77,15 @@ ALLOW = {
     # where the override declines (Ruling R15, amended). A replacement that stops reading it loses this entry. Only
     # that word: any other qol patch in tickPlayerMenu is one the override would ignore, so it fails.
     ("function override dw.content:player_menu", "dw.vanilla.qol"): {0x800B95A4},
+    # initializePartner: dw.content's starter_init wrap (content_starter.cpp) puts a chosen pack starter's value in the
+    # type argument and calls the original (func_override_call_original) before writing the starter's move, stats and
+    # lifespan, or declines, so dw.core's table retargets and the longer-life patch inside it always run, in its body.
+    ("function override dw.content:starter_init", "dw.core"): None,
+    ("function override dw.content:starter_init", "dw.vanilla.qol"): None,
+    # newGameStateMachine: dw.content's starter_questions wrap calls the original (func_override_call_original) on
+    # every frame the starter list is shut, so dw.core's retargets inside it run in its body; while the list is open
+    # the stock selection has not been shown, and the original runs again once a starter is chosen.
+    ("function override dw.content:starter_questions", "dw.core"): None,
 }
 
 

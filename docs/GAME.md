@@ -225,6 +225,21 @@ Continue is the same path with exit 9 (`src/main/map.c:3937`), then saved positi
 (`src/main/main.c:3463-3466,3802-3803`). No script op reads `CURRENT_EXIT`, so an arrival section cannot branch on it.
 New game runs section 0xCC with exit 9 (`src/main/main.c:3455`).
 
+**The first partner.** `newGameScene` runs `newGameStateMachine` every frame (`src/main/main.c:3727-3770`,
+`src/shop/script_menu.c:1144-1260`). Its two selections are `showNewGameSelection` (`showMapheadSelection` with 2
+options: `SCRIPT_TEXTBOX_MODE` 2, `SCRIPT_NEXT_STATE_2` 4 for the first and 8 for the second); the answer is the next
+state plus the cursor (`src/main/script_textbox.c:981`), and the second answer alone writes pstat 0xFE (states 8 and
+9). `main` then gives type 3 for pstat 0xFE 0, else 17, to `initializePartner` and `setDigimonRaised`
+(`src/main/main.c:3438-3456`) [code]. Measured on a new game from blank cards: answers (0, 0) give Agumon,
+`moves[0]` 0x2E and Spit Fire learned; (0, 1) give Gabumon, 0x30 and Little Horn
+[run 2026-11-30, `tools/verify_starters.py stock`, port 17750]. Who writes the partner's numbers, by a write trace
+over the same new game: `initializePartner` writes `moves[0..3]` (0x800A4640-0x800A46E0), the vab id and the lifetime
+360 (0x800A45B4) at frame 4609; nothing rewrites those later. The base stats are written by the intro script's
+SET_STAT ops (`scriptInstruction28to3F`, 0x801030DC, `src/main/script_interp.c:1180-1190`) at frame 8309, after
+`initializePartner`, so they are the same for either partner; an earlier write at frame 2714 comes from
+`loadSavegame` (0x80112E94) [run 2026-11-30, port 17750]. Whether anything reads pstat 0xFE after the questions is not
+measured (the read trace's range was not applied).
+
 ### 3.3 MAP container and setup block
 Little-endian. u32 offsets from file start, consumed in order by `loadMap`: setup, n8 x 8bpp TIM, n4 x 4bpp TIM,
 objects (only if n8 or n4 is nonzero), entities, collision. A row's counts must match the file: wrong ones give a

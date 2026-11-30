@@ -14,6 +14,8 @@ import time
 UP, RIGHT, DOWN, LEFT = 0x0010, 0x0020, 0x0040, 0x0080
 TAMER, NPC0 = 0x8015576C, 0x8012F344 + 8          # ENTITY_TABLE[2]: first map NPC
 CURRENT_SCREEN, GAME_STATE, IS_SCRIPT_PAUSED = 0x80134DA8, 0x80134F0A, 0x80134FF4
+SCRIPT_TEXTBOX_MODE, SCRIPT_NEXT_STATE_2 = 0x80135008, 0x80135014   # u8, u16 (include/dw/script.h:266-267)
+NAMING_CURRENT_LETTER = 0x80134F82                    # the naming screen's letter cursor (src/shop/script_menu.c)
 TRI_STATE, MENU_CURSOR, CURRENT_MENU, YES_NO = 0x80134D30, 0x80123E8C, 0x8013504C, 0x801317D8
 GENERAL_BUFFER, MAP_TILE_DATA, MAP_COLLISION = 0x80010000, 0x8014F084, 0x801AF398
 GS_VIEWPOINT, VIEWPORT_DISTANCE, HOUR, CURRENT_FRAME = 0x80185BA8, 0x80134ED4, 0x80134EBC, 0x80134F08
@@ -72,6 +74,46 @@ class Field:
                            "screen %s, script paused %s, frame %s, shot %s)"
                            % (g.partner_type, g.tamer_state, self.gstate(), self.screen(), self.i32(IS_SCRIPT_PAUSED),
                               g.d.frame(), shot))
+
+    def new_game(self, answers=(0, 0)):
+        """Title -> NEW GAME -> in control on the field. Jijimon's two selections (showNewGameSelection,
+        src/shop/script_menu.c:1144-1260: SCRIPT_TEXTBOX_MODE 2, the next state 4 for the first and 8 for the second;
+        the answer is the next state + the cursor, script_textbox.c:981) are answered by index: Down before X for 1.
+        Each naming screen (seen as NAMING_CURRENT_LETTER leaving a planted 0x7F, as verify_bugfixes.jukebox) gets one
+        letter, then START (the cursor to OK) and X, since an empty name is refused (script_menu.c:2849-2852)."""
+        g = self.g
+        free = lambda: (g.partner_type and g.tamer_state == 0 and self.gstate() == 0
+                        and self.screen() != 238 and self.i32(IS_SCRIPT_PAUSED) == 1)
+        t0 = time.time()
+        for _ in range(12):
+            g.route("6:start,150:none")
+        g.advance(120)
+        g.d.write_bytes(bytes([0x7F]), NAMING_CURRENT_LETTER)
+        asked = set()
+        for i in range(1500):
+            mode = g.d.read(SCRIPT_TEXTBOX_MODE, 1)[0]
+            nxt = struct.unpack("<H", g.d.read(SCRIPT_NEXT_STATE_2, 2))[0]
+            if mode == 2 and nxt in (4, 8) and nxt not in asked:
+                asked.add(nxt)
+                g.advance(30)
+                if answers[0 if nxt == 4 else 1]:
+                    g.route("6:down,20:none")
+            if g.d.read(NAMING_CURRENT_LETTER, 1)[0] != 0x7F:
+                g.advance(30)
+                g.route("6:cross,20:none,6:start,20:none,6:cross,40:none")
+                g.d.write_bytes(bytes([0x7F]), NAMING_CURRENT_LETTER)
+                continue
+            g.route("6:cross,30:none")
+            if free() and i % 5 == 0:
+                g.advance(120)
+                if free():
+                    print("TIMING new game %.1f s (%d crosses), answers %s, asked %s"
+                          % (time.time() - t0, i + 1, answers, sorted(asked)), flush=True)
+                    return
+        shot = self.shot("new_game_stall") or g.artifact_shot(os.path.join(tempfile.gettempdir(), "new_game_stall.png"))
+        raise RuntimeError("never reached the world from NEW GAME (partner_type %s, tamer_state %s, game state %s, "
+                           "screen %s, asked %s, shot %s)" % (g.partner_type, g.tamer_state, self.gstate(),
+                                                              self.screen(), sorted(asked), shot))
 
     @property
     def species(self):
