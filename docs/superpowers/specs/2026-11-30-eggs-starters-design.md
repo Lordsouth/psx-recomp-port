@@ -148,3 +148,25 @@ egg (the box past four, the hatch, its stats, save and Continue); a rebirth with
 
 The list box's look and size within the game's UI style; how the egg box scrolls; error texts; whether starting
 stats with no `stats` table need any write at all (Phase A measures what a new game gives).
+
+## Phase C amendments (2026-12-01, recon of TAMA.TIM / TAMA.TMD in both images)
+
+- **What an egg's look is** [M, both images]: TAMA.TIM is one 4-bit picture, 256 x 80 px at VRAM (576, 256), CLUT
+  16 x 16 at (128, 488). The egg models' art is u 0-95, v 0-79, shared by all four shapes; each shape's TMD objects use
+  CLUT row 488 + shape (CBA 0x7A08 + 0x40 * shape, TSB 0x19), so a stock egg's colours are its palette. The box icons
+  are four 32 x 32 pictures at u 96-223, v 0-31 (`EGG_ICONS`), drawn with CLUT rows 492 + i. 1.5's TAMA.TMD is the
+  stock file; its TAMA.TIM grows to 256 x 144 px with 32-colour CLUT rows: textures 4-7 are the second 16 colours of rows
+  0-3 (dark blue, green, olive and white, red: Chicomon, Leafmon, Pabumon, Jyarimon) over the same art, and four new
+  32 x 32 icons sit at u 0-127, v 80-111. Which icon goes with which texture is inferred (index t - 4, each drawn with
+  its texture's palette), not read from 1.5's code.
+- **Fields:** `[egg] texture = "<file>.tim"`: a 4-bit TIM, one 16-colour CLUT row, image 96 x 80 px (24 x 80
+  halfwords): the egg's art and palette while it hatches. `[egg] icon = "<file>.tim"`: a 4-bit TIM, one 16-colour CLUT
+  row, image 32 x 32 px: its box icon. Files only (no stock keys); anything else refuses the folder with the reason.
+  Omitted: its shape's stock art, palette and icon.
+- **Tint is dropped:** 1.5's eight tints are all neutral (0x80), and a palette recolours fully.
+- **VRAM:** an icon is written every frame it is drawn into the window slot k (pixels (576 + 8k, 336), CLUT (608,
+  336 + k)), inside the block INTERNALS 3.6 proves is menu scratch (x 576-650, y 256-435); the hatching egg's texture is
+  written once its pick is final (the rebirth's start, `DOOA_getSequenceState`'s first call, after TAMA.TIM's load in
+  the dissolve) over TAMA's own art (576, 256) and its shape's CLUT row (128, 488 + shape), which every rebirth reloads.
+- **The converter (`converter_version` 6):** each new egg's texture t >= 4 gives `texture.tim` (1.5's art u 0-95,
+  v 0-79, CLUT row t - 4 colours 16-31) and `icon.tim` (u 32 (t - 4), v 80, 32 x 32, the same palette).
