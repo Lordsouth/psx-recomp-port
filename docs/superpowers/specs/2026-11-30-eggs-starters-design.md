@@ -115,6 +115,28 @@ the converted pack, on the stock game, beside the stock ones: nothing stock is r
   the table is found by its checks in the egg overlay (blob offset 0x78B0 on the known image) and checked (count 1-19, its first four the stock babies,
   every other type a converted species).
 
+## Phase B amendments (2026-12-01, recon of the decomp and the manifests)
+
+- **Two routes, two pickers** [code]: a natural death opens DOO2's egg box (`DOO2_openEggBox` 0x8007189C,
+  `DOO2_tickEggInput` 0x80071934, `DOO2_renderEggIcons` 0x800708B0; four icons from `EGG_ICONS` 0x80134BA0, CLUT row
+  492 + i); out of lives, `DOOA_getSequenceState` (0x80084810) picks `eggSlot = rand() % 4` and no box opens. Both
+  hatch `REINCARNATE_BABY_TYPE[eggSlot]` (main executable data 0x80134BAC, no patch, no owner), read at the moment of
+  each of the three hatch calls, and `eggSlot` also picks the 3D egg (TAMA.TMD objects `eggSlot * 6 + i`).
+- **How a pack egg hatches:** `eggSlot` stays an egg shape (0-3) for the visuals; when a pack egg is picked, its baby
+  (bound by key) is written into `REINCARNATE_BABY_TYPE[shape]` for the rebirth, the other three rows set to stock's.
+  The table is written back to stock right after `initializeReincarnatedPartner`, so outside a rebirth it is always
+  stock. Picks: the box (natural death) lists the four stock eggs then pack eggs by key, four icons at a time,
+  scrolling; out of lives, with pack eggs, one extra guest `rand()` picks among all of them (none without pack eggs).
+- **Hooks:** the three DOO2 functions and `DOOA_getSequenceState` (overlays) are overridden only while a pack egg
+  exists (declining otherwise); `initializeReincarnatedPartner` (0x800A5198) holds dw.core's RAISE retargets and the
+  longer-life patch, so it is a wrap: after the original, a pack baby gets `setReincarnateStats` (0x800A5444) as a
+  guest call with its `stats` or Botamon's (90, 110, 10, 11, 9, 10), which keeps the natural-death inheritance, and its
+  `lifespan` when given; then the table goes back to stock.
+- **Tint moves to Phase C** with the textures: Phase B pack eggs draw their shape's stock icon and egg.
+- **The converter (`converter_version` 5):** finds 1.5's egg table in its egg overlay (LBA 170406, 17 sectors) by its
+  checks (count 1-19 before entries of 8 bytes whose first four types are 1, 15, 29, 43) and gives each other entry's
+  species `[egg] shape = <shape>`.
+
 ## Verification
 
 Offline: `content_check` tests for every field form and refusal; converter determinism and the new rules. In the
