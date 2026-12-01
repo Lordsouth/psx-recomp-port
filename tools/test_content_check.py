@@ -2331,6 +2331,47 @@ class Egg(unittest.TestCase):
     def test_egg_shape_range(self):
         self.assertEqual(self.check("egg = { shape = 4 }"), (1, [self.WHERE + "egg.shape: 4 is out of range 0..3"]))
 
+    def looks(self, egg_toml, files):
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = copy_good(tmp, lambda t: t.replace("egg = false", egg_toml))
+            for rel, b in files.items():
+                with open(os.path.join(pack, "digimon", "example", rel), "wb") as f:
+                    f.write(b)
+            return run(CHECK, "check", tmp)[:2]
+
+    TEXTURE = icon_tim(w=24, h=80)    # 96 x 80 px
+    ICON = icon_tim(w=8, h=32)        # 32 x 32 px
+
+    def test_texture_and_icon_accepted(self):
+        self.assertEqual(self.looks('egg = { texture = "t.tim" }', {"t.tim": self.TEXTURE}), (0, []))
+        self.assertEqual(self.looks('egg = { icon = "i.tim" }', {"i.tim": self.ICON}), (0, []))
+        self.assertEqual(self.looks('egg = { shape = 1, texture = "t.tim", icon = "i.tim" }',
+                                    {"t.tim": self.TEXTURE, "i.tim": self.ICON}), (0, []))
+
+    def test_texture_wrong_size_refused(self):
+        self.assertEqual(self.looks('egg = { texture = "t.tim" }', {"t.tim": icon_tim(w=24, h=64)}),
+                         (1, [self.WHERE + "egg.texture: 't.tim' is not an egg texture (a 96 x 80 4-bit TIM with one "
+                                           "16-colour CLUT row): its image is not 96 x 80 pixels"]))
+
+    def test_icon_two_clut_rows_refused(self):
+        self.assertEqual(self.looks('egg = { icon = "i.tim" }', {"i.tim": icon_tim(w=8, h=32, clut_rows=2)}),
+                         (1, [self.WHERE + "egg.icon: 'i.tim' is not an egg icon (a 32 x 32 4-bit TIM with one "
+                                           "16-colour CLUT row): its CLUT is not one row of 16 colours"]))
+
+    def test_icon_truncated_refused(self):
+        self.assertEqual(self.looks('egg = { icon = "i.tim" }', {"i.tim": self.ICON[:-10]}),
+                         (1, [self.WHERE + "egg.icon: 'i.tim' is not an egg icon (a 32 x 32 4-bit TIM with one "
+                                           "16-colour CLUT row): the file ends inside its image"]))
+
+    def test_egg_texture_stock_key_refused(self):
+        self.assertEqual(self.looks('egg = { texture = "stock:texture/agumon" }', {}),
+                         (1, [self.WHERE + "egg.texture: 'stock:texture/agumon' must be a file in this folder (no "
+                                           "stock key)"]))
+
+    def test_egg_icon_missing_file_refused(self):
+        self.assertEqual(self.looks('egg = { icon = "i.tim" }', {}),
+                         (1, [self.WHERE + "egg.icon: 'i.tim' is not in this folder"]))
+
 
 class VoiceField(unittest.TestCase):
     """A Digimon's own voice (docs/CONTENT.md, "[voice]"): battle and field chunks within the game's limits."""

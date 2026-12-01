@@ -326,6 +326,15 @@ void check_asset(const char* name, const ContentValue& v, const ContentValue* da
         if (!why.empty())
             problems.push_back({pack, path, field, quoted(rel) + " is not a chart icon (a 16 x 16 4-bit TIM with one "
                                                                  "16-colour CLUT row): " + why});
+    } else if (!std::strcmp(name, "egg.texture") || !std::strcmp(name, "egg.icon")) {  /* content_egg.h */
+        const bool tex = name[4] == 't';
+        const std::vector<uint8_t> b =
+            content_file_head(dir / fs::u8path(rel), tex ? CONTENT_EGG_TEXTURE_TIM : CONTENT_EGG_ICON_TIM);
+        const std::string why = content_tim4_problem(b.data(), b.size(), tex ? 96 : 32, tex ? 80 : 32);
+        if (!why.empty())
+            problems.push_back({pack, path, field, quoted(rel) + (tex ? " is not an egg texture (a 96 x 80"
+                                                                      : " is not an egg icon (a 32 x 32") +
+                                                       " 4-bit TIM with one 16-colour CLUT row): " + why});
     }
 }
 
@@ -384,6 +393,14 @@ void check_assets(const ContentValue& data, const fs::path& dir, const std::stri
     if (chart != data.as_table().end() && chart->second.is_table() && chart->second.as_table().count("icon"))
         check_asset("chart.icon", chart->second.as_table().at("icon"), &data, dir, pack, path, "chart.icon", problems,
                     warnings);
+    const auto egg = data.as_table().find("egg");
+    if (egg != data.as_table().end() && egg->second.is_table())
+        for (const char* f : {"texture", "icon"})
+            if (egg->second.as_table().count(f)) {
+                const std::string name = std::string("egg.") + f;
+                check_asset(name.c_str(), egg->second.as_table().at(f), &data, dir, pack, path, name, problems,
+                            warnings);
+            }
 }
 
 /* A [finisher] table on a Digimon's fields f (entry key: a stock Digimon's own finisher is its default): resolved

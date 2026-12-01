@@ -114,21 +114,31 @@ bool content_tim4(const std::vector<uint8_t>& b, ContentTim* t) {
     return true;
 }
 
-std::vector<uint8_t> content_icon_file_head(const fs::path& file) {
+std::vector<uint8_t> content_file_head(const fs::path& file, size_t max) {
     std::ifstream in(file, std::ios::binary);
-    std::vector<uint8_t> head(CONTENT_ICON_TIM_SIZE);
+    std::vector<uint8_t> head(max);
     in.read((char*)head.data(), (std::streamsize)head.size());
     head.resize(in ? head.size() : (size_t)std::max<std::streamsize>(0, in.gcount()));
     return head;
 }
 
-std::string content_icon_problem(const uint8_t* b, size_t n) {
+std::vector<uint8_t> content_icon_file_head(const fs::path& file) {
+    return content_file_head(file, CONTENT_ICON_TIM_SIZE);
+}
+
+std::string content_tim4_problem(const uint8_t* b, size_t n, uint32_t w_px, uint32_t h_px) {
+    const uint32_t bytes = w_px * h_px / 2;
     if (u32(b, n, 0) != 0x10) return "not a TIM file";
     if (u32(b, n, 4) != 8) return "not a 4-bit TIM with a CLUT";
     if (u32(b, n, 8) != 12 + 32 || u16(b, n, 16) != 16 || u16(b, n, 18) != 1) return "its CLUT is not one row of 16 colours";
-    if (u32(b, n, 52) != 12 + 128 || u16(b, n, 60) != 4 || u16(b, n, 62) != 16) return "its image is not 16 x 16 pixels";
-    if (n < CONTENT_ICON_TIM_SIZE) return "the file ends inside its image";
+    if (u32(b, n, 52) != 12 + bytes || u16(b, n, 60) != w_px / 4 || u16(b, n, 62) != h_px)
+        return "its image is not " + std::to_string(w_px) + " x " + std::to_string(h_px) + " pixels";
+    if (n < 64 + (size_t)bytes) return "the file ends inside its image";
     return "";
+}
+
+std::string content_icon_problem(const uint8_t* b, size_t n) {
+    return content_tim4_problem(b, n, 16, 16);
 }
 
 std::vector<uint8_t> content_icon_tim(const uint16_t clut[16], const uint8_t px[256]) {

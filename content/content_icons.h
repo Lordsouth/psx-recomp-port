@@ -15,6 +15,8 @@
 #include <vector>
 
 #define CONTENT_ICON_TIM_SIZE 192  /* 8 header + 12 + 32 CLUT + 12 + 128 image bytes */
+#define CONTENT_EGG_TEXTURE_TIM (8 + 12 + 32 + 12 + 96 * 80 / 2)  /* an [egg] texture: 96 x 80 px, 3,904 B */
+#define CONTENT_EGG_ICON_TIM (8 + 12 + 32 + 12 + 32 * 32 / 2)     /* an [egg] icon: 32 x 32 px, 576 B */
 #define CONTENT_TIM_MAX_W 1024     /* a TIM block fits VRAM: at most 1024 halfwords wide */
 #define CONTENT_TIM_MAX_H 512      /* and 512 rows (CLUT rows too) */
 
@@ -27,14 +29,20 @@ struct ContentTim {
  * 1-1024 halfwords by 1-512 rows and both lie inside b. Sizes are worked in 64 bits, so no header can wrap them. */
 bool content_tim4(const std::vector<uint8_t>& b, ContentTim* t);
 
-/* Why bytes are not a chart icon file, or "": a TIM, 4-bit with a CLUT, the CLUT one row of 16 colours, the image
- * 16 x 16 pixels. Bytes past the image are ignored. */
+/* Why bytes are not a small 4-bit TIM of w x h pixels, or "": a TIM, 4-bit with a CLUT, the CLUT one row of 16
+ * colours, the image w x h pixels (w a multiple of 4). Bytes past the image are ignored. */
+std::string content_tim4_problem(const uint8_t* b, size_t n, uint32_t w_px, uint32_t h_px);
+
+/* content_tim4_problem for a chart icon: 16 x 16 pixels. */
 std::string content_icon_problem(const uint8_t* b, size_t n);
 
 /* The head of a chart icon file: its first CONTENT_ICON_TIM_SIZE bytes, fewer when the file is shorter or cannot be
  * read. Never reads more, whatever the file's size (a pack file is untrusted). The loader and content_icon_build both
  * read icon files through it. */
 std::vector<uint8_t> content_icon_file_head(const std::filesystem::path& file);
+
+/* A file's first `max` bytes, fewer when it is shorter or cannot be read; never more (a pack file is untrusted). */
+std::vector<uint8_t> content_file_head(const std::filesystem::path& file, size_t max);
 
 /* A chart icon TIM from 16 BGR555 colours and 256 pixel indexes (row by row). */
 std::vector<uint8_t> content_icon_tim(const uint16_t clut[16], const uint8_t px[256]);

@@ -277,6 +277,11 @@ constexpr ContentField EGG[] = {
     I("shape", false, 0, 3, "the stock egg model it is drawn as (TAMA.TMD objects shape * 6 + i, src/dooa/dooa.c:1183; 0 "
                             "Botamon's, 1 Punimon's, 2 Poyomon's, 3 Yuramon's) and its egg box icon (EGG_ICONS[shape]); "
                             "omitted: 0"),
+    A("texture", false, nullptr, ".tim", "port-defined: its 3D egg's art and palette while it hatches, a 96 x 80 "
+                                         "4-bit TIM with one 16-colour CLUT row written over TAMA.TIM's art (u 0-95, "
+                                         "v 0-79) and its shape's CLUT row (content_egg.h); omitted: its shape's"),
+    A("icon", false, nullptr, ".tim", "port-defined: its egg box icon, a 32 x 32 4-bit TIM with one 16-colour CLUT "
+                                      "row (content_egg.h); omitted: its shape's stock icon"),
 };
 constexpr ContentField CHART[] = {
     A("icon", false, "texture", ".tim", "port-defined: its chart icon (content_chart.h)"),
@@ -497,6 +502,7 @@ void check_value(Ctx& c, const ContentField& f, const Value& v, const std::strin
         if (!v.is_string()) return c.add(where, f.fields ? "expected text in quotes or a table" : "expected text in quotes");
         const std::string& s = v.as_string().str;
         if (s.compare(0, 6, "stock:") == 0) {
+            if (!f.ref) return c.add(where, quoted(s) + " must be a file in this folder (no stock key)");
             if (s.size() > CONTENT_KEY_MAX) return c.add(where, too_long(CONTENT_KEY_MAX));
             if (!is_key(s, f.ref)) c.add(where, quoted(s) + " is not a stock " + f.ref + " key (stock:" + f.ref + "/<name>)");
             return;
