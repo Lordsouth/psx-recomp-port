@@ -662,6 +662,36 @@ the box `1A` draws in; `1A` alone has no box [inferred]. 496 of the 625 stock se
 (stock decode). A section started by talking also queues a mutual look-at on that first pause, unless trigger 44 is set
 (`src/main/script_interp.c:2740-2750`). That turn can be the exact half turn of 4.6, so keep `4A FF` out of a talk.
 
+### 4.11 Jijimon's house
+- **Rows** [disc, code]: 218 = ROOM08, the small house (script 178); 205 = ROOM10, the grown house's front (165); 206 =
+  ROOM11, its back (166). The town door (script 162 section 0x34) warps to 205 once trigger 220 (Angemon) or 214
+  (Monzaemon) is set or prosperity (pstat 1) reaches 50, else to 218. Section ids of their scripts: 178: FE 36 5 6 7
+  14 47 48 49 55 52 53 54 56 33; 165: FE 36 5 6 14 47 48 49 55 7 33; 166: FE 3C 5 6 7.
+- **Records** (5.2): ROOM08 4 (Jijimon s5, Tokomon s6, Botamon s7 at (-496, 0, 228), Airdramon s8, the last placed
+  by no script), ROOM10 3 (Jijimon s5, Angemon s6 once recruited, Tokomon s7), ROOM11 4 (Botamon s5 at (-386, 0, 217),
+  Monzaemon s6, Airdramon s7, Jijimon s8). The Airdramon scene (166 section 0x3C) runs `UNLOAD_ENTITY 5`,
+  `UNLOAD_DIGIMON 1` and places Jijimon in slot 3. Botamon's talk (178 section 7) gives one of three random tips at
+  prosperity 3 or more, else a care lecture; in ROOM11 (166 section 5) one line.
+- **A served row script works** [run 2026-12-01, `tools/verify_house.py trampolines`, `off`]: only a row's `FB` sets
+  `CURRENT_SCRIPT_ID` (`script_interp.c:2844`); `JUMP_TO_FILE`, its `_AND_LINK` and `JUMP_RETURN` work by
+  `ACTIVE_MAP_SCRIPT` and leave it alone; arrival (type 3) and a deferred section (type 4) call `getScript` on it
+  (`:2697-2715`). With each house row's script id served as `JUMP_TO_FILE` trampolines, every talk opened the stock
+  section's box from the stock script, the same first box as without, in 37-81 frames either way.
+- **A talk** is the tamer's collision with the NPC and a fresh confirm while no script runs (`checkMapInteraction`,
+  `src/main/tamer.c:659-680`); the partner's collision (10) wins; collision skips an NPC not on screen (5.1). A tamer
+  set beside an NPC does not collide, one walking into it does; `TALKED_TO_ENTITY` (0x80134C9C) is slot + 2. Moving an
+  entity needs anim.loc (+0x10, << 15) as well as posData's location, which each frame's root motion rewrites from it
+  [run 2026-12-01].
+- **Flights and trips** [code]: routine 10 is `tickBirdraTransport` (`script_menu.c:987-1045`), listing the
+  destinations whose trigger is set (`BIRDRA_TRANSPORT_TARGETS` 0x8013024C: GCAN03 221, GIAS01 190, KODA00 188, FRZL06
+  351, MIST05 147, BETL01 210); a pick runs MAPHEAD section 0x4E3, whose lines name speaker 5. Whamon's trips are
+  `WARP_TO 152 1 255` and `WARP_TO 142 2 61` (162 section 0x37), behind `IF trigger 224 clear`. Recruit flags are
+  trigger 200 + species: Birdramon 21 (221), Whamon 24 (224).
+- **Text the port writes** [run 2026-12-01, `verify_house.py advice`]: the font has no slash (it draws the
+  missing-glyph mark, shown as ?); a space after `.` `:` `,` draws at that glyph's width, so it reads run together
+  unless doubled. `TEXTBOX_LINES_BUFFER` holds the next page ahead of the one on screen (page 1 shown while the buffer
+  held page 2), so a test reads a served script's text from its bytecode.
+
 ## 5. Entities and NPCs
 ### 5.1 Slots and layouts
 `ENTITY_TABLE` 0x8012F344 is 10 pointers, NULL until filled: 0 tamer (`TAMER_ENTITY` 0x8015576C, 0x3C bytes), 1 partner

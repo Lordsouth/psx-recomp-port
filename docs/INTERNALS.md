@@ -2739,6 +2739,40 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `looks_lives` (as `looks`, out of lives, no box: the same VRAM reads, the banded egg on screen) [run 2026-12-01, port
   18720]; every mode again [run 2026-12-01, ports 18730-18840].
 
+#### Part 5 Phase A: Jijimon's house, the guide
+
+- **What.** The package `dw.house` (feature `house`, on by default, `conflicts` with `dw.1_5/dw15`; generator
+  `tools/gen_house.py`, plugin `dw_house.cpp`) puts an evolution guide in Botamon's spot in Jijimon's house (the small
+  house, row 218, and the grown house's back room, 206). Spec: `docs/superpowers/specs/2026-12-01-house-guide-transport-
+  design.md`.
+- **Trampolines.** The package's three patches are each house row's MAPHEAD `FB` script operand (178 -> 237, 165 ->
+  238, 166 -> 239). The plugin filters `getScript` (0x80106218, as `dw_newmaps.c` does, under its own plugin name) and
+  serves those ids: a section table with every stock section id (`dw_house_sections.inc`, read from the disc by the
+  generator), each body `JUMP_TO_FILE <stock script> <section>`, so no stock bytecode is copied or moved (GAME.md
+  4.11). In 237 and 239 the Botamon record's section (7, 5) is the guide's menu instead.
+- **The menu**: `1B <his scriptId>`, a greeting, a three-row `SET_SELECTION`: "How will my partner evolve?" is
+  `JUMP_TO_FILE 240 0`, "Any tips?" `JUMP_TO_FILE <stock> <his scriptId>` (his own talk), "Bye." ends; Triangle is Bye.
+- **The advice** is script 240, built at every load (an active 240 is rebuilt too): `dw_evo_model` (the chooser the
+  game runs) with evoguide's hidden rule; the partner's level, each target's groups met of 4 and each group's need
+  against the partner's value, the timer and the pick; an Ultimate, no targets and a Fresh have their own lines. Text:
+  fullwidth Shift-JIS for the font's glyphs, "of" for the missing slash, a doubled space after `.` `:` `!` `?` `,`;
+  word-wrapped by the glyph widths into rows of at most 236 px, three rows a box; past 0x4000 - 0x600 B of script a
+  last box says there are more.
+- **The guide's species**: the first Digimon by key with `guide = true`, found at activation (`dw_content.cpp`
+  `g_guide_key`). At each map load (`ov_map_loaded`, before the row section's setup ops) in row 218 with script 237 or
+  row 206 with 239, the key is bound (slots rotate) and `content_assets_house_place(1, value)` maps Botamon's type in
+  the records and in `scriptLoadModel`, `scriptSetDigimon` and `scriptUnloadModel` (a new override, guard words
+  27BDFFE8 AFBF0010 00003021 00001821), kept apart from the debug place; elsewhere it is cleared. The converter (v7)
+  marks 1.5's 240. Not driven by a test: the Airdramon scene with a pack guide (its story conditions); its
+  `UNLOAD_DIGIMON 1` takes the same override as the load and set.
+- **Tests** (`tools/verify_house.py`): `trampolines` and `off` (every reachable stock talk, the stock script active,
+  the first boxes equal, the exit cell; Jijimon in the grown house's front room is skipped: the harness cannot walk
+  into him there, and his talk ran through its trampoline when walked up to); `guide` (greeting, menu, advice is 240,
+  tips are the stock script, Bye ends, both rooms); `advice` (read from script 240's bytecode; a Rookie, a Champion and
+  an Ultimate; each of evoguide's targets has its met count; the pick); `renamon` (the 1.5 pack's Renamon is the guide
+  in both rooms: a pack slot, his model loaded, his menu, his advice; 83,912 B of heap free in 218). [run 2026-12-01,
+  ports 19070-19270.]
+
 ---
 
 ## 4. Mod packages
