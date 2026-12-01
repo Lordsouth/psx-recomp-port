@@ -1,5 +1,6 @@
 /* A rebirth's egg (content_egg.h). */
 #include "content_egg.h"
+#include "content_icons.h"
 #include "content_slots.h"
 
 #include "cpu_state.h"
@@ -14,6 +15,7 @@ extern "C" {
 }
 
 #include <cstdio>
+#include <filesystem>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -40,7 +42,14 @@ constexpr int16_t BOTAMON_STATS[6] = {90, 110, 10, 11, 9, 10};  /* hp, mp, off, 
 /* The egg box (DOO2_REL.BIN; GAME.md 8.8), while pack eggs exist: every egg, four icons at a time. */
 constexpr uint32_t UI_BOX_STATE3 = 0x8013D390u + 3 * 0x24 + 0x12;  /* UI_BOX_DATA[3].state (include/dw/ui.h) */
 constexpr uint32_t BOX_CLOSE_RECT = 0x80134BA4u;                   /* MAIN_D_80134BA4, the RECT the box closes to */
-constexpr uint32_t ICON_SPRITE = 0x80071A9Cu, CURSOR_SPRITE = 0x80071AC0u;  /* GsSPRITE: x +4, u +0xE, cy +0x12 */
+constexpr uint32_t ICON_SPRITE = 0x80071A9Cu, CURSOR_SPRITE = 0x80071AC0u;  /* GsSPRITE: x +4, u +0xE, v +0xF,
+                                                                               cx +0x10, cy +0x12 */
+/* A pack egg's looks in VRAM (docs/CONTENT.md "egg"). Icon slot s (0-3, the egg's index mod 4): pixels (576 + 8s, 336)
+ * 8 x 32, CLUT (608, 336 + s), inside the block x 576-650, y 256-435 that is the menu's scratch (INTERNALS 3.6; 1.5's
+ * own TAMA.TIM reaches y 399), drawn as u 32s, v 80 of the icon sprite's tpage (576, 256). The hatching egg's texture:
+ * TAMA's art (576, 256) 24 x 80 and its shape's CLUT row (128, 488 + shape), which every rebirth's TAMA.TIM reloads. */
+constexpr uint32_t ICON_SLOT_X = 576, ICON_SLOT_Y = 336, ICON_CLUT_X = 608, TAMA_X = 576, TAMA_Y = 256;
+constexpr uint32_t TAMA_CLUT_X = 128, TAMA_CLUT_Y = 488;
 constexpr uint32_t EGG_ICONS = 0x80134BA0u;                        /* u8[4]: each stock egg's icon */
 constexpr uint32_t ACTIVE_OT = 0x80134ED0u;                        /* ACTIVE_ORDERING_TABLE (GsOT*) */
 constexpr uint32_t GS_SORT_SPRITE = 0x80096F90u, REMOVE_BOX = 0x800C31FCu;
@@ -55,6 +64,10 @@ constexpr int NAME_V = 0xC0, NAME_W = 120, NAME_X = 100 - 160, NAME_Y = 111 - 12
 const StockCatalog* g_stock;
 std::vector<std::string> g_eggs;   /* the pack eggs by key (the registry is immutable for the session) */
 std::vector<int> g_shapes;         /* each one's egg shape */
+struct EggLook {                   /* a pack egg's texture and icon, read at activation (empty when it has none) */
+    std::vector<uint16_t> tex_px, tex_clut, icon_px, icon_clut;
+};
+std::vector<EggLook> g_looks;      /* one per pack egg */
 
 void log_error(const std::string& s) {
     std::printf("dw.content: ERROR: %s\n", s.c_str());
@@ -104,6 +117,7 @@ bool apply_pick(uint32_t index) {
     psx_mod_write_byte(ST + 2, 1);
     psx_mod_write_byte(ST + 3, (uint8_t)v);
     psx_mod_write_byte(ST + 4, (uint8_t)shape);
+    psx_mod_write_byte(ST + 8, (uint8_t)(index - 4));  /* which pack egg: its texture at the rebirth's start */
     psx_mod_counter_add("content.egg.picked", 1);
     return true;
 }
@@ -203,12 +217,27 @@ int ov_icons(struct CPUState* cpu) try {
     const int n = n_eggs(), cur = psx_mod_read_byte(ST + 6), top = psx_mod_read_byte(ST + 7);
     const uint32_t ot = psx_mod_read_word(ACTIVE_OT);
     for (int k = 0; k < 4 && top + k < n; ++k) {
-        const int shape = shape_of(top + k);
+        const int idx = top + k, shape = shape_of(idx);
+        const EggLook* look = idx >= 4 && !g_looks[(size_t)idx - 4].icon_px.empty() ? &g_looks[(size_t)idx - 4] : nullptr;
         psx_mod_write_half(ICON_SPRITE + 4, (uint16_t)(k * 36 - 54));
-        psx_mod_write_byte(ICON_SPRITE + 0xE, (uint8_t)(psx_mod_read_byte(EGG_ICONS + (uint32_t)shape) * 32 + 96));
-        psx_mod_write_half(ICON_SPRITE + 0x12, (uint16_t)(492 + shape));
+        if (look) {  /* written every frame it is drawn: a savestate or another menu's use of the block cannot stale it */
+            const uint32_t s = (uint32_t)idx % 4;
+            psx_mod_vram_write(ICON_SLOT_X + 8 * s, ICON_SLOT_Y, 8, 32, look->icon_px.data());
+            psx_mod_vram_write(ICON_CLUT_X, ICON_SLOT_Y + s, 16, 1, look->icon_clut.data());
+            psx_mod_write_byte(ICON_SPRITE + 0xE, (uint8_t)(32 * s));
+            psx_mod_write_byte(ICON_SPRITE + 0xF, (uint8_t)(ICON_SLOT_Y - TAMA_Y));
+            psx_mod_write_half(ICON_SPRITE + 0x10, (uint16_t)ICON_CLUT_X);
+            psx_mod_write_half(ICON_SPRITE + 0x12, (uint16_t)(ICON_SLOT_Y + s));
+        } else {
+            psx_mod_write_byte(ICON_SPRITE + 0xE, (uint8_t)(psx_mod_read_byte(EGG_ICONS + (uint32_t)shape) * 32 + 96));
+            psx_mod_write_byte(ICON_SPRITE + 0xF, 0);
+            psx_mod_write_half(ICON_SPRITE + 0x10, (uint16_t)TAMA_CLUT_X);
+            psx_mod_write_half(ICON_SPRITE + 0x12, (uint16_t)(492 + shape));
+        }
         g.call(GS_SORT_SPRITE, {(int32_t)ICON_SPRITE, (int32_t)ot, 1});
     }
+    psx_mod_write_byte(ICON_SPRITE + 0xF, 0);  /* stock's v and cx back: a frame drawn by stock finds its sprite */
+    psx_mod_write_half(ICON_SPRITE + 0x10, (uint16_t)TAMA_CLUT_X);
     psx_mod_write_half(CURSOR_SPRITE + 4, (uint16_t)((cur - top) * 36 - 54));
     g.call(GS_SORT_SPRITE, {(int32_t)CURSOR_SPRITE, (int32_t)ot, 1});
     const uint32_t name = g.scratch + 0x40u;
@@ -237,6 +266,12 @@ int ov_random(struct CPUState* cpu) try {
         const uint32_t r = psx_mod_call_guest(cpu, RAND, cpu->gpr[31], 0, 0, 0, 0);
         apply_pick(r % (uint32_t)(4 + g_eggs.size()));
         psx_mod_counter_add("content.egg.drawn", 1);
+    }
+    /* the pick is final here on both routes, and TAMA.TIM loaded in the dissolve before it: a pack egg's texture */
+    const uint32_t i = psx_mod_read_byte(ST + 8);
+    if (psx_mod_read_byte(ST + 2) == 1 && i < g_looks.size() && !g_looks[i].tex_px.empty()) {
+        psx_mod_vram_write(TAMA_X, TAMA_Y, 24, 80, g_looks[i].tex_px.data());
+        psx_mod_vram_write(TAMA_CLUT_X, TAMA_CLUT_Y + psx_mod_read_byte(ST + 4), 16, 1, g_looks[i].tex_clut.data());
     }
     return 1;
 } catch (...) {
@@ -321,6 +356,7 @@ void content_egg_activate(const StockCatalog* stock, const ContentRegistry* reg)
     g_stock = stock;
     g_eggs.clear();
     g_shapes.clear();
+    g_looks.clear();
     if (!reg) return;
     for (const auto& [key, e] : reg->entries) {  /* by key; stock Digimon made eggs by an override: not yet */
         if (e.pack == "stock" || !e.type || std::strcmp(e.type->type, "digimon")) continue;
@@ -334,6 +370,27 @@ void content_egg_activate(const StockCatalog* stock, const ContentRegistry* reg)
         }
         g_eggs.push_back(key);
         g_shapes.push_back(shape && shape->is_integer() ? (int)shape->as_integer() : 0);
+        EggLook look;  /* the files were checked at load (content_registry.cpp); one that changed since is skipped */
+        const std::string dir = content_asset_folder(*reg, e, "egg");
+        for (const bool tex : {true, false}) {
+            const ContentValue* f = table_field(egg, tex ? "texture" : "icon");
+            if (!f || !f->is_string() || dir.empty()) continue;
+            const uint32_t w = tex ? 96 : 32, h = tex ? 80 : 32;
+            const std::vector<uint8_t> b = content_file_head(
+                std::filesystem::u8path(dir) / std::filesystem::u8path(f->as_string().str),
+                tex ? CONTENT_EGG_TEXTURE_TIM : CONTENT_EGG_ICON_TIM);
+            if (!content_tim4_problem(b.data(), b.size(), w, h).empty()) {
+                log_error(key + "'s egg " + (tex ? "texture" : "icon") + " changed since the packs were checked; its "
+                          "shape's stock one is drawn");
+                continue;
+            }
+            std::vector<uint16_t> clut(16), px(w * h / 4);
+            for (size_t k = 0; k < clut.size(); ++k) clut[k] = (uint16_t)(b[20 + 2 * k] | b[21 + 2 * k] << 8);
+            for (size_t k = 0; k < px.size(); ++k) px[k] = (uint16_t)(b[64 + 2 * k] | b[65 + 2 * k] << 8);
+            (tex ? look.tex_clut : look.icon_clut) = std::move(clut);
+            (tex ? look.tex_px : look.icon_px) = std::move(px);
+        }
+        g_looks.push_back(std::move(look));
     }
 }
 
