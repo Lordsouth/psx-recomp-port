@@ -32,6 +32,7 @@
 #include "content/content_saves.h"
 #include "content/content_slots.h"
 #include "content/content_starter.h"
+#include "content/content_egg.h"
 #include "content/content_text.h"
 
 #include "cpu_state.h"
@@ -807,6 +808,7 @@ void content_activate() {
     content_saves_activate(nullptr, nullptr, nullptr);
     content_finisher_activate(nullptr, nullptr);
     content_starter_activate(nullptr, nullptr);
+    content_egg_activate(nullptr, nullptr);
     g_entries.clear();
     g_edges.clear();
     g_reg = {};
@@ -864,6 +866,7 @@ void content_activate() {
         content_assets_activate(&g_stock, &g_reg);
         content_finisher_activate(&g_stock, &g_reg);
         content_starter_activate(&g_stock, &g_reg);
+        content_egg_activate(&g_stock, &g_reg);
         g_packs_dir = path;
         content_saves_activate(&g_reg, bind_key, plan_log);
         uint8_t folder[32];
@@ -1002,6 +1005,11 @@ void slot_queue_run() {
                    + "\n";
             continue;
         }
+        if (!key.compare(0, 4, "egg ")) {  /* "egg <key>" forces the next rebirth's egg; "egg off" clears */
+            const bool ok = content_egg_force(key.substr(4), &why);
+            out += key + (ok ? std::string(" ok") : " refused: " + why) + "\n";
+            continue;
+        }
         if (!key.compare(0, 6, "place ")) {
             std::istringstream in(key.substr(6));
             std::string from, k;
@@ -1050,6 +1058,13 @@ std::string slot_command(std::istringstream& in) {
         g_slot_queue.push_back("place " + from + (key.empty() ? "" : " " + key));
         return "queued " + std::to_string(g_slot_queue.size()) + "\n";
     }
+    if (verb == "egg") {
+        in >> arg;
+        if (arg.empty()) return "usage: slot egg <key> | egg off\n";
+        std::lock_guard<std::mutex> lock(g_slot_mu);
+        g_slot_queue.push_back("egg " + arg);
+        return "queued " + std::to_string(g_slot_queue.size()) + "\n";
+    }
     if (verb == "starter") {
         in >> arg;
         if (arg.empty()) return "usage: slot starter <key> | starter off\n";
@@ -1064,7 +1079,7 @@ std::string slot_command(std::istringstream& in) {
         return from < g_slot_log.size() ? g_slot_log.substr(from) : std::string();
     }
     if (!verb.empty())
-        return "usage: slot [bind <key>... | place <stock type> <key> | place off | starter <key> | starter off | "
+        return "usage: slot [bind <key>... | place <stock type> <key> | place off | starter <key> | starter off | egg <key> | "
                "log [from]]\n";
     uint32_t bound = 0, reserved = 0;
     for (uint32_t i = 0; i < CONTENT_N_SLOTS; ++i) {

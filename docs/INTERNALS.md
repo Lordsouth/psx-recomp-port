@@ -2640,6 +2640,40 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   relaunched and continued: bound anew, the same `moves[0]`, learned moves, stats and lifetime) [run 2026-11-30, port
   17930].
 
+#### Part 4 Phase B: eggs
+
+- **What.** `content/content_egg.{h,cpp}`: a rebirth can hatch a pack Digimon marked `egg` (CONTENT.md), beside the
+  four stock eggs. The arena's `EGG_STATE` (+0 forced, +1 forced index, +2 pending, +3 the baby's value, +4 its shape;
+  +5-7 the egg box) holds the pick, so savestates carry it.
+- **The pick** (GAME.md 8.8: a natural death opens the egg box; out of lives `DOOA_getSequenceState` picks
+  `rand() % 4`; both then hatch `REINCARNATE_BABY_TYPE[eggSlot]`). `eggSlot` stays an egg shape (0-3) for the visuals.
+  Egg `index` (0-3 the stock eggs, then the pack eggs by key): a stock egg sets `eggSlot`; a pack egg binds its key
+  (`dw_content_bind_key`), holds a slot reference until its rebirth has run, writes its value into its shape's row of
+  the table (the other rows stock) and sets `eggSlot` to its shape. A key that cannot be bound, or an index past the
+  list, leaves the stock pick (`content.egg.stale`, ERROR line).
+- **Hooks** (guard words checked unique over every `*_REL.BIN` at their addresses; no patch in the overlays):
+  - `egg_random` (`DOOA_getSequenceState`, DOOA_REL 0x80084810): only its first call (`isInitialized` 0, the
+    rebirth's start, after any egg box and before `loadVLALL`, the first of the three table reads) runs our code,
+    after the original: a forced egg (`content slot egg <key>`) is applied, else out of lives with pack eggs one more
+    guest `rand()` picks among all eggs. With no pack egg nothing is drawn or written. The ~180 frame queries decline;
+  - `egg_rebirth` (wrap of `initializeReincarnatedPartner` 0x800A5198, which holds dw.core's RAISE retargets and the
+    longer-life patch, allow-listed): after the original, a picked pack baby gets `setReincarnateStats` as a guest call
+    with its `stats` leaves or Botamon's 90/110/10/11/9/10 (the natural-death inheritance and `IS_NATURAL_DEATH` stay
+    stock's), its `lifespan` when given, and its slot reference back; then the table is put back to stock,
+    compare-and-write on every rebirth (a no-op on stock; it heals a table a foreign savestate brought);
+  - `egg_open`, `egg_input`, `egg_icons` (the three DOO2 egg-box functions): the egg box, below.
+- **The generator:** `gen_content_core.check_hooked` honours `check_mod_collisions.ALLOW`'s dw.core wraps, one list for
+  both tools (the starter wraps of Phase A had made the next regeneration fail).
+- **Tests** (`tools/verify_eggs.py`, the seed CONTINUEd, a savestate kept on the field; a mode stops once the
+  rebirth's partner is made, before the naming): `stock` (both routes: Poyomon from the box's third egg with its
+  rebirth stats, a stock baby out of lives; the table stock after) [run 2026-12-01, port 18150]; `forced` (a scratch
+  pack's egg of shape 2 forced: its value hatches, drawn as egg 2, its stats with the inheritance, lifetime 400, the
+  table stock after) [run 2026-12-01, port 18170]; `random` (out of lives with pack eggs, three draws: each a valid egg
+  drawn as its shape, the table stock after; that run drew only stock eggs: 15, 1, 1) [run 2026-12-01, port 18180];
+  `stale_egg` (an index past the list: a stock baby, `content.egg.stale` 1) [run 2026-12-01, port 18190]; `no_stats`
+  (an egg with no stats or lifespan under Longer life at 720: Botamon's stats, 720 hours) [run 2026-12-01, port 18200];
+  `stock` again [run 2026-12-01, port 18210].
+
 ---
 
 ## 4. Mod packages

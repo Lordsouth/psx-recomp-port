@@ -11,6 +11,17 @@
           after each, REINCARNATE_BABY_TYPE reads 1, 15, 29, 43. The order of the hooks against voice_evolve (loadVLALL,
           the first of the three reads of the table) is printed for GAME.md.
 
+  A scratch pack (dw.eg, from the test pack's tester: no game data) declares egg1 (`[egg] shape = 2`, stats
+  50/60/7/8/9/10, lifespan 400) and egg2 (`egg = true`, no stats, no lifespan).
+  forced  `content slot egg dw.eg:digimon/egg1` before a natural death (the box picks any egg): egg1 hatches (its bound
+          value), drawn as egg shape 2 (eggSlot), with its stats plus the inheritance and lifetime 400; the table is
+          stock after.
+  random  Out of lives with pack eggs, three draws (the savestate again, waiting a different time each): each baby is
+          one of the four stock babies or a pack egg's value, eggSlot is its shape, the table is stock after.
+  stale_egg  EGG_STATE forced with an index past the list: a stock baby hatches, content.egg.stale 1.
+  no_stats   egg2 forced under Longer life (720 hours): Botamon's stats 90/110/10/11/9/10 plus the inheritance, lifetime
+          720.
+
   py -3.12 tools/verify_eggs.py stock --build <abs build-debug> --seed <abs card dir> --port 18100
 """
 import argparse
@@ -24,7 +35,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from field_drive import PARTNER_LIVES                                                        # noqa: E402
-from verify_content import ROOT, Run                                                         # noqa: E402
+from verify_content import ARENA, L, ROOT, Run, install_packs                                                         # noqa: E402
 
 PARTNER = 0x801557A8
 PARA = 0x80138460                                    # PartnerPara (remainingLifetime +0x48)
@@ -34,6 +45,158 @@ STOCK_BABIES = (1, 15, 29, 43)
 REBIRTH_STATS = {1: (90, 110, 10, 11, 9, 10), 15: (120, 100, 16, 8, 8, 6), 29: (100, 140, 12, 6, 6, 8),
                  43: (100, 120, 8, 8, 8, 8)}         # hp, mp, off, def, speed, brains (partner_impl.c:776-783)
 HOOKS = ("egg_open", "egg_input", "egg_icons", "egg_random", "egg_rebirth")
+
+
+EGG_STATE = ARENA + L["CONTENT_OFF_EGG_STATE"]
+SEQ_EGG_SLOT = 0x80087868 + 0xE                      # DOOA_REINCARNATION_SEQ.eggSlot (include/dw/dooa.h)
+TESTER_TOML = os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml")
+EGG1, EGG2 = "dw.eg:digimon/egg1", "dw.eg:digimon/egg2"
+QOL_LONGER = ('\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n[[feature]]\npackage_id = "dw.vanilla.qol"\n'
+              'id = "longer-life"\nenabled = true\nvalues = { hours = 720 }\n')
+
+
+def make_pack(tmp):
+    root = os.path.join(tmp, "dw.eg")
+    t = open(TESTER_TOML, encoding="utf-8").read()
+    for name, egg, stats, life in (("egg1", "[egg]\nshape = 2\n", (50, 60, 7, 8, 9, 10), 400),
+                                   ("egg2", "egg = true\n", None, None)):
+        d = os.path.join(root, "digimon", name)
+        os.makedirs(d)
+        x = t.replace('name = "Tester"', 'name = "%s"' % name.capitalize()).replace("egg = false\n", "")
+        x = x.replace("lifespan = 360\n", "" if life is None else "lifespan = %d\n" % life)
+        head, rest = x.split("[stats]", 1)
+        rest = rest.split("\n[", 1)[1]
+        stats_toml = "" if stats is None else (
+            "[stats]\nhp = %d\nmp = %d\noff = %d\ndef = %d\nspeed = %d\nbrains = %d\n\n" % stats)
+        table_ = egg.startswith("[")
+        top = head if table_ else head + egg
+        open(os.path.join(d, "digimon.toml"), "w", encoding="utf-8", newline="\n").write(
+            top + (egg + "\n" if table_ else "") + stats_toml + "[" + rest)
+    open(os.path.join(root, "pack.toml"), "w", encoding="utf-8", newline="\n").write(
+        'format = 1\nid = "dw.eg"\nname = "Egg test"\nversion = "1.0.0"\nauthor = "verify_eggs"\n'
+        'content_system = "1.0"\nload_after = []\n')
+    return root
+
+
+def pack_run(a, name, state=""):
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="verify_eggs_")
+    cleanup = install_packs(a, {"dw.eg": make_pack(tmp)})
+    try:
+        r = Run(a, name, state)
+    except BaseException:
+        cleanup()
+        raise
+    r.cleanup = lambda: (cleanup(), shutil.rmtree(tmp, ignore_errors=True))
+    return r
+
+
+def finish(r, label):
+    try:
+        dead = r.alive()
+        r.check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    try:
+        return r.finish(label)
+    finally:
+        r.cleanup()
+
+
+def counter(r, c0, name):
+    return sum(v - c0.get(k, 0) for k, v in r.counters().items() if k.startswith(name))
+
+
+def force(r, key):
+    got = r.cmd("slot egg %s" % key)
+    r.check(got.startswith("queued"), "slot egg %s queued (%s)" % (key, got.strip()))
+    r.g.advance(10)
+
+
+def inherit(base, old, lvl):
+    return tuple(b + o * lvl // 100 for b, o in zip(base, old))
+
+
+def forced(a):
+    r = pack_run(a, "eggs_forced")
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.enter()
+        lvl, old = g.d.read(TAMER_LEVEL, 1)[0], stats_now(g)
+        c0 = r.counters()
+        force(r, EGG1)
+        die(r, False, lambda: g.route("6:cross,30:none"))
+        v = g.partner_type
+        check(v >= 180 and r.cmd("raised %d" % v).strip() == "1" or v >= 180, "egg1 hatched (partner %d)" % v)
+        check(struct.unpack("<h", g.d.read(SEQ_EGG_SLOT, 2))[0] == 2, "drawn as egg shape 2 (eggSlot)")
+        want = inherit((50, 60, 7, 8, 9, 10), old, lvl)
+        check(stats_now(g) == want, "its stats with the inheritance (%s, want %s)" % (stats_now(g), want))
+        life = struct.unpack("<h", g.d.read(PARA + 0x48, 2))[0]
+        check(life == 400, "lifetime 400 (%d)" % life)
+        check(table(g) == STOCK_BABIES, "the table is stock after (%s)" % (table(g),))
+        check(counter(r, c0, "content.egg.hatched") == 1, "content.egg.hatched 1")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "forced")
+
+
+def random_draws(a):
+    r = pack_run(a, "eggs_random")
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.enter()
+        g.savestate("save", 1)
+        seen = []
+        for k in range(3):
+            g.savestate("load", 1)
+            g.advance(37 * (k + 1))
+            die(r, True)
+            v, slot = g.partner_type, struct.unpack("<h", g.d.read(SEQ_EGG_SLOT, 2))[0]
+            seen.append((v, slot))
+            ok = (v in STOCK_BABIES and STOCK_BABIES.index(v) == slot) or (v >= 180 and slot in (0, 2))
+            check(ok, "draw %d: baby %d drawn as egg %d is one of the eggs" % (k, v, slot))
+            check(table(g) == STOCK_BABIES, "draw %d: the table is stock after (%s)" % (k, table(g)))
+        print("MEASURE draws (baby, eggSlot): %s" % seen, flush=True)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "random")
+
+
+def stale_egg(a):
+    r = pack_run(a, "eggs_stale")
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.enter()
+        c0 = r.counters()
+        g.d.write_bytes(bytes([1, 99]), EGG_STATE)
+        die(r, False, lambda: g.route("6:cross,30:none"))
+        check(g.partner_type in STOCK_BABIES, "a stock baby hatched (%d)" % g.partner_type)
+        check(counter(r, c0, "content.egg.stale") == 1, "content.egg.stale 1")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "stale_egg")
+
+
+def no_stats(a):
+    r = pack_run(a, "eggs_no_stats", QOL_LONGER)
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.enter()
+        lvl, old = g.d.read(TAMER_LEVEL, 1)[0], stats_now(g)
+        force(r, EGG2)
+        die(r, False, lambda: g.route("6:cross,30:none"))
+        check(g.partner_type >= 180, "egg2 hatched (%d)" % g.partner_type)
+        want = inherit(REBIRTH_STATS[1], old, lvl)
+        check(stats_now(g) == want, "Botamon's stats with the inheritance (%s, want %s)" % (stats_now(g), want))
+        life = struct.unpack("<h", g.d.read(PARA + 0x48, 2))[0]
+        check(life == 720, "Longer life's 720 hours (%d)" % life)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "no_stats")
 
 
 def stats_now(g):
@@ -139,7 +302,7 @@ def md5(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("stock",))
+    ap.add_argument("mode", choices=("stock", "forced", "random", "stale_egg", "no_stats"))
     ap.add_argument("--port", type=int, default=18100)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -148,7 +311,8 @@ def main():
     state = os.path.join(a.build, "mods", "state.toml")
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
-        return {"stock": stock}[a.mode](a)
+        return {"stock": stock, "forced": forced, "random": random_draws, "stale_egg": stale_egg,
+                "no_stats": no_stats}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

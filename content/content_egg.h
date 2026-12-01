@@ -7,3 +7,14 @@
  * and the table is put back to stock after initializeReincarnatedPartner, whose wrap gives the baby its stats and
  * lifespan. State lives in the arena's EGG_STATE (guest RAM). With no pack egg every hook declines. Emulation thread. */
 #pragma once
+#include "content_registry.h"
+#include "content_stock.h"
+
+#include <string>
+
+/* At activation (dw_content.cpp): the pack eggs by key and their shapes, from the registry (nullptr when inert). */
+void content_egg_activate(const StockCatalog* stock, const ContentRegistry* reg);
+
+/* `content slot egg <key>`: the next rebirth hatches that pack egg, whichever egg is picked; "off" clears it. False,
+ * with *why, for a key that is no pack egg. Emulation thread (the slot queue). */
+bool content_egg_force(const std::string& key, std::string* why);
