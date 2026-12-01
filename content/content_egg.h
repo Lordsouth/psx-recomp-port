@@ -5,7 +5,9 @@
  * 0x80134BAC: 1, 15, 29, 43) and draw egg shape eggSlot. With pack eggs the box lists them after the stock four and the
  * random pick takes them in; a picked pack egg's baby is written into the table's row for its shape for the rebirth,
  * and the table is put back to stock after initializeReincarnatedPartner, whose wrap gives the baby its stats and
- * lifespan. State lives in the arena's EGG_STATE (guest RAM). With no pack egg every hook declines. Emulation thread. */
+ * lifespan. A pack egg's own icon (`[egg] icon`) is drawn in the box from a VRAM slot, and its own texture (`[egg]
+ * texture`) is written over TAMA's art and its shape's CLUT row at the rebirth's start. State lives in the arena's
+ * EGG_STATE (guest RAM). With no pack egg every hook declines. Emulation thread. */
 #pragma once
 #include "content_registry.h"
 #include "content_stock.h"

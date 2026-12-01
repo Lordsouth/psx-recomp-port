@@ -1323,6 +1323,19 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
   `initializeReincarnatedPartner`. `partnerTickDying`'s own 360 (`:674`, state 8, both routes) is written at the
   dissolve's end, before the box (`src/dooa/dooa.c:356-360, 573`). Measured: a lifetime written at `initializeReincarnatedPartner` read
   360 back on the field [run 2026-12-01, port 18280].
+- **The egg's looks** [disc, both images; read with `ETCDAT\TAMA.TIM` and `TAMA.TMD` through ISO9660]. TAMA.TIM is one
+  4-bit picture, 256 x 80 px at VRAM (576, 256), CLUT 16 x 16 at (128, 488), loaded in the dissolve (`dooa.c:536-545`)
+  and nowhere written again before the hatch (every `LoadImage` in DOO2 and DOOA writes x 0, 32 or 48-79). Its u 0-95,
+  v 0-79 is the egg models' art, shared by all four shapes; TAMA.TMD's objects shape * 6 + i use CLUT row 488 + shape
+  (CBA 0x7A08 + 0x40 * shape, TSB 0x19), so a stock egg's colours are its palette. Each shape samples its own part: shape
+  0 v 48-79, shape 1 v 0-63, shape 2 u 64-87, shape 3 u 32-87. The box icons are four 32 x 32 pictures at u 96-223, v
+  0-31 (`EGG_ICONS`), drawn with CLUT rows 492 + i, tpage 0x39 (`DOO2_renderEggIcons`, `src/doo2/doo2.c:333-351`).
+  1.5 keeps the stock TAMA.TMD and grows TAMA.TIM to 256 x 144 px with 32-colour CLUT rows: textures 4-7 are the second
+  16 colours of rows 0-3 over the same art, and its egg box (its overlay's icon loop, 0x80087DFC-0x80087F90) draws a
+  28 x 32 sprite: texture t < 4 the stock icon (u 98, 162, 194: stock's cells less 2 px a side), t >= 4 (i = t - 4)
+  u 28 (i mod 9), v 80 (112 past 8), CLUT (144, 488 + i), the sprite's r, g, b the entry's tint (all eight 0x80) [code,
+  read]. A pack egg's texture and icon written into VRAM drew as written [run 2026-12-01, `tools/verify_eggs.py looks`
+  and `box`, port 18530].
 - Out of lives: `lostAllLives` (`src/main/script_common.c:2456-2534`) forgets ((10-tamerLevel)*2*learned)/100 moves, rounded, at random among ids below 0x3A. `unlearnMove`'s u16 mask clears bits 16-31 of that learned-move word on every call, so one call can wipe several moves (`src/main/utils2.c:519-540`, section 12).
 
 ### 8.9 Evolution

@@ -2489,6 +2489,11 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   sectors, loaded where DOOA loads) by its checks: a u16 count of 4-19, a u16, then 8-byte entries `{u16 baby, u8 shape,
   u8 texture, rgb, pad}` whose first four babies are 1, 15, 29, 43. Each later entry's species gets `[egg] shape`; a type
   not converted or a shape past 3 is an error. Tests: `Dw15Convert` `test_eggs_written`.
+- **Egg looks (Part 4 Phase C, `converter_version = 6`).** An entry's texture t >= 4 (i = t - 4) gives its species
+  `egg_texture.tim` (1.5's TAMA.TIM art u 0-95, v 0-79 with CLUT row i's colours 16-31) and `egg_icon.tim` (the 28 x 32
+  picture 1.5's egg box draws, u 28 (i mod 9), v 80 or 112, centred in 32 x 32 with two transparent columns a side, the
+  same palette), and `[egg] texture` and `icon` naming them. TAMA.TIM is checked (4-bit, CLUT 32 x 16, image 64 x 144
+  halfwords) and read only when an egg has a texture past 3. Tests: `Dw15Convert` `test_egg_looks_written`.
 - **Starters (Part 4 Phase A, `converter_version = 4`).** Each species in 1.5's starter table (0x801F9F60, `{u16
   species, u8 move, u8 anim}`) gets `[starter] move = <stock move key>` in place of `starter = true`; the anim must be
   0x2E + the move's slot in its list, else an error. Tests: `Dw15Convert` `test_starters_written`,
@@ -2703,6 +2708,31 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   pending and the table changed: refilled, `EGG_STATE` zero, the table stock) [run 2026-12-01, port 18400]. After the
   final review's fixes every mode, `verify_starters stock` and `verify_content model_partner` again
   [run 2026-12-01, ports 18410-18500].
+
+#### Part 4 Phase C: egg looks of their own
+
+- **What.** `[egg] texture` and `[egg] icon` (CONTENT.md): a pack egg's 3D egg art and palette, and its box icon. Both
+  are small 4-bit TIMs, checked at load by `content_tim4_problem` (`content_icons.cpp`, the chart icon's check made
+  generic: one 16-colour CLUT row, w x h pixels) from `content_registry.cpp`'s asset check, files only (the schema
+  refuses a `stock:` key where an asset field has no stock type). Read once at activation (`content_egg_activate`,
+  from `content_asset_folder(.., "egg")`, so an override's own folder), host side, per pack egg.
+- **No new hook.** `ov_icons` draws an icon egg from its VRAM slot: slot s = its index mod 4, pixels (576 + 8s, 336)
+  8 x 32 and CLUT (608, 336 + s) written with `psx_mod_vram_write` every frame it is drawn, the sprite at u 32s, v 80,
+  cx 608, cy 336 + s of the same tpage (576, 256); stock eggs get stock's u, v 0, cx 128, cy 492 + shape, and v and cx
+  are put back to stock's after every call. The slots sit in the block x 576-650, y 256-435 the chart already uses as the
+  menu's scratch (3.6, the chart's icon block); during the rebirth TAMA itself fills y 256-335, and 1.5's own TAMA.TIM reaches y 399.
+  `ov_random`, at the rebirth's start (both routes; the pick final; TAMA.TIM loaded in the dissolve before), writes the
+  picked pack egg's texture over TAMA's art (576, 256) 24 x 80 and its shape's CLUT row (128, 488 + shape): nothing in
+  DOO2 or DOOA writes there again before the hatch, and the next rebirth reloads TAMA.TIM. `apply_pick` keeps the pack
+  egg's index in `EGG_STATE` +8 for it (a savestate between the box and the rebirth keeps it).
+- **Tint** is not a field: 1.5's eight tints are all neutral, and a palette recolours fully.
+- **Tests:** `test_content_check.Egg` (each field alone and both; wrong size, two CLUT rows, truncated, a stock key, a
+  missing file refused with the reason); `Dw15Convert.test_egg_looks_written`; `verify_eggs.py looks` (the test
+  pack's egg1 with a texture the test makes, forced: 60 frames into the rebirth TAMA's art and CLUT row 490 are it, and
+  380 frames later, the egg on screen, the CLUT still is; screenshots of the banded egg and of the field after) and
+  `box` (the converted pack: leafmon's icon in slot 2 with its CLUT; a mixed window of three stock eggs and chicomon,
+  each its own icon; chicomon hatched with its egg_texture.tim in TAMA's art and CLUT row 489) [run 2026-12-01, port
+  18530]; `stock` and `forced` again [run 2026-12-01, port 18550].
 
 ---
 

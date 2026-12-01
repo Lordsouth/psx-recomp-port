@@ -134,7 +134,8 @@ game loads it beside `mods/packs/` and every other mod. Nothing from either game
   netplay pack check are as they were before it was ticked.
 - **Digimon World 1.5 itself (`dw.1_5`)** and the toggle cannot both be on: ticking one unticks the other.
 - **Eggs:** 1.5's four new eggs (Chicomon, Leafmon, Pabumon, Jyarimon) get an `[egg]` table with the shape 1.5 draws
-  them as (`converter_version` 5).
+  them as, and their own egg texture and box icon (`egg_texture.tim`, `egg_icon.tim`), cut from 1.5's TAMA.TIM
+  (`converter_version` 6).
 - **Starters:** 1.5's four (Veemon, Wormmon, Renamon, Guilmon) get a `[starter]` table naming the move 1.5 starts them
   with (`converter_version` 4).
 - **Keys** are the 1.5 name, lowercased, with everything but `a-z` and `0-9` removed. Two converted Digimon with the
