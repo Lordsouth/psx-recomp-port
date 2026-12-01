@@ -19,6 +19,8 @@ is driven by standing the tamer 350 units below the NPC, walking north until it 
   renamon      The 1.5 Digimon pack on (the toggle): its Renamon (renamon_240, `guide = true`) stands in Botamon's
                record in rows 218 and 206 (a pack slot, 180 or more); his talk's menu names him (the speaker's row reads
                Renamon) and his advice opens (script 240); the free heap in each room is printed.
+  biyomon      Biyomon (species 163, scriptId 9) stands in row 218 slot 4 at (850, 150) and row 205 slot 3 at (260, 380),
+               her model loaded; the free heap printed; screenshots.
   off          dw.house off: the same rows on their stock script ids, the same talks; each first box equals the one
                `trampolines` kept (except Botamon's, whose tips are random).
 
@@ -472,6 +474,35 @@ def renamon(a):
     return finish(r, "renamon")
 
 
+BIYOMON_AT = {218: (4, 850, 150), 205: (3, 260, 380)}
+
+
+def biyomon(a):
+    r = Run(a, "house_biyomon", "")
+    r.cleanup = getattr(r, "cleanup", lambda: None)
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.enter()
+        for row, (slot, x, z) in BIYOMON_AT.items():
+            g.warp(row, 0)
+            g.advance(90)
+            n = r.f.npc(slot)
+            print("MEASURE row %d slot %d: %s, free heap %d B" % (row, slot, n, r.f.free_heap()), flush=True)
+            check(n and n["type"] == 163 and n["script"] == 9, "row %d: Biyomon in slot %d (%s)" % (row, slot, n))
+            check(n and n["pos"] and abs(n["pos"][0] - x) < 60 and abs(n["pos"][2] - z) < 60,
+                  "row %d: at her spot (%s)" % (row, n and n["pos"]))
+            check(r.f.model(163) is not None, "row %d: her model is loaded" % row)
+            from field_drive import NPC_BASE, NPC_SIZE
+            check(g.d.read(NPC_BASE + NPC_SIZE * slot + 0x35, 1)[0] == 1, "row %d: she is on screen (isOnScreen)" % row)
+            move(g, TAMER, x, z - 250)
+            g.advance(40)
+            r.shot("biyomon_%d" % row)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "biyomon")
+
+
 def rows_walk(r, on):
     g, f, check = r.g, r.f, r.check
     boxes = {}
@@ -555,7 +586,7 @@ def off(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("trampolines", "off", "guide", "advice", "renamon"))
+    ap.add_argument("mode", choices=("trampolines", "off", "guide", "advice", "renamon", "biyomon"))
     ap.add_argument("--dw15", default=None, help="renamon: the 1.5 image (dw15_scratch.DW15_BIN when omitted)")
     ap.add_argument("--port", type=int, default=18900)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
@@ -568,7 +599,7 @@ def main():
     state = os.path.join(a.build, "mods", "state.toml")
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
-        return {"trampolines": trampolines, "off": off, "guide": guide, "advice": advice, "renamon": renamon}[a.mode](a)
+        return {"trampolines": trampolines, "off": off, "guide": guide, "advice": advice, "renamon": renamon, "biyomon": biyomon}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

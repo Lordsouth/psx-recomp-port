@@ -29,6 +29,26 @@ constexpr uint32_t MAP_SCRIPT_PTR = 0x80134FB4u;     /* u8*: the 0x4000 B script
 constexpr uint32_t SCRIPT_BUFFER_SIZE = 0x4000u;
 constexpr uint32_t CURRENT_SCRIPT_ID = 0x80134FC0u;  /* u16: the row's script, set by its FB op */
 constexpr uint16_t ADVICE = 240;                     /* the guide's advice, rebuilt at every load */
+constexpr uint32_t CURRENT_SCREEN_ID = 0x80134FFEu;  /* u16: the row, set by its FB op */
+constexpr uint32_t MAP_DIGIMON_TABLE = 0x8013CB50u;  /* MapDigimonEntity[8], 0xC4 B (src/main/overworld.c:20-43) */
+constexpr uint32_t NPC_ENTITIES = 0x80155828u;       /* NPCEntity[8], 0x68 B (include/dw/entity.h:121-131) */
+constexpr uint8_t BIYOMON = 163, BIYOMON_SECTION = 9; /* the NPC Biyomon; her talk's section, her scriptId */
+
+/* Biyomon's place in the rows she stands in: the record slot (free in the stock file), her position and turn. */
+struct BiyomonAt {
+    uint16_t row, served;
+    uint8_t slot;
+    int16_t x, y, z, rot_y;
+};
+const BiyomonAt k_biyomon[] = {
+    {218, 237, 4, 850, 0, 150, 400},  /* the small house (ROOM08), where 1.5 put her */
+    {205, 238, 3, 260, 0, 380, 0},    /* the grown house's front room (ROOM10) */
+};
+const BiyomonAt* biyomon_here(uint16_t served) {
+    for (const BiyomonAt& b : k_biyomon)
+        if (b.served == served) return &b;
+    return nullptr;
+}
 
 struct HouseRow {
     uint16_t row, stock, served, n;
@@ -140,15 +160,22 @@ uint8_t guide_section(const HouseRow& r) {
     return r.row == 218 ? 7 : r.row == 206 ? 5 : 0;
 }
 
-/* The row's served script: a trampoline per stock section, the guide's menu in place of his. */
+/* The row's served script: a trampoline per stock section, the guide's menu in place of his; where Biyomon stands,
+ * the arrival (FE) places her first (her record is written at the map's load, dw_house_map_loaded). */
 std::vector<uint8_t> row_script(const HouseRow& r) {
     std::vector<uint16_t> ids;
     std::vector<Body> bodies;
     const uint8_t guide = guide_section(r);
+    const BiyomonAt* biyo = biyomon_here(r.served);
     for (uint32_t i = 0; i < r.n; ++i) {
         ids.push_back(r.sections[i]);
         if (guide && r.sections[i] == guide) {
             bodies.push_back(guide_menu(r.stock, guide));
+        } else if (biyo && r.sections[i] == 0xFE) {  /* LOAD_DIGIMON, SET_DIGIMON species slot autotalk (GAME.md 4.6) */
+            Body t;
+            t.add({0x46, BIYOMON, 0x47, BIYOMON, biyo->slot, 0});
+            t.jump_file(r.stock, 0xFE);
+            bodies.push_back(t);
         } else {
             Body t;
             t.jump_file(r.stock, r.sections[i]);
@@ -399,6 +426,36 @@ int house_get_script(struct CPUState* cpu, uint32_t) try {
     return 1;
 }
 }  // namespace
+
+/* At every map load (dw_content.cpp's loadMapCollisionData override, after loadMapDigimon and before the row's setup
+ * ops): in a row where Biyomon stands, with its served script bound, her record is written whole into her slot, the
+ * fields loadMapDigimon (src/main/overworld.c:1025-1084) fills from a file record: the stock NPC defaults with her
+ * species, place, turn and scriptId. A slot past the file's count otherwise holds the room before's record. */
+void dw_house_map_loaded() {
+    const BiyomonAt* b = biyomon_here(psx_mod_read_half(CURRENT_SCRIPT_ID));
+    if (!b || psx_mod_read_half(CURRENT_SCREEN_ID) != b->row) return;
+    const uint32_t m = MAP_DIGIMON_TABLE + 0xC4u * b->slot, n = NPC_ENTITIES + 0x68u * b->slot;
+    for (uint32_t o = 0; o < 0xC4; o += 4) psx_mod_write_word(m + o, 0);
+    psx_mod_write_half(m + 0, BIYOMON);                            /* typeId */
+    psx_mod_write_word(m + 4, (uint32_t)(int32_t)b->x);            /* path.waypoints[0]: her own spot */
+    psx_mod_write_word(m + 8, (uint32_t)(int32_t)b->y);
+    psx_mod_write_word(m + 12, (uint32_t)(int32_t)b->z);
+    for (uint32_t k = 0; k < 8; ++k) psx_mod_write_half(m + 132 + 2 * k, k ? 0xFFFFu : 0u);  /* aiSections 0, -1.. */
+    const int16_t place[7] = {b->x, b->y, b->z, 0, b->rot_y, 0, 1000};  /* pos, rot, trackingRange */
+    for (uint32_t k = 0; k < 7; ++k) psx_mod_write_half(m + 168 + 2 * k, (uint16_t)place[k]);
+    psx_mod_write_byte(m + 188, 1);                                /* followMode, as the stock house NPCs */
+    const int16_t stats[8] = {50, 50, 50, 50};                     /* off, def, speed, brain at +0x38 */
+    for (uint32_t k = 0; k < 4; ++k) psx_mod_write_half(n + 0x38 + 2 * k, (uint16_t)stats[k]);
+    const uint8_t prio[4] = {50, 30, 20, 0}, moves[4] = {46, 51, 53, 255};
+    for (uint32_t k = 0; k < 4; ++k) psx_mod_write_byte(n + 0x40 + k, prio[k]), psx_mod_write_byte(n + 0x44 + k, moves[k]);
+    for (uint32_t k = 0; k < 4; ++k) psx_mod_write_half(n + 0x48 + 2 * k, 500);  /* hp, mp, currentHP, currentMP */
+    psx_mod_write_half(n + 0x56, 1);                               /* chargeMode */
+    psx_mod_write_half(n + 0x58, 2718), psx_mod_write_half(n + 0x5A, 0), psx_mod_write_half(n + 0x5C, 202);  /* flee */
+    psx_mod_write_half(n + 0x60, 100);                             /* bits */
+    psx_mod_write_byte(n + 0x62, 1);                               /* unk1 */
+    psx_mod_write_byte(n + 0x64, 0);                               /* unk2 */
+    psx_mod_write_byte(n + 0x65, BIYOMON_SECTION);                 /* scriptId */
+}
 
 PSX_MOD_CONSTRUCTOR(dw_house_register) {
     psx_mod_register_function_filter_plugin("dw.house", GET_SCRIPT, house_get_script);

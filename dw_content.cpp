@@ -66,6 +66,7 @@ void dw_moves_tick(struct CPUState* cpu);               /* dw_moves.cpp: its ora
 bool dw_content_has_disc_art(int species);  /* below: the chart's disc art predicate (content_chart.h ChartInputs) */
 
 int dw_content_bind_key(const std::string& key, std::string* why);  /* defined below, outside the namespace */
+void dw_house_map_loaded();                                         /* dw_house.cpp: Biyomon's record */
 
 namespace {
 namespace fs = std::filesystem;
@@ -990,6 +991,7 @@ void house_guide_place() {
 
 int ov_map_loaded(struct CPUState*) {
     DW_HOOK_COUNT("content.hook.mapload");  /* which backend made the call (verify_content.py slots_free) */
+    dw_house_map_loaded();  /* Biyomon's record (dw_house.cpp), whatever the content system's state */
     if (!g_active || !g_filled) return 0;
     house_guide_place();
     content_assets_map_loaded();
