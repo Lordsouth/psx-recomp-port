@@ -156,9 +156,12 @@ stats with no `stats` table need any write at all (Phase A measures what a new g
   CLUT row 488 + shape (CBA 0x7A08 + 0x40 * shape, TSB 0x19), so a stock egg's colours are its palette. The box icons
   are four 32 x 32 pictures at u 96-223, v 0-31 (`EGG_ICONS`), drawn with CLUT rows 492 + i. 1.5's TAMA.TMD is the
   stock file; its TAMA.TIM grows to 256 x 144 px with 32-colour CLUT rows: textures 4-7 are the second 16 colours of rows
-  0-3 (dark blue, green, olive and white, red: Chicomon, Leafmon, Pabumon, Jyarimon) over the same art, and four new
-  32 x 32 icons sit at u 0-127, v 80-111. Which icon goes with which texture is inferred (index t - 4, each drawn with
-  its texture's palette), not read from 1.5's code.
+  0-3 (dark blue, green, olive and white, red: Chicomon, Leafmon, Pabumon, Jyarimon) over the same art, and new icons
+  sit from v 80. 1.5's egg box (its overlay's icon loop, 0x80087DFC-0x80087F90) draws a 28 x 32 sprite: texture t < 4
+  the stock icon (u from its table 98, 162, 194, i.e. stock's 32 px cells less 2 px a side; CLUT (128, 492 + t)),
+  t >= 4 with i = t - 4: u 28 (i mod 9), v 80 (i <= 8, else 112), CLUT (144, 488 + i), the sprite's r, g, b the
+  entry's tint [M, code read]. The 3D egg's palette for t >= 4 is taken as the same CLUT (144, 488 + i) [inferred
+  from the icon loop and the palette sheet].
 - **Fields:** `[egg] texture = "<file>.tim"`: a 4-bit TIM, one 16-colour CLUT row, image 96 x 80 px (24 x 80
   halfwords): the egg's art and palette while it hatches. `[egg] icon = "<file>.tim"`: a 4-bit TIM, one 16-colour CLUT
   row, image 32 x 32 px: its box icon. Files only (no stock keys); anything else refuses the folder with the reason.
@@ -168,5 +171,6 @@ stats with no `stats` table need any write at all (Phase A measures what a new g
   336 + k)), inside the block INTERNALS 3.6 proves is menu scratch (x 576-650, y 256-435); the hatching egg's texture is
   written once its pick is final (the rebirth's start, `DOOA_getSequenceState`'s first call, after TAMA.TIM's load in
   the dissolve) over TAMA's own art (576, 256) and its shape's CLUT row (128, 488 + shape), which every rebirth reloads.
-- **The converter (`converter_version` 6):** each new egg's texture t >= 4 gives `texture.tim` (1.5's art u 0-95,
-  v 0-79, CLUT row t - 4 colours 16-31) and `icon.tim` (u 32 (t - 4), v 80, 32 x 32, the same palette).
+- **The converter (`converter_version` 6):** each new egg's texture t >= 4 (i = t - 4) gives `texture.tim` (1.5's art
+  u 0-95, v 0-79, CLUT row i colours 16-31) and `icon.tim` (32 x 32: 1.5's 28 x 32 picture at u 28 (i mod 9), v 80 or
+  112, centred with two transparent columns a side, as stock's cells are; the same palette).

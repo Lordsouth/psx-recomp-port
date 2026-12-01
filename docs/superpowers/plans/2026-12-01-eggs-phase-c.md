@@ -68,8 +68,8 @@ amendments".
   and `icon = "icon.tim"`, files of `CONTENT_EGG_TEXTURE_TIM` and `CONTENT_EGG_ICON_TIM` bytes that `content_check`
   accepts; the four palettes differ from each other; two runs give the same bytes.
 - [ ] Implement: TAMA.TIM from 1.5's file table, checked (4-bit, CLUT 32 x 16, image 64 x 144 halfwords, else Fail);
-  texture t >= 4: palette = CLUT row t - 4, colours 16-31; texture image = u 0-95, v 0-79; icon = u 32 (t - 4), v
-  80-111. Version 6.
+  texture t >= 4, i = t - 4: palette = CLUT row i, colours 16-31; texture image = u 0-95, v 0-79; icon = the 28 x 32
+  picture at u 28 (i mod 9), v 80 (112 when i > 8), centred in 32 x 32 (two transparent columns a side). Version 6.
 - [ ] Green; commit.
 
 ### Task 3: The runtime draws them
