@@ -13,9 +13,11 @@
  * the guide's menu instead of a trampoline: "How will my partner evolve?" jumps to script 240, built here at every
  * load; "Any tips?" jumps to the stock section (his own talk); "Bye." ends. Emulation thread. */
 #include "cpu_state.h"
+#include "dw_evolution.h"
 #include "mod_plugins.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -42,10 +44,14 @@ void put16(std::vector<uint8_t>& b, uint32_t v) {
 }
 
 /* Text for `1A` (docs/GAME.md 4.9): fullwidth Shift-JIS pairs for the glyphs the US font has (letters, digits, space
- * and . , ! ? : ; ' - + =); anything else is a question mark. */
+ * and . , ! ? : ; ' - + =); anything else is a question mark. The font has no slash: write "of". */
 std::vector<uint8_t> sjis(const std::string& t) {
     std::vector<uint8_t> b;
+    char prev = 0;
     for (const char c : t) {
+        if (c == ' ' && (prev == '.' || prev == ':' || prev == '!' || prev == '?' || prev == ','))
+            b.push_back(0x81), b.push_back(0x40);
+        prev = c;
         uint16_t w = 0x8148;  /* ? */
         if (c >= 'A' && c <= 'Z') w = (uint16_t)(0x8260 + (c - 'A'));
         else if (c >= 'a' && c <= 'z') w = (uint16_t)(0x8281 + (c - 'a'));
@@ -151,7 +157,141 @@ std::vector<uint8_t> row_script(const HouseRow& r) {
     return script(ids, bodies);
 }
 
-/* Script 240, section 0: the advice, for the guide of the row that asked (his scriptId is the speaker). */
+/* A glyph's advance in pixels (docs/GAME.md 4.9); a space takes the previous glyph's. */
+int glyph_width(char c, int prev) {
+    if (c == ' ') return prev;
+    if (c >= 'A' && c <= 'Z') return 12;
+    if (c == 'f' || c == 'j') return 6;
+    if (c == 'i' || c == 'l') return 4;
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '?') return 8;
+    if (c == '.' || c == ',' || c == '!' || c == ':' || c == ';' || c == '\'') return 5;
+    return 12;  /* - + = and the '?' a missing glyph draws as are wider; be safe */
+}
+
+int text_width(const std::string& t) {  /* as sjis() writes it: a space after . : ! ? , is doubled */
+    int w = 0, prev = 8;
+    char last = 0;
+    for (const char c : t) {
+        const int g = glyph_width(c, prev);
+        w += (c == ' ' && (last == '.' || last == ':' || last == '!' || last == '?' || last == ',')) ? 2 * g : g;
+        if (c != ' ') prev = g;
+        last = c;
+    }
+    return w;
+}
+
+constexpr int ROW_PX = 236;  /* a glyph starting at x >= 244 is not drawn; a little margin */
+
+/* Paragraphs word-wrapped into rows of at most ROW_PX; each paragraph starts a row. */
+std::vector<std::string> wrap(const std::vector<std::string>& paragraphs) {
+    std::vector<std::string> rows;
+    for (const std::string& p : paragraphs) {
+        std::string row;
+        size_t i = 0;
+        while (i < p.size()) {
+            size_t j = p.find(' ', i);
+            if (j == std::string::npos) j = p.size();
+            const std::string word = p.substr(i, j - i);
+            const std::string next = row.empty() ? word : row + " " + word;
+            if (!row.empty() && text_width(next) > ROW_PX) {
+                rows.push_back(row);
+                row = word;
+            } else {
+                row = next;
+            }
+            i = j + 1;
+        }
+        if (!row.empty()) rows.push_back(row);
+    }
+    return rows;
+}
+
+/* Rows as text boxes of three (each its own 1A: one press per box). */
+void boxes(Body& s, const std::vector<std::string>& rows) {
+    for (size_t i = 0; i < rows.size(); i += 3)
+        s.add(text(std::vector<std::string>(rows.begin() + (long)i, rows.begin() + (long)std::min(rows.size(), i + 3))));
+}
+
+std::string printable(const char* name) {  /* names in the game's ASCII; anything else reads as '?' */
+    std::string out;
+    for (const char* c = name; *c; ++c) out += (*c >= 32 && *c < 127) ? *c : '?';
+    return out.empty() ? std::string("?") : out;
+}
+
+const char* level_word(int lv) {
+    static const char* const w[] = {"a Digimon", "a Fresh Digimon", "an In-Training Digimon", "a Rookie",
+                                    "a Champion", "an Ultimate"};
+    return (lv >= 1 && lv <= 5) ? w[lv] : w[0];
+}
+
+/* The evolution guide's rule for hidden Digimon (dw_evoguide.c hide_hidden): a hidden target is left out, a hidden pick
+ * becomes none, a hidden "from" is unnamed; a hidden partner has no advice. */
+bool hide_hidden(DwEvoModel& m) {
+    if (dw_content_hidden_species((uint32_t)m.partner)) return false;
+    int k = 0;
+    for (int i = 0; i < m.n; ++i) {
+        DwEvoCandidate c = m.c[i];
+        if (dw_content_hidden_species((uint32_t)(int32_t)c.target)) {
+            if (c.target == m.pick) m.pick = -1, m.pick_name[0] = 0;
+            continue;
+        }
+        if (c.req[DW_REQ_FROM] >= 0 && dw_content_hidden_species((uint32_t)(int32_t)c.req[DW_REQ_FROM]))
+            c.from_name[0] = 0;
+        m.c[k++] = c;
+    }
+    m.n = k;
+    return true;
+}
+
+/* One target's advice (the groups the chooser scores; docs/GAME.md 8.9): paragraphs. */
+std::vector<std::string> target_advice(const DwEvoModel& m, const DwEvoCandidate& c) {
+    static const char* const stat[6] = {"HP", "MP", "Off", "Def", "Spd", "Brn"};
+    static const int scale[6] = {10, 10, 1, 1, 1, 1};  /* the chooser sees HP and MP over ten */
+    char b[160];
+    std::vector<std::string> p;
+    std::snprintf(b, sizeof b, "%s: %d of 4 met.%s", printable(c.name).c_str(), c.points,
+                  c.qualifies ? " It qualifies!" : "");
+    p.push_back(b);
+    if (c.level == 3) {  /* a Rookie target: the partner's highest stat must be one it wants */
+        std::string want;
+        for (int i = 0; i < 6; ++i)
+            if (c.req[DW_REQ_HP + i] == 1) want += (want.empty() ? "" : " or ") + std::string(stat[i]);
+        std::snprintf(b, sizeof b, "Top stat %s: %s. Yours is %s.", c.stats_met ? "met" : "not yet",
+                      want.empty() ? "any" : want.c_str(), c.highest >= 0 && c.highest < 6 ? stat[(int)c.highest] : "?");
+        p.push_back(b);
+    } else {
+        std::string need;
+        for (int i = 0; i < 6; ++i) {
+            if (c.req[DW_REQ_HP + i] == -1) continue;
+            std::snprintf(b, sizeof b, "%s %d of %d", stat[i], m.stats[i] * scale[i], c.req[DW_REQ_HP + i] * scale[i]);
+            need += (need.empty() ? "" : ", ") + std::string(b);
+        }
+        p.push_back(std::string(c.stats_met ? "Stats met: " : "Stats not yet: ") + (need.empty() ? "none" : need));
+    }
+    std::snprintf(b, sizeof b, "Care mistakes %d, %s %d: %s.", m.care, (c.flags & 0x10) ? "at most" : "at least",
+                  c.req[DW_REQ_CARE], c.care_met ? "met" : "not yet");
+    p.push_back(b);
+    std::snprintf(b, sizeof b, "Weight %d, %d to %d: %s.", m.weight, c.req[DW_REQ_WEIGHT] - 5,
+                  c.req[DW_REQ_WEIGHT] + 5, c.weight_met ? "met" : "not yet");
+    p.push_back(b);
+    if (c.bonus_present) {
+        std::string one;
+        auto add = [&](const std::string& t) { one += (one.empty() ? "" : ", or ") + t; };
+        if (c.bonus_present & DW_BONUS_FROM)
+            add(std::string("from ") + (c.from_name[0] ? printable(c.from_name) : std::string("?")));
+        if (c.bonus_present & DW_BONUS_DISC) std::snprintf(b, sizeof b, "discipline %d of %d", m.discipline, c.req[DW_REQ_DISC]), add(b);
+        if (c.bonus_present & DW_BONUS_HAPPY) std::snprintf(b, sizeof b, "happiness %d of %d", m.happiness, c.req[DW_REQ_HAPPY]), add(b);
+        if (c.bonus_present & DW_BONUS_BATTLES)
+            std::snprintf(b, sizeof b, "battles %d, %s %d", m.battles, (c.flags & 1) ? "at most" : "at least",
+                          c.req[DW_REQ_BATTLES]), add(b);
+        if (c.bonus_present & DW_BONUS_TECHS) std::snprintf(b, sizeof b, "techniques %d of %d", m.techs, c.req[DW_REQ_TECHS]), add(b);
+        p.push_back(std::string(c.bonus_met ? "Bonus met: " : "Bonus not yet, one of: ") + one + ".");
+    }
+    return p;
+}
+
+/* Script 240, section 0: the advice for the partner right now, as the guide of the row that asked (his scriptId is
+ * the speaker). Built from dw_evo_model, the chooser the game runs (dw_evolution.c), so it says what the game does. */
 std::vector<uint8_t> advice_script() {
     const uint16_t row_script_id = psx_mod_read_half(CURRENT_SCRIPT_ID);
     uint8_t owner = 0xFF;
@@ -159,7 +299,56 @@ std::vector<uint8_t> advice_script() {
         if (r.served == row_script_id) owner = guide_section(r);
     Body s;
     s.add({0x1B, owner});
-    s.add(text({"I'm still learning about", "your partner. Ask me again", "another time!"}));
+    static DwEvoModel m;  /* large; the emulation thread is the only caller */
+    std::memset(&m, 0, sizeof m);
+    char b[160];
+    if (!dw_evo_model(&m) || !m.ok || !hide_hidden(m)) {
+        boxes(s, wrap({"Hmm, I can't tell how your partner will evolve. Ask me another time!"}));
+        s.end();
+        return script({0}, {s});
+    }
+    const std::string name = printable(m.name);
+    if (!m.threshold) {
+        std::snprintf(b, sizeof b, "Your %s is %s. It won't evolve any further. Take good care of it!",
+                      name.c_str(), level_word(m.level));
+        boxes(s, wrap({b}));
+        s.end();
+        return script({0}, {s});
+    }
+    std::snprintf(b, sizeof b, "Your %s is %s.", name.c_str(), level_word(m.level));
+    std::vector<std::string> intro = {b};
+    if (!m.n) {
+        intro.push_back("I know of nothing it can evolve into.");
+    } else if (m.level == 1) {
+        std::snprintf(b, sizeof b, "It needs nothing but time: it will become %s.",
+                      m.pick >= 0 || m.pick < -1 ? printable(m.pick_name).c_str() : "something new");
+        intro.push_back(b);
+    } else {
+        std::snprintf(b, sizeof b, "It can evolve into %d Digimon.", m.n);
+        intro.push_back(b);
+        intro.push_back("Each needs 3 of these 4: the stats, care mistakes, weight and a bonus.");
+    }
+    boxes(s, wrap(intro));
+    if (m.level != 1) {
+        for (int i = 0; i < m.n; ++i) {
+            if (s.b.size() > SCRIPT_BUFFER_SIZE - 0x600) {  /* room for the closing box and the end */
+                boxes(s, wrap({"There are more, but that's all I can say for now."}));
+                break;
+            }
+            boxes(s, wrap(target_advice(m, m.c[i])));
+        }
+    }
+    std::vector<std::string> close;
+    if (m.timer >= m.threshold)
+        close.push_back("It is old enough to evolve now.");
+    else
+        std::snprintf(b, sizeof b, "It can evolve after %d hours; it has had %d.", m.threshold, m.timer),
+            close.push_back(b);
+    if (m.pick == -1)
+        close.push_back("Right now, it would not evolve.");
+    else
+        std::snprintf(b, sizeof b, "Right now, it would become %s.", printable(m.pick_name).c_str()), close.push_back(b);
+    boxes(s, wrap(close));
     s.end();
     return script({0}, {s});
 }

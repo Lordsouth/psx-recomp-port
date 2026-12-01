@@ -11,6 +11,11 @@ is driven by standing the tamer 350 units below the NPC, walking north until it 
   guide        The guide (the Botamon record: row 218 slot 2, row 206 slot 0): his talk opens his greeting, then a
                three-row choice; "How will my partner evolve?" shows script 240's box (ACTIVE_MAP_SCRIPT 240); "Any
                tips?" runs his stock talk (the stock script active); "Bye." ends the talk. Screenshots of the menu.
+  advice       With dw.evoguide on for its model: the guide's advice for the seed's Rookie, then a Champion (Greymon)
+               and an Ultimate (MetalGreymon), forced as verify_evoguide.py forces them. Every box is read and decoded:
+               the intro names the species and level, each of evoguide's targets has "<name>: <points> of 4 met", and
+               the last box names its pick ("Right now, it would become ..." or "would not evolve"); an Ultimate is told
+               it won't evolve. Screenshots of the first boxes.
   off          dw.house off: the same rows on their stock script ids, the same talks; each first box equals the one
                `trampolines` kept (except Botamon's, whose tips are random).
 
@@ -34,7 +39,8 @@ ACTIVE_INSTRUCTION = 0x80134FE8
 TALKED_TO_ENTITY = 0x80134C9C           # u8: the talked-to entity, NPC slot + 2 (src/main/tamer.c:672)
 TEXT_LINES = (0x801BE174, 0x540)        # TEXTBOX_LINES_BUFFER
 ROWS = {218: (178, 237), 205: (165, 238), 206: (166, 239)}
-RANDOM_TALK = {(218, 2)}                # Botamon in the small house: one of three random tips
+RANDOM_TALK = {(218, 2)}
+GUIDE = {(218, 2), (206, 0)}            # the Botamon records: the guide's menu with dw.house on                # Botamon in the small house: one of three random tips
 # Jijimon in the grown house's front room stands where the harness cannot walk into him; his talk ran through its
 # trampoline when walked up to by hand (ledger, Part 5 Task 1). Reported, not failed.
 UNREACHABLE = {(205, 0)}
@@ -191,8 +197,11 @@ def sjis(t):
     """dw_house.cpp's text encoding: fullwidth Shift-JIS pairs (docs/GAME.md 4.9)."""
     m = {" ": 0x8140, ".": 0x8142, ",": 0x8143, ":": 0x8146, ";": 0x8147, "!": 0x8149, "'": 0x8175, "-": 0x817C,
          "+": 0x817B, "=": 0x8181, "?": 0x8148}
-    out = b""
+    out, prev = b"", ""
     for c in t:
+        if c == " " and prev in ".:!?,":       # a space after these is doubled (its glyph's width is theirs)
+            out += struct.pack(">H", 0x8140)
+        prev = c
         w = (0x8260 + ord(c) - 65 if "A" <= c <= "Z" else 0x8281 + ord(c) - 97 if "a" <= c <= "z"
              else 0x824F + ord(c) - 48 if "0" <= c <= "9" else m[c])
         out += struct.pack(">H", w)
@@ -221,7 +230,7 @@ def boxes_until(r, want_op, timeout=20):
     return None
 
 
-def talk_to(r, slot, row, tries=3):
+def talk_to(r, slot, row, tries=5):
     """talk() again after any script the game starts on its own (a care event) has run out."""
     for _ in range(tries):
         got = talk(r, slot, row)
@@ -234,7 +243,6 @@ def talk_to(r, slot, row, tries=3):
 
 GREETING = "Hello, Tamer! I know a lot"
 MENU = ("How will my partner evolve?", "Any tips?", "Bye.")
-ADVICE_STUB = "I'm still learning about"
 
 
 def guide(a):
@@ -258,11 +266,10 @@ def guide(a):
             r.shot("guide_menu_%d" % row)
             g.route("4:cross,16:none")                       # How will my partner evolve?
             g.advance(30)
-            adv = boxes_until(r, 0x1A, 10) if op(g) != 0x1A else [g.d.read(*TEXT_LINES)[i:i + 64].rstrip(b"\0").hex()
-                                                                    for i in range(0, 0x540, 64)]
-            check(adv is not None and any(x.startswith(sjis(ADVICE_STUB)) for x in adv)
-                  and u16(g, ACTIVE_MAP_SCRIPT) == 240, "row %d: the advice is script 240's box (active %d)"
-                  % (row, u16(g, ACTIVE_MAP_SCRIPT)))
+            active = u16(g, ACTIVE_MAP_SCRIPT)
+            adv = script_text(g) if active == 240 else []
+            check(active == 240 and adv and adv[0].startswith("Your "),
+                  "row %d: the advice is script 240's (active %d, first row %r)" % (row, active, adv[:1]))
             r.shot("guide_advice_%d" % row)
             wait_idle(r)
             got = talk_to(r, slot, row)                      # Any tips?
@@ -289,6 +296,144 @@ def guide(a):
     return finish(r, "guide")
 
 
+EVOGUIDE_ON = ('\n[[package]]\nid = "dw.evoguide"\n\n[[feature]]\npackage_id = "dw.evoguide"\nid = "evoguide"\n'
+               'enabled = true\n')
+
+
+def ascii_of(hexrow):
+    """A text row (fullwidth Shift-JIS pairs, control codes below 0x20 with one operand byte) as ASCII."""
+    b, out, i = bytes.fromhex(hexrow), "", 0
+    inv = {0x8140: " ", 0x8142: ".", 0x8143: ",", 0x8146: ":", 0x8147: ";", 0x8149: "!", 0x8175: "'", 0x817C: "-",
+           0x817B: "+", 0x8181: "=", 0x8148: "?"}
+    while i < len(b):
+        if b[i] < 0x20:
+            i += 2
+            continue
+        if b[i] >= 0x80 and i + 1 < len(b):
+            w = b[i] << 8 | b[i + 1]
+            out += (chr(65 + w - 0x8260) if 0x8260 <= w <= 0x8279 else chr(97 + w - 0x8281) if 0x8281 <= w <= 0x829A
+                    else chr(48 + w - 0x824F) if 0x824F <= w <= 0x8258 else inv.get(w, "#"))
+            i += 2
+        else:
+            out += chr(b[i])
+            i += 1
+    return out
+
+
+def box_rows(g):
+    """The open box's text rows as ASCII (the speaker's row left out), each cut at its row end (0D): a shorter row
+    leaves the longer one's tail behind it in the buffer."""
+    buf = g.d.read(*TEXT_LINES)
+    return [ascii_of(buf[i:i + 64].split(bytes([0x0D]))[0].hex()) for i in range(64, 256, 64)]
+
+
+MAP_SCRIPT_PTR = 0x80134FB4
+
+
+def script_text(g):
+    """The text of the script in the buffer, section 0 (script 240): each `1A` page's rows as ASCII, in order. The
+    advice is read from the bytecode the game runs, not from the text box's line buffer, which holds the next page
+    ahead of the one shown."""
+    base = struct.unpack("<I", g.d.read(MAP_SCRIPT_PTR, 4))[0]
+    blob = g.d.read(base, 0x4000)
+    start = struct.unpack_from("<H", blob, 4)[0]          # entry 0: {section 0, offset}
+    rows, i = [], start
+    while i < len(blob) - 1:
+        opc = blob[i]
+        if opc == 0x1B:
+            i += 2
+        elif opc == 0x1A:
+            j = blob.index(bytes([0x0D, 0, 0, 0]), i + 2)
+            rows += [ascii_of(x.hex()) for x in blob[i + 2:j].split(bytes([0x0D, 0]))]
+            i = j + 4
+        else:
+            break                                           # FF 00: the end
+    return rows
+
+
+def advice_text(r, slot, row, shots=""):
+    """Ask the guide for his advice: once script 240 is active its text is decoded from the buffer (script_text), then
+    its pages are pressed through (screenshots of the first few) to the talk's end."""
+    g = r.g
+    if talk_to(r, slot, row) is None or boxes_until(r, 0x10) is None:
+        return None
+    g.route("4:cross,16:none")
+    for _ in range(60):
+        if u16(g, ACTIVE_MAP_SCRIPT) == 240:
+            break
+        g.advance(2)
+    if u16(g, ACTIVE_MAP_SCRIPT) != 240:
+        return None
+    rows = script_text(g)
+    n = 0
+    end = time.time() + 150
+    while time.time() < end and r.f.i32(IS_SCRIPT_PAUSED) != 1:
+        if op(g) == 0x1A:
+            g.advance(20)
+            if shots and n < 4:
+                r.shot("%s_%d" % (shots, n))
+            n += 1
+            g.route("4:cross,16:none")
+        else:
+            g.advance(4)
+    return rows
+
+
+def evoguide(r, args):
+    from verify_content import named
+    return json.loads(named(r.g, "mod_cmd", name="evoguide", args=args)["reply"])
+
+
+def check_advice(r, text, label):
+    check = r.check
+    st = evoguide(r, "state")
+    import re
+    joined = re.sub(" +", " ", "\n".join(text or []))      # sentences are spaced with two (dw_house.cpp sjis)
+    print("MEASURE %s advice (%d rows):\n  %s" % (label, len(text or []), "\n  ".join(text or [])), flush=True)
+    level = {1: "a Fresh Digimon", 2: "an In-Training Digimon", 3: "a Rookie", 4: "a Champion", 5: "an Ultimate"}[st["lv"]]
+    check(("Your %s is %s." % (st["name"], level)) in joined.replace("\n", " "),
+          "%s: the intro names %s, %s" % (label, st["name"], level))
+    if not st["thr"]:
+        check("evolve any further" in joined.replace("\n", " "), "%s: an Ultimate is told it won't evolve" % label)
+        return
+    for i in range(st["n"]):
+        t = evoguide(r, "t %d" % i)
+        check(("%s: %d of 4 met." % (t["name"], t["pts"])) in joined.replace("\n", " "),
+              "%s: target %s, %d of 4 met" % (label, t["name"], t["pts"]))
+    names = {evoguide(r, "t %d" % i)["t"]: evoguide(r, "t %d" % i)["name"] for i in range(st["n"])}
+    want = ("Right now, it would become %s." % names.get(st["pick"], "?")) if st["pick"] != -1 else "Right now, it would not evolve."
+    check(want in joined.replace("\n", " "), "%s: the last box: %s" % (label, want))
+
+
+def advice(a):
+    from verify_evoguide import force
+    r = Run(a, "house_advice", EVOGUIDE_ON)
+    r.cleanup = getattr(r, "cleanup", lambda: None)
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.enter()
+        evoguide(r, "open")
+        for label, target in (("rookie", None), ("champion", 5), ("ultimate", 12)):
+            if target is not None:
+                check(force(g, target), "%s: forced to %d (partner %d)" % (label, target, g.partner_type))
+            text = None
+            for _ in range(2):                                # a fresh arrival if the first talk does not open
+                g.warp(218, 0)
+                g.advance(60)
+                text = advice_text(r, 2, 218, "advice_" + label)
+                if text:
+                    break
+                wait_idle(r, 40)
+            check(text, "%s: the guide gave advice" % label)
+            check_advice(r, text, label)
+            wait_idle(r)
+        evoguide(r, "close")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "advice")
+
+
 def rows_walk(r, on):
     g, f, check = r.g, r.f, r.check
     boxes = {}
@@ -312,7 +457,8 @@ def rows_walk(r, on):
                 rows, active, frames = got
                 print("MEASURE row %d slot %d: active script %d, %d frames to the box" % (row, s, active, frames),
                       flush=True)
-                check(active == stock, "row %d slot %d: the box came from stock script %d (%d)" % (row, s, stock, active))
+                want = served if on and (row, s) in GUIDE else stock     # the guide's menu is in the served script
+                check(active == want, "row %d slot %d: the box came from script %d (%d)" % (row, s, want, active))
                 boxes["%d/%d" % (row, s)] = rows
             wait_idle(r)
     # the exit cell: section 0x33 of row 218 leaves for the town
@@ -361,7 +507,7 @@ def off(a):
         r.check(kept, "trampolines ran first and kept its boxes")
         for k, rows in boxes.items():
             row, slot = map(int, k.split("/"))
-            if (row, slot) in RANDOM_TALK or k not in kept:
+            if (row, slot) in RANDOM_TALK or (row, slot) in GUIDE or k not in kept:   # the guide differs by design
                 continue
             r.check(rows == kept[k], "row %d slot %d: the same first box with and without dw.house" % (row, slot))
     except Exception as e:
@@ -371,7 +517,7 @@ def off(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("trampolines", "off", "guide"))
+    ap.add_argument("mode", choices=("trampolines", "off", "guide", "advice"))
     ap.add_argument("--port", type=int, default=18900)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -380,7 +526,7 @@ def main():
     state = os.path.join(a.build, "mods", "state.toml")
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
-        return {"trampolines": trampolines, "off": off, "guide": guide}[a.mode](a)
+        return {"trampolines": trampolines, "off": off, "guide": guide, "advice": advice}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)
