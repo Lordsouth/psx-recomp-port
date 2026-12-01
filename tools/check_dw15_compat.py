@@ -128,7 +128,7 @@ HOOK_OWNER = {
     0x80106218: ("dw.newmaps/glade", "dw.newmaps/glade-15", "dw.newmaps.factory/factory",
                  "dw.newmaps.factory/factory-15", "dw.newmaps.market/market", "dw.newmaps.market/market-15",
                  "dw.vanilla.roster/roster",
-                 "dw.vanilla.roster/roster-15"),  # dw_newmaps.c, dw_roster.c  getScript (filter)
+                 "dw.vanilla.roster/roster-15", "dw.house/house"),  # dw_newmaps.c, dw_roster.c, dw_house.cpp  getScript (filter)
     0x800A8F38: ("dw.newmaps.market/market", "dw.newmaps.market/market-15",  # dw_market.c  tickConditions (entry):
                  "dw.core/core"),                                          # starts a bought evolution; dw_content.cpp:
                                                                            # verify_content.py chooser_parity's harness
@@ -162,7 +162,8 @@ EXTRA_EXE = [
     (0x800DD2A4, 0x800DD5E0, WS, "renderGameClock (bracketed)"),
     (0x800A936C, 0x800A97E0, WS, "renderStatusBars (bracketed)"),
     # dw_newmaps.c's getScript filter hard-codes the ACTIVE_MAP_SCRIPT and MAP_SCRIPT_PTR the stock body uses
-    (0x80106218, 0x8010629C, ("dw.newmaps/glade", "dw.newmaps.factory/factory", "dw.vanilla.roster/roster-15"),
+    (0x80106218, 0x8010629C, ("dw.newmaps/glade", "dw.newmaps.factory/factory", "dw.vanilla.roster/roster-15",
+                              "dw.house/house"),
      "getScript (the new maps' and the roster's filters assume its globals)"),
     # dw_smooth60.c matches these by return address
     (0x800EFB68, 0x800EFCB0, "dw.smooth60/smooth60", "gameLoop through its VSync call (pass point, RA match)"),

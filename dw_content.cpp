@@ -815,6 +815,7 @@ void content_activate() {
     content_starter_activate(nullptr, nullptr);
     content_egg_activate(nullptr, nullptr);
     content_assets_house_place(-1, -1);
+    g_guide_key.clear();
     g_entries.clear();
     g_edges.clear();
     g_reg = {};
@@ -1159,7 +1160,10 @@ void content_savestate() {
     g_filled = true;
     g_wait_heap = false;
     g_radius_seen = psx_mod_read_half(STOCK_RADIUS0);  /* the restored old copy's word is the baseline for the cheat */
-    if (!std::memcmp(h, g_hash, 32)) return;
+    if (!std::memcmp(h, g_hash, 32)) {
+        house_guide_place();  /* the restored room's guide (the mapping is host state) */
+        return;
+    }
     psx_mod_counter_add("content.savestate_other_packs", 1);
     plan_log("this savestate was made with other content packs (hash " + hex(h, 8) + ", this session " +
              hex(g_hash, 8) + "): its species rows are replaced with this session's; content it names that these "
@@ -1171,6 +1175,7 @@ void content_savestate() {
     /* the other set's egg pick, box and starter choice name its list: dropped, the baby table back to stock */
     content_egg_reset();
     for (uint32_t i = 0; i < CONTENT_STRIDE_STARTER_STATE; ++i) psx_mod_write_byte(A + CONTENT_OFF_STARTER_STATE + i, 0);
+    house_guide_place();
 }
 
 /* ---- chooser_parity's harness (tools/verify_content.py) --------------------------------------------------------

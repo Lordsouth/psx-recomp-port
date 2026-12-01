@@ -485,7 +485,7 @@ script runs into `SCRIPT_STATE` [inferred].
 - **table[256..511] holds row sections.** Boot reads MAPHEAD into its 0x61A8 B buffer and DG.SCN's first 0x2000 B into `SCRIPT_OFFSET_TABLE` right after it (`MAPHEAD_SCRIPT_PTR` 0x801B1D30, `SCRIPT_OFFSET_PTR` 0x801B7ED8 live, on stock and on 1.5), and `getScriptSection` follows a u16 offset with no bound, so MAPHEAD offset 0x61A8 + 4k is entry k. Only `getScript` reads the table, for ids up to 222 (226 on 1.5), and no entry from 227 up is an offset into DG.SCN on either disc, so entries 256-511 (DG.SCN 0x400-0x7FF, MAPHEAD offsets 0x65A8-0x81A7) are free. The Black Market keeps its row sections there: one guarded patch of DG.SCN at 0x400 (1.5's own DG.SCN at 0x400 on 1.5) and a MAPHEAD row pointer per row (`tools/gen_market.py`). Row 250's section ran from there and loaded its cast [run 2026-11-21: `verify_market.py proof`, stock and 1.5; with
 the generated `market-15`, every market screen on 1.5: `walk --dw15`, `boss --dw15`, ports 7726, 7731].
 - 223..226 are free on stock: no package writes the table. Digimon World 1.5 owns 222-225 (its `table[222..226]`, 0xC5800..0xCD000, the last its file's size).
-- 227..230 are the Abandoned Factory's screens, never in the table: `dw_newmaps.c`'s `getScript` hook serves them from MMM.DAT sectors 1011-1014 (`dw_newmaps_scripts.inc`, `tools/gen_factory.py`). 231 is the Hidden Glade's boss script, sector 1015 (`tools/gen_newmap.py`). 232..236 are the Black Market's (`dw_market_scripts.inc`, `tools/gen_market.py`), from sector 1016; 235 (row 250) ran [run 2026-11-21]. Later maps start at 237. Each ran on arrival [run 2026-11-13: `verify_factory.py walk`, `fights`, `boss`].
+- 227..230 are the Abandoned Factory's screens, never in the table: `dw_newmaps.c`'s `getScript` hook serves them from MMM.DAT sectors 1011-1014 (`dw_newmaps_scripts.inc`, `tools/gen_factory.py`). 231 is the Hidden Glade's boss script, sector 1015 (`tools/gen_newmap.py`). 232..236 are the Black Market's (`dw_market_scripts.inc`, `tools/gen_market.py`), from sector 1016; 235 (row 250) ran [run 2026-11-21]. 237..240 are Jijimon's house's (`dw_house.cpp`: 237-239 the house rows' served scripts, 240 the guide's advice; 4.11). Later maps start at 241. Each ran on arrival [run 2026-11-13: `verify_factory.py walk`, `fights`, `boss`].
 
 Both files share one layout: u16 first-body offset (0x468 in MAPHEAD), then {u16 section, u16 offset from the script
 start} pairs ended by 0xFFFF, then the bodies. Only `setMapHeadActive` reads the first word (`:671-689`, `:2181-2188`).
@@ -667,11 +667,13 @@ the box `1A` draws in; `1A` alone has no box [inferred]. 496 of the 625 stock se
   ROOM11, its back (166). The town door (script 162 section 0x34) warps to 205 once trigger 220 (Angemon) or 214
   (Monzaemon) is set or prosperity (pstat 1) reaches 50, else to 218. Section ids of their scripts: 178: FE 36 5 6 7
   14 47 48 49 55 52 53 54 56 33; 165: FE 36 5 6 14 47 48 49 55 7 33; 166: FE 3C 5 6 7.
-- **Records** (5.2): ROOM08 4 (Jijimon s5, Tokomon s6, Botamon s7 at (-496, 0, 228), Airdramon s8, the last placed
+- **Records** (5.2) [disc, read with `tools/gen_house.py`'s reader and `verify_house.py record_count`]: ROOM08 4 (Jijimon s5, Tokomon s6, Botamon s7 at (-496, 0, 228), Airdramon s8, the last placed
   by no script), ROOM10 3 (Jijimon s5, Angemon s6 once recruited, Tokomon s7), ROOM11 4 (Botamon s5 at (-386, 0, 217),
   Monzaemon s6, Airdramon s7, Jijimon s8). The Airdramon scene (166 section 0x3C) runs `UNLOAD_ENTITY 5`,
-  `UNLOAD_DIGIMON 1` and places Jijimon in slot 3. Botamon's talk (178 section 7) gives one of three random tips at
-  prosperity 3 or more, else a care lecture; in ROOM11 (166 section 5) one line.
+  `UNLOAD_DIGIMON 1` and places Jijimon in slot 3. Botamon's talk (178 section 7) first jumps to script 209 section
+  5, the developer menu (Sound Test, Warp Shop, Exchange), while trigger 54 is clear (it is set when the opening ends);
+  then one of three random tips at prosperity 3 or more, else a care lecture; in ROOM11 (166 section 5) one line
+  [disc, `tools/dis_script.py 178 7`].
 - **A served row script works** [run 2026-12-01, `tools/verify_house.py trampolines`, `off`]: only a row's `FB` sets
   `CURRENT_SCRIPT_ID` (`script_interp.c:2844`); `JUMP_TO_FILE`, its `_AND_LINK` and `JUMP_RETURN` work by
   `ACTIVE_MAP_SCRIPT` and leave it alone; arrival (type 3) and a deferred section (type 4) call `getScript` on it
@@ -830,7 +832,7 @@ FE 00  FF 00                              end of section; end of file
 ```
 - **The glade's script is id 231, served from MMM.DAT.** It started in DG slot 118 (shared with row 122, so its FE had to stay a bare END),
   but on 1.5 a patch there needed a guard repeating 1.5's own script bytes, so it moved to a `getScript` id like the factory's: sector 1015 of
-  MMM.DAT, `SCRIPT_SECTOR` in `tools/gen_newmap.py`, one row of `dw_newmaps_scripts.inc` (written by `gen_factory.py`, which owns the file). Slot 118 and row 122 are stock again. The Black Market has 232-236; a next map takes 237+ (2.3, 4.1).
+  MMM.DAT, `SCRIPT_SECTOR` in `tools/gen_newmap.py`, one row of `dw_newmaps_scripts.inc` (written by `gen_factory.py`, which owns the file). Slot 118 and row 122 are stock again. The Black Market has 232-236 and Jijimon's house 237-240; a next map takes 241+ (2.3, 4.1).
 
 **7. Decide about flags.** The boss sets none, though a loss still sets trigger 0x29, as any stock battle does. To add one, put
 `1C 00 tt tt` straight after `66 00`: a flee and a loss never return there (`src/main/script_interp.c:1919-1941`). To hide the NPC

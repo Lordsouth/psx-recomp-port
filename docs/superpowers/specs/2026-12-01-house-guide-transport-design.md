@@ -100,8 +100,9 @@ Digimon a pack adds, not just 1.5's.
   (`dw_house.cpp`).
 - The plugin serves script ids 237-240 from `getScript` (the hook `dw_newmaps.c` already filters at 0x80106218), as a
   filter registered under its own plugin name, built in host memory and written into the script buffer as
-  `dw_newmaps_get_script` writes its MMM.DAT scripts. It serves nothing unless the feature's patches are in place (the
-  row operand reads 237/238/239).
+  `dw_newmaps_get_script` writes its MMM.DAT scripts. It serves 237-240 whenever the plugin is active; a mod serving
+  the same ids would clash, so GAME.md 4.1 marks them taken (final review M3: a gate on the row operand would not
+  separate two users of one id).
 - **Phases** (as Part 4): **A**, the trampolines and the guide (the field `guide`, the advice, the species swap); **B**,
   Biyomon (her record, talk, flights, sails, section 0x4E3).
 - **The trampolines are proven first** (Phase A's first task, row 218 alone, before any guide code): the readers of

@@ -2494,6 +2494,8 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   picture 1.5's egg box draws, u 28 (i mod 9), v 80 or 112, centred in 32 x 32 with two transparent columns a side, the
   same palette), and `[egg] texture` and `icon` naming them. TAMA.TIM is checked (4-bit, CLUT 32 x 16, image 64 x 144
   halfwords) and read only when an egg has a texture past 3. Tests: `Dw15Convert` `test_egg_looks_written`.
+- **The guide (Part 5 Phase A, `converter_version = 7`).** 1.5's 240, Renamon (`renamon_240`, model RNPC), gets
+  `guide = true`. Tests: `Dw15Convert` `test_guide_written`.
 - **Starters (Part 4 Phase A, `converter_version = 4`).** Each species in 1.5's starter table (0x801F9F60, `{u16
   species, u8 move, u8 anim}`) gets `[starter] move = <stock move key>` in place of `starter = true`; the anim must be
   0x2E + the move's slot in its list, else an error. Tests: `Dw15Convert` `test_starters_written`,

@@ -49,7 +49,8 @@ std::vector<uint8_t> sjis(const std::string& t) {
     std::vector<uint8_t> b;
     char prev = 0;
     for (const char c : t) {
-        if (c == ' ' && (prev == '.' || prev == ':' || prev == '!' || prev == '?' || prev == ','))
+        if (c == ' ' && (prev == '.' || prev == ':' || prev == '!' || prev == '?' || prev == ',' || prev == ';' ||
+                         prev == '\''))
             b.push_back(0x81), b.push_back(0x40);
         prev = c;
         uint16_t w = 0x8148;  /* ? */
@@ -168,12 +169,13 @@ int glyph_width(char c, int prev) {
     return 12;  /* - + = and the '?' a missing glyph draws as are wider; be safe */
 }
 
-int text_width(const std::string& t) {  /* as sjis() writes it: a space after . : ! ? , is doubled */
+int text_width(const std::string& t) {  /* as sjis() writes it: a space after . : ! ? , ; ' is doubled */
     int w = 0, prev = 8;
     char last = 0;
     for (const char c : t) {
         const int g = glyph_width(c, prev);
-        w += (c == ' ' && (last == '.' || last == ':' || last == '!' || last == '?' || last == ',')) ? 2 * g : g;
+        w += (c == ' ' && (last == '.' || last == ':' || last == '!' || last == '?' || last == ',' || last == ';' ||
+                           last == '\'')) ? 2 * g : g;
         if (c != ' ') prev = g;
         last = c;
     }
@@ -226,13 +228,15 @@ const char* level_word(int lv) {
 
 /* The evolution guide's rule for hidden Digimon (dw_evoguide.c hide_hidden): a hidden target is left out, a hidden pick
  * becomes none, a hidden "from" is unnamed; a hidden partner has no advice. */
+bool g_pick_hidden;  /* the chooser's pick right now is a hidden Digimon: it would evolve, into one not named */
 bool hide_hidden(DwEvoModel& m) {
+    g_pick_hidden = false;
     if (dw_content_hidden_species((uint32_t)m.partner)) return false;
     int k = 0;
     for (int i = 0; i < m.n; ++i) {
         DwEvoCandidate c = m.c[i];
         if (dw_content_hidden_species((uint32_t)(int32_t)c.target)) {
-            if (c.target == m.pick) m.pick = -1, m.pick_name[0] = 0;
+            if (c.target == m.pick) m.pick = -1, m.pick_name[0] = 0, g_pick_hidden = true;
             continue;
         }
         if (c.req[DW_REQ_FROM] >= 0 && dw_content_hidden_species((uint32_t)(int32_t)c.req[DW_REQ_FROM]))
@@ -257,7 +261,7 @@ std::vector<std::string> target_advice(const DwEvoModel& m, const DwEvoCandidate
         for (int i = 0; i < 6; ++i)
             if (c.req[DW_REQ_HP + i] == 1) want += (want.empty() ? "" : " or ") + std::string(stat[i]);
         std::snprintf(b, sizeof b, "Top stat %s: %s. Yours is %s.", c.stats_met ? "met" : "not yet",
-                      want.empty() ? "any" : want.c_str(), c.highest >= 0 && c.highest < 6 ? stat[(int)c.highest] : "?");
+                      want.empty() ? "none" : want.c_str(), c.highest >= 0 && c.highest < 6 ? stat[(int)c.highest] : "?");
         p.push_back(b);
     } else {
         std::string need;
@@ -344,7 +348,9 @@ std::vector<uint8_t> advice_script() {
     else
         std::snprintf(b, sizeof b, "It can evolve after %d hours; it has had %d.", m.threshold, m.timer),
             close.push_back(b);
-    if (m.pick == -1)
+    if (m.pick == -1 && g_pick_hidden)
+        close.push_back("Right now, it would become something new.");
+    else if (m.pick == -1)
         close.push_back("Right now, it would not evolve.");
     else
         std::snprintf(b, sizeof b, "Right now, it would become %s.", printable(m.pick_name).c_str()), close.push_back(b);
@@ -353,9 +359,20 @@ std::vector<uint8_t> advice_script() {
     return script({0}, {s});
 }
 
-void serve(struct CPUState* cpu, uint16_t id, const std::vector<uint8_t>& b) {
+/* Fail closed (as dw_newmaps.c): a script whose only section 0 is END, nothing cached, so the stock body never reads
+ * DG.SCN's table past 222 for one of our ids (GAME.md 4.1) and a jump to section 0 ends quietly. */
+void serve_empty(struct CPUState* cpu) {
+    static const uint8_t k_empty[] = {0x08, 0, 0, 0, 0x08, 0, 0xFF, 0xFF, 0xFF, 0};  /* first body 8, {0, 8}, end, END */
     const uint32_t dst = psx_mod_read_word(MAP_SCRIPT_PTR);
-    for (uint32_t o = 0; o < b.size() && o < SCRIPT_BUFFER_SIZE; ++o) psx_mod_write_byte(dst + o, b[o]);
+    for (uint32_t o = 0; o < sizeof k_empty; ++o) psx_mod_write_byte(dst + o, k_empty[o]);
+    psx_mod_write_half(ACTIVE_MAP_SCRIPT, 0xFFFF);
+    cpu->gpr[2] = dst;
+}
+
+void serve(struct CPUState* cpu, uint16_t id, const std::vector<uint8_t>& b) {
+    if (b.size() > SCRIPT_BUFFER_SIZE) return serve_empty(cpu);  /* never run a script cut short of its END */
+    const uint32_t dst = psx_mod_read_word(MAP_SCRIPT_PTR);
+    for (uint32_t o = 0; o < b.size(); ++o) psx_mod_write_byte(dst + o, b[o]);
     psx_mod_write_half(ACTIVE_MAP_SCRIPT, id);
     cpu->gpr[2] = dst;
 }
@@ -374,7 +391,12 @@ int house_get_script(struct CPUState* cpu, uint32_t) try {
     }
     return 0;
 } catch (...) {
-    return 0;
+    const uint16_t id = (uint16_t)cpu->gpr[4];
+    bool ours = id == ADVICE;
+    for (const HouseRow& r : k_rows) ours = ours || r.served == id;
+    if (!ours) return 0;
+    serve_empty(cpu);
+    return 1;
 }
 }  // namespace
 
