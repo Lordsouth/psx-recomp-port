@@ -22,6 +22,11 @@
   no_stats   egg2 forced under Longer life (720 hours): Botamon's stats 90/110/10/11/9/10 plus the inheritance, lifetime
           720.
 
+  box     The converted 1.5 pack (toggle on), a natural death: the box lists eight eggs (the four stock ones, then
+          chicomon, jyarimon, leafmon, pabumon by key); Left from the first wraps to the last (pabumon, 7), Left again
+          is leafmon (6), the window shows the last four (top 4), eggSlot is leafmon's shape 0; X: Leafmon hatches. A
+          screenshot of the box is kept.
+
   py -3.12 tools/verify_eggs.py stock --build <abs build-debug> --seed <abs card dir> --port 18100
 """
 import argparse
@@ -199,6 +204,44 @@ def no_stats(a):
     return finish(r, "no_stats")
 
 
+def box(a):
+    from dw15_verify_common import TOGGLE_ON, launch, toggle_ready
+    r = launch(a, "eggs_box", TOGGLE_ON)
+    r.cleanup = lambda: None
+    g, check = r.g, r.check
+    seen = {}
+    try:
+        if not toggle_ready(r):
+            return finish(r, "box")
+        r.f.enter()
+
+        def at_box():
+            g.advance(30)
+            seen["open"] = g.d.read(EGG_STATE + 5, 3)
+            g.route("6:left,14:none")
+            seen["one"] = g.d.read(EGG_STATE + 5, 3)
+            g.route("6:left,14:none")
+            g.advance(10)
+            seen["two"] = g.d.read(EGG_STATE + 5, 3)
+            seen["slot"] = struct.unpack("<h", g.d.read(SEQ_EGG_SLOT, 2))[0]
+            seen["shot"] = g.artifact_shot(os.path.join(r.out, "egg_box.png"))
+            g.route("6:cross,30:none")
+        die(r, False, at_box)
+        print("MEASURE box: open %s, after one Left %s, after two %s, eggSlot %s, shot %s"
+              % (seen.get("open", b"").hex(" "), seen.get("one", b"").hex(" "), seen.get("two", b"").hex(" "),
+                 seen.get("slot"), seen.get("shot")), flush=True)
+        check(seen.get("open", b"\0")[0] == 1 and seen["open"][1] == 0, "the box opened on the first egg")
+        check(seen.get("one", b"\0\0")[1] == 7, "Left from the first wraps to the last, pabumon (7)")
+        two = seen.get("two", b"\0\0\0")
+        check(two[1] == 6 and two[2] == 4, "Left again is leafmon (6), the window still on the last four (top %d)" % two[2])
+        check(seen.get("slot") == 0, "eggSlot is leafmon's shape 0 (%s)" % seen.get("slot"))
+        check(g.partner_type >= 180 and r.cmd("raised dw15:digimon/leafmon").strip() == "1",
+              "Leafmon hatched (partner %d, raised)" % g.partner_type)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "box")
+
+
 def stats_now(g):
     off, de, spd, brn = struct.unpack("<4h", g.d.read(PARTNER + 0x38, 8))
     hp, mp = struct.unpack("<2h", g.d.read(PARTNER + 0x48, 4))
@@ -302,17 +345,21 @@ def md5(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("stock", "forced", "random", "stale_egg", "no_stats"))
+    ap.add_argument("mode", choices=("stock", "forced", "random", "stale_egg", "no_stats", "box"))
+    ap.add_argument("--dw15", default=None, help="box: the 1.5 image (dw15_scratch.DW15_BIN when omitted)")
     ap.add_argument("--port", type=int, default=18100)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--roster", action="store_true")
     a = ap.parse_args()
+    if a.dw15 is None:
+        import dw15_scratch
+        a.dw15 = dw15_scratch.DW15_BIN
     state = os.path.join(a.build, "mods", "state.toml")
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
         return {"stock": stock, "forced": forced, "random": random_draws, "stale_egg": stale_egg,
-                "no_stats": no_stats}[a.mode](a)
+                "no_stats": no_stats, "box": box}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

@@ -2662,6 +2662,17 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
     stock's), its `lifespan` when given, and its slot reference back; then the table is put back to stock,
     compare-and-write on every rebirth (a no-op on stock; it heals a table a foreign savestate brought);
   - `egg_open`, `egg_input`, `egg_icons` (the three DOO2 egg-box functions): the egg box, below.
+- **The egg box** (only with pack eggs; with none the three hooks decline and the box is stock's). `egg_open` wraps
+  `DOO2_openEggBox` (0x8007189C: eggSlot 0, box 3 made) and starts the list on egg 0 (`EGG_STATE` +5 = 1, cursor +6,
+  window top +7). `egg_input` replaces `DOO2_tickEggInput` (0x80071934) while +5 is set: stock's sparkle and box-gone
+  checks, then Left and Right (the CHANGED word 0x80134EEC) move over all `4 + N` eggs with wrap and `playSound(0,2)`,
+  the window of four follows the cursor, eggSlot follows the cursor's shape (the sparkle and the hatch draw it); X runs
+  `apply_pick`, closes box 3 to the RECT at 0x80134BA4 (`removeAnimatedUIBox`) with `playSound(0,3)`, and +5 = 2 waits
+  for the box to go, then returns 1 as stock. `egg_icons` replaces `DOO2_renderEggIcons` (0x800708B0): the window's
+  four eggs through stock's icon sprite (0x80071A9C; u from `EGG_ICONS[shape]`, CLUT row 492 + shape), the cursor
+  sprite (0x80071AC0) on the picked one, and the picked egg's Digimon named under the icons (text area v 0xC0,
+  `renderString` at 100,111), since two eggs can share a shape. Wrapping from the first egg to the last puts the
+  window on the last four.
 - **The generator:** `gen_content_core.check_hooked` honours `check_mod_collisions.ALLOW`'s dw.core wraps, one list for
   both tools (the starter wraps of Phase A had made the next regeneration fail).
 - **Tests** (`tools/verify_eggs.py`, the seed CONTINUEd, a savestate kept on the field; a mode stops once the
@@ -2672,7 +2683,10 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   drawn as its shape, the table stock after; that run drew only stock eggs: 15, 1, 1) [run 2026-12-01, port 18180];
   `stale_egg` (an index past the list: a stock baby, `content.egg.stale` 1) [run 2026-12-01, port 18190]; `no_stats`
   (an egg with no stats or lifespan under Longer life at 720: Botamon's stats, 720 hours) [run 2026-12-01, port 18200];
-  `stock` again [run 2026-12-01, port 18210].
+  `stock` again [run 2026-12-01, port 18210]; `box` (the converted 1.5 pack, a natural death: the box opens on egg 0,
+  Left wraps to pabumon 7 and the window to 4, Left again is leafmon 6 with eggSlot 0, X hatches Leafmon 180; the
+  screenshot shows the four pack eggs, the cursor on the third and "Leafmon" under them) [run 2026-12-01, port 18240];
+  `stock` and `forced` again [run 2026-12-01, port 18240].
 
 ---
 

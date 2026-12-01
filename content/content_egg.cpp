@@ -18,7 +18,8 @@ extern "C" {
 #include <string>
 #include <vector>
 
-int dw_content_bind_key(const std::string& key, std::string* why);  /* dw_content.cpp */
+int dw_content_bind_key(const std::string& key, std::string* why);              /* dw_content.cpp */
+bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level); /* dw_content.cpp */
 
 namespace {
 constexpr uint32_t A = CONTENT_ARENA_BASE;
@@ -31,6 +32,21 @@ constexpr uint32_t LIVES = 0x801557A8u + 0x7C;      /* PARTNER_ENTITY.lives */
 constexpr uint32_t LIFETIME = 0x80138460u + 0x48;   /* PARTNER_PARA.remainingLifetime */
 constexpr uint32_t RAND = 0x8009127Cu, SET_REINCARNATE_STATS = 0x800A5444u;
 constexpr int16_t BOTAMON_STATS[6] = {90, 110, 10, 11, 9, 10};  /* hp, mp, off, def, speed, brains (partner_impl.c:777) */
+
+/* The egg box (DOO2_REL.BIN; GAME.md 8.8), while pack eggs exist: every egg, four icons at a time. */
+constexpr uint32_t UI_BOX_STATE3 = 0x8013D390u + 3 * 0x24 + 0x12;  /* UI_BOX_DATA[3].state (include/dw/ui.h) */
+constexpr uint32_t BOX_CLOSE_RECT = 0x80134BA4u;                   /* MAIN_D_80134BA4, the RECT the box closes to */
+constexpr uint32_t ICON_SPRITE = 0x80071A9Cu, CURSOR_SPRITE = 0x80071AC0u;  /* GsSPRITE: x +4, u +0xE, cy +0x12 */
+constexpr uint32_t EGG_ICONS = 0x80134BA0u;                        /* u8[4]: each stock egg's icon */
+constexpr uint32_t ACTIVE_OT = 0x80134ED0u;                        /* ACTIVE_ORDERING_TABLE (GsOT*) */
+constexpr uint32_t GS_SORT_SPRITE = 0x80096F90u, REMOVE_BOX = 0x800C31FCu;
+constexpr uint32_t CHANGED = 0x80134EECu;                          /* buttons pressed this frame */
+constexpr uint32_t SPARKLE = SEQ + 0x3C;                           /* DOOA_REINCARNATION_SEQ.sparkleIndex */
+constexpr uint32_t LEFT_KEY = 0x8000, RIGHT_KEY = 0x2000;
+constexpr int CONFIRM = 0x40;
+constexpr uint32_t DDATA = A + CONTENT_OFF_DIGIMON_DATA;
+constexpr uint32_t CLEAR_TEXT = 0x8010CBC4u, DRAW_STRING = 0x8010CF24u;  /* clearTextSubArea, drawString */
+constexpr int NAME_V = 0xC0, NAME_W = 120, NAME_X = 100 - 160, NAME_Y = 111 - 120;  /* under the icons, in the box */
 
 const StockCatalog* g_stock;
 std::vector<std::string> g_eggs;   /* the pack eggs by key (the registry is immutable for the session) */
@@ -88,21 +104,101 @@ bool apply_pick(uint32_t index) {
     return true;
 }
 
-/* DOO2_openEggBox() (src/doo2/doo2.c:721): MAPHEAD routine 0x1D (src/main/script_interp.c:1765). */
-int ov_open(struct CPUState*) {
+int n_eggs() { return 4 + (int)g_eggs.size(); }
+int shape_of(int index) { return index < 4 ? index : g_shapes[(size_t)index - 4]; }
+
+/* DOO2_openEggBox() (src/doo2/doo2.c:721): MAPHEAD routine 0x1D (src/main/script_interp.c:1765). With pack eggs, the
+ * stock box opens as it is and the list starts on the first egg. */
+int ov_open(struct CPUState* cpu) try {
     DW_HOOK_COUNT("content.hook.egg_open");
-    return 0;
+    if (!dw_content_ready() || g_eggs.empty()) return 0;
+    func_override_call_original(cpu);
+    psx_mod_write_byte(ST + 5, 1);
+    psx_mod_write_byte(ST + 6, 0);
+    psx_mod_write_byte(ST + 7, 0);
+    return 1;
+} catch (...) {
+    return 1;
 }
 
-/* DOO2_tickEggInput() (src/doo2/doo2.c:739): routine 29, every frame of the box (script_interp.c:483). */
-int ov_input(struct CPUState*) {
+/* DOO2_tickEggInput() (src/doo2/doo2.c:739): routine 29, every frame of the box (script_interp.c:483); it returns 1
+ * once the box has closed. With pack eggs: Left and Right move over every egg and wrap, the window of four scrolls,
+ * eggSlot follows the egg's shape, and X picks it (apply_pick) and closes the box as stock does. */
+int ov_input(struct CPUState* cpu) try {
     DW_HOOK_COUNT("content.hook.egg_input");
+    const uint8_t box = psx_mod_read_byte(ST + 5);
+    if (!dw_content_ready() || !box) return 0;
+    cpu->gpr[2] = 0;
+    if ((int16_t)psx_mod_read_half(SPARKLE) != 0) return 1;
+    if ((int16_t)psx_mod_read_half(UI_BOX_STATE3) == 0) {
+        psx_mod_write_byte(ST + 5, 0);
+        cpu->gpr[2] = 1;
+        return 1;
+    }
+    if (box == 2) return 1;  /* picked: the box is closing */
+    Guest g(cpu);
+    const int n = n_eggs();
+    int cur = psx_mod_read_byte(ST + 6), top = psx_mod_read_byte(ST + 7);
+    const uint32_t in = psx_mod_read_word(CHANGED);
+    if (in & RIGHT_KEY) cur = (cur + 1) % n, g.sound(2);
+    if (in & LEFT_KEY) cur = (cur + n - 1) % n, g.sound(2);
+    if (cur < top) top = cur;
+    if (cur >= top + 4) top = cur - 3;
+    psx_mod_write_byte(ST + 6, (uint8_t)cur);
+    psx_mod_write_byte(ST + 7, (uint8_t)top);
+    psx_mod_write_half(SEQ + 0xE, (uint16_t)shape_of(cur));
+    if (g.key(CONFIRM)) {
+        apply_pick((uint32_t)cur);
+        const uint32_t rect = g.rect(0, 0, 0, 0, 0);
+        for (uint32_t i = 0; i < 8; i += 2) psx_mod_write_half(rect + i, psx_mod_read_half(BOX_CLOSE_RECT + i));
+        g.call(REMOVE_BOX, {3, (int32_t)rect});
+        g.sound(3);
+        psx_mod_write_byte(ST + 5, 2);
+    }
+    return 1;
+} catch (...) {
     return 0;
 }
 
-/* DOO2_renderEggIcons() (src/doo2/doo2.c:335): the box's render callback. */
-int ov_icons(struct CPUState*) {
+/* One egg's Digimon name, in the game's encoding, into the guest at `at`. */
+void egg_name(int index, uint32_t at) {
+    uint8_t name[21] = {0};
+    int level = 0;
+    if (index < 4) {
+        for (uint32_t i = 0; i < 20; ++i)
+            name[i] = psx_mod_read_byte(DDATA + (uint32_t)STOCK_BABIES[index] * CONTENT_STRIDE_DIGIMON_DATA + i);
+    } else {
+        dw_content_pack_info(g_eggs[(size_t)index - 4], name, &level);
+    }
+    for (uint32_t i = 0; i < 21; ++i) psx_mod_write_byte(at + i, name[i]);
+}
+
+/* DOO2_renderEggIcons() (src/doo2/doo2.c:335): the box's render callback. With pack eggs: the window's four eggs,
+ * each its shape's icon (EGG_ICONS[shape], CLUT row 492 + shape), the cursor over the picked one, and the picked egg's
+ * Digimon named under them (two pack eggs can share a shape). */
+int ov_icons(struct CPUState* cpu) try {
     DW_HOOK_COUNT("content.hook.egg_icons");
+    if (!dw_content_ready() || !psx_mod_read_byte(ST + 5)) return 0;
+    Guest g(cpu);
+    const int n = n_eggs(), cur = psx_mod_read_byte(ST + 6), top = psx_mod_read_byte(ST + 7);
+    const uint32_t ot = psx_mod_read_word(ACTIVE_OT);
+    for (int k = 0; k < 4 && top + k < n; ++k) {
+        const int shape = shape_of(top + k);
+        psx_mod_write_half(ICON_SPRITE + 4, (uint16_t)(k * 36 - 54));
+        psx_mod_write_byte(ICON_SPRITE + 0xE, (uint8_t)(psx_mod_read_byte(EGG_ICONS + (uint32_t)shape) * 32 + 96));
+        psx_mod_write_half(ICON_SPRITE + 0x12, (uint16_t)(492 + shape));
+        g.call(GS_SORT_SPRITE, {(int32_t)ICON_SPRITE, (int32_t)ot, 1});
+    }
+    psx_mod_write_half(CURSOR_SPRITE + 4, (uint16_t)((cur - top) * 36 - 54));
+    g.call(GS_SORT_SPRITE, {(int32_t)CURSOR_SPRITE, (int32_t)ot, 1});
+    const uint32_t name = g.scratch + 0x40u;
+    egg_name(cur, name);
+    g.call(CLEAR_TEXT, {(int32_t)g.rect(0, 0, NAME_V, NAME_W, 12)});
+    g.call(DRAW_STRING, {(int32_t)name, 0, NAME_V});
+    g.string(3, NAME_X, NAME_Y, NAME_W, 12, 0, NAME_V, 0, 0);
+    cpu->gpr[2] = 0;
+    return 1;
+} catch (...) {
     return 0;
 }
 
@@ -207,9 +303,9 @@ PSX_MOD_CONSTRUCTOR(content_egg_register) {
     static const uint32_t g_icons[] = {0x27BDFFD0u, 0xAFBF0020u, 0xAFB3001Cu, 0xAFB20018u};
     static const uint32_t g_random[] = {0x27BDFFE8u, 0xAFBF0014u, 0xAFB00010u, 0x3C018008u};
     static const uint32_t g_rebirth[] = {0x27BDFFC8u, 0xAFBF0034u, 0xAFB60030u, 0xAFB5002Cu};
-    psx_mod_register_function_override("dw.content:egg_open", FN_EGG_OPEN, ov_open, g_open, 4, 0);
-    psx_mod_register_function_override("dw.content:egg_input", FN_EGG_INPUT, ov_input, g_input, 4, 0);
-    psx_mod_register_function_override("dw.content:egg_icons", FN_EGG_ICONS, ov_icons, g_icons, 4, 0);
+    psx_mod_register_function_override("dw.content:egg_open", FN_EGG_OPEN, ov_open, g_open, 4, FO_CREDIT_SELF);
+    psx_mod_register_function_override("dw.content:egg_input", FN_EGG_INPUT, ov_input, g_input, 4, FO_CREDIT_SELF);
+    psx_mod_register_function_override("dw.content:egg_icons", FN_EGG_ICONS, ov_icons, g_icons, 4, FO_CREDIT_SELF);
     psx_mod_register_function_override("dw.content:egg_random", FN_EGG_RANDOM, ov_random, g_random, 4, FO_CREDIT_SELF);
     psx_mod_register_function_override("dw.content:egg_rebirth", FN_EGG_REBIRTH, ov_rebirth, g_rebirth, 4,
                                        FO_CREDIT_SELF);
