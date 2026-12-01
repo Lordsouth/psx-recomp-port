@@ -2485,6 +2485,10 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   interrupted first write never blocks the next run. `content_check` prints a finisher name's Shift-JIS pair bytes as
   `\xNN`, so its stderr stays text. Tests: `Dw15Convert` `test_finishers_written`, `test_sleep_written`,
   `test_previous_version_rebuilds` (was `test_version_2_rebuilds`), `test_tmp_pack_toml_atomic`.
+- **Eggs (Part 4 Phase B, `converter_version = 5`).** 1.5's egg table is found in its egg overlay (LBA 170406, 17
+  sectors, loaded where DOOA loads) by its checks: a u16 count of 4-19, a u16, then 8-byte entries `{u16 baby, u8 shape,
+  u8 texture, rgb, pad}` whose first four babies are 1, 15, 29, 43. Each later entry's species gets `[egg] shape`; a type
+  not converted or a shape past 3 is an error. Tests: `Dw15Convert` `test_eggs_written`.
 - **Starters (Part 4 Phase A, `converter_version = 4`).** Each species in 1.5's starter table (0x801F9F60, `{u16
   species, u8 move, u8 anim}`) gets `[starter] move = <stock move key>` in place of `starter = true`; the anim must be
   0x2E + the move's slot in its list, else an error. Tests: `Dw15Convert` `test_starters_written`,

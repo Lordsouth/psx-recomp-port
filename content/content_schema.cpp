@@ -272,6 +272,12 @@ constexpr ContentField STARTER[] = {
                                      "(moves[0] = 0x2E + index, src/main/partner_impl.c:496-503); one of its moves; "
                                      "omitted: its first move"),
 };
+/* A rebirth's egg (content_egg.h): which stock egg model it hatches from. */
+constexpr ContentField EGG[] = {
+    I("shape", false, 0, 3, "the stock egg model it is drawn as (TAMA.TMD objects shape * 6 + i, src/dooa/dooa.c:1183; 0 "
+                            "Botamon's, 1 Punimon's, 2 Poyomon's, 3 Yuramon's) and its egg box icon (EGG_ICONS[shape]); "
+                            "omitted: 0"),
+};
 constexpr ContentField CHART[] = {
     A("icon", false, "texture", ".tim", "port-defined: its chart icon (content_chart.h)"),
     B("hidden", false, "port-defined: left off the chart (content_chart.h)"),
@@ -301,7 +307,8 @@ constexpr ContentField DIGIMON[] = {
     {"voice", K::Asset, false, 0, 0, 0, 0, nullptr, "voice", nullptr, VOICE, sizeof VOICE / sizeof VOICE[0],
      "its voice: a stock Digimon's (stock:voice/<name>), or a table of its own battle and field chunks; omitted: none",
      nullptr},
-    B("egg", false, "port-defined, read by part 4"),
+    {"egg", K::Bool, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, EGG, sizeof EGG / sizeof EGG[0],
+     "port-defined: a rebirth can hatch it (content_egg.h); true, or a table naming its egg shape", nullptr},
     {"starter", K::Bool, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, STARTER, sizeof STARTER / sizeof STARTER[0],
      "port-defined: a new game can start with it (content_starter.h); true, or a table naming its starting move",
      nullptr},

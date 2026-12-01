@@ -47,6 +47,8 @@ constexpr uint32_t ALLTIM_ROW = 9;                                  /* sectors p
 constexpr uint32_t REMAP = 0x801F07E0;  /* u16 [type - 180], 0 none: finisher move b9-15, two-hit b8, slot b0-7 */
 constexpr uint32_t EFE_FIRST = 178, EFE_ID = 0x1B2, EFE_SECTORS = 10;  /* a slot's EFEDAT record and its header id */
 constexpr uint32_t SLEEP_STUB = 0x801F9F80, SLEEP_STUB_MAX = 64;    /* li t1, <type> ... li a1, <anim> pairs, then j */
+constexpr uint32_t EGG_OVERLAY_LBA = 170406, EGG_OVERLAY_SECTORS = 17;  /* 1.5's egg scene, loaded where DOOA loads */
+constexpr uint32_t EGG_MAX = 19, EGG_ROW = 8;  /* its box takes 1-19 eggs: {u16 baby, u8 shape, u8 texture, rgb, pad} */
 /* The stock image */
 constexpr uint32_t STOCK_MOVE_DATA = 0x8012623C;                    /* [move] */
 constexpr uint32_t STOCK_VBALL = 0x80127F40, STOCK_VLALL = 0x80127EFC;  /* u8 [type]; VLALL for 1-65, else 15 */
@@ -214,6 +216,28 @@ struct Converter {
     Image& img;
     std::map<uint32_t, std::string> keys;  /* converted id -> key */
     std::map<uint32_t, uint32_t> sleep;    /* converted id -> the animation 1.5's sleep stub plays in place of 11 */
+    std::map<uint32_t, uint32_t> eggs;     /* converted id -> its egg shape (1.5's egg table) */
+
+    /* 1.5's egg table (GAME.md 8.8), found in its egg overlay by its checks: a u16 count of 1-19, a u16, then the
+     * entries, the first four the stock babies 1, 15, 29, 43. Every other entry must be a converted species. */
+    void read_eggs() {
+        const std::vector<uint8_t> b = img.extent(EGG_OVERLAY_LBA, EGG_OVERLAY_SECTORS * 2048);
+        const auto u16 = [&](size_t o) { return (uint32_t)(b[o] | b[o + 1] << 8); };
+        for (size_t o = 0; o + 4 + EGG_ROW * EGG_MAX <= b.size(); o += 2) {
+            const uint32_t n = u16(o);
+            if (n < 4 || n > EGG_MAX || u16(o + 4) != 1 || u16(o + 4 + EGG_ROW) != 15 || u16(o + 4 + 2 * EGG_ROW) != 29 ||
+                u16(o + 4 + 3 * EGG_ROW) != 43)
+                continue;
+            for (uint32_t k = 4; k < n; ++k) {
+                const uint32_t t = u16(o + 4 + EGG_ROW * k), shape = b[o + 4 + EGG_ROW * k + 2];
+                if (!keys.count(t)) throw Fail("1.5's egg table names type " + std::to_string(t) + ", not converted");
+                if (shape > 3) throw fail(t, "its egg shape " + std::to_string(shape) + " is not 0-3");
+                eggs[t] = shape;
+            }
+            return;
+        }
+        throw Fail("1.5's egg table was not found in its egg overlay");
+    }
 
     /* 1.5's sleep stub (GAME.md 11.2): each li t1, <type> it compares is followed by the li a1, <anim> it forces. */
     void read_sleep() {
@@ -319,6 +343,7 @@ struct Converter {
         const std::string v = voice(t);
         if (!v.empty()) kv("voice", quote(v));
         if (sleep.count(t)) num("sleep_anim", sleep.at(t));
+        if (eggs.count(t)) s += "\n[egg]\nshape = " + std::to_string(eggs.at(t)) + "\n";
         for (uint32_t i = 0; i < N_STARTERS; ++i)  /* {u16 species, u8 move, u8 anim}: anim = 0x2E + the move's slot */
             if ((uint16_t)r.i16(STARTERS + 4 * i) == t) {
                 const uint32_t move = r.u8(STARTERS + 4 * i + 2), anim = r.u8(STARTERS + 4 * i + 3);
@@ -609,6 +634,7 @@ std::map<std::string, std::vector<uint8_t>> build(const Dw15Inputs& in, const st
     Converter c{data, dw15, {}};
     c.make_keys();
     c.read_sleep();
+    c.read_eggs();
     std::map<std::string, std::vector<uint8_t>> files;
     const std::vector<uint32_t> ids = species();
     for (size_t i = 0; i < ids.size(); ++i) {

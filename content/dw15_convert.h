@@ -8,7 +8,7 @@
 #include <functional>
 #include <string>
 
-#define DW15_CONVERTER_VERSION 4
+#define DW15_CONVERTER_VERSION 5
 #define DW15_SOURCE_SHA256 "06084490ea0db34099b31495ccba4ec18fb0ff25c7683c508e9d2db93d4495f4"
 #define DW15_TARGET_SHA256 "c51099d7b2cf44401eca5a54f7838f85205bccfff207b72dc2de7675ec6b8826"
 

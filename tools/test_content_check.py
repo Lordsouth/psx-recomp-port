@@ -1810,6 +1810,15 @@ class Dw15Convert(unittest.TestCase):
                                "wormmon": "stock:move/poison_claw", "renamon": "stock:move/sonic_jab"})
         self.assertFalse([k for k, t in tomls.items() if re.search(r"(?m)^starter = ", t)])
 
+    def test_eggs_written(self):
+        """Exactly 1.5's four new eggs have an [egg] table with the shape 1.5's egg table gives (GAME.md 8.8): chicomon
+        1, leafmon 0, pabumon 2, jyarimon 3; no `egg = ` line is written."""
+        tomls = self.tomls()
+        got = {k: int(m.group(1)) for k, t in tomls.items()
+               for m in [re.search(r"(?m)^\[egg\]\nshape = (\d)$", t)] if m}
+        self.assertEqual(got, {"chicomon": 1, "leafmon": 0, "pabumon": 2, "jyarimon": 3})
+        self.assertFalse([k for k, t in tomls.items() if re.search(r"(?m)^egg = ", t)])
+
     def test_previous_version_rebuilds(self):
         """A pack of the previous converter_version (its own consistent generated.sha256) is stale, and the converter
         rebuilds it."""
@@ -2302,6 +2311,25 @@ class Starter(unittest.TestCase):
         code, out = self.check('starter = { move = "stock:move/poison_claw" }')            # 37: not in its moves
         self.assertEqual((code, out), (1, [self.WHERE + "starter.move: 'stock:move/poison_claw' is not one of its "
                                                         "moves"]))
+
+
+class Egg(unittest.TestCase):
+    """A rebirth's egg (docs/CONTENT.md, "egg"): true, or a table naming its egg shape 0-3 (the stock eggs' models)."""
+    WHERE = "example/digimon/example/digimon.toml:"
+
+    def check(self, egg_toml):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_good(tmp, lambda t: t.replace("egg = false", egg_toml))
+            return run(CHECK, "check", tmp)[:2]
+
+    def test_egg_true(self):
+        self.assertEqual(self.check("egg = true"), (0, []))
+
+    def test_egg_shape(self):
+        self.assertEqual(self.check("egg = { shape = 2 }"), (0, []))
+
+    def test_egg_shape_range(self):
+        self.assertEqual(self.check("egg = { shape = 4 }"), (1, [self.WHERE + "egg.shape: 4 is out of range 0..3"]))
 
 
 class VoiceField(unittest.TestCase):

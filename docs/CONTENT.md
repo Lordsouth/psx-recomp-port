@@ -133,6 +133,8 @@ game loads it beside `mods/packs/` and every other mod. Nothing from either game
 - **Unticked,** the folder is neither loaded nor fingerprinted, and nothing is deleted: save-state slots and the
   netplay pack check are as they were before it was ticked.
 - **Digimon World 1.5 itself (`dw.1_5`)** and the toggle cannot both be on: ticking one unticks the other.
+- **Eggs:** 1.5's four new eggs (Chicomon, Leafmon, Pabumon, Jyarimon) get an `[egg]` table with the shape 1.5 draws
+  them as (`converter_version` 5).
 - **Starters:** 1.5's four (Veemon, Wormmon, Renamon, Guilmon) get a `[starter]` table naming the move 1.5 starts them
   with (`converter_version` 4).
 - **Keys** are the 1.5 name, lowercased, with everything but `a-z` and `0-9` removed. Two converted Digimon with the
@@ -315,7 +317,7 @@ and names the part of the work that reads it.
 | `texture` | yes | `.tim` file that is one ALLTIM row, or `stock:texture/<name>` | Its row of ALLTIM, as `loadDigimonTexture` (0x800A1D40) reads it: 9 sectors. A file must be a 4-bit TIM with a 16-colour CLUT of 1-16 rows and an image of at most 256 x 128 pixels (64 x 128 in VRAM halfwords), 18,432 B at most, as every stock row is; anything else refuses the folder. |
 | `voice` | no | `stock:voice/<name>`, or a `[voice]` table | Its voice: a stock key gives it that Digimon's battle voice (`VBALL_SOUND`) and, as a partner, its field voice (VLALL, which the game picks per species for types 1-65 and gives every other species chunk 15, GAME.md §11.1). A `[voice]` table (below) gives it voices of its own. With none, it gets battle chunk 0 and field chunk 15, what the game gives a type it has no voice for (whether those are silent is not checked). A bare file (`voice = "x.vhb"`) is accepted but not applied, and `content_check` and the mod report say so. |
 | `starter` | no | true/false, or a `[starter]` table | A new game can start with it, beside Agumon and Gabumon. When any pack declares a starter, Jijimon's last question opens a list once it is answered: Agumon, Gabumon, then the pack starters by key, the cursor on the Digimon his questions chose; Up and Down move, X picks. With none, the new game is stock. Only a pack's own Digimon can be a starter for now (an override making a stock Digimon one is not listed). `[starter] move = <move key or stock move id>` is the move it starts with, learned and equipped in its slot; it must be one of its `moves`. `true`: its first move. |
-| `egg` | no | true/false | Not a stock table. Part 4 reads it: it can hatch from an egg. |
+| `egg` | no | true/false, or an `[egg]` table | A rebirth can hatch it, beside the four stock eggs: after a natural death the egg box lists it after them, and out of lives it can come up by chance. `[egg] shape = 0-3` is the stock egg it is drawn as (0 Botamon's, 1 Punimon's, 2 Poyomon's, 3 Yuramon's); `true`: 0. Its rebirth stats are its `stats` (before the natural-death inheritance), else Botamon's (90/110/10/11/9/10, as 1.5 gives its new babies); its lifetime its `lifespan`, else what a rebirth gives. |
 | `[raise]` | yes | see below | `RaiseData` (28 B, `partner.h:6-22`), what a partner needs day to day. |
 | `[training_anims]` | yes | see below | The two training animation tables (`src/trn/trn_reward.c:55`, `src/trn2/trn2_off.c:41`). |
 | `[evolution]` | no | see below | `EVOLUTION_PATHS` and `EVOLUTION_REQS` (`include/dw/evl.h:40-61`). |
