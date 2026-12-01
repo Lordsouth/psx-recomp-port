@@ -19,8 +19,8 @@ amendments".
 
 - `texture`: a 4-bit TIM, CLUT one row of 16 colours, image 96 x 80 px (24 x 80 halfwords). `icon`: a 4-bit TIM, CLUT
   one row of 16 colours, image 32 x 32 px (8 x 32 halfwords). Bytes past the image are ignored. Files only.
-- VRAM: icon slot k (0-3, the window position): pixels (576 + 8k, 336) 8 x 32, CLUT (608, 336 + k); sprite u 32k, v 80,
-  cx 608, cy 336 + k; stock icons keep v 0, cx 0x80 (128). Texture: pixels (576, 256) 24 x 80, CLUT (128, 488 + shape).
+- VRAM: icon slot s (0-3, the egg's index mod 4, Task 3 ruling): pixels (576 + 8s, 336) 8 x 32, CLUT (608, 336 + s);
+  sprite u 32s, v 80, cx 608, cy 336 + s; stock icons keep v 0, cx 0x80 (128). Texture: pixels (576, 256) 24 x 80, CLUT (128, 488 + shape).
 - With no pack egg, or a pack egg with neither field, nothing is written to VRAM and the box draws as Phase B.
 - Guarded hooks only; no new hook; THE INVARIANT; mods compatible with everything; no game data in the repo; silent
   game runs; GAME.md facts carry proof tags.

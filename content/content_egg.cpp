@@ -27,7 +27,8 @@ namespace {
 constexpr uint32_t A = CONTENT_ARENA_BASE;
 constexpr uint32_t ST = A + CONTENT_OFF_EGG_STATE;  /* +0 forced, +1 forced index, +2 pending (1 the pick,
                                                        2 its lifespan after the rebirth), +3 value, +4 shape;
-                                                       +5 box open, +6 cursor, +7 top (the egg box, content_egg.h) */
+                                                       +5 box open, +6 cursor, +7 top (the egg box, content_egg.h);
+                                                       +8 the picked pack egg's index + 1 (its texture) */
 constexpr uint32_t BABY_TABLE = 0x80134BACu;        /* REINCARNATE_BABY_TYPE, i16[4] */
 constexpr int16_t STOCK_BABIES[4] = {1, 15, 29, 43};
 constexpr uint32_t SEQ = 0x80087868u;               /* DOOA_REINCARNATION_SEQ: eggSlot +0xE (include/dw/dooa.h) */
@@ -117,7 +118,8 @@ bool apply_pick(uint32_t index) {
     psx_mod_write_byte(ST + 2, 1);
     psx_mod_write_byte(ST + 3, (uint8_t)v);
     psx_mod_write_byte(ST + 4, (uint8_t)shape);
-    psx_mod_write_byte(ST + 8, (uint8_t)(index - 4));  /* which pack egg: its texture at the rebirth's start */
+    psx_mod_write_byte(ST + 8, (uint8_t)(index - 3));  /* which pack egg, + 1 (0: none, as a state from before
+                                                           Phase C has it): its texture at the rebirth's start */
     psx_mod_counter_add("content.egg.picked", 1);
     return true;
 }
@@ -208,8 +210,8 @@ void egg_name(int index, uint32_t at) {
 }
 
 /* DOO2_renderEggIcons() (src/doo2/doo2.c:335): the box's render callback. With pack eggs: the window's four eggs,
- * each its shape's icon (EGG_ICONS[shape], CLUT row 492 + shape), the cursor over the picked one, and the picked egg's
- * Digimon named under them (two pack eggs can share a shape). */
+ * each its own icon (`[egg] icon`, from VRAM slot index mod 4) or its shape's (EGG_ICONS[shape], CLUT row 492 + shape),
+ * the cursor over the picked one, and the picked egg's Digimon named under them (two pack eggs can share a shape). */
 int ov_icons(struct CPUState* cpu) try {
     DW_HOOK_COUNT("content.hook.egg_icons");
     if (!dw_content_ready() || !psx_mod_read_byte(ST + 5) || !box_ok()) return 0;
@@ -268,7 +270,7 @@ int ov_random(struct CPUState* cpu) try {
         psx_mod_counter_add("content.egg.drawn", 1);
     }
     /* the pick is final here on both routes, and TAMA.TIM loaded in the dissolve before it: a pack egg's texture */
-    const uint32_t i = psx_mod_read_byte(ST + 8);
+    const uint32_t i = psx_mod_read_byte(ST + 8) - 1u;  /* 0 wraps past g_looks: none */
     if (psx_mod_read_byte(ST + 2) == 1 && i < g_looks.size() && !g_looks[i].tex_px.empty()) {
         psx_mod_vram_write(TAMA_X, TAMA_Y, 24, 80, g_looks[i].tex_px.data());
         psx_mod_vram_write(TAMA_CLUT_X, TAMA_CLUT_Y + psx_mod_read_byte(ST + 4), 16, 1, g_looks[i].tex_clut.data());

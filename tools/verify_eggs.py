@@ -37,6 +37,8 @@
           shortly after the rebirth starts TAMA's art (576, 256) and its shape's CLUT row (128, 490) hold it, and the
           CLUT still does later while the egg is shown (screenshot); back on the field, a screenshot.
 
+  looks_lives  As looks, out of lives (no box: the forced egg is applied at the rebirth's start).
+
   other_packs  A savestate whose arena names another pack set (its registry hash zeroed) while the box is open on
           egg 6 with a pick pending and the table changed: the load refills, EGG_STATE is cleared, the table is stock.
 
@@ -309,9 +311,9 @@ def test_texture():
             struct.pack("<IHHHH", 12 + len(px), 0, 0, 24, 80) + bytes(px))
 
 
-def looks(a):
+def looks(a, lives_zero=False):
     tex = test_texture()
-    r = pack_run(a, "eggs_looks", texture=tex)
+    r = pack_run(a, "eggs_looks_lives" if lives_zero else "eggs_looks", texture=tex)
     g, check = r.g, r.check
     want_clut, want_px = tim_halves(tex, 24, 80)
     seen = {}
@@ -326,7 +328,7 @@ def looks(a):
             g.advance(380)                           # the egg is on screen from about 360 frames in
             seen["clut2"] = vram(g, 128, 490, 16, 1)
             seen["shot"] = g.artifact_shot(os.path.join(r.out, "egg_texture.png"))
-        die(r, False, lambda: g.route("6:cross,30:none"), on_rebirth=at_rebirth)
+        die(r, lives_zero, None if lives_zero else lambda: g.route("6:cross,30:none"), on_rebirth=at_rebirth)
         check(seen.get("px") == want_px, "TAMA's art (576, 256) is egg1's texture")
         check(seen.get("clut1") == want_clut, "its shape's CLUT row (128, 490) is egg1's palette")
         check(seen.get("clut2") == want_clut, "and still is while the egg is shown (shot %s)" % seen.get("shot"))
@@ -335,7 +337,7 @@ def looks(a):
         check(g.partner_type >= 180, "back on the field with egg1 (%d; shot %s)" % (g.partner_type, field))
     except Exception as e:
         check(False, "exception: %r" % (e,))
-    return finish(r, "looks")
+    return finish(r, "looks_lives" if lives_zero else "looks")
 
 
 def stats_now(g):
@@ -526,7 +528,7 @@ def md5(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("stock", "forced", "random", "stale_egg", "no_stats", "box", "save", "other_packs", "looks"))
+    ap.add_argument("mode", choices=("stock", "forced", "random", "stale_egg", "no_stats", "box", "save", "other_packs", "looks", "looks_lives"))
     ap.add_argument("--dw15", default=None, help="box: the 1.5 image (dw15_scratch.DW15_BIN when omitted)")
     ap.add_argument("--port", type=int, default=18100)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
@@ -540,7 +542,7 @@ def main():
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
         return {"stock": stock, "forced": forced, "random": random_draws, "stale_egg": stale_egg,
-                "no_stats": no_stats, "box": box, "save": save, "other_packs": other_packs, "looks": looks}[a.mode](a)
+                "no_stats": no_stats, "box": box, "save": save, "other_packs": other_packs, "looks": looks, "looks_lives": lambda a: looks(a, True)}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

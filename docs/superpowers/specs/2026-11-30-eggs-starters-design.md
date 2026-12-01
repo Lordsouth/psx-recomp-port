@@ -167,8 +167,8 @@ stats with no `stats` table need any write at all (Phase A measures what a new g
   row, image 32 x 32 px: its box icon. Files only (no stock keys); anything else refuses the folder with the reason.
   Omitted: its shape's stock art, palette and icon.
 - **Tint is dropped:** 1.5's eight tints are all neutral (0x80), and a palette recolours fully.
-- **VRAM:** an icon is written every frame it is drawn into the window slot k (pixels (576 + 8k, 336), CLUT (608,
-  336 + k)), inside the block INTERNALS 3.6 proves is menu scratch (x 576-650, y 256-435); the hatching egg's texture is
+- **VRAM:** an icon is written every frame it is drawn into the slot s = its index mod 4 (pixels (576 + 8s, 336), CLUT (608,
+  336 + s)), inside the block INTERNALS 3.6 proves is menu scratch (x 576-650, y 256-435); the hatching egg's texture is
   written once its pick is final (the rebirth's start, `DOOA_getSequenceState`'s first call, after TAMA.TIM's load in
   the dissolve) over TAMA's own art (576, 256) and its shape's CLUT row (128, 488 + shape), which every rebirth reloads.
 - **The converter (`converter_version` 6):** each new egg's texture t >= 4 (i = t - 4) gives `egg_texture.tim` (1.5's art

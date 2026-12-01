@@ -834,6 +834,13 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                                                          l.field == "chart.icon"))
                     check_asset(l.field.c_str(), *l.value, nullptr, fs::u8path(dir_of[p->id]), p->folder,
                                 "pack.toml", where + "." + l.field, problems, report->warnings);
+                if (!std::strcmp(t->type, "digimon") && l.field == "egg" && l.value->is_table())  /* one leaf */
+                    for (const char* f : {"texture", "icon"})
+                        if (l.value->as_table().count(f)) {
+                            const std::string name = std::string("egg.") + f;
+                            check_asset(name.c_str(), l.value->as_table().at(f), nullptr, fs::u8path(dir_of[p->id]),
+                                        p->folder, "pack.toml", where + "." + name, problems, report->warnings);
+                        }
                 if (!std::strcmp(t->type, "digimon") && l.field == "voice")
                     check_voice(*l.value, fs::u8path(dir_of[p->id]), p->folder, "pack.toml", where + ".voice", problems,
                                 report->warnings);

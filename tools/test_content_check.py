@@ -2391,6 +2391,19 @@ class Egg(unittest.TestCase):
                          (1, [self.WHERE + "egg.texture: 'stock:texture/agumon' must be a file in this folder (no "
                                            "stock key)"]))
 
+    def test_override_egg_icon_checked(self):
+        # an [override] setting egg = { icon = ... } is one leaf: its file is still checked in the overriding pack
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"a": (pack_toml("a"), {"x": digimon()}),
+                              "b": (pack_toml("b", '[[depends]]\nid = "a"\n[override."a:digimon/x"]\n'
+                                                   'egg = { icon = "i.tim" }\n'), {})})
+            with open(os.path.join(tmp, "b", "i.tim"), "wb") as f:
+                f.write(icon_tim(w=4, h=16))
+            code, out = run(CHECK, "check", tmp)[:2]
+        self.assertEqual(code, 1, out)
+        self.assertIn("b/pack.toml:override.\"a:digimon/x\".egg.icon: 'i.tim' is not an egg icon (a 32 x 32 4-bit TIM "
+                      "with one 16-colour CLUT row): its image is not 32 x 32 pixels", out)
+
     def test_egg_icon_missing_file_refused(self):
         self.assertEqual(self.looks('egg = { icon = "i.tim" }', {}),
                          (1, [self.WHERE + "egg.icon: 'i.tim' is not in this folder"]))

@@ -2715,7 +2715,9 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   are small 4-bit TIMs, checked at load by `content_tim4_problem` (`content_icons.cpp`, the chart icon's check made
   generic: one 16-colour CLUT row, w x h pixels) from `content_registry.cpp`'s asset check, files only (the schema
   refuses a `stock:` key where an asset field has no stock type). Read once at activation (`content_egg_activate`,
-  from `content_asset_folder(.., "egg")`, so an override's own folder), host side, per pack egg.
+  from `content_asset_folder(.., "egg")`, so an override's own folder), host side, per pack egg. An `[override]`'s
+  `egg = { texture/icon = ... }` is one leaf (`egg` is a bool-or-table field), so the override loop checks its two
+  files itself, in the overriding pack's folder.
 - **No new hook.** `ov_icons` draws an icon egg from its VRAM slot: slot s = its index mod 4, pixels (576 + 8s, 336)
   8 x 32 and CLUT (608, 336 + s) written with `psx_mod_vram_write` every frame it is drawn, the sprite at u 32s, v 80,
   cx 608, cy 336 + s of the same tpage (576, 256); stock eggs get stock's u, v 0, cx 128, cy 492 + shape, and v and cx
@@ -2724,7 +2726,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `ov_random`, at the rebirth's start (both routes; the pick final; TAMA.TIM loaded in the dissolve before), writes the
   picked pack egg's texture over TAMA's art (576, 256) 24 x 80 and its shape's CLUT row (128, 488 + shape): nothing in
   DOO2 or DOOA writes there again before the hatch, and the next rebirth reloads TAMA.TIM. `apply_pick` keeps the pack
-  egg's index in `EGG_STATE` +8 for it (a savestate between the box and the rebirth keeps it).
+  egg's index + 1 in `EGG_STATE` +8 for it (a savestate between the box and the rebirth keeps it; 0, as a state from
+  before Phase C holds, is none).
 - **Tint** is not a field: 1.5's eight tints are all neutral, and a palette recolours fully.
 - **Tests:** `test_content_check.Egg` (each field alone and both; wrong size, two CLUT rows, truncated, a stock key, a
   missing file refused with the reason); `Dw15Convert.test_egg_looks_written`; `verify_eggs.py looks` (the test
@@ -2732,7 +2735,9 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   380 frames later, the egg on screen, the CLUT still is; screenshots of the banded egg and of the field after) and
   `box` (the converted pack: leafmon's icon in slot 2 with its CLUT; a mixed window of three stock eggs and chicomon,
   each its own icon; chicomon hatched with its egg_texture.tim in TAMA's art and CLUT row 489) [run 2026-12-01, port
-  18530]; `stock` and `forced` again [run 2026-12-01, port 18550].
+  18530]; `stock` and `forced` again [run 2026-12-01, port 18550]. After the final review: `test_override_egg_icon_checked`;
+  `looks_lives` (as `looks`, out of lives, no box: the same VRAM reads, the banded egg on screen) [run 2026-12-01, port
+  18720]; every mode again [run 2026-12-01, ports 18730-18840].
 
 ---
 
