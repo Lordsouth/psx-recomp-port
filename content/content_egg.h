@@ -15,6 +15,10 @@
 /* At activation (dw_content.cpp): the pack eggs by key and their shapes, from the registry (nullptr when inert). */
 void content_egg_activate(const StockCatalog* stock, const ContentRegistry* reg);
 
+/* Every frame (dw_content.cpp's content_vblank): a hatched egg's lifespan is put back once the death sequence's own
+ * end (remainingLifetime 360) is past. */
+void content_egg_vblank();
+
 /* `content slot egg <key>`: the next rebirth hatches that pack egg, whichever egg is picked; "off" clears it. False,
  * with *why, for a key that is no pack egg. Emulation thread (the slot queue). */
 bool content_egg_force(const std::string& key, std::string* why);

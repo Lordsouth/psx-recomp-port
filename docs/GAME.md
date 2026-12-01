@@ -1314,7 +1314,14 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
   twice and X hatched Poyomon (29) with 100/140/12/6/6/8 (tamer level 0: no inheritance). With lives and lifetime 0:
   no box; `DOOA_getSequenceState`, `loadVLALL`, `initializeReincarnatedPartner`, and a stock baby (Punimon that run).
   After the rebirth the partner is named (the new-game state machine's naming, routine 32) before control returns
-  [run 2026-12-01, `tools/verify_eggs.py stock`, port 18150].
+  [run 2026-12-01, `tools/verify_eggs.py stock`, port 18150]. The naming opens with a map-script choice (a
+  `SCRIPT_OP_SET_SELECTION`, cursor `DIALOGUE_SELECTION.current`, not `SCRIPT_TEXTBOX_MODE` 2): "I want a new name" or
+  "I'll keep his name", the old name kept by default; a new name ends with "Is <name> okay?" and a second choice, "I
+  want another name" or "Okay" [run 2026-12-01, `tools/verify_eggs.py save`]. The sequence's end sets
+  `remainingLifetime` to 360 (with the sickness and injury timers 0), after `initializeReincarnatedPartner`:
+  `partnerTickDying` (`src/main/partner.c:674`, natural death, partner state 8) and `partnerTickDying2` (`:811`, out of
+  lives, state 14, which also zeroes evoTimer). Measured: a lifetime written at `initializeReincarnatedPartner` read
+  360 back on the field [run 2026-12-01, port 18280].
 - Out of lives: `lostAllLives` (`src/main/script_common.c:2456-2534`) forgets ((10-tamerLevel)*2*learned)/100 moves, rounded, at random among ids below 0x3A. `unlearnMove`'s u16 mask clears bits 16-31 of that learned-move word on every call, so one call can wipe several moves (`src/main/utils2.c:519-540`, section 12).
 
 ### 8.9 Evolution

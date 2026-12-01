@@ -27,6 +27,10 @@
           is leafmon (6), the window shows the last four (top 4), eggSlot is leafmon's shape 0; X: Leafmon hatches. A
           screenshot of the box is kept.
 
+  save    Egg1 forced and hatched, named, back on the field; Save Anywhere; a new session CONTINUEs the card: the
+          partner is egg1 again and bound anew (raised), with the same stats and lifetime (within the hour); its lifespan
+          400 held past the death sequence's own 360.
+
   py -3.12 tools/verify_eggs.py stock --build <abs build-debug> --seed <abs card dir> --port 18100
 """
 import argparse
@@ -39,7 +43,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from field_drive import PARTNER_LIVES                                                        # noqa: E402
+from field_drive import NAMING_CURRENT_LETTER, PARTNER_LIVES                                                        # noqa: E402
 from verify_content import ARENA, L, ROOT, Run, install_packs                                                         # noqa: E402
 
 PARTNER = 0x801557A8
@@ -53,6 +57,8 @@ HOOKS = ("egg_open", "egg_input", "egg_icons", "egg_random", "egg_rebirth")
 
 
 EGG_STATE = ARENA + L["CONTENT_OFF_EGG_STATE"]
+ACTIVE_INSTRUCTION = 0x80134FE8                      # the script op running (u8; SCRIPT_OP_SET_SELECTION 0x10)
+SEL_CURRENT = 0x801BE948 + 0xA                       # DIALOGUE_SELECTION.current (include/dw/script.h:175-182)
 SEQ_EGG_SLOT = 0x80087868 + 0xE                      # DOOA_REINCARNATION_SEQ.eggSlot (include/dw/dooa.h)
 TESTER_TOML = os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml")
 EGG1, EGG2 = "dw.eg:digimon/egg1", "dw.eg:digimon/egg2"
@@ -296,6 +302,65 @@ def die(r, lives_zero, on_box=None, timeout=200):
     raise RuntimeError("no rebirth within %d s (partner %d, order %s; shot %s)" % (timeout, g.partner_type, order, shot))
 
 
+def to_field(r, timeout=150):
+    """After die(): the rebirth's map-script choices take their second answer ("I'll keep his name", and "Okay" should
+    a naming come: a SCRIPT_OP_SET_SELECTION, cursor DIALOGUE_SELECTION.current), a naming screen gets one letter,
+    START and X (NAMING_CURRENT_LETTER leaving a planted 0x7F, as Field.new_game); then X until in control."""
+    g = r.g
+    g.d.write_bytes(bytes([0x7F]), NAMING_CURRENT_LETTER)
+    end = time.time() + timeout
+    while time.time() < end:
+        if g.d.read(NAMING_CURRENT_LETTER, 1)[0] != 0x7F:
+            g.advance(30)
+            g.route("6:cross,20:none,6:start,20:none,6:cross,40:none")
+            g.d.write_bytes(bytes([0x7F]), NAMING_CURRENT_LETTER)
+            continue
+        if g.d.read(ACTIVE_INSTRUCTION, 1)[0] == 0x10 and struct.unpack("<H", g.d.read(SEL_CURRENT, 2))[0] == 0:
+            g.route("6:down,20:none")
+        if free(r):
+            g.advance(120)
+            if free(r):
+                return
+        g.route("6:cross,30:none")
+    shot = g.artifact_shot(os.path.join(r.out, "naming_stall.png"))
+    raise RuntimeError("not back on the field within %d s (partner %d; shot %s)" % (timeout, g.partner_type, shot))
+
+
+def save(a):
+    from verify_content import save_anywhere
+    from verify_roster_saves import SAVE_ANYWHERE
+    r = pack_run(a, "eggs_save", SAVE_ANYWHERE)
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.enter()
+        force(r, EGG1)
+        die(r, False, lambda: g.route("6:cross,30:none"))
+        to_field(r)
+        v = g.partner_type
+        check(v >= 180 and r.cmd("raised %s" % EGG1).strip() == "1", "egg1 hatched and is on the field (%d)" % v)
+        save_anywhere(r)
+        before = (stats_now(g), struct.unpack("<h", g.d.read(PARA + 0x48, 2))[0])
+        cleanup, cards, fails = r.cleanup, r.cards, r.fails
+        g.shutdown()
+        a.port += 1
+        r = Run(a, "eggs_save_2", SAVE_ANYWHERE, cards=cards)
+        r.fails[:0], r.cleanup = fails, cleanup
+        g, check = r.g, r.check
+        check(r.wait_filled(), "the new session filled the arena")
+        r.f.enter()
+        after = (stats_now(g), struct.unpack("<h", g.d.read(PARA + 0x48, 2))[0])
+        print("MEASURE before the save %s, after CONTINUE %s" % (before, after), flush=True)
+        check(g.partner_type == v and r.cmd("raised %s" % EGG1).strip() == "1",
+              "after CONTINUE the partner is egg1 again, bound anew (%d)" % g.partner_type)
+        check(after[0] == before[0], "the same stats")
+        check(398 <= before[1] <= 400, "on the field after the naming its lifespan holds, 400 (%d)" % before[1])
+        check(abs(after[1] - before[1]) <= 1, "the same lifetime, within the hour (%d, %d)" % (before[1], after[1]))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "save")
+
+
 def table(g):
     return struct.unpack("<4h", g.d.read(BABY_TABLE, 8))
 
@@ -345,7 +410,7 @@ def md5(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("stock", "forced", "random", "stale_egg", "no_stats", "box"))
+    ap.add_argument("mode", choices=("stock", "forced", "random", "stale_egg", "no_stats", "box", "save"))
     ap.add_argument("--dw15", default=None, help="box: the 1.5 image (dw15_scratch.DW15_BIN when omitted)")
     ap.add_argument("--port", type=int, default=18100)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
@@ -359,7 +424,7 @@ def main():
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
         return {"stock": stock, "forced": forced, "random": random_draws, "stale_egg": stale_egg,
-                "no_stats": no_stats, "box": box}[a.mode](a)
+                "no_stats": no_stats, "box": box, "save": save}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

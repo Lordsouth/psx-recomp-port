@@ -1101,6 +1101,7 @@ void content_vblank() {
     }
     slot_queue_run();
     content_starter_vblank();
+    content_egg_vblank();
     /* cheats.txt's "Shrink your own collision box" writes the old copy's DIGIMON_DATA[0].radius, which nothing reads
      * any more: carry a change of it into the live row. */
     const uint16_t r = psx_mod_read_half(STOCK_RADIUS0);

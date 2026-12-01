@@ -23,13 +23,17 @@ bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level);
 
 namespace {
 constexpr uint32_t A = CONTENT_ARENA_BASE;
-constexpr uint32_t ST = A + CONTENT_OFF_EGG_STATE;  /* +0 forced, +1 forced index, +2 pending, +3 value, +4 shape;
+constexpr uint32_t ST = A + CONTENT_OFF_EGG_STATE;  /* +0 forced, +1 forced index, +2 pending (1 the pick,
+                                                       2 its lifespan after the rebirth), +3 value, +4 shape;
                                                        +5 box open, +6 cursor, +7 top (the egg box, content_egg.h) */
 constexpr uint32_t BABY_TABLE = 0x80134BACu;        /* REINCARNATE_BABY_TYPE, i16[4] */
 constexpr int16_t STOCK_BABIES[4] = {1, 15, 29, 43};
 constexpr uint32_t SEQ = 0x80087868u;               /* DOOA_REINCARNATION_SEQ: eggSlot +0xE (include/dw/dooa.h) */
 constexpr uint32_t LIVES = 0x801557A8u + 0x7C;      /* PARTNER_ENTITY.lives */
 constexpr uint32_t LIFETIME = 0x80138460u + 0x48;   /* PARTNER_PARA.remainingLifetime */
+constexpr uint32_t PARTNER_STATE = 0x80134C5Bu;     /* u8: 8 partnerTickDying, 14 partnerTickDying2 */
+constexpr uint32_t GAME_STATE = 0x80134F0Au, IS_SCRIPT_PAUSED = 0x80134FF4u, TAMER_STATE = 0x80134C91u;
+constexpr uint32_t PARTNER_TYPE = 0x801557A8u;      /* PARTNER_ENTITY's type (its first word) */
 constexpr uint32_t RAND = 0x8009127Cu, SET_REINCARNATE_STATS = 0x800A5444u;
 constexpr int16_t BOTAMON_STATS[6] = {90, 110, 10, 11, 9, 10};  /* hp, mp, off, def, speed, brains (partner_impl.c:777) */
 
@@ -234,7 +238,7 @@ int ov_rebirth(struct CPUState* cpu) {
         called = true;
         if (!dw_content_ready()) return 1;
         const uint32_t v = psx_mod_read_byte(ST + 3);
-        if (psx_mod_read_byte(ST + 2) && type == v) {
+        if (psx_mod_read_byte(ST + 2) == 1 && type == v) {
             psx_mod_write_byte(ST + 2, 0);
             const ContentEntry* e = content_slot_entry((uint8_t)v);
             const ContentFields f = e ? content_fields(*e) : ContentFields{};
@@ -247,7 +251,10 @@ int ov_rebirth(struct CPUState* cpu) {
             }
             Guest(cpu).call(SET_REINCARNATE_STATS, {st[0], st[1], st[2], st[3], st[4], st[5]});
             const ContentValue* life = content_field(f, "lifespan");
-            if (life && life->is_integer()) psx_mod_write_half(LIFETIME, (uint16_t)life->as_integer());
+            if (life && life->is_integer()) {
+                psx_mod_write_half(LIFETIME, (uint16_t)life->as_integer());
+                psx_mod_write_byte(ST + 2, 2);  /* the sequence's end writes 360 over it: content_egg_vblank */
+            }
             content_slot_ref((uint8_t)v, -1);
             psx_mod_counter_add("content.egg.hatched", 1);
         }
@@ -264,6 +271,24 @@ int ov_rebirth(struct CPUState* cpu) {
 #define FN_EGG_RANDOM 0x80084810u     /* DOOA_getSequenceState (DOOA_REL.BIN) */
 #define FN_EGG_REBIRTH 0x800A5198u    /* initializeReincarnatedPartner */
 }  // namespace
+
+/* The death sequence ends by writing remainingLifetime 360 (partner.c:674 and :811, after the rebirth): once the partner
+ * has left both dying states and the field is free, the hatched egg's lifespan goes back in. */
+void content_egg_vblank() try {
+    if (!dw_content_ready() || psx_mod_read_byte(ST + 2) != 2) return;
+    const uint8_t state = psx_mod_read_byte(PARTNER_STATE);
+    if (state == 8 || state == 14) return;
+    if ((int8_t)psx_mod_read_byte(GAME_STATE) != 0 || psx_mod_read_word(IS_SCRIPT_PAUSED) != 1 ||
+        psx_mod_read_byte(TAMER_STATE) != 0)
+        return;
+    psx_mod_write_byte(ST + 2, 0);
+    const uint8_t v = psx_mod_read_byte(ST + 3);
+    if (psx_mod_read_word(PARTNER_TYPE) != v) return;
+    const ContentEntry* e = content_slot_entry(v);
+    const ContentValue* life = e ? content_field(content_fields(*e), "lifespan") : nullptr;
+    if (life && life->is_integer()) psx_mod_write_half(LIFETIME, (uint16_t)life->as_integer());
+} catch (...) {
+}
 
 void content_egg_activate(const StockCatalog* stock, const ContentRegistry* reg) {
     g_stock = stock;

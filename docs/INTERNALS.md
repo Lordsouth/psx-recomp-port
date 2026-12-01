@@ -2662,6 +2662,11 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
     stock's), its `lifespan` when given, and its slot reference back; then the table is put back to stock,
     compare-and-write on every rebirth (a no-op on stock; it heals a table a foreign savestate brought);
   - `egg_open`, `egg_input`, `egg_icons` (the three DOO2 egg-box functions): the egg box, below.
+- **The lifespan, again after the sequence.** The death sequence's end writes `remainingLifetime` 360 after the rebirth
+  (GAME.md 8.8), so `egg_rebirth` leaves `EGG_STATE` +2 = 2 when it wrote a lifespan, and `content_egg_vblank` (from
+  `content_vblank`, beside the starters') writes it again once the partner is out of dying states 8 and 14 and the
+  field is free (game state 0, script idle, tamer state 0), if the partner is still that baby. No hook on the two
+  dying ticks; the stock 360 stands from the sequence's end until control returns after the naming.
 - **The egg box** (only with pack eggs; with none the three hooks decline and the box is stock's). `egg_open` wraps
   `DOO2_openEggBox` (0x8007189C: eggSlot 0, box 3 made) and starts the list on egg 0 (`EGG_STATE` +5 = 1, cursor +6,
   window top +7). `egg_input` replaces `DOO2_tickEggInput` (0x80071934) while +5 is set: stock's sparkle and box-gone
@@ -2686,7 +2691,9 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `stock` again [run 2026-12-01, port 18210]; `box` (the converted 1.5 pack, a natural death: the box opens on egg 0,
   Left wraps to pabumon 7 and the window to 4, Left again is leafmon 6 with eggSlot 0, X hatches Leafmon 180; the
   screenshot shows the four pack eggs, the cursor on the third and "Leafmon" under them) [run 2026-12-01, port 18240];
-  `stock` and `forced` again [run 2026-12-01, port 18240].
+  `stock` and `forced` again [run 2026-12-01, port 18240]; `save` (egg1 forced and hatched, the naming's choices
+  answered "I'll keep his name", Save Anywhere, a new session CONTINUEs: egg1 again and raised, the same stats, lifetime
+  400 before and after; before the vblank write it read 360 on the field) [run 2026-12-01, ports 18280, 18290].
 
 ---
 
