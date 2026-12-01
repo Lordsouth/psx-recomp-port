@@ -55,6 +55,7 @@ set(_dw_codegen_setup
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_finisher.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_voice.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_starter.cpp"
+                          "${CMAKE_CURRENT_SOURCE_DIR}/content/content_egg.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_icons.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_schema.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_registry.cpp"

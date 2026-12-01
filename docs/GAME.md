@@ -1303,6 +1303,18 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
 - Lifetime 0 with the tamer idle and no script running sets `IS_NATURAL_DEATH` and runs 0x4DE (:1917-1944). All three reach that MAPHEAD section (7.15): lives 0 runs routine 7, MURD then DOOA; lifetime 0 runs routine 3, DOOA natural death; otherwise routine 9, MURD. Only the last has run from row 239 [run]; the other two have not [not run].
 - The next map is row 205 (0xCD) if trigger 0xDC or 0xD6 is set or pstat 1 >= 50, else row 218 (0xDA), exit 1 (`src/murd/murd.c:780-786`, `src/dooa/dooa.c:1734-1740`).
 - Rebirth (`src/main/evolution.c:1054-1080`, :758-809): baby by egg slot 1, 15, 29 or 43 (`src/dooa/dooa.c:209`), base stats by egg plus `DEATH_STATS` * tamerLevel/100 on a natural death only (:823-834), age 0, evoTimer 0, condition 0, discipline and happiness 50, raisedCount +1.
+- The egg [code, run]: the egg box is MAPHEAD script routine 0x1D (`DOO2_openEggBox`, `src/main/script_interp.c:1765`)
+  and 29 (`DOO2_tickEggInput`, every frame until it returns 1, `:483`); it draws four icons (`DOO2_renderEggIcons`,
+  `EGG_ICONS` 0x80134BA0, CLUT row 492 + i) and Left/Right move `eggSlot` modulo 4. `DOOA_getSequenceState` sets
+  `eggSlot = rand() % 4` when the partner has no lives left (`src/dooa/dooa.c:1760-1765`); it is also called as a
+  frame query with `isInitialized` non-zero (about 180 calls a rebirth). The hatch reads
+  `REINCARNATE_BABY_TYPE[eggSlot]` (main executable data 0x80134BAC) at `loadVLALL`, `loadMMDAsync` and
+  `reincarnatePartner` (`:1073-1103`). Measured, from a savestate on the field with the lifetime written 0: a natural
+  death opened the box, then `DOOA_getSequenceState`, then `loadVLALL`, then `initializeReincarnatedPartner`; Right
+  twice and X hatched Poyomon (29) with 100/140/12/6/6/8 (tamer level 0: no inheritance). With lives and lifetime 0:
+  no box; `DOOA_getSequenceState`, `loadVLALL`, `initializeReincarnatedPartner`, and a stock baby (Punimon that run).
+  After the rebirth the partner is named (the new-game state machine's naming, routine 32) before control returns
+  [run 2026-12-01, `tools/verify_eggs.py stock`, port 18150].
 - Out of lives: `lostAllLives` (`src/main/script_common.c:2456-2534`) forgets ((10-tamerLevel)*2*learned)/100 moves, rounded, at random among ids below 0x3A. `unlearnMove`'s u16 mask clears bits 16-31 of that learned-move word on every call, so one call can wipe several moves (`src/main/utils2.c:519-540`, section 12).
 
 ### 8.9 Evolution

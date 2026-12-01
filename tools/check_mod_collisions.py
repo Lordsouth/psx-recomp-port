@@ -86,6 +86,11 @@ ALLOW = {
     # every frame the starter list is shut, so dw.core's retargets inside it run in its body. While the list is open
     # (only with a pack starter) the state waits at 8 or 9, whose stock code the original runs once a starter is chosen.
     ("function override dw.content:starter_questions", "dw.core"): None,
+    # initializeReincarnatedPartner: dw.content's egg_rebirth wrap (content_egg.cpp) calls the original
+    # (func_override_call_original) and then gives a pack egg's baby its stats and lifespan, so dw.core's RAISE
+    # retargets and the longer-life patch inside it always run, in its body.
+    ("function override dw.content:egg_rebirth", "dw.core"): None,
+    ("function override dw.content:egg_rebirth", "dw.vanilla.qol"): None,
 }
 
 

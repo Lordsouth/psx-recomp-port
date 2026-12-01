@@ -307,6 +307,7 @@ int voice_species(uint32_t t) {
  * then the battle voice through VBALL_SOUND[type]. For a bound slot with a stock voice key the type argument becomes
  * that Digimon's, and the stock body runs: its VLALL chunk, and the VBALL row the bind copied from it anyway. */
 int ov_voice(struct CPUState* cpu) try {
+    DW_HOOK_COUNT("content.hook.voice_loader");  /* every call: verify_eggs orders the rebirth's reads by it */
     content_voice_field_request(cpu->gpr[4]);  /* the field bank waits for a [voice] field file, or for nothing */
     const int d = voice_species(cpu->gpr[4]);
     if (d < 0) return 0;

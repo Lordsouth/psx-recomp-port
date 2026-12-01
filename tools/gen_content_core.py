@@ -90,6 +90,7 @@ REST = [
     #                                   own voice bytes the bank is waiting for; 0 none
     ("STARTER_STATE", 16, 1),         # Part 4 Phase A (content_starter.cpp): u8 pending, u8 value, u8 list open, u8 cursor,
     #                                   u8 top row, u8 stats pending, u8 the answer's state, u8 answered
+    ("EGG_STATE", 16, 1),             # Part 4 Phase B (content_egg.cpp): the rebirth's egg pick and the egg box's list
 ]
 
 
@@ -515,7 +516,13 @@ def check_hooked(patches):
     addrs = [a for a, _ in syms]
     hooked = hooked_functions()
     assert sum(1 for w in hooked.values() if w.startswith("function override")) >= 4, hooked
+    # A wrap that calls the original runs dw.core's patches in its body: check_mod_collisions.ALLOW names each one
+    # (with why), and that one list is honoured here too.
+    from check_mod_collisions import ALLOW
+    wraps = {hook for (hook, pkg), sites in ALLOW.items() if pkg == "dw.core" and sites is None}
     for start, why in hooked.items():
+        if why in wraps:
+            continue
         end = addrs[bisect.bisect_right(addrs, start)]
         hit = sorted(va for tag, va in patches if tag == "EXE" and start <= va < end)
         assert not hit, "core patches %s land inside %s (0x%08X, %s)" % (
