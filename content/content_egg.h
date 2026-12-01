@@ -19,6 +19,9 @@ void content_egg_activate(const StockCatalog* stock, const ContentRegistry* reg)
  * end (remainingLifetime 360) is past. */
 void content_egg_vblank();
 
+/* A savestate made with other packs (dw_content.cpp's content_savestate): EGG_STATE cleared, the baby table stock. */
+void content_egg_reset();
+
 /* `content slot egg <key>`: the next rebirth hatches that pack egg, whichever egg is picked; "off" clears it. False,
  * with *why, for a key that is no pack egg. Emulation thread (the slot queue). */
 bool content_egg_force(const std::string& key, std::string* why);

@@ -31,6 +31,9 @@
           partner is egg1 again and bound anew (raised), with the same stats and lifetime (within the hour); its lifespan
           400 held past the death sequence's own 360.
 
+  other_packs  A savestate whose arena names another pack set (its registry hash zeroed) while the box is open on
+          egg 6 with a pick pending and the table changed: the load refills, EGG_STATE is cleared, the table is stock.
+
   py -3.12 tools/verify_eggs.py stock --build <abs build-debug> --seed <abs card dir> --port 18100
 """
 import argparse
@@ -163,7 +166,9 @@ def random_draws(a):
         for k in range(3):
             g.savestate("load", 1)
             g.advance(37 * (k + 1))
+            c0 = r.counters()
             die(r, True)
+            check(counter(r, c0, "content.egg.drawn") == 1, "draw %d: the draw over all eggs ran (content.egg.drawn)" % k)
             v, slot = g.partner_type, struct.unpack("<h", g.d.read(SEQ_EGG_SLOT, 2))[0]
             seen.append((v, slot))
             ok = (v in STOCK_BABIES and STOCK_BABIES.index(v) == slot) or (v >= 180 and slot in (0, 2))
@@ -361,6 +366,28 @@ def save(a):
     return finish(r, "save")
 
 
+def other_packs(a):
+    r = pack_run(a, "eggs_other_packs")
+    g, check = r.g, r.check
+    try:
+        check(r.wait_filled(), "dw.content filled the arena")
+        r.f.enter()
+        c0 = r.counters()
+        g.d.write_bytes(bytes([0, 0, 1, 180, 2, 1, 6, 4]), EGG_STATE)
+        g.d.write_bytes(struct.pack("<h", 180), BABY_TABLE + 4)
+        g.d.write_bytes(bytes(32), ARENA + L["CONTENT_OFF_REGISTRY_HASH"])
+        g.savestate("save", 8)
+        g.savestate("load", 8)
+        g.advance(30)
+        check(counter(r, c0, "content.savestate_other_packs") == 1, "the block with another hash was refilled")
+        st = g.d.read(EGG_STATE, 16)
+        check(st == bytes(16), "EGG_STATE is cleared (%s)" % st.hex(" "))
+        check(table(g) == STOCK_BABIES, "the table is stock (%s)" % (table(g),))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "other_packs")
+
+
 def table(g):
     return struct.unpack("<4h", g.d.read(BABY_TABLE, 8))
 
@@ -410,7 +437,7 @@ def md5(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("stock", "forced", "random", "stale_egg", "no_stats", "box", "save"))
+    ap.add_argument("mode", choices=("stock", "forced", "random", "stale_egg", "no_stats", "box", "save", "other_packs"))
     ap.add_argument("--dw15", default=None, help="box: the 1.5 image (dw15_scratch.DW15_BIN when omitted)")
     ap.add_argument("--port", type=int, default=18100)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
@@ -424,7 +451,7 @@ def main():
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
         return {"stock": stock, "forced": forced, "random": random_draws, "stale_egg": stale_egg,
-                "no_stats": no_stats, "box": box, "save": save}[a.mode](a)
+                "no_stats": no_stats, "box": box, "save": save, "other_packs": other_packs}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

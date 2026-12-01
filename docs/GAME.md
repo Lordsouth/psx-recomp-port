@@ -1317,10 +1317,11 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
   [run 2026-12-01, `tools/verify_eggs.py stock`, port 18150]. The naming opens with a map-script choice (a
   `SCRIPT_OP_SET_SELECTION`, cursor `DIALOGUE_SELECTION.current`, not `SCRIPT_TEXTBOX_MODE` 2): "I want a new name" or
   "I'll keep his name", the old name kept by default; a new name ends with "Is <name> okay?" and a second choice, "I
-  want another name" or "Okay" [run 2026-12-01, `tools/verify_eggs.py save`]. The sequence's end sets
-  `remainingLifetime` to 360 (with the sickness and injury timers 0), after `initializeReincarnatedPartner`:
-  `partnerTickDying` (`src/main/partner.c:674`, natural death, partner state 8) and `partnerTickDying2` (`:811`, out of
-  lives, state 14, which also zeroes evoTimer). Measured: a lifetime written at `initializeReincarnatedPartner` read
+  want another name" or "Okay" [run 2026-12-01, `tools/verify_eggs.py save`]. The rebirth runs in partner
+  state 14 on both routes (`partnerTickDying2`, entered by the script's `callDigimonRoutine(4)`, `partner.c:1162-1164`),
+  whose end sets `remainingLifetime` to 360 with evoTimer, sickness and injury timers 0 (`src/main/partner.c:811`), after
+  `initializeReincarnatedPartner`. `partnerTickDying`'s own 360 (`:674`, state 8, both routes) is written at the
+  dissolve's end, before the box (`src/dooa/dooa.c:356-360, 573`). Measured: a lifetime written at `initializeReincarnatedPartner` read
   360 back on the field [run 2026-12-01, port 18280].
 - Out of lives: `lostAllLives` (`src/main/script_common.c:2456-2534`) forgets ((10-tamerLevel)*2*learned)/100 moves, rounded, at random among ids below 0x3A. `unlearnMove`'s u16 mask clears bits 16-31 of that learned-move word on every call, so one call can wipe several moves (`src/main/utils2.c:519-540`, section 12).
 

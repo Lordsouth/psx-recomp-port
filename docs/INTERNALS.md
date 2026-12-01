@@ -2648,9 +2648,13 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
 - **The pick** (GAME.md 8.8: a natural death opens the egg box; out of lives `DOOA_getSequenceState` picks
   `rand() % 4`; both then hatch `REINCARNATE_BABY_TYPE[eggSlot]`). `eggSlot` stays an egg shape (0-3) for the visuals.
   Egg `index` (0-3 the stock eggs, then the pack eggs by key): a stock egg sets `eggSlot`; a pack egg binds its key
-  (`dw_content_bind_key`), holds a slot reference until its rebirth has run, writes its value into its shape's row of
-  the table (the other rows stock) and sets `eggSlot` to its shape. A key that cannot be bound, or an index past the
-  list, leaves the stock pick (`content.egg.stale`, ERROR line).
+  (`dw_content_bind_key`), is held until its rebirth has run (`scan_refs` counts `EGG_STATE` +3 while +2 is 1; a +1
+  reference covers the frames before the next sweep), writes its value into its shape's row of the table (the other
+  rows stock) and sets `eggSlot` to its shape. A key that cannot be bound, or an index past the list, leaves the stock
+  pick (`content.egg.stale`, ERROR line). The indices are bytes: past 252 pack eggs the rest are not eggs (ERROR line).
+  The out-of-lives draw over all eggs counts `content.egg.drawn`. A savestate made with other packs clears
+  `EGG_STATE` and `STARTER_STATE` and puts the table back to stock (`content_egg_reset`, from `content_savestate`), and
+  the box hooks drop a box state whose cursor or window falls outside this session's list.
 - **Hooks** (guard words checked unique over every `*_REL.BIN` at their addresses; no patch in the overlays):
   - `egg_random` (`DOOA_getSequenceState`, DOOA_REL 0x80084810): only its first call (`isInitialized` 0, the
     rebirth's start, after any egg box and before `loadVLALL`, the first of the three table reads) runs our code,
@@ -2671,7 +2675,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `DOO2_openEggBox` (0x8007189C: eggSlot 0, box 3 made) and starts the list on egg 0 (`EGG_STATE` +5 = 1, cursor +6,
   window top +7). `egg_input` replaces `DOO2_tickEggInput` (0x80071934) while +5 is set: stock's sparkle and box-gone
   checks, then Left and Right (the CHANGED word 0x80134EEC) move over all `4 + N` eggs with wrap and `playSound(0,2)`,
-  the window of four follows the cursor, eggSlot follows the cursor's shape (the sparkle and the hatch draw it); X runs
+  the window of four follows the cursor, eggSlot follows the cursor's shape (the sparkle and the hatch draw it); X (an
+  edge in the CHANGED word, as stock's, so an X held while the box opened does not pick) runs
   `apply_pick`, closes box 3 to the RECT at 0x80134BA4 (`removeAnimatedUIBox`) with `playSound(0,3)`, and +5 = 2 waits
   for the box to go, then returns 1 as stock. `egg_icons` replaces `DOO2_renderEggIcons` (0x800708B0): the window's
   four eggs through stock's icon sprite (0x80071A9C; u from `EGG_ICONS[shape]`, CLUT row 492 + shape), the cursor
@@ -2693,7 +2698,11 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   screenshot shows the four pack eggs, the cursor on the third and "Leafmon" under them) [run 2026-12-01, port 18240];
   `stock` and `forced` again [run 2026-12-01, port 18240]; `save` (egg1 forced and hatched, the naming's choices
   answered "I'll keep his name", Save Anywhere, a new session CONTINUEs: egg1 again and raised, the same stats, lifetime
-  400 before and after; before the vblank write it read 360 on the field) [run 2026-12-01, ports 18280, 18290].
+  400 before and after; before the vblank write it read 360 on the field) [run 2026-12-01, ports 18280, 18290];
+  `other_packs` (a savestate whose registry hash names another pack set, taken with the box open on egg 6, a pick
+  pending and the table changed: refilled, `EGG_STATE` zero, the table stock) [run 2026-12-01, port 18400]. After the
+  final review's fixes every mode, `verify_starters stock` and `verify_content model_partner` again
+  [run 2026-12-01, ports 18410-18500].
 
 ---
 

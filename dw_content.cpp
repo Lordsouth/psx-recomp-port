@@ -557,6 +557,8 @@ void scan_refs(void (*add)(uint32_t, const char*, bool)) {
         if (p >= 0x80000000u && p < 0x80200000u) add(psx_mod_read_word(p), "an entity on the map or in battle", true);
     }
     for (uint32_t i = 0; i < 8; ++i) add(psx_mod_read_word(LOADED_MODELS + i * 4), "a script-loaded model", true);
+    if (psx_mod_read_byte(A + CONTENT_OFF_EGG_STATE + 2) == 1)  /* a picked pack egg, until it hatches (content_egg) */
+        add(psx_mod_read_byte(A + CONTENT_OFF_EGG_STATE + 3), "a picked egg", true);
     /* The pstats that keep a species byte: 4 the tournament entry (script_interp.c:1811), 5 Sukamon's backup, which
      * the cure evolves back into (partner_impl.c:2130, partner.c:1153), and 103 and 200, which the stock scripts'
      * STORE_DIGIMON_TYPE writes (every DG and MAPHEAD section decoded: 103 x45, 200 x3, 5 x1) for 07-text names. */
@@ -1137,6 +1139,9 @@ void content_savestate() {
         fill();
     } catch (...) {
     }
+    /* the other set's egg pick, box and starter choice name its list: dropped, the baby table back to stock */
+    content_egg_reset();
+    for (uint32_t i = 0; i < CONTENT_STRIDE_STARTER_STATE; ++i) psx_mod_write_byte(A + CONTENT_OFF_STARTER_STATE + i, 0);
 }
 
 /* ---- chooser_parity's harness (tools/verify_content.py) --------------------------------------------------------

@@ -47,7 +47,7 @@ constexpr uint32_t GS_SORT_SPRITE = 0x80096F90u, REMOVE_BOX = 0x800C31FCu;
 constexpr uint32_t CHANGED = 0x80134EECu;                          /* buttons pressed this frame */
 constexpr uint32_t SPARKLE = SEQ + 0x3C;                           /* DOOA_REINCARNATION_SEQ.sparkleIndex */
 constexpr uint32_t LEFT_KEY = 0x8000, RIGHT_KEY = 0x2000;
-constexpr int CONFIRM = 0x40;
+constexpr uint32_t CONFIRM = 0x40;
 constexpr uint32_t DDATA = A + CONTENT_OFF_DIGIMON_DATA;
 constexpr uint32_t CLEAR_TEXT = 0x8010CBC4u, DRAW_STRING = 0x8010CF24u;  /* clearTextSubArea, drawString */
 constexpr int NAME_V = 0xC0, NAME_W = 120, NAME_X = 100 - 160, NAME_Y = 111 - 120;  /* under the icons, in the box */
@@ -75,8 +75,8 @@ void table_restore() {
 }
 
 /* Egg `index` of the rebirth's list (0-3 the stock eggs, then the pack eggs by key) is the one that hatches: eggSlot
- * becomes its shape, and a pack egg's baby (bound by key, a reference held until the rebirth has run) takes its
- * shape's row of the table. False (logged) when the index names no egg or its key cannot be bound. */
+ * becomes its shape, and a pack egg's baby (bound by key; while +2 is 1 dw_content.cpp's scan_refs holds it, the +1 here
+ * covers the frames before the next sweep) takes its shape's row of the table. False (logged) when the index names no egg or its key cannot be bound. */
 bool apply_pick(uint32_t index) {
     table_restore();
     psx_mod_write_byte(ST + 2, 0);
@@ -108,7 +108,18 @@ bool apply_pick(uint32_t index) {
     return true;
 }
 
+constexpr size_t MAX_PACK_EGGS = 252;  /* 4 + 252 indices fit EGG_STATE's bytes */
+
 int n_eggs() { return 4 + (int)g_eggs.size(); }
+
+/* The box's state is usable: pack eggs here and a cursor and window inside this session's list (a state brought from
+ * other packs may carry neither); else the box state is dropped and stock runs. */
+bool box_ok() {
+    const int n = n_eggs(), cur = psx_mod_read_byte(ST + 6), top = psx_mod_read_byte(ST + 7);
+    if (!g_eggs.empty() && cur < n && top <= cur && top + 4 <= n) return true;
+    psx_mod_write_byte(ST + 5, 0);
+    return false;
+}
 int shape_of(int index) { return index < 4 ? index : g_shapes[(size_t)index - 4]; }
 
 /* DOO2_openEggBox() (src/doo2/doo2.c:721): MAPHEAD routine 0x1D (src/main/script_interp.c:1765). With pack eggs, the
@@ -128,10 +139,12 @@ int ov_open(struct CPUState* cpu) try {
 /* DOO2_tickEggInput() (src/doo2/doo2.c:739): routine 29, every frame of the box (script_interp.c:483); it returns 1
  * once the box has closed. With pack eggs: Left and Right move over every egg and wrap, the window of four scrolls,
  * eggSlot follows the egg's shape, and X picks it (apply_pick) and closes the box as stock does. */
-int ov_input(struct CPUState* cpu) try {
+int ov_input(struct CPUState* cpu) {
     DW_HOOK_COUNT("content.hook.egg_input");
+    bool acted = false;
+    try {
     const uint8_t box = psx_mod_read_byte(ST + 5);
-    if (!dw_content_ready() || !box) return 0;
+    if (!dw_content_ready() || !box || !box_ok()) return 0;
     cpu->gpr[2] = 0;
     if ((int16_t)psx_mod_read_half(SPARKLE) != 0) return 1;
     if ((int16_t)psx_mod_read_half(UI_BOX_STATE3) == 0) {
@@ -140,6 +153,7 @@ int ov_input(struct CPUState* cpu) try {
         return 1;
     }
     if (box == 2) return 1;  /* picked: the box is closing */
+    acted = true;            /* from here a throw must not let stock run the same frame */
     Guest g(cpu);
     const int n = n_eggs();
     int cur = psx_mod_read_byte(ST + 6), top = psx_mod_read_byte(ST + 7);
@@ -151,7 +165,7 @@ int ov_input(struct CPUState* cpu) try {
     psx_mod_write_byte(ST + 6, (uint8_t)cur);
     psx_mod_write_byte(ST + 7, (uint8_t)top);
     psx_mod_write_half(SEQ + 0xE, (uint16_t)shape_of(cur));
-    if (g.key(CONFIRM)) {
+    if (in & CONFIRM) {      /* an edge, as stock's (doo2.c:763): an X held while the box opened does not pick */
         apply_pick((uint32_t)cur);
         const uint32_t rect = g.rect(0, 0, 0, 0, 0);
         for (uint32_t i = 0; i < 8; i += 2) psx_mod_write_half(rect + i, psx_mod_read_half(BOX_CLOSE_RECT + i));
@@ -160,8 +174,10 @@ int ov_input(struct CPUState* cpu) try {
         psx_mod_write_byte(ST + 5, 2);
     }
     return 1;
-} catch (...) {
-    return 0;
+    } catch (...) {
+        if (acted) psx_mod_write_byte(ST + 5, 2);
+        return acted ? 1 : 0;
+    }
 }
 
 /* One egg's Digimon name, in the game's encoding, into the guest at `at`. */
@@ -182,7 +198,7 @@ void egg_name(int index, uint32_t at) {
  * Digimon named under them (two pack eggs can share a shape). */
 int ov_icons(struct CPUState* cpu) try {
     DW_HOOK_COUNT("content.hook.egg_icons");
-    if (!dw_content_ready() || !psx_mod_read_byte(ST + 5)) return 0;
+    if (!dw_content_ready() || !psx_mod_read_byte(ST + 5) || !box_ok()) return 0;
     Guest g(cpu);
     const int n = n_eggs(), cur = psx_mod_read_byte(ST + 6), top = psx_mod_read_byte(ST + 7);
     const uint32_t ot = psx_mod_read_word(ACTIVE_OT);
@@ -220,6 +236,7 @@ int ov_random(struct CPUState* cpu) try {
     } else if (!g_eggs.empty() && (int8_t)psx_mod_read_byte(LIVES) == 0) {
         const uint32_t r = psx_mod_call_guest(cpu, RAND, cpu->gpr[31], 0, 0, 0, 0);
         apply_pick(r % (uint32_t)(4 + g_eggs.size()));
+        psx_mod_counter_add("content.egg.drawn", 1);
     }
     return 1;
 } catch (...) {
@@ -261,6 +278,10 @@ int ov_rebirth(struct CPUState* cpu) {
         table_restore();
     } catch (...) {
         if (!called) func_override_call_original(cpu);
+        try {
+            table_restore();
+        } catch (...) {
+        }
     }
     return 1;
 }
@@ -290,6 +311,12 @@ void content_egg_vblank() try {
 } catch (...) {
 }
 
+void content_egg_reset() try {
+    table_restore();
+    for (uint32_t i = 0; i < CONTENT_STRIDE_EGG_STATE; ++i) psx_mod_write_byte(ST + i, 0);
+} catch (...) {
+}
+
 void content_egg_activate(const StockCatalog* stock, const ContentRegistry* reg) {
     g_stock = stock;
     g_eggs.clear();
@@ -301,6 +328,10 @@ void content_egg_activate(const StockCatalog* stock, const ContentRegistry* reg)
         const ContentValue* egg = content_field(f, "egg");
         if (!egg || (egg->is_boolean() && !egg->as_boolean()) || (!egg->is_boolean() && !egg->is_table())) continue;
         const ContentValue* shape = table_field(egg, "shape");
+        if (g_eggs.size() == MAX_PACK_EGGS) {  /* ponytail: u8 indices in EGG_STATE; u16 fields if lists grow */
+            log_error("more than " + std::to_string(MAX_PACK_EGGS) + " pack eggs: " + key + " and the rest are not eggs");
+            break;
+        }
         g_eggs.push_back(key);
         g_shapes.push_back(shape && shape->is_integer() ? (int)shape->as_integer() : 0);
     }
