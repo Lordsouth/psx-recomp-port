@@ -1842,6 +1842,11 @@ class Dw15Convert(unittest.TestCase):
         self.assertEqual(len(set(pals)), 4, "four palettes of their own")
         self.assertEqual(run(CHECK, "check", os.path.dirname(pack))[:2], (0, []))
 
+    def test_guide_written(self):
+        """Exactly 1.5's guide, Renamon 240 (renamon_240), is marked `guide = true` (Part 5)."""
+        tomls = self.tomls()
+        self.assertEqual([k for k, t in tomls.items() if re.search(r"(?m)^guide = true$", t)], ["renamon_240"])
+
     def test_previous_version_rebuilds(self):
         """A pack of the previous converter_version (its own consistent generated.sha256) is stale, and the converter
         rebuilds it."""
@@ -2403,6 +2408,15 @@ class Egg(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("b/pack.toml:override.\"a:digimon/x\".egg.icon: 'i.tim' is not an egg icon (a 32 x 32 4-bit TIM "
                       "with one 16-colour CLUT row): its image is not 32 x 32 pixels", out)
+
+    def test_guide_field(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_good(tmp, lambda t: t.replace("egg = false", "egg = false\nguide = true"))
+            self.assertEqual(run(CHECK, "check", tmp)[:2], (0, []))
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_good(tmp, lambda t: t.replace("egg = false", "egg = false\nguide = 1"))
+            code, out = run(CHECK, "check", tmp)[:2]
+            self.assertEqual(code, 1, out)
 
     def test_egg_icon_missing_file_refused(self):
         self.assertEqual(self.looks('egg = { icon = "i.tim" }', {}),

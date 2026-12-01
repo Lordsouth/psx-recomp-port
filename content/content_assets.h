@@ -49,5 +49,9 @@ bool content_voice_file_bytes(const ContentEntry& e, const std::string& rel, boo
 /* The debug map record (`content slot place`): from the next map load on, species `from`'s map records,
  * LOAD_DIGIMON and SET_DIGIMON become value `to`. from < 0: off. Emulation thread only. */
 void content_assets_place(int32_t from, int32_t to);
+
+/* Jijimon's house (dw_house.cpp): while its guide is placed, scripts' and records' `from` read as `to` as the debug
+ * place does, kept apart from it; from -1 clears it. Set at every map load by dw_content.cpp. */
+void content_assets_house_place(int32_t from, int32_t to);
 /* The map-load sweep calls this first, so a placed record counts at that sweep. */
 void content_assets_map_loaded();

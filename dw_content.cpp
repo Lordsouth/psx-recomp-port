@@ -65,6 +65,8 @@ std::string dw_moves_command(const std::string& verb);  /* dw_moves.cpp: `conten
 void dw_moves_tick(struct CPUState* cpu);               /* dw_moves.cpp: its oracle, at tickConditions' entry */
 bool dw_content_has_disc_art(int species);  /* below: the chart's disc art predicate (content_chart.h ChartInputs) */
 
+int dw_content_bind_key(const std::string& key, std::string* why);  /* defined below, outside the namespace */
+
 namespace {
 namespace fs = std::filesystem;
 
@@ -98,6 +100,7 @@ std::mutex g_art_mu;
 bool g_art_built;
 std::map<int, std::vector<uint8_t>> g_art;
 std::string g_packs_dir;  /* this activation's packs folder ("" none), fixed until the next */
+std::string g_guide_key;  /* the first Digimon by key with guide = true (dw_house.cpp), found at activation */
 
 /* A bind's warning: the plan log and the mod report (`content report`, after the activation's and the fill's text). */
 void bind_warning(const std::string& s) {
@@ -811,6 +814,7 @@ void content_activate() {
     content_finisher_activate(nullptr, nullptr);
     content_starter_activate(nullptr, nullptr);
     content_egg_activate(nullptr, nullptr);
+    content_assets_house_place(-1, -1);
     g_entries.clear();
     g_edges.clear();
     g_reg = {};
@@ -869,6 +873,15 @@ void content_activate() {
         content_finisher_activate(&g_stock, &g_reg);
         content_starter_activate(&g_stock, &g_reg);
         content_egg_activate(&g_stock, &g_reg);
+        g_guide_key.clear();
+        for (const auto& [key, e] : g_reg.entries) {  /* the first guide by key (dw_house.cpp) */
+            if (e.pack == "stock" || !e.type || std::strcmp(e.type->type, "digimon")) continue;
+            const ContentValue* gv = content_field(content_fields(e), "guide");
+            if (gv && gv->is_boolean() && gv->as_boolean()) {
+                g_guide_key = key;
+                break;
+            }
+        }
         g_packs_dir = path;
         content_saves_activate(&g_reg, bind_key, plan_log);
         uint8_t folder[32];
@@ -959,9 +972,25 @@ void content_heap_entry(struct CPUState*, uint32_t) {
  * (func_override.h); loadMap reaches it by jal. So the old map's records are no longer counted and the new map's are. */
 #define LOAD_MAP_COLLISION 0x800C0A90u  /* loadMapCollisionData (a #define: gen_content_core.py check_hooked reads it) */
 
+/* Jijimon's house (dw_house.cpp): in the small house (row 218) and the back room (206), with dw.house's served script
+ * bound (237, 239), the guide is the first Digimon by key with `guide = true`, bound now (slots rotate) and placed over
+ * Botamon (type 1): his record, the row's LOAD_DIGIMON / SET_DIGIMON 1 and the Airdramon scene's UNLOAD_DIGIMON 1.
+ * Anywhere else, or with no guide or no free slot (logged), Botamon stays. */
+void house_guide_place() {
+    const uint16_t row = psx_mod_read_half(0x80134FFEu), sid = psx_mod_read_half(0x80134FC0u);  /* CURRENT_SCREEN_ID, CURRENT_SCRIPT_ID */
+    int32_t v = -1;
+    if (!g_guide_key.empty() && ((row == 218 && sid == 237) || (row == 206 && sid == 239))) {
+        std::string why;
+        v = dw_content_bind_key(g_guide_key, &why);
+        if (v < 0) plan_log("the guide " + g_guide_key + " cannot stand in Jijimon's house: " + why + "; Botamon stays");
+    }
+    content_assets_house_place(v >= 0 ? 1 : -1, v);
+}
+
 int ov_map_loaded(struct CPUState*) {
     DW_HOOK_COUNT("content.hook.mapload");  /* which backend made the call (verify_content.py slots_free) */
     if (!g_active || !g_filled) return 0;
+    house_guide_place();
     content_assets_map_loaded();
     if (g_slots_ready)
         for (const std::string& l : slot_sweep(g_slots)) plan_log(l);

@@ -48,6 +48,7 @@ constexpr uint32_t REMAP = 0x801F07E0;  /* u16 [type - 180], 0 none: finisher mo
 constexpr uint32_t EFE_FIRST = 178, EFE_ID = 0x1B2, EFE_SECTORS = 10;  /* a slot's EFEDAT record and its header id */
 constexpr uint32_t SLEEP_STUB = 0x801F9F80, SLEEP_STUB_MAX = 64;    /* li t1, <type> ... li a1, <anim> pairs, then j */
 constexpr uint32_t EGG_OVERLAY_LBA = 170406, EGG_OVERLAY_SECTORS = 17;  /* 1.5's egg scene, loaded where DOOA loads */
+constexpr uint32_t GUIDE_SPECIES = 240;  /* 1.5's evolution guide, Renamon (model RNPC), in Jijimon's house */
 constexpr uint32_t EGG_MAX = 19, EGG_ROW = 8;  /* its box takes 1-19 eggs: {u16 baby, u8 shape, u8 texture, rgb, pad} */
 /* The stock image */
 constexpr uint32_t STOCK_MOVE_DATA = 0x8012623C;                    /* [move] */
@@ -381,6 +382,7 @@ struct Converter {
         const std::string v = voice(t);
         if (!v.empty()) kv("voice", quote(v));
         if (sleep.count(t)) num("sleep_anim", sleep.at(t));
+        if (t == GUIDE_SPECIES) kv("guide", "true");  /* 1.5's Renamon in Jijimon's house (Part 5) */
         if (eggs.count(t)) {
             s += "\n[egg]\nshape = " + std::to_string(eggs.at(t)) + "\n";
             if (egg_tex.count(t)) {  /* the art all shapes share (u 0-95, v 0-79), and the icon 1.5 draws */

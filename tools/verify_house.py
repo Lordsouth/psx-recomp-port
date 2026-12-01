@@ -16,6 +16,9 @@ is driven by standing the tamer 350 units below the NPC, walking north until it 
                the intro names the species and level, each of evoguide's targets has "<name>: <points> of 4 met", and
                the last box names its pick ("Right now, it would become ..." or "would not evolve"); an Ultimate is told
                it won't evolve. Screenshots of the first boxes.
+  renamon      The 1.5 Digimon pack on (the toggle): its Renamon (renamon_240, `guide = true`) stands in Botamon's
+               record in rows 218 and 206 (a pack slot, 180 or more); his talk's menu names him (the speaker's row reads
+               Renamon) and his advice opens (script 240); the free heap in each room is printed.
   off          dw.house off: the same rows on their stock script ids, the same talks; each first box equals the one
                `trampolines` kept (except Botamon's, whose tips are random).
 
@@ -434,6 +437,41 @@ def advice(a):
     return finish(r, "advice")
 
 
+def renamon(a):
+    from dw15_verify_common import TOGGLE_ON, launch, toggle_ready
+    r = launch(a, "house_renamon", TOGGLE_ON)
+    r.cleanup = lambda: None
+    g, check = r.g, r.check
+    try:
+        if not toggle_ready(r):
+            return finish(r, "renamon")
+        r.f.enter()
+        for row, slot in ((218, 2), (206, 0)):
+            g.warp(row, 0)
+            g.advance(90)
+            n = r.f.npc(slot)
+            print("MEASURE row %d: guide %s, free heap %d B" % (row, n, r.f.free_heap()), flush=True)
+            check(n and n["type"] >= 180, "row %d: the guide's record is a pack slot (type %s)" % (row, n and n["type"]))
+            check(n and r.f.model(n["type"]) is not None, "row %d: his model is loaded" % row)
+            got = talk_to(r, slot, row)
+            rows = boxes_until(r, 0x10) if got else None
+            buf = g.d.read(*TEXT_LINES)
+            speaker = ascii_of(buf[0:64].split(bytes([0x0D]))[0].hex())
+            check(rows is not None and "Renamon" in speaker, "row %d: his menu is Renamon's (%r)" % (row, speaker))
+            r.shot("renamon_%d" % row)
+            g.route("4:cross,16:none")
+            for _ in range(60):
+                if u16(g, ACTIVE_MAP_SCRIPT) == 240:
+                    break
+                g.advance(2)
+            check(u16(g, ACTIVE_MAP_SCRIPT) == 240 and script_text(g)[:1] and script_text(g)[0].startswith("Your "),
+                  "row %d: his advice opens" % row)
+            wait_idle(r, 60)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "renamon")
+
+
 def rows_walk(r, on):
     g, f, check = r.g, r.f, r.check
     boxes = {}
@@ -517,16 +555,20 @@ def off(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("trampolines", "off", "guide", "advice"))
+    ap.add_argument("mode", choices=("trampolines", "off", "guide", "advice", "renamon"))
+    ap.add_argument("--dw15", default=None, help="renamon: the 1.5 image (dw15_scratch.DW15_BIN when omitted)")
     ap.add_argument("--port", type=int, default=18900)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--roster", action="store_true")
     a = ap.parse_args()
+    if a.dw15 is None:
+        import dw15_scratch
+        a.dw15 = dw15_scratch.DW15_BIN
     state = os.path.join(a.build, "mods", "state.toml")
     keep = open(state, "rb").read() if os.path.exists(state) else None
     try:
-        return {"trampolines": trampolines, "off": off, "guide": guide, "advice": advice}[a.mode](a)
+        return {"trampolines": trampolines, "off": off, "guide": guide, "advice": advice, "renamon": renamon}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

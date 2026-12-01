@@ -53,6 +53,7 @@ const std::string STOCK_MODEL = "stock:model/", STOCK_TEXTURE = "stock:texture/"
 const StockCatalog* g_stock;
 const ContentRegistry* g_reg;
 int32_t g_place_from = -1, g_place_to = -1;  /* debug only (content_assets_place) */
+int32_t g_house_from = -1, g_house_to = -1;  /* content_assets_house_place */
 
 void log_line(const std::string& s) {
     std::printf("dw.content: %s\n", s.c_str());
@@ -345,6 +346,7 @@ int ov_bracket(struct CPUState* cpu) try {
  * rewriting the type argument. */
 int ov_place_arg(struct CPUState* cpu) {
     if (g_place_from >= 0 && (cpu->gpr[4] & 0xFFu) == (uint32_t)g_place_from) cpu->gpr[4] = (uint32_t)g_place_to;
+    else if (g_house_from >= 0 && (cpu->gpr[4] & 0xFFu) == (uint32_t)g_house_from) cpu->gpr[4] = (uint32_t)g_house_to;
     return 0;
 }
 
@@ -355,6 +357,7 @@ int ov_place_arg(struct CPUState* cpu) {
 #define FN_ORIGINAL_TYPE 0x800D9A3Cu    /* getOriginalType */
 #define FN_SCRIPT_LOAD_MODEL 0x801069C0u  /* scriptLoadModel */
 #define FN_SCRIPT_SET_DIGIMON 0x800B6118u /* scriptSetDigimon */
+#define FN_SCRIPT_UNLOAD_MODEL 0x80106C08u /* scriptUnloadModel (UNLOAD_DIGIMON, script_interp.c:2142-2145) */
 #define FN_PARTNER_SOUNDS 0x800C64E0u     /* loadPartnerSounds */
 #define FN_VLALL 0x800E9154u              /* loadVLALL */
 #define FN_BRACKET 0x8005D550u            /* STD_renderBracketDigimon (STD_REL.BIN) */
@@ -470,11 +473,18 @@ void content_assets_place(int32_t from, int32_t to) {
     g_place_to = to;
 }
 
+void content_assets_house_place(int32_t from, int32_t to) {
+    g_house_from = from < 0 ? -1 : from;
+    g_house_to = to;
+}
+
 void content_assets_map_loaded() {
-    if (g_place_from < 0) return;
-    for (uint32_t i = 0; i < 8; ++i)
-        if ((int16_t)psx_mod_read_half(MAP_DIGIMON_TABLE + i * 0xC4) == g_place_from)
-            psx_mod_write_half(MAP_DIGIMON_TABLE + i * 0xC4, (uint16_t)g_place_to);
+    for (const auto& [from, to] : {std::pair<int32_t, int32_t>{g_place_from, g_place_to}, {g_house_from, g_house_to}}) {
+        if (from < 0) continue;
+        for (uint32_t i = 0; i < 8; ++i)
+            if ((int16_t)psx_mod_read_half(MAP_DIGIMON_TABLE + i * 0xC4) == from)
+                psx_mod_write_half(MAP_DIGIMON_TABLE + i * 0xC4, (uint16_t)to);
+    }
 }
 
 PSX_MOD_CONSTRUCTOR(content_assets_register) {
@@ -487,6 +497,7 @@ PSX_MOD_CONSTRUCTOR(content_assets_register) {
     static const uint32_t g_original_type[] = {0x04800004u, 0x00000000u, 0x288100B1u, 0x14200003u};
     static const uint32_t g_load_model[] = {0x27BDFFE8u, 0xAFBF0010u, 0x00002821u, 0x10000011u};
     static const uint32_t g_set_digimon[] = {0x27BDFFD0u, 0xAFBF002Cu, 0xAFB60028u, 0x000510C0u};
+    static const uint32_t g_unload_model[] = {0x27BDFFE8u, 0xAFBF0010u, 0x00003021u, 0x00001821u};
     static const uint32_t g_partner_sounds[] = {0x27BDFFE0u, 0xAFBF001Cu, 0xAFB00018u, 0x00808021u};
     static const uint32_t g_vlall[] = {0x27BDFF88u, 0xAFBF0030u, 0xAFB3002Cu, 0xAFB20028u};
     static const uint32_t g_bracket[] = {0x27BDFFC8u, 0xAFBF0030u, 0xAFB5002Cu, 0xAFB40028u};  /* STD resident */
@@ -500,6 +511,8 @@ PSX_MOD_CONSTRUCTOR(content_assets_register) {
     psx_mod_register_function_override("dw.content:place_load", FN_SCRIPT_LOAD_MODEL, ov_place_arg, g_load_model, 4, 0);
     psx_mod_register_function_override("dw.content:place_set", FN_SCRIPT_SET_DIGIMON, ov_place_arg, g_set_digimon, 4,
                                        0);
+    psx_mod_register_function_override("dw.content:place_unload", FN_SCRIPT_UNLOAD_MODEL, ov_place_arg,
+                                       g_unload_model, 4, 0);
     psx_mod_register_function_override("dw.content:voice_field", FN_PARTNER_SOUNDS, ov_voice, g_partner_sounds, 4, 0);
     psx_mod_register_function_override("dw.content:voice_evolve", FN_VLALL, ov_voice, g_vlall, 4, 0);
     /* A wrap: the original runs inside and charges its own cycles. */

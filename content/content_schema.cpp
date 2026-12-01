@@ -317,6 +317,8 @@ constexpr ContentField DIGIMON[] = {
     {"starter", K::Bool, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, STARTER, sizeof STARTER / sizeof STARTER[0],
      "port-defined: a new game can start with it (content_starter.h); true, or a table naming its starting move",
      nullptr},
+    B("guide", false, "port-defined: it stands in Jijimon's house as the evolution guide, in Botamon's place "
+                      "(dw_house.cpp); the first such Digimon by key; omitted: false"),
     T("raise", true, RAISE, "RaiseData (28 B), include/dw/partner.h:6-22"),
     T("training_anims", true, TRAINING, "the training animation tables, src/trn/trn_reward.c:55 and src/trn2/trn2_off.c:41 (relocated by tools/gen_roster_mod.py:112-115)"),
     T("evolution", false, EVOLUTION, "EVOLUTION_PATHS and EVOLUTION_REQS, include/dw/evl.h:40-61"),
