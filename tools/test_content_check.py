@@ -1819,6 +1819,29 @@ class Dw15Convert(unittest.TestCase):
         self.assertEqual(got, {"chicomon": 1, "leafmon": 0, "pabumon": 2, "jyarimon": 3})
         self.assertFalse([k for k, t in tomls.items() if re.search(r"(?m)^egg = ", t)])
 
+    def test_egg_looks_written(self):
+        """1.5's four new eggs each get [egg] texture and icon files (GAME.md 8.8): the texture a 96 x 80 4-bit TIM of
+        1.5's egg art with its palette (TAMA.TIM CLUT row t - 4, colours 16-31), the icon a 32 x 32 one, 1.5's 28 x 32
+        picture centred (two transparent columns a side); the four palettes differ; content_check takes the pack."""
+        pack, tomls = self.built(), self.tomls()
+        pals = []
+        for k in ("chicomon", "leafmon", "pabumon", "jyarimon"):
+            self.assertRegex(tomls[k], r'(?m)^\[egg\]\nshape = \d\ntexture = "egg_texture.tim"\nicon = "egg_icon.tim"$')
+            tex = raw(os.path.join(pack, "digimon", k, "egg_texture.tim"))
+            ico = raw(os.path.join(pack, "digimon", k, "egg_icon.tim"))
+            self.assertEqual((len(tex), len(ico)), (3904, 576))
+            self.assertEqual(struct.unpack_from("<IIIHHHH", tex, 0)[1:], (8, 44, 0, 0, 16, 1))
+            self.assertEqual(struct.unpack_from("<IHHHH", tex, 52), (12 + 3840, 0, 0, 24, 80))
+            self.assertEqual(struct.unpack_from("<IHHHH", ico, 52), (12 + 512, 0, 0, 8, 32))
+            self.assertEqual(tex[20:52], ico[20:52], k + ": the icon takes the texture's palette")
+            for y in range(32):
+                row = ico[64 + 16 * y:64 + 16 * y + 16]
+                self.assertEqual((row[0], row[15]), (0, 0), "%s: icon row %d has its two side columns empty" % (k, y))
+            self.assertTrue(any(ico[64:]), k + ": the icon has a picture")
+            pals.append(tex[20:52])
+        self.assertEqual(len(set(pals)), 4, "four palettes of their own")
+        self.assertEqual(run(CHECK, "check", os.path.dirname(pack))[:2], (0, []))
+
     def test_previous_version_rebuilds(self):
         """A pack of the previous converter_version (its own consistent generated.sha256) is stale, and the converter
         rebuilds it."""

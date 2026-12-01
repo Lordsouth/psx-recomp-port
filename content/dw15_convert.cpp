@@ -217,6 +217,41 @@ struct Converter {
     std::map<uint32_t, std::string> keys;  /* converted id -> key */
     std::map<uint32_t, uint32_t> sleep;    /* converted id -> the animation 1.5's sleep stub plays in place of 11 */
     std::map<uint32_t, uint32_t> eggs;     /* converted id -> its egg shape (1.5's egg table) */
+    std::map<uint32_t, uint32_t> egg_tex;  /* converted id -> its egg texture, 4 or more (1.5's egg table) */
+    std::vector<uint8_t> tama;             /* 1.5's TAMA.TIM, read when an egg has a texture of its own */
+
+    /* 1.5's TAMA.TIM (GAME.md 8.8): a 4-bit TIM, CLUT 32 x 16 (rows of two 16-colour palettes), image 64 x 144
+     * halfwords. Texture t >= 4 (i = t - 4) is CLUT row i's second palette; its icon is a 28 x 32 picture at
+     * u 28 (i mod 9), v 80 (112 past 8), as 1.5's egg box draws it. */
+    void read_tama() {
+        const auto f = in.files.find("TAMA.TIM");
+        if (f == in.files.end()) throw Fail("the 1.5 image has no TAMA.TIM");
+        tama = img.extent(f->second.first, f->second.second);
+        const auto u16 = [&](size_t o) { return o + 2 <= tama.size() ? (uint32_t)(tama[o] | tama[o + 1] << 8) : 0u; };
+        const auto u32 = [&](size_t o) { return u16(o) | u16(o + 2) << 16; };
+        if (u32(0) != 0x10 || u32(4) != 8 || u32(8) != 12 + 32 * 2 * 16 || u16(16) != 32 || u16(18) != 16 ||
+            u32(1044) != 12 + 128 * 144 || u16(1052) != 64 || u16(1054) != 144 || tama.size() < 1056 + 128 * 144)
+            throw Fail("1.5's TAMA.TIM is not a 4-bit TIM with a 32 x 16 CLUT and a 64 x 144 image");
+    }
+
+    /* An egg texture's or icon's TIM (content_icons.h): texture t's palette and a w x h px picture of 1.5's art at
+     * (u, v), placed `pad` px in from the left of a w + 2 pad wide image. */
+    std::vector<uint8_t> egg_tim(uint32_t t, uint32_t u, uint32_t v, uint32_t w, uint32_t h, uint32_t pad) const {
+        const uint32_t i = t - 4, out_w = w + 2 * pad;
+        std::vector<uint8_t> b;
+        const auto put16 = [&](uint32_t x) { b.push_back((uint8_t)x), b.push_back((uint8_t)(x >> 8)); };
+        const auto put32 = [&](uint32_t x) { put16(x & 0xFFFF), put16(x >> 16); };
+        put32(0x10), put32(8), put32(12 + 32), put16(0), put16(0), put16(16), put16(1);
+        b.insert(b.end(), tama.begin() + 20 + 64 * i + 32, tama.begin() + 20 + 64 * i + 64);  /* colours 16-31 */
+        put32(12 + out_w * h / 2), put16(0), put16(0), put16(out_w / 4), put16(h);
+        for (uint32_t y = 0; y < h; ++y) {
+            b.insert(b.end(), pad / 2, 0);
+            const size_t row = 1056 + 128 * (size_t)(v + y) + u / 2;
+            b.insert(b.end(), tama.begin() + row, tama.begin() + row + w / 2);
+            b.insert(b.end(), pad / 2, 0);
+        }
+        return b;
+    }
 
     /* 1.5's egg table (GAME.md 8.8), found in its egg overlay by its checks: a u16 count of 1-19, a u16, then the
      * entries, the first four the stock babies 1, 15, 29, 43. Every other entry must be a converted species. */
@@ -233,6 +268,9 @@ struct Converter {
                 if (!keys.count(t)) throw Fail("1.5's egg table names type " + std::to_string(t) + ", not converted");
                 if (shape > 3) throw fail(t, "its egg shape " + std::to_string(shape) + " is not 0-3");
                 eggs[t] = shape;
+                const uint32_t tex = b[o + 4 + EGG_ROW * k + 3];
+                if (tex >= 4 && tex - 4 >= 16) throw fail(t, "its egg texture " + std::to_string(tex) + " is past TAMA.TIM");
+                if (tex >= 4) egg_tex[t] = tex;
             }
             return;
         }
@@ -343,7 +381,15 @@ struct Converter {
         const std::string v = voice(t);
         if (!v.empty()) kv("voice", quote(v));
         if (sleep.count(t)) num("sleep_anim", sleep.at(t));
-        if (eggs.count(t)) s += "\n[egg]\nshape = " + std::to_string(eggs.at(t)) + "\n";
+        if (eggs.count(t)) {
+            s += "\n[egg]\nshape = " + std::to_string(eggs.at(t)) + "\n";
+            if (egg_tex.count(t)) {  /* the art all shapes share (u 0-95, v 0-79), and the icon 1.5 draws */
+                const uint32_t tex = egg_tex.at(t), i = tex - 4;
+                (*files)[dir + "egg_texture.tim"] = egg_tim(tex, 0, 0, 96, 80, 0);
+                (*files)[dir + "egg_icon.tim"] = egg_tim(tex, 28 * (i % 9), i <= 8 ? 80 : 112, 28, 32, 2);
+                s += "texture = \"egg_texture.tim\"\nicon = \"egg_icon.tim\"\n";
+            }
+        }
         for (uint32_t i = 0; i < N_STARTERS; ++i)  /* {u16 species, u8 move, u8 anim}: anim = 0x2E + the move's slot */
             if ((uint16_t)r.i16(STARTERS + 4 * i) == t) {
                 const uint32_t move = r.u8(STARTERS + 4 * i + 2), anim = r.u8(STARTERS + 4 * i + 3);
@@ -635,6 +681,7 @@ std::map<std::string, std::vector<uint8_t>> build(const Dw15Inputs& in, const st
     c.make_keys();
     c.read_sleep();
     c.read_eggs();
+    if (!c.egg_tex.empty()) c.read_tama();
     std::map<std::string, std::vector<uint8_t>> files;
     const std::vector<uint32_t> ids = species();
     for (size_t i = 0; i < ids.size(); ++i) {

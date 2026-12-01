@@ -171,6 +171,6 @@ stats with no `stats` table need any write at all (Phase A measures what a new g
   336 + k)), inside the block INTERNALS 3.6 proves is menu scratch (x 576-650, y 256-435); the hatching egg's texture is
   written once its pick is final (the rebirth's start, `DOOA_getSequenceState`'s first call, after TAMA.TIM's load in
   the dissolve) over TAMA's own art (576, 256) and its shape's CLUT row (128, 488 + shape), which every rebirth reloads.
-- **The converter (`converter_version` 6):** each new egg's texture t >= 4 (i = t - 4) gives `texture.tim` (1.5's art
-  u 0-95, v 0-79, CLUT row i colours 16-31) and `icon.tim` (32 x 32: 1.5's 28 x 32 picture at u 28 (i mod 9), v 80 or
+- **The converter (`converter_version` 6):** each new egg's texture t >= 4 (i = t - 4) gives `egg_texture.tim` (1.5's art
+  u 0-95, v 0-79, CLUT row i colours 16-31) and `egg_icon.tim` (32 x 32: 1.5's 28 x 32 picture at u 28 (i mod 9), v 80 or
   112, centred with two transparent columns a side, as stock's cells are; the same palette).

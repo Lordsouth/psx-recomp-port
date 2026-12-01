@@ -64,8 +64,8 @@ amendments".
 
 **Files:** `content/dw15_convert.cpp`; test `tools/test_content_check.py` (`Dw15Convert`).
 
-- [ ] Test (red): `test_egg_looks_written`: chicomon, leafmon, pabumon, jyarimon each have `[egg] texture = "texture.tim"`
-  and `icon = "icon.tim"`, files of `CONTENT_EGG_TEXTURE_TIM` and `CONTENT_EGG_ICON_TIM` bytes that `content_check`
+- [ ] Test (red): `test_egg_looks_written`: chicomon, leafmon, pabumon, jyarimon each have `[egg] texture = "egg_texture.tim"`
+  and `icon = "egg_icon.tim"`, files of `CONTENT_EGG_TEXTURE_TIM` and `CONTENT_EGG_ICON_TIM` bytes that `content_check`
   accepts; the four palettes differ from each other; two runs give the same bytes.
 - [ ] Implement: TAMA.TIM from 1.5's file table, checked (4-bit, CLUT 32 x 16, image 64 x 144 halfwords, else Fail);
   texture t >= 4, i = t - 4: palette = CLUT row i, colours 16-31; texture image = u 0-95, v 0-79; icon = the 28 x 32
