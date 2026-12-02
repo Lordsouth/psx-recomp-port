@@ -2503,7 +2503,8 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   §11.1). Tests: `Dw15Convert` `test_voices_written`; an independent Python read of the same chunks by the
   disassembled rule gives the same 48 hashes [run 2026-11-30, `voice_probe.py` in the session scratchpad].
 - **Game tests** (`tools/verify_dw15.py`, toggle modes write `state.toml` and remove `mods/generated` after):
-  `thin_slice`, `toggle` (off against `build-p2-release`, on, off again), `stale`, `convert_fault`, `dup_id`,
+  `thin_slice`, `toggle` (off, on, off again; until Part 6 Phase B the off plan was compared with `build-p2-release`'s),
+  `stale`, `convert_fault`, `dup_id`,
   `fresh`, and Task 11's three (`with_dw15` ran the toggle beside the 1.5 edition and went in Part 6 Phase B): `smoke42` (all 42 bound in one boot; each row against 1.5's, read by the
   tool from the image; each as the partner, its model resident and drawn), `evolve_15` (an edge into a stock Digimon by
   the native chooser, a converted Fresh into its first `into` at the hour, save and Continue) and `levels_fight` (one
