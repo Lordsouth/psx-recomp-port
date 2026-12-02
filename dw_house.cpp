@@ -135,6 +135,37 @@ Body guide_menu(uint16_t stock, uint8_t owner) {
     return s;
 }
 
+/* IF trigger t clear: jump to label l (docs/GAME.md 4.5: condition 01 tests clear, 10 jumps if true). */
+void if_clear(Body& s, uint16_t trigger, int l) {
+    s.add({0x19, 0, 0x01, 0}), put16(s.b, trigger), s.add({0x10, 0}), s.ref(l), s.add({0x19, 0});
+}
+
+/* Biyomon's talk (scriptId 9): Birdramon's flights once he has joined the city (trigger 221: his recruit flag, 200 +
+ * species 21), at his prices, through his routine 10 with pstat 254 = 9 so the flight's goodbye (MAPHEAD 0x4E3,
+ * repointed by dw.house) is hers; Whamon's two trips once he has (224), his own WARP_TOs (script 162 section 0x37). */
+Body biyomon_talk() {
+    Body s;
+    const int fly = s.mark(), sail = s.mark(), bye = s.mark(), nofly = s.mark(), nosail = s.mark(), factorial = s.mark(),
+              beach = s.mark();
+    s.add({0x1B, BIYOMON_SECTION});
+    s.add(text({"Hi! I'm Biyomon. I can't carry", "you like Birdramon yet, but I", "know every route he flies!"}));
+    s.add({0x10, 3}), s.ref(fly), s.ref(sail), s.ref(bye);
+    s.add(text({"Fly like Birdramon", "Sail like Whamon", "Never mind."})), s.add({0x12, 0, 0x16, 0}), s.ref(bye);
+    s.at(fly), if_clear(s, 221, nofly);
+    s.add({0x1E, 0, 0xFE, BIYOMON_SECTION, 0x64, 10});              /* SET_PSTAT 254 9, CALL_ROUTINE 10 */
+    s.end();
+    s.at(nofly), s.add(text({"Birdramon hasn't shown me his", "routes yet. Ask me again once", "he lives in File City!"})), s.end();
+    s.at(sail), if_clear(s, 224, nosail);
+    s.add(text({"Where to? Factorial Town, or", "the Secret Beach Cave?"}));
+    s.add({0x10, 3}), s.ref(factorial), s.ref(beach), s.ref(bye);
+    s.add(text({"Factorial Town", "Secret Beach Cave", "Never mind."})), s.add({0x12, 0, 0x16, 0}), s.ref(bye);
+    s.at(factorial), s.add({0x4B, 152, 1, 255}), s.end();            /* WARP_TO 152 1 255 */
+    s.at(beach), s.add({0x4B, 142, 2, 61}), s.end();                 /* WARP_TO 142 2 61 */
+    s.at(nosail), s.add(text({"Whamon hasn't come to File City", "yet. Once he does, I'll know", "the way by sea too!"})), s.end();
+    s.at(bye), s.end();
+    return s;
+}
+
 /* A script file (docs/GAME.md 4.1): u16 first-body offset, {u16 section, u16 offset} entries, 0xFFFF, the bodies.
  * sections[i] runs bodies[i]; each body's fixups are relative to its own start. */
 std::vector<uint8_t> script(const std::vector<uint16_t>& ids, const std::vector<Body>& bodies) {
@@ -167,6 +198,7 @@ std::vector<uint8_t> row_script(const HouseRow& r) {
     std::vector<Body> bodies;
     const uint8_t guide = guide_section(r);
     const BiyomonAt* biyo = biyomon_here(r.served);
+    if (biyo) ids.push_back(BIYOMON_SECTION), bodies.push_back(biyomon_talk());  /* not a stock section id here */
     for (uint32_t i = 0; i < r.n; ++i) {
         ids.push_back(r.sections[i]);
         if (guide && r.sections[i] == guide) {

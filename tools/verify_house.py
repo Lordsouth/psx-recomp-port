@@ -20,7 +20,11 @@ is driven by standing the tamer 350 units below the NPC, walking north until it 
                record in rows 218 and 206 (a pack slot, 180 or more); his talk's menu names him (the speaker's row reads
                Renamon) and his advice opens (script 240); the free heap in each room is printed.
   biyomon      Biyomon (species 163, scriptId 9) stands in row 218 slot 4 at (850, 150) and row 205 slot 3 at (260, 380),
-               her model loaded; the free heap printed; screenshots.
+               her model loaded and on screen; the free heap printed. Her talk: with triggers 221 and 224 clear, Fly and
+               Sail give her lines and nothing moves (row 218); with 221 set and bits in the purse, Fly opens
+               Birdramon's destinations from row 205 and a pick shows her goodbye (speaker Biyomon), takes his price and
+               lands on GCAN03; the stock goodbye Birdramon's own flights use is intact behind the IF; with 224
+               set, Sail -> Factorial Town lands on row 152.
   off          dw.house off: the same rows on their stock script ids, the same talks; each first box equals the one
                `trampolines` kept (except Botamon's, whose tips are random).
 
@@ -498,9 +502,161 @@ def biyomon(a):
             move(g, TAMER, x, z - 250)
             g.advance(40)
             r.shot("biyomon_%d" % row)
+        biyomon_rides(r)
     except Exception as e:
         check(False, "exception: %r" % (e,))
     return finish(r, "biyomon")
+
+
+MONEY = 0x80134EB8
+
+
+def clear_trigger(f, n):
+    from field_drive import TRIGGER_BASE
+    b = f.g.d.read(TRIGGER_BASE + n // 8, 1)[0]
+    f.g.d.write_bytes(bytes([b & ~(1 << (n % 8)) & 0xFF]), TRIGGER_BASE + n // 8)
+
+
+def pick(r, row_index):
+    """At an open choice (op 0x10): Down row_index times, then X."""
+    g = r.g
+    for _ in range(row_index):
+        g.route("4:down,10:none")
+    g.route("4:cross,16:none")
+
+
+def speaker_and_rows(g):
+    buf = g.d.read(*TEXT_LINES)
+    return ascii_of(buf[0:64].split(bytes([0x0D]))[0].hex()), box_rows(g)
+
+
+def watch_for(r, want_text, timeout=40, press=True):
+    """Until a box whose rows hold `want_text` shows (its speaker returned) or `timeout`; X on other boxes."""
+    g = r.g
+    end = time.time() + timeout
+    while time.time() < end:
+        if op(g) == 0x1A:
+            who, rows = speaker_and_rows(g)
+            if any(want_text in x for x in rows):
+                return who
+            if press:
+                g.route("4:cross,16:none")
+        else:
+            g.advance(6)
+    return None
+
+
+def map_name(g):
+    return g.map_record(g.current_screen)["name"]
+
+
+def biyomon_talk(r, row, slot):
+    if talk_to(r, slot, row) is None:
+        return False
+    return boxes_until(r, 0x10) is not None
+
+
+DIALOG_OWNER = 0x80134FE6                # CURRENT_DIALOGUE_OWNER: the speaker's scriptId (GAME.md 4.10)
+
+
+def run_out(r, leave=None, timeout=60, shots=""):
+    """Press through the running talk to its end (or until the screen is no longer `leave`): the ops seen, and the
+    speakers of the text boxes shown after a CALL_ROUTINE (0x64) began, in order."""
+    g = r.g
+    ops, after, routine = set(), [], False
+    end = time.time() + timeout
+    while time.time() < end:
+        if leave is not None and g.current_screen != leave:
+            break
+        if leave is None and r.f.i32(IS_SCRIPT_PAUSED) == 1:
+            break
+        o = op(g)
+        ops.add(o)
+        if o == 0x64 and not routine and shots:
+            g.advance(30)
+            r.shot(shots + "_menu")
+        routine = routine or o == 0x64
+        if o == 0x1A:
+            if routine:
+                after.append(g.d.read(DIALOG_OWNER, 1)[0])
+                if shots and len(after) == 1:
+                    g.advance(20)
+                    r.shot(shots + "_goodbye")
+            g.route("4:cross,20:none")
+        elif o == 0x10 or o == 0x64:
+            g.route("4:cross,20:none")
+        else:
+            g.advance(6)
+    return ops, after
+
+
+def biyomon_rides(r):
+    g, f, check = r.g, r.f, r.check
+    # gates closed, the small house
+    clear_trigger(f, 221), clear_trigger(f, 224)
+    g.warp(218, 0)
+    g.advance(90)
+    m0 = f.i32(MONEY)
+    check(biyomon_talk(r, 218, 4), "row 218: Biyomon's talk opens her choice")
+    pick(r, 0)                                                   # Fly
+    g.advance(20)
+    owner = g.d.read(DIALOG_OWNER, 1)[0]
+    ops, _ = run_out(r)
+    check(owner == 9 and 0x64 not in ops, "Fly with trigger 221 clear: her line (owner %d), no routine" % owner)
+    check(g.current_screen == 218 and f.i32(MONEY) == m0, "  and no flight, no bits (screen %d)" % g.current_screen)
+    check(biyomon_talk(r, 218, 4), "row 218: her talk again")
+    pick(r, 1)                                                   # Sail
+    g.advance(20)
+    owner = g.d.read(DIALOG_OWNER, 1)[0]
+    ops, _ = run_out(r)
+    check(owner == 9 and 0x4B not in ops, "Sail with trigger 224 clear: her line (owner %d), no warp" % owner)
+    check(g.current_screen == 218, "  and no trip (screen %d)" % g.current_screen)
+    # a flight from the grown house's front room
+    f.set_trigger(221)
+    g.d.write_bytes(struct.pack("<i", 50000), MONEY)
+    g.warp(205, 0)
+    g.advance(90)
+    check(biyomon_talk(r, 205, 3), "row 205: her talk")
+    pick(r, 0)                                                   # Fly: routine 10
+    ops, after = run_out(r, leave=205, timeout=60, shots="biyomon_fly")
+    print("MEASURE Biyomon's flight: ops %s, speakers after the routine %s" % (sorted("%02x" % o for o in ops), after),
+          flush=True)
+    check(0x64 in ops, "with 221 set, Fly runs Birdramon's routine 10")
+    check(after and set(after) == {9}, "her goodbye is hers (speaker ids %s)" % after)
+    for _ in range(60):
+        if g.tamer_state == 0 and g.current_screen != 205:
+            break
+        g.advance(30)
+    g.advance(60)
+    rec = g.map_record(g.current_screen)
+    check(rec["file"] == "GCAN03", "the flight landed on %s (%s)" % (rec["file"], rec["name"]))
+    check(f.i32(MONEY) == 49000, "Birdramon's price was paid (%d)" % f.i32(MONEY))
+    # Birdramon's own flight keeps the stock goodbye: in the running MAPHEAD buffer, 0x4E3's entry points at our body,
+    # which sends every pstat 254 but 9 to the stock body at 0x603E, and that body is still Birdramon's (1B 05 ...
+    # 58 F7 FE 00). Biyomon's flight above ran the body's IF; the other branch is this JUMP_TO to stock bytes.
+    # (His own talk is not driven: his house's record stands where the harness cannot walk into him.)
+    mh = g.d.read(0x801B1D30, 0x61A8)                            # MAPHEAD_SCRIPT_BUFFER
+    entry = next(2 + 4 * k for k in range(400) if struct.unpack_from("<H", mh, 2 + 4 * k)[0] == 0x4E3)
+    body = struct.unpack_from("<H", mh, entry + 2)[0]
+    check(body == 0x611A, "0x4E3's entry points at the house's body (0x%x)" % body)
+    check(mh[body:body + 4] == bytes([0x19, 0, 0x08, 0]) and mh[body + 4:body + 6] == bytes([0xFE, 9])
+          and mh[body + 12:body + 16] == bytes([0x16, 0, 0x3E, 0x60]),
+          "  which jumps to 0x603E for any pstat 254 but 9")
+    check(mh[0x603E:0x6040] == bytes([0x1B, 5]) and mh[0x6062:0x6066] == bytes([0x58, 0xF7, 0xFE, 0]),
+          "  and the stock body there is Birdramon's, intact")
+    # a trip
+    f.set_trigger(224)
+    g.warp(218, 0)
+    g.advance(90)
+    check(biyomon_talk(r, 218, 4), "row 218: her talk")
+    pick(r, 1)                                                   # Sail
+    boxes_until(r, 0x10)
+    pick(r, 0)                                                   # Factorial Town
+    for _ in range(80):
+        if g.current_screen == 152 and g.tamer_state == 0:
+            break
+        g.advance(30)
+    check(g.current_screen == 152, "with 224 set, Sail -> Factorial Town landed on row 152 (%d)" % g.current_screen)
 
 
 def rows_walk(r, on):
