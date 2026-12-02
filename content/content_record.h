@@ -110,3 +110,15 @@ std::vector<RecordEntry> content_record_add(const std::vector<RecordEntry>& all,
  * backup was needed but could not be searched (content_record_load_backup). */
 bool content_record_lookup(const std::string& path, const std::vector<RecordEntry>& entries, int slot,
                            uint32_t checksum, uint32_t payload, RecordEntry* out, bool* from_bak, std::string* err);
+
+/* ---- shared by the save layer and the 1.5 save converter (byte-level, so offline tools compute the same) -------- */
+/* FNV-1a of n bytes (a registration's hash covers its first 0x20). */
+uint32_t content_fnv(const uint8_t* p, size_t n);
+/* A save payload's hash as an entry matches it: FNV-1a over +000..+4E0 less the places a load puts back (+1B8..+1BB,
+ * +27C..+27F, +3ED, +3EE). p: at least 0x4E1 bytes. */
+uint32_t content_payload_hash(const uint8_t* p);
+/* createSavegameChecksum (main_menu.c:5004-5014): the byte sum of payload 0..0x4E3 and 0xA00 B from +0x500. p: 0xF00
+ * bytes. */
+uint32_t content_payload_checksum(const uint8_t* p);
+/* bytes to path by way of <path>.tmp, flushed to the disk: path holds the old bytes or the new ones, never part. */
+bool content_file_replace(const std::string& path, const std::string& bytes, std::string* why);

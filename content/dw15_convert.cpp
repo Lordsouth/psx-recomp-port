@@ -690,6 +690,19 @@ std::map<std::string, std::vector<uint8_t>> build(const Dw15Inputs& in, const st
         if (progress && !progress((float)i / (float)ids.size())) throw Fail("cancelled");
         c.convert(ids[i], &files);
     }
+    /* ids.toml, the 1.5 save converter's table (content/dw15_saves.h): per converted id its key, its level and its 16
+     * DIGIMON_DATA move ids (255 none), the list a saved move slot (0x2E + index) points into. */
+    std::string idt = "# Digimon World 1.5's species ids in this pack, for the 1.5 save converter (content/dw15_saves.h):\n"
+                      "# \"<1.5 id> <key> <level 1-5> <its 16 move ids, 255 none>\". Written by dw15_convert.\n"
+                      "format = 1\nspecies = [\n";
+    for (uint32_t t : ids) {
+        const uint32_t row = DIGIMON_DATA + t * DD_ROW;
+        idt += "  \"" + std::to_string(t) + " " + c.keys.at(t) + " " + std::to_string(data.dw15.u8(row + 29));
+        for (uint32_t i = 0; i < 16; ++i) idt += " " + std::to_string(data.dw15.u8(row + 35 + i));
+        idt += "\",\n";
+    }
+    idt += "]\n";
+    files["ids.toml"] = std::vector<uint8_t>(idt.begin(), idt.end());
     const auto own_voices = std::count_if(files.begin(), files.end(), [](const auto& f) {
         return f.first.size() > 16 && !f.first.compare(f.first.size() - 16, 16, "voice_battle.vhb");
     });

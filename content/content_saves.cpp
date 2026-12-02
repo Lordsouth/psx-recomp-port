@@ -203,13 +203,9 @@ bool write_record(const std::string& path, const std::vector<Entry>& entries, st
  * registrations are left out too (the roster restores some at a load). With the checksum it is what an entry matches:
  * a byte sum alone collides. */
 uint32_t payload_hash(uint32_t p) {
-    uint32_t h = 2166136261u;
-    for (uint32_t o = 0; o < 0x4E1u; ++o) {
-        if ((o >= P_TYPE && o < P_TYPE + 4) || (o >= P_MOVES && o < P_MOVES + 4) || o == P_PSTAT4 || o == P_PSTAT5)
-            continue;
-        h = (h ^ psx_mod_read_byte(p + o)) * 16777619u;
-    }
-    return h;
+    uint8_t b[0x4E1];
+    for (uint32_t o = 0; o < sizeof b; ++o) b[o] = psx_mod_read_byte(p + o);
+    return content_payload_hash(b);  /* content_record.h: the 1.5 save converter computes the same */
 }
 
 /* The entry of the save at p in a record that reads (rec.ok): content_record_lookup, the record's own, else one its

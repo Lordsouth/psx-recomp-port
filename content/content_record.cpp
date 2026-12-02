@@ -438,3 +438,31 @@ bool content_record_load_backup(const std::string& path, std::vector<RecordEntry
 } catch (...) {
     return out->clear(), *err = "its backup " + path + ".bak could not be read: not searched", false;
 }
+
+uint32_t content_fnv(const uint8_t* p, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+uint32_t content_payload_hash(const uint8_t* p) {
+    uint32_t h = 2166136261u;
+    for (uint32_t o = 0; o < 0x4E1u; ++o) {
+        if ((o >= 0x1B8 && o < 0x1BC) || (o >= 0x27C && o < 0x280) || o == 0x3ED || o == 0x3EE) continue;
+        h = (h ^ p[o]) * 16777619u;
+    }
+    return h;
+}
+
+uint32_t content_payload_checksum(const uint8_t* p) {
+    uint32_t sum = 0;
+    for (uint32_t o = 0; o < 0x4E4u; ++o) sum += p[o];
+    for (uint32_t o = 0x500; o < 0xF00u; ++o) sum += p[o];
+    return sum;
+}
+
+bool content_file_replace(const std::string& path, const std::string& bytes, std::string* why) try {
+    return replace_durable(std::filesystem::u8path(path), bytes, why);
+} catch (const std::exception& ex) {
+    return *why = ex.what(), false;
+}

@@ -8,6 +8,10 @@
  *   content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>
  *                                        the Digimon World 1.5 Digimon as pack dw15 in <out-dir> (dw15_convert.h):
  *                                        "fresh" or "built <n> Digimon", else the error and exit 1
+ *   content_check convert-saves <dw15-dir> <cards-dir> --pack <dw15 pack folder> [--disc <bin>]
+ *                                        the 1.5 saves in <dw15-dir>/card1.mcd, card2.mcd into <cards-dir>/card1.mcd,
+ *                                        card2.mcd and their content records, as the game does at start-up
+ *                                        (dw15_saves.h): the report's lines, exit 0 (1 for bad arguments or pack)
  * check and stock-keys take --disc <bin>; default ../disc/ from this executable's folder, else the committed names
  * content_check_test also has: text      stdin UTF-8 to the game's bytes, as hex (content_text.h)
  *                               record <in> <out>  a content record read (content_record.h), then written to <out>
@@ -38,6 +42,7 @@
 #include "content_registry.h"
 #include "content_text.h"
 #include "dw15_convert.h"
+#include "dw15_saves.h"
 #include "psx_sha256_file.h"
 
 #include <algorithm>
@@ -177,6 +182,7 @@ static int usage() {
                  "       content_check new <dir> <pack-id>\n"
                  "       content_check stock-keys [--disc <image.bin>]\n"
                  "       content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>\n"
+                 "       content_check convert-saves <dw15-dir> <cards-dir> --pack <dw15 pack> [--disc <image.bin>]\n"
                  "--disc: your Digimon World (USA) disc image. Default: " DEFAULT_DISC " beside the folder holding\n"
                  "content_check, when it exists; else the committed USA name list.\n");
     return 2;
@@ -377,8 +383,60 @@ static int convert_dw15(int argc, char** argv) {
     return std::printf("built %d Digimon\n", n), 0;
 }
 
+/* content_check convert-saves <dw15-dir> <cards-dir> --pack <dw15 pack folder> [--disc <bin>]: dw15_saves_run over
+ * files, a missing stock card starting blank. */
+static int convert_saves(int argc, char** argv) {
+    const char *pack = nullptr, *disc = nullptr;
+    for (int i = 4; i + 1 < argc; i += 2) {
+        const std::string a = argv[i];
+        if (a == "--pack") pack = argv[i + 1];
+        else if (a == "--disc") disc = argv[i + 1];
+        else return usage();
+    }
+    if (argc < 6 || argc % 2 || !pack) return usage();
+    const auto read = [](const fs::path& p, std::string* out) {
+        std::ifstream in(p, std::ios::binary);
+        out->assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        return in.good() || in.eof();
+    };
+    std::string ids_text, pack_text, err;
+    Dw15Ids ids;
+    ContentValue root;
+    if (!read(fs::u8path(pack) / "ids.toml", &ids_text) || !dw15_ids_parse(ids_text, &ids, &err) ||
+        !read(fs::u8path(pack) / "pack.toml", &pack_text) ||
+        !content_parse_toml(pack_text, &root, &err, CONTENT_TOML_MAX_BYTES, CONTENT_TOML_FILE_ITEMS))
+        return std::fprintf(stderr, "content_check: the pack %s: %s\n", pack, err.empty() ? "no ids.toml" : err.c_str()), 1;
+    std::string version, source;
+    try {
+        version = toml::find<std::string>(root, "id") + " " + toml::find<std::string>(root, "version");
+    } catch (const std::exception& ex) {
+        return std::fprintf(stderr, "content_check: the pack %s: %s\n", pack, ex.what()), 1;
+    }
+    StockCatalog st;
+    if (!stock_catalog(disc, argv[0], &st, &source)) return 2;
+    Dw15Target t[2];
+    for (int n = 0; n < 2; ++n) {
+        const fs::path card = fs::u8path(argv[3]) / ("card" + std::to_string(n + 1) + ".mcd");
+        t[n].card_path = card.u8string();
+        t[n].record_path = (fs::u8path(argv[3]) / ("card" + std::to_string(n + 1) + ".content.toml")).u8string();
+        t[n].read = [card, read](std::vector<uint8_t>* out, std::string* why) {
+            std::error_code ec;
+            if (!fs::exists(card, ec)) return *out = dw15_blank_card(), true;
+            std::string b;
+            if (!read(card, &b)) return *why = "unreadable", false;
+            return out->assign(b.begin(), b.end()), true;
+        };
+        t[n].write = [card](const std::vector<uint8_t>& b, std::string* why) {
+            return content_file_replace(card.u8string(), std::string(b.begin(), b.end()), why);
+        };
+    }
+    for (const std::string& l : dw15_saves_run(argv[2], t, ids, st.digimon_moves, version)) std::printf("%s\n", l.c_str());
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc >= 3 && std::string(argv[1]) == "convert-dw15") return convert_dw15(argc, argv);
+    if (argc >= 3 && std::string(argv[1]) == "convert-saves") return convert_saves(argc, argv);
 #ifdef CONTENT_TEST_TYPES
     if (argc >= 3 && std::string(argv[1]) == "chart-layout") {
         ChartInputs in{false, nullptr, nullptr};
