@@ -40,6 +40,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from field_drive import Field, IS_SCRIPT_PAUSED, MONEY  # noqa: E402
 from gen_roster_mod import ARENA, OFF_STD_ICONS, STD_BRACKET, STD_ICON_DONORS  # noqa: E402
 import roster_cups  # noqa: E402
@@ -105,6 +106,12 @@ def main():
     ap.add_argument("--script102", action="store_true", help="also decode script 102's lists on map 106 at the end")
     ap.add_argument("--bin", help="the disc image to read the cup's pool from (default: stock)")
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     species = a.roster or a.partner
     mode = ("roster%d" % a.roster if a.roster else "partner%d" % a.partner if a.partner else
             "tester" if a.tester else "stock") + \

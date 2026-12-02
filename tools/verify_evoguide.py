@@ -32,6 +32,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game                                           # noqa: E402
+from dwgame import kept_state  # noqa: E402
 import dwdbg                                                      # noqa: E402
 from dwdbg import pad_word                                        # noqa: E402
 from field_drive import Field                                     # noqa: E402
@@ -536,6 +537,11 @@ def main():
     ap.add_argument("--port", type=int, default=7210)
     ap.add_argument("--phase", default="all", choices=("all", "stock", "roster", "idle", "hidden"))
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
     for name in ("stock", "roster", "idle", "hidden"):
         if a.phase in ("all", name):
             print("\n== %s ==" % name, flush=True)

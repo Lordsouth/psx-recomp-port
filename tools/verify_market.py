@@ -96,6 +96,7 @@ import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import BOX_STATES, Dead, Game, Wedge  # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from field_drive import (Field, IS_SCRIPT_PAUSED, PARTNER, PSTAT_BASE, ACTIVE_INSTRUCTION, TAMER, UP, RIGHT, DOWN,  # noqa: E402
                          LEFT, PREVIOUS_SCREEN, PARTNER_LIVES, MONEY)
 from gen_qol_mods import BUGFIXES  # noqa: E402  Evolution Item Fix's write, to read back
@@ -1166,6 +1167,12 @@ def main():
     ap.add_argument("--port", type=int, default=4460)
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out = os.path.join(a.build, "newmap_market")
     cards = os.path.join(out, "cards")
     card_dir = cards

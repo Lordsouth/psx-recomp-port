@@ -57,6 +57,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game                                     # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from dwdbg import Dead, Wedge, pad_word                     # noqa: E402
 from field_drive import Field, CURRENT_MENU, IS_SCRIPT_PAUSED, TAMER as f_TAMER   # noqa: E402
 from verify_roster_training import ROSTER_STATE, force, fresh, idle, seed_cards   # noqa: E402
@@ -154,6 +155,11 @@ def main():
     ap.add_argument("--seed", default=r"C:\Users\boura\hdb-rewind")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
     out = os.path.abspath(a.out or os.path.join(a.build, "versus"))
     tag = a.name if a.mode in ("card", "resave") else "%s_%s_%s_%s" % (a.p1, a.p2, a.mods, a.pick.replace(",", ""))
     run = os.path.join(out, "runs", "%s_%d" % (a.mode, a.port))

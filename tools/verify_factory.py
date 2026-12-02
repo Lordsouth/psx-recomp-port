@@ -53,6 +53,7 @@ import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from field_drive import Field, TAMER, RIGHT, LEFT, IS_SCRIPT_PAUSED, PREVIOUS_SCREEN, PARTNER_LIVES, BATTLE  # noqa: E402
 from gen_factory import REWARD_NAMES, paid_lines  # noqa: E402
 from newmap_engine import dialog_text, tile_of  # noqa: E402
@@ -87,6 +88,12 @@ def main():
     ap.add_argument("--port", type=int, default=4450)
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out = os.path.join(a.build, "newmap_factory")
     cards = os.path.join(out, "cards")
     card_dir = cards

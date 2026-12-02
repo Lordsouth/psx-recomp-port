@@ -25,6 +25,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from dwdbg import Wedge  # noqa: E402
 from field_drive import (  # noqa: E402
     Field, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_ANIM, PARTNER_MAX_HP, PARTNER_STATS, SPECIES, TAMER)
@@ -46,6 +47,11 @@ def main():
     ap.add_argument("--control", action="store_true", help="write the old move byte first (the fix reverted)")
     ap.add_argument("--seconds", type=int, default=40)
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
     out = os.path.join(a.build, "moves")
     cards = os.path.join(out, "c")
     card_dir = cards

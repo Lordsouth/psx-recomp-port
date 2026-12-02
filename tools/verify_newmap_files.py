@@ -24,6 +24,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from field_drive import Field  # noqa: E402
 
 CURRENT_SCREEN, GAME_STATE, IS_SCRIPT_PAUSED = 0x80134DA8, 0x80134F0A, 0x80134FF4
@@ -42,6 +43,11 @@ def main():
     ap.add_argument("--port", type=int, default=4440)
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
     out = os.path.join(a.build, "newmap_files")
     cards = os.path.join(out, "cards")
     os.makedirs(out, exist_ok=True)

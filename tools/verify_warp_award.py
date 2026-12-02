@@ -22,6 +22,7 @@ import argparse, os, re, shutil, struct, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dwdbg
 from dwgame import Game
+from dwgame import kept_state  # noqa: E402
 from field_drive import Field, IS_SCRIPT_PAUSED, PARTNER_MAX_HP, PARTNER_STATS, TAMER, MONEY, NPC_BASE, NPC_SIZE
 
 WORLD_OBJECTS, UI_BOX_DATA = 0x80137418, 0x8013D390      # 128+1 x {i16 id, i16 instance, tick, render}; 6 x 0x24
@@ -39,6 +40,11 @@ def main():
     ap.add_argument("--raw", action="store_true")
     ap.add_argument("--no-fight", action="store_true")
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
     out = a.out or os.path.join(a.build, "warp_award")
     cards = os.path.join(out, "c")
     shutil.rmtree(out, ignore_errors=True)

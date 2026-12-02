@@ -39,6 +39,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game, DIGIMON_DATA, DIGIMON_STRIDE      # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from dwdbg import Dead, Wedge                              # noqa: E402
 from field_drive import (Field, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_STATS, PARTNER_MAX_HP,
                          PARTNER_ANIM, PSTAT_BASE)         # noqa: E402
@@ -68,6 +69,11 @@ def main():
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
     out = os.path.join(a.build, "roster_battles_" + a.mode)
     cards = os.path.join(out, "cards")
     if not seed_cards(a.seed, cards):

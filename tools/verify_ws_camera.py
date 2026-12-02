@@ -32,6 +32,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from field_drive import Field, TAMER, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, BATTLE, CAMERA  # noqa: E402
 
 ROW, SCRIPT, AGUMON_SCRIPT_ID, RECRUITED = 109, 105, 6, 203
@@ -65,6 +66,11 @@ def main():
     ap.add_argument("--port", type=int, default=4460)
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
     out = os.path.join(a.build, "ws_camera")
     cards = os.path.join(out, "cards")
     tag = "%s_%s" % (a.mode, "off" if a.off else "wide")

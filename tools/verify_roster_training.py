@@ -57,6 +57,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game                                    # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from field_drive import Field, TAMER, HOUR, MAP_COLLISION, IS_SCRIPT_PAUSED  # noqa: E402
 
 from gen_roster_mod import ARENA, OFF_TRAIN_ANIM, OFF_TRN2_ANIM   # noqa: E402  dw.core's layout (they moved there)
@@ -184,6 +185,11 @@ def main():
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
     plan = PLANS.get(a.mode) or [tuple(int(v) for v in p.split(":")) for p in a.plan.split(",") if p]
     if not plan or any(m not in OFFENSE_MAPS for m, _ in plan):
         print("bad plan %r; offense machines are on maps %s" % (plan, sorted(OFFENSE_MAPS)), file=sys.stderr)

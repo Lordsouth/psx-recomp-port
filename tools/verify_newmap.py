@@ -58,6 +58,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
+from dwgame import kept_state  # noqa: E402
 import newmap_engine as E  # noqa: E402
 from gen_newmap import (BITS, FULL_LINES, HAUL, PAID_PAGES, PURSE_LINES, REWARD_TRIGGER,  # noqa: E402
                         SCRATCH_PSTAT, STACK_LINES)
@@ -110,6 +111,11 @@ def main():
     ap.add_argument("--port", type=int, default=4430)
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
     mp = dict(MAPS[a.map])
     row = ROWS[a.map]
     spec = None

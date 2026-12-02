@@ -9,7 +9,7 @@ import argparse, json, os, shutil, struct, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-from dwgame import Game                                              # noqa: E402
+from dwgame import Game, kept_state                                              # noqa: E402
 from field_drive import Field, UP, DOWN, LEFT, RIGHT                 # noqa: E402
 
 SEED = os.environ.get("DW_SEED", r"C:\Users\boura\hdb-rewind")
@@ -87,6 +87,10 @@ if a.hd or a.hd_dump:
                       {"replacements": "true" if a.hd else "false", "dump": "true" if a.hd_dump else "false"},
                       {"pack": (a.hd or a.hd_dump).replace("\\", "/")}))
 state = "format_version = 2\n" + "".join('\n[[package]]\nid = "%s"\nversion = "1.0.0"\n' % p for p in pkgs) + "".join(feats)
+import atexit, contextlib                         # noqa: E402
+_keep = contextlib.ExitStack()
+_keep.enter_context(kept_state(BUILD))
+atexit.register(_keep.close)                      # the run is module-level: restore state.toml however it exits
 open(os.path.join(BUILD, "mods", "state.toml"), "w").write(state)
 
 env = {"PSX_DEBUG_FMV_QUIET": "0"}   # Game.launch keeps the run silent

@@ -39,6 +39,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game, PARA                              # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from dwdbg import Dead, Wedge                              # noqa: E402
 from field_drive import (Field, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP, HOUR, TRI_STATE,
                          MENU_CURSOR, CURRENT_MENU, YES_NO, UP, RIGHT)  # noqa: E402
@@ -100,6 +101,12 @@ def main():
     ap.add_argument("--seed", default=r"C:\Users\boura\hdb-rewind")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out = os.path.abspath(a.out or os.path.join(a.build, "rsaves"))
     os.makedirs(out, exist_ok=True)
     cards = os.path.join(out, "c%d" % a.port)

@@ -35,6 +35,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
+from dwgame import kept_state  # noqa: E402
 from field_drive import (Field, IS_SCRIPT_PAUSED, PARTNER_MAX_HP, PARTNER_STATS, PARTNER_LIVES,  # noqa: E402
                          BATTLE)
 from gen_qol_mods import BUGFIXES  # noqa: E402  the writes, to read back
@@ -58,6 +59,11 @@ def main():
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
     ap.add_argument("--roster", action="store_true", help="Expanded Roster ticked too")
     a = ap.parse_args()
+    with kept_state(a.build):
+        return _run(a)
+
+
+def _run(a):
 
     tags = "".join("_" + t for t in ("off", "roster") if getattr(a, t))
     out = os.path.join(a.build, "bf_%s%s" % (a.mode, tags))
