@@ -6,7 +6,7 @@ card --name N --types T,T,...   seed card -> Continue (the intro gives the partn
       Save Machine for Memory Card Battle in Jijimon's house (map 205: the confirm cell 85 runs DG script 165 section
       0x55 -> routine 48 openSaveMachine -> menus 0x3C register, 0x3D slot i, 0x3E yes -> registerBattleData, 0x41
       writes the card). <out>/N/card1.mcd keeps the card; <out>/N/card.json what the card holds. With the roster,
-      every roster registration must be on the card as its stock stand-in (114 -> 115 on the stock edition) with the
+      every roster registration must be on the card as its stock stand-in (114 -> 115) with the
       true id in the record's tail, and SAVE_FILE must hold the true id after the write.
 match --p1 N --p2 M   N's card in slot 1, M's in slot 2. Title -> Battle Mode -> player 1 picks card 1 / slot 1 with
       pad 1, player 2 picks card 2 / slot 1 with pad 2 (menus 0x32-0x36 take pad 2 when VS_PLAYER_INDEX is 1; a pad 1
@@ -23,12 +23,10 @@ match --p1 N --p2 M   N's card in slot 1, M's in slot 2. Title -> Battle Mode ->
       test poke, as the cup tool does); 0 lets the AI fight it out.
       card --from N --slot0 K: start from card N (no CROSS mash: a Save Machine card Continues on the machine's cell)
       and register into slots K, K+1, ...; card.json keeps every slot's registration as made.
-resave --card N --name M   Continue from N's card in this edition's folder (no CROSS mash), walk off any confirm cell,
-      check SAVE_FILE's registrations after the load (with the roster: as registered, but a 114 stays 115 on 1.5),
+resave --card N --name M   Continue from N's card (no CROSS mash), walk off any confirm cell,
+      check SAVE_FILE's registrations after the load (with the roster: as registered),
       Save Anywhere, and check that the card names only stock-safe species (115, the stand-ins) with their tags.
-      The cross-edition rule: card rA (stock roster, 114) -> resave --dw15 --mods roster -> match --mods off.
-State per run: --mods off (no mods at all) | roster (Expanded Roster); --dw15 runs on Digimon World 1.5 (off = plain
-1.5, roster = roster-15; cards in the dw15 subfolder). Run folders: <out>/runs/<mode>_<port>/ (log, screenshots).
+State per run: --mods off (no mods at all) | roster (Expanded Roster). Run folders: <out>/runs/<mode>_<port>/ (log, screenshots).
 
 Pad 2 is the debug server's set_input with "port":2, held at "nothing pressed" for the whole match run so the pad
 stays plugged in (a timed press unplugs it when it ends). It needs a build with two pads (game.toml players = 2,
@@ -42,12 +40,9 @@ The runs of task "versus" (C:/vv as --out):
     card --name rB --types 114,68,113 --mods roster
     match --p1 rA --p2 rB --mods roster --pick 0,0 | 1,1 | 2,2 | 0,1 | 1,0
     match --p1 rA --p2 rB --mods off --pick 0,0 | 1,1 | 2,2      the same cards, no mods: stock types, match completes
-    card --name qA --types 105,112,113 --mods roster --dw15      1.5 (roster-15)
-    card --name qB --types 68,112 --mods roster --dw15
-    match --p1 qA --p2 qB --dw15 --mods roster | off --pick 0,0 | 1,1
 Fix round 1:
-    resave --card rA --name rA15 --dw15 --mods roster            stock card through roster-15 and back
-    match --p1 rA15 --p2 rB --mods off --pick 0,0 | --mods roster --dw15 (p2 qB) | --mods roster
+    resave --card rA --name rA2 --mods roster                    a roster card through Continue and Save Anywhere
+    match --p1 rA2 --p2 rB --mods off --pick 0,0 | --mods roster
     card --from rB --name rBs --types 3 --slot0 1 --mods off     re-register over a tagged slot on stock
     match --p1 rA --p2 rBs --mods roster --pick 0,1
 """
@@ -65,17 +60,13 @@ from dwgame import Game                                     # noqa: E402
 from dwdbg import Dead, Wedge, pad_word                     # noqa: E402
 from field_drive import Field, CURRENT_MENU, IS_SCRIPT_PAUSED, TAMER as f_TAMER   # noqa: E402
 from verify_roster_training import ROSTER_STATE, force, fresh, idle, seed_cards   # noqa: E402
-from verify_roster15 import STATE as DW15_ROSTER_STATE     # noqa: E402
 import roster_cups                                          # noqa: E402
 from verify_roster_saves import mapping                     # noqa: E402
 
 NO_MODS = "format_version = 2\n"
 SAVE_ANYWHERE = ('\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n'
                  '[[feature]]\npackage_id = "dw.vanilla.qol"\nid = "save-anywhere"\nenabled = true\n')
-DW15_ONLY = ('format_version = 2\n\n[[package]]\nid = "dw.1_5"\nversion = "1.0.0"\n\n'
-             '[[feature]]\npackage_id = "dw.1_5"\nid = "dw15"\nenabled = true\n')
-STATES = {(False, "off"): NO_MODS, (False, "roster"): ROSTER_STATE, (True, "off"): DW15_ONLY,
-          (True, "roster"): DW15_ROSTER_STATE}
+STATES = {"off": NO_MODS, "roster": ROSTER_STATE}
 
 JIJIMON, MACHINE_CELL = 205, 85         # Jijimon's house; the collision value that runs script 165 section 0x55
 MAP_COLLISION = 0x801AF398              # 100 x 100 collision bytes (docs/GAME.md 3.9)
@@ -155,7 +146,6 @@ def main():
     ap.add_argument("--p1")
     ap.add_argument("--p2")
     ap.add_argument("--mods", choices=("off", "roster"), default="off")
-    ap.add_argument("--dw15", action="store_true")
     ap.add_argument("--win", type=int, default=1, choices=(0, 1, 2))
     ap.add_argument("--pick", default="0,0", help="match: the fighter each player picks, as its place among the "
                     "card's registrations (0-3, the first page), player 1 then player 2")
@@ -165,12 +155,10 @@ def main():
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
     out = os.path.abspath(a.out or os.path.join(a.build, "versus"))
-    sub = "dw15" if a.dw15 else ""
-    tag = a.name if a.mode in ("card", "resave") else "%s_%s_%s%s_%s" % (a.p1, a.p2, a.mods, "_15" if a.dw15 else "",
-                                                             a.pick.replace(",", ""))
+    tag = a.name if a.mode in ("card", "resave") else "%s_%s_%s_%s" % (a.p1, a.p2, a.mods, a.pick.replace(",", ""))
     run = os.path.join(out, "runs", "%s_%d" % (a.mode, a.port))
     cards = os.path.join(run, "cards")
-    card_dir = os.path.join(cards, sub) if sub else cards
+    card_dir = cards
     shutil.rmtree(run, ignore_errors=True)
     os.makedirs(card_dir)
     if a.mode == "card" and a.from_card:
@@ -187,7 +175,7 @@ def main():
     before = {n: hashlib.sha1(open(os.path.join(card_dir, n), "rb").read()).hexdigest()
               for n in ("card1.mcd", "card2.mcd") if os.path.exists(os.path.join(card_dir, n))}
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
-        fh.write(STATES[(a.dw15, a.mods)] + (SAVE_ANYWHERE if a.mode == "resave" else ""))
+        fh.write(STATES[a.mods] + (SAVE_ANYWHERE if a.mode == "resave" else ""))
     fails = []
 
     def check(cond, msg):
@@ -203,7 +191,7 @@ def main():
     shot = lambda nm: g.artifact_shot(os.path.join(run, nm + ".png"))
     if a.mode == "match":
         g.d.cmd("set_input", port=2, connected=1, buttons="0xFFFF")     # pad 2 plugged in, nothing held
-    f = Field(g, check, shot=shot, dw15=a.dw15)
+    f = Field(g, check, shot=shot)
     rd = g.d.read
     u8 = lambda addr: rd(addr, 1)[0]
     i16 = lambda addr: struct.unpack("<h", rd(addr, 2))[0]
@@ -347,17 +335,16 @@ def card(a, g, f, check, shot, press, until, menu, rd, u8, card_dir, out):
     made = json.load(open(os.path.join(out, a.from_card, "card.json")))["types"] if a.from_card else []
     made = made + [0] * (a.slot0 + len(types) - len(made))
     made[a.slot0:a.slot0 + len(types)] = types
-    cr.update(types=made, mods=a.mods, dw15=a.dw15, from_card=a.from_card)
+    cr.update(types=made, mods=a.mods, from_card=a.from_card)
     json.dump(cr, open(os.path.join(d, "card.json"), "w"), indent=1)
     print("CARD %s: %s" % (a.name, cr), flush=True)
     if a.mods == "roster":
-        # dw_roster_saves.c: the card names a stock species for every roster registration (114 -> 115 on the stock
-        # edition, 63-113 -> the partner stand-in), the truth in the record's unused tail
-        stand = mapping(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), a.dw15)
+        # dw_roster_saves.c: the card names a stock species for every roster registration (114 -> 115, 63-113 -> the partner stand-in), the truth in the record's unused tail
+        stand = mapping(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         raw = card_records(os.path.join(d, "card1.mcd"))
         for slot, t in enumerate(types, a.slot0):
             r = raw[slot]
-            want = 115 if t == 114 and not a.dw15 else stand.get(t, t)
+            want = 115 if t == 114 else stand.get(t, t)
             tag = r[0x20:0x26]
             check(r[0x1C] == want and (want == t or tag[:3] == bytes([0x52, 0x56, t])),
                   "card slot %d: registered %d, the card names %d (want %d), tail %s"
@@ -365,9 +352,9 @@ def card(a, g, f, check, shot, press, until, menu, rd, u8, card_dir, out):
 
 
 def resave(a, g, f, check, rd, card_dir, out, counters):
-    """Continue from another card (copied into this edition's card folder), check what the load put in SAVE_FILE,
+    """Continue from another card (copied into the card folder), check what the load put in SAVE_FILE,
     save with Save Anywhere, and keep the card as --name. The card's registrations as made (card.json "types") travel
-    with it. Used for the cross-edition rule: a stock roster card through roster-15 and back."""
+    with it."""
     src = json.load(open(os.path.join(out, a.card, "card.json")))
     # A card made by `card` was saved by the Save Machine, so Continue puts the tamer back on its confirm cell: a
     # stray CROSS there registers the partner over slot 0 and saves. So no CROSS mash (Game.enter_game stops at
@@ -387,9 +374,9 @@ def resave(a, g, f, check, rd, card_dir, out, counters):
     roster = a.mods == "roster"
     live = [rd(SAVE_FILE_S0 + 0x500 + i * 0x40 + 0x1C, 1)[0] for i in range(len(src["types"]))]
     card_ids = [r[1] for r in src["s0"]]
-    want = [115 if a.dw15 and t == 114 else t for t in src["types"]] if roster else card_ids
-    print("LOADED %s on %s/%s: SAVE_FILE registrations %s (card %s, registered %s); counters %s" % (
-        a.card, "1.5" if a.dw15 else "stock", a.mods, live, card_ids, src["types"], counters()), flush=True)
+    want = src["types"] if roster else card_ids
+    print("LOADED %s on %s: SAVE_FILE registrations %s (card %s, registered %s); counters %s" % (
+        a.card, a.mods, live, card_ids, src["types"], counters()), flush=True)
     check(live == want, "after the load SAVE_FILE holds %s (want %s)" % (live, want))
     before = open(os.path.join(card_dir, "card1.mcd"), "rb").read()
     f.save_here(card_dir, out, lambda *x: None)
@@ -404,10 +391,10 @@ def resave(a, g, f, check, rd, card_dir, out, counters):
     os.makedirs(d)
     shutil.copy(os.path.join(card_dir, "card1.mcd"), d)
     cr = card_regs(os.path.join(d, "card1.mcd"))
-    cr.update(types=src["types"], mods=a.mods, dw15=a.dw15, from_card=a.card)
+    cr.update(types=src["types"], mods=a.mods, from_card=a.card)
     json.dump(cr, open(os.path.join(d, "card.json"), "w"), indent=1)
     raw = card_records(os.path.join(d, "card1.mcd"))
-    stand = mapping(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), False)
+    stand = mapping(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     for slot, t in enumerate(src["types"]):
         r = raw[slot]
         w = 115 if t == 114 else stand.get(t, t)       # what any card must name: a species the stock game draws
@@ -487,15 +474,13 @@ def match(a, g, f, check, shot, press, until, menu, rd, u8, i16, card_dir, out, 
     got1, got2 = regs_of(buf[:0xA00]), regs_of(buf[0xA00:])
     print("VS buffer: player 1 %s; player 2 %s; counters %s" % (got1, got2, counters()), flush=True)
 
-    # With the roster (either edition) Versus mode must hold what was registered; without it, what the card says,
-    # and that must be a stock partner the stock tables cover (1..62, or 115, the stock Machinedramon; 1.5's own
-    # Veemon is 114 there).
-    stock_ok = lambda t: 1 <= t <= 62 or t == 115 or (a.dw15 and t == 114)
+    # With the roster Versus mode must hold what was registered; without it, what the card says, and that must be
+    # a stock partner the stock tables cover (1..62, or 115, the stock Machinedramon).
+    stock_ok = lambda t: 1 <= t <= 62 or t == 115
     for who, got, c in (("player 1", got1, p1), ("player 2", got2, p2)):
         ids = [r[1] for r in got]
         if roster:
-            # on 1.5 a 114 tag is the stock edition's Machinedramon (1.5 never tags its own 114, Veemon): it stays 115
-            want = [115 if a.dw15 and t == 114 else t for t in c["types"]]
+            want = list(c["types"])
             check(ids == want, "%s's registrations in Versus mode's buffer read as registered: %s (want %s, card %s, "
                   "registered %s)" % (who, ids, want, [r[1] for r in c["s0"]], c["types"]))
         else:
@@ -530,7 +515,7 @@ def match(a, g, f, check, shot, press, until, menu, rd, u8, i16, card_dir, out, 
         time.sleep(0.2)
     shot("fighters")
     exe_tab = list(rd(EXE_CLUT, 68 + 48))
-    remap = list(rd(ARENA_REMAP, 180)) if roster and not a.dw15 else None
+    remap = list(rd(ARENA_REMAP, 180)) if roster else None
     code = [struct.unpack("<I", rd(SITES["select"] + 4 * i, 4))[0] for i in range(13)]
     print("fighter screen portraits (cell, palette row, xy): %s" % sel, flush=True)
     print("select site words: %s" % ["%08X" % w for w in code], flush=True)
@@ -609,19 +594,18 @@ def match(a, g, f, check, shot, press, until, menu, rd, u8, i16, card_dir, out, 
 
 
 def judge_portraits(a, check, where, quads, types, table, remap):
-    """Each fighter's portrait: the cell and palette row the code reads for its type. Roster (stock edition): the
-    type goes through the arena remap first (the roster's look-alike, <= 66, inside the 68-entry table). 1.5 with
-    roster-15: types of 66 and up clamp to 66. No mods: the stock read, cell (type-3) kept to a byte and the row at
-    table[type], which for 68 and up lies past the 68-entry table (recorded, not judged)."""
+    """Each fighter's portrait: the cell and palette row the code reads for its type. Roster: the
+    type goes through the arena remap first (the roster's look-alike, <= 66, inside the 68-entry table). No mods:
+    the stock read, cell (type-3) kept to a byte and the row at table[type], which for 68 and up lies past the 68-entry table (recorded, not judged)."""
     roster = a.mods == "roster"
     for t in types:
-        if roster and not a.dw15:
+        if roster:
             d = remap[t]
             check(d <= 66, "%s: remap[%d] = %d is inside the 68-entry palette table" % (where, t, d))
             if t in roster_cups.CUP_ANALOGUE and t not in (114, 115) and t > 65:
                 check(d == roster_cups.CUP_ANALOGUE[t], "%s: %d shows its look-alike %d's portrait" % (where, t, d))
         else:
-            d = min(t, 66) if roster else t                 # 1.5 + roster-15: the clamp; no mods: the type itself
+            d = t                                           # no mods: the type itself
         cell = 63 if d == 115 else (d - 3) % 64             # stock draws 115 from cell 63 but its row from [115]
         row = table[d] if d < len(table) else None
         hit = [q for q in quads if q[0] == cell and q[1] == row]

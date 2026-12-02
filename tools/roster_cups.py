@@ -18,7 +18,7 @@ Rules, each read from the stock lists and checked against them for the stock spe
 A species already on a cup's stock entry list keeps its stock place there (63-66 are on some lists already).
 Pools (who you fight) and unlocks are not touched.
 
-    py -3.12 tools/roster_cups.py [--dw15]   # print the before/after diff of every cup on your disc
+    py -3.12 tools/roster_cups.py   # print the before/after diff of every cup on your disc
 """
 import struct
 
@@ -306,33 +306,6 @@ def vs_words(site, arena_off):
     return [lui_at, addu_at, lbu_r] + st[0:2] + [(st[2] & ~(31 << 16)) | (r << 16)] + st[3:7] + tail
 
 
-def vs_clamp_words(site):
-    """1.5 (no arena): the 13 words clamp the type to 66 when it is 66 or more, then the stock palette read."""
-    r = {"select": 17, "plate": 18}[site]
-    st = VS_STOCK[site]
-    sltiu = (0x0B << 26) | (r << 21) | (1 << 16) | 66          # sltiu at, rN, 66
-    bne = 0x14200002                                            # bne at, zero, +2 (past the clamp)
-    clamp = (0x09 << 26) | (r << 16) | 66                      # addiu rN, zero, 66
-    tail = [st[9], 0x10000004 if site == "select" else 0x10000001, 0]
-    return [sltiu, bne, st[0], clamp] + st[1:7] + tail
-
-
-# ---- 1.5: the projectile icon of 112/113 (no arena on 1.5) --------------------------------------------
-# A six-word helper in the padding after roster-15's own setDigimonRaised, called from the four icon reads
-# in STD_renderBracketProjectile: v0 = 0x80080000 + min(type, 111), then lbu v0,-0x5AF4(v0) reads the
-# stock table at a clamped index. v1 holds the type at each site and is dead after the read.
-DW15_ICON_HELPER = 0x801F0D84
-DW15_ICON_HELPER_WORDS = [0x2C610070,   # sltiu at,v1,112
-                          0x14200002,   # bne   at,zero,+2
-                          0x3C028008,   # lui   v0,0x8008      (delay)
-                          0x2403006F,   # addiu v1,zero,111    (type >= 112)
-                          0x03E00008,   # jr    ra
-                          0x00431021]   # addu  v0,v0,v1       (delay)
-DW15_ICON_SITES = [0x8005E250, 0x8005E29C, 0x8005E3B8, 0x8005E404]
-DW15_ICON_SITE_STOCK = [0x3C028008, 0x2442A50C, 0x00431021, 0x90420000]
-DW15_ICON_SITE_NEW = [0x0C000000 | ((DW15_ICON_HELPER >> 2) & 0x3FFFFFF), 0, 0, 0x9042A50C]
-
-
 if __name__ == "__main__":
     import os
     import sys
@@ -340,20 +313,10 @@ if __name__ == "__main__":
     from dw_tables import DEFAULT_BIN, Disc
     from gen_roster_mod import NEW_SPECIES
     roster = sorted(sp["type"] for sp in NEW_SPECIES)
-    if "--dw15" in sys.argv:                 # 1.5's own species table and DG.SCN, roster-15 (no 114)
-        from check_dw15_compat import RAM_BASE, RELOCATED, Disc as Disc15, Exe
-        from gen_roster_dw15 import DIGIMON_DATA, DD_STRIDE
-        d15 = Disc15(os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
-                                                    "dw15-release", "patched", "digimon_world_1_5_test1.bin")))
-        ram = Exe(d15.file("/SLUS_010.32"), RELOCATED).ram
-        info = lambda t: tuple(ram[DIGIMON_DATA + t * DD_STRIDE + 29 - RAM_BASE:][:2])
-        lba, size = d15.files["/SCN/DG.SCN"] if "/SCN/DG.SCN" in d15.files else d15.files["/DG.SCN"]
-        dg = d15.user(lba * 2048, size)
-    else:
-        d = Disc(DEFAULT_BIN)
-        sp = lambda t: d.species(115 if t == 114 else t)
-        info = lambda t: (sp(t)["level"], sp(t)["special"][0])
-        roster += [114]
-        dg, lba = d.read("DG.SCN"), d.files["DG.SCN"][0]
+    d = Disc(DEFAULT_BIN)
+    sp = lambda t: d.species(115 if t == 114 else t)
+    info = lambda t: (sp(t)["level"], sp(t)["special"][0])
+    roster += [114]
+    dg, lba = d.read("DG.SCN"), d.files["DG.SCN"][0]
     _, rep = patches(dg, lba, info, roster, "roster", lambda *a: [])
     print("\n".join(rep))

@@ -49,8 +49,7 @@ DD_MOVES = 35                       # DIGIMON_DATA.moves[16]
 HOME = 112                          # where each battle starts from, so the room reloads
 VIRUS_BAR = 0x80138460 + 0x1E
 STOCK_SHARDS, FLASH_BUFFER, BONE_ORDER = 0x80066274, 0x800677B0, 0x80067994   # EVL's stock shard array and what follows
-SHARD_PC = (0x80061D84, 0x800621CC)                 # EVL_buildShardSet (config/us/symbols_evl.txt; 1.5's EVL keeps it)
-from verify_roster15 import STATE as DW15_STATE   # noqa: E402  1.5 plus the roster: runs roster-15
+SHARD_PC = (0x80061D84, 0x800621CC)                 # EVL_buildShardSet (config/us/symbols_evl.txt)
 SCRATCH_TOP = 0x8013520C            # EVL's shard write pointer (MAIN_D_8013520C, src/evl/evl.c:1031,1114)
 
 
@@ -65,19 +64,17 @@ def main():
     ap.add_argument("--casts", type=int, default=3, help="beam: All Range Beam casts per battle before the kill")
     ap.add_argument("--count", type=int, default=3, help="suka: evolutions")
     ap.add_argument("--from-type", type=int, default=MACHINEDRAMON, help="suka: the partner that catches the virus")
-    ap.add_argument("--dw15", action="store_true",
-                    help="suka: on Digimon World 1.5, where the roster runs as roster-15 (cards in cards/dw15)")
     ap.add_argument("--port", type=int, default=7410)
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
     a = ap.parse_args()
-    out = os.path.join(a.build, "roster_battles_" + a.mode + ("_15" if a.dw15 else ""))
+    out = os.path.join(a.build, "roster_battles_" + a.mode)
     cards = os.path.join(out, "cards")
-    if not seed_cards(a.seed, os.path.join(cards, "dw15") if a.dw15 else cards):
+    if not seed_cards(a.seed, cards):
         print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
         return 2
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
-        fh.write(DW15_STATE if a.dw15 else ROSTER_STATE)
+        fh.write(ROSTER_STATE)
     log = os.path.join(out, "game.log")
     fails, attempts = [], []
 
@@ -90,7 +87,7 @@ def main():
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port, memcard_dir=cards,
                     extra_args=["--headless-opengl"], log_path=log,
                     env={"PSX_OVERLAY_CAPTURES": os.path.join(out, "captures.json")})
-    f = Field(g, check, dw15=a.dw15)
+    f = Field(g, check)
     h16 = lambda addr: struct.unpack("<h", g.d.read(addr, 2))[0]
     npc_hp = lambda s: NPC_BASE + NPC_SIZE * s + 0x4C
 
@@ -229,12 +226,7 @@ def main():
     try:
         f.enter()
         detect = roster_live(g)
-        if a.dw15:      # roster-15 has no retarget patches, so the plugin's fill and hooks must stay off
-            text = open(log, errors="replace").read()
-            if not check("roster-15" in text and "arena 9F000000 filled" not in text and not detect,
-                         "roster-15 active, the roster plugin's fill off (roster gate %s)" % detect):
-                return 2
-        elif not check(detect, "roster on in the active plan"):
+        if not check(detect, "roster on in the active plan"):
             return 2
         to_machinedramon(MACHINEDRAMON if a.mode == "beam" else a.from_type)
         moves = list(g.d.read(f.species + g.partner_type * DIGIMON_STRIDE + DD_MOVES, 16))

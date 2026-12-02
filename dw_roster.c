@@ -250,9 +250,8 @@ static uint32_t cup_hash(uint32_t base, uint32_t size) {
 
 /* The relayout of roster_cups.relayout(): lists in (cup, list 1..4) order, the
  * additions before the terminator, identical lists stored once, packed from
- * the lowest list offset, every u16 rewritten. `skip` drops an id the edition
- * cannot raise (114 on 1.5). Returns 0 if the script does not parse. */
-static int cup_rebuild(uint32_t base, uint32_t size, const unsigned char* adds, unsigned skip) {
+ * the lowest list offset, every u16 rewritten. Returns 0 if the script does not parse. */
+static int cup_rebuild(uint32_t base, uint32_t size, const unsigned char* adds) {
     static unsigned char lists[CUP_N * 4][256];
     static unsigned short len[CUP_N * 4], posv[CUP_N * 4];
     static unsigned char out[0x4000];
@@ -296,7 +295,7 @@ static int cup_rebuild(uint32_t base, uint32_t size, const unsigned char* adds, 
         term = lists[slot][len[slot] - 1];
         n = len[slot] - 1;
         for (j = 0; j < adds[p + 2]; j++)
-            if (adds[p + 3 + j] != skip && n < 254)
+            if (n < 254)
                 lists[slot][n++] = adds[p + 3 + j];
         lists[slot][n++] = (unsigned char)term;
         len[slot] = (unsigned short)n;
@@ -331,7 +330,7 @@ static uint32_t cup_warned = 0xFFFFFFFFu;
  * are rebuilt before anything reads them. If the read fails or the bytes are
  * not the stock ones, decline: the stock body loads the script and the cached
  * path below decides. */
-static int cup_load(const RosterCupScript* s, uint32_t id, int edition, struct CPUState* cpu) {
+static int cup_load(const RosterCupScript* s, uint32_t id, struct CPUState* cpu) {
     static unsigned char buf[0x4000];
     uint32_t table = psx_mod_read_word(CUP_SCRIPT_OFFSET_PTR), start = psx_mod_read_word(CUP_LOAD_STARTPOS);
     uint32_t off = psx_mod_read_word(table + id * 4), size = psx_mod_read_word(table + id * 4 + 4) - off;
@@ -346,27 +345,28 @@ static int cup_load(const RosterCupScript* s, uint32_t id, int edition, struct C
     for (i = 0; i < size; i += 4)
         psx_mod_write_word(dst + i, (uint32_t)buf[i] | buf[i + 1] << 8 | buf[i + 2] << 16 | (uint32_t)buf[i + 3] << 24);
     psx_mod_write_half(CUP_ACTIVE_MAP_SCRIPT, (uint16_t)id);
-    if (cup_rebuild(dst, size, s->adds, edition ? 114u : 0x100u) && cup_hash(dst, size) == s->hash[edition ? 2 : 1])
+    if (cup_rebuild(dst, size, s->adds) && cup_hash(dst, size) == s->hash[1])
         psx_mod_counter_add("roster.cups.rebuilt", 1);
     cpu->gpr[2] = dst;
     return 1;
 }
 
-static int cup_filter(struct CPUState* cpu, int edition) {
+static int roster_cup_filter(struct CPUState* cpu, uint32_t address) {
     uint32_t i, id = cpu->gpr[4] & 0xFFFF, base, probe;
+    (void)address;
     for (i = 0; i < sizeof(k_cup_scripts) / sizeof(k_cup_scripts[0]); i++) {
         const RosterCupScript* s = &k_cup_scripts[i];
         if (s->id != id)
             continue;
         if (id != psx_mod_read_half(CUP_ACTIVE_MAP_SCRIPT))
-            return cup_load(s, id, edition, cpu);
+            return cup_load(s, id, cpu);
         base = psx_mod_read_word(CUP_MAP_SCRIPT_PTR);
         probe = cup_u16(base + s->probe_pos);
-        if (probe == s->probe[edition ? 2 : 1])
+        if (probe == s->probe[1])
             return 0;                             /* already rebuilt */
         if (probe == s->probe[0] && cup_hash(base, s->size) == s->hash[0]
-                && cup_rebuild(base, s->size, s->adds, edition ? 114u : 0x100u)
-                && cup_hash(base, s->size) == s->hash[edition ? 2 : 1]) {
+                && cup_rebuild(base, s->size, s->adds)
+                && cup_hash(base, s->size) == s->hash[1]) {
             psx_mod_counter_add("roster.cups.rebuilt", 1);
             return 0;
         }
@@ -381,20 +381,9 @@ static int cup_filter(struct CPUState* cpu, int edition) {
     return 0;
 }
 
-static int roster_cup_filter(struct CPUState* cpu, uint32_t address) {
-    (void)address;
-    return cup_filter(cpu, 0);
-}
-
-static int roster15_cup_filter(struct CPUState* cpu, uint32_t address) {
-    (void)address;
-    return cup_filter(cpu, 1);
-}
-
 PSX_MOD_CONSTRUCTOR(dw_roster_register) {
     psx_mod_register_vblank_plugin("dw.roster", roster_vblank);
     psx_mod_register_function_filter_plugin("dw.roster", CUP_GET_SCRIPT, roster_cup_filter);
-    psx_mod_register_function_filter_plugin("dw.roster15", CUP_GET_SCRIPT, roster15_cup_filter);
     psx_mod_register_function_entry_plugin("dw.roster", ROSTER_LOADMMD_VADDR,
                                            roster_remap_hook);
     psx_mod_register_function_entry_plugin("dw.roster",

@@ -1,18 +1,15 @@
-/* dw.roster / dw.roster15 -- memory cards that load with the Expanded Roster on or off, on the stock game and on
- * Digimon World 1.5.
+/* dw.roster -- memory cards that load with the Expanded Roster on or off.
  *
  * A card names its partner by type. With the roster off, a type 63-114 indexes past the end of every stock
- * partner-line table (RAISE_DATA has 66 rows, EVO_PATHS 62, ...), and 114 has no model at all. On plain 1.5 the
- * rows exist (placeholders), but 1.5's own setDigimonRaised banks species 63-107 on treasure-chest triggers, so a
- * roster-15 species the partner evolves back into marks a chest as taken. So a card never names a roster species:
+ * partner-line table (RAISE_DATA has 66 rows, EVO_PATHS 62, ...), and 114 has no model at all. So a card never
+ * names a roster species:
  * it names a stock stand-in of the same level (k_save_stand_in, tools/gen_roster_mod.py save_stand_ins: never one of
  * the special forms Numemon, Sukamon, Nanimon or Devimon, whose stock code reads more state), and keeps the true
  * values in bytes the stock game neither reads nor writes. With the roster on, Continue puts them back.
  *
  * WHERE. SavegamePayload.unknown4E1 (+0x4E1..+0x4FB, 27 bytes, docs/GAME.md 9.1): writeSavegame does not write it,
  * loadSavegame does not read it, and nothing else in the stock code names it (main_menu.c:135, :5016-5134). A stock
- * save therefore carries it over unchanged from the card it loaded (saves[1] = saves[0] copies it whole). 1.5 keeps
- * the payload layout (its writeSavegame and loadSavegame differ only in DIGIMON_DATA's address).
+ * save therefore carries it over unchanged from the card it loaded (saves[1] = saves[0] copies it whole).
  *
  *   +4E1 'R' 'S' 2       magic, version
  *   +4E4 u32             FNV-1a of the stock-visible payload as this hook wrote it (see covered())
@@ -21,7 +18,7 @@
  *   +4ED u8              the true pstat 5                          (flag 2)
  *   +4EE u8              the true pstat 4                          (flag 4)
  *   +4EF u8              flags
- *   +4F0 u8[5]           40-bit mask: Battle Mode registrations that are 114 (stock edition only)
+ *   +4F0 u8[5]           40-bit mask: Battle Mode registrations that are 114
  *
  * THE RULE. Continue with the roster on restores exactly when the card's stock-visible payload hashes to the stored
  * value, i.e. it is byte for byte what this hook wrote. A stock save after that rewrites the payload from the live
@@ -46,9 +43,9 @@
  *     (script_interp.c:1811); updateTournamentRegistration drops the entry when it no longer matches the partner,
  *     so it follows the partner to its stand-in. The disc scripts store a type in no other saved pstat
  *     (STORE_DIGIMON_TYPE, op 0x22, targets only pstats 5, 103, 200; 103 and 200 are not saved);
- *   - a Battle Mode registration (+500, 40 records of 0x40, main_menu.c:5230-5245): on the stock edition 114 is
+ *   - a Battle Mode registration (+500, 40 records of 0x40, main_menu.c:5230-5245): 114 is
  *     written as 115, the stock Machinedramon whose record and model 114 uses (stock has no model for 114); every
- *     other roster species (63-113, both editions; on 1.5, 114 is Veemon, its own species) as its stand-in, its
+ *     other roster species (63-113) as its stand-in, its
  *     three move slots translated into the stand-in's list as for the partner. Versus mode, the only reader, indexes
  *     68-entry portrait palette tables by the id and the species' move list by the slots (vs_select.c:797,
  *     vs_scene.c:1344, vs_combat.c:477), so a roster id there reads past the tables with the roster off. The true
@@ -75,7 +72,7 @@
  * The content system's saves (dw_content.cpp) rewrite these same fields for pack Digimon (slot values 180-254); with
  * the roster on they run from save() and load() here, before the hash and after the judgement (see below).
  * No guest or host state is held, so savestates and Rewind have nothing to do. dw.roster runs only with the roster's
- * feature and dw.roster15 only with roster-15 (Digimon World 1.5), so with the feature off everything here is inert.
+ * feature, so with the feature off everything here is inert.
  */
 #include <stdint.h>
 
@@ -121,24 +118,20 @@
 typedef struct {
     uint32_t digimon_data;  /* 52 B each: special[3] +30, moves[16] +35 */
     uint32_t move_data;     /* 16 B each: power i16 +4 */
-    int stock;              /* the stock edition: 114 is Machinedramon and Battle Mode registrations are remapped */
 } Edition;
-static const Edition k_stock = {0x8012CEB4u, 0x8012623Cu, 1};
-static const Edition k_dw15  = {0x801F4300u, 0x8012ABECu, 0};   /* 1.5 moved both tables (docs/INTERNALS.md 4.4) */
+static const Edition k_stock = {0x8012CEB4u, 0x8012623Cu};
 
-/* The stock edition's DIGIMON_DATA is wherever the executable reads it: the content system's arena copy with dw.core
+/* DIGIMON_DATA is wherever the executable reads it: the content system's arena copy with dw.core
  * on (docs/INTERNALS.md 3.6). Decoded from tickConditions' lui/addiu of &DIGIMON_DATA[0].level, as dw_market.c does. */
 #define LEVEL_SITE 0x800A9150u
 static uint32_t ddata(const Edition* e) {
     const uint32_t hi = psx_mod_read_word(LEVEL_SITE), lo = psx_mod_read_word(LEVEL_SITE + 4);
-    if (!e->stock || (hi >> 16) != 0x3C02u || (lo >> 16) != 0x2442u)
+    if ((hi >> 16) != 0x3C02u || (lo >> 16) != 0x2442u)
         return e->digimon_data;
     return (hi << 16) + (uint32_t)(int32_t)(int16_t)lo - 0x1Du;
 }
 
 static uint8_t stand_in(const Edition* e, uint32_t type) {
-    if (type == 114 && !e->stock)                                 /* 1.5's 114 is Veemon, its own species */
-        return 0;
     for (uint32_t i = 0; i < sizeof k_save_stand_in / sizeof *k_save_stand_in; i++)
         if (k_save_stand_in[i][0] == type)
             return k_save_stand_in[i][1];
@@ -223,7 +216,7 @@ static void remap_moves_at(const Edition* e, uint32_t at, uint32_t from, uint32_
 }
 
 /* dw_content.cpp's saves (content/content_saves.cpp) give a pack Digimon's equipped moves to its stand-in the same
- * way; the content system runs on the stock edition only. */
+ * way. */
 void dw_roster_saves_remap_moves(uint32_t at, uint32_t from, uint32_t to, int fin_too) {
     remap_moves_at(&k_stock, at, from, to, fin_too);
 }
@@ -243,12 +236,12 @@ static int rec_tagged(uint32_t r) {
     return psx_mod_read_byte(r + R_TAG) == 'R' && psx_mod_read_byte(r + R_TAG + 1) == 'V';
 }
 
-/* One registration to the card: a roster id becomes its stand-in (114 -> 115 on the stock edition), the truth goes
+/* One registration to the card: a roster id becomes its stand-in (114 -> 115), the truth goes
  * into the record's unused tail with a hash of what is written. A tag that no longer matches (the record was made
  * again since) is cleared. Returns 1 when the record was remapped. */
 static int save_reg(const Edition* e, uint32_t r) {
     uint8_t id = psx_mod_read_byte(r + R_ID);
-    uint8_t to = (e->stock && id == 114) ? 115 : stand_in(e, id);
+    uint8_t to = (id == 114) ? 115 : stand_in(e, id);
     if (!to) {
         if (rec_tagged(r) && psx_mod_read_word(r + R_TAG + 6) != rec_hash(r))
             for (uint32_t i = 0; i < 10; i++)
@@ -267,18 +260,9 @@ static int save_reg(const Edition* e, uint32_t r) {
     return 1;
 }
 
-/* A true value written by the stock edition that this edition must not bring back: 114 is the stock Machinedramon,
- * and on 1.5 it is Veemon. Only the stock edition ever stores a 114 (1.5 leaves its own 114 alone), so on 1.5 the
- * stand-in (115 for a registration, MetalGreymon for a partner) stays in play, and the card keeps the tag or block
- * for the stock edition: restoring it as Veemon would let the next 1.5 save write a raw 114, which the stock game
- * cannot load. */
-static int foreign(const Edition* e, uint8_t v) {
-    return !e->stock && v == 114;
-}
-
 /* The roster registration back from its tag, if the record is still as written. */
 static int restore_reg(const Edition* e, uint32_t r) {
-    if (!rec_tagged(r) || psx_mod_read_word(r + R_TAG + 6) != rec_hash(r) || foreign(e, psx_mod_read_byte(r + R_TAG + 2)))
+    if (!rec_tagged(r) || psx_mod_read_word(r + R_TAG + 6) != rec_hash(r))
         return 0;
     psx_mod_write_byte(r + R_ID, psx_mod_read_byte(r + R_TAG + 2));
     for (uint32_t i = 0; i < 3; i++)
@@ -302,10 +286,8 @@ static int valid_block(uint32_t p) {
     return has_block(p) && psx_mod_read_word(p + B_HASH) == payload_hash(p);
 }
 
-/* Put the 114 registrations back in payload p, as the block's mask says (stock edition only: see foreign()). */
+/* Put the 114 registrations back in payload p, as the block's mask says. */
 static void restore_regs(const Edition* e, uint32_t p) {
-    if (!e->stock)
-        return;
     for (uint32_t i = 0; i < 40; i++)
         if (psx_mod_read_byte(p + B_REGS + i / 8) >> (i % 8) & 1)
             psx_mod_write_byte(p + P_REGS + i * 0x40 + 0x1C, 114);
@@ -335,7 +317,7 @@ static void save(const Edition* e, struct CPUState* cpu) {
     uint32_t n_regs = 0;
     for (uint32_t i = 0; i < 40; i++) {
         uint32_t r = S0 + P_REGS + i * 0x40;
-        if (e->stock && psx_mod_read_byte(r + R_ID) == 114) {   /* the version-2 mask too, as before */
+        if (psx_mod_read_byte(r + R_ID) == 114) {   /* the version-2 mask too, as before */
             regs[i / 8] |= (uint8_t)(1u << (i % 8));
             any_reg = 1;
         }
@@ -400,12 +382,6 @@ static void after_write(struct CPUState* cpu) {
 
 static void restore(const Edition* e, uint32_t p) {
     uint8_t flags = psx_mod_read_byte(p + B_FLAGS);
-    if (foreign(e, psx_mod_read_byte(p + B_TYPE)))
-        flags &= (uint8_t)~F_PARTNER;
-    if (foreign(e, psx_mod_read_byte(p + B_PSTAT5)))
-        flags &= (uint8_t)~F_PSTAT5;
-    if (foreign(e, psx_mod_read_byte(p + B_PSTAT4)))
-        flags &= (uint8_t)~F_PSTAT4;
     if (flags & F_PARTNER) {
         psx_mod_write_word(p + P_TYPE, psx_mod_read_byte(p + B_TYPE));
         for (uint32_t i = 0; i < 4; i++)
@@ -453,7 +429,7 @@ static void versus(const Edition* e, struct CPUState* cpu) {
         psx_mod_counter_add("dw.roster.saves.versus", 1);
         return;
     }
-    for (uint32_t c = 0; c < 2 && e->stock; c++) {          /* the 114 mask: stock edition only */
+    for (uint32_t c = 0; c < 2; c++) {                        /* the 114 mask */
         uint32_t p = copies[c], o = 0;
         if (!valid_block(p))
             continue;
@@ -469,31 +445,25 @@ static void versus(const Edition* e, struct CPUState* cpu) {
     }
 }
 
-/* A hook takes no argument and a plugin id holds one hook per address, so each edition has its own entries. */
+/* A hook takes no argument: these wrappers bind the stock tables. */
 static void save_stock(struct CPUState* cpu, uint32_t address) { (void)address; save(&k_stock, cpu); }
-static void save_dw15(struct CPUState* cpu, uint32_t address) { (void)address; save(&k_dw15, cpu); }
 static void load_stock(struct CPUState* cpu, uint32_t address) {
     (void)address;
     DW_HOOK_COUNT("roster.hook.loadSavegame");
     load(&k_stock, cpu);
 }
-static void load_dw15(struct CPUState* cpu, uint32_t address) { (void)address; load(&k_dw15, cpu); }
 static void sync_any(struct CPUState* cpu, uint32_t address) { (void)address; after_write(cpu); }
 static void versus_stock(struct CPUState* cpu, uint32_t address) {
     (void)address;
     versus(&k_stock, cpu);                /* judged on the buffer as copied (its 114 mask compares it whole) */
     dw_content_versus(cpu->gpr[4]);       /* then the content system binds its registrations' keys */
 }
-static void versus_dw15(struct CPUState* cpu, uint32_t address) { (void)address; versus(&k_dw15, cpu); }
 
 PSX_MOD_CONSTRUCTOR(dw_roster_saves_register) {
     psx_mod_register_function_entry_plugin("dw.roster", DW_CHECKSUM, save_stock);
     psx_mod_register_function_entry_plugin("dw.roster", DW_LOAD_SAVEGAME, load_stock);
-    /* One exit registration serves both editions: exit hooks fire for every plan, and after_write acts only after
-     * a roster save hook of either edition ran (g_pending). */
+    /* Exit hooks fire for every plan, and after_write acts only after
+     * a roster save hook ran (g_pending). */
     psx_mod_register_function_exit_plugin("dw.roster", DW_MEMCARD_SYNC, sync_any);
     psx_mod_register_function_entry_plugin("dw.roster", DW_COUNT_REGS, versus_stock);
-    psx_mod_register_function_entry_plugin("dw.roster15", DW_CHECKSUM, save_dw15);
-    psx_mod_register_function_entry_plugin("dw.roster15", DW_LOAD_SAVEGAME, load_dw15);
-    psx_mod_register_function_entry_plugin("dw.roster15", DW_COUNT_REGS, versus_dw15);
 }

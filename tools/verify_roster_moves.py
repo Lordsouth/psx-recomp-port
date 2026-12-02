@@ -2,7 +2,6 @@
 """Does the roster's Tankmon fix land, and what does the game then start the partner on? (docs/GAME.md 12.2)
 
     py -3.12 tools/verify_roster_moves.py --seed <card dir> [--port N] [--control]
-    py -3.12 tools/verify_roster_moves.py --seed <card dir> --dw15 --port N
 
 Expanded Roster on, stock disc: reads the guest's DIGIMON_DATA[76].moves[0] (1 with the fix), evolves the partner to
 Tankmon (76) with the game's own evolution (the way Field.measure forces one), reads back the starting move the
@@ -14,7 +13,6 @@ The foes' HP is printed, not judged: it falls with the old byte, and with a part
 (--anim 255), because the two foes and the partner's other techs hurt them too.
 --anim sets the partner's first move to that animation id before the battle loads its effects (46 + its slot in
 DIGIMON_DATA.moves, e.g. 53 for ToyAgumon's moves[7] with --species 84).
---dw15 is Digimon World 1.5 with the roster's 1.5 edition: it reads the byte at 1.5's table and stops.
 
 Verdicts are guest-memory reads. It writes build-debug/mods/state.toml.
 """
@@ -29,12 +27,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
 from dwdbg import Wedge  # noqa: E402
 from field_drive import (  # noqa: E402
-    Field, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_ANIM, PARTNER_MAX_HP, PARTNER_STATS, SPECIES, SPECIES_15, TAMER)
+    Field, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_ANIM, PARTNER_MAX_HP, PARTNER_STATS, SPECIES, TAMER)
 
 STATE = ('format_version = 2\n\n[[package]]\nid = "dw.vanilla.roster"\nversion = "1.0.0"\n\n'
          '[[feature]]\npackage_id = "dw.vanilla.roster"\nid = "roster"\nenabled = true\n')
-DW15 = ('\n[[package]]\nid = "dw.1_5"\nversion = "1.0.0"\n\n'
-        '[[feature]]\npackage_id = "dw.1_5"\nid = "dw15"\nenabled = true\n')
 ARENA_ROW, HOST_ROW = 105, 1                       # BETL01: two Tentomon, autotalk into a fight; Coela Point
 MOVES_AT = 35                                      # DIGIMON_DATA.moves in a 52-byte record
 
@@ -48,19 +44,18 @@ def main():
     ap.add_argument("--species", type=int, default=76)
     ap.add_argument("--anim", type=int, help="the partner's first move, as an animation id")
     ap.add_argument("--control", action="store_true", help="write the old move byte first (the fix reverted)")
-    ap.add_argument("--dw15", action="store_true")
     ap.add_argument("--seconds", type=int, default=40)
     a = ap.parse_args()
     out = os.path.join(a.build, "moves")
     cards = os.path.join(out, "c")
-    card_dir = os.path.join(cards, "dw15") if a.dw15 else cards
+    card_dir = cards
     shutil.rmtree(cards, ignore_errors=True)
     os.makedirs(card_dir)
     for name in ("card1.mcd", "card2.mcd"):
         if os.path.exists(os.path.join(a.seed, name)):
             shutil.copy(os.path.join(a.seed, name), card_dir)
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
-        fh.write(STATE + (DW15 if a.dw15 else ""))
+        fh.write(STATE)
     fails = []
 
     def check(cond, msg):
@@ -70,16 +65,13 @@ def main():
 
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port, memcard_dir=cards,
                     extra_args=["--headless-opengl"], log_path=os.path.join(out, "run.log"))
-    f = Field(g, check, None, a.dw15)
+    f = Field(g, check)
     try:
         f.enter()
         byte_at = f.species + a.species * 52 + MOVES_AT
         g.settle(timeout_frames=1800)
         have = g.d.read(byte_at, 1)[0]
         print("MEASURE DIGIMON_DATA[%d].moves[0] at 0x%08X reads %d" % (a.species, byte_at, have), flush=True)
-        if a.dw15:
-            check(have == 1, "1.5: the roster's fix is in the table (moves[0] = %d)" % have)
-            return 1 if fails else 0
         if a.control:
             g.d.write_bytes(bytes([2]), byte_at)
         check(g.d.read(byte_at, 1)[0] == (2 if a.control else have), "moves[0] is %d for this run" % g.d.read(byte_at, 1)[0])

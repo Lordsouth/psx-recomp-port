@@ -5,7 +5,6 @@ back to the field (docs/GAME.md 15).
     py -3.12 tools/verify_cups.py --seed <card dir> [--port N]                  stock disc, no mods: a win, then a loss
     py -3.12 tools/verify_cups.py --seed <card dir> --roster 112 [--port N]      Expanded Roster, partner made type 112
     py -3.12 tools/verify_cups.py --seed <card dir> --roster 64 --revert-fix     the bracket fix written back to stock
-    py -3.12 tools/verify_cups.py --seed <card dir> --roster 64 --dw15           Digimon World 1.5, roster-15
     py -3.12 tools/verify_cups.py --seed <card dir> --wide | --smooth60          one cup with that option on
     py -3.12 tools/verify_cups.py --seed <card dir> --partner 64                 no mods, the partner made type 64
     py -3.12 tools/verify_cups.py --seed <card dir> --roster 113 --savestate     a state saved and loaded inside the cup
@@ -61,9 +60,6 @@ PKG = '\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n[[feature]]\npackage_id = 
 WIDE = PKG % ("psx.enhancement.widescreen", "psx.enhancement.widescreen", "widescreen") + '[feature.values]\naspect = "16:9"\n'
 SMOOTH = PKG % ("dw.smooth60", "dw.smooth60", "smooth60")
 ROSTER = PKG % ("dw.vanilla.roster", "dw.vanilla.roster", "roster")
-DW15 = PKG % ("dw.1_5", "dw.1_5", "dw15")
-DW15_BIN = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dw15-release",
-                                        "patched", "digimon_world_1_5_test1.bin"))
 
 
 def cup_pool(bin_path, cup):
@@ -97,7 +93,6 @@ def main():
     ap.add_argument("--partner", type=int, help="no mods; the partner is made this species")
     ap.add_argument("--revert-fix", action="store_true", help="write the stock bracket code back (the control)")
     ap.add_argument("--tester", action="store_true", help="packs/dw.test installed; the partner made the tester")
-    ap.add_argument("--dw15", action="store_true", help="Digimon World 1.5 under it (roster-15)")
     ap.add_argument("--wide", action="store_true", help="Widescreen 16:9 on")
     ap.add_argument("--smooth60", action="store_true", help="Smooth 60 FPS on")
     ap.add_argument("--savestate", action="store_true",
@@ -108,16 +103,16 @@ def main():
     ap.add_argument("--desk-state", action="store_true",
                     help="save a state at the desk right after registering, load it, then enter the cup")
     ap.add_argument("--script102", action="store_true", help="also decode script 102's lists on map 106 at the end")
-    ap.add_argument("--bin", help="the disc image to read the cup's pool from (default: stock, or 1.5 with --dw15)")
+    ap.add_argument("--bin", help="the disc image to read the cup's pool from (default: stock)")
     a = ap.parse_args()
     species = a.roster or a.partner
     mode = ("roster%d" % a.roster if a.roster else "partner%d" % a.partner if a.partner else
             "tester" if a.tester else "stock") + \
-        ("_dw15" if a.dw15 else "") + ("_revert" if a.revert_fix else "") + ("_wide" if a.wide else "") + \
+        ("_revert" if a.revert_fix else "") + ("_wide" if a.wide else "") + \
         ("_s60" if a.smooth60 else "") + ("_state" if a.savestate else "") + \
         ("_cup%d" % a.cup if a.cup else "") + ("_refuse" if a.refuse else "") + ("_desk" if a.desk_state else "")
     out = a.out or os.path.join(a.build, "cups_" + mode)
-    cards = os.path.join(out, "cards", "dw15") if a.dw15 else os.path.join(out, "cards")
+    cards = os.path.join(out, "cards")
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(cards)
     for n in ("card1.mcd", "card2.mcd"):
@@ -129,7 +124,7 @@ def main():
             raise SystemExit("--tester needs an empty packs folder: %s" % packs)
         shutil.copytree(os.path.join(root, "packs", "dw.test"), os.path.join(packs, "dw.test"))
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
-        fh.write(OFF + (DW15 if a.dw15 else "") + (ROSTER if a.roster else "") + (WIDE if a.wide else "")
+        fh.write(OFF + (ROSTER if a.roster else "") + (WIDE if a.wide else "")
                  + (SMOOTH if a.smooth60 else ""))
 
     fails = []
@@ -143,7 +138,7 @@ def main():
                     memcard_dir=os.path.join(out, "cards"), extra_args=["--headless-opengl"],
                     log_path=os.path.join(out, "game.log"))
     shot = lambda name: g.artifact_shot(os.path.join(out, name + ".png"))
-    f = Field(g, check, shot=shot, dw15=a.dw15)
+    f = Field(g, check, shot=shot)
     rd = g.d.read
     i16s = lambda addr, n: struct.unpack("<%dh" % n, rd(addr, 2 * n))
     word = lambda addr: struct.unpack("<I", rd(addr, 4))[0]
@@ -171,7 +166,7 @@ def main():
         check(active == sn, "script %d is the active one (%d)" % (sn, active))
         base = word(0x80134FB4)
         guest = b"".join(rd(base + o, 0x400) for o in range(0, 0x3000, 0x400))
-        dg = Disc(a.bin or (DW15_BIN if a.dw15 else DEFAULT_BIN)).read("DG.SCN")
+        dg = Disc(a.bin or DEFAULT_BIN).read("DG.SCN")
         lo, hi = struct.unpack_from("<2I", dg, sn * 4)
         _, stock = roster_cups.decode(dg[lo:hi])
         _, now = roster_cups.decode(guest)
@@ -184,7 +179,7 @@ def main():
                 ok &= n[:len(o)] == o and now[cup][k][-1] == stock[cup][k][-1]
                 added += n[len(o):]
         lo_id = min(added) if added else None
-        check(ok and (added == [] if not a.roster else (added and lo_id >= 63 and (114 not in added or not a.dw15))),
+        check(ok and (added == [] if not a.roster else (added and lo_id >= 63)),
               "script %d's cup lists in guest RAM %s: stock entries, pools and requirements identical, %d roster "
               "ids added (lowest %s)" % (sn, when, len(added), lo_id))
 
@@ -195,7 +190,7 @@ def main():
     sched, judged = {}, []
 
     def make_partner(t):
-        """The game's own evolution into t, as Field.measure and verify_roster15 force one."""
+        """The game's own evolution into t, as Field.measure forces one."""
         if g.partner_type == t:                      # a stock partner kept as it is (--roster 3)
             return True
         for field, value in (("remaining_lifetime", 9999), ("poop_level", 0), ("tiredness", 0), ("script_sync_bit", 1),
@@ -333,10 +328,8 @@ def main():
                                clut_table=list(rd(SPRITE_CLUT, 112 + 3)),
                                code=["0x%08X" % word(va) for va, _, _ in STD_BRACKET],
                                icon_ref=["0x%08X" % word(x) for x in ICON_REFS[0]],
-                               icons=list(rd(ARENA + OFF_STD_ICONS, 115)) if a.roster and not a.dw15 else None,
-                               icons_stock=list(rd(PROJ_ICONS, 112)),
-                               dw15_icon=[word(va + 4 * i) for va in roster_cups.DW15_ICON_SITES for i in range(4)]
-                               + [word(roster_cups.DW15_ICON_HELPER + 4 * i) for i in range(6)] if a.dw15 else None)
+                               icons=list(rd(ARENA + OFF_STD_ICONS, 115)) if a.roster else None,
+                               icons_stock=list(rd(PROJ_ICONS, 112)))
                     if len(q) >= 8:
                         shot("%s_bracket" % tag)
                         if a.savestate and not saved:
@@ -405,8 +398,7 @@ def main():
         if a.roster:
             text = open(os.path.join(out, "game.log"), errors="replace").read()
             # stock: dw.content's fill writes the roster's rows ("dw_roster: arena" went with the roster's own arena)
-            check(("roster-15 activated" if a.dw15 else "the Expanded Roster's rows") in text,
-                  "the %s edition of the roster runs" % ("1.5" if a.dw15 else "stock"))
+            check("the Expanded Roster's rows" in text, "the roster runs")
         g.warp(LOBBY)
         check(f.screen() == LOBBY, "warped to the Arena Lobby (%d)" % LOBBY)
         if a.tester:
@@ -429,9 +421,9 @@ def main():
                 except Exception as e:  # noqa: BLE001  (dwdbg.Wedge)
                     print("warp retry: %s" % e, flush=True)
         CUP = a.cup
-        pool = cup_pool(a.bin or (DW15_BIN if a.dw15 else DEFAULT_BIN), 0)
+        pool = cup_pool(a.bin or DEFAULT_BIN, 0)
         if CUP:                                      # its own pool too: a cup opens on recruits from its pool
-            pool += cup_pool(a.bin or (DW15_BIN if a.dw15 else DEFAULT_BIN), CUP)
+            pool += cup_pool(a.bin or DEFAULT_BIN, CUP)
         print("pool flags from the disc: %d species" % len(pool), flush=True)
         check(len(pool) >= 7, "the cup's pool was read from the disc")
         for t in pool:
@@ -490,7 +482,7 @@ def main():
             check(bool(got), "a consolation item in the bag: %s" % got)
             check(free() and f.screen() == LOBBY, "back in the Arena Lobby in control (map %d)" % f.screen())
             shot("lose_after")
-        if a.roster and not a.dw15:
+        if a.roster:
             icons = list(rd(ARENA + OFF_STD_ICONS + 112, 3))
             check(rec.get("icon_ref") and int(rec["icon_ref"][0], 16) & 0xFFFF == (ARENA >> 16)
                   if not a.revert_fix else True, "the projectile icon reads point at the arena: %s" % rec.get("icon_ref"))
@@ -502,10 +494,6 @@ def main():
             if a.savestate:
                 check(rec.get("icons_after_wipe") == want, "icons rewritten within 10 frames of a wipe")
                 check(rec.get("icons_after_load") == want, "icons right after a savestate load inside the cup")
-        if a.dw15 and a.roster and rec.get("dw15_icon"):
-            want = roster_cups.DW15_ICON_SITE_NEW * 4 + roster_cups.DW15_ICON_HELPER_WORDS
-            check(rec["dw15_icon"] == want, "1.5: the four icon reads call the clamp helper at 0x%08X, which is in RAM"
-                  % roster_cups.DW15_ICON_HELPER)
         if a.script102:
             g.warp(106)
             g.advance(180)

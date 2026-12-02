@@ -9,7 +9,7 @@ save --types SPEC,...  roster on (+ Save Anywhere): for each SPEC the partner is
         TvP   P catches the virus and is cured (routine 2's two writes), then evolves to T: pstat 5 still holds P;
       --register first writes a Battle Mode registration of the live partner into slot 0 of SAVE_FILE.saves[0], as
       registerBattleData does (main_menu.c:5230-5245).
-off --card SPEC  no mods at all (or plain 1.5 with --dw15): Continue from SPEC's card. The partner must be the mapped
+off --card SPEC  no mods at all: Continue from SPEC's card. The partner must be the mapped
       stock species, real and raisable, its moves usable, pstat 4/5 stock; a registration of 114 reads 115. Then play:
       walk, a won battle, the field menu, Sukamon's revert where pstat 5 is set (routine 2's writes:
       EVOLUTION_TARGET = pstat 5, partner state 13), and a stock save (Sleep -> "Save and go to sleep"), kept as
@@ -21,8 +21,7 @@ mkstock  no mods: the seed is a fresh file, so Continue plays the intro; that pa
       (<out>/stock/), a card only the stock game ever wrote.
 stock  roster on, that card: Continue changes nothing (case 3); then Save Anywhere with that stock partner, and every
       field the save hook could touch equals the live game, the spare bytes as before (case 4).
---dw15 runs any mode on Digimon World 1.5 (roster-15 for "on", plain 1.5 for "off"); cards live in cards/dw15.
-The control is save + off on a build without dw_roster_saves.c (or, on 1.5, without its roster-15 plugin).
+The control is save + off on a build without dw_roster_saves.c.
 
 Verdicts are guest-memory and memory-card reads. Exit 0 = PASS, 1 = a FAIL, 2 = setup failed.
 
@@ -44,14 +43,11 @@ from dwdbg import Dead, Wedge                              # noqa: E402
 from field_drive import (Field, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP, HOUR, TRI_STATE,
                          MENU_CURSOR, CURRENT_MENU, YES_NO, UP, RIGHT)  # noqa: E402
 from verify_roster_training import ROSTER_STATE, force, fresh, idle, seed_cards   # noqa: E402
-from verify_roster15 import STATE as DW15_ROSTER_STATE    # noqa: E402
 
 PARTNER = 0x801557A8
 SAVE_ANYWHERE = '\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n' \
                 '[[feature]]\npackage_id = "dw.vanilla.qol"\nid = "save-anywhere"\nenabled = true\n'
 NO_MODS = "format_version = 2\n"
-DW15_ONLY = ('format_version = 2\n\n[[package]]\nid = "dw.1_5"\nversion = "1.0.0"\n\n'
-             '[[feature]]\npackage_id = "dw.1_5"\nid = "dw15"\nenabled = true\n')
 SAVE_FILE = 0x8013192C
 S0, S1 = SAVE_FILE + 0x200, SAVE_FILE + 0x200 + 0xF00
 SCRIPT_STATE_PTR, TRIGGERS_OFFSET = 0x80134FB8, 0xF5       # triggers[100], then the saved pstats 0-34
@@ -62,18 +58,13 @@ P_PSTAT4, P_PSTAT5, P_REGS = 0x290 + 345 + 4, 0x290 + 345 + 5, 0x500
 WILD_ROOMS = (166, 105)         # rooms with wild Digimon (verify_roster_battles.py)
 SUKAMON = 39
 TICKING = (0x20, 0x21, 0x34, 0x35, 0x3E, 0x3F)   # PartnerPara bytes the field ticks: poopingTimer, areaEffectTimer, food
-ED = {False: dict(dd=0x8012CEB4, raise_=0x801225BC, on=ROSTER_STATE + SAVE_ANYWHERE, off=NO_MODS, sub=""),
-      True: dict(dd=0x801F4300, raise_=0x801FA01C, on=DW15_ROSTER_STATE + SAVE_ANYWHERE, off=DW15_ONLY,
-                 sub="dw15")}
+ED = dict(dd=0x8012CEB4, raise_=0x801225BC, on=ROSTER_STATE + SAVE_ANYWHERE, off=NO_MODS)
 
 
-def mapping(root, dw15):
-    """{roster type: stock stand-in} as gen_roster_mod.py wrote it into dw_roster_saves.inc (no 114 on 1.5: Veemon)."""
+def mapping(root):
+    """{roster type: stock stand-in} as gen_roster_mod.py wrote it into dw_roster_saves.inc."""
     text = open(os.path.join(root, "dw_roster_saves.inc")).read()
-    m = {int(a): int(b) for a, b in re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*\}", text)}
-    if dw15:
-        m.pop(114, None)
-    return m
+    return {int(a): int(b) for a, b in re.findall(r"\{\s*(\d+)\s*,\s*(\d+)\s*\}", text)}
 
 
 def spec_parts(spec):
@@ -103,18 +94,17 @@ def main():
     ap.add_argument("--types", default="114,68,105")
     ap.add_argument("--card", default=None, help="off/on: SPEC or SPEC_off")
     ap.add_argument("--register", action="store_true", help="save: a Battle Mode registration of the partner first")
-    ap.add_argument("--dw15", action="store_true")
     ap.add_argument("--off", action="store_true", help="versus: without the roster")
     ap.add_argument("--port", type=int, default=8201)
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
     ap.add_argument("--seed", default=r"C:\Users\boura\hdb-rewind")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
-    e = ED[a.dw15]
-    out = os.path.abspath(a.out or os.path.join(a.build, "rsaves15" if a.dw15 else "rsaves"))
+    e = ED
+    out = os.path.abspath(a.out or os.path.join(a.build, "rsaves"))
     os.makedirs(out, exist_ok=True)
     cards = os.path.join(out, "c%d" % a.port)
-    card_dir = os.path.join(cards, e["sub"]) if e["sub"] else cards
+    card_dir = cards
     card_name = a.card or ("stock" if a.mode == "stock" else None)
     if a.mode in ("save", "mkstock"):
         if not seed_cards(a.seed, card_dir):
@@ -127,7 +117,7 @@ def main():
         fh.write(e["off"] if a.mode in ("off", "mkstock") or a.mode == "versus" and a.off else e["on"])
     log = os.path.join(out, "%s_%s.log" % (a.mode, card_name or "x"))
     fails = []
-    stand = mapping(root, a.dw15)
+    stand = mapping(root)
 
     def check(cond, msg):
         print(("PASS " if cond else "FAIL ") + msg, flush=True)
@@ -138,7 +128,7 @@ def main():
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port, memcard_dir=cards,
                     extra_args=["--headless-opengl"], log_path=log,
                     env={"PSX_OVERLAY_CAPTURES": os.path.join(out, "cap%d.json" % a.port)})
-    f = Field(g, check, dw15=a.dw15)
+    f = Field(g, check)
     i32 = f.i32
     name = lambda t: g.d.read(e["dd"] + t * 52, 20).split(b"\0")[0].decode("ascii", "backslashreplace")
 
@@ -160,9 +150,9 @@ def main():
                     triggers=triggers().hex(), pstats=g.d.read(script_state() + 100, 35).hex())
 
     def reg_stand(t):
-        """What dw_roster_saves.c writes to the card for a registration of t: 115 for 114 on the stock edition,
-        the partner stand-in for 63-113, t itself otherwise (1.5's 114 is Veemon)."""
-        return 115 if t == 114 and not a.dw15 else stand.get(t, t)
+        """What dw_roster_saves.c writes to the card for a registration of t: 115 for 114, the partner
+        stand-in for 63-113, t itself otherwise."""
+        return 115 if t == 114 else stand.get(t, t)
 
     def regs(base):
         return [g.d.read(base + P_REGS + i * 0x40 + 0x1C, 1)[0] for i in range(40)]
@@ -505,7 +495,7 @@ def main():
                 check(ok and alive() is None, "routine 2's evolution to %d finished with control back" % target)
                 stock_partner(g.partner_type, "after the revert")
                 check(not [x for x in newly if 0x262 + 63 <= x <= 0x262 + 113],
-                      "no trigger in 1.5's roster-aliased bank 0x2A1..0x2D3 (treasure chests) was set")
+                      "no trigger in the roster-aliased bank 0x2A1..0x2D3 (treasure chests) was set")
             s0 = stock_save()
             if s0 is not None:
                 pf = payload_fields(s0)
@@ -524,7 +514,7 @@ def main():
             cnt = counters()
             print("LOADED with the roster: partner type %d; counters %s" % (rec["type"], cnt), flush=True)
             if card_name.endswith("_off"):
-                card = card_payload(os.path.join(out, card_name, "cards", e["sub"]))
+                card = card_payload(os.path.join(out, card_name, "cards"))
                 check(card[SPARE[0]:SPARE[0] + 2] == b"RS", "the stock re-save still carries the roster block")
                 check(cnt.get("dw.roster.saves.stale", 0) >= 1 and not cnt.get("dw.roster.saves.restored"),
                       "the load hook ran and found the block stale (counters %s)" % cnt)
@@ -566,7 +556,7 @@ def main():
             s_card = card_payload(card_dir)
             rec = record()
             pf = payload_fields(s_card)
-            check(rec["type"] == pf["type"] and (1 <= rec["type"] <= 61 or a.dw15 and rec["type"] == 114),   # 1.5: Veemon is its own
+            check(rec["type"] == pf["type"] and 1 <= rec["type"] <= 61,
                   "a stock card loads its stock partner %d unchanged with the roster on" % rec["type"])
             check(rec["stats"] == s_card[0x270:0x290].hex(), "Stats as on the card")
             para_check(rec, s_card[0x1E0:0x264].hex())
@@ -580,7 +570,7 @@ def main():
             check(pf2["spare"] == pf["spare"], "the spare bytes are as the card had them: %s" % pf2["spare"])
     finally:
         g.shutdown()
-    print("RESULT roster saves%s %s %s: %s" % (" 1.5" if a.dw15 else "", a.mode, card_name or a.types,
+    print("RESULT roster saves %s %s: %s" % (a.mode, card_name or a.types,
                                               "FAIL %s" % fails if fails else "PASS"))
     return 1 if fails else 0
 
