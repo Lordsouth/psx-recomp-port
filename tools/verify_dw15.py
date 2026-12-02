@@ -80,7 +80,7 @@ from dw15_verify_common import ROOT                                             
 from dw15_verify_converted import evolve_15, levels_fight, smoke42                           # noqa: E402
 from dw15_verify_fresh import fresh                                                          # noqa: E402
 from dw15_verify_slice import thin_slice                                                     # noqa: E402
-from dw15_verify_toggle import BASELINE, convert_fault, dup_id, stale, toggle     # noqa: E402
+from dw15_verify_toggle import BASELINE, convert_fault, dup_id, stale, toggle        # noqa: E402
 
 
 def md5(path):

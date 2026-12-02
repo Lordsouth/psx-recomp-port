@@ -140,8 +140,8 @@ STOCK = {
 # The stock-executable probe of the plugin rule (docs/INTERNALS.md 3.6): a word that tells the stock executable from
 # 1.5's and that no package patches, so it reads the same with every co-enabled feature. The DIGIMON_DATA lui at
 # 0x800ED2A0 that used to serve is one of this package's own retargets. This one is a MOVE_DATA lui
-# (lui v0,%hi(0x8012623C)); 1.5 moved MOVE_DATA to 0x8012ABEC, so it reads 0x3C028013 there (cheats.txt gates on it,
-# and check_dw15_compat.py checked that it passes on one game only). main() asserts both facts below.
+# (lui v0,%hi(0x8012623C)); 1.5 moved MOVE_DATA to 0x8012ABEC, so it reads 0x3C028013 there (cheats.txt gates on it).
+# main() asserts both facts below.
 STOCK_PROBE, STOCK_PROBE_WORD = 0x800BC3F0, 0x3C028012
 
 WS = "psx.enhancement.widescreen/widescreen"
@@ -647,7 +647,8 @@ def manifest_text(patches):
 
 
 def manifest_dw15_text():
-    """The 1.5 Digimon toggle: no plugin. The 1.5 patch rides on a hidden feature of its own that is never ticked. Its preparer (content/dw15_prepare.cpp) builds the pack into the
+    """The 1.5 Digimon toggle: no plugin. The 1.5 patch rides on a hidden feature of its own that is never ticked.
+    Its preparer (content/dw15_prepare.cpp) builds the pack into the
     hidden folder at Play, and dw.content loads it beside mods/packs. No [[requirement]] on dw.core/core: deriving core
     beside 1.5 would refuse the plan, and core is on whenever 1.5 is off anyway."""
     return "\n".join([

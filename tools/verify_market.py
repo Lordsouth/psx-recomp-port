@@ -118,7 +118,7 @@ ROSTER_DETECT, ROSTER_DETECT_WORD = 0x8011D364, 0x80133EDC   # dw_roster.c's gat
 BASE, PARA = 0x801557E0, 0x80138460         # PARTNER_ENTITY's Stats.base (off def speed brain, +0x10 hp, +0x12 mp); PARA
 EVOITEM, PARTNER_STATE, TAMER_STATE = 0x80134E52, 0x80134C5B, 0x80134C91
 TAMER_LEVEL, SYNC_BIT = TAMER + 0x38, 0x80134E30   # TAMER_ENTITY.tamerLevel; SOME_SCRIPT_SYNC_BIT
-EVL_SITE, EVL_STOCK, EVL_FIXED = next(w for i, _n, _d, w in BUGFIXES if i == "evo-item-fix")[0][1:4]
+EVL_SITE, EVL_STOCK = next(w for i, _n, _d, w in BUGFIXES if i == "evo-item-fix")[0][1:3]
 EVL_BRANCH = 0x10430002                     # beq v0,v1,+2 just before the site: EVL_REL.BIN is resident (verify_bugfixes.py)
 EVO_PATHS = {"stock": (0x8012B66C, 62, 11, 5, "<6b"), "roster": (ARENA + OFF_EVO_PATHS, 180, 11, 5, "<6b")}
 # EVOLUTION_PATHS: base, rows, row bytes, the targets' offset and format, read [type - 1]

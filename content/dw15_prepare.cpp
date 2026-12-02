@@ -1,7 +1,7 @@
 /* The 1.5 Digimon toggle's media preparer (package dw.dw15digimon, feature dw15-digimon; its manifest comes from
  * tools/gen_content_core.py). At Play it builds Digimon World 1.5's 42 new Digimon into the feature's hidden folder
- * resource "generated" (mods/generated/dw15) from the player's disc and the 1.5 patch this app ships, unless the folder is fresh
- * already; dw.content then loads that folder beside mods/packs (dw_content.cpp, psx_mod_resource_path). The framework
+ * resource "generated" (mods/generated/dw15) from the player's disc and the 1.5 patch this app ships, unless the
+ * folder is fresh already; dw.content then loads that folder beside mods/packs (dw_content.cpp, psx_mod_resource_path). The framework
  * calls a package's preparer once per enabled feature, so every other feature gets nothing. */
 #include "dw15_convert.h"
 

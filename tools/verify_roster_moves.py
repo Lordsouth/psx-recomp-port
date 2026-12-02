@@ -6,7 +6,7 @@
 Expanded Roster on, stock disc: reads the guest's DIGIMON_DATA[76].moves[0] (1 with the fix), evolves the partner to
 Tankmon (76) with the game's own evolution (the way Field.measure forces one), reads back the starting move the
 evolution chose (animation 0x2F = Red Inferno with the fix), then fights the wild pair on DGHA01 as
-verify_endfix15.py reaches it, partner topped up, and prints the foes' HP and the partner's animation at each change.
+the stock fight cases reach it, partner topped up, and prints the foes' HP and the partner's animation at each change.
 --control writes the old byte (2, Spit Fire) into the guest first, which is the fix reverted: the evolution then
 chooses animation 0x2E.
 The foes' HP is printed, not judged: it falls with the old byte, and with a partner whose moves are all empty
@@ -103,7 +103,7 @@ def main():
         g.d.write_bytes(struct.pack("<4h", 999, 999, 999, 999), PARTNER_STATS)
         g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), PARTNER_MAX_HP)
 
-        # into the fight, as verify_endfix15.py does it: a wild Digimon on DGHA01, the tamer put beside it, confirm pressed
+        # into the fight, as the stock fight cases do it: a wild Digimon on DGHA01, the tamer put beside it, confirm pressed
         row = next(r for r in range(256) if g.map_record(r)["file"] == "DGHA01")
         try:
             g.warp(row, 0)

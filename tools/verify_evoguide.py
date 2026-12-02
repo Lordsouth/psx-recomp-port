@@ -16,7 +16,6 @@ Phases (default: all, each its own launch):
   idle    Guide ticked but closed changes nothing: the same savestate loaded
           with the guide unticked (twice: the control) and ticked, the per-frame
           write fingerprints (frame_fingerprint reset_on_load) must agree.
-  dw15    Digimon World 1.5: the panel shows the "not available" line.
 
     $PY tools/verify_evoguide.py --seed <card dir> --port 7210 [--phase stock]
 
@@ -44,7 +43,6 @@ STOCK_REQ, STOCK_GAINS, STOCK_PATHS = 0x8012ABEC, 0x8012B2D0, 0x8012B66C
 ROSTER_DETECT, ROSTER_DETECT_WORD = 0x8011D364, 0x80133EDC   # dw_roster.c's gate (ROSTER_DETECT_VADDR): MMD_NAMES[114], which only the roster rewrites
 SCRIPT_STATE_PTR = 0x80134FB8
 PARTNER, BASE, MOVES, PARA = 0x801557A8, 0x801557E0, 0x80155800, 0x80138460
-GATE_EXE = 0x800ED2A0              # 0x8013 stock, 0x801F on 1.5 (cheats.txt)
 
 FAILS = []
 
@@ -292,14 +290,14 @@ def present_shot(g, path, timeout=10.0):
 
 
 # ---- harness -------------------------------------------------------------
-def launch(a, tag, features, card_sub="", extra_args=()):
+def launch(a, tag, features, extra_args=()):
     out = os.path.join(a.build, "eg_" + tag)
     shutil.rmtree(out, ignore_errors=True)
     cards = os.path.join(out, "cards")
-    os.makedirs(os.path.join(cards, card_sub) if card_sub else cards)
+    os.makedirs(cards)
     for n in ("card1.mcd", "card2.mcd"):
         if os.path.exists(os.path.join(a.seed, n)):
-            shutil.copy(os.path.join(a.seed, n), os.path.join(cards, card_sub, n))
+            shutil.copy(os.path.join(a.seed, n), os.path.join(cards, n))
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write("format_version = 2\n\n" + "".join(
             '[[feature]]\npackage_id = "%s"\nid = "%s"\nenabled = true\n\n' % f for f in features))
@@ -482,26 +480,6 @@ def phase_idle(a):
     check(n > 100 and same == n, "guide ticked but closed: frame-identical to unticked")
 
 
-def phase_dw15(a):
-    g, out = launch(a, "dw15", [("dw.1_5", "dw15"), GUIDE], card_sub="dw15")
-    try:
-        end = time.time() + 120
-        while time.time() < end and Mem(g).u16(GATE_EXE) != 0x801F:
-            time.sleep(1)
-        check(Mem(g).u16(GATE_EXE) == 0x801F, "1.5's executable is running")
-        g.advance(300)
-        named(g, "host_key", name="F2")
-        g.advance(30)
-        s = wait_fresh_model(g)
-        lines = guide(g, "lines")
-        print("  lines:", lines, flush=True)
-        check(s["open"] == 1 and s["ok"] == 0 and "Not available on Digimon World 1.5" in lines,
-              "1.5: the panel says it is not available")
-        present_shot(g, os.path.join(out, "panel_dw15.png"))
-    finally:
-        g.shutdown()
-
-
 HIDE_PACK = chr(10).join(['format = 1', 'id = "dw.eghide"', 'name = "Guide hide"', 'version = "1.0.0"',
                           'author = "DigimonWorldVanilla"', 'content_system = "1.0"', 'load_after = []', '',
                           '[override."stock:digimon/%s"]', 'chart.hidden = true', ''])
@@ -556,9 +534,9 @@ def main():
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--port", type=int, default=7210)
-    ap.add_argument("--phase", default="all", choices=("all", "stock", "roster", "idle", "dw15", "hidden"))
+    ap.add_argument("--phase", default="all", choices=("all", "stock", "roster", "idle", "hidden"))
     a = ap.parse_args()
-    for name in ("stock", "roster", "idle", "dw15", "hidden"):
+    for name in ("stock", "roster", "idle", "hidden"):
         if a.phase in ("all", name):
             print("\n== %s ==" % name, flush=True)
             try:

@@ -4,8 +4,8 @@
  * and a card naming it does not load, and a save made next door can name it too:
  * previousScreen is where fleeing a battle goes. So a save made on the new map
  * resumes just outside its entrance, with the mod on or off, and the player keeps
- * one set of cards. (A separate card folder, as dw_dw15.c has, would hide their
- * existing run behind an optional side area.)
+ * one set of cards. (A separate card folder would hide their existing run behind an
+ * optional side area.)
  *
  * A poop pile dropped on the new map also saves its map (partner_impl.c:1283,
  * main_menu.c:5108). The card gets a free slot in its place: the pile stays in play,

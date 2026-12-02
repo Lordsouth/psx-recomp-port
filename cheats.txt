@@ -197,12 +197,9 @@ E0134EBE 0001
 # (map.c:549) and half the interaction box (aabb.c:28), so your shadow
 # disappears and reaching things can get fiddly. Kept, honestly labelled.
 #
-# Digimon World 1.5 moved DIGIMON_DATA to 0x801F4300 (all 17 radius reads in
-# its executable use 0x801F4318), and under 1.5 0x8012CECC is another table.
-# So each write is gated on which game is running. The gate word 0x800BC3F0 is
-# a `lui` of MOVE_DATA's address: 0x8012 in the stock executable, 0x8013 in
-# 1.5's, which moved that table too. It is the content system's stock probe,
-# which no package patches (tools/gen_content_core.py asserts it).
+# The write is gated on the stock executable: the gate word 0x800BC3F0 is a `lui` of
+# MOVE_DATA's address (0x8012), the content system's stock probe, which no package
+# patches (tools/gen_content_core.py asserts it).
 #
 # On the stock game the content system (dw.core, always on) keeps the live
 # DIGIMON_DATA in enhancement memory at 0x9F008000, out of a cheat's reach, and
@@ -211,8 +208,6 @@ E0134EBE 0001
 [ ] Shrink your own collision box (enemies notice you late; no shadow)
 D00BC3F0 8012          # if the stock game
 8012CECC 0000          # <- DIGIMON_DATA[0].radius, record 0 = the Tamer
-D00BC3F0 8013          # if Digimon World 1.5 (DIGIMON_DATA at 0x801F4300)
-801F4318 0000          # <- the same field in 1.5's copy
 
 # REMOVED in 0.3.4: "Speed up the game" wrote 0x80115A4C, which is libapi's
 # internal _vsync_last. VSync REWRITES it unconditionally in its own epilogue

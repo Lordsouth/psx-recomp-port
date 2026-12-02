@@ -833,10 +833,6 @@ def partner_lists(disc):
 
 # ---- the Digimon World 1.5 image (gen_content_core reads it for the toggle's conversion) ------
 DW15_BIN = os.path.normpath(os.path.join(ROOT, "..", "dw15-release", "patched", "digimon_world_1_5_test1.bin"))
-DW15_TOP = 0xFF                       # 1.5 sells ids below this: a pick is a byte pstat and 0xFF ends a page
-# the one decode stop scan_trigger_ids meets in 1.5's DG.SCN and MAPHEAD.SCN: the game pauses the script there too
-DW15_SCAN_STOP = ("DG.SCN script000: op 0x42 @blob+0x22D: undispatched opcode (script would pause) "
-                  "(reached from section 0x80FE entry)")
 
 
 class Disc15(Disc):

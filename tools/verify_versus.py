@@ -599,13 +599,11 @@ def judge_portraits(a, check, where, quads, types, table, remap):
     the stock read, cell (type-3) kept to a byte and the row at table[type], which for 68 and up lies past the 68-entry table (recorded, not judged)."""
     roster = a.mods == "roster"
     for t in types:
+        d = remap[t] if roster else t                       # no mods: the type itself
         if roster:
-            d = remap[t]
             check(d <= 66, "%s: remap[%d] = %d is inside the 68-entry palette table" % (where, t, d))
             if t in roster_cups.CUP_ANALOGUE and t not in (114, 115) and t > 65:
                 check(d == roster_cups.CUP_ANALOGUE[t], "%s: %d shows its look-alike %d's portrait" % (where, t, d))
-        else:
-            d = t                                           # no mods: the type itself
         cell = 63 if d == 115 else (d - 3) % 64             # stock draws 115 from cell 63 but its row from [115]
         row = table[d] if d < len(table) else None
         hit = [q for q in quads if q[0] == cell and q[1] == row]

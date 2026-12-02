@@ -1,5 +1,5 @@
 /* dw15_convert.h: the 1.5 Digimon as pack dw15. Addresses are 1.5's RAM after its entry stub ran (RELOCATED,
- * tools/check_dw15_compat.py:181) unless marked stock; the recon is .superpowers/sdd/2026-11-26-part3-recon. 1.5's data
+ * tools/dw15_image.py RELOCATED) unless marked stock; the recon is .superpowers/sdd/2026-11-26-part3-recon. 1.5's data
  * files are read through 1.5's own file table, never the ISO directory, whose ALLTIM/VBALL/VLALL entries are stale
  * stock copies. A value the rules below do not fix is an error naming the species id, never a default. */
 #include "dw15_convert.h"

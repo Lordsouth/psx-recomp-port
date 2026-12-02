@@ -1,6 +1,6 @@
 """The Digimon World 1.5 image helpers the tools keep after the 1.5 edition is retired: the developer's own 1.5 disc
 and executable (read from ../dw15-release, never committed) as the Disc/Exe views the converter's verifiers and the
-content generators compare against. Moved unchanged from check_dw15_compat.py."""
+content generators compare against."""
 import glob
 import hashlib
 import mmap

@@ -42,9 +42,6 @@ What this does:
   and drifts toward 1x/2x on frames that lag past 3 vblanks. A smoother 1.5x
   needs a per-entity momentum scale in native code.
 
-  Digimon World 1.5: tamerTickOverworld and its jump table are byte-identical
-  in 1.5's executable, so the same patches apply with or without dw.1_5/dw15.
-
   python tools/gen_walk_speed.py                        # verify only
   python tools/gen_walk_speed.py --out <manifest.toml>  # also write a standalone WIP manifest
 """

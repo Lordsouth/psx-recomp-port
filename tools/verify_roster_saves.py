@@ -100,21 +100,19 @@ def main():
     ap.add_argument("--seed", default=r"C:\Users\boura\hdb-rewind")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
-    e = ED
     out = os.path.abspath(a.out or os.path.join(a.build, "rsaves"))
     os.makedirs(out, exist_ok=True)
     cards = os.path.join(out, "c%d" % a.port)
-    card_dir = cards
     card_name = a.card or ("stock" if a.mode == "stock" else None)
     if a.mode in ("save", "mkstock"):
-        if not seed_cards(a.seed, card_dir):
+        if not seed_cards(a.seed, cards):
             print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
             return 2
     else:
         shutil.rmtree(cards, ignore_errors=True)
         shutil.copytree(os.path.join(out, card_name, "cards"), cards)
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
-        fh.write(e["off"] if a.mode in ("off", "mkstock") or a.mode == "versus" and a.off else e["on"])
+        fh.write(ED["off"] if a.mode in ("off", "mkstock") or a.mode == "versus" and a.off else ED["on"])
     log = os.path.join(out, "%s_%s.log" % (a.mode, card_name or "x"))
     fails = []
     stand = mapping(root)
@@ -130,7 +128,7 @@ def main():
                     env={"PSX_OVERLAY_CAPTURES": os.path.join(out, "cap%d.json" % a.port)})
     f = Field(g, check)
     i32 = f.i32
-    name = lambda t: g.d.read(e["dd"] + t * 52, 20).split(b"\0")[0].decode("ascii", "backslashreplace")
+    name = lambda t: g.d.read(ED["dd"] + t * 52, 20).split(b"\0")[0].decode("ascii", "backslashreplace")
 
     def script_state():
         return struct.unpack("<I", g.d.read(SCRIPT_STATE_PTR, 4))[0] + TRIGGERS_OFFSET
@@ -204,7 +202,7 @@ def main():
         rec = record()                      # game time is stopped while the menu is open: the state just saved
         g.route("6:triangle,40:none")
         f.wait_for(lambda: g.tamer_state == 0, 10)
-        return card_payload(card_dir), rec
+        return card_payload(cards), rec
 
     def keep(nm, rec, s0):
         d = os.path.join(out, nm)
@@ -221,7 +219,7 @@ def main():
 
     def moves_ok(t, st):
         """Each equipped move slot names a move the species' own list holds (DIGIMON_DATA.moves[slot - 0x2E])."""
-        dd = g.d.read(e["dd"] + t * 52 + 35, 16)
+        dd = g.d.read(ED["dd"] + t * 52 + 35, 16)
         bad = [m for m in st[12:15] if m != 0xFF and not (0x2E <= m < 0x3E and dd[m - 0x2E] != 0xFF)]
         fin = st[15]
         if fin != 0xFF and not (0x2E <= fin < 0x3E and 0x3A <= dd[fin - 0x2E] < 0x71):
@@ -230,7 +228,7 @@ def main():
 
     def stock_partner(t, what):
         check(1 <= t <= 61 and t not in stand, "%s: %d %r is a stock partner type" % (what, t, name(t)))
-        row = g.d.read(e["raise_"] + t * 28, 28)
+        row = g.d.read(ED["raise_"] + t * 28, 28)
         check(any(row[:8]) and row[8] > 0, "%s: RAISE_DATA[%d] is a real row: %s" % (what, t, row.hex()))
 
     def evolve_to(t):
@@ -346,10 +344,10 @@ def main():
             g.artifact_shot(os.path.join(out, "not_sleepy_%d.png" % a.port))
         if not check(g.para_condition & 1, "partner sleepy at hour %d, so Sleep is offered" % sleepy_h):
             return None
-        before = open(os.path.join(card_dir, "card1.mcd"), "rb").read()
+        before = open(os.path.join(cards, "card1.mcd"), "rb").read()
 
         def changed_card():
-            return open(os.path.join(card_dir, "card1.mcd"), "rb").read() != before
+            return open(os.path.join(cards, "card1.mcd"), "rb").read() != before
         check(set_menu(True), "field menu open")
         cursor = lambda: struct.unpack("<h", g.d.read(MENU_CURSOR, 2))[0]
         c = None
@@ -378,13 +376,13 @@ def main():
                 continue
             if m == 0x28 and g.d.read(YES_NO, 1)[0] != 1:
                 g.route("6:down,20:none")       # "Save and go to sleep" is the second option
-            if open(os.path.join(card_dir, "card1.mcd"), "rb").read() != before and idle(g):
+            if open(os.path.join(cards, "card1.mcd"), "rb").read() != before and idle(g):
                 break
             g.route("6:cross,40:none")
         f.wait_for(lambda: idle(g), 60)
-        changed = open(os.path.join(card_dir, "card1.mcd"), "rb").read() != before
+        changed = open(os.path.join(cards, "card1.mcd"), "rb").read() != before
         check(changed, "the stock sleep save wrote the card (menus seen %s)" % sorted(seen))
-        return card_payload(card_dir) if changed else None
+        return card_payload(cards) if changed else None
 
     try:
         if a.mode == "versus":
@@ -470,7 +468,7 @@ def main():
                       % (rt, reg_stand(rt), regs(S0)[0], regs(S1)[0]))
             st = bytes.fromhex(rec["stats"])
             ok, bad = moves_ok(t, st)
-            dd = g.d.read(e["dd"] + t * 52 + 35, 16)
+            dd = g.d.read(ED["dd"] + t * 52 + 35, 16)
             print("equipped move ids: %s" % [dd[m - 0x2E] if 0x2E <= m < 0x3E else None for m in st[12:16]], flush=True)
             check(ok, "every equipped move is on %d's own list (moves %s, bad %s)" % (t, list(st[12:16]), bad))
             sv = saved["record"]["stats"]
@@ -553,7 +551,7 @@ def main():
             if s0 is not None:
                 keep("stock", record(), s0)
         elif a.mode == "stock":
-            s_card = card_payload(card_dir)
+            s_card = card_payload(cards)
             rec = record()
             pf = payload_fields(s_card)
             check(rec["type"] == pf["type"] and 1 <= rec["type"] <= 61,

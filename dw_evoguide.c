@@ -326,8 +326,6 @@ static int format_model(const DwEvoModel* m, char (*lines)[LINE_BYTES]) {
         newline(&f);
         put(&f, C_WHITE, s_partner_hidden
             ? "Not available: this Digimon is hidden."
-            : psx_mod_read_half(0x800ED2A0u) == 0x801Fu
-            ? "Not available on Digimon World 1.5."
             : "Not available: no partner, or unknown evolution code.");
         newline(&f);
         return f.n;

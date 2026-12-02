@@ -203,8 +203,8 @@ def check_canaries(present):
 
 
 # The only non-manifest files allowed under mods/preloaded/packages, by exact path and
-# SHA-256: the Digimon World 1.5 author's own BPS (in the 1.5 Digimon toggle's package), the SIL OFL texts its Chinese
-# glyphs (Ark Pixel, Cubic 11) require alongside them, and the Hidden Glade's MAP
+# SHA-256: the Digimon World 1.5 author's own BPS (in the 1.5 Digimon toggle's package), the SIL OFL texts its
+# Chinese glyphs (Ark Pixel, Cubic 11) require alongside them, and the Hidden Glade's MAP
 # and TFS, this port's own map and art (tools/gen_newmap.py writes them and
 # copies no byte of the game: refresh these hashes when it regenerates them).
 # Anything else there is a payload nobody reviewed for redistribution, so it

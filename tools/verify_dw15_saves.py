@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """In-game checks of the 1.5 save conversion at start-up (content/dw15_saves.h, Part 6 Phase A), silent runs. Each
-case puts a real 1.5 save (C:/Users/boura/dw15-fixtures/, frozen: Digimon World 1.5 no longer runs here, so they cannot be remade) in <cards>/dw15/card1.mcd and
+case puts a real 1.5 save (C:/Users/boura/dw15-fixtures/, frozen: Digimon World 1.5 no longer runs here, so they cannot be remade) in
+<cards>/dw15/card1.mcd and
 starts the game with the 1.5 Digimon toggle on (and Save Anywhere):
 
   converts   the start converts it (`content save converted`), into the slot the report names; CONTINUE in that slot

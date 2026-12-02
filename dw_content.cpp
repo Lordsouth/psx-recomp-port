@@ -16,7 +16,8 @@
  *   - saves (content/content_saves.h): stand-ins on the card, the content record beside it, the missing-pack refusal,
  *     and the pack variables.
  *
- * THE PLUGIN RULE. On an executable that is not the stock one (CONTENT_STOCK_PROBE) it fills nothing and its hooks return at once.
+ * THE PLUGIN RULE. On an executable that is not the stock one (CONTENT_STOCK_PROBE) it fills nothing and its hooks
+ * return at once.
  *
  * Stock rows come from guest RAM after the manifests' patches applied (that is what carries the roster's edits of
  * stock rows, its evolution wiring among them), 180 rows from each stock address: the bytes the stock game reads there

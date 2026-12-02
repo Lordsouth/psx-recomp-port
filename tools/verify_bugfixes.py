@@ -18,15 +18,13 @@ control, where the stock bug must show.
   jukebox   Jukebox Freeze Fix. padWithSpaces with a count below 0, as a long jukebox title gives
             it. See the mode's docstring for how it gets there.
 
-  --dw15    on Digimon World 1.5 (cards live in dw15/). There Evolution Item Fix gives way and dw15
-            makes its write itself, so --off does not apply to evoitem.
   --roster  Expanded Roster ticked too (its own clear of HAS_USED_EVOITEM runs beside the fix).
 
 Every run first reads each main_exe fix's instruction back from guest memory; evoitem also reads
 the EVL_REL.BIN one while the overlay is resident during the evolution.
 
   cmake --build build-debug --target psx-runtime
-  py -3.12 tools/verify_bugfixes.py evoitem [--off] [--dw15] [--roster] --seed <card dir> --port N
+  py -3.12 tools/verify_bugfixes.py evoitem [--off] [--roster] --seed <card dir> --port N
 """
 import argparse
 import os
@@ -45,11 +43,8 @@ FIXES = {"evoitem": "evo-item-fix", "sleep": "sleep-heal-fix", "techwipe": "tech
          "jukebox": "jukebox-fix"}
 STATE = 'format_version = 2\n\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n'
 FEATURE = '[[feature]]\npackage_id = "dw.vanilla.qol"\nid = "%s"\nenabled = %s\n\n'
-DW15 = ('[[package]]\nid = "dw.1_5"\nversion = "1.0.0"\n\n'
-        '[[feature]]\npackage_id = "dw.1_5"\nid = "dw15"\nenabled = true\n\n')
 ROSTER = ('[[package]]\nid = "dw.vanilla.roster"\nversion = "1.0.0"\n\n'
           '[[feature]]\npackage_id = "dw.vanilla.roster"\nid = "roster"\nenabled = true\n\n')
-ON_15 = ("jukebox-fix", "tech-wipe-fix", "sleep-heal-fix")   # evo-item-fix gives way to dw15
 
 
 def main():
@@ -61,30 +56,25 @@ def main():
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
     ap.add_argument("--port", type=int, default=7000)
     ap.add_argument("--seed", default=os.path.join(root, "saves"))
-    ap.add_argument("--dw15", action="store_true", help="on Digimon World 1.5")
     ap.add_argument("--roster", action="store_true", help="Expanded Roster ticked too")
     a = ap.parse_args()
-    if a.dw15 and a.off and a.mode == "evoitem":
-        ap.error("on 1.5 dw15 makes the evo-item write itself: there is no off case")
 
-    tags = "".join("_" + t for t in ("off", "dw15", "roster") if getattr(a, t))
+    tags = "".join("_" + t for t in ("off", "roster") if getattr(a, t))
     out = os.path.join(a.build, "bf_%s%s" % (a.mode, tags))
     cards = os.path.join(out, "cards")
-    card_dir = os.path.join(cards, "dw15") if a.dw15 else cards     # 1.5 keeps its own cards (dw_dw15.c)
     shutil.rmtree(out, ignore_errors=True)
-    os.makedirs(card_dir)
+    os.makedirs(cards)
     for name in ("card1.mcd", "card2.mcd"):
         if a.mode != "jukebox" and os.path.exists(os.path.join(a.seed, name)):   # jukebox: blank cards, NEW GAME
-            shutil.copy(os.path.join(a.seed, name), card_dir)
-    if a.mode != "jukebox" and not os.path.exists(os.path.join(card_dir, "card1.mcd")):
+            shutil.copy(os.path.join(a.seed, name), cards)
+    if a.mode != "jukebox" and not os.path.exists(os.path.join(cards, "card1.mcd")):
         print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
         return 2
     # Every fix named, so the run does not depend on defaults; only the one under test may be off.
-    # On 1.5 the fix that gives way to dw15 is left to its default, as verify_endfix15.py leaves end-box-fix.
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write(STATE + "".join(FEATURE % (fid, "false" if a.off and m == a.mode else "true")
-                                 for m, fid in sorted(FIXES.items()) if not a.dw15 or fid in ON_15)
-                 + (DW15 if a.dw15 else "") + (ROSTER if a.roster else ""))
+                                 for m, fid in sorted(FIXES.items()))
+                 + (ROSTER if a.roster else ""))
 
     fails = []
 
@@ -96,7 +86,7 @@ def main():
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port, memcard_dir=cards,
                     extra_args=["--headless-opengl"], log_path=os.path.join(out, "game.log"))
     shot = lambda n: g.artifact_shot(os.path.join(out, n + ".png"))
-    f = Field(g, check, shot, a.dw15)
+    f = Field(g, check, shot)
     try:
         if a.mode != "jukebox":                       # jukebox starts a NEW GAME instead
             f.enter()
@@ -113,16 +103,15 @@ def main():
     return 1 if fails else 0
 
 
-GAME_PROBE = (0x800BC3F0, 0x3C028012, 0x3C028013)    # content/dw_content_layout.inc CONTENT_STOCK_PROBE: MOVE_DATA lui, which 1.5 moved
+GAME_PROBE = (0x800BC3F0, 0x3C028012)    # content/dw_content_layout.inc CONTENT_STOCK_PROBE: a MOVE_DATA lui
 
 
 def readback(g, check, a):
     """Which executable runs, then each main_exe fix's instruction as guest memory holds it: the new
     word when ticked, stock when not."""
-    addr, stock_word, w15 = GAME_PROBE
+    addr, stock_word = GAME_PROBE
     got = struct.unpack("<I", g.d.read(addr, 4))[0]
-    check(got == (w15 if a.dw15 else stock_word), "the game running is %s: 0x%08X holds %08X"
-          % ("1.5" if a.dw15 else "stock", addr, got))
+    check(got == stock_word, "the game running is stock: 0x%08X holds %08X" % (addr, got))
     for mode, fid in sorted(FIXES.items()):
         on = not (a.off and mode == a.mode)
         for where, vaddr, stock, new, _note in next(w for i, _n, _d, w in BUGFIXES if i == fid):
@@ -237,7 +226,7 @@ MOVE_SETS = {"word": [1, 2, 3, 16, 17, 18, 19], "pairs": [44, 48, 50, 55, 57], "
 
 
 def wild_fight(g, f, check):
-    """Into a fight with a wild Digimon on DGHA01, the way verify_endfix15.py starts one."""
+    """Into a fight with a wild Digimon on DGHA01, the way the other fight cases start one."""
     def location(entity):
         ptr = struct.unpack("<I", g.d.read(entity + 4, 4))[0]
         return ptr + 120 if 0x80000000 <= ptr < 0x80200000 else None

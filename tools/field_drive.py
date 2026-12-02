@@ -39,13 +39,12 @@ ACTIVE_SCRIPT, ACTIVE_INSTRUCTION = 0x80134FD8, 0x80134FE8   # the running scrip
 INVENTORY = 0x8013D474                                # types[30], amounts[30], names[30], size u8 (docs/GAME.md 6.2)
 SLIVER_NCC = 0.9      # plan 1 measured 0.991 and 1.000 for a served map's edges; a black or missing edge is far below
 SPECIES, PARTNER = 0x8012CEB4, 0x801557A8             # DIGIMON_DATA (52 B each: radius, height i16 at +24); PARTNER_ENTITY
-SPECIES_15 = 0x801F4300                               # DIGIMON_DATA where Digimon World 1.5 keeps it (docs/INTERNALS.md 4.4)
 TAMER_SIZE = (100, 350)                               # the tamer's radius (docs/GAME.md 3.9) and a height over his head
 HEAP, HEAP_ROVER = (0x801BFB70, 0x801EFF00), 0x80115A24   # malloc3's heap, _end to the stack (docs/GAME.md 3.11); its rover
 
 
 class Field:
-    def __init__(self, g, check, shot=None, dw15=False):
+    def __init__(self, g, check, shot=None):
         self.g, self.check = g, check
         self.shot = shot or (lambda name: None)       # shot(name) -> screenshot path, for the caller's own folder
         self.boxes = []                               # script offsets a text box was up at, in order, see sample_box
@@ -124,7 +123,7 @@ class Field:
     @property
     def species(self):
         """DIGIMON_DATA as the running game reads it (dwgame.Game.digimon_base): SPECIES, the content system's arena
-        copy or SPECIES_15."""
+        copy."""
         return self.g.digimon_base()
 
     def i32(self, addr):

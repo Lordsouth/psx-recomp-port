@@ -29,8 +29,7 @@ rather than from what is easy to patch:
 
 Three more features live in their own generators, which check their guards
 against the same executable; this one folds them in and owns their
-player-facing descriptions. All three run on Digimon World 1.5 too
-(tools/check_dw15_compat.py):
+player-facing descriptions:
 
   Save Anywhere  gen_save_anywhere.py -- Sleep while not sleepy opens the
                  game's own save prompt (openSaveMachine / menu 0x45).
@@ -45,8 +44,7 @@ One more is a plain bug fix, built here:
     A win whose Brains gain crosses 700, 800, 900 or 999 adds the MP bonus message
     to the end-of-battle box, and the box never finishes (docs/GAME.md 12.1). Four
     small writes to BTL_REL.BIN and one to the executable. The only feature that is
-    on by default. 1.5 owns those sectors but keeps these bytes, so
-    gen_dw15_extras.py gives the dw15 feature the same writes.
+    on by default.
 
 Four more bug fixes follow the same pattern, each its own default-on feature (BUGFIXES,
 docs/GAME.md 12.2): Jukebox Freeze Fix, Lost Techniques Fix, Sleep Healing Fix and

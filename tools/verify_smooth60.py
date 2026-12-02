@@ -1,7 +1,7 @@
 """Smooth 60 FPS run: dw.smooth60 with other packages; pass counters, dumps, fingerprints.
 
 python tools/verify_smooth60.py --port N --tag T [--build build-debug] [--off] [--verify] [--ws 21:9]
-       [--run 2x] [--hd DIR] [--hd-dump DIR] [--dw15] [--map NAME] [--dir right] [--battle] [--fp]
+       [--run 2x] [--hd DIR] [--hd-dump DIR] [--map NAME] [--dir right] [--battle] [--fp]
        [--menu] [--shout] [--win] [--evo N] [--idle-fp-save | --idle-fp-load TAG] [--exe NAME]
 Results: <build>/s60/<tag>/result.json. Method: docs/investigations/2026-11-13-60fps.md.
 """
@@ -38,7 +38,6 @@ ap.add_argument("--ws")
 ap.add_argument("--run")
 ap.add_argument("--hd")
 ap.add_argument("--hd-dump")
-ap.add_argument("--dw15", action="store_true")
 ap.add_argument("--map")
 ap.add_argument("--dir", default="right")
 ap.add_argument("--secs", type=float, default=4)
@@ -61,10 +60,8 @@ out = os.path.join(BUILD, "s60", a.tag)
 cards = os.path.join(out, "cards")
 shutil.rmtree(out, ignore_errors=True)
 os.makedirs(cards)
-os.makedirs(os.path.join(cards, "dw15"))             # 1.5 keeps its own cards (dw_dw15.c)
 for n in ("card1.mcd", "card2.mcd"):
     shutil.copy(os.path.join(SEED, n), cards)
-    shutil.copy(os.path.join(SEED, n), os.path.join(cards, "dw15"))
 
 
 def feat(pkg, fid, values=None, resources=None):
@@ -89,8 +86,6 @@ if a.hd or a.hd_dump:
     feats.append(feat("psx.enhancement.hd-textures", "hd-textures",
                       {"replacements": "true" if a.hd else "false", "dump": "true" if a.hd_dump else "false"},
                       {"pack": (a.hd or a.hd_dump).replace("\\", "/")}))
-if a.dw15:
-    pkgs.append("dw.1_5"); feats.append(feat("dw.1_5", "dw15"))
 state = "format_version = 2\n" + "".join('\n[[package]]\nid = "%s"\nversion = "1.0.0"\n' % p for p in pkgs) + "".join(feats)
 open(os.path.join(BUILD, "mods", "state.toml"), "w").write(state)
 
@@ -189,7 +184,7 @@ def enter(f):
 
 
 try:
-    f = Field(g, lambda c, m: print(("PASS " if c else "FAIL ") + m, flush=True), dw15=a.dw15)
+    f = Field(g, lambda c, m: print(("PASS " if c else "FAIL ") + m, flush=True))
     enter(f)
     if a.map:
         mid = g.maps_named(a.map)[0]
