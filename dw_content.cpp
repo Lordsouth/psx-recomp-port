@@ -50,6 +50,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -96,7 +97,7 @@ void plan_log(const std::string& s) {
 
 /* The 1.5 save conversion (content/dw15_saves.h): run once an activation, at the first VBlank the cards have files;
  * its report is read by `content save converted` on the debug server's thread. */
-bool g_saves_converted;
+std::atomic<bool> g_saves_converted;
 std::mutex g_convert_mu;
 std::string g_convert_text;
 
@@ -1139,25 +1140,40 @@ std::string slot_command(std::istringstream& in) {
            std::to_string(g_slot_queue.size()) + "\n";
 }
 
-/* Each save on saves/dw15/card1.mcd and card2.mcd (beside the stock cards) not yet converted becomes a save of the 1.5
- * Digimon pack on the stock card of the same number, when that pack is loaded (the 1.5 Digimon toggle: its generated
- * folder holds ids.toml). On the emulation thread, at the first VBlank card 1 has a file: before the game reads a card.
- * The live card is read and written whole (memcard_export_raw, memcard_import_raw, which flushes it to its file). */
+/* Each save on a 1.5 card not yet converted becomes a save of the 1.5 Digimon pack on the stock card of the same
+ * number, when that pack is loaded (the 1.5 Digimon toggle: its generated folder holds ids.toml). A slot's 1.5 card is
+ * where 1.5 kept it: memcard_path_in_subdir(the slot's card, "dw15"), saves/dw15/card<n>.mcd by default, or beside a
+ * card file the player chose. On the emulation thread, at the first VBlank a card has a file: before the game reads
+ * a card. The live card is read and written whole (memcard_export_raw, memcard_import_raw, which flushes it to its
+ * file). The marker and the report go beside the first slot's 1.5 card. */
 void convert_dw15_saves() {
-    const char* card0 = nullptr;
+    std::string card[2];
     uint8_t magic[2];
     int present = 0, dirty = 0;
-    if (memcard_debug_info(0, &card0, magic, &present, &dirty) != 0 || !card0 || !*card0) return;  /* not yet */
+    for (int n = 0; n < 2; ++n) {
+        const char* path = nullptr;
+        if (memcard_debug_info(n, &path, magic, &present, &dirty) == 0 && path) card[n] = path;
+    }
+    if (card[0].empty() && card[1].empty()) return;  /* not yet */
     g_saves_converted = true;
     const auto pk = std::find_if(g_reg.packs.begin(), g_reg.packs.end(), [](const ContentPack& p) {
         std::error_code ec;
         return p.id == "dw15" && std::filesystem::exists(std::filesystem::u8path(p.root + "/" + p.folder + "/ids.toml"), ec);
     });
     if (pk == g_reg.packs.end()) return;  /* the 1.5 Digimon toggle is off: nothing to convert into */
-    const std::filesystem::path dw15_dir = std::filesystem::u8path(card0).parent_path() / "dw15";
+    Dw15Target t[2];
+    std::filesystem::path dw15_dir;
     std::error_code ec;
-    if (!std::filesystem::exists(dw15_dir / "card1.mcd", ec) && !std::filesystem::exists(dw15_dir / "card2.mcd", ec))
-        return;
+    for (int n = 0; n < 2; ++n) {
+        if (card[n].empty()) continue;
+        char sub[1024];
+        memcard_path_in_subdir(sub, sizeof sub, card[n].c_str(), "dw15");
+        t[n].card_path = card[n];
+        t[n].dw15_path = sub;
+        if (dw15_dir.empty() && std::filesystem::exists(std::filesystem::u8path(sub), ec))
+            dw15_dir = std::filesystem::u8path(sub).parent_path();
+    }
+    if (dw15_dir.empty()) return;  /* no 1.5 card */
     std::vector<std::string> lines;
     std::ifstream in(std::filesystem::u8path(pk->root + "/" + pk->folder + "/ids.toml"), std::ios::binary);
     const std::string ids_text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -1168,10 +1184,7 @@ void convert_dw15_saves() {
     } else if (!dw15_ids_parse(ids_text, &ids, &err)) {
         lines.push_back("not converted: the 1.5 pack's ids.toml cannot be read (" + err + ")");
     } else {
-        Dw15Target t[2];
         for (int n = 0; n < 2; ++n) {
-            const char* path = nullptr;
-            if (memcard_debug_info(n, &path, magic, &present, &dirty) == 0 && path) t[n].card_path = path;
             t[n].record_path = content_saves_record_path(n);
             t[n].read = [n](std::vector<uint8_t>* out, std::string* why) {
                 out->assign(DW15_CARD_BYTES, 0);
@@ -1187,12 +1200,15 @@ void convert_dw15_saves() {
         lines = dw15_saves_run(dw15_dir.u8string(), t, ids, g_stock.digimon_moves, pk->id + " " + pk->version);
     }
     std::string text;
+    bool converted = false;
     for (const std::string& l : lines) {
         plan_log("1.5 saves: " + l);
         text += l + "\n";
+        converted |= l.find(" -> stock slot ") != std::string::npos && l.find("(already on the card)") == std::string::npos;
     }
-    if (std::any_of(lines.begin(), lines.end(), [](const std::string& l) { return l.find(" -> stock slot ") != std::string::npos; }))
-        host_osd_push("1.5 saves converted: saves/dw15/conversion-report.txt", 10000);
+    if (!lines.empty())  /* a save left behind (no free slot, say) is said at every start until it converts */
+        host_osd_push(converted ? "1.5 saves converted: saves/dw15/conversion-report.txt"
+                                : "1.5 saves not converted: see saves/dw15/conversion-report.txt", 10000);
     std::lock_guard<std::mutex> lock(g_convert_mu);
     g_convert_text = text;
 }

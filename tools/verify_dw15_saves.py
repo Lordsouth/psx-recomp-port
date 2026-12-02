@@ -10,7 +10,7 @@ starts the game with the 1.5 Digimon toggle on (and Save Anywhere):
   refused    without the toggle the save is refused with the missing-pack message and the world is not entered
 
   real-veemon (all four), onto-seed (182 onto the hdb seed card, which holds slot 1: the conversion goes to slot 2;
-  all four), gemtech, s197, 68 (converts).
+  all four), gemtech, s197, 68 (converts), 68-roster (converts with the Expanded Roster on: Gotsumon comes back).
 
   python tools/verify_dw15_saves.py --build <abs build-debug> [--case <name>] [--port 19840]
 """
@@ -28,6 +28,9 @@ from dw15_verify_common import BOOT, TOGGLE_ON, next_port  # noqa: E402
 from field_drive import CURRENT_MENU, IS_SCRIPT_PAUSED  # noqa: E402
 from verify_content import Run, bind, save_log  # noqa: E402
 from verify_roster_saves import SAVE_ANYWHERE  # noqa: E402
+from verify_roster_training import ROSTER_STATE  # noqa: E402
+
+ROSTER_ON = ROSTER_STATE.split("\n", 1)[1]
 
 FIXTURES = "C:/Users/boura/dw15-fixtures"
 SEED = "C:/Users/boura/hdb-world"
@@ -39,6 +42,7 @@ CASES = {
     "gemtech": ("gemtech", False, "dw15:digimon/veemon", None, False),
     "s197": ("s197", False, None, 39, False),
     "68": ("68", False, None, 17, False),
+    "68-roster": ("68", False, None, 68, False),   # the Expanded Roster on: it brings back the converted RS partner
 }
 
 
@@ -120,7 +124,8 @@ def run_case(a, name):
 
     # converts (+ saves)
     next_port(a)
-    r = Run(a, "dw15saves_" + name, TOGGLE_ON + SAVE_ANYWHERE, cards=cards, boot_timeout=BOOT)
+    extra = ROSTER_ON if name.endswith("-roster") else ""
+    r = Run(a, "dw15saves_" + name, TOGGLE_ON + SAVE_ANYWHERE + extra, cards=cards, boot_timeout=BOOT)
     try:
         lines = converted(r)
         print("CONVERTED\n  " + "\n  ".join(lines), flush=True)

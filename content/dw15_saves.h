@@ -77,15 +77,17 @@ Dw15Card dw15_saves_convert(const std::vector<uint8_t>& dw15_card, const std::ve
                             const std::vector<Dw15Mark>& done, const std::string& pack);
 
 /* One stock card the runner writes: its file (for the .bak, made once and never overwritten), its content record,
- * and how its image is read and written (the file itself offline; the live card at start-up). */
+ * the 1.5 card it takes saves from (where 1.5 kept this slot's card: memcard_path_in_subdir(card, "dw15")), and how
+ * its image is read and written (the file itself offline; the live card at start-up). */
 struct Dw15Target {
-    std::string card_path, record_path;
+    std::string card_path, record_path, dw15_path;
     std::function<bool(std::vector<uint8_t>*, std::string*)> read;
     std::function<bool(const std::vector<uint8_t>&, std::string*)> write;
 };
 
-/* Converts saves/dw15/card1.mcd and card2.mcd (in dw15_dir) into targets[0] and [1]: per card, the record entries
- * first, then the .bak and the card, then the marker; the report goes to <dw15_dir>/conversion-report.txt. Returns
- * the report's lines (none when there was nothing to convert). */
+/* Converts each target's 1.5 card (targets[n].dw15_path) into it: per card, the record entries first, then the .bak
+ * (the first time) and the card, then the marker <dw15_dir>/converted.toml; the report is appended to
+ * <dw15_dir>/conversion-report.txt unless it repeats the last one. Returns the report's lines (none when there was
+ * nothing to convert). */
 std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15Target targets[2], const Dw15Ids& ids,
                                         const std::vector<std::vector<uint8_t>>& stock_moves, const std::string& pack);

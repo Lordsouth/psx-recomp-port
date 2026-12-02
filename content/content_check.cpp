@@ -418,6 +418,7 @@ static int convert_saves(int argc, char** argv) {
     for (int n = 0; n < 2; ++n) {
         const fs::path card = fs::u8path(argv[3]) / ("card" + std::to_string(n + 1) + ".mcd");
         t[n].card_path = card.u8string();
+        t[n].dw15_path = (fs::u8path(argv[2]) / ("card" + std::to_string(n + 1) + ".mcd")).u8string();
         t[n].record_path = (fs::u8path(argv[3]) / ("card" + std::to_string(n + 1) + ".content.toml")).u8string();
         t[n].read = [card, read](std::vector<uint8_t>* out, std::string* why) {
             std::error_code ec;

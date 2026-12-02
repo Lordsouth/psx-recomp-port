@@ -15,7 +15,10 @@ namespace fs = std::filesystem;
 
 constexpr uint32_t BLOCK = 0x2000, FRAME = 0x80, PAYLOAD = 0xF00;
 constexpr uint32_t COPY[2] = {0x200, 0x1100};      /* the two payload copies in a save's block */
-constexpr uint32_t TITLE_SLOT = 4 + 8;             /* the title's slot label (main_menu.c:3611), 2 characters */
+constexpr uint32_t TITLE_SLOT = 4 + 8;             /* the title's slot label (main_menu.c:3611) */
+/* SAVEGAME_ID_LABEL (USA, main_menu.c:1126-1143): the game's _strncpy copies a label's characters, no padding. */
+const char* const LABELS[16] = {" 0", " 1", " 2", " 3", " 4", " 5", " 6", " 7 ", " 8 ", " 9", "10", "11",
+                                "12", "13", "14", "15"};
 constexpr uint32_t P_TYPE = 0x1B8, P_LEARNED = 0x1BC, P_MOVES = 0x27C, P_TRIGGERS = 0x385, P_PSTAT4 = 0x3ED,
                    P_PSTAT5 = 0x3EE, P_TYPES = 0x40C, P_AMOUNTS = 0x42A, P_NAMES = 0x448, P_SIZE = 0x466,
                    P_SPARE = 0x4E1, P_CHECKSUM = 0x4FC, P_REGS = 0x500, R_ID = 0x1C, R_SIZE = 0x40, N_REGS = 40;
@@ -127,7 +130,7 @@ Converted convert_payload(const uint8_t* src, const Dw15Ids& ids, const std::vec
     const auto place = [&](int v, const char* what, RecordPlace* out) -> int {
         const auto it = ids.find(v);
         if (it == ids.end()) {
-            if (v < 180 || v == 0xFF) return -1;  /* stock (1.5's 114 is Veemon, in ids), or none */
+            if (v != 114 && (v < 180 || v == 0xFF)) return -1;  /* stock (1.5's 114 is Veemon, in ids), or none */
             c.lines.push_back(std::string(what) + ": 1.5 species " + std::to_string(v) +
                               " has no Digimon in the pack: it comes over as Agumon");
             return AGUMON;
@@ -202,7 +205,12 @@ Converted convert_payload(const uint8_t* src, const Dw15Ids& ids, const std::vec
         c.e.raised.push_back(r);
         c.lines.push_back("raised:" + names);
     }
-    if (p[P_SPARE] == 'R' && p[P_SPARE + 1] == 'S' && p[P_SPARE + 2] == 2) {
+    /* Only a block that was current on 1.5 (its hash matches the 1.5 payload): a stale one (saved again without the
+     * roster since) is what dw_roster_saves.c ignores, and hashing it again would bring back an older partner. */
+    const bool rs = p[P_SPARE] == 'R' && p[P_SPARE + 1] == 'S' && p[P_SPARE + 2] == 2;
+    if (rs && u32(src + P_SPARE + 3) != rs_hash(src)) {
+        c.lines.push_back("an old roster partner block, already out of date on 1.5: left as it is");
+    } else if (rs) {
         put32(p + P_SPARE + 3, rs_hash(p));
         c.lines.push_back("the roster partner (species " + std::to_string(p[P_SPARE + 7]) +
                           ") is kept: the stock game brings it back with the roster on");
@@ -356,9 +364,8 @@ Dw15Card dw15_saves_convert(const std::vector<uint8_t>& dw15_card, const std::ve
             uint8_t* b = &out.card[BLOCK * free_frame];
             std::memcpy(b, &dw15_card[BLOCK * frame], BLOCK);
             for (uint32_t at : COPY) std::memcpy(b + at, c.p.data(), PAYLOAD);
-            const int label = to + 1;  /* SAVEGAME_ID_LABEL[slot + 1]: " 1" ... "15" */
-            b[TITLE_SLOT] = (uint8_t)(label < 10 ? ' ' : '1');
-            b[TITLE_SLOT + 1] = (uint8_t)('0' + label % 10);
+            for (const char* l = LABELS[to + 1], *e = l + 4; l < e && *l; ++l)  /* SAVEGAME_ID_LABEL[slot + 1] */
+                b[TITLE_SLOT + (l - LABELS[to + 1])] = (uint8_t)*l;
             uint8_t* f = &out.card[FRAME * free_frame];
             std::memset(f, 0, FRAME);
             put32(f, 0x51);
@@ -403,8 +410,8 @@ std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15T
         }
     }
     for (int n = 0; ok && n < 2; ++n) {
-        const fs::path src = dir / ("card" + std::to_string(n + 1) + ".mcd");
-        if (!fs::exists(src, ec)) continue;
+        const fs::path src = fs::u8path(targets[n].dw15_path);
+        if (targets[n].dw15_path.empty() || !fs::exists(src, ec)) continue;
         const std::string head = "card " + std::to_string(n + 1) + ": ";
         bool read_ok = false;
         const std::string bytes = slurp(src, &read_ok);
@@ -458,10 +465,15 @@ std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15T
             lines.push_back(head + "the marker could not be written (" + why + "): these saves convert again at the "
                             "next start, into the slots they already hold");
     }
-    if (!lines.empty()) {
+    std::string block = "== Digimon World 1.5 save conversion\n";
+    for (const std::string& l : lines) block += l + "\n";
+    bool read_ok = false;
+    const std::string old = slurp(dir / "conversion-report.txt", &read_ok);
+    /* The same lines as last time (a save still waiting for a free slot, say) are not written again. */
+    if (!lines.empty() && !(old.size() >= block.size() && !old.compare(old.size() - block.size(), block.size(), block))) {
         std::ofstream rep(dir / "conversion-report.txt", std::ios::binary | std::ios::app);
-        rep << "== Digimon World 1.5 save conversion\n";
-        for (const std::string& l : lines) rep << l << "\n";
+        rep << block;
+        if (!rep.flush()) lines.push_back("the report " + (dir / "conversion-report.txt").u8string() + " could not be written");
     }
     return lines;
 }

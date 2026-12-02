@@ -2841,7 +2841,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   a save through the field menu, a second start converting nothing and loading again, and the refusal without the
   toggle. [run 2026-12-02: `test_dw15_saves.py` 96 checks; `verify_dw15_saves.py` real-veemon and onto-seed (all four
   stages, slot 2 beside the seed's save, the `.bak` equal to the seed card), gemtech, s197, 68: 70 checks, ports
-  19840-19856.]
+  19840-19856. After the final review's fixes: 107 offline checks (a stale RS block left as it is, a repeated failure
+  not written twice) and 78 in game, 68-roster bringing Gotsumon back from the converted block, ports 19860-19873.]
 ---
 
 ## 4. Mod packages

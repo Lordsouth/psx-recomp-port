@@ -238,6 +238,21 @@ def main():
                   "68: the RS block's hash recomputed, the roster partner kept")
             check(any("moved to the stock roster's bank: 68" in l for l in out), "68: reported")
 
+        # 68 with its RS block already stale on 1.5 (saved again without the roster: money changed): left as it is.
+        st = bytearray(open(fixture("68"), "rb").read())
+        _, blk, pl = saves(st)[0]
+        pl = bytearray(pl)
+        old_hash = struct.unpack_from("<I", pl, 0x4E4)[0]
+        struct.pack_into("<i", pl, 0x1B4, 4321)
+        put_payload(st, blk, pl)
+        c = Case(a, tmp, "68-stale", bytes(st))
+        out = c.run()
+        e, p = check_save(a, "68-stale", c.card(), 0, c.record(), "")
+        if p:
+            check(struct.unpack_from("<I", p, 0x4E4)[0] == old_hash and rs_hash(p) != old_hash and
+                  any("an old roster partner block, already out of date on 1.5: left as it is" in l for l in out),
+                  "68-stale: a stale RS block keeps its old hash (the roster ignores it), reported")
+
         # Synthetic: 114 in pstat 4 and a registration, an unconverted partner (217), copy 0 broken.
         syn = bytearray(open(fixture("182"), "rb").read())
         _, blk, pl = saves(syn)[0]
@@ -280,6 +295,10 @@ def main():
         out = c.run()
         check(any("the stock card has no free slot" in l for l in out) and c.card() == full and
               not os.path.exists(c.marker_path) and not os.path.exists(c.record_path), "a full card: skipped, untouched")
+        again = c.run()
+        rep = open(os.path.join(c.dir, "dw15", "conversion-report.txt"), encoding="utf-8").read()
+        check(again == out and rep.count("== Digimon World 1.5 save conversion") == 1,
+              "a full card again: said again, but not written to the report twice")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("RESULT: %s" % ("PASS" if not fails else "FAIL %d" % len(fails)), flush=True)
