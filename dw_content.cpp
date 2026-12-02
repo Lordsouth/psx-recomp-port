@@ -59,6 +59,15 @@ extern "C" {
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 extern "C" int dw_roster_write_rows(void);  /* dw_roster.c: 1 when the roster's patches applied and its rows went in */
 extern "C" int dw_roster_active(void);      /* dw_roster.c: the roster's patches applied, so its save hooks run */
@@ -807,6 +816,71 @@ void ensure_filled(bool at_heap) {
     }
 }
 
+/* Digimon World 1.5 retired (Part 6 Phase B). A state.toml that still enables its feature dw.1_5/dw15 (the runtime
+ * keeps that selection dormant and writes it back whenever it saves) turns the 1.5 Digimon toggle on once, for the next start,
+ * whose pack build converts the player's 1.5 saves. The marker mods/dw15-retired.txt makes it once: a player who
+ * unticks the toggle afterwards keeps it off. The runtime reads <the executable's folder>/mods (main.cpp
+ * exe_dir_from_argv); activation runs on the main thread (start_mod_session), where the in-game menu edits the
+ * selection too (psx_mod_feature_enable, psx_mod_save_selection: main thread). Any failure is logged and changes
+ * nothing. */
+constexpr const char* DW15_RETIRED =
+    "Digimon World 1.5 has retired; its Digimon are now the 1.5 Digimon toggle, turned on for your next start, which "
+    "converts your 1.5 saves";
+bool g_retired_osd;  /* shown at the next VBlank: the on-screen message's time starts when it is pushed */
+
+fs::path mods_root() {
+#ifdef _WIN32
+    wchar_t self[32768];
+    const DWORD n = GetModuleFileNameW(nullptr, self, 32768);
+    return n && n < 32768 ? fs::path(std::wstring(self, n)).parent_path() / "mods" : fs::path();
+#else
+    std::error_code ec;
+    const fs::path exe = fs::read_symlink("/proc/self/exe", ec);
+    return ec ? fs::path() : exe.parent_path() / "mods";
+#endif
+}
+
+/* state.toml's [[feature]] package/feature is enabled (absent: no). Throws when the file cannot be read. */
+bool state_enables(const fs::path& state, const std::string& package, const std::string& feature) {
+    std::ifstream in(state, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot open it");
+    std::istringstream is(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    const ContentValue st = toml::parse<toml::discard_comments, std::map, std::vector>(is, "state.toml");
+    if (!st.contains("feature")) return false;
+    for (const ContentValue& f : toml::find(st, "feature").as_array())
+        if (toml::find_or<std::string>(f, "package_id", "") == package && toml::find_or<std::string>(f, "id", "") == feature)
+            return toml::find_or<bool>(f, "enabled", false);
+    return false;
+}
+
+void retire_dw15() {
+    const fs::path root = mods_root();
+    const fs::path state = root / "state.toml", marker = root / "dw15-retired.txt";
+    std::error_code ec;
+    if (root.empty() || fs::exists(marker, ec) || !fs::exists(state, ec)) return;
+    try {
+        if (!state_enables(state, "dw.1_5", "dw15") || state_enables(state, "dw.dw15digimon", "dw15-digimon")) return;
+    } catch (const std::exception& e) {
+        plan_log(std::string("1.5 retired: state.toml not read, nothing changed: ") + e.what());
+        return;
+    }
+    const bool on = psx_mod_feature_enable("dw.dw15digimon", "dw15-digimon", 1);
+    bool saved = on && psx_mod_save_selection();
+    try {  /* saved, and the file says so (a netplay match's selection is never written) */
+        saved = saved && state_enables(state, "dw.dw15digimon", "dw15-digimon");
+    } catch (const std::exception&) {
+        saved = false;
+    }
+    if (!saved) {
+        if (on) psx_mod_feature_enable("dw.dw15digimon", "dw15-digimon", 0);
+        plan_log("1.5 retired: the 1.5 Digimon toggle could not be turned on and saved, nothing changed");
+        return;
+    }
+    std::ofstream(marker, std::ios::binary) << DW15_RETIRED << '\n';
+    plan_log(DW15_RETIRED);
+    g_retired_osd = true;
+}
+
 void content_activate() {
     {
         std::lock_guard<std::mutex> art_lock(g_art_mu);
@@ -837,6 +911,7 @@ void content_activate() {
         std::lock_guard<std::mutex> bind_lock(g_bind_mu);
         g_bind_text.clear();
     }
+    retire_dw15();
     const uint32_t block = psx_mod_alloc_guest_memory(CONTENT_ARENA_SIZE, 16);
     if (block != CONTENT_ARENA_BASE) {
         char b[160];
@@ -1210,6 +1285,10 @@ void convert_dw15_saves() {
 }
 
 void content_vblank() {
+    if (g_retired_osd) {  /* the whole text is in the log and mods/dw15-retired.txt: the screen holds 64 characters */
+        g_retired_osd = false;
+        host_osd_push("1.5 retired: 1.5 Digimon toggle on for your next start", 10000);
+    }
     if (!g_active) return;
     if (!g_saves_converted) convert_dw15_saves();
     if (!g_filled) {

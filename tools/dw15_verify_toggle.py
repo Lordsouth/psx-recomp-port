@@ -279,3 +279,97 @@ def dup_id(a):
         return r.finish("dup_id")
     finally:
         cleanup()
+
+
+RETIRED = ("Digimon World 1.5 has retired; its Digimon are now the 1.5 Digimon toggle, turned on for your next start, "
+           "which converts your 1.5 saves")
+TOGGLE = ("dw.dw15digimon", "dw15-digimon")
+
+
+def features(path, whole=False):
+    """{(package_id, id): enabled} of a state.toml; whole: {(package_id, id): its whole [[feature]] table}."""
+    import tomllib
+    with open(path, "rb") as f:
+        return {(x["package_id"], x["id"]): x if whole else x["enabled"] for x in tomllib.load(f).get("feature", [])}
+
+
+def retired(a):
+    """A returning 1.5 player (state.toml enabling the retired dw.1_5/dw15) gets the toggle once (dw_content.cpp)."""
+    from verify_dw15_saves import converted, fixture
+    mods = os.path.join(a.build, "mods")
+    state, marker = os.path.join(mods, "state.toml"), os.path.join(mods, "dw15-retired.txt")
+    real = open(state, "rb").read()                    # the owner's real 1.5-player state: case 1's input
+    body = lambda b: b.decode("utf-8").replace("\r\n", "\n").split("\n", 1)[1]   # Run writes format_version + this
+    had = open(marker, "rb").read() if os.path.exists(marker) else None
+    fails = []
+
+    def check(cond, msg):
+        print(("PASS " if cond else "FAIL ") + msg, flush=True)
+        if not cond:
+            fails.append(msg)
+        return cond
+
+    def start(name, text, **kw):
+        r = launch(a, name, text, **kw)
+        r.g.shutdown()                                 # the migration runs at activation, before the debug server
+        return open(r.log, encoding="utf-8", errors="replace").read()
+
+    try:
+        if had is not None:
+            os.remove(marker)
+        # 1. The real state, a 1.5 card beside the cards, no marker.
+        cards = os.path.join(a.build, "verify_content", "retired_cards")
+        shutil.rmtree(cards, ignore_errors=True)
+        os.makedirs(os.path.join(cards, "dw15"))
+        shutil.copy(fixture("real-veemon"), os.path.join(cards, "dw15", "card1.mcd"))
+        before = features(state, whole=True)
+        log = start("retired_1", body(real), cards=cards)
+        check("mod selection kept but inactive: dw.1_5" in log, "1: the runtime keeps dw.1_5 dormant")
+        check(RETIRED in log, "1: the log has the message")
+        after = features(state, whole=True)
+        on = after.get(TOGGLE, {}).get("enabled")
+        check(on is True, "1: state.toml enables %s/%s (%s)" % (TOGGLE + (on,)))
+        check(after.get(("dw.1_5", "dw15"), {}).get("enabled") is True,
+              "1: the dormant dw.1_5/dw15 entry is still there, enabled")
+        changed = {k: (before.get(k), after.get(k)) for k in set(before) | set(after)
+                   if k != TOGGLE and before.get(k) != after.get(k)}
+        check(not changed, "1: every other feature as it was, options included (%s)" % changed)
+        check(os.path.exists(marker) and open(marker, encoding="utf-8").read().strip() == RETIRED,
+              "1: the marker holds the message")
+        next_port(a)
+        r = Run(a, "retired_2", body(open(state, "rb").read()), cards=cards, boot_timeout=BOOT)
+        try:
+            n = dw15_listed(r.report())
+            check(n == N_DW15, "1, start 2: the pack built, listed with %d Digimon (%s)" % (N_DW15, n))
+            lines = converted(r)
+            print("CONVERTED\n  " + "\n  ".join(lines), flush=True)
+            check("card 1: 1.5 slot 1 -> stock slot 1" in lines, "1, start 2: the pack built, the Veemon save converted")
+        except Exception as e:
+            check(False, "1, start 2: exception %r" % (e,))
+        finally:
+            r.g.shutdown()
+        check(RETIRED not in open(r.log, encoding="utf-8", errors="replace").read(), "1, start 2: no message again")
+        # 2. The toggle explicitly off, the marker there: it stays off.
+        open(marker, "w", encoding="utf-8").write(RETIRED + "\n")
+        mark = open(marker, "rb").read()
+        log = start("retired_2_off", body(real) + TOGGLE_OFF)
+        check(RETIRED not in log, "2: no message")
+        check(features(state).get(TOGGLE) is False, "2: the toggle stays off (%s)" % features(state).get(TOGGLE))
+        check(open(marker, "rb").read() == mark, "2: the marker as it was")
+        os.remove(marker)
+        # 3. No dw.1_5, no marker: nothing written.
+        log = start("retired_3", "")
+        want = ("format_version = 2\n").replace("\n", os.linesep).encode()   # as Run writes it
+        check(RETIRED not in log, "3: no message")
+        check(open(state, "rb").read() == want, "3: state.toml as written before the start")
+        check(not os.path.exists(marker), "3: no marker")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    finally:
+        open(state, "wb").write(real)
+        if had is not None:
+            open(marker, "wb").write(had)
+        elif os.path.exists(marker):
+            os.remove(marker)
+    print("RESULT retired: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
+    return 1 if fails else 0
