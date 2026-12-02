@@ -26,8 +26,7 @@
           with room pays (bag read from guest memory, flag set, paid box in the script that ran); the one after
           pays nothing. Saves on the glade and keeps that card: `off --card reward` loads it on the stock game
           with the flag and the items still on it
-    --dw15 runs a mode on Digimon World 1.5, where the glade runs its 1.5 edition
-    --with-factory also ticks the Abandoned Factory (factory-15 on 1.5), so both new maps are on
+    --with-factory also ticks the Abandoned Factory, so both new maps are on
     measure (glade) a real fight: the partner evolved and set to --stats, then nothing
           poked but --heal. Presses only the finisher button. Prints how it went, judges nothing
 
@@ -38,7 +37,7 @@
     py -3.12 tools/verify_newmap.py off --map glade --card glade
     py -3.12 tools/verify_newmap.py off --map glade --card host
     py -3.12 tools/verify_newmap.py fight --map glade --seed <card dir> [--wide]
-    py -3.12 tools/verify_newmap.py reward --map glade --seed <card dir> [--dw15]
+    py -3.12 tools/verify_newmap.py reward --map glade --seed <card dir>
     py -3.12 tools/verify_newmap.py off --map glade --card reward
 
 The seed is any card dir whose slot 1 holds a Digimon World file; a never-saved
@@ -84,8 +83,6 @@ DROPS = ('\n[[package]]\nid = "dw.vanilla.trainer"\nversion = "1.0.0"\n\n'
          '[[feature]]\npackage_id = "dw.vanilla.trainer"\nid = "guaranteed-drops"\nenabled = true\n')
 FACTORY = ('\n[[package]]\nid = "dw.newmaps.factory"\nversion = "1.0.0"\n\n'
            '[[feature]]\npackage_id = "dw.newmaps.factory"\nid = "factory"\nenabled = true\n')
-DW15 = ('\n[[package]]\nid = "dw.1_5"\nversion = "1.0.0"\n\n'
-        '[[feature]]\npackage_id = "dw.1_5"\nid = "dw15"\nenabled = true\n')
 MAPS = {
     # spawn 0, then the legs from anywhere inside to the map's warp strip
     "spike": dict(package="dw.newmaps.spike", feature="spike", file="MGEN17",
@@ -105,9 +102,7 @@ def main():
     ap.add_argument("--no-end-fix", action="store_true", help="fight: with Battle End Freeze Fix off, so --brains freezes as stock does")
     ap.add_argument("--drops", action="store_true", help="fight: with Guaranteed Drops on, so the box has a drop message first")
     ap.add_argument("--wide", action="store_true", help="fight: at 21:9, with the Expanded Roster on")
-    ap.add_argument("--dw15", action="store_true",
-                    help="on Digimon World 1.5: the map runs its 1.5 edition, glade-15; cards live in dw15/")
-    ap.add_argument("--with-factory", action="store_true", help="the Abandoned Factory ticked too (factory-15 on 1.5)")
+    ap.add_argument("--with-factory", action="store_true", help="the Abandoned Factory ticked too")
     ap.add_argument("--card", choices=("glade", "host", "reward"), default="glade", help="off: which saved card to load")
     ap.add_argument("--map", choices=sorted(MAPS), default="glade")
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
@@ -139,8 +134,8 @@ def main():
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write("format_version = 2\n" if a.mode == "off" else STATE % (mp["package"], mp["package"], mp["feature"])
                  + (WIDE if a.wide else "") + (NO_END_FIX if a.no_end_fix else "") + (DROPS if a.drops else "")
-                 + (FACTORY if a.with_factory else "") + (DW15 if a.dw15 else ""))
-    card_dir = os.path.join(cards, "dw15") if a.dw15 else cards     # 1.5 keeps its own cards (dw_dw15.c)
+                 + (FACTORY if a.with_factory else ""))
+    card_dir = cards
     if a.mode == "off":                                # a copy of the card that save was left on
         shutil.rmtree(cards, ignore_errors=True)
         shutil.copytree(os.path.join(out, "cards_" + a.card), cards)

@@ -37,8 +37,6 @@
                pending_paid: a paid request still waiting (pstat 92 = 3 with a pick, game time stopped so the hook
                  holds): his talk says so and ends, sends no request 1 and shows no box; his script's end restarts game
                  time and the pick evolves.
-               own_line (1.5): the card's Rookie buys 1.5's first own Champion (id 180+) through the picker and gets
-                 exactly what the natural evolution from the same start gives.
                sukamon_backup: pstat 5, the backups and the virus bar poisoned first; bought Sukamon from the Rookie,
                  the backups are the Rookie and its stats, the bar 0; cured as partner.c:1154 does (target pstat 5,
                  partner state 13), it is that Rookie with EVL_scaleBaseStats' stats from those backups.
@@ -54,12 +52,11 @@
                           the bought species starts (partner state 13) within 10 frames of the script ending.
     evofix_off            HAS_USED_EVOITEM set as an evolution item leaves it, then the purchase: it gets its gains; then
                           an evolution started as natural evolution starts it gets its gains too. evo-item-fix is unticked
-                          (stock and --roster; on --dw15 it does not exist, dw15 makes its own write).
+                          (stock and --roster).
     largest_targets       the largest-MMD species of each level 2..5 the setup sells (build/tables/species.csv),
                           each started as natural evolution starts one (dw_market.c drops a pick the partner may not
                           buy): each scene completes and every model stays loaded; logs the heap.
-    --roster also ticks the Expanded Roster. --dw15 runs on Digimon World 1.5 (cards in dw15/), where market-15 runs
-    in the market's place (and roster-15 for --roster). --with-factory ticks the Abandoned Factory too.
+    --roster also ticks the Expanded Roster. --with-factory ticks the Abandoned Factory too.
 
     The route (Task 3), on a fresh sandbox card:
     walk   warp to the hideout's host (GCAN07) and walk through the rock fall. On each of BMHD1..BMHD4: the row is
@@ -80,7 +77,7 @@
     py -3.12 -I tools/verify_market.py measure --seed <card dir> [--stats ...] [--heal N]
     py -3.12 -I tools/verify_market.py market --seed <card dir> [--case C] [--port N] [--roster]
     py -3.12 -I tools/verify_market.py item_ultimates --seed <card dir> --species 64|65|63 [--port N]
-    py -3.12 -I tools/verify_market.py spike --seed <card dir> [--port N] [--roster] [--dw15]
+    py -3.12 -I tools/verify_market.py spike --seed <card dir> [--port N] [--roster]
     py -3.12 -I tools/verify_market.py walk|saves|off --seed <card dir> [--port N] [--wide]
 
 The seed is any card dir whose slot 1 holds a Digimon World file. It writes build/mods/state.toml. Verdicts are
@@ -111,23 +108,20 @@ MAPHEAD_SCRIPT_PTR, SCRIPT_OFFSET_PTR = 0x80134FAC, 0x80134FB0   # the buffers b
 TABLE_GAP = 0x61A8                                               # MAPHEAD's buffer: the table follows it
 SPIKE = ("market", "spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets")
 ROUTE = ("walk", "saves", "off", "fights", "boss", "measure", "item_ultimates")
-CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "pending_paid", "own_line", "sukamon_backup")
+CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "pending_paid", "sukamon_backup")
 GAMETIME_RUNNING = 0x80134E20               # i8 IS_GAMETIME_RUNNING: 0 holds dw_market.c's hook (stopGameTime)
-ROSTER15_GATE = (0x801F0D44, 0x1020000D)    # roster-15's setDigimonRaised word, live (dw_market.c ROSTER15_*)
 SEQ_FONT, SEQ_TRACK, PREDEFINED = 0x80134D96, 0x80134D98, 0x80134E84   # CURRENT_SEQ_FONT, _TRACK (i16); IS_PREDEFINED_BATTLE
 MAP_SCRIPT_BUFFER = 0x801B9ED8              # the screen's DG script, 0x4000 B (docs/GAME.md 4.1)
 TEXT_LINES = (0x801BE174, 0x540)            # TEXTBOX_LINES_BUFFER: the boxes' rows, 64 B each
-GAINS = {"stock": 0x8012B2D0, "roster": ARENA + OFF_EVO_GAINS, "dw15": 0x8008BA20,     # EVOLUTION_STATS_GAINS, 14 B
-         "dw15_roster": 0x8008BA20}
+GAINS = {"stock": 0x8012B2D0, "roster": ARENA + OFF_EVO_GAINS}     # EVOLUTION_STATS_GAINS, 14 B
 ROSTER_DETECT, ROSTER_DETECT_WORD = 0x8011D364, 0x80133EDC   # dw_roster.c's gate (ROSTER_DETECT_VADDR): MMD_NAMES[114], which only the roster rewrites
 BASE, PARA = 0x801557E0, 0x80138460         # PARTNER_ENTITY's Stats.base (off def speed brain, +0x10 hp, +0x12 mp); PARA
 EVOITEM, PARTNER_STATE, TAMER_STATE = 0x80134E52, 0x80134C5B, 0x80134C91
 TAMER_LEVEL, SYNC_BIT = TAMER + 0x38, 0x80134E30   # TAMER_ENTITY.tamerLevel; SOME_SCRIPT_SYNC_BIT
 EVL_SITE, EVL_STOCK, EVL_FIXED = next(w for i, _n, _d, w in BUGFIXES if i == "evo-item-fix")[0][1:4]
 EVL_BRANCH = 0x10430002                     # beq v0,v1,+2 just before the site: EVL_REL.BIN is resident (verify_bugfixes.py)
-EVO_PATHS = {"stock": (0x8012B66C, 62, 11, 5, "<6b"), "roster": (ARENA + OFF_EVO_PATHS, 180, 11, 5, "<6b"),
-             "dw15": (0x8008CF20, 254, 24, 10, "<7h"), "dw15_roster": (0x8008CF20, 254, 24, 10, "<7h")}
-# EVOLUTION_PATHS: base, rows, row bytes, the targets' offset and format, read [type - 1] (1.5: docs/INTERNALS.md 4.4)
+EVO_PATHS = {"stock": (0x8012B66C, 62, 11, 5, "<6b"), "roster": (ARENA + OFF_EVO_PATHS, 180, 11, 5, "<6b")}
+# EVOLUTION_PATHS: base, rows, row bytes, the targets' offset and format, read [type - 1]
 ITEM_PARA = 0x801269DC                      # 32 B per item, name first
 VIRUS, SUKA_BACKUP = PARA + 0x1E, PARA + 0x76   # PARTNER_PARA.virusBar; sukaBackupHP, MP, Off, Def, Speed, Brain
 FILLER = 10                                 # a bag item no price names: a purchase leaves it be
@@ -150,12 +144,9 @@ class Spike:
         self.a, self.g, self.f, self.check, self.shot, self.spec, self.heap, self.vec = a, g, f, check, shot, spec, heap, vec
         self.assets = assets
         self.boss = spec["cast"][0]
-        if a.dw15:
-            self.setup = "dw15_roster" if struct.unpack("<I", g.d.read(ROSTER15_GATE[0], 4))[0] == ROSTER15_GATE[1] else "dw15"
-        else:
-            self.setup = "roster" if struct.unpack("<I", self.g.d.read(ROSTER_DETECT, 4))[0] == ROSTER_DETECT_WORD \
-                else "stock"
-        check(self.setup == ("dw15" if a.dw15 else "stock" if not a.roster else "roster") + ("_roster" if a.dw15 and a.roster else ""),
+        self.setup = "roster" if struct.unpack("<I", self.g.d.read(ROSTER_DETECT, 4))[0] == ROSTER_DETECT_WORD \
+            else "stock"
+        check(self.setup == ("stock" if not a.roster else "roster"),
               "the running setup is %s (gains table %#x)" % (self.setup, GAINS[self.setup]))
 
     # ---- memory
@@ -192,9 +183,8 @@ class Spike:
         return list(struct.unpack("<2h", self.g.d.read(BASE + 0x10, 4))) + list(o)
 
     def evl_row(self, t):
-        """The gains row EVL_applyEvolution reads for target t. 1.5 sends it through 0x801F9B00: targets 66-179 read row
-        3 (Agumon's), so roster-15's own rows there go unread, whatever starts the evolution."""
-        return 3 if self.setup.startswith("dw15") and 66 <= t < 180 else t
+        """The gains row EVL_applyEvolution reads for target t."""
+        return t
 
     def gains(self, t):
         return struct.unpack("<7h", self.g.d.read(GAINS[self.setup] + 14 * self.evl_row(t), 14))
@@ -488,7 +478,7 @@ class Spike:
         self.check(all(len(q) == 3 for q in pages[:-1]) and len(pages[-1]) == (n % 3 or 3) and page == pages[0],
                    "page_wrap: full pages, then %d on the last; More past it shows page 1 %s" % (len(pages[-1]), page))
         base, nrows, size, at, fmt = EVO_PATHS[self.setup]
-        lv = lambda t: self.level(t) if 0 < t < (0xFF if self.setup.startswith("dw15") else 180) else 0
+        lv = lambda t: self.level(t) if 0 < t < 180 else 0
         natural = sorted({t for s_ in range(1, nrows + 1) if lv(s_) == level and s_ in self.lst(level)
                           for t in struct.unpack(fmt, self.g.d.read(base + (s_ - 1) * size + at, struct.calcsize(fmt)))
                           if lv(t) == level + 1})
@@ -620,41 +610,6 @@ class Spike:
                    "purse and bag as before" % (self.spec["lines"].get("busy"), box, self.pstat(93)))
         self.evolved(pick)
 
-    def own_line(self):
-        """1.5 only: the card's Rookie buys the first of 1.5's own Champions (id 180 and up) through the picker, and
-        comes out exactly as the same evolution started the natural way (from the same savestate) does, and as the
-        formula against the row 1.5's EVL reads."""
-        if not self.setup.startswith("dw15"):
-            print("SKIP own_line: 1.5 only", flush=True)
-            return
-        level, lst = self.level(self.cur()), self.lst(self.level(self.cur()) + 1)
-        own = next(t for t in lst if t >= 180)
-        self.force(own)
-        natural = self.stats()
-        self.g.savestate("load", 1)
-        self.g.settle()
-        self.g.advance(60)
-        self.stock_up(level)
-        self.to_picker(level)
-        i = lst.index(own)
-        for _ in range(i // 3):
-            self.choose(len(self.page()))
-            self.at_page()
-        nm, r = self.name(own), self.rows([self.name(own)])
-        row = self.g.d.read(TEXT_LINES[0] + 64 * r, 64).rstrip(b"\0") if r is not None else None
-        # the row is the name and nothing else but the entry's line end (0x0D), which the buffer keeps
-        self.check(re.fullmatch(rb"[A-Za-z][A-Za-z0-9 .-]*", nm) is not None and row in (nm, nm + b"\r"),
-                   "own_line: the picker's row for %d reads %r, its name in 1.5's DIGIMON_DATA (07 from pstat %d); "
-                   "screenshot %s" % (own, row, self.spec["name_pstat"] + i % 3, self.shot("own_line_page_%d" % own)))
-        target = self.page()[i % 3]
-        self.choose(i % 3)
-        before = dict(stats=self.stats(), gains=self.gains(target), cur=self.cur())
-        self.confirm(target, 0, wait=False)
-        self.evolved(target)
-        self.gains_arrived(target, before)
-        self.check(target == own and self.stats() == natural, "own_line: bought %d (1.5's own) through the picker, %s, "
-                   "as the natural evolution from the same start gives %s" % (target, self.stats(), natural))
-
     def sukamon_backup(self):
         rookie, pre = self.cur(), self.stats()
         self.check(self.level(rookie) == 3 and 0x27 in self.lst(4), "the card's Rookie %d, and Sukamon is sold" % rookie)
@@ -734,12 +689,12 @@ class Spike:
 
     def evofix_off(self):
         self.check(self.level(self.cur()) <= 4, "the partner %d can buy" % self.cur())
-        print("EVOFIX evo-item-fix %s" % ("is 1.5's own write (dw15)" if self.a.dw15 else "unticked"), flush=True)
+        print("EVOFIX evo-item-fix unticked", flush=True)
         evl = []
         target, before = self.buy(before_confirm=lambda: self.g.d.write_bytes(b"\x01", EVOITEM), evl=evl)
-        want = EVL_FIXED if self.a.dw15 else EVL_STOCK          # 1.5 makes the fix's write itself
+        want = EVL_STOCK
         self.check(bool(evl) and set(evl) == {want}, "EVL_REL.BIN %#x held %s while resident (%s expected): the fix is %s"
-                   % (EVL_SITE, sorted({"%08X" % w for w in evl}), "%08X" % want, "on (1.5)" if self.a.dw15 else "off"))
+                   % (EVL_SITE, sorted({"%08X" % w for w in evl}), "%08X" % want, "off"))
         self.gains_arrived(target, before)
         # then an evolution started the way natural evolution starts it (tickConditions' tail), into an Ultimate
         nxt = self.lst(self.level(self.cur()) + 1)[0]
@@ -1203,7 +1158,6 @@ def main():
     ap.add_argument("--case", choices=CASES, action="append", help="market: these cases only")
     ap.add_argument("--species", type=int, default=64, help="item_ultimates: 64, 65 or 63")
     ap.add_argument("--roster", action="store_true", help="the Expanded Roster ticked too")
-    ap.add_argument("--dw15", action="store_true", help="on Digimon World 1.5 (market-15 runs)")
     ap.add_argument("--with-factory", action="store_true", help="the Abandoned Factory ticked too")
     ap.add_argument("--renderer", choices=("opengl", "software"), default="opengl",
                     help="the launcher's two renderers (game.toml offers no Vulkan): OpenGL headless, or Software")
@@ -1214,11 +1168,11 @@ def main():
     a = ap.parse_args()
     out = os.path.join(a.build, "newmap_market")
     cards = os.path.join(out, "cards")
-    card_dir = os.path.join(cards, "dw15") if a.dw15 else cards
+    card_dir = cards
     os.makedirs(out, exist_ok=True)
     src = os.path.join(root, "mods", "preloaded", "packages", PACKAGE, "1.0.0")
     pkg = os.path.join(a.build, "mods", "bundled", PACKAGE, "1.0.0")
-    tags = "".join(" --" + t.replace("_", "-") for t in ("roster", "dw15", "wide", "with_factory", "smooth60") if getattr(a, t)) \
+    tags = "".join(" --" + t.replace("_", "-") for t in ("roster", "wide", "with_factory", "smooth60") if getattr(a, t)) \
         + ("" if a.renderer == "opengl" else " --renderer " + a.renderer)
     fails = []
 
@@ -1257,10 +1211,10 @@ def main():
     if not os.path.exists(os.path.join(card_dir, "card1.mcd")):
         print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
         return 2
-    evofix_off = a.mode == "evofix_off" and not a.dw15
+    evofix_off = a.mode == "evofix_off"
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write("format_version = 2\n" + ("" if a.mode == "off" else PKG(PACKAGE, FEATURE))
-                 + (PKG("dw.vanilla.roster", "roster") if a.roster else "") + (PKG("dw.1_5", "dw15") if a.dw15 else "")
+                 + (PKG("dw.vanilla.roster", "roster") if a.roster else "")
                  + (PKG("dw.newmaps.factory", "factory") if a.with_factory else "")
                  + (PKG("dw.vanilla.qol", "evo-item-fix").replace("enabled = true", "enabled = false") if evofix_off else "")
                  + (PKG("dw.vanilla.qol", "save-anywhere") if a.mode in ("saves", "item_ultimates") else "")
@@ -1274,7 +1228,7 @@ def main():
                     memcard_dir=cards, extra_args=view, log_path=log_path)
     shot = lambda n: (g.artifact_shot(os.path.join(out, "%s_%s.png" % (a.mode, n))),
                       os.path.join(out, "%s_%s.png" % (a.mode, n)))[1]
-    f = Field(g, check, shot, a.dw15)
+    f = Field(g, check, shot)
     room = spec["screens"][4]
 
     def heap(when):

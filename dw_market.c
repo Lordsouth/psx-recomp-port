@@ -19,8 +19,8 @@
  * the script checked the same list before it paid, so it should never count). A Sukamon gets the virus-bar path's
  * backups, the bar included. While request 3 waits, his talk refuses to start another (the script tests 92 first).
  *
- * Stock and Digimon World 1.5 (which moved DIGIMON_DATA, so the level lui/addiu tells them apart; on stock it points at
- * the content system's arena copy, docs/INTERNALS.md 3.6) each have their own bound and deny list, generated from each disc; on 1.5 the deny list also depends on whether roster-15 is live.
+ * The bound and deny list are generated from the player's disc; the level lui/addiu points at DIGIMON_DATA, or at the
+ * content system's arena copy of it (docs/INTERNALS.md 3.6).
  *
  * Every value lives in guest memory (pstats; the page is found from pstat 95), so savestates and rewind have nothing
  * to do. Entry hooks are selected by the plan, so this is inert with the feature off.
@@ -64,9 +64,6 @@
 #define ROSTER_DETECT_WORD 0x80133EDCu /* this while the roster is on (gen_market.py asserts both) */
 #define STOCK_LEVEL_BASE  0x8012CED1u /* &DIGIMON_DATA[0].level on stock, */
 #define CORE_LEVEL_BASE   (CONTENT_ARENA_BASE + CONTENT_OFF_DIGIMON_DATA + DD_LEVEL) /* ... in dw.core's arena copy */
-#define DW15_LEVEL_BASE   0x801F431Du /* ... and on Digimon World 1.5, which moved the table (gen_market.py asserts it) */
-#define ROSTER15_GATE     0x801F0D44u /* a word of 1.5's setDigimonRaised: roster-15's rewrite makes it ROSTER15_LIVE */
-#define ROSTER15_LIVE     0x1020000Du /* (tools/gen_roster_dw15.py SET_NEW[1]; gen_market.py asserts both) */
 
 #define CURRENT_SCREEN    0x80134DA8u
 #define P_PREDEFINED 0xFA             /* 1: the next fight is predefined (docs/GAME.md 6.1) */
@@ -74,14 +71,14 @@
 
 #define SUKAMON 0x27
 #define N_SPECIES 0xB4                /* stock's loadMMD rejects type >= 0xB4, and the roster grows its tables to it */
-#define MAX_ID 0xFF                   /* a pick is a byte pstat and 0xFF ends a page: 1.5 sells up to 254 */
+#define MAX_ID 0xFF                   /* a pick is a byte pstat and 0xFF ends a page */
 #define DD_STRIDE 0x34u
 #define DD_LEVEL 0x1Du
 
 static uint8_t pstat(int n) { return psx_mod_read_byte(PSTATS + (uint32_t)n); }
 static void set_pstat(int n, uint8_t v) { psx_mod_write_byte(PSTATS + (uint32_t)n, v); }
 
-/* &DIGIMON_DATA[0].level as tickConditions loads it: 0x8012CED1 on stock, 0x801F431D on 1.5, which moved the table.
+/* &DIGIMON_DATA[0].level as tickConditions loads it: 0x8012CED1 on stock.
  * 0 if the code there is not that lui/addiu pair. */
 static uint32_t level_base(void) {
     const uint32_t hi = psx_mod_read_word(LEVEL_LUI), lo = psx_mod_read_word(LEVEL_LUI + 4);
@@ -99,20 +96,15 @@ static int has(const uint8_t* ids, int n, uint32_t s) {
 
 /* The species a partner at the level below may become: DIGIMON_DATA level == `level`, in id order, s >= 1, below the
  * running setup's partner-table bound (stock: MARKET_STOCK_BOUND with the roster off, plus k_market_allow, every id
- * below 0xB4 with its relocation live; 1.5: MARKET_DW15_BOUND, its own lines at 180-240 included) and not in the edition's deny list (no gains row, missing anims, a
- * move off every EFE list; on 1.5 also a raised flag on a trigger its scripts use). The partner's own species is a
+ * below 0xB4 with its relocation live) and not in the deny list (no gains row, missing anims, a
+ * move off every EFE list). The partner's own species is a
  * level below, so it is never in it. Nothing on an executable that is neither. Returns how many, at most `max`. */
 static int next_level_list(uint8_t level, uint8_t* out, int max) {
     const uint32_t lv = level_base();
     int ndeny = sizeof k_market_deny_stock, n = 0;
     const uint8_t* deny = k_market_deny_stock;
     uint32_t bound = psx_mod_read_word(ROSTER_DETECT) == ROSTER_DETECT_WORD ? N_SPECIES : MARKET_STOCK_BOUND;
-    if (lv == DW15_LEVEL_BASE) {
-        const int r15 = psx_mod_read_word(ROSTER15_GATE) == ROSTER15_LIVE;
-        deny = r15 ? k_market_deny_dw15_roster : k_market_deny_dw15;
-        ndeny = r15 ? (int)sizeof k_market_deny_dw15_roster : (int)sizeof k_market_deny_dw15;
-        bound = MARKET_DW15_BOUND;
-    } else if (lv != STOCK_LEVEL_BASE && lv != CORE_LEVEL_BASE)
+    if (lv != STOCK_LEVEL_BASE && lv != CORE_LEVEL_BASE)
         return 0;
     for (uint32_t s = 1; s < MAX_ID && n < max; s++)
         if ((s < bound || has(k_market_allow, sizeof k_market_allow, s)) && !has(deny, ndeny, s)
@@ -121,11 +113,10 @@ static int next_level_list(uint8_t level, uint8_t* out, int max) {
     return n;
 }
 
-/* The partner's level. On 1.5 its own lines sit at 180 and up (ExVeemon, Guilmon, Renamon ...: DIGIMON_DATA holds 384
- * there), so a partner up to 0xFF buys too; past it pstat 5, Sukamon's backup, could not hold its id. */
+/* The partner's level; 0 for a type past the stock table. */
 static uint8_t partner_level(void) {
     const uint32_t lv = level_base(), cur = psx_mod_read_word(PARTNER_TYPE);
-    return lv && cur < (lv == DW15_LEVEL_BASE ? 0x100u : N_SPECIES) ? psx_mod_read_byte(lv + cur * DD_STRIDE) : 0;
+    return lv && cur < N_SPECIES ? psx_mod_read_byte(lv + cur * DD_STRIDE) : 0;
 }
 
 static void put_page(const uint8_t* list, int n, int first) {

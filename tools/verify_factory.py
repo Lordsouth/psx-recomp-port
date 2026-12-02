@@ -25,10 +25,8 @@
            reward_bag_full: with one free slot in the bag a win leaves the bag exactly as it was and trigger 629 clear.
            First win, the slots freed: one of each reward item added, 629 set, the bits paid. Second win: the bag
            unchanged, the bits paid, 629 still set.
-           The paid box's line is read from the script the game ran on AFAC4: it names Metalbanana, or Glimpup Gem
-           on 1.5 (item 127 there).
-    --dw15 runs a mode on Digimon World 1.5: the factory runs its 1.5 edition, factory-15, by itself; cards live in
-           dw15/. --with-glade also ticks the Hidden Glade (glade-15 on 1.5) and checks row 239 holds it.
+           The paid box's line is read from the script the game ran on AFAC4: it names Metalbanana.
+    --with-glade also ticks the Hidden Glade and checks row 239 holds it.
     measure  a real fight (docs/GAME.md 7.18) with --tier guardian (AFAC2's) or boss: the partner evolved and set to
            --stats, nothing poked but --heal. Prints MEASURE lines and judges nothing.
 
@@ -56,7 +54,7 @@ import tomllib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
 from field_drive import Field, TAMER, RIGHT, LEFT, IS_SCRIPT_PAUSED, PREVIOUS_SCREEN, PARTNER_LIVES, BATTLE  # noqa: E402
-from gen_factory import DW15_REWARD_NAME, REWARD_NAMES, paid_lines  # noqa: E402
+from gen_factory import REWARD_NAMES, paid_lines  # noqa: E402
 from newmap_engine import dialog_text, tile_of  # noqa: E402
 
 PACKAGE, FEATURE = "dw.newmaps.factory", "factory"
@@ -67,8 +65,6 @@ SAVES = ('\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n'
 WIDE = ('\n[[package]]\nid = "psx.enhancement.widescreen"\nversion = "1.0.0"\n\n'
         '[[feature]]\npackage_id = "psx.enhancement.widescreen"\nid = "widescreen"\nenabled = true\n'
         '[feature.values]\naspect = "21:9"\n')
-DW15 = ('\n[[package]]\nid = "dw.1_5"\nversion = "1.0.0"\n\n'
-        '[[feature]]\npackage_id = "dw.1_5"\nid = "dw15"\nenabled = true\n')
 GLADE = ('\n[[package]]\nid = "dw.newmaps"\nversion = "1.0.0"\n\n'
          '[[feature]]\npackage_id = "dw.newmaps"\nid = "glade"\nenabled = true\n')
 MAP_SCRIPT_BUFFER = 0x801B9ED8       # the screen's DG script, 0x4000 B (docs/GAME.md 4.1)
@@ -83,9 +79,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=("walk", "saves", "off", "fights", "boss", "measure"))
     ap.add_argument("--wide", action="store_true", help="at 21:9, with each screen's edges checked")
-    ap.add_argument("--dw15", action="store_true",
-                    help="on Digimon World 1.5: the factory runs its 1.5 edition, factory-15; cards live in dw15/")
-    ap.add_argument("--with-glade", action="store_true", help="the Hidden Glade ticked too (glade-15 on 1.5)")
+    ap.add_argument("--with-glade", action="store_true", help="the Hidden Glade ticked too")
     ap.add_argument("--tier", choices=("guardian", "boss"), default="boss", help="measure: which fight")
     ap.add_argument("--stats", default="5500,5000,600,600,450,450", help="measure: partner HP, MP, off, def, speed, brains")
     ap.add_argument("--heal", type=int, default=3, help="measure: stand-in for N recovery items, +5000 HP each below 2500")
@@ -95,14 +89,14 @@ def main():
     a = ap.parse_args()
     out = os.path.join(a.build, "newmap_factory")
     cards = os.path.join(out, "cards")
-    card_dir = os.path.join(cards, "dw15") if a.dw15 else cards     # 1.5 keeps its own cards (dw_dw15.c)
+    card_dir = cards
     os.makedirs(out, exist_ok=True)
     spec = json.load(open(os.path.join(a.build, "newmap", "factory", "spec.json")))
     host, screens = spec["host"], spec["screens"]
     src = os.path.join(root, "mods", "preloaded", "packages", PACKAGE, "1.0.0")
     pkg = os.path.join(a.build, "mods", "bundled", PACKAGE, "1.0.0")
     fails = []
-    tags = "".join(" --" + t.replace("_", "-") for t in ("wide", "dw15", "with_glade") if getattr(a, t))
+    tags = "".join(" --" + t.replace("_", "-") for t in ("wide", "with_glade") if getattr(a, t))
 
     def check(cond, msg):
         print(("PASS " if cond else "FAIL ") + msg, flush=True)
@@ -137,13 +131,13 @@ def main():
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write(("format_version = 2\n" if a.mode == "off"
                   else STATE + (SAVES if a.mode == "saves" else "") + (WIDE if a.wide else "")
-                  + (GLADE if a.with_glade else "")) + (DW15 if a.dw15 else ""))
+                  + (GLADE if a.with_glade else "")))
 
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port,
                     memcard_dir=cards, extra_args=["--headless-opengl"], log_path=os.path.join(out, a.mode + ".log"))
     shot = lambda n: (g.artifact_shot(os.path.join(out, "%s_%s.png" % (a.mode, n))),
                       os.path.join(out, "%s_%s.png" % (a.mode, n)))[1]
-    f = Field(g, check, shot, a.dw15)
+    f = Field(g, check, shot)
     screen, pos, near, go, wait_for = f.screen, f.pos, f.near, f.go, f.wait_for
     vec = {}
 
@@ -434,7 +428,7 @@ def main():
               "of %s (now %s), trigger %d set" % (reward, counts(after), r["trigger"]))
         check(counts(after).get(127, 0) == counts(before).get(127, 0) + 1, "item 127 is in the bag (%d)"
               % counts(after).get(127, 0))
-        name = DW15_REWARD_NAME if a.dw15 else REWARD_NAMES[0][1]
+        name = REWARD_NAMES[0][1]
         check(dialog_text(paid_lines(name)) in g.d.read(MAP_SCRIPT_BUFFER, 0x4000),
               "the paid box in the script AFAC4 ran reads %r" % (paid_lines(name),))
         before, after = win(None)
