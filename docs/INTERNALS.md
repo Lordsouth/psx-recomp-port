@@ -2775,6 +2775,34 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   in both rooms: a pack slot, his model loaded, his menu, his advice; 83,912 B of heap free in 218). [run 2026-12-01,
   ports 19070-19270.]
 
+
+#### Part 5 Phase B: Biyomon's transport
+
+- **What.** Biyomon (the NPC Biyomon, species 163, scriptId 9) stands in the small house (row 218, slot 4, at (850,
+  0, 150), 1.5's spot) and the grown house's front room (row 205, slot 3, at (260, 0, 380)), and offers Birdramon's
+  flights once he has joined the city (trigger 221) and Whamon's two trips once Whamon has (224).
+- **No map file is patched.** `dw_house_map_loaded()`, called first in `dw_content.cpp`'s `loadMapCollisionData`
+  override (the hook's one owner; before the content system's own guard, so it runs whatever its state), writes her
+  slot whole in those rows when their served script is bound: the `MapDigimonEntity` and the `NPCEntity` record
+  fields `loadMapDigimon` fills (GAME.md 4.11), the stock NPC defaults with her species, place, turn and scriptId. The
+  served scripts' arrival (FE) runs `LOAD_DIGIMON 163`, `SET_DIGIMON 163 <slot> 0`, then the stock arrival's
+  trampoline. Models: ROOM08 Jijimon, Tokomon, the guide, Biyomon; ROOM10 Jijimon, Angemon once recruited, Tokomon,
+  Biyomon (4 at most each). Free heap measured with her: 67,064 B in 218, 90,272 B in 205.
+- **Her talk** (section 9 of 237 and 238, not a stock id there): greeting, `SET_SELECTION` Fly like Birdramon / Sail
+  like Whamon / Never mind (Triangle: Never mind). Fly: `IF trigger 221 clear` -> her line; else `SET_PSTAT 254 9`,
+  `CALL_ROUTINE 10`, Birdramon's routine at his prices. Sail: `IF trigger 224 clear` -> her line; else Factorial Town
+  (`WARP_TO 152 1 255`) / Secret Beach Cave (`WARP_TO 142 2 61`) / Never mind, Whamon's own warps.
+- **The flight's goodbye.** Two guarded MAPHEAD patches (`tools/gen_house.py`, which checks the stock entry, the stock
+  body's bytes and the tail's zeros on the disc): 0x4E3's table entry (0x45A) 0x603E -> 0x611A, and a 48 B body at
+  0x611A (past the glade's 0x6070 and the factory's 0x6084-0x6119, inside the 0x61A8 buffer): `IF pstat 254 == 9` ->
+  `1B 09`, "Off we go!", `58 F7`, `FE 00`; else `JUMP_TO 0x603E`, the stock body untouched. Birdramon's own flights
+  (pstat 254 = 5) take that jump.
+- **Tests** (`tools/verify_house.py biyomon`): placed in both rows (type, scriptId, spot, model loaded, on screen);
+  with 221 and 224 clear, Fly and Sail give her lines (owner 9) and nothing moves or is paid; with 221 set, Fly from
+  row 205 runs routine 10, the speakers after it are hers (9), it lands on GCAN03 and takes 1,000 bits; the running
+  MAPHEAD buffer holds the repointed entry, our body's IF and jump, and the intact stock body (Birdramon's own talk is
+  not driven: his house's record stands where the harness cannot walk into him); with 224 set, Sail -> Factorial Town
+  lands on row 152. [run 2026-12-02, ports 19470-19520.]
 ---
 
 ## 4. Mod packages

@@ -689,6 +689,21 @@ the box `1A` draws in; `1A` alone has no box [inferred]. 496 of the 625 stock se
   351, MIST05 147, BETL01 210); a pick runs MAPHEAD section 0x4E3, whose lines name speaker 5. Whamon's trips are
   `WARP_TO 152 1 255` and `WARP_TO 142 2 61` (162 section 0x37), behind `IF trigger 224 clear`. Recruit flags are
   trigger 200 + species: Birdramon 21 (221), Whamon 24 (224).
+- **A record needs no file** [code; run 2026-12-02, `verify_house.py biyomon`]: `loadMapDigimon` keeps no count in RAM;
+  it fills `MAP_DIGIMON_TABLE[i]` and the record fields of `NPC_ENTITIES[i]` for each file record and leaves the other
+  slots as the room before left them, and `scriptSetDigimon` only checks the slot's type (`overworld.c:1025-1097`). A
+  slot written whole after the load (from `loadMapCollisionData`, before the row's setup ops) and placed with
+  `LOAD_DIGIMON` / `SET_DIGIMON` from an arrival section stands, talks and draws like a file record. The stock NPC
+  defaults (Jijimon's and Tokomon's records alike): follow mode 1, tracking 1000, stats 500/500/500/500/50/50/50/50,
+  bits 100, charge mode 1, unk1 1, moves 46 51 53 255, priorities 50 30 20 0, flee (2718, 0, 202), one waypoint, AI
+  sections 0 then -1. MapDigimonEntity: type +0, path +4 (waypoints, AI sections +132, active +148), pos +168, rot
+  +174, tracking +180, follow mode +188 (0xC4 B); NPCEntity: flee +0x58, bits +0x60, unk1 +0x62, unk2 +0x64, scriptId
+  +0x65, autotalk +0x66 (0x68 B).
+- **The flight's goodbye** [disc, `tools/dis_script.py --maphead 0x4E3`]: MAPHEAD section 0x4E3 (table entry 0x45A ->
+  0x603E) is `1B 05`, "Hold on tight!", `58 F7` (TELEPORT 247), `FE 00`. Routine 10's own prompt ("Where should I take
+  you?") speaks as pstat 254's scriptId, so a talk that sets 254 to its own scriptId and calls routine 10 gets the
+  prompt in its own name; only 0x4E3 names 5 [run 2026-12-02, `verify_house.py biyomon`: Biyomon's flight from row 205,
+  prompt and goodbye hers, Birdramon's 1,000 bits paid, landed on GCAN03].
 - **Text the port writes** [run 2026-12-01, `verify_house.py advice`]: the font has no slash (it draws the
   missing-glyph mark, shown as ?); a space after `.` `:` `,` draws at that glyph's width, so it reads run together
   unless doubled. `TEXTBOX_LINES_BUFFER` holds the next page ahead of the one on screen (page 1 shown while the buffer
