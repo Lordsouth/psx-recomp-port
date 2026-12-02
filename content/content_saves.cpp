@@ -753,3 +753,5 @@ std::string content_save_log(size_t from) {
     std::lock_guard<std::mutex> lock(g_mu);
     return from < g_text.size() ? g_text.substr(from) : std::string();
 }
+
+std::string content_saves_record_path(int card) { return record_path(card); }

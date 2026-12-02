@@ -2803,6 +2803,45 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   MAPHEAD buffer holds the repointed entry, our body's IF and jump, and the intact stock body (Birdramon's own talk is
   not driven: his house's record stands where the harness cannot walk into him); with 224 set, Sail -> Factorial Town
   lands on row 152, Secret Beach Cave on row 142; a flight from row 218 too; her slot planted with garbage before each entry comes back whole (waypoint (10, 0, 0): the frames AI step 0 waits, as every stock house record). [run 2026-12-02, ports 19470-19720.]
+
+#### Part 6 Phase A: 1.5 save conversion
+
+- **What.** Every save on `saves/dw15/card1.mcd` and `card2.mcd` becomes a save of the 1.5 Digimon pack on the stock
+  card of the same number, in its first free slot, with its content record entry, as the save layer would have
+  written it (`docs/superpowers/specs/2026-12-02-dw15-saves-retire-design.md`; the rules field by field: GAME.md 9.6
+  and the header of `content/dw15_saves.h`). The 1.5 cards are only read. Nothing to run: it happens at start-up with
+  the 1.5 Digimon toggle on.
+- **The core** (`content/dw15_saves.{h,cpp}`, host code, no guest memory): `dw15_saves_convert` (card bytes in, card
+  bytes, record entries and report lines out) and `dw15_saves_run` (both cards: per card the record entries first,
+  then the stock card's `.bak` once, never overwritten, then the card, then the marker `saves/dw15/converted.toml`;
+  the report appended to `saves/dw15/conversion-report.txt`). A converted save is marked by (card, slot, checksum,
+  payload hash), so a 1.5 save played again since converts again into a new slot; a start cut short after the card
+  write finds its own output on the card (same checksum and hash) and only marks it. A save with neither payload copy
+  whole, or no free slot, is reported every start and never marked. An unreadable marker or record converts nothing.
+- **Its inputs.** `ids.toml` in the generated pack (1.5 converter v8): per converted 1.5 id its key, level and 16
+  move ids, so no 1.5 image is needed once 1.5 retires. The stock species' move lists come from the disc catalog
+  (`StockCatalog.digimon_moves`); without a disc nothing converts. Stand-ins are fixed by level (`dw15_stand_in`),
+  not the live save layer's most-moves-shared pick: a load only requires the card to hold the record's stand-in.
+- **Shared with the save layer** (`content/content_record.h`): `content_payload_hash`, `content_payload_checksum`,
+  `content_fnv` and `content_file_replace`; `content_saves.cpp`'s `payload_hash` now copies the payload out of guest
+  memory and calls the shared one.
+- **At start-up** (`dw_content.cpp` `convert_dw15_saves`): at the first VBlank card 1 has a file (activation precedes
+  the cards' init), when the registry holds pack `dw15` with an `ids.toml`, on the emulation thread before the game
+  reads a card. Each live card is read and written whole (`memcard_export_raw`, `memcard_import_raw` +
+  `memcard_flush`); the record path is the save layer's (`content_saves_record_path`). The lines go to the plan log
+  ("1.5 saves: ...") and `content save converted`; an OSD line says when something converted.
+- **Rulings.** No Gem refund: 1.5 prices item 127 at 0 bits (GAME.md 9.6); the count stays in the marker for Part 7.
+  The dormant `dw.1_5/dw15` state migration belongs to Phase B (in Phase A the package exists, so its selection runs
+  1.5 and `dw.content` is inert).
+- **Tests.** `tools/test_dw15_saves.py` (offline, `content_check convert-saves`): every rule's report line, both
+  copies and the checksum, the record entry against the Python twin of the payload hash, the card's move slots inside
+  the stand-in's list, the bag after the Gems, the roster bank and `RS` hash, the marker, a second run, a changed
+  save, a stock save untouched with the `.bak`, a full card, copy 0 broken, both broken. `tools/verify_dw15_saves.py`
+  (in the game): conversion at start-up, CONTINUE into the slot it went to, money, bag, partner key and raised keys,
+  a save through the field menu, a second start converting nothing and loading again, and the refusal without the
+  toggle. [run 2026-12-02: `test_dw15_saves.py` 96 checks; `verify_dw15_saves.py` real-veemon and onto-seed (all four
+  stages, slot 2 beside the seed's save, the `.bak` equal to the seed card), gemtech, s197, 68: 70 checks, ports
+  19840-19856.]
 ---
 
 ## 4. Mod packages

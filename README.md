@@ -148,6 +148,11 @@ it in memory each time you play. Your disc file is never changed.
 * **Start a new game.** Saves from the original game may not work in 1.5.
 * **It has its own memory cards**, in `saves/dw15/`. Your normal saves in
   `saves/` are not touched, and they come back when you untick it.
+* **Your 1.5 saves carry over to the 1.5 Digimon toggle.** Start the game with
+  "1.5 Digimon (built from your disc)" ticked and each 1.5 save is copied into a
+  free slot of your normal card, with your partner, items, story and raised
+  Digimon. Your 1.5 cards stay as they are, and `saves/dw15/conversion-report.txt`
+  lists anything that could not come along.
 * **Every mod works with it.** Expanded Roster, Hidden Glade, the Abandoned Factory,
   Evolution Unbound and Guaranteed Item Drops run 1.5 editions while 1.5 is on, made for where 1.5
   keeps its files and tables, without you ticking anything else. On 1.5 the roster

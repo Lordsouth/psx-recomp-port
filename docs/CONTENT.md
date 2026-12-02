@@ -149,6 +149,15 @@ game loads it beside `mods/packs/` and every other mod. Nothing from either game
 - **Voices:** the 18 Digimon whose voices are a stock Digimon's pair get that stock key; the other 24 get a `[voice]`
   table with their own battle and field chunks, copied whole from 1.5's banks (`converter_version` 3; an older pack
   is rebuilt by itself).
+- **Your Digimon World 1.5 saves come along.** With the toggle on, each save on `saves/dw15/card1.mcd` and
+  `card2.mcd` is converted at start-up into a free slot of `saves/card1.mcd` and `card2.mcd` (the same number), with
+  the same partner (as its `dw15:` Digimon), stats, items, story and raised Digimon. It happens once per save; your
+  1.5 cards are never changed, and each stock card is backed up first (`card<n>.mcd.bak`). What changed or could not
+  come along is listed, by card, slot and field, in `saves/dw15/conversion-report.txt`: 1.5's new techniques are
+  forgotten (the stock game has no such moves), Glimpup Gems are taken from the bag (item 127 is another item in the
+  stock game; they are kept in `saves/dw15/converted.toml`, to come back when items load from files), and 1.5 never
+  saved which of its other new Digimon you raised. A converted save needs the toggle to load, like any save made
+  with a pack. The pack's `ids.toml` (`converter_version` 8) is what the conversion reads.
 
 ## Keys — built in Part 1
 

@@ -34,8 +34,10 @@
 #include "content/content_starter.h"
 #include "content/content_egg.h"
 #include "content/content_text.h"
+#include "content/dw15_saves.h"
 
 #include "cpu_state.h"
+#include "host_osd.h"
 #include "memcard.h"
 #include "mod_plugins.h"
 #include "psx_sha256.h"
@@ -91,6 +93,12 @@ void plan_log(const std::string& s) {
     std::printf("dw.content: %s\n", s.c_str());
     std::fflush(stdout);
 }
+
+/* The 1.5 save conversion (content/dw15_saves.h): run once an activation, at the first VBlank the cards have files;
+ * its report is read by `content save converted` on the debug server's thread. */
+bool g_saves_converted;
+std::mutex g_convert_mu;
+std::string g_convert_text;
 
 std::mutex g_bind_mu;  /* a bind runs on the emulation thread; the report is read on the debug server's */
 std::string g_bind_text;
@@ -806,7 +814,11 @@ void content_activate() {
         g_art.clear();
     }
     std::lock_guard<std::mutex> lock(g_mu);
-    g_active = g_filled = g_wait_heap = g_have_stock = g_slots_ready = false;
+    g_active = g_filled = g_wait_heap = g_have_stock = g_slots_ready = g_saves_converted = false;
+    {
+        std::lock_guard<std::mutex> convert_lock(g_convert_mu);
+        g_convert_text.clear();
+    }
     g_stock = {};
     g_packs_dir.clear();
     std::memset(g_hash, 0, sizeof g_hash);
@@ -1127,8 +1139,67 @@ std::string slot_command(std::istringstream& in) {
            std::to_string(g_slot_queue.size()) + "\n";
 }
 
+/* Each save on saves/dw15/card1.mcd and card2.mcd (beside the stock cards) not yet converted becomes a save of the 1.5
+ * Digimon pack on the stock card of the same number, when that pack is loaded (the 1.5 Digimon toggle: its generated
+ * folder holds ids.toml). On the emulation thread, at the first VBlank card 1 has a file: before the game reads a card.
+ * The live card is read and written whole (memcard_export_raw, memcard_import_raw, which flushes it to its file). */
+void convert_dw15_saves() {
+    const char* card0 = nullptr;
+    uint8_t magic[2];
+    int present = 0, dirty = 0;
+    if (memcard_debug_info(0, &card0, magic, &present, &dirty) != 0 || !card0 || !*card0) return;  /* not yet */
+    g_saves_converted = true;
+    const auto pk = std::find_if(g_reg.packs.begin(), g_reg.packs.end(), [](const ContentPack& p) {
+        std::error_code ec;
+        return p.id == "dw15" && std::filesystem::exists(std::filesystem::u8path(p.root + "/" + p.folder + "/ids.toml"), ec);
+    });
+    if (pk == g_reg.packs.end()) return;  /* the 1.5 Digimon toggle is off: nothing to convert into */
+    const std::filesystem::path dw15_dir = std::filesystem::u8path(card0).parent_path() / "dw15";
+    std::error_code ec;
+    if (!std::filesystem::exists(dw15_dir / "card1.mcd", ec) && !std::filesystem::exists(dw15_dir / "card2.mcd", ec))
+        return;
+    std::vector<std::string> lines;
+    std::ifstream in(std::filesystem::u8path(pk->root + "/" + pk->folder + "/ids.toml"), std::ios::binary);
+    const std::string ids_text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    Dw15Ids ids;
+    std::string err;
+    if (!g_have_stock) {
+        lines.push_back("not converted: the disc's Digimon could not be read");
+    } else if (!dw15_ids_parse(ids_text, &ids, &err)) {
+        lines.push_back("not converted: the 1.5 pack's ids.toml cannot be read (" + err + ")");
+    } else {
+        Dw15Target t[2];
+        for (int n = 0; n < 2; ++n) {
+            const char* path = nullptr;
+            if (memcard_debug_info(n, &path, magic, &present, &dirty) == 0 && path) t[n].card_path = path;
+            t[n].record_path = content_saves_record_path(n);
+            t[n].read = [n](std::vector<uint8_t>* out, std::string* why) {
+                out->assign(DW15_CARD_BYTES, 0);
+                return memcard_export_raw(n, out->data()) == 0 || (*why = "the card is not inserted", false);
+            };
+            t[n].write = [n](const std::vector<uint8_t>& b, std::string* why) {
+                if (b.size() != DW15_CARD_BYTES || memcard_import_raw(n, b.data()) != 0)
+                    return *why = "the card refused it", false;
+                memcard_flush(n);
+                return true;
+            };
+        }
+        lines = dw15_saves_run(dw15_dir.u8string(), t, ids, g_stock.digimon_moves, pk->id + " " + pk->version);
+    }
+    std::string text;
+    for (const std::string& l : lines) {
+        plan_log("1.5 saves: " + l);
+        text += l + "\n";
+    }
+    if (std::any_of(lines.begin(), lines.end(), [](const std::string& l) { return l.find(" -> stock slot ") != std::string::npos; }))
+        host_osd_push("1.5 saves converted: saves/dw15/conversion-report.txt", 10000);
+    std::lock_guard<std::mutex> lock(g_convert_mu);
+    g_convert_text = text;
+}
+
 void content_vblank() {
     if (!g_active) return;
+    if (!g_saves_converted) convert_dw15_saves();
     if (!g_filled) {
         if (psx_mod_game_started() && !g_wait_heap) ensure_filled(false);
         return;
@@ -1477,6 +1548,9 @@ int content_command(const char* args, char* reply, int cap) {
             std::string from;
             in >> from;
             out = content_save_log(from.empty() ? 0 : std::stoul(from));
+        } else if (verb == "save" && arg == "converted") {  /* the 1.5 save conversion's report this activation */
+            std::lock_guard<std::mutex> convert_lock(g_convert_mu);
+            out = (g_saves_converted ? "ran\n" : "pending\n") + g_convert_text;
         } else if (verb == "save" && arg == "flags") {
             std::string set;
             in >> set;
@@ -1491,7 +1565,8 @@ int content_command(const char* args, char* reply, int cap) {
             out = "usage: report [from] | keys [from] | get <key> | raised <species | key | guest [species]> | "
                   "evo [+<states> | run | @<from>] | chart [detail <key>] | moves [oracle | result] | "
                   "slot [bind <key>... | place <stock type> <key> | place off | log [from]] | "
-                  "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set]\n";
+                  "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
+                  "save converted\n";
         }
         std::snprintf(reply, (size_t)cap, "%s", out.c_str());
         return 0;
