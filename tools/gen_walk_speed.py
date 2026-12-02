@@ -52,7 +52,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REL = os.path.normpath(os.path.join(HERE, "..", "..", "dw15-release"))
 EXE = os.path.join(REL, "SLUS_010.32.vanilla")
-EXE_DW15 = os.path.join(REL, "SLUS_010.32.dw15")
 LOAD_ADDR = 0x80090800
 HDR = 0x800
 
@@ -267,14 +266,6 @@ def main():
     assert t[5] == 0x800AA194 and t[11] == 0x800E4E18 and t[12] == 0x800545C8
     assert t[2] == t[3] == t[4] == t[10] and t[9] == t[13] and len(set(t)) == 17
     lines = walk_speed_lines()
-    if os.path.exists(EXE_DW15):
-        with open(EXE_DW15, "rb") as f:
-            dw = f.read()
-        o = lambda a: a - LOAD_ADDR + HDR
-        same = all(van[o(a):o(a) + n] == dw[o(a):o(a) + n] for a, n in (
-            (FN, FN_END - FN), (TABLE, 4 * CASES), (0x80091CA8, 0x6C)))
-        print("Digimon World 1.5 exe (tamerTickOverworld, jump table, VSync): %s"
-              % ("identical (compatible)" if same else "DIFFERENT"))
     args = sys.argv[1:]
     if "--out" not in args or args.index("--out") + 1 >= len(args):
         print("verified; nothing written (pass --out <manifest.toml> to write)")

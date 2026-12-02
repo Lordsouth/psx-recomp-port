@@ -15,6 +15,7 @@ import os
 import struct
 import subprocess
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field as dc_field
 
 from dwdbg import Dbg, Dead, Wedge, CmdError, parse_route
@@ -571,6 +572,21 @@ class Game:
             return None
 
 
+@contextmanager
+def kept_state(build):
+    """Put <build>/mods/state.toml (the owner's mod selection) back when the run ends, however it ends."""
+    path = os.path.join(build, "mods", "state.toml")
+    keep = open(path, "rb").read() if os.path.exists(path) else None
+    try:
+        yield
+    finally:
+        if keep is not None:
+            open(path, "wb").write(keep)
+        elif os.path.exists(path):
+            os.remove(path)
+        print("state.toml restored", flush=True)
+
+
 def main():
     """Smoke test: prove transport, lifecycle, field decode and game knowledge
     against an already-running instance."""
@@ -593,21 +609,3 @@ def main():
 if __name__ == "__main__":
     import sys
     sys.exit(main())
-
-
-from contextlib import contextmanager
-
-
-@contextmanager
-def kept_state(build):
-    """Put <build>/mods/state.toml (the owner's mod selection) back when the run ends, however it ends."""
-    path = os.path.join(build, "mods", "state.toml")
-    keep = open(path, "rb").read() if os.path.exists(path) else None
-    try:
-        yield
-    finally:
-        if keep is not None:
-            open(path, "wb").write(keep)
-        elif os.path.exists(path):
-            os.remove(path)
-        print("state.toml restored", flush=True)

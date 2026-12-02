@@ -21,7 +21,7 @@ double-buffered VRAM text area and shown all at once when the box flips pages
      until the animation is over.
 
 Measured from guest memory (write trace on TEXTBOX_DATA.box[0], VBlanks,
-vanilla and 1.5 alike): a new message box goes from the script showing it to
+vanilla): a new message box goes from the script showing it to
 fully on screen in 21-27 stock, 18 Fast, 3 Instant; an interview page after
 X in 9-12 stock, 6-9 Fast/Instant. Page text in VRAM is byte-identical.
 
@@ -59,9 +59,6 @@ drawGlyph rings 50 glyph buffers through asynchronous LoadImage -- and this
 feature is for the recompiled port, where the text VRAM after a one-tick
 render was compared against the stock render (see build-mt-text/work).
 
-Digimon World 1.5 does not touch any of the four words (checked against
-1.5's executable on every run), so the feature runs on both.
-
   python tools/gen_text_speed.py                       # verify only
   python tools/gen_text_speed.py --out <manifest.toml> # also write the WIP manifest (dw.wip.text)
 """
@@ -72,7 +69,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKSPACE = os.path.normpath(os.path.join(HERE, "..", ".."))
 VANILLA_EXE = os.path.join(WORKSPACE, "dw15-release", "SLUS_010.32.vanilla")
-DW15_EXE = os.path.join(WORKSPACE, "dw15-release", "SLUS_010.32.dw15")
 LOAD_ADDR = 0x80090800
 HDR = 0x800
 
@@ -116,18 +112,14 @@ def word_at(data, addr):
     return struct.unpack_from("<I", data, file_off(addr))[0]
 
 
-def verify(vanilla, dw15=None):
-    """Problems with any guard, in either executable. Empty list = good."""
+def verify(vanilla):
+    """Problems with any guard. Empty list = good."""
     problems = []
     for addr, stock, _new, _when, what in SITES:
         w = word_at(vanilla, addr)
         if w != stock:
             problems.append("vanilla 0x%08X is %08X, expected %08X (%s)"
                             % (addr, w, stock, what))
-        if dw15 is not None and word_at(dw15, addr) != stock:
-            problems.append("1.5 changed 0x%08X: %08X != stock %08X -- the "
-                            "feature would need a 1.5 variant or a conflict"
-                            % (addr, word_at(dw15, addr), stock))
     return problems
 
 
@@ -206,16 +198,9 @@ def main():
     args = sys.argv[1:]
     with open(VANILLA_EXE, "rb") as f:
         vanilla = f.read()
-    dw15 = None
-    if os.path.exists(DW15_EXE):
-        with open(DW15_EXE, "rb") as f:
-            dw15 = f.read()
-    problems = verify(vanilla, dw15)
+    problems = verify(vanilla)
     for addr, stock, new, when, what in SITES:
         print("0x%08X  %08X -> %08X  [%s]" % (addr, stock, new, "/".join(when)))
-    print("1.5 executable: %s" % ("not found, NOT checked" if dw15 is None else
-                                  "all %d words identical to stock" % len(SITES)
-                                  if not problems else "DIFFERS"))
     if problems:
         print("\nPROBLEMS:\n  " + "\n  ".join(problems))
         return 1
