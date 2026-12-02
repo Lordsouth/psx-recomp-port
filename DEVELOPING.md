@@ -163,7 +163,7 @@ patch contains, which the OFL requires to travel with them. It also carries
 `mods/preloaded/packages/dw.newmaps/1.0.0/assets/glade.map`, `glade.tfs` and `glade.dg`, the
 Hidden Glade: this project's own map and art (`tools/gen_newmap.py`, from
 `art/newmaps/glade.png`), with no game art or data in them, as are the Abandoned Factory's and the
-Black Market's map files (`afac*`, `bm*`, `tools/gen_factory.py`, `gen_market.py`). Those 34 files are the
+Black Market's map files (`afac*`, `bm*`, `tools/gen_factory.py`, `gen_market.py`). Those 33 files are the
 only non-manifest files allowed under `mods/preloaded/packages`; the third gate
 below fails on anything else there, on a changed hash, or on one missing.
 

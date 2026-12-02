@@ -388,7 +388,7 @@ The row, the MAPHEAD section and the entrance are small guarded patches. The DG
 script is a file because a patch must repeat the stock bytes it replaces, and those
 are live script bytecode; `disc_sha256` and the generator's asserts guard it.
 
-**On 1.5** (Retired in Part 6 Phase B, 4.4: kept as the record of how 1.5 differed.) the glade ran its edition `glade-15` (§4.4, retired), written by
+**On 1.5** the glade ran its edition `glade-15` (§4.4, retired), written by
 `tools/gen_newmap_dw15.py` below a marker in the manifest; `gen_newmap.py` keeps that
 block when it rewrites the part above. 1.5 leaves row 239, MGEN17's sectors
 and MAYO03's warp slot 4 free but moves two things: its stub copies the file
@@ -671,7 +671,7 @@ place (below; retired in Part 6 Phase B, 4.4).
   of which under a third remains. With `dw_tfs_read_served` returning 0 in a scratch build, the masked check failed all
   eight edges (NCC 0.37-0.87, port 5921). Restored and rebuilt, `walk --wide` PASS with every edge at NCC 1.000 (AFAC2
   25% and 29% left out; port 5922). Then glade `fight --wide` PASS (5923) and factory `walk` PASS (5924).
-- **On 1.5** (Retired in Part 6 Phase B, 4.4: kept as the record of how 1.5 differed.) the factory ran its edition `factory-15` (4.4, retired), written by
+- **On 1.5** the factory ran its edition `factory-15` (4.4, retired), written by
   `tools/gen_newmap_dw15.py --package factory` below a marker in the manifest; `gen_factory.py` keeps that block when it
   rewrites the part above. Every write is copied with its guard checked against 1.5. Two things differ. The MAPHEAD
   sections go after `glade-15`'s, at 0x60F2-0x6188, and are rebuilt there by `gen_factory.mh_sections`, because AFAC2's
@@ -941,7 +941,7 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     evolved (12, idle), and the tamer stayed in state 20 on an award box. Its cause is not established. It has not
     recurred (five `market` runs in the sweep), and `evolved()` now prints the tamer substate and saves
     `stuck_<target>.png` if it does.
-- **On 1.5: `market-15`** (Retired in Part 6 Phase B, 4.4: kept as the record of how 1.5 differed.) (`tools/gen_newmap_dw15.py --package market`, below a marker in the manifest, which
+- **On 1.5: `market-15`** (retired in Part 6 Phase B, 4.4; `tools/gen_newmap_dw15.py --package market`, below a marker in the manifest, which
   `gen_market.py` keeps when it rewrites the part above; hidden, `edition_of` the market, `[[requirement]]` on `dw15`,
   plugin `dw.newmaps.market`). Every write is copied with its guard read from the sha-checked 1.5 image. Nothing moves in
   MAPHEAD (the market has no tail section; `build`'s `mh = False`): the five row pointers are copied (1.5 holds the same
@@ -2859,8 +2859,9 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `<mods root>/dw15-retired.txt`, turns the toggle on once for the next start (so Phase A converts the 1.5 saves) and
   writes the marker, which holds the whole message; the screen shows a 60-character line, the log the full text. If the
   toggle was already on only the marker is written. The 1.5 package's entry stays in `state.toml`, dormant: the runtime
-  keeps an unknown package's selection verbatim and logs "mod selection kept but inactive". Any failure is logged and
-  changes nothing (no marker, so the next start tries again). Test: `tools/verify_dw15.py retired` (4 cases).
+  keeps an unknown package's selection verbatim and logs "mod selection kept but inactive". A failure before the toggle is
+  saved is logged and changes nothing (no marker, so the next start tries again). If only the marker write fails, the
+  toggle stays on without a marker; the next start takes the "already on" path and writes it. Test: `tools/verify_dw15.py retired` (4 cases).
 - **Test tools.** `check_dw15_compat.py`, the 1.5 generators and verifiers and `make_dw15_fixtures.py` are deleted
   (4.4), the `--dw15` modes of `verify_bugfixes.py`, `verify_chart.py`, `verify_cups.py`, `verify_evoguide.py`,
   `verify_factory.py`, `verify_market.py`, `verify_newmap.py`, `verify_roster_*.py`, `verify_smooth60.py` and
@@ -3277,7 +3278,7 @@ that stock would have carried over). Cards written by a roster build before this
 break the stock game until saved once with this build. The card title (`DIGIMON_NAME(partnerType)`, written before the
 checksum call) still names the roster species; it is display only.
 
-**Digimon World 1.5** (Retired in Part 6 Phase B, 4.4: kept as the record of how 1.5 differed.) got the same, under plugin `dw.roster15` (a `[[plugin]]` line under `roster-15`, from
+**Digimon World 1.5** got the same (retired in Part 6 Phase B, 4.4), under plugin `dw.roster15` (a `[[plugin]]` line under `roster-15`, from
 `gen_roster_dw15.py`). Plain 1.5 does hold rows for every roster-15 species (Agumon's raise and training rows as
 placeholders, no evolution paths), but its own `setDigimonRaised` banks species 63-107 at `0x262 + species`, on
 treasure-chest triggers, and every evolution calls it (`evl.c:1489`); with roster-15 off, Sukamon's cure into a
@@ -3485,8 +3486,8 @@ edition is in §4.4.
 
 ### 4.4 `dw.1_5` — Digimon World 1.5 (Test Build 1.3.1), retired
 
-**Retired in Part 6 Phase B.** The package `dw.1_5` is gone: the standalone 1.5 game edition, with its three features
-(`dw15`, `dw15-guaranteed-drops`, `dw15-evolution-unbound`; `dw15-native-evolution` too), its plugin `dw.dw15`
+**Retired in Part 6 Phase B.** The package `dw.1_5` is gone: the standalone 1.5 game edition, with its four features
+(`dw15`, `dw15-guaranteed-drops`, `dw15-evolution-unbound`, `dw15-native-evolution`), its plugin `dw.dw15`
 (`dw_dw15.c`, the cards in `saves/dw15/`), and every 1.5 edition of another package: `glade-15`, `factory-15`,
 `market-15` and `roster-15` (with its `dw.roster15` plugin). Gone with them are `check_dw15_compat.py` (it only
 compared the original features against the 1.5 disc), `gen_dw15_extras.py`, `gen_newmap_dw15.py`,
