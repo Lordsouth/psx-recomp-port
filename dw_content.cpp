@@ -1145,7 +1145,7 @@ std::string slot_command(std::istringstream& in) {
  * where 1.5 kept it: memcard_path_in_subdir(the slot's card, "dw15"), saves/dw15/card<n>.mcd by default, or beside a
  * card file the player chose. On the emulation thread, at the first VBlank a card has a file: before the game reads
  * a card. The live card is read and written whole (memcard_export_raw, memcard_import_raw, which flushes it to its
- * file). The marker and the report go beside the first slot's 1.5 card. */
+ * file). The marker and the report go beside the first enabled slot's 1.5 card, whether or not it exists. */
 void convert_dw15_saves() {
     std::string card[2];
     uint8_t magic[2];
@@ -1164,16 +1164,17 @@ void convert_dw15_saves() {
     Dw15Target t[2];
     std::filesystem::path dw15_dir;
     std::error_code ec;
+    bool any = false;
     for (int n = 0; n < 2; ++n) {
         if (card[n].empty()) continue;
         char sub[1024];
         memcard_path_in_subdir(sub, sizeof sub, card[n].c_str(), "dw15");
         t[n].card_path = card[n];
         t[n].dw15_path = sub;
-        if (dw15_dir.empty() && std::filesystem::exists(std::filesystem::u8path(sub), ec))
-            dw15_dir = std::filesystem::u8path(sub).parent_path();
+        if (dw15_dir.empty()) dw15_dir = std::filesystem::u8path(sub).parent_path();  /* the first slot's, always */
+        any |= std::filesystem::exists(std::filesystem::u8path(sub), ec);
     }
-    if (dw15_dir.empty()) return;  /* no 1.5 card */
+    if (!any) return;  /* no 1.5 card */
     std::vector<std::string> lines;
     std::ifstream in(std::filesystem::u8path(pk->root + "/" + pk->folder + "/ids.toml"), std::ios::binary);
     const std::string ids_text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
