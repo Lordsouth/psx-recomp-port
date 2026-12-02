@@ -40,6 +40,7 @@
 #include "host_osd.h"
 #include "memcard.h"
 #include "mod_plugins.h"
+#include "mod_runtime.h"
 #include "psx_sha256.h"
 
 #include "content/dw_content_layout.inc"
@@ -59,15 +60,6 @@ extern "C" {
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 extern "C" int dw_roster_write_rows(void);  /* dw_roster.c: 1 when the roster's patches applied and its rows went in */
 extern "C" int dw_roster_active(void);      /* dw_roster.c: the roster's patches applied, so its save hooks run */
@@ -819,32 +811,14 @@ void ensure_filled(bool at_heap) {
 /* Digimon World 1.5 retired (Part 6 Phase B). A state.toml that still enables its feature dw.1_5/dw15 (the runtime
  * keeps that selection dormant and writes it back whenever it saves) turns the 1.5 Digimon toggle on once, for the next start,
  * whose pack build converts the player's 1.5 saves. The marker mods/dw15-retired.txt makes it once: a player who
- * unticks the toggle afterwards keeps it off. The runtime reads <the executable's folder>/mods (main.cpp
- * exe_dir_from_argv); activation runs on the main thread (start_mod_session), where the in-game menu edits the
- * selection too (psx_mod_feature_enable, psx_mod_save_selection: main thread). Any failure is logged and changes
+ * unticks the toggle afterwards keeps it off. The mods root is the mod runtime's own (mod_runtime_root: its
+ * manager's, set at mod_runtime_initialize before any activation); activation runs on the main thread
+ * (start_mod_session), where the in-game menu edits the selection too (psx_mod_feature_enable, psx_mod_save_selection: main thread). Any failure is logged and changes
  * nothing. */
 constexpr const char* DW15_RETIRED =
     "Digimon World 1.5 has retired; its Digimon are now the 1.5 Digimon toggle, turned on for your next start, which "
     "converts your 1.5 saves";
 bool g_retired_osd;  /* shown at the next VBlank: the on-screen message's time starts when it is pushed */
-
-fs::path mods_root() {  /* exe_dir_from_argv's order: the image path, then $APPIMAGE's folder */
-    std::error_code ec;
-#ifdef _WIN32
-    wchar_t self[32768];
-    const DWORD n = GetModuleFileNameW(nullptr, self, 32768);
-    if (n && n < 32768) return fs::path(std::wstring(self, n)).parent_path() / "mods";
-#endif
-    if (const char* app = std::getenv("APPIMAGE"); app && app[0]) {
-        const fs::path p = fs::absolute(app, ec);
-        if (!ec) return p.parent_path() / "mods";
-    }
-#ifndef _WIN32
-    const fs::path exe = fs::read_symlink("/proc/self/exe", ec);
-    if (!ec) return exe.parent_path() / "mods";
-#endif
-    return {};
-}
 
 /* state.toml's [[feature]] package/feature is enabled (absent: no). Throws when the file cannot be read. */
 bool state_enables(const fs::path& state, const std::string& package, const std::string& feature) {
@@ -860,7 +834,7 @@ bool state_enables(const fs::path& state, const std::string& package, const std:
 }
 
 void retire_dw15() {
-    const fs::path root = mods_root();
+    const fs::path root = PSXRecompV4::mod_runtime_root();
     const fs::path state = root / "state.toml", marker = root / "dw15-retired.txt";
     std::error_code ec;
     if (root.empty() || fs::exists(marker, ec) || !fs::exists(state, ec)) return;
