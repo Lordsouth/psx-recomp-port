@@ -300,7 +300,8 @@ def retired(a):
     state, marker = os.path.join(mods, "state.toml"), os.path.join(mods, "dw15-retired.txt")
     real = open(state, "rb").read()                    # the owner's real 1.5-player state: case 1's input
     body = lambda b: b.decode("utf-8").replace("\r\n", "\n").split("\n", 1)[1]   # Run writes format_version + this
-    had = open(marker, "rb").read() if os.path.exists(marker) else None
+    aside = marker + ".before-retired"                 # a marker found here waits beside it during the mode
+    cards = os.path.join(a.build, "verify_content", "retired_cards")
     fails = []
 
     def check(cond, msg):
@@ -315,10 +316,10 @@ def retired(a):
         return open(r.log, encoding="utf-8", errors="replace").read()
 
     try:
-        if had is not None:
+        if os.path.exists(marker):
+            shutil.copy2(marker, aside)
             os.remove(marker)
         # 1. The real state, a 1.5 card beside the cards, no marker.
-        cards = os.path.join(a.build, "verify_content", "retired_cards")
         shutil.rmtree(cards, ignore_errors=True)
         os.makedirs(os.path.join(cards, "dw15"))
         shutil.copy(fixture("real-veemon"), os.path.join(cards, "dw15", "card1.mcd"))
@@ -363,13 +364,20 @@ def retired(a):
         check(RETIRED not in log, "3: no message")
         check(open(state, "rb").read() == want, "3: state.toml as written before the start")
         check(not os.path.exists(marker), "3: no marker")
+        # 4. dw.1_5 and the toggle already ticked, no marker: only the marker, so a later untick sticks.
+        log = start("retired_4", body(real) + TOGGLE_ON)
+        check(RETIRED not in log, "4: no message")
+        check(features(state).get(TOGGLE) is True, "4: the toggle still on")
+        check(os.path.exists(marker) and open(marker, encoding="utf-8").read().strip() == RETIRED,
+              "4: the marker holds the message")
     except Exception as e:
         check(False, "exception: %r" % (e,))
     finally:
         open(state, "wb").write(real)
-        if had is not None:
-            open(marker, "wb").write(had)
-        elif os.path.exists(marker):
+        if os.path.exists(marker):
             os.remove(marker)
+        if os.path.exists(aside):
+            os.replace(aside, marker)
+        shutil.rmtree(cards, ignore_errors=True)
     print("RESULT retired: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
     return 1 if fails else 0

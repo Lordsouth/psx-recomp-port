@@ -828,16 +828,22 @@ constexpr const char* DW15_RETIRED =
     "converts your 1.5 saves";
 bool g_retired_osd;  /* shown at the next VBlank: the on-screen message's time starts when it is pushed */
 
-fs::path mods_root() {
+fs::path mods_root() {  /* exe_dir_from_argv's order: the image path, then $APPIMAGE's folder */
+    std::error_code ec;
 #ifdef _WIN32
     wchar_t self[32768];
     const DWORD n = GetModuleFileNameW(nullptr, self, 32768);
-    return n && n < 32768 ? fs::path(std::wstring(self, n)).parent_path() / "mods" : fs::path();
-#else
-    std::error_code ec;
-    const fs::path exe = fs::read_symlink("/proc/self/exe", ec);
-    return ec ? fs::path() : exe.parent_path() / "mods";
+    if (n && n < 32768) return fs::path(std::wstring(self, n)).parent_path() / "mods";
 #endif
+    if (const char* app = std::getenv("APPIMAGE"); app && app[0]) {
+        const fs::path p = fs::absolute(app, ec);
+        if (!ec) return p.parent_path() / "mods";
+    }
+#ifndef _WIN32
+    const fs::path exe = fs::read_symlink("/proc/self/exe", ec);
+    if (!ec) return exe.parent_path() / "mods";
+#endif
+    return {};
 }
 
 /* state.toml's [[feature]] package/feature is enabled (absent: no). Throws when the file cannot be read. */
@@ -858,25 +864,33 @@ void retire_dw15() {
     const fs::path state = root / "state.toml", marker = root / "dw15-retired.txt";
     std::error_code ec;
     if (root.empty() || fs::exists(marker, ec) || !fs::exists(state, ec)) return;
+    bool already;  /* the player ticked the toggle already: only the marker, so a later untick sticks */
     try {
-        if (!state_enables(state, "dw.1_5", "dw15") || state_enables(state, "dw.dw15digimon", "dw15-digimon")) return;
+        if (!state_enables(state, "dw.1_5", "dw15")) return;
+        already = state_enables(state, "dw.dw15digimon", "dw15-digimon");
     } catch (const std::exception& e) {
         plan_log(std::string("1.5 retired: state.toml not read, nothing changed: ") + e.what());
         return;
     }
-    const bool on = psx_mod_feature_enable("dw.dw15digimon", "dw15-digimon", 1);
-    bool saved = on && psx_mod_save_selection();
-    try {  /* saved, and the file says so (a netplay match's selection is never written) */
-        saved = saved && state_enables(state, "dw.dw15digimon", "dw15-digimon");
-    } catch (const std::exception&) {
-        saved = false;
+    if (!already) {
+        const bool on = psx_mod_feature_enable("dw.dw15digimon", "dw15-digimon", 1);
+        bool saved = on && psx_mod_save_selection();
+        try {  /* saved, and the file says so (a netplay match's selection is never written) */
+            saved = saved && state_enables(state, "dw.dw15digimon", "dw15-digimon");
+        } catch (const std::exception&) {
+            saved = false;
+        }
+        if (!saved) {
+            if (on) psx_mod_feature_enable("dw.dw15digimon", "dw15-digimon", 0);
+            plan_log("1.5 retired: the 1.5 Digimon toggle could not be turned on and saved, nothing changed");
+            return;
+        }
     }
-    if (!saved) {
-        if (on) psx_mod_feature_enable("dw.dw15digimon", "dw15-digimon", 0);
-        plan_log("1.5 retired: the 1.5 Digimon toggle could not be turned on and saved, nothing changed");
-        return;
-    }
-    std::ofstream(marker, std::ios::binary) << DW15_RETIRED << '\n';
+    std::ofstream out(marker, std::ios::binary);
+    out << DW15_RETIRED << '\n';
+    out.close();
+    if (!out) plan_log("1.5 retired: mods/dw15-retired.txt could not be written");
+    if (already) return;
     plan_log(DW15_RETIRED);
     g_retired_osd = true;
 }
@@ -1285,9 +1299,9 @@ void convert_dw15_saves() {
 }
 
 void content_vblank() {
-    if (g_retired_osd) {  /* the whole text is in the log and mods/dw15-retired.txt: the screen holds 64 characters */
+    if (g_retired_osd) {  /* the whole text is in the log and mods/dw15-retired.txt: the screen holds 63 characters */
         g_retired_osd = false;
-        host_osd_push("1.5 retired: 1.5 Digimon toggle on for your next start", 10000);
+        host_osd_push("1.5 retired: toggle on next start, see mods/dw15-retired.txt", 10000);
     }
     if (!g_active) return;
     if (!g_saves_converted) convert_dw15_saves();

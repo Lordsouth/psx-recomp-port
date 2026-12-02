@@ -35,7 +35,7 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
   retired     a returning 1.5 player: the owner's real state.toml (enabling the retired dw.1_5/dw15) and a 1.5 card,
               no marker: start 1 keeps dw.1_5 dormant, turns the toggle on with the message and writes
               mods/dw15-retired.txt; start 2 builds the pack and converts the save. The toggle off with the marker
-              stays off; a state without dw.1_5 writes nothing.
+              stays off; a state without dw.1_5 writes nothing; dw.1_5 with the toggle already on gets only the marker.
 
   fresh       a synthetic pack dw.freshtest (stock keys only, written to a temp folder): fresh1, a Fresh into Koromon,
               and fresh2, a Fresh into its own In-Training train2, then Koromon; and dw.aheadtest, whose keys sort
