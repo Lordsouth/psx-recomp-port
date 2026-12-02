@@ -2787,7 +2787,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   fields `loadMapDigimon` fills (GAME.md 4.11), the stock NPC defaults with her species, place, turn and scriptId. The
   served scripts' arrival (FE) runs `LOAD_DIGIMON 163`, `SET_DIGIMON 163 <slot> 0`, then the stock arrival's
   trampoline. Models: ROOM08 Jijimon, Tokomon, the guide, Biyomon; ROOM10 Jijimon, Angemon once recruited, Tokomon,
-  Biyomon (4 at most each). Free heap measured with her: 67,064 B in 218, 90,272 B in 205.
+  Biyomon (4 at most each). Free heap measured with her: 67,064 B in 218 with Botamon, 52,464 B with 1.5's Renamon as the guide; 43,616 B in 205 with Angemon placed (all four models).
 - **Her talk** (section 9 of 237 and 238, not a stock id there): greeting, `SET_SELECTION` Fly like Birdramon / Sail
   like Whamon / Never mind (Triangle: Never mind). Fly: `IF trigger 221 clear` -> her line; else `SET_PSTAT 254 9`,
   `CALL_ROUTINE 10`, Birdramon's routine at his prices. Sail: `IF trigger 224 clear` -> her line; else Factorial Town
@@ -2802,7 +2802,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   row 205 runs routine 10, the speakers after it are hers (9), it lands on GCAN03 and takes 1,000 bits; the running
   MAPHEAD buffer holds the repointed entry, our body's IF and jump, and the intact stock body (Birdramon's own talk is
   not driven: his house's record stands where the harness cannot walk into him); with 224 set, Sail -> Factorial Town
-  lands on row 152. [run 2026-12-02, ports 19470-19520.]
+  lands on row 152, Secret Beach Cave on row 142; a flight from row 218 too; her slot planted with garbage before each entry comes back whole (waypoint (10, 0, 0): the frames AI step 0 waits, as every stock house record). [run 2026-12-02, ports 19470-19720.]
 ---
 
 ## 4. Mod packages

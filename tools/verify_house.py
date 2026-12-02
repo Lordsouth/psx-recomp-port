@@ -488,10 +488,20 @@ def biyomon(a):
     try:
         check(r.wait_filled(), "dw.content filled the arena")
         r.f.enter()
+        r.f.set_trigger(220)                                     # Angemon in row 205: its four models
         for row, (slot, x, z) in BIYOMON_AT.items():
+            g.d.write_bytes(bytes([0xAA]) * 0xC4, 0x8013CB50 + 0xC4 * slot)   # a stale slot from the room before
+            g.d.write_bytes(bytes([0xAA]) * 0x10, 0x80155828 + 0x68 * slot + 0x58)
             g.warp(row, 0)
             g.advance(90)
             n = r.f.npc(slot)
+            rec = g.d.read(0x8013CB50 + 0xC4 * slot, 0xC4)
+            check(struct.unpack_from("<i", rec, 4)[0] == 10 and rec[188] == 1
+                  and struct.unpack_from("<8h", rec, 132) == (0, -1, -1, -1, -1, -1, -1, -1),
+                  "row %d: her slot rewritten whole (waypoint (10, 0, 0), follow mode 1, AI 0 then -1)" % row)
+            if row == 205:
+                ang = r.f.npc(1)                                 # ROOM10 slot 1: Angemon once recruited (trigger 220)
+                check(ang is not None and ang["script"] == 6, "row 205: Angemon placed too, four models (%s)" % ang)
             print("MEASURE row %d slot %d: %s, free heap %d B" % (row, slot, n, r.f.free_heap()), flush=True)
             check(n and n["type"] == 163 and n["script"] == 9, "row %d: Biyomon in slot %d (%s)" % (row, slot, n))
             check(n and n["pos"] and abs(n["pos"][0] - x) < 60 and abs(n["pos"][2] - z) < 60,
@@ -657,6 +667,32 @@ def biyomon_rides(r):
             break
         g.advance(30)
     check(g.current_screen == 152, "with 224 set, Sail -> Factorial Town landed on row 152 (%d)" % g.current_screen)
+    g.warp(218, 0)
+    g.advance(90)
+    check(biyomon_talk(r, 218, 4), "row 218: her talk")
+    pick(r, 1)                                                   # Sail
+    boxes_until(r, 0x10)
+    pick(r, 1)                                                   # Secret Beach Cave
+    for _ in range(80):
+        if g.current_screen == 142 and g.tamer_state == 0:
+            break
+        g.advance(30)
+    check(g.current_screen == 142, "Sail -> Secret Beach Cave landed on row 142 (%d)" % g.current_screen)
+    # a flight from the small house too
+    g.warp(218, 0)
+    g.advance(90)
+    m1 = f.i32(MONEY)
+    check(biyomon_talk(r, 218, 4), "row 218: her talk")
+    pick(r, 0)
+    ops, after = run_out(r, leave=218, timeout=60)
+    for _ in range(60):
+        if g.tamer_state == 0 and g.current_screen != 218:
+            break
+        g.advance(30)
+    g.advance(60)
+    rec = g.map_record(g.current_screen)
+    check(0x64 in ops and set(after) == {9} and rec["file"] == "GCAN03" and f.i32(MONEY) == m1 - 1000,
+          "a flight from row 218: her goodbye, GCAN03, his price (%s, %s, %d)" % (after, rec["file"], m1 - f.i32(MONEY)))
 
 
 def rows_walk(r, on):

@@ -462,16 +462,16 @@ int house_get_script(struct CPUState* cpu, uint32_t) try {
 /* At every map load (dw_content.cpp's loadMapCollisionData override, after loadMapDigimon and before the row's setup
  * ops): in a row where Biyomon stands, with its served script bound, her record is written whole into her slot, the
  * fields loadMapDigimon (src/main/overworld.c:1025-1084) fills from a file record: the stock NPC defaults with her
- * species, place, turn and scriptId. A slot past the file's count otherwise holds the room before's record. */
+ * species, place, turn and scriptId. clearMapDigimon (:1158-1180) resets every slot's type (-1) and path first; the
+ * rest of a slot past the file's count is as the room before left it. */
 void dw_house_map_loaded() {
     const BiyomonAt* b = biyomon_here(psx_mod_read_half(CURRENT_SCRIPT_ID));
     if (!b || psx_mod_read_half(CURRENT_SCREEN_ID) != b->row) return;
     const uint32_t m = MAP_DIGIMON_TABLE + 0xC4u * b->slot, n = NPC_ENTITIES + 0x68u * b->slot;
     for (uint32_t o = 0; o < 0xC4; o += 4) psx_mod_write_word(m + o, 0);
     psx_mod_write_half(m + 0, BIYOMON);                            /* typeId */
-    psx_mod_write_word(m + 4, (uint32_t)(int32_t)b->x);            /* path.waypoints[0]: her own spot */
-    psx_mod_write_word(m + 8, (uint32_t)(int32_t)b->y);
-    psx_mod_write_word(m + 12, (uint32_t)(int32_t)b->z);
+    psx_mod_write_word(m + 4, 10);  /* path.waypoints[0] (10, 0, 0): for AI step 0 the frames to wait, as every stock
+                                       house record (tickWaypointWait compares the wait timer with its x) */
     for (uint32_t k = 0; k < 8; ++k) psx_mod_write_half(m + 132 + 2 * k, k ? 0xFFFFu : 0u);  /* aiSections 0, -1.. */
     const int16_t place[7] = {b->x, b->y, b->z, 0, b->rot_y, 0, 1000};  /* pos, rot, trackingRange */
     for (uint32_t k = 0; k < 7; ++k) psx_mod_write_half(m + 168 + 2 * k, (uint16_t)place[k]);

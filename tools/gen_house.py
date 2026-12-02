@@ -102,7 +102,7 @@ def build(disc):
         "0x4E3's stock body: Birdramon's goodbye, TELEPORT 247, END"
     body = flight_body(TAIL)
     assert TAIL + len(body) <= MH_BUFFER and len(mh) <= TAIL
-    raw = b"".join(sector(d.f, mh_lba + k) for k in range(4))
+    raw = b"".join(sector(d.f, mh_lba + k) for k in range((TAIL + len(body)) // 2048 + 1))   # through the body's end
     assert not any(raw[TAIL:TAIL + len(body)]), "the MAPHEAD tail at 0x%x must be zero on the disc" % TAIL
     patches.append(("MAPHEAD section 0x4E3's table entry (0x%x): 0x%x -> 0x%x (Biyomon's flight goodbye)"
                     % (entry, STOCK_BODY, TAIL),

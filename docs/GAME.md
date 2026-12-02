@@ -690,12 +690,14 @@ the box `1A` draws in; `1A` alone has no box [inferred]. 496 of the 625 stock se
   `WARP_TO 152 1 255` and `WARP_TO 142 2 61` (162 section 0x37), behind `IF trigger 224 clear`. Recruit flags are
   trigger 200 + species: Birdramon 21 (221), Whamon 24 (224).
 - **A record needs no file** [code; run 2026-12-02, `verify_house.py biyomon`]: `loadMapDigimon` keeps no count in RAM;
-  it fills `MAP_DIGIMON_TABLE[i]` and the record fields of `NPC_ENTITIES[i]` for each file record and leaves the other
-  slots as the room before left them, and `scriptSetDigimon` only checks the slot's type (`overworld.c:1025-1097`). A
+  `clearMapDigimon` first resets every slot's type (-1) and path (`overworld.c:1158-1180`), then it fills
+  `MAP_DIGIMON_TABLE[i]` and the record fields of `NPC_ENTITIES[i]` for each file record (the rest of a slot past the
+  count is as the room before left it), and `scriptSetDigimon` only checks the slot's type (`overworld.c:1025-1097`). A
   slot written whole after the load (from `loadMapCollisionData`, before the row's setup ops) and placed with
   `LOAD_DIGIMON` / `SET_DIGIMON` from an arrival section stands, talks and draws like a file record. The stock NPC
   defaults (Jijimon's and Tokomon's records alike): follow mode 1, tracking 1000, stats 500/500/500/500/50/50/50/50,
-  bits 100, charge mode 1, unk1 1, moves 46 51 53 255, priorities 50 30 20 0, flee (2718, 0, 202), one waypoint, AI
+  bits 100, charge mode 1, unk1 1, moves 46 51 53 255, priorities 50 30 20 0, flee (2718, 0, 202), one waypoint
+  (10, 0, 0), which for AI step 0 is the frames to wait (`tickWaypointWait` compares the wait timer with its x), AI
   sections 0 then -1. MapDigimonEntity: type +0, path +4 (waypoints, AI sections +132, active +148), pos +168, rot
   +174, tracking +180, follow mode +188 (0xC4 B); NPCEntity: flee +0x58, bits +0x60, unk1 +0x62, unk2 +0x64, scriptId
   +0x65, autotalk +0x66 (0x68 B).
