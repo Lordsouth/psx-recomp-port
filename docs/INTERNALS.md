@@ -2848,8 +2848,9 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `mods/preloaded/packages/dw.dw15digimon/1.0.0/`, the `[[disc_delta]]` under a hidden, never-enabled feature
   `dw15-patch` (`gen_content_core.py` writes it). A `disc_delta` patches the played disc while its feature is on, so a
   feature that is never on never does; `dw15_prepare.cpp` opens the delta by name through
-  `mod_runtime_open_patched_disc("dw.dw15digimon", "dw15-patch", ...)` whatever the state. The toggle-off plan equals
-  what it was; with the toggle on the game runs the stock executable. `verify_setup_package.py`'s `MOD_PAYLOADS`
+  `mod_runtime_open_patched_disc("dw.dw15digimon", "dw15-patch", ...)` whatever the state. With the toggle off the
+  package has no enabled feature, so it stays out of the plan; with the toggle on the game runs the stock executable
+  (the plan text lists `dw15-patch=disabled`, so toggle-on savestates from before the update no longer match). `verify_setup_package.py`'s `MOD_PAYLOADS`
   and `verify_disc_patches.py` follow the files with the same hashes.
 - **Shared code lost its 1.5 branch** (`dw_market.c`, `dw_roster.c`, `dw_roster_saves.c`, `dw_newmaps.c`,
   `dw_evoguide.c`, `dw_content.cpp`'s `dw15_live` gate): the stock game runs the same code as before. The
@@ -2861,13 +2862,23 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   toggle was already on only the marker is written. The 1.5 package's entry stays in `state.toml`, dormant: the runtime
   keeps an unknown package's selection verbatim and logs "mod selection kept but inactive". A failure before the toggle is
   saved is logged and changes nothing (no marker, so the next start tries again). If only the marker write fails, the
-  toggle stays on without a marker; the next start takes the "already on" path and writes it. Test: `tools/verify_dw15.py retired` (4 cases).
+  toggle stays on without a marker; the next start takes the "already on" path and writes it. Test:
+  `tools/verify_dw15.py retired` (4 cases).
+- **A stale `dw.1_5` after an update.** Updating by extracting the setup zip over an old install leaves
+  `mods/preloaded/packages/dw.1_5/` behind, and the player's rebuild stages it into `mods/bundled` again; live, its
+  conflicts would drop `dw.core` (no `dw.content`, no migration) and 1.5 would run on the stock cards (the old
+  manifest's plugin `dw.dw15` is gone, so in fact the commit refuses to launch). `CMakeLists.txt` defines
+  `PSX_MOD_DISABLED_PACKAGES="dw.1_5"`, the runtime's trusted-title policy (`mod_runtime.cpp` passes it to
+  `ModPackageManager::set_disabled_packages`): `scan_root` skips the id before it enters the catalog, from either root,
+  so nothing resolves or conflicts with it, and its `state.toml` selection stays as written, dormant, for
+  `retire_dw15`. The folder itself stays on disk (harmless). Test: `tools/verify_dw15.py stale_package` (the old
+  package from git `c367b23` in `<build>/mods/bundled`, the owner's real `state.toml`: dormant line, the same
+  `mod_plan` as without the folder, the migration runs).
 - **Test tools.** `check_dw15_compat.py`, the 1.5 generators and verifiers and `make_dw15_fixtures.py` are deleted
   (4.4), the `--dw15` modes of `verify_bugfixes.py`, `verify_chart.py`, `verify_cups.py`, `verify_evoguide.py`,
   `verify_factory.py`, `verify_market.py`, `verify_newmap.py`, `verify_roster_*.py`, `verify_smooth60.py` and
   `verify_versus.py` with them, and `with_dw15` from `verify_dw15.py`. `tools/dw15_image.py` holds the 1.5 image helpers
-  the kept tools still use. `verify_dw15.py toggle` compares the toggle-off plan with `--baseline`, default
-  `build-p2-release`, which still bundles the 1.5 package: pass `--baseline <build-debug>` there.
+  the kept tools still use. `verify_dw15.py toggle` no longer needs a baseline build (below).
 ---
 
 ## 4. Mod packages
@@ -3528,10 +3539,15 @@ four cases: the 1.5 player's file and a 1.5 card, over two starts, the second bu
 save; the toggle off with the marker staying off; a state without `dw.1_5` writing nothing; `dw.1_5` with the toggle
 already on getting only the marker).
 
-**Testing the toggle after the retirement.** `verify_dw15.py toggle` compares the toggle-off `mod_plan` with a
-`--baseline` build's; its default, `build-p2-release`, still bundles `dw.1_5`, so the plans differ. Pass
-`--baseline <build-debug>` (a build of this tree). The kept test modes are `thin_slice`, `toggle`, `stale`,
-`convert_fault`, `dup_id`, `retired`, `fresh`, `smoke42`, `evolve_15` and `levels_fight`; `with_dw15` is gone.
+**Testing the toggle after the retirement.** `verify_dw15.py toggle` used to compare the toggle-off `mod_plan` with
+a `--baseline` build's (`build-p2-release`). Those plans differ, but not because that build bundles `dw.1_5`, as an
+earlier note here said: a package with no enabled feature never enters the plan text (`mod_packages.cpp` resolve,
+`has_enabled_feature`). The difference most likely predates this branch: packages on by default since that build, such
+as `dw.house` (Part 5), are in this tree's plan (not measured). The check is now self-contained and `--baseline` is
+gone: the toggle-off plan equals a run's with no `mods/generated` and a run's with `dw.dw15digimon` moved out of
+`mods/bundled`; only that package's own entry could tell them apart, so the toggle-off plan has no `dw.dw15digimon`
+entry. The kept test modes are `thin_slice`, `toggle`, `stale`, `convert_fault`, `dup_id`, `retired`,
+`stale_package`, `fresh`, `smoke42`, `evolve_15` and `levels_fight`; `with_dw15` is gone.
 
 **1.5 disc facts the converter reads** (kept: they describe 1.5's own files).
 

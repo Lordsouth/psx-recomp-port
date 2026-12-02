@@ -155,7 +155,8 @@ never changed.
   could not come along.
 * **If you used the old Digimon World 1.5 mod,** the first start after the update
   ticks the toggle for you, once, and says so on screen; the full message is in
-  `mods/dw15-retired.txt`. Untick it afterwards and it stays off.
+  `mods/dw15-retired.txt`. Your 1.5 saves appear from the second start, the next
+  one after that message. Untick it afterwards and it stays off.
 * **Every other mod works with it**, Expanded Roster, Hidden Glade, the Abandoned
   Factory and the rest, on the original game.
 * Report 1.5's own bugs to its author on the

@@ -16,10 +16,13 @@ exists in the launcher: its Digimon live on as the **1.5 Digimon** toggle (Roste
 the 1.5 editions of the Hidden Glade, the Abandoned Factory, the Black Market, Expanded
 Roster, Guaranteed Item Drops and Evolution Unbound are gone with it. Nothing is lost
 for a returning 1.5 player: the first start after the update ticks the toggle once, shows
-a short message on screen (the whole text is in `mods/dw15-retired.txt`) and converts the
-saves on your 1.5 cards into your normal card. Untick the toggle afterwards and it stays
+a short message on screen (the whole text is in `mods/dw15-retired.txt`), and the next
+start converts the saves on your 1.5 cards into your normal card. Untick the toggle afterwards and it stays
 off. The 1.5 patch moved into the toggle's package (still unchanged, still shipped with
-its font licences). Unticked, nothing changes: the same mod plan and save-state slots.
+its font licences); unticked, the toggle adds nothing to the game. Savestates made before
+this update with the Hidden Glade, the Abandoned Factory, the Black Market, the Expanded
+Roster or the 1.5 Digimon toggle on belong to the old mod settings, so they no longer
+appear. Saves on your memory cards are not affected.
 
 **New: Digimon World 1.5's Digimon in the original game.** Tick **"1.5 Digimon (built
 from your disc)"** in the launcher (Roster) and its 42 new Digimon join the original
