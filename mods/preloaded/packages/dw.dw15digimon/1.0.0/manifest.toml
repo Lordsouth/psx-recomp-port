@@ -16,8 +16,22 @@ id = "dw15-digimon"
 name = "1.5 Digimon (built from your disc)"
 group = "Roster"
 default_enabled = false
-conflicts = ["dw.1_5/dw15"]
 description = "Builds Digimon World 1.5's 42 new Digimon from your disc and the 1.5 patch this app ships, into mods/generated/dw15, at Play. They load beside every other pack."
+
+# The 1.5 patch's own feature: hidden and never ticked, so the delta never patches the played disc. The
+# preparer reads it by name, whatever the feature's state (mod_runtime_open_patched_disc).
+[[feature]]
+id = "dw15-patch"
+name = "1.5 patch (read by the converter)"
+default_enabled = false
+hidden = true
+
+[[disc_delta]]
+feature = "dw15-patch"
+format = "bps"
+file = "assets/digimon_world_1_5_test1.bps"
+source_sha256 = "06084490ea0db34099b31495ccba4ec18fb0ff25c7683c508e9d2db93d4495f4"
+target_sha256 = "c51099d7b2cf44401eca5a54f7838f85205bccfff207b72dc2de7675ec6b8826"
 
 [[resource]]
 feature = "dw15-digimon"

@@ -13,8 +13,7 @@ save_compatibility = "isolated"
 [[target]]
 game_id = "SLUS-01032"
 
-# Default-on and hidden (docs/INTERNALS.md 3.6): it gives way by itself to 1.5, which lists it in its
-# conflicts. Never write its state.
+# Default-on and hidden (docs/INTERNALS.md 3.6). Never write its state.
 [[feature]]
 id = "core"
 name = "Content system"

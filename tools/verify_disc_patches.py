@@ -17,7 +17,7 @@ a 2352-byte/sector image stores each 2048-byte user payload at +24, so
   physical = (offset // 2048) * 2352 + 24 + (offset % 2048)
 A 2048-byte/sector image is addressed directly.
 
-A package that ships a [[disc_delta]] (dw.1_5) swaps the disc beneath its own
+A package that ships a [[disc_delta]] (dw.dw15digimon's hidden dw15-patch) swaps the disc beneath its own
 features: the delta's feature, and every feature reaching it through
 in-package requires_feature constraints (the runtime's requires_delta), are
 guarded against the patched disc -- their writes may sit past the stock end.
@@ -46,7 +46,7 @@ CANDIDATES = [
     r"C:\Users\boura\Downloads\DigimonWorldVice_Installer_Windows\Windows"
     r"\x86_64\Digimon World (USA).bin",
 ]
-# The dw.1_5 delta's target (Flips / Rom Patcher JS on the stock disc).
+# The dw15-patch delta's target (Flips / Rom Patcher JS on the stock disc).
 PATCHED = os.path.normpath(os.path.join(
     ROOT, "..", "dw15-release", "patched", "digimon_world_1_5_test1.bin"))
 

@@ -16,8 +16,7 @@
  *   - saves (content/content_saves.h): stand-ins on the card, the content record beside it, the missing-pack refusal,
  *     and the pack variables.
  *
- * THE PLUGIN RULE. With Digimon World 1.5 in the plan (dw15_live, dw_dw15.c) it allocates nothing and does nothing.
- * On an executable that is not the stock one (CONTENT_STOCK_PROBE) it fills nothing and its hooks return at once.
+ * THE PLUGIN RULE. On an executable that is not the stock one (CONTENT_STOCK_PROBE) it fills nothing and its hooks return at once.
  *
  * Stock rows come from guest RAM after the manifests' patches applied (that is what carries the roster's edits of
  * stock rows, its evolution wiring among them), 180 rows from each stock address: the bytes the stock game reads there
@@ -60,7 +59,6 @@ extern "C" {
 #include <sstream>
 #include <stdexcept>
 
-extern "C" int dw15_live;                /* dw_dw15.c */
 extern "C" int dw_roster_write_rows(void);  /* dw_roster.c: 1 when the roster's patches applied and its rows went in */
 extern "C" int dw_roster_active(void);      /* dw_roster.c: the roster's patches applied, so its save hooks run */
 std::string dw_chart_command(const std::string& verb, std::istringstream& in);  /* dw_chart.cpp: `content chart` */
@@ -838,10 +836,6 @@ void content_activate() {
         std::lock_guard<std::mutex> bind_lock(g_bind_mu);
         g_bind_text.clear();
     }
-    if (dw15_live) {
-        g_text = "inert: Digimon World 1.5 is on\n";
-        return;
-    }
     const uint32_t block = psx_mod_alloc_guest_memory(CONTENT_ARENA_SIZE, 16);
     if (block != CONTENT_ARENA_BASE) {
         char b[160];
@@ -1494,7 +1488,7 @@ int content_command(const char* args, char* reply, int cap) {
             return 0;
         }
         /* `select test <package> <feature> <0|1>` (test builds only): the launcher's tick, saved to state.toml
-         * (tools/verify_dw15.py with_dw15). Debug commands run at the emulation thread's poll, the main thread the
+         * (tools/dw15_verify_toggle.py). Debug commands run at the emulation thread's poll, the main thread the
          * in-game menu applies its ticks on too. */
         if (verb == "select") {
             std::string test, package, feature;

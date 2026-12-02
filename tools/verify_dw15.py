@@ -32,9 +32,6 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
               byte-identical after the failure.
   dup_id      a player pack mods/packs/mine with id dw15 and the toggle on: both are refused, naming mine and
               generated/dw15; the game plays.
-  with_dw15   dw.1_5/dw15 and the toggle both on (a hand-edited state.toml): the plan is refused with the feature
-              conflict naming both; check_dw15_compat.py passes; ticking either in the selection (psx_mod_feature_enable,
-              the test verb `content select test`) turns the other off.
 
   fresh       a synthetic pack dw.freshtest (stock keys only, written to a temp folder): fresh1, a Fresh into Koromon,
               and fresh2, a Fresh into its own In-Training train2, then Koromon; and dw.aheadtest, whose keys sort
@@ -64,8 +61,8 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
 
   --roster turns the Expanded Roster on for every mode, as verify_content's --roster does (its Run adds ROSTER_STATE).
 
-  The modes live in dw15_verify_slice.py (thin_slice), dw15_verify_toggle.py (toggle, stale, convert_fault, dup_id,
-  with_dw15), dw15_verify_fresh.py (fresh) and dw15_verify_converted.py (smoke42, evolve_15, levels_fight); their shared
+  The modes live in dw15_verify_slice.py (thin_slice), dw15_verify_toggle.py (toggle, stale, convert_fault, dup_id),
+  dw15_verify_fresh.py (fresh) and dw15_verify_converted.py (smoke42, evolve_15, levels_fight); their shared
   helpers are dw15_verify_common.py's. This file is the CLI.
 
   py -3.12 tools/verify_dw15.py thin_slice --build <abs build-debug> --seed <card dir> --port 12000
@@ -83,7 +80,7 @@ from dw15_verify_common import ROOT                                             
 from dw15_verify_converted import evolve_15, levels_fight, smoke42                           # noqa: E402
 from dw15_verify_fresh import fresh                                                          # noqa: E402
 from dw15_verify_slice import thin_slice                                                     # noqa: E402
-from dw15_verify_toggle import BASELINE, convert_fault, dup_id, stale, toggle, with_dw15     # noqa: E402
+from dw15_verify_toggle import BASELINE, convert_fault, dup_id, stale, toggle     # noqa: E402
 
 
 def md5(path):
@@ -92,7 +89,7 @@ def md5(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("thin_slice", "toggle", "stale", "convert_fault", "dup_id", "with_dw15",
+    ap.add_argument("mode", choices=("thin_slice", "toggle", "stale", "convert_fault", "dup_id",
                                      "fresh", "smoke42", "evolve_15", "levels_fight"))
     ap.add_argument("--port", type=int, default=12000)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
@@ -106,7 +103,7 @@ def main():
     absent = [s for s in states if s not in keep]
     try:
         return {"thin_slice": thin_slice, "toggle": toggle, "stale": stale, "convert_fault": convert_fault,
-                "dup_id": dup_id, "with_dw15": with_dw15, "fresh": fresh, "smoke42": smoke42, "evolve_15": evolve_15,
+                "dup_id": dup_id, "fresh": fresh, "smoke42": smoke42, "evolve_15": evolve_15,
                 "levels_fight": levels_fight}[a.mode](a)
     finally:
         for s, b in keep.items():

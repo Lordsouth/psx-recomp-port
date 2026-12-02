@@ -14,7 +14,7 @@ table, never the ISO directory, whose ALLTIM/VBALL/VLALL entries are stale stock
   skeleton     DIGIMON_SKELETONS [type] ({s8 object, s8 parent} per bone), the bone count from its DIGIMON_DATA row;
   effect_type  the stock key of ORIGINAL_TYPES [type] (i16), named by content_stock_names.inc's rule;
   level, type, special, radius, height, moves: its DIGIMON_DATA row, the regular moves only (no finisher).
-Every other required field is packs/dw.test's tester's; name is "T<type>". The image's SHA-256 must be dw.1_5's target.
+Every other required field is packs/dw.test's tester's; name is "T<type>". The image's SHA-256 must be the 1.5 patch's target.
 """
 import argparse
 import os
@@ -89,7 +89,7 @@ def file_table(exe):
 
 def read_species(dw15, t):
     """Species t's digimon.toml fields and files from the 1.5 image."""
-    want = load_manifests()["dw.1_5"]["disc_delta"][0]["target_sha256"]
+    want = load_manifests()["dw.dw15digimon"]["disc_delta"][0]["target_sha256"]
     have = sha256(dw15)
     if have != want:
         raise SystemExit("%s is not the 1.5 image (SHA-256 %s, want %s)" % (dw15, have, want))

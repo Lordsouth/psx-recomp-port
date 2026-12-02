@@ -1,4 +1,4 @@
-"""verify_dw15.py toggle, stale, convert_fault, dup_id, with_dw15: the launcher toggle dw.dw15digimon."""
+"""verify_dw15.py toggle, stale, convert_fault, dup_id: the launcher toggle dw.dw15digimon."""
 import argparse
 import hashlib
 import json
@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -17,7 +16,6 @@ from verify_content import PKG, ROOT, Run, folder_hash, install_packs, parity_ch
 
 BASELINE = os.path.join(ROOT, "build-p2-release")      # --baseline's default: a pre-Part-3 build (Task 7 ruling)
 TOGGLE_OFF = PKG("dw.dw15digimon", "dw15-digimon", False)   # as an untick persists it
-DW15_ON = PKG("dw.1_5", "dw15")
 FAULT_LBA = 166798                                    # ALLTIM row 114 (165772 + 114 * 9): the converter reads it
 JUNK_PACK = 'format = 1\nid = "dw15"\nname = "junk"\nversion = "1.0.0"\ncontent_system = "1.0"\n'
 
@@ -281,53 +279,3 @@ def dup_id(a):
         return r.finish("dup_id")
     finally:
         cleanup()
-
-
-def selection(a):
-    with open(os.path.join(a.build, "mods", "state.toml"), "rb") as f:
-        st = tomllib.load(f)
-    return {"%s/%s" % (x["package_id"], x["id"]): x.get("enabled") for x in st.get("feature", [])}
-
-
-def with_dw15(a):
-    gen = gen_dir(a.build)
-    fails = []
-
-    def check(cond, msg):
-        print(("PASS " if cond else "FAIL ") + msg, flush=True)
-        if not cond:
-            fails.append(msg)
-
-    shutil.rmtree(os.path.dirname(gen), ignore_errors=True)
-    log = refused_launch(a, "with_dw15", DW15_ON + TOGGLE_ON)
-    line = next((ln for ln in (log or "").splitlines() if "conflicts with" in ln and "dw.1_5/dw15" in ln
-                 and "dw.dw15digimon/dw15-digimon" in ln), None)
-    check(log is not None, "both on: the plan is refused (the game never runs both)")
-    check(line is not None, "both on: the feature conflict names dw.1_5/dw15 and dw.dw15digimon/dw15-digimon (%s)"
-          % line)
-    print("MEASURE both on: refused=%s; %s; generated folder after it: %s" % (
-        log is not None, line or ([ln for ln in (log or "").splitlines() if "cannot launch" in ln] or ["-"])[0],
-        "built (%s)" % pack_state(a, gen) if os.path.exists(gen) else "absent"), flush=True)
-    shutil.rmtree(os.path.dirname(gen), ignore_errors=True)
-
-    p = subprocess.run([sys.executable, "-B", os.path.join(HERE, "check_dw15_compat.py")], capture_output=True,
-                       text=True)
-    tail = [ln for ln in p.stdout.splitlines() if ln.startswith(("manifests:", "  error:"))]
-    check(p.returncode == 0, "check_dw15_compat.py passes (%s)" % tail)
-
-    # Ticking either one in the selection turns the other off (the launcher and the in-game menu call this).
-    r = launch(a, "with_dw15_tick", "")
-    try:
-        for pkg, feat, other in (("dw.1_5", "dw15", None), ("dw.dw15digimon", "dw15-digimon", "dw.1_5/dw15"),
-                                 ("dw.1_5", "dw15", "dw.dw15digimon/dw15-digimon")):
-            reply = r.cmd("select test %s %s 1" % (pkg, feat)).strip()
-            sel = selection(a)
-            r.check(sel.get("%s/%s" % (pkg, feat)) is True and (other is None or not sel.get(other)),
-                    "ticking %s/%s: on%s (%s; %s)" % (pkg, feat, ", %s off" % other if other else "", reply,
-                                                       {k: v for k, v in sel.items() if "dw15" in k}))
-    except Exception as e:
-        r.check(False, "exception: %r" % (e,))
-    fails += r.fails
-    r.finish("with_dw15 tick")
-    print("RESULT with_dw15: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
-    return 1 if fails else 0

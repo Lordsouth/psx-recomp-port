@@ -37,6 +37,9 @@ PKG_ID, PKG_VER, FEATURE = "dw.core", "1.0.0", "core"
 MANIFEST = os.path.join(ROOT, "mods", "preloaded", "packages", PKG_ID, PKG_VER, "manifest.toml")
 # The 1.5 Digimon toggle (content/dw15_prepare.cpp): its own package, so with it off the plan fingerprint is unchanged.
 DW15_PKG = "dw.dw15digimon"
+# The 1.5 patch (assets/digimon_world_1_5_test1.bps): the stock disc it reads and the 1.5 image it builds.
+DW15_SOURCE_SHA256 = "06084490ea0db34099b31495ccba4ec18fb0ff25c7683c508e9d2db93d4495f4"
+DW15_TARGET_SHA256 = "c51099d7b2cf44401eca5a54f7838f85205bccfff207b72dc2de7675ec6b8826"
 DW15_MANIFEST = os.path.join(ROOT, "mods", "preloaded", "packages", DW15_PKG, PKG_VER, "manifest.toml")
 LAYOUT_INC = os.path.join(ROOT, "content", "dw_content_layout.inc")
 SYMBOLS = os.path.normpath(os.path.join(ROOT, "..", "dw_decomp", "config", "us", "symbols.txt"))
@@ -365,8 +368,7 @@ def shard_bound(disc):
     from gen_market import DW15_BIN, Disc15
     size = LAYOUT["EVL_SHARDS"][1]
     stock = {t: v for t in range(N_STOCK) if (v := shard_demand(disc.ex, disc.read, t))}
-    with open(os.path.join(ROOT, "mods", "preloaded", "packages", "dw.1_5", "1.0.0", "manifest.toml"), "rb") as f:
-        want = tomllib.load(f)["disc_delta"][0]["target_sha256"]
+    want = DW15_TARGET_SHA256
     assert os.path.exists(DW15_BIN) and sha256(DW15_BIN) == want, "missing or wrong 1.5 image: %s" % DW15_BIN
     d15 = Disc15(DW15_BIN)
     dw15 = {t: v for t in DW15_TYPES
@@ -610,8 +612,7 @@ def manifest_text(patches):
         "[[target]]",
         'game_id = "SLUS-01032"',
         "",
-        "# Default-on and hidden (docs/INTERNALS.md 3.6): it gives way by itself to 1.5, which lists it in its",
-        "# conflicts. Never write its state.",
+        "# Default-on and hidden (docs/INTERNALS.md 3.6). Never write its state.",
         "[[feature]]",
         'id = "%s"' % FEATURE,
         'name = "Content system"',
@@ -646,7 +647,7 @@ def manifest_text(patches):
 
 
 def manifest_dw15_text():
-    """The 1.5 Digimon toggle: no plugin and no patch. Its preparer (content/dw15_prepare.cpp) builds the pack into the
+    """The 1.5 Digimon toggle: no plugin. The 1.5 patch rides on a hidden feature of its own that is never ticked. Its preparer (content/dw15_prepare.cpp) builds the pack into the
     hidden folder at Play, and dw.content loads it beside mods/packs. No [[requirement]] on dw.core/core: deriving core
     beside 1.5 would refuse the plan, and core is on whenever 1.5 is off anyway."""
     return "\n".join([
@@ -668,9 +669,23 @@ def manifest_dw15_text():
         'name = "1.5 Digimon (built from your disc)"',
         'group = "Roster"',
         "default_enabled = false",
-        'conflicts = ["dw.1_5/dw15"]',
         'description = "Builds Digimon World 1.5\'s 42 new Digimon from your disc and the 1.5 patch this app ships, '
         'into mods/generated/dw15, at Play. They load beside every other pack."',
+        "",
+        "# The 1.5 patch's own feature: hidden and never ticked, so the delta never patches the played disc. The",
+        "# preparer reads it by name, whatever the feature's state (mod_runtime_open_patched_disc).",
+        "[[feature]]",
+        'id = "dw15-patch"',
+        'name = "1.5 patch (read by the converter)"',
+        "default_enabled = false",
+        "hidden = true",
+        "",
+        "[[disc_delta]]",
+        'feature = "dw15-patch"',
+        'format = "bps"',
+        'file = "assets/digimon_world_1_5_test1.bps"',
+        'source_sha256 = "%s"' % DW15_SOURCE_SHA256,
+        'target_sha256 = "%s"' % DW15_TARGET_SHA256,
         "",
         "[[resource]]",
         'feature = "dw15-digimon"',

@@ -1,6 +1,6 @@
 /* The 1.5 Digimon toggle's media preparer (package dw.dw15digimon, feature dw15-digimon; its manifest comes from
  * tools/gen_content_core.py). At Play it builds Digimon World 1.5's 42 new Digimon into the feature's hidden folder
- * resource "generated" (mods/generated/dw15) from the player's disc and dw.1_5's patch, unless the folder is fresh
+ * resource "generated" (mods/generated/dw15) from the player's disc and the 1.5 patch this app ships, unless the folder is fresh
  * already; dw.content then loads that folder beside mods/packs (dw_content.cpp, psx_mod_resource_path). The framework
  * calls a package's preparer once per enabled feature, so every other feature gets nothing. */
 #include "dw15_convert.h"
@@ -42,10 +42,10 @@ bool prepare(const ModPrepareContext& c, std::map<std::string, fs::path>& out, s
     if (c.progress && !c.progress(0.0f, "Patching the disc to Digimon World 1.5")) return reason = "cancelled", false;
     ModPatchedDisc disc;
     std::string error;
-    if (!PSXRecompV4::mod_runtime_open_patched_disc("dw.1_5", "dw15", c.disc_path, disc, &error))
+    if (!PSXRecompV4::mod_runtime_open_patched_disc("dw.dw15digimon", "dw15-patch", c.disc_path, disc, &error))
         return reason = error, false;
     if (disc.source_sha256 != DW15_SOURCE_SHA256 || disc.target_sha256 != DW15_TARGET_SHA256)
-        return reason = "dw.1_5's patch is not the one this converter reads", false;
+        return reason = "the shipped 1.5 patch is not the one this converter reads", false;
     /* A test seam (tools/verify_dw15.py convert_fault), as DW_CONTENT_FAULT is: the 1.5 reader fails at this sector. */
     const char* fault = std::getenv("DW15_CONVERT_FAULT");
     const long long fail_at = fault ? std::atoll(fault) : -1;

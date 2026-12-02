@@ -113,7 +113,7 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file dw_evolution.c --project-file dw_evolution.h \
   --project-file dw_evoguide.c --project-file dw_smooth60.c \
   --project-file dw_cheats.c --project-file dw_cheats_data.inc \
-  --project-file dw_dw15.c --project-file dw_newmaps.c \
+  --project-file dw_newmaps.c \
   --project-file dw_newmaps_files.c --project-file dw_newmaps_files.h \
   --project-file dw_newmaps_files.inc --project-file dw_newmaps_scripts.inc \
   --project-file dw_market.c --project-file dw_market.inc --project-file dw_market_files.inc --project-file dw_market_scripts.inc \
@@ -154,7 +154,7 @@ a defect. The only `.bin` should be
 first, or the packager carries your local bytecode along.
 
 `--project-dir mods` also carries
-`mods/preloaded/packages/dw.1_5/1.0.0/assets/digimon_world_1_5_test1.bps`, the Digimon
+`mods/preloaded/packages/dw.dw15digimon/1.0.0/assets/digimon_world_1_5_test1.bps`, the Digimon
 World 1.5 patch. It ships on purpose: it is the mod author's own file, holds
 only 1.5's changes, and is applied to the player's disc at run time. Beside it,
 `licenses/` carries the SIL OFL texts for the Ark Pixel and Cubic 11 glyphs the
@@ -171,7 +171,7 @@ below fails on anything else there, on a changed hash, or on one missing.
 `content move test add <key> <name>` adds a fake technique (name and icon only, no battle data) to the Tech
 screen's move list, so its pages 2+ can be driven (`tools/verify_moves.py --mode pages`).
 `content select test <package> <feature> <0|1>` ticks a feature in the selection as the launcher does and saves
-`mods/state.toml` (`tools/verify_dw15.py with_dw15`). The option is OFF by
+`mods/state.toml` (`tools/dw15_verify_toggle.py`). The option is OFF by
 default and must stay off in anything shipped: build the debug build with it on
 (`cmake -S . -B build-debug -DDW_TEST_HOOKS=ON`), never `build-setup` or a release. `tools/verify_setup_package.py`
 fails a package whose `.exe` or `.dll` holds either verb's text or `dw_move_add_test`.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests of the 1.5 save converter (content/dw15_saves.{h,cpp}, Part 6 Phase A) through
-`content_check convert-saves`, on the real 1.5 saves in C:/Users/boura/dw15-fixtures/ (tools/make_dw15_fixtures.py)
+`content_check convert-saves`, on the real 1.5 saves in C:/Users/boura/dw15-fixtures/ (frozen)
 and cases patched from them: every rule's report line, both payload copies and their checksum, the record entry, the
 card's move slots valid for the stand-in, the bag after the Glimpup Gems, the roster bank and 'RS' hash, the marker,
 a second run converting nothing, a changed save converting again, a stock save untouched, a full card skipped, copy 0

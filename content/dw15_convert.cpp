@@ -813,7 +813,7 @@ bool dw15_convert(const Dw15Inputs& in, const fs::path& out_dir, std::string* er
                         " (Digimon World (USA))", false;
     if (in.target_sha256 != DW15_TARGET_SHA256)
         return *error = "the 1.5 image's SHA-256 is " + in.target_sha256 + ", want " DW15_TARGET_SHA256
-                        " (the Digimon World 1.5 image dw.1_5 patches to)", false;
+                        " (the Digimon World 1.5 image the shipped patch builds)", false;
     fs::path out = out_dir;
     if (!out.has_filename()) out = out.parent_path();  /* "dir/" names dir */
     if (dw15_pack_state(out) == "fresh") return true;

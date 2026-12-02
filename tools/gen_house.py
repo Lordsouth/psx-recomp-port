@@ -123,7 +123,7 @@ def build(disc):
            'stats and care right now (a pack Digimon marked guide takes his place); Biyomon offers Birdramon\'s flights and '
            'Whamon\'s trips once they have joined the city. Talks run through scripts this port serves; every stock '
            'talk is unchanged."',
-           'group = "Content"', "default_enabled = true", 'conflicts = ["dw.1_5/dw15"]', "",
+           'group = "Content"', "default_enabled = true", "",
            "# dw_house.cpp: serves the house rows' scripts (237-239) and the guide's advice (240) to getScript.",
            "[[plugin]]", 'feature = "%s"' % FEATURE, 'id = "%s"' % PACKAGE, ""]
     for why, body in patches:
