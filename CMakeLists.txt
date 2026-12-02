@@ -89,15 +89,18 @@ psxrecomp_add_game_runtime(psx-runtime
     ${_dw_codegen_setup}
 )
 
-# Test-only debug verbs (`content move test add`: fake techniques for the paged
-# Tech screen, tools/verify_moves.py pages). Never on in a release: the setup
-# package's check (tools/verify_setup_package.py) fails a binary that has them.
 # Digimon World 1.5 retired (Part 6 Phase B). Updating by extracting over an old install leaves
 # mods/preloaded/packages/dw.1_5 behind and a rebuild stages it again; the runtime's trusted-title policy
 # (mod_runtime.cpp, ModPackageManager::set_disabled_packages) keeps it out of the catalog, so it cannot drop dw.core
 # with its conflicts, and a state.toml selecting it stays as written (dormant) for dw_content.cpp's retire_dw15.
 target_compile_definitions(psx-runtime PRIVATE "PSX_MOD_DISABLED_PACKAGES=\"dw.1_5\"")
+if(TARGET psx-runtime-pgxp)
+    target_compile_definitions(psx-runtime-pgxp PRIVATE "PSX_MOD_DISABLED_PACKAGES=\"dw.1_5\"")
+endif()
 
+# Test-only debug verbs (`content move test add`: fake techniques for the paged
+# Tech screen, tools/verify_moves.py pages). Never on in a release: the setup
+# package's check (tools/verify_setup_package.py) fails a binary that has them.
 option(DW_TEST_HOOKS "test-only debug verbs" OFF)
 if(DW_TEST_HOOKS)
     target_compile_definitions(psx-runtime PRIVATE DW_TEST_HOOKS)

@@ -21,7 +21,8 @@ start converts the saves on your 1.5 cards into your normal card. Untick the tog
 off. The 1.5 patch moved into the toggle's package (still unchanged, still shipped with
 its font licences); unticked, the toggle adds nothing to the game. Savestates made before
 this update with the Hidden Glade, the Abandoned Factory, the Black Market, the Expanded
-Roster or the 1.5 Digimon toggle on belong to the old mod settings, so they no longer
+Roster or the 1.5 Digimon toggle on, and savestates made in the 1.5 edition itself, belong to the old
+mod settings, so they no longer
 appear. Saves on your memory cards are not affected.
 
 **New: Digimon World 1.5's Digimon in the original game.** Tick **"1.5 Digimon (built
