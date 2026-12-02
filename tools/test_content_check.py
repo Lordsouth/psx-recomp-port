@@ -1675,7 +1675,7 @@ class Dw15Convert(unittest.TestCase):
         # 207's folder: its name's key (the converter's rule), "_207" when a lower id took it
         sys.dont_write_bytecode = True
         sys.path.insert(0, os.path.join(ROOT, "tools"))
-        from check_dw15_compat import RELOCATED, Disc, Exe
+        from dw15_image import RELOCATED, Disc, Exe
         disc = Disc(DW15)
         try:
             name = Exe(disc.file("/SLUS_010.32"), RELOCATED).at(0x801F4300 + 207 * 0x34, 20).split(b"\0")[0]
@@ -1702,7 +1702,7 @@ class Dw15Convert(unittest.TestCase):
             return cls._facts
         sys.dont_write_bytecode = True
         sys.path.insert(0, os.path.join(ROOT, "tools"))
-        from check_dw15_compat import RELOCATED, Disc, Exe
+        from dw15_image import RELOCATED, Disc, Exe
         from dw15_scratch import file_table
         disc, stock = Disc(DW15), Disc(DISC)
         cls.addClassCleanup(lambda: [x.close() for d in (disc, stock) for x in (d.m, d.f)])

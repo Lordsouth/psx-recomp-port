@@ -138,8 +138,68 @@ STOCK = {
 # 1.5's and that no package patches, so it reads the same with every co-enabled feature. The DIGIMON_DATA lui at
 # 0x800ED2A0 that used to serve is one of this package's own retargets. This one is a MOVE_DATA lui
 # (lui v0,%hi(0x8012623C)); 1.5 moved MOVE_DATA to 0x8012ABEC, so it reads 0x3C028013 there (cheats.txt gates on it,
-# and check_dw15_compat.py checks that it passes on one game only). main() asserts both facts below.
+# and check_dw15_compat.py checked that it passes on one game only). main() asserts both facts below.
 STOCK_PROBE, STOCK_PROBE_WORD = 0x800BC3F0, 0x3C028012
+
+WS = "psx.enhancement.widescreen/widescreen"
+ROSTER = "dw.vanilla.roster/roster"
+
+# Who owns each game.toml hook: a feature, or a tuple of them when several
+# features' plugins use it. A hook missing here is an error, so a new hook
+# cannot slip past this check unowned.
+HOOK_OWNER = {
+    0x800E56EC: WS,      # dw_ws_backdrop.c  setPosDataPolyFT4
+    0x800B8928: WS,      # dw_ws_backdrop.c  renderRectPolyFT4
+    0x80096F90: (WS, "dw.smooth60/smooth60"),  # dw_ws_backdrop.c GsSortSprite; dw_smooth60.c (battle shout)
+    0x800D78BC: WS,      # dw_ws_camera.c    handleTileUpdate (entry + exit)
+    0x800D6A4C: WS,      # dw_ws_camera.c    second camera X clamp
+    0x800D7F68: WS,      # dw_ws_camera.c    cameraIsAtEdge
+    0x800D57EC: WS,      # dw_ws_sliver.c    renderMap (+ dw_ws_world.c)
+    0x800D5608: WS,      # dw_ws_camera.c    isOffScreen
+    0x800D6F64: WS,      # dw_ws_camera.c    tickCameraFollowPlayer
+    0x800D6308: WS,      # dw_ws_sliver.c    readMapTFS
+    0x80098808: WS,      # dw_ws_backdrop.c  GsDrawOt (full-screen plates)
+    0x800B4CF4: WS,      # dw_ws_weather.c   buildSnowflakePrim
+    0x800B4780: WS,      # dw_ws_weather.c   renderMist
+    0x800EEBDC: ROSTER,  # dw_roster.c       initializeHeap
+    0x800A1F68: ROSTER,  # dw_roster.c       loadMMD
+    0x800A2810: ROSTER,  # dw_roster.c       loadMMDAsync
+    0x800A254C: ROSTER,  # dw_roster.c       getEntityModelComponent (an NPC slot of 114: Versus player 2)
+    0x800A23F4: ROSTER,  # dw_roster.c       unloadModel (the same slot)
+    0x800FF7F8: ROSTER,  # dw_roster_flags.c setDigimonRaised
+    0x800FF824: ROSTER,  # dw_roster_flags.c hasDigimonRaised
+    0x800E2544: "dw.vanilla.evolution/native-evolution",  # dw_evolution.c
+    # createSavegameChecksum: an entry hook per map package, for the save remap (dw_newmaps.c k_maps), and the
+    # roster's (dw_roster_saves.c: a roster partner is saved as its stock stand-in)
+    0x80112D34: ("dw.newmaps/glade", "dw.newmaps.factory/factory", "dw.newmaps.market/market",
+                 ROSTER),  # createSavegameChecksum (entry)
+    0x80112D84: ROSTER,  # dw_roster_saves.c loadSavegame: the true roster partner back from the card
+    0x800EB980: ROSTER,  # dw_roster_saves.c MemCardSync (exit): roster registrations back after the write
+    0x8011341C: ROSTER,  # dw_roster_saves.c countRegisteredDigimon: roster registrations back in Versus
+    # lookupFileTable: a filter hook serving the new map names in dw_newmaps_files.inc (gen_factory.py) and
+    # dw_market_files.inc (gen_market.py)
+    0x800A31F8: ("dw.newmaps.factory/factory", "dw.newmaps.market/market"),  # dw_newmaps.c  lookupFileTable (filter)
+    # getScript: a filter hook serving the factory's and the glade's script ids in dw_newmaps_scripts.inc (gen_factory.py),
+    # and the roster's filter rebuilding the cup lists of scripts 213/102 in the buffer (dw_roster.c, roster_cups.py)
+    0x80106218: ("dw.newmaps/glade", "dw.newmaps.factory/factory", "dw.newmaps.market/market",
+                 "dw.vanilla.roster/roster", "dw.house/house"),  # dw_newmaps.c, dw_roster.c, dw_house.cpp  getScript (filter)
+    0x800A8F38: ("dw.newmaps.market/market",  # dw_market.c  tickConditions (entry):
+                 "dw.core/core"),                    # starts a bought evolution; dw_content.cpp:
+                                                     # verify_content.py chooser_parity's harness
+    # Smooth 60 FPS (dw_smooth60.c): entry hooks and filters only
+    0x80091CA8: "dw.smooth60/smooth60",  # VSync (pass point)
+    0x800A315C: "dw.smooth60/smooth60",  # renderObjects (pre-render snapshot)
+    0x800DA36C: "dw.smooth60/smooth60",  # renderSprite
+    0x800DA3FC: "dw.smooth60/smooth60",  # addFXPrim
+    0x800AF030: "dw.smooth60/smooth60",  # renderParticleFlash
+    0x800E5724: "dw.smooth60/smooth60",  # drawEntityText
+    0x800E60E0: "dw.smooth60/smooth60",  # drawEntityTextIcon
+    0x800ACF74: "dw.smooth60/smooth60",  # renderFade
+    0x800C61D4: "dw.smooth60/smooth60",  # startSound (filter)
+    0x800948A8: "dw.smooth60/smooth60",  # LoadImage (filter)
+    0x80094818: "dw.smooth60/smooth60",  # ClearImage (filter)
+    0x800E3D14: "dw.smooth60/smooth60",  # drawLine3P (box zoom)
+}
 
 
 def check_probe(disc, patches):
@@ -301,7 +361,7 @@ def shard_bound(disc):
     """The scratch is sized for an ordinary model of the largest size the partner buffer holds: every counted vertex
     or face owns at least 8 B of model, so 0x18800 * 6/8 (INTERNALS 3.6). Measured over every stock model and 1.5's
     models, which must fit. A crafted model can share ranges and exceed it: the pack loader checks shard_demand."""
-    from check_dw15_compat import sha256
+    from dw15_image import sha256
     from gen_market import DW15_BIN, Disc15
     size = LAYOUT["EVL_SHARDS"][1]
     stock = {t: v for t in range(N_STOCK) if (v := shard_demand(disc.ex, disc.read, t))}
@@ -676,7 +736,6 @@ def report(sites, total, excluded, ranges, patches, bound):
         ceil = [va for va in CEILINGS if start <= va < end]
         print("  0x%08X-0x%08X %-29s Task %d %-22s sites left: %s%s" % (
             start, end, name, task, why, dict(left) or "none", ", ceiling 0x%08X" % ceil[0] if ceil else ""))
-    from check_dw15_compat import HOOK_OWNER
     hooked = {function_of(syms, a): own for a, own in HOOK_OWNER.items()}
     hits = sorted({(function_of(syms, va), str(hooked[function_of(syms, va)]))
                    for tag, va in patches if tag == "EXE" and function_of(syms, va) in hooked})

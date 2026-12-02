@@ -213,7 +213,7 @@ def run_twelve(r, a, disc, specs):
 
 def sleep_stub(a):
     """1.5's sleep stub as {type: animation} (the converter's walk: 64 words at most, up to its j)."""
-    from check_dw15_compat import RELOCATED, Disc as Image, Exe
+    from dw15_image import RELOCATED, Disc as Image, Exe
     exe = Exe(Image(a.dw15).file("/SLUS_010.32"), RELOCATED)
     out, t = {}, None
     for i in range(64):

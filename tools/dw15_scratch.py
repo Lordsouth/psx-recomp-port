@@ -7,7 +7,7 @@ a model file drawn with its own skeleton, its moves hitting through effect_type.
   python tools/dw15_scratch.py --out <pack dir> [--type 207] [--no-skeleton] [--dw15 <bin>]
 
 Writes pack dw15scratch into <pack dir>: folder t<type>, and with --no-skeleton also t<type>bare (the same, minus
-skeleton). Read from 1.5 (RAM addresses after its entry stub, check_dw15_compat.RELOCATED; files through 1.5's own file
+skeleton). Read from 1.5 (RAM addresses after its entry stub, dw15_image.RELOCATED; files through 1.5's own file
 table, never the ISO directory, whose ALLTIM/VBALL/VLALL entries are stale stock copies):
   model.mmd    the file named by the MMD-name table [type], found in the file table by its last path component;
   texture.tim  the ALLTIM copy's row: LBA 165772 + type * 9 sectors, trimmed to the TIM's length;
@@ -27,7 +27,7 @@ import tomllib
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
-from check_dw15_compat import RELOCATED, Disc, Exe, load_manifests, sha256   # noqa: E402
+from dw15_image import RELOCATED, Disc, Exe, load_manifests, sha256   # noqa: E402
 
 DW15_BIN = os.path.normpath(os.path.join(ROOT, "..", "dw15-release", "patched", "digimon_world_1_5_test1.bin"))
 TESTER = os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml")

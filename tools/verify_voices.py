@@ -58,7 +58,7 @@ def body(chunk):
 def dw15_chunks(a, ids):
     """{1.5 id: (battle chunk, field chunk)} read from the 1.5 image through its own file table, by 1.5's rule:
     VBALL_SOUND's row; the field chunk 16 for 114, the byte's low 7 bits for 180 and up (0: 15)."""
-    from check_dw15_compat import RELOCATED, Disc as Image, Exe
+    from dw15_image import RELOCATED, Disc as Image, Exe
     img = Image(a.dw15)
     exe = Exe(img.file("/SLUS_010.32"), RELOCATED)
     files = dw15_scratch.file_table(exe)

@@ -111,7 +111,7 @@ def dw15_species(path, disc):
     rule (kept: 1.5's row is stock's; interim: effect_type's stock Digimon's own finisher; none) - the byte its move
     list holds at rest, a remapped species' [finisher] stand_in since converter_version 2 - and dd: the DIGIMON_DATA
     row the bind must write (bytes 0-50), special packed (ruling T5-b), the bone count the skeleton's."""
-    from check_dw15_compat import RELOCATED, Disc as Image, Exe
+    from dw15_image import RELOCATED, Disc as Image, Exe
     img = Image(path)
     exe = Exe(img.file("/SLUS_010.32"), RELOCATED)
     word = lambda at: struct.unpack("<I", exe.at(at, 4))[0]

@@ -49,7 +49,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from check_dw15_compat import RELOCATED, Exe, sha256  # noqa: E402
+from dw15_image import RELOCATED, Exe, sha256  # noqa: E402
 from dw_tables import Disc  # noqa: E402
 from extract_disc_file import parse_record, read_extent, sector, walk  # noqa: E402
 import gen_factory as F  # noqa: E402

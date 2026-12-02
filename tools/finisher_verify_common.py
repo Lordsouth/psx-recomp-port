@@ -54,7 +54,7 @@ def remapped(a, disc):
     """Every converted species with a non-zero effect-remap entry whose move is its finisher (those the converter gives
     a [finisher] table), read here from the 1.5 image, by 1.5 id: [{key, id, level, fin, slot, two_hit, row, name,
     effect, stand_in, effect_type, lists}]. name is the model's last 16 bytes as 1.5 holds them (ASCII)."""
-    from check_dw15_compat import RELOCATED, Disc as Image, Exe
+    from dw15_image import RELOCATED, Disc as Image, Exe
     img = Image(a.dw15)
     exe = Exe(img.file("/SLUS_010.32"), RELOCATED)
     files = dw15_scratch.file_table(exe)
