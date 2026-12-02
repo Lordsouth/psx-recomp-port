@@ -103,32 +103,32 @@ to keep for the long term.
 
 Click **Mods** in the launcher. Everything is off by default — including widescreen from 0.1.7 on — except the five fixes for bugs in the original game, which only stop freezes and lost progress; tick what you want.
 
-| Mod | What it does | With 1.5 |
-|---|---|---|
-| **Digimon World 1.5** | Capablemite's fan mod (Test Build 1.3.1) on your own disc: Veemon, Wormmon, Renamon and Guilmon lines, new eggs and special attacks. Has its own memory cards — see below | — |
-| **Hidden Glade** | A new map to explore: a quiet forest glade with a pond, painted for this port, and a secret fight, with a new exit in Native Forest — see below | Yes: on 1.5 it switches to a 1.5 edition by itself |
-| **Abandoned Factory** | A second new map: four screens of an old factory, entered through a new gap on Gear Savanna, with machine Digimon, two floor guardians and Machinedramon, who pays a one-time reward | Yes: on 1.5 it switches to a 1.5 edition by itself |
-| **Black Market** | MetalEtemon's hideout, four screens dug into a server vault past a rock fall at the bottom of Great Canyon, guarded by thugs. Beat him and he sets up in a back room behind the Secret Item Shop (it opens once Numemon, Devimon, Mamemon or Mojyamon lives in File City), where he sells your partner an evolution to any Digimon of the next stage, for bits and items | Yes: on 1.5 it switches to a 1.5 edition by itself, which sells 1.5's own Digimon too (all but Glimhigh and the three duplicate Angewomon entries, ids 217-219) |
-| **Expanded Roster** | **Adds 52 Digimon.** Machinedramon fills the game's one unused slot; the other 51 — Tentomon, Myotismon, Guardromon, Gigadramon, Panjyamon, BlueMeramon, Otamamon, Gotsumon and more — are finished Digimon that were on the disc all along as enemies only. All of them become partners you can genuinely raise and evolve into — see below | Yes: on 1.5 it switches to a 1.5 edition by itself, with the 51 but not Machinedramon, whose slot is Veemon there |
-| **Trainer** | Fifteen independent toggles: never hungry, tired, sick or dead; no lifespan loss; plus the Training group below | Yes |
-| **Perfect Training** | Every training session pays the jackpot rate. The slot minigame secretly grades your reels into a reward multiplier, from 0.5x for a miss up to 10x for triple sevens — this makes every spin pay the top rate | Yes |
-| **Lucky Reels** | The gentler version: the slot machine always tries to help you find the sevens, so the reels really do land on jackpots and you still stop them yourself | Yes |
-| **Training Multiplier** | Multiply everything training awards, 2x to 10x | Yes |
-| **Guaranteed Item Drops** | Every Digimon you defeat drops its item | Yes: on 1.5 it switches to a 1.5 edition by itself, the new species included |
-| **Quality of Life** | Make your partner live longer than the stock 15 in-game days; slow the world clock so hunger, tiredness and ageing all relax together | Yes |
-| **Save Anywhere** | Save from the field menu without going to sleep: pick Sleep while your partner is not sleepy and the game's own save prompt opens. No time passes and nothing about your partner changes | Yes |
-| **Text Speed** | Dialogue without the wait. Fast draws each page at once; Instant also opens the box without its zoom-in. The text itself is unchanged | Yes |
-| **Run Speed** | Your tamer runs 1.5x or 2x faster in the field. Walls, doors, exits and talking work as normal; your partner catches up when you stop | Yes |
-| **Battle End Freeze Fix** | **On by default.** Fixes a freeze in the original game: a battle hung on its results when the win lifted Brains past 700, 800, 900 or 999, losing everything since your last save | Built into 1.5 here |
-| **Jukebox Freeze Fix**, **Lost Techniques Fix**, **Sleep Healing Fix**, **Evolution Item Fix** | **On by default.** Four more fixes for the original game: the jukebox freezing on a long song title; losing all lives erasing up to 16 extra techniques; a long sleep leaving very high HP or MP negative; an evolution item stopping later evolutions from raising stats until a reset | Yes. The Evolution Item Fix is built into 1.5 here |
-| **Evolution Guide** | An on-screen panel (`F2`, or Select+L3 on a controller) listing what your partner can evolve into and its live progress toward each: care mistakes, weight, stats, the bonus condition, and which one the game would pick now. Off by default: it is a spoiler. Needs the OpenGL renderer | Not on 1.5 (the panel says so) |
-| **Gameplay** | Better odds of learning techniques in battle; lower the stat requirements for evolutions | Yes. On 1.5, Evolution Unbound switches to a 1.5 edition by itself, the new lines included |
-| **Widescreen** | 16:9, 16:10 or 21:9. The wider view is rendered at full width and shown 1:1, so nothing is stretched — menus, text boxes and the HUD keep their original shapes, and the extra width is real extra view on both sides. Two rough edges remain, listed under Mods below | Yes |
-| **Smooth 60 FPS** | The game draws at 20 frames per second; this draws two extra frames between each of its own, in the field and in battle, so the camera, Digimon, scenery and effects move smoothly, and so do text boxes and menus opening and closing, the battle command menu, the battle's opening and results, and the evolution scene. Tournaments and VS battles stay at the original rate. The game itself still runs at its own speed, with no added input delay. 60 or Match display. Needs the OpenGL renderer | Yes |
-| **HD Texture Packs** | Loads replacement art. With the free **HD Backdrops** download, every background is redrawn at 4x — see [HD Backdrops](#hd-backdrops-optional-download) | Yes |
-| **Rewind** | Step back in time: press `F8` (or Select+R3 on a controller), pick a moment from the strip of pictures with Left/Right, and press Cross to carry on from there. Keeps about the last 12 seconds by default; a bigger buffer reaches further back. Off by default because the history lives in memory, about 185 MB at the default size | Yes (short test) |
-| **Cheats** | All 57 GameShark-style codes as toggles, grouped by what they affect — infinite HP, freeze the clock, max stats, every card and item, and more. Off by default; while it is off, `cheats.txt` decides instead | Yes |
-| **Fast Loading** | Shorter loads. **Off by default and best left off on this game** -- it speeds up real time whenever it thinks a load is happening, and on Digimon World it stays engaged, running the whole game at 4x. | Not checked |
+| Mod | What it does |
+|---|---|
+| **1.5 Digimon** | Tick "1.5 Digimon (built from your disc)" under Roster: the 42 new Digimon of Capablemite's Digimon World 1.5 join the original game, built on your machine from your own disc. Your saves from the retired Digimon World 1.5 carry over — see below |
+| **Hidden Glade** | A new map to explore: a quiet forest glade with a pond, painted for this port, and a secret fight, with a new exit in Native Forest — see below |
+| **Abandoned Factory** | A second new map: four screens of an old factory, entered through a new gap on Gear Savanna, with machine Digimon, two floor guardians and Machinedramon, who pays a one-time reward |
+| **Black Market** | MetalEtemon's hideout, four screens dug into a server vault past a rock fall at the bottom of Great Canyon, guarded by thugs. Beat him and he sets up in a back room behind the Secret Item Shop (it opens once Numemon, Devimon, Mamemon or Mojyamon lives in File City), where he sells your partner an evolution to any Digimon of the next stage, for bits and items |
+| **Expanded Roster** | **Adds 52 Digimon.** Machinedramon fills the game's one unused slot; the other 51 — Tentomon, Myotismon, Guardromon, Gigadramon, Panjyamon, BlueMeramon, Otamamon, Gotsumon and more — are finished Digimon that were on the disc all along as enemies only. All of them become partners you can genuinely raise and evolve into — see below |
+| **Trainer** | Fifteen independent toggles: never hungry, tired, sick or dead; no lifespan loss; plus the Training group below |
+| **Perfect Training** | Every training session pays the jackpot rate. The slot minigame secretly grades your reels into a reward multiplier, from 0.5x for a miss up to 10x for triple sevens — this makes every spin pay the top rate |
+| **Lucky Reels** | The gentler version: the slot machine always tries to help you find the sevens, so the reels really do land on jackpots and you still stop them yourself |
+| **Training Multiplier** | Multiply everything training awards, 2x to 10x |
+| **Guaranteed Item Drops** | Every Digimon you defeat drops its item |
+| **Quality of Life** | Make your partner live longer than the stock 15 in-game days; slow the world clock so hunger, tiredness and ageing all relax together |
+| **Save Anywhere** | Save from the field menu without going to sleep: pick Sleep while your partner is not sleepy and the game's own save prompt opens. No time passes and nothing about your partner changes |
+| **Text Speed** | Dialogue without the wait. Fast draws each page at once; Instant also opens the box without its zoom-in. The text itself is unchanged |
+| **Run Speed** | Your tamer runs 1.5x or 2x faster in the field. Walls, doors, exits and talking work as normal; your partner catches up when you stop |
+| **Battle End Freeze Fix** | **On by default.** Fixes a freeze in the original game: a battle hung on its results when the win lifted Brains past 700, 800, 900 or 999, losing everything since your last save |
+| **Jukebox Freeze Fix**, **Lost Techniques Fix**, **Sleep Healing Fix**, **Evolution Item Fix** | **On by default.** Four more fixes for the original game: the jukebox freezing on a long song title; losing all lives erasing up to 16 extra techniques; a long sleep leaving very high HP or MP negative; an evolution item stopping later evolutions from raising stats until a reset |
+| **Evolution Guide** | An on-screen panel (`F2`, or Select+L3 on a controller) listing what your partner can evolve into and its live progress toward each: care mistakes, weight, stats, the bonus condition, and which one the game would pick now. Off by default: it is a spoiler. Needs the OpenGL renderer |
+| **Gameplay** | Better odds of learning techniques in battle; lower the stat requirements for evolutions |
+| **Widescreen** | 16:9, 16:10 or 21:9. The wider view is rendered at full width and shown 1:1, so nothing is stretched — menus, text boxes and the HUD keep their original shapes, and the extra width is real extra view on both sides. Two rough edges remain, listed under Mods below |
+| **Smooth 60 FPS** | The game draws at 20 frames per second; this draws two extra frames between each of its own, in the field and in battle, so the camera, Digimon, scenery and effects move smoothly, and so do text boxes and menus opening and closing, the battle command menu, the battle's opening and results, and the evolution scene. Tournaments and VS battles stay at the original rate. The game itself still runs at its own speed, with no added input delay. 60 or Match display. Needs the OpenGL renderer |
+| **HD Texture Packs** | Loads replacement art. With the free **HD Backdrops** download, every background is redrawn at 4x — see [HD Backdrops](#hd-backdrops-optional-download) |
+| **Rewind** | Step back in time: press `F8` (or Select+R3 on a controller), pick a moment from the strip of pictures with Left/Right, and press Cross to carry on from there. Keeps about the last 12 seconds by default; a bigger buffer reaches further back. Off by default because the history lives in memory, about 185 MB at the default size |
+| **Cheats** | All 57 GameShark-style codes as toggles, grouped by what they affect — infinite HP, freeze the clock, max stats, every card and item, and more. Off by default; while it is off, `cheats.txt` decides instead |
+| **Fast Loading** | Shorter loads. **Off by default and best left off on this game** -- it speeds up real time whenever it thinks a load is happening, and on Digimon World it stays engaged, running the whole game at 4x. |
 
 Turning a mod off restores the original game exactly — every change is a guarded
 patch, nothing is permanent. A save made with **Expanded Roster** on also loads
@@ -137,32 +137,28 @@ and turning the mod back on brings your partner back (see below). One thing a sa
 can carry across: if you raised one of the new Digimon on 0.3.3 or earlier, the
 flags that recorded it stay set. That breaks nothing.
 
-### Digimon World 1.5
+### 1.5 Digimon
 
-**Digimon World 1.5** is Capablemite's fan mod, Test Build 1.3.1: Digimon from
+**Digimon World 1.5** was Capablemite's fan mod, Test Build 1.3.1: Digimon from
 *Adventure 02* and *Tamers* on File Island, four new partner lines, new eggs,
-new special attacks, a four-page Digivolution Chart. You do not need a patched
-disc. Keep using your normal one; tick the mod and the launcher applies 1.5 to
-it in memory each time you play. Your disc file is never changed.
+new special attacks. The port no longer runs it as a game of its own. What it
+keeps is its Digimon: tick **"1.5 Digimon (built from your disc)"** (Roster) and
+its 42 new Digimon join the original game beside every other mod. You do not
+need a patched disc. Keep using your normal one; the launcher builds them from
+it and from the patch the app ships, each time you play, and your disc file is
+never changed.
 
-* **Start a new game.** Saves from the original game may not work in 1.5.
-* **It has its own memory cards**, in `saves/dw15/`. Your normal saves in
-  `saves/` are not touched, and they come back when you untick it.
-* **Your 1.5 saves carry over to the 1.5 Digimon toggle.** Start the game with
-  "1.5 Digimon (built from your disc)" ticked and each 1.5 save is copied into a
-  free slot of your normal card, with your partner, items, story and raised
-  Digimon. Your 1.5 cards stay as they are, and `saves/dw15/conversion-report.txt`
-  lists anything that could not come along.
-* **Every mod works with it.** Expanded Roster, Hidden Glade, the Abandoned Factory,
-  Evolution Unbound and Guaranteed Item Drops run 1.5 editions while 1.5 is on, made for where 1.5
-  keeps its files and tables, without you ticking anything else. On 1.5 the roster
-  adds the 51 Digimon but not Machinedramon, because 1.5 uses that slot for Veemon.
-  The Native Evolution Engine steps aside for 1.5's own evolution chooser, and
-  Battle End Freeze Fix is built in.
-  The rest of the Trainer, Quality of Life (Save Anywhere, Text Speed and Run Speed included), Tech Mastery,
-  the cheats and Widescreen work with it. The "With 1.5" column above says
-  which is which.
-* It is a test build. Report 1.5's own bugs to its author on the
+* **Your 1.5 saves carry over.** Start the game with the toggle ticked and each
+  save on your 1.5 cards (`saves/dw15/`) is copied into a free slot of your
+  normal card, with your partner, items, story and raised Digimon. Your 1.5 cards
+  stay as they are, and `saves/dw15/conversion-report.txt` lists anything that
+  could not come along.
+* **If you used the old Digimon World 1.5 mod,** the first start after the update
+  ticks the toggle for you, once, and says so on screen; the full message is in
+  `mods/dw15-retired.txt`. Untick it afterwards and it stays off.
+* **Every other mod works with it**, Expanded Roster, Hidden Glade, the Abandoned
+  Factory and the rest, on the original game.
+* Report 1.5's own bugs to its author on the
   [Digimon World 1.5 Discord](https://discord.gg/kPwvkk6dV); report anything
   that only happens in this port here.
 
@@ -191,8 +187,6 @@ own; no game data is in the mod.
   settings they were made under, as they do for Expanded Roster.
 * **It needs the exact disc image** listed in [DISC.md](DISC.md). With any other
   image the game will not start while it is ticked: untick it to get back in.
-* **It works with Digimon World 1.5**: with 1.5 ticked it runs a 1.5 edition by
-  itself, the same map and fight written where 1.5 keeps the files it moved.
 * **Beating the secret fight for the first time pays a big haul**, once: five of
   each stat chip, five Sup.recovery, five Sup.restore and 60,000 bits. Without bag
   room it pays nothing and says how many slots to free; the haul waits for your
@@ -327,7 +321,7 @@ Machinedramon is the demanding one: 5000 HP and MP, 500 Offense and Defense,
 400 Speed and Brains, at most 5 care mistakes, 100 discipline, 50 battles won
 and 35 techniques learned.
 
-Saves work with this mod on or off, on Digimon World 1.5 too. If your partner is
+Saves work with this mod on or off. If your partner is
 one of the new Digimon, the memory card names a classic Digimon of the same level in
 its place (Machinedramon is saved as MetalGreymon), so the save loads on the
 original game. Turn the mod back on and your real partner returns exactly as you
@@ -386,7 +380,7 @@ game is exactly the original.
   can hide any Digimon from the chart and the Evolution Guide.
 - **Not yet:** models of a pack's own (they load but are not drawn), a pack
   Digimon's own battle-banner name (it shows the lender's), items and maps (later
-  parts of the plan in CONTENT.md). Not on Digimon World 1.5.
+  parts of the plan in CONTENT.md).
 
 ## If something goes wrong
 
@@ -448,10 +442,10 @@ recompiler doing the real work here. Game internals mapped with
 [dw_decomp](https://github.com/jype0/dw_decomp) by jype0.
 
 Digimon World 1.5 is by Capablemite
-([YouTube](https://www.youtube.com/@capablemite)); the mod ships the author's
+([YouTube](https://www.youtube.com/@capablemite)); the 1.5 Digimon toggle ships the author's
 own patch file, unchanged. Its Chinese text uses Ark Pixel Font (TakWolf) and
 Cubic 11 (ACh-K), SIL Open Font License 1.1; the licence texts are in
-`mods/preloaded/packages/dw.1_5/1.0.0/licenses/`.
+`mods/preloaded/packages/dw.dw15digimon/1.0.0/licenses/`.
 
 Hidden Glade's art is this project's own, painted with local models
 (Qwen-Image-Edit 2511 and Z-Image-Turbo) over its own 3D scene; the seeds and

@@ -132,7 +132,9 @@ game loads it beside `mods/packs/` and every other mod. Nothing from either game
   one, and the mod report names both folders (`mine` and `generated/dw15`).
 - **Unticked,** the folder is neither loaded nor fingerprinted, and nothing is deleted: save-state slots and the
   netplay pack check are as they were before it was ticked.
-- **Digimon World 1.5 itself (`dw.1_5`)** and the toggle cannot both be on: ticking one unticks the other.
+- **Digimon World 1.5 itself is retired** (Part 6 Phase B): there is no game edition to exclude, and a player whose
+  `state.toml` still enables the old 1.5's feature `dw15` gets the toggle turned on once, with `mods/dw15-retired.txt`
+  (`docs/INTERNALS.md` 4.4).
 - **Eggs:** 1.5's four new eggs (Chicomon, Leafmon, Pabumon, Jyarimon) get an `[egg]` table with the shape 1.5 draws
   them as, and their own egg texture and box icon (`egg_texture.tim`, `egg_icon.tim`), cut from 1.5's TAMA.TIM
   (`converter_version` 6).

@@ -11,6 +11,16 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ## Unreleased
 
+**Changed: Digimon World 1.5 is retired as a game of its own.** The 1.5 mod no longer
+exists in the launcher: its Digimon live on as the **1.5 Digimon** toggle (Roster), and
+the 1.5 editions of the Hidden Glade, the Abandoned Factory, the Black Market, Expanded
+Roster, Guaranteed Item Drops and Evolution Unbound are gone with it. Nothing is lost
+for a returning 1.5 player: the first start after the update ticks the toggle once, shows
+a short message on screen (the whole text is in `mods/dw15-retired.txt`) and converts the
+saves on your 1.5 cards into your normal card. Untick the toggle afterwards and it stays
+off. The 1.5 patch moved into the toggle's package (still unchanged, still shipped with
+its font licences). Unticked, nothing changes: the same mod plan and save-state slots.
+
 **New: Digimon World 1.5's Digimon in the original game.** Tick **"1.5 Digimon (built
 from your disc)"** in the launcher (Roster) and its 42 new Digimon join the original
 game as a content pack, beside the Expanded Roster and every other pack. The pack is

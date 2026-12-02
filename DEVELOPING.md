@@ -156,12 +156,14 @@ first, or the packager carries your local bytecode along.
 `--project-dir mods` also carries
 `mods/preloaded/packages/dw.dw15digimon/1.0.0/assets/digimon_world_1_5_test1.bps`, the Digimon
 World 1.5 patch. It ships on purpose: it is the mod author's own file, holds
-only 1.5's changes, and is applied to the player's disc at run time. Beside it,
+only 1.5's changes, and is read at run time by the 1.5 Digimon toggle's converter
+(under a hidden, never-ticked feature, so it never patches the played disc). Beside it,
 `licenses/` carries the SIL OFL texts for the Ark Pixel and Cubic 11 glyphs the
 patch contains, which the OFL requires to travel with them. It also carries
 `mods/preloaded/packages/dw.newmaps/1.0.0/assets/glade.map`, `glade.tfs` and `glade.dg`, the
 Hidden Glade: this project's own map and art (`tools/gen_newmap.py`, from
-`art/newmaps/glade.png`), with no game art or data in them. Those six are the
+`art/newmaps/glade.png`), with no game art or data in them, as are the Abandoned Factory's and the
+Black Market's map files (`afac*`, `bm*`, `tools/gen_factory.py`, `gen_market.py`). Those 34 files are the
 only non-manifest files allowed under `mods/preloaded/packages`; the third gate
 below fails on anything else there, on a changed hash, or on one missing.
 
@@ -298,17 +300,6 @@ py -3.12 tools/verify_setup_package.py dist/digimon-world-<version>-windows-x64.
 ```bash
 py -3.12 tools/gen_cheats_mod.py --check
 ```
-
-And whenever a manifest, a `game.toml` hook or the 1.5 BPS changes:
-
-```bash
-py -3.12 tools/check_dw15_compat.py
-```
-
-It needs the stock disc and the 1.5 image (the BPS applied with Flips or Rom
-Patcher JS) and lists the features that must be off while Digimon World 1.5 is
-on. Keep the `conflicts` lists in `mods/preloaded/packages/dw.1_5/1.0.0/manifest.toml`
-equal to its output.
 
 The first catches two co-enablable features writing the same byte differently —
 a single collision makes the runtime discard the **entire** mod plan, so one

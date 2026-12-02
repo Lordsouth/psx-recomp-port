@@ -24,6 +24,8 @@ It describes layouts and rules and gives single values where a rule needs them. 
 | `[decomp]` | Read in the decompilation; the same as a bare `src/` path, written out where a section mixes sources. |
 | `[run, read from frames]` | Seen in a run's screenshots or by hand over the debug harness, but not asserted by any test. |
 
+Runs tagged `--dw15`, `dw15=True`, or naming `factory-15`, `market-15`, `roster-15`, `glade-15`, `gen_newmap_dw15.py`, `gen_roster_dw15.py` or `verify_endfix15.py` were made on Digimon World 1.5 as a game of its own. The port retired that edition in Part 6 Phase B (`docs/INTERNALS.md` 4.4): those editions, generators and test modes no longer exist, and the git history before `retire 1.5` holds them. What the runs showed about 1.5 stands.
+
 A tag covers the sentence in front of it. A claim that a check refuted is not written as fact; section 12.4 lists the ones most likely to be repeated. Outside pages were read through a summarising model, so anything that mattered was rechecked against the decomp or the disc, and the rest carries its project's tag.
 
 ### 1.2 Sources and licences
@@ -97,7 +99,7 @@ replaced it. The rest of the file's facts are read from the disc.
 
 LBA 148668, 27,648,000 B, 13,500 sectors, all user bytes zero, Mode 2, submode 0x08 (last sector 0x89). The name appears
 only at `src/main/file_table_us.c:824` (row 817) and in the EXE's string pool. No shipped manifest's overlay falls there; the
-`dw.1_5` BPS delta was not walked. It holds 54 pairs the size of MGEN17's 247 sectors (6 MAP at 39734, 241 TFS at 39740), the
+1.5's BPS delta (the patch in `dw.dw15digimon`) was not walked. It holds 54 pairs the size of MGEN17's 247 sectors (6 MAP at 39734, 241 TFS at 39740), the
 only room proven so far [run], or 28 pairs at 241 + 241; the windows in 2.4 still apply. The route:
 
 - Place sector-aligned files and repoint their table rows, with no code change (Horizon's `dwmap.py mmm` plus
@@ -121,7 +123,7 @@ only room proven so far [run], or 28 pairs at 241 + 241; the windows in 2.4 stil
   1011-1014, one sector each, and each screen's arrival ran from them going in and coming back (`verify_factory.py walk`)
   [run 2026-11-13: `verify_factory.py walk`, `fights`, `boss`]. `getScript` is the only reader of `SCRIPT_OFFSET_TABLE` (`src/main/script_interp.c:647-668`), so no DG.SCN row
   is written: on 1.5, whose DG.SCN (LBA 162388) lies past MMM.DAT and whose table holds rows 222-225, no row could reach
-  MMM.DAT. On 1.5 the hook serves the same ids from the same sectors to the factory's 1.5 edition, `factory-15`, and
+  MMM.DAT. On 1.5 the hook served the same ids from the same sectors to the factory's 1.5 edition, `factory-15`, and
   each screen's arrival ran from them [run 2026-11-13: `verify_factory.py walk --dw15`, `fights --dw15`, `boss --dw15`].
 - New DG scripts at rows 223+ [run 2026-11-11, row 223]: nothing bounds a row (`src/main/script_interp.c:663-665,2810`), but the 0x2000 B table holds 2048 and rows 512+ are entry 0's bytes. A row is an offset
   from `DG.SCN`'s start, so `(148668-142589)*2048 = 12,449,792` plus the sector offset, in whole sectors, and needs
@@ -895,7 +897,7 @@ Jumps are offsets from the script's start, so the section is built knowing where
 
 The Black Market's MetalEtemon pays the glade's kind of haul (`E.haul_tail`, 7.17) once: 5 med.recovery and 3 MP Floppy (the items of the Rookie-to-Champion price, `PRICES[3]`), 5 of each of the six stat chips (items 23-28, the glade's 30) and 100,000 bits, on top of his 9,999 battle bits, then sets 631 (4.8). A stack that would pass 99, a purse that would pass 999,999 or a bag short of slots refuses the whole haul, and his boxes (`1B 05`, his own name, though he has run off) say why; 631 stays clear, so he is back after a reload to be fought again [run 2026-11-21: `verify_market.py boss`, port 7516: with 7 free slots for the 8 kinds the eighth give failed, the seven before were taken back, the bag was unchanged and the purse rose by 9,999 only, and the box read "Needs 8 free slots"; with 8 free the bag gained every item of the haul and the purse 109,999].
 
-On Digimon World 1.5 item 127 is named "Glimpup Gem" (its 32 B record is otherwise the same, and items 23-28 are the same six chips; `gen_newmap_dw15.py` asserts the names on the 1.5 image). So `factory-15` runs `afac4_15.dg`, whose paid line reads "Got Glimpup Gem and 6 chips!". A first win on 1.5 put item 127 in the bag, and the script AFAC4 ran held that line [run 2026-11-13: `verify_factory.py boss --dw15`].
+On Digimon World 1.5 item 127 is named "Glimpup Gem" (its 32 B record is otherwise the same, and items 23-28 are the same six chips; `gen_newmap_dw15.py` asserted the names on the 1.5 image). So `factory-15` ran `afac4_15.dg`, whose paid line read "Got Glimpup Gem and 6 chips!". A first win on 1.5 put item 127 in the bag, and the script AFAC4 ran held that line [run 2026-11-13: `verify_factory.py boss --dw15`].
 
 ---
 
@@ -1421,7 +1423,7 @@ Section 3.3 has the setup words. On a liked map: happiness +1 and tiredness -2 p
     | Rookie to Champion | 50,000 | 5 med.recovery (1), 3 MP Floppy (4) |
     | Champion to Ultimate | 250,000 | one of each stat chip (23-28) |
 
-    1.5 names all nine price items as stock does (asserted on the 1.5 image by `gen_newmap_dw15.py --package market`).
+    1.5 names all nine price items as stock does (asserted on the 1.5 image by `gen_newmap_dw15.py --package market`, which is retired).
 
   - **Refusals**, each a line and no box: an Ultimate ("Thats top shelf already."), a Sukamon ("Not touching that.
     No."), and a stage with nothing to sell ("Nothing for ya. Scram.": every level 1-4 has species to sell on every setup, so only a 1.5 partner past id 0xFF,
@@ -1775,7 +1777,7 @@ Tested in the game [run], with the win's text read from memory:
 | 1.5 | 699, 799, 899, 998 | None | Finished, control back |
 | 1.5 | 799 | A learned move after it | Finished, control back |
 
-Stock runs are `fight --brains N [--drops]` in `tools/verify_newmap.py`; `--no-end-fix` brings the freeze back. 1.5 runs are `tools/verify_endfix15.py N`, a win against a wild Digimon on DGHA01. Horizon lists this bug as fixed by its patch 0094 [Horizon].
+Stock runs are `fight --brains N [--drops]` in `tools/verify_newmap.py`; `--no-end-fix` brings the freeze back. 1.5 runs were `tools/verify_endfix15.py N` (retired), a win against a wild Digimon on DGHA01. Horizon lists this bug as fixed by its patch 0094 [Horizon].
 
 ### 12.2 Confirmed in code
 
@@ -2164,7 +2166,7 @@ same place and load their move effects the same way:
 
 The stock chart and Tech grid from the decomp, and how Digimon World 1.5 pages them, measured for the port's own
 paged chart and move pages. Positions are pixels of the 320x240 frame. The 1.5 facts come from sessions with only
-`dw.1_5` ticked on the `hdb-rewind` card (partner Veemon; of triggers 512-799 only 0x280, energy, and 0x2D4, 1.5's
+the 1.5 package ticked on the `hdb-rewind` card (partner Veemon; of triggers 512-799 only 0x280, energy, and 0x2D4, 1.5's
 raised flag for Veemon, are set), driven over the debug harness, first by hand (port 10101) and then recorded by
 `tools/verify_chart.py --mode measure15` (ports 10102, 10103) [run 2026-11-24, frames from the `screenshot` command].
 In this section a plain `[run]` is asserted by that tool; `[run, read from frames]` was read from the screenshots or

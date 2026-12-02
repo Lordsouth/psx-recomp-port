@@ -127,9 +127,8 @@ Thirteen plugins live here:
 | `dw_ws_world.c` | keeps a field frame wide through a synchronous tile reload (§5.0c) |
 | `dw_ws_weather.c` | copies snow and mist into the reveals (§5.0d) |
 | `dw_cheats.c` | the cheat list as launcher toggles; the codes stay in `cheats.txt` (§6) |
-| `dw_dw15.c` | moves the memory cards to `saves/dw15/` while Digimon World 1.5 is on (§4.4) |
 | `dw_newmaps.c` | keeps a new map out of a memory card's screen bytes: a save made there names its host map (§3.2) |
-| `dw_smooth60.c` | Smooth 60 FPS: redraws the field and battles between the 20 Hz ticks with render passes, from `VSync` entry (PENDING, no added delay). Passes restore the RAM kept at `renderObjects` entry, blend camera, bones, the HUD and battle command menu slides and the 2D emitters' arguments (sprites, effects, damage numbers, fades, the text and menu box zoom through `drawLine3P` from `renderUIBoxAnim`, the battle command shout through `GsSortSprite`), and skip `startSound` and off-rect `LoadImage`/`ClearImage`. Field passes cover everything `gameLoop` draws, the evolution (EVL) included; battle passes run in `GAME_STATE` 1 and 2 (the fight, intro and ending). Tournament (STD) and VS loops keep stock frames. Its 12 `game.toml` hooks are owned in `check_dw15_compat.py`, plus a share of `GsSortSprite` (`docs/investigations/2026-11-13-60fps.md` §6d, §8) |
+| `dw_smooth60.c` | Smooth 60 FPS: redraws the field and battles between the 20 Hz ticks with render passes, from `VSync` entry (PENDING, no added delay). Passes restore the RAM kept at `renderObjects` entry, blend camera, bones, the HUD and battle command menu slides and the 2D emitters' arguments (sprites, effects, damage numbers, fades, the text and menu box zoom through `drawLine3P` from `renderUIBoxAnim`, the battle command shout through `GsSortSprite`), and skip `startSound` and off-rect `LoadImage`/`ClearImage`. Field passes cover everything `gameLoop` draws, the evolution (EVL) included; battle passes run in `GAME_STATE` 1 and 2 (the fight, intro and ending). Tournament (STD) and VS loops keep stock frames. Its 12 `game.toml` hooks are owned in `check_dw15_compat.py` (removed in Part 6 Phase B), plus a share of `GsSortSprite` (`docs/investigations/2026-11-13-60fps.md` §6d, §8) |
 
 `codegen_setup.c` is glue for the launcher build, not a plugin.
 
@@ -389,7 +388,7 @@ The row, the MAPHEAD section and the entrance are small guarded patches. The DG
 script is a file because a patch must repeat the stock bytes it replaces, and those
 are live script bytecode; `disc_sha256` and the generator's asserts guard it.
 
-**On 1.5** the glade runs its edition `glade-15` (§4.4, 1.5 editions), written by
+**On 1.5** (Retired in Part 6 Phase B, 4.4: kept as the record of how 1.5 differed.) the glade ran its edition `glade-15` (§4.4, retired), written by
 `tools/gen_newmap_dw15.py` below a marker in the manifest; `gen_newmap.py` keeps that
 block when it rewrites the part above. 1.5 leaves row 239, MGEN17's sectors
 and MAYO03's warp slot 4 free but moves two things: its stub copies the file
@@ -526,7 +525,7 @@ eight copies of the full box would not fit a sector. `haul_tail` checks every st
 item by item, falls into one chain of `REMOVE_ITEM`s on a failed give, and adds the bits only after the last give. The
 flag is trigger 630 (`REWARD_TRIGGER`; GAME.md 4.8, 6.2, 7.17). Item names are read from the disc's `ITEM_PARA` at
 generation; `gen_newmap_dw15.py`'s `glade_checks` asserts the paid boxes built from the 1.5 image's names are the ones in
-`glade.dg`, so `glade-15` uses the same script (an overlay on MMM.DAT, as the factory's; no guard on 1.5's DG.SCN is
+`glade.dg`, so `glade-15` used the same script (an overlay on MMM.DAT, as the factory's; no guard on 1.5's DG.SCN is
 needed). If 1.5 ever renamed one of the ids, the check would fail and the script would need a 1.5 variant, as the
 factory's `afac4_15.dg`. `verify_newmap.py reward` and `off --card reward` prove it; `Field.sample_box` reads which box
 is up from the script pointer, so the test knows which box and in what order.
@@ -570,8 +569,8 @@ New maps beyond the stock file table need no table rows and no overlay patches.
 ### 3.4 The Abandoned Factory (verified in game, 2026-11-12)
 
 Four screens on rows 240-243, walked in a line, built by `tools/gen_factory.py` into `mods/preloaded/packages/dw.newmaps.factory`
-(feature `factory`, plugin `dw.newmaps.factory`). It has no 1.5 conflict: on 1.5 its edition `factory-15` runs in its
-place (below).
+(feature `factory`, plugin `dw.newmaps.factory`). On 1.5 its edition `factory-15` ran in its
+place (below; retired in Part 6 Phase B, 4.4).
 
 - **Scenes.** Each screen is a scene of boxes, cylinders and ellipsoids that `newmap_engine.py` turns into the guide, the
   collision and the MAP/TFS, as the glade's (3.2), on the glade's camera with a 6x4 grid and one CLUT (row flag 0x40).
@@ -672,14 +671,14 @@ place (below).
   of which under a third remains. With `dw_tfs_read_served` returning 0 in a scratch build, the masked check failed all
   eight edges (NCC 0.37-0.87, port 5921). Restored and rebuilt, `walk --wide` PASS with every edge at NCC 1.000 (AFAC2
   25% and 29% left out; port 5922). Then glade `fight --wide` PASS (5923) and factory `walk` PASS (5924).
-- **On 1.5** the factory runs its edition `factory-15` (4.4, 1.5 editions), written by
+- **On 1.5** (Retired in Part 6 Phase B, 4.4: kept as the record of how 1.5 differed.) the factory ran its edition `factory-15` (4.4, retired), written by
   `tools/gen_newmap_dw15.py --package factory` below a marker in the manifest; `gen_factory.py` keeps that block when it
   rewrites the part above. Every write is copied with its guard checked against 1.5. Two things differ. The MAPHEAD
   sections go after `glade-15`'s, at 0x60F2-0x6188, and are rebuilt there by `gen_factory.mh_sections`, because AFAC2's
   and AFAC3's guardian IF jumps to an offset from MAPHEAD's start (+0x6E: row 241's to 0x6140, row 242's to 0x6172). The
   four row pointers move with them. AFAC4's script is `afac4_15.dg`, whose paid line names item 127 as 1.5 does, "Glimpup
   Gem" (GAME.md 6.2). There is no DG.SCN write on either disc: the `getScript` hook serves ids 227-230 (3.3), and 1.5's
-  DG.SCN lies past MMM.DAT. The files, the cast and the entrance are the same. `check_dw15_compat.py` reports the factory
+  DG.SCN lies past MMM.DAT. The files, the cast and the entrance are the same. `check_dw15_compat.py` (removed in Part 6 Phase B) reports the factory
   as `edition`, and `factory-15` co-owns the three `dw_newmaps.c` hooks.
 - **What ran on 1.5** [run 2026-11-13, ports 6632-6640]: `verify_factory.py walk --dw15`, `walk --dw15 --wide`, `saves
   --dw15`, `off --dw15`, `fights --dw15` and `boss --dw15` PASS, the runtime logging `factory-15` "activated implicitly
@@ -732,7 +731,7 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
   host kept out of contact with the return spawn (GAME.md 3.1). Music and sound bank: Ogre Fortress's (OGRE00) for the
   hideout, the Secret Item Shop's for the back room, each asserted to be the one `SET_PSTAT 245` and `SET_BGM` its row
   sets. `dw_newmaps.c` has three `k_maps` entries for the package and one callback over every entry of its plugin (GAME.md 9.3), and
-  `check_dw15_compat.py` lists the market as an owner of the `createSavegameChecksum` hook. `verify_market.py walk`,
+  `check_dw15_compat.py` (removed in Part 6 Phase B) lists the market as an owner of the `createSavegameChecksum` hook. `verify_market.py walk`,
   `saves` and `off` are the factory's modes for these five screens; at a host the pad is calibrated with 9-frame steps,
   since the strip is three cells away. [run 2026-11-21, ports 7102-7110: market `walk`, `saves`, `off` and `walk
   --wide` (every edge NCC 1.000 on all five) PASS; then market `spike`, factory `walk` and `saves`, glade `run1` and
@@ -942,7 +941,7 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     evolved (12, idle), and the tamer stayed in state 20 on an award box. Its cause is not established. It has not
     recurred (five `market` runs in the sweep), and `evolved()` now prints the tamer substate and saves
     `stuck_<target>.png` if it does.
-- **On 1.5: `market-15`** (`tools/gen_newmap_dw15.py --package market`, below a marker in the manifest, which
+- **On 1.5: `market-15`** (Retired in Part 6 Phase B, 4.4: kept as the record of how 1.5 differed.) (`tools/gen_newmap_dw15.py --package market`, below a marker in the manifest, which
   `gen_market.py` keeps when it rewrites the part above; hidden, `edition_of` the market, `[[requirement]]` on `dw15`,
   plugin `dw.newmaps.market`). Every write is copied with its guard read from the sha-checked 1.5 image. Nothing moves in
   MAPHEAD (the market has no tail section; `build`'s `mh = False`): the five row pointers are copied (1.5 holds the same
@@ -954,7 +953,7 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
   `tickConditions`, `tamerSetState`, `partnerSetState`, `readPStat` and `writePStat` byte-identical but for the level
   lui/addiu, which must read 0x8012CED1 / 0x801F431D, the word at `ROSTER_LUI` not the stock roster's gate, and each
   global `dw_market.c` reads still referenced where stock references it (its lui/lo pairs and `$gp` accesses, gp
-  0x8013BB2C: at most a tenth changed; `PARTNER_TYPE` keeps 125 of 126). `check_dw15_compat.py` reports the market as
+  0x8013BB2C: at most a tenth changed; `PARTNER_TYPE` keeps 125 of 126). `check_dw15_compat.py` (removed in Part 6 Phase B) reports the market as
   `edition` and `market-15` as `ok (1.5)` (33 guards). On 1.5 + roster-15, 1.5's own `EVL_applyEvolution` reads gains row
   3 (Agumon's) for every target 66-179 (its hook at 0x801F9B00), so roster-15's gains rows there are never read, by a
   bought evolution or a natural one; `verify_market.py` judges the formula against the row EVL reads.
@@ -995,7 +994,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
      page was opened to watch this: the runs were headless. The port's other
      hidden features are editions and required features, which the player
      never ticks, so they lose nothing.
-   - **Giving way to 1.5.** `dw.1_5/dw15` lists `dw.core/core` in its
+   - **Giving way to 1.5.** 1.5's feature `dw15` lists `dw.core/core` in its
      `conflicts`. A default-on feature the player never set gives way by
      itself to an enabled feature it conflicts with, and nothing is saved, so
      the core is back when 1.5 is off. Ticking dw15 never writes an explicit
@@ -1053,13 +1052,13 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
            an enabled one makes `resolve()` refuse with the conflict
            diagnostic.
      - **The plugin rule (port, every later task).** `dw.content` runs only on
-       the stock executable with dw15 inactive. Otherwise it stays inert: no
+       the stock executable (until Part 6 Phase B also with dw15 inactive, the flag below, now gone). Otherwise it stays inert: no
        allocation, no fills, and hook, VBlank and savestate bodies return
        immediately.
        - **dw15 check, before allocating.** `dw_dw15.c` gains an activation
          callback for `dw.dw15` that sets a port-wide `dw15_live` flag, and a
          session-reset callback (`psx_mod_register_session_reset_plugin`) that
-         clears it at every session start. `dw.1_5` activates before `dw.core`
+         clears it at every session start. The 1.5 package activates before `dw.core`
          because plugins activate in package-id order. `dw.content`'s
          activation reads the flag first and returns without allocating if it
          is set.
@@ -1076,7 +1075,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
            MOVE_DATA lui (`3C028012`; 1.5 moved MOVE_DATA, so `3C028013`
            there) that no package patches: `gen_content_core.py` asserts the
            disc word and that no preloaded manifest's `main_exe` patch touches
-           it, and `check_dw15_compat.py` sees the radius cheat's gate on it
+           it, and `check_dw15_compat.py` (removed in Part 6 Phase B) sees the radius cheat's gate on it
            pass on one game each.
        - Every hook, VBlank and savestate body tests the live flag first.
      - **Owner: Task 4. Closed by route (a)**, the resolver change above.
@@ -1091,13 +1090,13 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
        is in the plan, and returns early only after it when the plan is not
        ok. The activation loop over `plan.plugins` comes after (:3918). So
        `dw15_live` is cleared at every session start before `dw.dw15` sets
-       it, and `dw.1_5` sorts before `dw.core` ('1' < 'c').
+       it, and the 1.5 package sorts before `dw.core` ('1' < 'c').
    - **Why not `enabled = true` written explicitly.** An explicit on would
      turn a 1.5 tick into a hard conflict error, or into "last action wins"
      switching dw15 off. Never write the core's state.
    - **Activation order.** Plugins activate in resolution order: packages
      sorted by id, dependencies first. `dw.core` sorts before every other
-     active `dw.*` and `psx.*` package (`dw.1_5` only conflicts with it), so
+     active `dw.*` and `psx.*` package (the 1.5 package only conflicts with it), so
      its allocation is the first one.
 
 2. **The packs folder** is a `[[resource]]` on `dw.core`:
@@ -1433,8 +1432,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **Sources.** `dw_content.cpp` plus `content/content_schema.cpp`, `content_registry.cpp`, `content_stock.cpp` and
   `content_text.cpp`, all in `CODEGEN_SETUP_SOURCES` (DEVELOPING.md's package list names them, and
   `verify_setup_package.py` now follows `.cpp` sources and a subfolder source's own includes).
-- **Activation.** With `dw15_live` set (`dw_dw15.c`: activation sets it, every session reset clears it) it does nothing.
-  Otherwise it allocates the block and refuses to run if it is not at 0x9F000000; reads the stock names from the
+- **Activation.** (Until Part 6 Phase B it did nothing while `dw15_live` was set, by `dw_dw15.c`; both are gone.) It allocates the block and refuses to run if it is not at 0x9F000000; reads the stock names from the
   mounted disc (`content_stock_from_iso` over `psx_mod_read_disc_sectors`: `SLUS_010.32` as the file is on the disc,
   so the roster's rewrite of row 114 is never seen, and every `.MMD` in the directories; the same code `content_check`
   runs on a `.bin`); loads the packs folder; and computes the hash a savestate must match:
@@ -1536,7 +1534,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     Champion up to 10,007, so a decision can be off by up to about 8,000 cycles (0.24 ms), once per decision.
   - **`game.toml`'s replace entry for 0x800E2544 is left listed with no plugin behind it,** so `generated/` needs no
     regenerate. `dw.vanilla.evolution` (the old Fresh-only replacement, off by default) stays loadable and does
-    nothing; its 1.5 edition `dw15-native-evolution` is unchanged.
+    nothing; its 1.5 edition `dw15-native-evolution` was unchanged (retired in Part 6 Phase B).
 - **Exclusion.** `gen_content_core.py`'s `EXCLUDE` holds the four, so their 18 sites (EVO_REQ 15, EVO_PATHS 3) are
   not retargeted: 36 patch words fewer (352 main_exe then). The census per table is unchanged. The other 6
   `EVO_PATHS` sites (the stock chart's detail box) stayed retargeted to the stock-format copy until the native chart
@@ -2149,8 +2147,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   Digimon and an 8-move Agumon override keep 7 and the finisher; the tester keeps its 8) and `fight`.
 - **Inert leftovers, kept on purpose.** `game.toml`'s replace entry for 0x800E2544 (no plugin behind it, so
   `generated/` needs no regenerate) and `dw.vanilla.evolution`, off by default and doing nothing on the stock disc
-  since the native choosers (above, "Native choosers"); its 1.5 edition `dw15-native-evolution` is unchanged. Whether
-  to remove them is left to part 6, which rewrites 1.5's hand-written manifest part.
+  since the native choosers (above, "Native choosers"); its 1.5 edition `dw15-native-evolution` went with the 1.5 package in Part 6
+  Phase B (4.4); Phase B left the two leftovers in place.
 - **The Part 1 sweep (2026-11-24, build-debug at the Task 11 tree, `hdb-rewind` card, one game at a time, a fresh port
   each; the per-run table with ports was kept in the task's own notes, outside the repo).** All pass:
   - every `verify_content.py` mode roster off and on (`stock_reads_card` off only; `hooks`, `roster_parity` with the
@@ -2160,7 +2158,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - `verify_market.py` walk, fights, boss, market (roster off and on, the `stages` case included), `verify_factory.py
     walk`, glade `run1`; `verify_evoguide.py` stock, roster, idle, dw15; `verify_market.py fights --smooth60` (Smooth 60
     passes counted) and `walk --wide` (21:9 edges);
-  - gates: every generator's `--check` that has its inputs here, `check_mod_collisions`, `check_dw15_compat`,
+  - gates: every generator's `--check` that has its inputs here, `check_mod_collisions`, `check_dw15_compat` (removed in Part 6 Phase B),
     `verify_disc_patches`, `verify_setup_package` on a fresh stage, `test_content_check.py`; psxrecomp
     `test_bundled_release_layout.py` after `cc558fdf` (§8). `gen_vice_mod.py` needs the Vice disc and
     `gen_aot_captures.py` the extracted overlay blobs; neither is here, and neither output is committed.
@@ -2400,8 +2398,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 
 Spec `docs/superpowers/specs/2026-11-26-dw15-converter-design.md`; the modder contract is CONTENT.md ("Generated
 packs", the Digimon table's `skeleton` and `effect_type`). No new function override and no patch: everything extends
-`dw.content`'s existing owners, and the `dw.core` manifest is unchanged. Everything declines under `dw.1_5/dw15`
-(`dw15_live`, as above).
+`dw.content`'s existing owners, and the `dw.core` manifest is unchanged. (It once declined under 1.5's feature `dw15` through
+`dw15_live`; both are gone since Part 6 Phase B, 4.4.)
 
 - **File models draw and hit (Task 2).** `skeleton` (`FieldKind::IntPair`, 1-34 `[object, parent]`) and `effect_type`
   (a stock Digimon key or id 0-0xB0), both optional. Checked in three places: the schema (`digimon_cross_checks`: a
@@ -2424,12 +2422,12 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   `content_check check <dir> --pack <folder>` (repeatable) checks the same way. Test: `GeneratedFolders`.
 - **The toggle and its preparer (Task 7).** Package `dw.dw15digimon` (generated by `gen_content_core.py`, `--check`ed):
   its own package because a disabled `dw.core` feature moved the toggle-off fingerprint (measured), and a feature's
-  resources reach the fingerprint only while it is on. Feature `dw15-digimon` (conflicts `dw.1_5/dw15`), resource
+  resources reach the fingerprint only while it is on. Feature `dw15-digimon` (it conflicted with 1.5's feature `dw15` until Part 6 Phase B), resource
   `generated` (format 14, a `directory` with `identity = "contents"`, default `generated/dw15` under `mods`, hidden,
   required), preparer `dw.content.dw15` (`content/dw15_prepare.cpp`, a format-9 media preparer: §8 "Feature-owned
   generated folders"). For any other feature it answers true with no output (the preparer is called once per enabled
   feature). A fresh folder (`dw15_pack_state`) is returned as it is. Otherwise it opens 1.5's sectors with
-  `mod_runtime_open_patched_disc("dw.1_5", "dw15", disc)` (§8, "A package's patched disc"), checks both hashes, and runs
+  `mod_runtime_open_patched_disc("dw.dw15digimon", "dw15-patch", disc)` (§8, "A package's patched disc"; since Phase B, 4.4: it read 1.5's feature `dw15` before), checks both hashes, and runs
   `dw15_convert`, which writes `<folder>.tmp` and swaps it in (the old folder moved to `.old` and removed): a failure
   leaves the folder as it was. It replaces or clears the folder, `.tmp` and `.old` only when each is absent, an empty
   folder or a dw15 pack (its `pack.toml` says `[generated] by = "dw15_convert"`); anything else is refused, naming the
@@ -2438,9 +2436,7 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   `psx_mod_resource_path("dw.dw15digimon", "dw15-digimon", "generated")`, 0 while the feature is off. The **probe**
   (the cached-prepare path) answers only from a fresh folder and never opens the patched disc, but only worker-safe
   titles reach it, and this title builds with `PSX_LAUNCHER_MOD_COMMIT_WORKER_SAFE=OFF` (build-debug, build-setup and
-  release caches): no run exercises it. With 1.5 and the toggle both hand-enabled in `state.toml` the preparer builds
-  the pack before the plan is refused (accepted: the game never runs both, and the launcher's tick makes the state
-  unreachable). `check_dw15_compat.py` lists `dw.dw15digimon` as always exclusive (its slots are the ids 1.5 uses).
+  release caches): no run exercises it. `check_dw15_compat.py` (removed in Part 6 Phase B) lists `dw.dw15digimon` as always exclusive (its slots are the ids 1.5 uses).
   `content select test <package> <feature> <0|1>` (test builds only) drives the selection.
 - **The converter (Task 5; Task 9 left it at `converter_version = 1`).** `content/dw15_convert.cpp`, offline through
   `content_check convert-dw15 <out> --disc <stock> --dw15 <1.5 image>`. Both SHA-256s are checked before anything is
@@ -2508,7 +2504,7 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   disassembled rule gives the same 48 hashes [run 2026-11-30, `voice_probe.py` in the session scratchpad].
 - **Game tests** (`tools/verify_dw15.py`, toggle modes write `state.toml` and remove `mods/generated` after):
   `thin_slice`, `toggle` (off against `build-p2-release`, on, off again), `stale`, `convert_fault`, `dup_id`,
-  `with_dw15`, `fresh`, and Task 11's three: `smoke42` (all 42 bound in one boot; each row against 1.5's, read by the
+  `fresh`, and Task 11's three (`with_dw15` ran the toggle beside the 1.5 edition and went in Part 6 Phase B): `smoke42` (all 42 bound in one boot; each row against 1.5's, read by the
   tool from the image; each as the partner, its model resident and drawn), `evolve_15` (an edge into a stock Digimon by
   the native chooser, a converted Fresh into its first `into` at the hour, save and Continue) and `levels_fight` (one
   of each level fights; a regular move lands; the interim finisher's hit is recorded, not judged).
@@ -2530,7 +2526,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   table (`content_finisher_resolve`, shared with `content_check`, which prints a `finisher:` line per table on stderr)
   and collects each `sleep_anim`. Every finisher hook is inert unless at least one table resolved, the verified disc's
   pristine `MOVE_DATA` and `MOVE_NAMES` rows were read (`StockCatalog::move_data`, `move_names`, from `SLUS_010.32`) and
-  `dw_content_ready()` (so nothing runs under `dw.1_5` or on another executable); the sleep hook is inert while no entry
+  `dw_content_ready()` (so nothing runs under the 1.5 package or on another executable); the sleep hook is inert while no entry
   has a `sleep_anim`. Then no Phase B hook reads or writes guest memory, and the toggle-off `mod_plan` equals
   `build-p2-release`'s (the overrides are not in the plan).
 - **At rest** a table's Digimon holds its `stand_in` as the last entry of its move list (`dw_content.cpp`
@@ -2743,7 +2739,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
 
 #### Part 5 Phase A: Jijimon's house, the guide
 
-- **What.** The package `dw.house` (feature `house`, on by default, `conflicts` with `dw.1_5/dw15`; generator
+- **What.** The package `dw.house` (feature `house`, on by default, `conflicts` with 1.5's feature `dw15`; generator
   `tools/gen_house.py`, plugin `dw_house.cpp`) puts an evolution guide in Botamon's spot in Jijimon's house (the small
   house, row 218, and the grown house's back room, 206). Spec: `docs/superpowers/specs/2026-12-01-house-guide-transport-
   design.md`.
@@ -2831,8 +2827,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `memcard_flush`); the record path is the save layer's (`content_saves_record_path`). The lines go to the plan log
   ("1.5 saves: ...") and `content save converted`; an OSD line says when something converted.
 - **Rulings.** No Gem refund: 1.5 prices item 127 at 0 bits (GAME.md 9.6); the count stays in the marker for Part 7.
-  The dormant `dw.1_5/dw15` state migration belongs to Phase B (in Phase A the package exists, so its selection runs
-  1.5 and `dw.content` is inert).
+  The dormant state migration of 1.5's feature `dw15` came with Phase B (in Phase A the package still existed, so its selection
+  ran 1.5 and `dw.content` was inert): see "Part 6 Phase B: retiring 1.5" below.
 - **Tests.** `tools/test_dw15_saves.py` (offline, `content_check convert-saves`): every rule's report line, both
   copies and the checksum, the record entry against the Python twin of the payload hash, the card's move slots inside
   the stand-in's list, the bag after the Gems, the roster bank and `RS` hash, the marker, a second run, a changed
@@ -2843,6 +2839,34 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   stages, slot 2 beside the seed's save, the `.bak` equal to the seed card), gemtech, s197, 68: 70 checks, ports
   19840-19856. After the final review's fixes: 107 offline checks (a stale RS block left as it is, a repeated failure
   not written twice) and 78 in game, 68-roster bringing Gotsumon back from the converted block, ports 19860-19873.]
+
+#### Part 6 Phase B: retiring 1.5
+
+- **What.** The standalone Digimon World 1.5 edition is gone (4.4 lists everything removed); the 1.5 Digimon toggle, its
+  converter and Phase A's save converter stay. Nothing a player ticks gives them 1.5's game any more.
+- **The BPS.** `digimon_world_1_5_test1.bps` and the two OFL licences moved to
+  `mods/preloaded/packages/dw.dw15digimon/1.0.0/`, the `[[disc_delta]]` under a hidden, never-enabled feature
+  `dw15-patch` (`gen_content_core.py` writes it). A `disc_delta` patches the played disc while its feature is on, so a
+  feature that is never on never does; `dw15_prepare.cpp` opens the delta by name through
+  `mod_runtime_open_patched_disc("dw.dw15digimon", "dw15-patch", ...)` whatever the state. The toggle-off plan equals
+  what it was; with the toggle on the game runs the stock executable. `verify_setup_package.py`'s `MOD_PAYLOADS`
+  and `verify_disc_patches.py` follow the files with the same hashes.
+- **Shared code lost its 1.5 branch** (`dw_market.c`, `dw_roster.c`, `dw_roster_saves.c`, `dw_newmaps.c`,
+  `dw_evoguide.c`, `dw_content.cpp`'s `dw15_live` gate): the stock game runs the same code as before. The
+  generators (`gen_newmap.py`, `gen_factory.py`, `gen_market.py`, `gen_roster_mod.py`) no longer keep a 1.5 block
+  below a marker; manifests change only through them.
+- **Migration** (`dw_content.cpp` `retire_dw15`, 4.4). A `state.toml` enabling 1.5's feature `dw15`, with no
+  `<mods root>/dw15-retired.txt`, turns the toggle on once for the next start (so Phase A converts the 1.5 saves) and
+  writes the marker, which holds the whole message; the screen shows a 60-character line, the log the full text. If the
+  toggle was already on only the marker is written. The 1.5 package's entry stays in `state.toml`, dormant: the runtime
+  keeps an unknown package's selection verbatim and logs "mod selection kept but inactive". Any failure is logged and
+  changes nothing (no marker, so the next start tries again). Test: `tools/verify_dw15.py retired` (4 cases).
+- **Test tools.** `check_dw15_compat.py`, the 1.5 generators and verifiers and `make_dw15_fixtures.py` are deleted
+  (4.4), the `--dw15` modes of `verify_bugfixes.py`, `verify_chart.py`, `verify_cups.py`, `verify_evoguide.py`,
+  `verify_factory.py`, `verify_market.py`, `verify_newmap.py`, `verify_roster_*.py`, `verify_smooth60.py` and
+  `verify_versus.py` with them, and `with_dw15` from `verify_dw15.py`. `tools/dw15_image.py` holds the 1.5 image helpers
+  the kept tools still use. `verify_dw15.py toggle` compares the toggle-off plan with `--baseline`, default
+  `build-p2-release`, which still bundles the 1.5 package: pass `--baseline <build-debug>` there.
 ---
 
 ## 4. Mod packages
@@ -3124,7 +3148,7 @@ projectile icon table (`STD_PROJ_ICONS`, 112 entries) has its four references re
 (180 entries; it must end below `0x5100`, where sdd/train's EVL shard area starts, and the generator asserts it). Nothing
 is baked: STD's own table stays in place, so `dw_roster.c` copies it into the arena on every VBlank while the patched
 `lui` is resident (only during a cup) and adds donor rows for 112-114 (`STD_ICON_DONORS`). Copying every VBlank keeps it
-right after a savestate load inside a cup, since the arena is not in the snapshot. The 1.5 edition writes the same nine
+right after a savestate load inside a cup, since the arena is not in the snapshot. The 1.5 edition (retired, 4.4) wrote the same nine
 words (the function is unchanged in 1.5) but has no arena, so on 1.5 the projectile icon of 112 reads the next table's
 first byte (a valid icon), and 113 its second, which then indexes the palette table at -1 (a junk 8x8 patch, no crash).
 Machinedramon's battle-intro banner row (114) is now composed like 112 and 113: ム from Muchomon's row, ゲ from
@@ -3147,7 +3171,7 @@ cached path checks too: a probe word (cup 0's entry offset) tells stock, rebuilt
 stock buffer (the stock body loaded it, or a state from before the roster) is rebuilt there, a rebuilt one is left
 alone, so a savestate or rewind never double-applies. A slot that is not the stock one (another disc, another mod) is
 left as it is and counted (`roster.cups.unknown`): its cups keep the stock lists. The 1.5 edition registers the same
-filter under its own plugin id (`dw.roster15`, the 1.5 callback skips 114); `gen_roster_dw15.py` checks that 1.5's
+filter under its own plugin id (`dw.roster15`, the 1.5 callback skips 114; retired, 4.4); `gen_roster_dw15.py` checked that 1.5's
 scripts 213/102 hash like stock and that 1.5's own species data gives the same additions. Script 213's lists then end
 at 0x2F08 of its 0x3000 slot (0x2F00 on 1.5) and 102's at 0x2D18 (0x2D10 on 1.5). A savestate taken with the
 other edition or with the roster off keeps that layout (counted as unknown) until the script is loaded again. The rules are the stock ones
@@ -3156,7 +3180,7 @@ cups by `special[0]`, the penalty lists of cups 0 and 1 by Ultimate (every roste
 so Gigadramon and MetalEtemon, stock-listed in Grade C without one, take the Grade C penalty too). The hand-picked cups 18-22 take each species by
 the stock look-alike in `CUP_ANALOGUE` (by body shape: Tankmon like Giromon, WaruSeadramon like Seadramon,
 Machinedramon like Megadramon, and so on), not by the raise donors, which are gameplay donors. A species already on a
-cup's stock list (63-66) keeps its stock place. Pools and unlocks are untouched. `py -3.12 tools/roster_cups.py [--dw15]` prints
+cup's stock list (63-66) keeps its stock place. Pools and unlocks are untouched. `py -3.12 tools/roster_cups.py` prints
 the before/after diff of all 23 cups; `tools/verify_cups.py` decodes the lists from guest RAM after the load and checks
 the same: every stock entry unchanged, only roster ids added.
 
@@ -3253,7 +3277,7 @@ that stock would have carried over). Cards written by a roster build before this
 break the stock game until saved once with this build. The card title (`DIGIMON_NAME(partnerType)`, written before the
 checksum call) still names the roster species; it is display only.
 
-**Digimon World 1.5** gets the same, under plugin `dw.roster15` (a `[[plugin]]` line under `roster-15`, from
+**Digimon World 1.5** (Retired in Part 6 Phase B, 4.4: kept as the record of how 1.5 differed.) got the same, under plugin `dw.roster15` (a `[[plugin]]` line under `roster-15`, from
 `gen_roster_dw15.py`). Plain 1.5 does hold rows for every roster-15 species (Agumon's raise and training rows as
 placeholders, no evolution paths), but its own `setDigimonRaised` banks species 63-107 at `0x262 + species`, on
 treasure-chest triggers, and every evolution calls it (`evl.c:1489`); with roster-15 off, Sukamon's cure into a
@@ -3337,8 +3361,8 @@ Training. Two `disc_user` patches.
 
 **Guaranteed Item Drops.** `dropChance` (+0x22 in each `DIGIMON_DATA` record)
 raised to 100 for every species. 157 needed patching; slot 114 is deliberately
-skipped because the roster package owns that record (§7.2). The 1.5 edition is
-in §4.4.
+skipped because the roster package owns that record (§7.2). The 1.5 edition, `dw15-guaranteed-drops`, was
+retired in Part 6 Phase B (§4.4).
 
 Regenerate: `py -3.12 tools/gen_trainer.py`.
 
@@ -3349,7 +3373,7 @@ immediate is sign-extended, so 9999 is the ceiling) and world-clock speed
 (`tickGameClock`'s speed read), plus the three features below. Each has its own
 generator (`gen_save_anywhere.py`, `gen_text_speed.py`, `gen_walk_speed.py`);
 `gen_qol_mods.py` imports them and owns their player-facing descriptions. All
-three are byte-identical in 1.5's executable and run with `dw.1_5/dw15`.
+three are byte-identical in 1.5's executable and run with 1.5's feature `dw15`.
 
 **Save Anywhere** (4 `main_exe` writes). The stock game saves only through
 sleep, and the sleep path (`partnerTickSleep` case 5: `sleepRegen`,
@@ -3421,9 +3445,9 @@ reached in a test; no caller was found.
 | Sleep Healing Fix (`sleep-heal-fix`) | 2 `main_exe` | `sleepRegen`'s HP and MP clamps (0x800A6FEC, 0x800A700C) re-read the sum with `lhu`, not `lh`: two non-negative int16 values sum below 65536, so a sum past 32767 now fails `< max` and is clamped |
 | Evolution Item Fix (`evo-item-fix`) | 1 `disc_user` | `EVL_REL.BIN` 0x80063AF0, the delay slot of `EVL_applyEvolution`'s last branch: `nop` becomes `sb zero,-27866(gp)`, the address the function reads `HAS_USED_EVOITEM` from. It runs after every check of the flag, so the item's own evolution still skips its gains |
 
-The three `main_exe` fixes byte-patch their functions, which then run interpreted, not compiled; all three are short and rarely called. 1.5 keeps those bytes (`tools/check_dw15_compat.py`). The EVL write lands in a sector 1.5's delta owns, though 1.5 keeps that instruction, so `dw15` makes the same write itself (`gen_dw15_extras.py`) and `evo-item-fix` gives way, as `end-box-fix` does.
+The three `main_exe` fixes byte-patch their functions, which then run interpreted, not compiled; all three are short and rarely called. 1.5 keeps those bytes (`tools/check_dw15_compat.py` (removed in Part 6 Phase B)). The EVL write lands in a sector 1.5's delta owns, though 1.5 keeps that instruction, so `dw15` makes the same write itself (`gen_dw15_extras.py`) and `evo-item-fix` gives way, as `end-box-fix` does.
 
-On 1.5 [run], `tools/verify_bugfixes.py --dw15` (each run first confirms 1.5 is the game running: 0x800ED2A0 holds `lui v0,0x801F`, stock `lui v0,0x8013`): all nine `main_exe` words read back fixed from guest memory, and stock with the fix off; the EVL word read `sb zero,-27866(gp)` while the overlay was resident during an evolution. Sleep: HP and MP ended at 9999, and at -29261 with the fix off. Tech wipe: only the picked move went (16), and with the fix off the pick (3) took 16-19 with it. Evolution item: the flag went 1 to 0, the item's evolution skipped its gains and the next one raised them. The jukebox mode was not run on 1.5; its word read back fixed.
+On 1.5 [run; the `--dw15` mode went with 1.5's retirement], `tools/verify_bugfixes.py --dw15` (each run first confirms 1.5 is the game running: 0x800ED2A0 holds `lui v0,0x801F`, stock `lui v0,0x8013`): all nine `main_exe` words read back fixed from guest memory, and stock with the fix off; the EVL word read `sb zero,-27866(gp)` while the overlay was resident during an evolution. Sleep: HP and MP ended at 9999, and at -29261 with the fix off. Tech wipe: only the picked move went (16), and with the fix off the pick (3) took 16-19 with it. Evolution item: the flag went 1 to 0, the item's evolution skipped its gains and the next one raised them. The jukebox mode was not run on 1.5; its word read back fixed.
 
 The roster's own clear of the flag (`dw_roster.c`, §4.1.3) still runs when the roster is on; both write 0, so they do not collide. `evoitem --roster` [run]: the EVL word read fixed, the flag went 1 to 0, the item's evolution skipped its gains and the next raised them. That run sets the flag after the sequence has begun, as the item does: set while the partner idles, the roster clears it before the evolution starts.
 
@@ -3459,19 +3483,56 @@ roll) and Evolution Unbound (scales the six stat requirements across all 63
 is deliberately untouched because it is an exact target, not a floor). The 1.5
 edition is in §4.4.
 
-### 4.4 `dw.1_5` — Digimon World 1.5 (Test Build 1.3.1)
+### 4.4 `dw.1_5` — Digimon World 1.5 (Test Build 1.3.1), retired
 
-**3 features (1.5 and two 1.5-only editions), 1 `[[disc_delta]]`, 1 plugin**
-(`dw.dw15`). The fan mod by Capablemite, shipped as the author's own BPS
-(`assets/digimon_world_1_5_test1.bps`, unchanged).
+**Retired in Part 6 Phase B.** The package `dw.1_5` is gone: the standalone 1.5 game edition, with its three features
+(`dw15`, `dw15-guaranteed-drops`, `dw15-evolution-unbound`; `dw15-native-evolution` too), its plugin `dw.dw15`
+(`dw_dw15.c`, the cards in `saves/dw15/`), and every 1.5 edition of another package: `glade-15`, `factory-15`,
+`market-15` and `roster-15` (with its `dw.roster15` plugin). Gone with them are `check_dw15_compat.py` (it only
+compared the original features against the 1.5 disc), `gen_dw15_extras.py`, `gen_newmap_dw15.py`,
+`gen_roster_dw15.py`, `verify_roster15.py`, `verify_endfix15.py`, `verify_dw15_states.py`, `make_dw15_fixtures.py` and
+the `--dw15` modes of the verify tools. The fixtures that script made are in `C:/Users/boura/dw15-fixtures`, frozen: they
+cannot be remade. What 1.5 changes in the game is still documented in `GAME.md` (the 1.5 sections), and the
+way it was run and tested is in git history (the commits before `retire 1.5`).
 
-**How it applies.** With the feature on, the framework checks the player's
-stock disc against `source_sha256`, applies the BPS in memory, checks the
-result against `target_sha256`, and serves the changed and added sectors in
-place of the stock ones. 1.5 changes 20 files: ten overlays and five data files
-in place, and five files that grow and move past the old end of the disc (the
-executable among them), plus about 11 MB of new sectors no file points at. The
-player's disc file is never written.
+What stays is the **1.5 Digimon toggle** (`dw.dw15digimon`, feature `dw15-digimon`, §3.6 "Part 2"), the converter
+behind it (`content/dw15_prepare.cpp`, `dw15_convert.*`, `tools/dw15_image.py`, `dw15_scratch.py`) and the 1.5 save
+converter (`content/dw15_saves.*`, §3.6 "Part 6 Phase A").
+
+**Where the BPS went.** `assets/digimon_world_1_5_test1.bps` and its two font licences
+(`licenses/LICENSE-OFL-ArkPixel.txt`, `LICENSE-OFL-Cubic11.txt`) moved, byte for byte, to
+`mods/preloaded/packages/dw.dw15digimon/1.0.0/`. The package holds the `[[disc_delta]]` under a second feature,
+`dw15-patch`: hidden, `default_enabled = false`, never ticked, so the delta never patches the played disc (a
+`disc_delta` patches while its feature is on). `content/dw15_prepare.cpp` opens it by name,
+`mod_runtime_open_patched_disc("dw.dw15digimon", "dw15-patch", disc)`, whatever the feature's state, to read 1.5's
+sectors. With the toggle off the plan is what it was before; with it on the game runs the stock executable and the
+stock sectors. `verify_setup_package.py` (`MOD_PAYLOADS`) and `verify_disc_patches.py` pin the files at the new
+paths with unchanged hashes. `gen_content_core.py` writes the package.
+
+**Migration** (`dw_content.cpp`, `retire_dw15` and its helpers, at `dw.content` activation). A `state.toml` that enables `dw.1_5/dw15` is a returning 1.5 player. The runtime keeps a selection for a
+package it does not know verbatim ("mod selection kept but inactive: dw.1_5") and writes it back, so the entry stays
+in the file, dormant. When `<mods root>/dw15-retired.txt` does not exist:
+- the toggle is off: `psx_mod_feature_enable("dw.dw15digimon", "dw15-digimon", 1)` and `psx_mod_save_selection()`,
+  then the file is read back to check the toggle is there (a netplay match's selection is never written; a failure
+  turns the toggle off again, logs "1.5 retired: ... nothing changed" and leaves the marker unwritten so the next start
+  tries again). The marker is written, the message goes to the plan log, and the screen shows "1.5 retired: toggle
+  on next start, see mods/dw15-retired.txt" for 10 s (the on-screen line holds about 63 characters; the marker and the
+  log hold the whole text). The next start builds the pack and Phase A's converter takes the 1.5 saves across;
+- the toggle was already on: only the marker is written;
+- an unreadable `state.toml` logs and changes nothing.
+
+The marker makes it once: a player who unticks the toggle afterwards keeps it off. A `state.toml` without
+`dw.1_5/dw15` never writes anything. Tests: `verify_dw15.py retired` (positional mode, `dw15_verify_toggle.py`;
+four cases: the 1.5 player's file and a 1.5 card, over two starts, the second building the pack and converting the
+save; the toggle off with the marker staying off; a state without `dw.1_5` writing nothing; `dw.1_5` with the toggle
+already on getting only the marker).
+
+**Testing the toggle after the retirement.** `verify_dw15.py toggle` compares the toggle-off `mod_plan` with a
+`--baseline` build's; its default, `build-p2-release`, still bundles `dw.1_5`, so the plans differ. Pass
+`--baseline <build-debug>` (a build of this tree). The kept test modes are `thin_slice`, `toggle`, `stale`,
+`convert_fault`, `dup_id`, `retired`, `fresh`, `smoke42`, `evolve_15` and `levels_fight`; `with_dw15` is gone.
+
+**1.5 disc facts the converter reads** (kept: they describe 1.5's own files).
 
 **The executable.** 1.5's `SLUS_010.32` is 0xB9000 bytes of text against
 0xA4800, with 25,189 bytes changed inside the stock range. Its entry point
@@ -3489,37 +3550,6 @@ there (`MOVIE_COMPLETED`, `PARTNER_PARA`) keep their stock addresses. Before
 entry it is code, which is why the cheat engine now waits for the game's entry
 point (`psx_cheats.c`): "Skip all movies" pokes `0x80135304` every frame, and
 during the BIOS load that byte is part of the block copied to `0x801F0204`.
-
-**Conflicts.** `tools/check_dw15_compat.py` (§7.5) compares every guarded
-write, every `game.toml` hook and the ranges the widescreen plugins depend on
-against the 1.5 disc. Nine features cannot run on it as they are. Seven of them have
-1.5 editions that run in their place by themselves; the other two, Battle End Freeze Fix
-and Evolution Item Fix, are built into `dw15` and give way by themselves:
-
-| Feature | Why |
-|---|---|
-| `dw.vanilla.roster/roster` | 1.5 grew and moved every table it relocates, and slot 114 is Veemon. Not a conflict: `roster-15` runs in its place (below) |
-| `dw.vanilla.gameplay/evolution-unbound` | 1.5 rewrote `EVO_REQ_DATA`. Not a conflict: `dw15-evolution-unbound` runs in its place |
-| `dw.vanilla.trainer/guaranteed-drops` | 1.5 changed 138 of the `DIGIMON_DATA` drop bytes it guards. Not a conflict: `dw15-guaranteed-drops` runs in its place |
-| `dw.vanilla.evolution/native-evolution` | 1.5 changed `getFreshEvolutionTarget`, the replaced function: its first instruction jumps to 1.5's own chooser at `0x801F9940`. Not a conflict: `dw15-native-evolution`, which writes nothing and hooks nothing, runs in its place, so 1.5's chooser runs. The engine changes no behaviour yet, so nothing is lost |
-| `dw.newmaps/glade` | 1.5 moved the file table, DG.SCN and the MAPHEAD tail it writes. Not a conflict: `glade-15` runs in its place (§3.2) |
-| `dw.newmaps.factory/factory` | 1.5 fills the MAPHEAD tail it writes, and item 127, which its paid line names, is "Glimpup Gem" there. Not a conflict: `factory-15` runs in its place (§3.4) |
-| `dw.newmaps.market/market` | 1.5 moved DG.SCN, whose table tail holds its row sections, and its delta owns the MAPHEAD sectors of the five row pointers; the service also reads `DIGIMON_DATA`, which 1.5 moved, and sells from 1.5's own tables. Not a conflict: `market-15` runs in its place (§3.5) |
-| `dw.vanilla.qol/end-box-fix` | 1.5's delta owns its `BTL_REL.BIN` sectors, though not these bytes. The `dw15` feature makes the same writes itself. This one is default-on, so it gives way without being unticked (`MOD_PACKAGES.md`, Feature conflicts) |
-| `dw.vanilla.qol/evo-item-fix` | The same for its one `EVL_REL.BIN` write: 1.5 owns the sector and keeps the instruction, and `dw15` makes the write itself |
-
-Everything else passed, widescreen included: none of its seven hooked
-functions, three matched call sites, two bracketed functions or the BTL bar
-slide table changed. Save Anywhere, Text Speed and Run Speed touch no byte
-1.5 changed. Of the cheats, only "Shrink your own collision box" wrote a byte
-1.5 changed: under 1.5, `0x8012CECC` is another table. It now writes each
-game's own `DIGIMON_DATA[0].radius` behind a gate on which executable is
-running (§6.1).
-
-The `dw15` feature's `conflicts` list names the two with no 1.5 edition, `end-box-fix` and `evo-item-fix` (package format 12, see
-"Feature conflicts" in `psxrecomp/docs/MOD_PACKAGES.md`): ticking 1.5 unticks
-them, ticking one of them unticks 1.5. `check_dw15_compat.py` fails when that
-list and its own result disagree.
 
 **Patching 1.5's data.** `main_exe` patches are applied when the game first
 reaches the stock entry `0x800A4240`, after the stub has run. So a patch on
@@ -3545,97 +3575,6 @@ counter at `0x801F9ED0`. So a change to a table there is two `disc_user`
 writes, one per copy, and no `main_exe` write: `main_exe` writes are
 re-applied unguarded after a savestate load or rewind, which would poke
 whatever overlay is resident.
-
-**Writes on 1.5's sectors.** Both copies sit on sectors the delta owns. The
-framework allows a disc write there only from the delta's own feature or one
-in the same package that reaches it through `requires_feature` (chains
-count). Such a write is guarded against 1.5's bytes and applied after the
-delta on every read: raw and 2048-byte drive reads, host reads, sectors past
-the stock end. Any other write there, and every `[[overlay]]`, fails before
-launch with "collides at disc LBA ... with disc delta ...". A cross-package
-`[[requirement]]` does not count. Details: "Disc deltas" in
-`psxrecomp/docs/MOD_PACKAGES.md`.
-
-**1.5 editions.** Three features in `dw.1_5` are the 1.5 editions of vanilla
-features (the third, `dw15-native-evolution`, is hand-written above the marker
-and empty). Each is `hidden`, has a `requires_feature dw15` constraint and names
-its original with `edition_of` (format 13, "Feature editions" in
-`psxrecomp/docs/MOD_PACKAGES.md`). While 1.5 and the original are both on, the
-session runs the edition instead, with the original's option values, and saves
-nothing: the player keeps one checkbox, and the runtime logs the edition as
-"activated implicitly (required by ...)". The originals are not in `dw15`'s
-`conflicts`. `tools/gen_dw15_extras.py` generates both from the 1.5 disc, below a
-marker in the manifest, and `tools/check_dw15_compat.py` reports an original with
-an edition as `edition`, not `CONFLICT`. Checked in game (2026-11-10): with 1.5,
-plain Guaranteed Drops and Evolution Unbound on Open, both editions activated and
-1.5's live drop table read 100 for species 1-11 (1.5 alone: 0, 0, 50, 30, ...).
-
-**The roster on 1.5** (`roster-15`, `tools/gen_roster_dw15.py`, in `dw.vanilla.roster`
-behind a `[[requirement]]` on `dw15`). 1.5 already grew every table the roster relocates
-to 384 types and moved it, and fills the rows for the roster's 51 species with
-placeholders, so nothing is relocated: the roster's rows are written into 1.5's tables,
-found by decoding 1.5's instructions at the stock reference sites. Requirement rows are
-the roster's own; raise, gains, item-take and training-animation rows come from the same
-donors, read from 1.5's tables; each species is wired into its source's path row (seven
-targets per row on 1.5, so Koromon, Tokomon, Tsunomon and Tanemon reach six).
-
-| Table | 1.5 address | Index | Written as |
-|---|---|---|---|
-| `EVO_REQ` / `EVO_GAINS` / `EVO_PATHS` | `0x80089020` / `0x8008BA20` / `0x8008CF20` (MODTBL) | type / type / type-1 | `disc_user`, both copies |
-| `RAISE_DATA` | `0x801FA01C` | type | `main_exe` |
-| `ITEM_TAKE_DISTANCE` | `0x801FCA40` | type-1 | `main_exe` |
-| `TRAINING_ANIM_IDS` / TRN2 | `0x8012ED14` / `0x8012F014` (inside the stock `DIGIMON_DATA` range) | type | `main_exe` |
-| `EVOCHART_ICONS` | `0x801215D4` | | not written: 1.5 rewrote the chart |
-
-Raised flags: 1.5's `setDigimonRaised` (`0x801F0D40`) banks species 63-179 at
-`0x262 + species`, which for 63-107 lands on treasure-chest ids its scripts use
-(`0x28A`-`0x2CC`, `tools/scan_trigger_ids.py` on 1.5's DG.SCN and MAPHEAD.SCN). Plain 1.5
-never raises those species; the roster does, so `roster-15` moves 63-113 to
-`0x296 + species` (`0x2D5`-`0x307`). The stock roster's replacement hook would not fire on a
-function 1.5 rewrote, so this is guarded patches on 1.5's own `setDigimonRaised`, which
-grows into the padding after it, and two words of its `hasDigimonRaised` (`0x801F9B80`).
-1.5's only raisable species in 115-179 is Veemon (114, `0x2D4`). The evolution-item level
-test and the Prosperity bound are the stock roster's patches, unchanged on 1.5.
-
-Not carried over: Machinedramon (slot 114 is Veemon); the battle-intro name glyphs, which
-1.5 still reads from the stock 112-row table, so WaruSeadramon and Meteormon show garbage
-on the arena banner, as they do without the roster; the arena tables in general; the versus portrait remap (a
-clamp to the Machinedramon cell instead, 4.1 "Versus portraits"); and the chart cursor fix. Carried over: the bracket's code fix and the cup eligibility (4.1), from 1.5's own DG.SCN and species
-data. The projectile icon of 112/113, which needs the arena on the stock edition, is clamped on 1.5 by a six-word helper
-in the zero padding right after roster-15's `setDigimonRaised` rewrite (0x801F0D84), called from the four icon reads in
-`STD_renderBracketProjectile`: types 112 and up read icon 111 from the stock table. The generator checks the padding
-is zero and starts right where `setDigimonRaised` ends.
-
-Checked in game (2026-11-11), `tools/verify_roster15.py`, 1.5's own choosers picking from
-shaped stats: Airdramon to Gigadramon (Champion), Meteormon to MudFrigimon (a roster source)
-and Koromon to ToyAgumon (1.5's Rookie chooser). Each evolution finished with control back,
-the flag set in the roster bank and the treasure-chest id untouched.
-
-All five editions together (2026-11-11, `tools/verify_dw15_states.py`): with 1.5 and every
-mod ticked, standing in the Hidden Glade, a savestate load and a Rewind jump both restored
-the game with the glade, 1.5's drop table, the roster's rows and wiring intact, and
-Evolution Unbound on Open read Flamedramon's walls as 50. Netplay is covered by
-`test_mod_packages`: a peer that adopts the host's selection derives the same editions and
-plan fingerprint. A real online room was not run.
-
-| Feature | Writes |
-|---|---|
-| `dw15-guaranteed-drops` | 203 `main_exe` bytes: `dropChance` (`0x801F4322 + type × 0x34`) to 100 for every named record below 100. 1.5's drop roll (`0x800ED298`) is the stock code with the new base. The 159 nameless slots are all zero and no 1.5 map places one. Records with chance 0 are raised too, as in the vanilla feature, so they drop their item byte, mostly item 0 |
-| `dw15-evolution-unbound` | 616 `disc_user` writes: each scaled wall (`max(1, v × pct / 100)`) of the 67 walled targets the three choosers can pick, once per copy of the block. Row 254 (all 32767, unreachable) is skipped; `-1`, flags and weight are left alone. Same `walls` option as the vanilla feature |
-
-Checked in game: with the drops feature, 21 of 21 defeated enemies dropped
-their item (control: 3 of 18). With Evolution Unbound (1.5) on relaxed,
-Flamedramon's walls of 100 become 75: stats of 75 evolve, 74 do not, both from
-the boot copy and after a reload from disc.
-
-**Saves.** `save_compatibility = "isolated"` scopes savestate slots to the plan
-(§3.2) and leaves memory cards alone. `dw_dw15.c`'s static constructor calls
-`psx_mod_register_memcard_subdir("dw.dw15", "dw15")`, and activation applies that
-while the plan selects the plugin, so the cards become
-`<memcard_dir>/dw15/card1.mcd` and `card2.mcd` (an explicit card path keeps its
-file name inside a `dw15/` folder next to it). Activation runs after every
-launcher session and before the cards are opened, and the request is cleared
-once used, so a session with 1.5 off opens the stock cards.
 
 ### 4.5 `dw.evoguide` — Evolution Guide
 
@@ -3828,7 +3767,7 @@ shadowed wall) and are left as designed.
   into a marked block at the end of the widescreen manifest, under feature
   `widescreen`. The game's own loader and VRAM ring then carry the art, on
   every renderer, and only while widescreen is on. None of the sectors are
-  owned by the 1.5 delta (`check_dw15_compat.py`).
+  owned by the 1.5 delta (`check_dw15_compat.py` (removed in Part 6 Phase B)).
 * **4:3 reach.** With widescreen off, the Item Shop camera reaches CAMERA_X 318
   (view to column 638), so the black strip is not strictly widescreen-only
   there; widescreen just shows it far more often. That is why the art rides
@@ -4025,7 +3964,7 @@ Measured at 16:9, OpenGL headless (`--headless-opengl`) unless stated:
   off 8.01; paired difference -0.26 ms mean (SD 0.44), so any cost is below
   the measurement noise, upper bound about +0.05 ms at 2 SE. Game frames per
   window identical (160-161 both).
-* **With Digimon World 1.5** (widescreen + dw.1_5, NEW GAME): plan loads
+* **With Digimon World 1.5** (retired in Part 6 Phase B; widescreen + the 1.5 package, NEW GAME): plan loads
   with no refusal lines, banks drew (5 defined, 5455 frames), reveals on maps
   0, 69 and 204 at 9 stops: median 0 luma from the art. Savestates could not
   be taken under 1.5 in this build with or without widescreen, so the A/B
@@ -4525,11 +4464,7 @@ different executables.
 | `gen_trainer.py` | `dw.vanilla.trainer` |
 | `gen_qol_mods.py`, `gen_gameplay_mods.py` | the QoL and gameplay packages |
 | `gen_save_anywhere.py`, `gen_text_speed.py`, `gen_walk_speed.py` | Save Anywhere, Text Speed and Run Speed, imported by `gen_qol_mods.py`. Run alone they only verify; `--out` writes a standalone test manifest |
-| `gen_dw15_extras.py` | the two generated 1.5 editions and 1.5's own end-box and evolution-item-flag writes, below a marker in the `dw.1_5` manifest (needs the 1.5 image; `--check`) |
-| `gen_newmap_dw15.py` | a new map's 1.5 edition below a marker in its manifest: `glade-15` in `dw.newmaps` (default), `factory-15` in `dw.newmaps.factory` (`--package factory`, after glade's; needs the 1.5 image; `--check`) |
-| `gen_roster_dw15.py` | `roster-15`, Expanded Roster's 1.5 edition, below a marker in the `dw.vanilla.roster` manifest (needs the 1.5 image; `--check`) |
-| `verify_dw15_states.py` | on 1.5 with every mod ticked, in the Hidden Glade: a savestate load and a Rewind jump (driven through the debug host pad layer, the only input Rewind reads headless) must bring the game back with the editions' data intact; also checks Evolution Unbound's setting reaches its 1.5 edition |
-| `verify_roster15.py` | on 1.5, a roster evolution 1.5's own chooser picks from shaped stats: `--source S --target T`, default Airdramon to Gigadramon; checks the raised flag's bank |
+| `dw15_image.py` | the developer's own 1.5 disc and executable as the `Disc`/`Exe` views the converter's verifiers and the content generators compare against (never committed; reads `../dw15-release`) |
 | `gen_cheats_mod.py` | `dw.vanilla.cheats` and `dw_cheats_data.inc` from `cheats.txt` (`--check`) |
 | `gen_vice_mod.py` | a local-only package that must never be redistributed |
 | `gen_newmap_spike.py` | the local-only `dw.newmaps.spike` dev package (§3.1) in `build/mods/installed/`; never commit its output |
@@ -4569,7 +4504,6 @@ running, measured the same evening); the debug server's `turbo` adds nothing the
 | `scan_trigger_ids.py` | which trigger ids do the disc scripts use? Run before widening any guard that writes one |
 | `extract_disc_file.py` | pull a file off the disc image by its ISO path, so a probe comes from the same disc as the build |
 | `verify_newmap.py` | does a map on row 239 work like a real map? `--map spike` or `glade`; `run1` walks in, runs the map's checks, saves and walks out; `run2` relaunches and continues (the glade: just outside it, then walks in and out and saves next door); `off --map glade --card glade\|host` loads those cards with the mod off; `fight --map glade [--wide] [--brains N] [--no-end-fix] [--drops]` wins, flees and loses the secret fight, and `--brains` crosses a stock end-box threshold, which freezes only with `--no-end-fix` (`GAME.md` 12.1); `measure --map glade --stats ... [--heal N]` plays a real fight, with nothing poked but `--heal`'s stand-in for recovery items, and only prints; `--dw15` runs a mode on Digimon World 1.5, through `glade-15` (§3.1, §3.2, `GAME.md` 7.18) |
-| `verify_endfix15.py` | Battle End Freeze Fix on 1.5: `N` (699, 799, 899 or 998) wins a fight on DGHA01 with Brains at N, and checks the end box finishes on its MP bonus message and control comes back (`GAME.md` 12.1) |
 | `verify_warp_award.py` | a medal's award box open when `Game.warp` runs: earns medal 7 (`--trigger stats`) or 13 (`money`) just before the warp, wins a wild fight on DGHA01 by a real kill, and checks no UI box world object outlives its box and control comes back; `--raw` forces the warp the old way, the control (§9) |
 | `verify_bugfixes.py` | the four stock bug fixes in `dw.vanilla.qol`: `evoitem`, `sleep`, `techwipe [--set word\|pairs\|late]` and `jukebox` each set the bug up and let the game's code run it; `--off` unticks that fix, the control where the stock bug must show; `--dw15` runs on Digimon World 1.5, `--roster` ticks Expanded Roster too; every run first reads each `main_exe` fix's word back from guest memory, and `evoitem` reads the EVL one while the overlay is resident (`GAME.md` 12.2) |
 | `dis_script.py` | disassembles a DG script or a MAPHEAD section from your disc; prints only (`GAME.md` 4) |
@@ -4647,29 +4581,6 @@ redistributing another work's bytes.
 `manifest.toml` files may ship, plus the Digimon World 1.5 BPS and its font
 licences and the Hidden Glade's MAP, TFS and DG script, each at its exact path and SHA-256.
 Any other file there fails the gate.
-
-### 7.5 `check_dw15_compat.py` — run when a manifest, hook or the BPS changes
-
-Lists the features that cannot run with Digimon World 1.5 (§4.4). Needs the
-stock disc and the 1.5 image, and checks both against the manifest's hashes.
-A feature conflicts when a guarded write covers a byte 1.5 changed, a
-`disc_user` write lands in a file 1.5 moved, or a hook or plugin-read range it
-owns sits in changed code. Hook owners are a table in the tool; a new
-`game.toml` hook without an owner is an error.
-
-`main_exe` bytes are compared as guest RAM at the stock entry point, after
-1.5's stub has copied its blocks (§4.4). 1.5-only features (a
-`requires_feature dw15` constraint, or a `[[requirement]]` on
-`dw.1_5/dw15`) are expected to differ from vanilla: their guards are checked
-against 1.5 instead. It exits 1 when a 1.5-only guard does not match, a
-`dw.1_5` extra lacks the constraint, or the declared conflicts differ from
-the computed list. Cheats are reported, not disabled; a write behind a game
-gate (§6.1) is listed as stock-only or 1.5-only, and a gate a mod patches or
-that passes on neither game is an error.
-
-```
-py -3.12 tools/check_dw15_compat.py
-```
 
 ---
 
@@ -4783,7 +4694,7 @@ byte) and `mod_runtime_test` `plan_resource_path` (one package's plugin reads an
 it is off, for an unknown id and for a buffer one byte short) cover them.
 
 A package's patched disc can be read whatever its feature's state (psxrecomp `7ca06415`, for Part 3's converter, which
-reads 1.5's sectors from a media preparer while `dw.1_5/dw15` is off): the runtime builds the delta cache only for a
+reads 1.5's sectors from a media preparer while 1.5's feature `dw15` is off): the runtime builds the delta cache only for a
 delta in the plan (`materialize_disc_delta`). `mod_runtime_open_patched_disc(package, feature, disc, out, &error)` reads
 that package's own `[[disc_delta]]` from the manager, never the plan, and checks the disc's SHA-256 against
 `source_sha256` on every call, the cache-hit path included, before the cache is looked at (a good cache beside another
