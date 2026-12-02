@@ -1,12 +1,15 @@
-"""verify_dw15.py toggle, stale, convert_fault, dup_id: the launcher toggle dw.dw15digimon."""
+"""verify_dw15.py toggle, stale, convert_fault, dup_id, retired, stale_package: the launcher toggle dw.dw15digimon
+and the retired 1.5 edition."""
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,7 +17,6 @@ sys.path.insert(0, HERE)
 from dw15_verify_common import BOOT, N_DW15, TOGGLE_ON, Dead, dw15_listed, gen_dir, launch, next_port  # noqa: E402
 from verify_content import PKG, ROOT, Run, folder_hash, install_packs, parity_checks                  # noqa: E402
 
-BASELINE = os.path.join(ROOT, "build-p2-release")      # --baseline's default: a pre-Part-3 build (Task 7 ruling)
 TOGGLE_OFF = PKG("dw.dw15digimon", "dw15-digimon", False)   # as an untick persists it
 FAULT_LBA = 166798                                    # ALLTIM row 114 (165772 + 114 * 9): the converter reads it
 JUNK_PACK = 'format = 1\nid = "dw15"\nname = "junk"\nversion = "1.0.0"\ncontent_system = "1.0"\n'
@@ -92,32 +94,22 @@ def check_on(r, a, label):
     return rep
 
 
-def baseline_plan(a):
-    """The baseline build's mod_plan with the toggle-off state.toml: from its debug server, or, when the launch dies
-    before that answers (build-p2-release exits with code 1 during boot, cause not investigated), from the
-    "applied mod plan <fingerprint>" line it prints before then. What the run creates in the baseline build (its
-    verify_content folder, mods/texture-packs) is removed after."""
-    next_port(a)
-    base = argparse.Namespace(**dict(vars(a), build=a.baseline))
-    made = [p for p in (os.path.join(a.baseline, "verify_content"), os.path.join(a.baseline, "mods", "texture-packs"))
-            if not os.path.exists(p)]
+def plan_without_package(a):
+    """mod_plan with no state and dw.dw15digimon taken out of the catalog (moved from <build>/mods/bundled to the run's
+    folder and put back after)."""
+    bundled = os.path.join(a.build, "mods", "bundled", "dw.dw15digimon")
+    aside = os.path.join(a.build, "verify_content", "toggle_aside", "dw.dw15digimon")
+    shutil.rmtree(os.path.dirname(aside), ignore_errors=True)
+    os.makedirs(os.path.dirname(aside))
+    os.replace(bundled, aside)
     try:
-        try:
-            r = Run(base, "toggle_baseline", "", boot_timeout=BOOT)
-        except Dead:
-            log = open(os.path.join(a.baseline, "verify_content", "toggle_baseline", "game.log"),
-                       errors="replace").read()
-            m = re.search(r"applied mod plan ([0-9a-f]{64})", log)
-            print("the baseline has no debug server; its game.log says %s" % (m.group(0) if m else "no plan"),
-                  flush=True)
-            return m.group(1) if m else None
+        r = launch(a, "toggle_no_package", "")
         try:
             return r.g.plan()
         finally:
             r.g.shutdown()
     finally:
-        for p in made:
-            shutil.rmtree(p, ignore_errors=True)
+        os.replace(aside, bundled)
 
 
 def toggle(a):
@@ -125,9 +117,11 @@ def toggle(a):
     plans = {}
     fails = []
     try:
-        # 1. Off. The --baseline build (build-p2-release) and build-debug with no mods/generated, one state.toml.
+        # 1. Off: no state, no mods/generated; and dw.dw15digimon out of the catalog. A package with no enabled feature
+        # never enters the plan text (mod_packages.cpp resolve: has_enabled_feature), and only its entry could tell the
+        # two apart: equal fingerprints say the toggle-off plan has no dw.dw15digimon entry.
         shutil.rmtree(os.path.dirname(gen), ignore_errors=True)
-        plans["p2"] = baseline_plan(a)
+        plans["no_package"] = plan_without_package(a)
         r = launch(a, "toggle_no_generated", "")
         try:
             plans["none"] = r.g.plan()
@@ -141,9 +135,9 @@ def toggle(a):
         r = launch(a, "toggle_off", "")
         try:
             plans["off"] = r.g.plan()
-            r.check(plans["off"] == plans["p2"] == plans["none"], "off: mod_plan %s equals the baseline's (%s) %s and "
-                    "build-debug's with no mods/generated %s" % (plans["off"][:16], a.baseline, (plans["p2"] or "-")[:16],
-                                                                 plans["none"][:16]))
+            r.check(plans["off"] == plans["none"] == plans["no_package"], "off: mod_plan %s equals the one with no "
+                    "mods/generated %s and the one without dw.dw15digimon in the catalog %s (no dw.dw15digimon entry)"
+                    % (plans["off"][:16], plans["none"][:16], plans["no_package"][:16]))
             from dw_tables import DEFAULT_BIN, Disc
             parity_checks(r, argparse.Namespace(**dict(vars(a), roster=False)), Disc(DEFAULT_BIN))
             r.check("dw15" not in r.report(), "off: the report names no dw15")
@@ -284,6 +278,12 @@ def dup_id(a):
 RETIRED = ("Digimon World 1.5 has retired; its Digimon are now the 1.5 Digimon toggle, turned on for your next start, "
            "which converts your 1.5 saves")
 TOGGLE = ("dw.dw15digimon", "dw15-digimon")
+OLD = "c367b23"                                       # main before the 1.5 edition retired: its dw.1_5 package
+
+
+def body(b):
+    """A state.toml's bytes after its format_version line (Run writes format_version + this)."""
+    return b.decode("utf-8").replace("\r\n", "\n").split("\n", 1)[1]
 
 
 def features(path, whole=False):
@@ -299,7 +299,6 @@ def retired(a):
     mods = os.path.join(a.build, "mods")
     state, marker = os.path.join(mods, "state.toml"), os.path.join(mods, "dw15-retired.txt")
     real = open(state, "rb").read()                    # the owner's real 1.5-player state: case 1's input
-    body = lambda b: b.decode("utf-8").replace("\r\n", "\n").split("\n", 1)[1]   # Run writes format_version + this
     aside = marker + ".before-retired"                 # a marker found here waits beside it during the mode
     cards = os.path.join(a.build, "verify_content", "retired_cards")
     fails = []
@@ -380,4 +379,81 @@ def retired(a):
             os.replace(aside, marker)
         shutil.rmtree(cards, ignore_errors=True)
     print("RESULT retired: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
+    return 1 if fails else 0
+
+
+def stale_package(a):
+    """An update extracted over an old install leaves mods/preloaded/packages/dw.1_5 behind, and the player's rebuild
+    stages it into <build>/mods/bundled. PSX_MOD_DISABLED_PACKAGES (CMakeLists.txt) keeps it out of the catalog: with
+    the old package (from git, OLD) where the staging puts it, the owner's real state.toml starts as `retired` case 1
+    does, with the same mod_plan as without the folder (no dw.1_5 entry, no 1.5 disc delta)."""
+    mods = os.path.join(a.build, "mods")
+    state, marker = os.path.join(mods, "state.toml"), os.path.join(mods, "dw15-retired.txt")
+    old = os.path.join(mods, "bundled", "dw.1_5")
+    real = open(state, "rb").read()
+    aside = marker + ".before-stale-package"
+    fails = []
+
+    def check(cond, msg):
+        print(("PASS " if cond else "FAIL ") + msg, flush=True)
+        if not cond:
+            fails.append(msg)
+        return cond
+
+    def start(name):
+        """-> (mod_plan or None when the launch died, game.log text)."""
+        try:
+            r = launch(a, name, body(real))
+        except Dead:
+            plan = None
+        else:
+            try:
+                plan = r.g.plan()
+            finally:
+                r.g.shutdown()
+        with open(os.path.join(a.build, "verify_content", name, "game.log"), encoding="utf-8", errors="replace") as f:
+            return plan, f.read()
+
+    if os.path.exists(old):
+        print("RESULT stale_package: FAIL %s exists already (not this mode's; left alone)" % old, flush=True)
+        return 1
+    try:
+        if os.path.exists(marker):
+            shutil.copy2(marker, aside)
+            os.remove(marker)
+        clean, _log = start("stale_package_clean")
+        check(clean is not None, "without the folder: the game starts (mod_plan %s)" % (clean or "-")[:16])
+        open(state, "wb").write(real)                  # undo that start's migration
+        if os.path.exists(marker):
+            os.remove(marker)
+        tar = subprocess.run(["git", "archive", "--format=tar", OLD, "mods/preloaded/packages/dw.1_5"], cwd=ROOT,
+                             capture_output=True, check=True).stdout
+        tmp = tempfile.mkdtemp(prefix="dw15old_")
+        try:
+            with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+                t.extractall(tmp, filter="data")
+            shutil.move(os.path.join(tmp, "mods", "preloaded", "packages", "dw.1_5"), old)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        check(os.path.exists(os.path.join(old, "1.0.0", "manifest.toml")), "the old dw.1_5 is in %s" % old)
+        plan, log = start("stale_package")
+        check(plan is not None, "with the folder: the game starts")
+        check("mod selection kept but inactive: dw.1_5" in log, "dw.1_5 is not in the catalog: its selection kept, "
+              "inactive")
+        check(plan == clean, "mod_plan %s as without the folder %s" % ((plan or "-")[:16], (clean or "-")[:16]))
+        check("dw.content: packs folder:" in log, "dw.content activated")
+        check(RETIRED in log, "the log has the retirement message")
+        check(os.path.exists(marker) and open(marker, encoding="utf-8").read().strip() == RETIRED,
+              "the marker holds the message")
+        check(features(state).get(TOGGLE) is True, "state.toml enables %s/%s" % TOGGLE)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    finally:
+        shutil.rmtree(old, ignore_errors=True)
+        open(state, "wb").write(real)
+        if os.path.exists(marker):
+            os.remove(marker)
+        if os.path.exists(aside):
+            os.replace(aside, marker)
+    print("RESULT stale_package: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
     return 1 if fails else 0

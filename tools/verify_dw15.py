@@ -21,11 +21,12 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
   at Play; dw.content loads it beside mods/packs). Each mode writes <build>/mods/state.toml and restores it, and
   removes mods/generated and mods/packs, in a finally. A mode launches several games, each on the next port up from
   --port.
-  toggle      off with a junk generated folder: mod_plan equals the --baseline build's (build-p2-release) and a
-              build-debug run's with no mods/generated, the report names no dw15, verify_content parity's checks
-              pass; on: the pack is built during preparation, the report lists dw15 with 42 Digimon at activation, mod_plan differs, the report's
-              generated folder hash is folder_content_sha256's and the arena hash covers it; off again (an explicit
-              enabled = false): the first mod_plan.
+  toggle      off with a junk generated folder: mod_plan equals a run's with no mods/generated and a run's with
+              dw.dw15digimon out of mods/bundled (so the plan has no dw.dw15digimon entry), the report names no dw15,
+              verify_content parity's checks pass; on: the pack is built during preparation, the report lists dw15
+              with 42 Digimon at activation, mod_plan differs, the report's generated folder hash is
+              folder_content_sha256's and the arena hash covers it; off again (an explicit enabled = false): the first
+              mod_plan.
   stale       a byte changed in one model.mmd and a stray file: the next launch rebuilds it to the clean bytes.
   convert_fault  DW15_CONVERT_FAULT=166798 (the 1.5 reader fails at that sector): with no pack the commit fails naming
               the sector and no folder is left; with a good pack stamped stale (converter_version = 0) the pack is
@@ -36,6 +37,9 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
               no marker: start 1 keeps dw.1_5 dormant, turns the toggle on with the message and writes
               mods/dw15-retired.txt; start 2 builds the pack and converts the save. The toggle off with the marker
               stays off; a state without dw.1_5 writes nothing; dw.1_5 with the toggle already on gets only the marker.
+  stale_package  an update extracted over an old install left dw.1_5 behind: the old package (git c367b23) in
+              <build>/mods/bundled, the owner's real state.toml: dw.1_5 stays out of the catalog (its selection kept,
+              inactive; mod_plan as without the folder), dw.content runs the migration (message, marker, toggle on).
 
   fresh       a synthetic pack dw.freshtest (stock keys only, written to a temp folder): fresh1, a Fresh into Koromon,
               and fresh2, a Fresh into its own In-Training train2, then Koromon; and dw.aheadtest, whose keys sort
@@ -66,8 +70,8 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
   --roster turns the Expanded Roster on for every mode, as verify_content's --roster does (its Run adds ROSTER_STATE).
 
   The modes live in dw15_verify_slice.py (thin_slice), dw15_verify_toggle.py (toggle, stale, convert_fault, dup_id,
-  retired), dw15_verify_fresh.py (fresh) and dw15_verify_converted.py (smoke42, evolve_15, levels_fight); their shared
-  helpers are dw15_verify_common.py's. This file is the CLI.
+  retired, stale_package), dw15_verify_fresh.py (fresh) and dw15_verify_converted.py (smoke42, evolve_15,
+  levels_fight); their shared helpers are dw15_verify_common.py's. This file is the CLI.
 
   py -3.12 tools/verify_dw15.py thin_slice --build <abs build-debug> --seed <card dir> --port 12000
 """
@@ -84,7 +88,7 @@ from dw15_verify_common import ROOT                                             
 from dw15_verify_converted import evolve_15, levels_fight, smoke42                           # noqa: E402
 from dw15_verify_fresh import fresh                                                          # noqa: E402
 from dw15_verify_slice import thin_slice                                                     # noqa: E402
-from dw15_verify_toggle import BASELINE, convert_fault, dup_id, retired, stale, toggle  # noqa: E402
+from dw15_verify_toggle import convert_fault, dup_id, retired, stale, stale_package, toggle  # noqa: E402
 
 
 def md5(path):
@@ -94,21 +98,20 @@ def md5(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=("thin_slice", "toggle", "stale", "convert_fault", "dup_id",
-                                     "retired", "fresh", "smoke42", "evolve_15", "levels_fight"))
+                                     "retired", "stale_package", "fresh", "smoke42", "evolve_15", "levels_fight"))
     ap.add_argument("--port", type=int, default=12000)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--dw15", default=dw15_scratch.DW15_BIN)
-    ap.add_argument("--baseline", default=BASELINE, help="toggle: the build whose toggle-off mod_plan must equal")
     ap.add_argument("--roster", action="store_true", help="the Expanded Roster on in every launch (verify_content.Run)")
     a = ap.parse_args()
-    states = [os.path.join(b, "mods", "state.toml") for b in (a.build, a.baseline)]   # toggle launches the baseline
+    states = [os.path.join(a.build, "mods", "state.toml")]
     keep = {s: open(s, "rb").read() for s in states if os.path.exists(s)}
     absent = [s for s in states if s not in keep]
     try:
         return {"thin_slice": thin_slice, "toggle": toggle, "stale": stale, "convert_fault": convert_fault,
-                "dup_id": dup_id, "retired": retired, "fresh": fresh, "smoke42": smoke42, "evolve_15": evolve_15,
-                "levels_fight": levels_fight}[a.mode](a)
+                "dup_id": dup_id, "retired": retired, "stale_package": stale_package, "fresh": fresh,
+                "smoke42": smoke42, "evolve_15": evolve_15, "levels_fight": levels_fight}[a.mode](a)
     finally:
         for s, b in keep.items():
             open(s, "wb").write(b)
