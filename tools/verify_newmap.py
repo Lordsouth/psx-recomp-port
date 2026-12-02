@@ -116,6 +116,7 @@ def main():
 
 
 def _run(a):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     mp = dict(MAPS[a.map])
     row = ROWS[a.map]
     spec = None
