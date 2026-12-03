@@ -51,6 +51,8 @@
                (capped at 99, the rest kept); one whose slot is taken goes to the first empty slot; kept lines
                survive savestates loaded after a save, after a Continue, and in a fresh launch.
   cap          past 128 lines an entry, the save drops the oldest carried lines (the end of them), with an ERROR.
+  side_file    save_strip's card, no packs: a save to a card whose record does not read puts the kept gem line in its
+               side file (resolved from the other card's record); unresolvable, the ERROR says so and to keep the record.
 
   python tools/verify_items.py vram_survey --build <abs build> --seed C:/Users/boura/hdb-world --port 7860
 """
@@ -73,7 +75,8 @@ from field_drive import (INVENTORY, IS_SCRIPT_PAUSED, MENU_CURSOR, MONEY, NPC_BA
                          TAMER, TRI_STATE, BATTLE, NPC_MODELS, UP, RIGHT)
 from mips_reloc import scan_image                                               # noqa: E402
 from verify_content import (ARENA, DD_STRIDE, EXE_TEXT, L, OVL_WINDOW, PKG, ROOT, TEST_PACK, Run, bind,  # noqa: E402
-                            install_packs, newest_entry, read_record, relaunch, repack, save_anywhere, save_log,
+                            MEMORY_CARD_ID, install_packs, newest_entry, read_record, relaunch, repack, save_anywhere,
+                            save_log, tomllib_load,
                             slot_finish, slot_run, tim_image)
 from verify_roster_saves import SAVE_ANYWHERE                                  # noqa: E402
 from verify_house import boxes_until, move, wait_idle                     # noqa: E402
@@ -2071,10 +2074,67 @@ def cap(a):
     return 1 if r.fails else 0
 
 
+def side_file(a):
+    """Kept lines and the side file an unreadable record gets (content_saves.cpp). save_strip's card Continued with no
+    packs: the gem's line is kept (ITEMS_KEPT, tied to card 1's entry). Card 2 (a copy of card 1) gets a record and
+    .bak that do not read; saved to card 2, its side file holds the kept gem line, resolved from card 1's record (the
+    stamp's card). Then card 1's record and .bak are made unreadable too; saved to card 1, the kept line cannot be
+    resolved: its side file holds no item line, and the ERROR says how many kept lines are not in it and to keep the
+    unreadable record (content.save.items_lost counted)."""
+    cards = strip_cards(a, "items_side_file")
+    shutil.copy2(os.path.join(cards, "card1.mcd"), os.path.join(cards, "card2.mcd"))
+    cleanup = install_packs(a, {})
+    r = Run(a, "items_side_file", SAVE_ANYWHERE, cards=cards)
+    r.cleanup = cleanup
+    g, f, check = r.g, r.f, r.check
+    bad = "this is [not toml\n"
+    line = "2 %s 3" % GEM
+
+    def spoil(card):
+        for n in ("card%d.content.toml" % card, "card%d.content.toml.bak" % card):
+            with open(os.path.join(cards, n), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(bad)
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "side_file")
+        f.enter()
+        lg0 = save_log(r)
+        check("0 items (0 in part; 1 lines kept)" in lg0, "Continued with no packs: the gem's line is kept")
+        spoil(2)
+        g.d.write_bytes(struct.pack("<I", 0x10), MEMORY_CARD_ID)
+        save_anywhere(r)
+        g.d.write_bytes(struct.pack("<I", 0), MEMORY_CARD_ID)
+        side2 = tomllib_load(os.path.join(cards, "card2.content.toml.slot0.toml")) or {}
+        items = [e.get("items") for e in side2.get("save", [])]
+        check(items == [[line]], "saved to card 2, whose record and .bak do not read: its side file holds the kept gem "
+              "line, resolved from card 1's record (%s)" % items)
+        check(open(os.path.join(cards, "card2.content.toml"), encoding="utf-8").read() == bad,
+              "card 2's unreadable record is left as it is")
+        c0 = r.counters().get("content.save.items_lost", 0)
+        spoil(1)
+        at = len(save_log(r))
+        save_anywhere(r)
+        side1 = tomllib_load(os.path.join(cards, "card1.content.toml.slot0.toml")) or {}
+        items = [e.get("items") for e in side1.get("save", [])]
+        lg = save_log(r)[at:]
+        print("SAVE LOG\n" + lg, flush=True)
+        check(len(items) == 1 and not items[0], "saved to card 1, whose record and .bak do not read either: its side "
+              "file holds no item line (%s)" % items)
+        check("1 item lines kept from the save this game came from are not in it" in lg and
+              "Keep the unreadable record" in lg, "the side file's ERROR says the kept line is not in it and to keep the "
+              "unreadable record")
+        check(r.counters().get("content.save.items_lost", 0) == c0 + 1, "content.save.items_lost counted it")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "side_file")
+
+
 MODES = {"vram_survey": vram_survey, "stock_probe": stock_probe, "parity": parity, "give": give_mode,
          "release": release, "exhaust": exhaust, "keeper": keeper, "sell": sell, "icon": icon_mode,
          "icon_battle": icon_battle, "icon_savestate": icon_savestate, "save_strip": save_strip,
-         "stock_load": stock_load, "missing_pack": items_missing_pack, "carry": carry, "cap": cap}
+         "stock_load": stock_load, "missing_pack": items_missing_pack, "carry": carry, "cap": cap,
+         "side_file": side_file}
 
 
 def main():

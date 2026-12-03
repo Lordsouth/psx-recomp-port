@@ -549,23 +549,28 @@ void content_save_record(uint32_t ra) {
     std::map<std::string, std::string> raised = by_pack(dw_content_raised_keys());
     std::map<std::string, std::string> learned = by_pack(dw_content_learned_keys());
     /* Items: the stamped entry's lines that are not in the bag are carried after the bag's own (ITEMS_KEPT above). */
+    /* An unreadable record still has kept lines resolved, for the side file: stamped_entry then searches the .bak (or
+     * the other card's record) read only. */
     std::vector<std::string> carried;
-    if (rec.ok) {
+    const bool tied = kept_tied();
+    uint32_t kept_lost = 0;  /* tied kept lines whose entry cannot be found: not carried */
+    if (rec.ok || tied) {
         const Entry st = stamped_entry(all, path, card);
-        carry(&raised, st.raised);
-        carry(&learned, st.moves_learned);
-        const bool tied = kept_tied();
-        if (tied && st.slot >= 0) {
-            carried = kept_lines(st);
-        } else {
-            if (tied && psx_mod_read_word(KEPT + 12))
-                say("ERROR: slot " + std::to_string(e.slot) + "'s save cannot carry the " +
-                    std::to_string(psx_mod_read_word(KEPT + 12)) + " item lines kept from the save this game came "
-                    "from: its record entry is gone; only items of packs not loaded are carried");
+        if (rec.ok) {
+            carry(&raised, st.raised);
+            carry(&learned, st.moves_learned);
+        }
+        if (tied && st.slot >= 0) carried = kept_lines(st);
+        else if (tied) kept_lost = std::min<uint32_t>(psx_mod_read_word(KEPT + 12), CONTENT_RECORD_ITEMS_MAX);
+        else
             for (const std::string& l : st.items)
                 if (!content_items_known(item_key(l))) carried.push_back(l);
-        }
     }
+    if (kept_lost) psx_mod_counter_add("content.save.items_lost", kept_lost);
+    if (kept_lost && rec.ok)
+        say("ERROR: slot " + std::to_string(e.slot) + "'s save carries none of the " + std::to_string(kept_lost) +
+            " item lines kept from the save this game came from: that save's record entry is gone from the record and "
+            "its .bak (rotated out), and the lines named their keys only there. They are lost");
     e.raised = capped(raised, e.slot, "raised Digimon", "content.save.raised_over_limit");
     e.moves_learned = capped(learned, e.slot, "learned moves", "content.save.learned_over_limit");
     /* The bag's 30 at most: carried ones go, the oldest first. Each save writes its bag's lines, then the carried ones,
@@ -589,7 +594,10 @@ void content_save_record(uint32_t ra) {
         say("ERROR: the content record " + path + " cannot be read (" + rec.err + "): it is left as it is. Slot " +
             std::to_string(e.slot) + "'s keys " + (kept ? "are written to " + side + " instead: move the unreadable "
             "record away and rename that file to " + path + " to load this save with its pack Digimon"
-            : "could not be written to " + side + " either (" + why + "): it holds stand-ins"));
+            : "could not be written to " + side + " either (" + why + "): it holds stand-ins") +
+            (kept_lost ? ". " + std::to_string(kept_lost) + " item lines kept from the save this game came from are "
+                         "not in it: their record entry cannot be read. Keep the unreadable record (do not rename "
+                         "over it or delete it): they are only there" : std::string()));
         host_osd_push(kept ? "Content record unreadable: keys saved aside" : "Content record unreadable: keys not saved",
                       10000);
         psx_mod_counter_add(kept ? "content.save.recorded_aside" : "content.save.unrecorded", 1);
