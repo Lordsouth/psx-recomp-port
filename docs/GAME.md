@@ -2442,11 +2442,15 @@ ITEM.TIM's image is at (320, 0) in every dump, matching the disc file byte for b
 | (768, 256), (832, 256), (960, 256) | 53, 25, 21 | 30 x 80 at (802, 432) the largest | the tile window (to y 383), effect and HUD TIMs below it | - |
 | (0, 256) to (256, 256) | 4 to 16 | 32 x 32 at (288, 480) the largest | the frame buffers and their CLUTs (y 480-511) | - |
 
-The one large area no scene wrote, (640, 320) 64 x 192 (192 cells), is battle effect slots 10-15: the survey's battle
-took ten slots (0-9), and a battle whose moves load more effect textures takes the rest, up to 16
-(`src/btl/battle_effect.c:1727-1731`). Outside battle only the Card tab writes there, at x 640-650. It is free, then,
-only while no battle has loaded more than ten effects since the last reset of the slots, which is not a property a pack
-icon can rely on [decomp; run, same].
+The one large area no scene wrote, (640, 320) 64 x 192 (192 cells), passes the brief's test (zero in all 48 dumps)
+and is rejected here on the decomp alone: it is battle effect slots 10-15. The survey's battle took ten slots: the
+64 x 32 bands of slots 0-9 are written in `vram_battle_bag_1.bin` and those of 10-15 are empty [run, same, read from
+the dump], and a battle whose moves load more effect textures takes the rest, up to 16
+(`src/btl/battle_effect.c:1727-1731`). The other writer found is the Card tab's `CARD.ALL` image at x 640-650: of
+1,021 TIMs on the disc (the four `.STR` movies not scanned), its 66 are the only ones whose header lands in that
+rectangle [disc 2026-12-03, a TIM header scan]. Not checked: the texture animations' `MoveImage` targets, which come
+from map data (`src/main/anim.c:116`, `:331`). So the area is free only while no battle has loaded more than ten
+effects since the slots were last reset, which a pack icon cannot rely on.
 
 **Decision record.** BLOCKED: no 64 x 160 block and no 32 cells with their CLUT rows are free. Every page the stock
 game leaves zero in these scenes belongs to a user that writes it in another scene or on another map, and the column
