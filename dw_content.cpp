@@ -910,6 +910,7 @@ void content_activate() {
     content_finisher_activate(nullptr, nullptr);
     content_starter_activate(nullptr, nullptr);
     content_egg_activate(nullptr, nullptr);
+    content_items_activate(nullptr, nullptr);
     content_assets_house_place(-1, -1);
     g_guide_key.clear();
     g_entries.clear();
@@ -967,6 +968,7 @@ void content_activate() {
         content_finisher_activate(&g_stock, &g_reg);
         content_starter_activate(&g_stock, &g_reg);
         content_egg_activate(&g_stock, &g_reg);
+        content_items_activate(&g_stock, &g_reg);
         g_guide_key.clear();
         for (const auto& [key, e] : g_reg.entries) {  /* the first guide by key (dw_house.cpp) */
             if (e.pack == "stock" || !e.type || std::strcmp(e.type->type, "digimon")) continue;
@@ -1023,6 +1025,7 @@ void content_activate() {
         g_slots.entries.clear();
         g_slots_ready = false;
         content_slots_set_digimon(nullptr);
+        content_items_activate(nullptr, nullptr);  /* its entries point into g_reg, reset below */
         content_saves_activate(nullptr, nullptr, nullptr);
         content_assets_activate(&g_stock, &g_reg);
         static const char marker[] = "dw.content: no packs, activation failed";
@@ -1034,10 +1037,12 @@ void content_activate() {
             std::string none;
             if (fault && !std::strcmp(fault, "fallback")) throw std::runtime_error("DW_CONTENT_FAULT=fallback");
             build_slots(&none);
+            content_items_activate(&g_stock, &g_reg);
             content_saves_activate(&g_reg, bind_key, plan_log);
         } catch (...) {
             g_slots_ready = false;
             content_slots_set_digimon(nullptr);
+            content_items_activate(nullptr, nullptr);
             content_saves_activate(nullptr, nullptr, nullptr);
             try {
                 g_text = std::string("ERROR: the packs could not be loaded (") + what + ") and the no-packs fallback "
@@ -1089,13 +1094,15 @@ int ov_map_loaded(struct CPUState*) {
     content_assets_map_loaded();
     if (g_slots_ready)
         for (const std::string& l : slot_sweep(g_slots)) plan_log(l);
+    content_items_map_loaded();
     return 0;
 }
 
 /* `content slot bind <key>...` runs on the debug server's thread: the binds are queued and made at the next VBlank, on
- * the emulation thread, and their results logged for `content slot log`. `content slot place <stock type> <key>` (the
- * debug map record, content_assets_place; the key must be bound by then) and `content slot place off` are queued the
- * same way. */
+ * the emulation thread, and their results logged for `content slot log`; a pack item key binds in the item table
+ * (content_items.h), any other as a Digimon. `content slot place <stock type> <key>` (the debug map record,
+ * content_assets_place; the key must be bound by then), `content slot place off` and, in test builds, `content item
+ * give <key> <count>` are queued the same way. */
 std::mutex g_slot_mu;
 std::vector<std::string> g_slot_queue;
 std::string g_slot_log;
@@ -1156,7 +1163,20 @@ void slot_queue_run() {
             out += key + (i ? " -> " + std::to_string(i) : std::string(" refused")) + "\n";
             continue;
         }
+        if (!key.compare(0, 10, "item give ")) {  /* "item give <key> <count>" (test builds) */
+            std::istringstream in(key.substr(10));
+            std::string k;
+            int n = 0;
+            in >> k >> n;
+            out += key + content_items_give(k, n) + "\n";
+            continue;
+        }
 #endif
+        if (content_items_known(key)) {
+            const int v = content_items_bind(key, &why);
+            out += "bind " + key + (v >= 0 ? " -> " + std::to_string(v) : " refused: " + why) + "\n";
+            continue;
+        }
         const uint32_t e = entry_index_of(key);
         const int v = e ? slot_bind(g_slots, e, &why) : -1;
         out += "bind " + key + (v >= 0 ? " -> " + std::to_string(v) : " refused: " + (e ? why : "not a pack Digimon")) +
@@ -1205,8 +1225,8 @@ std::string slot_command(std::istringstream& in) {
         return from < g_slot_log.size() ? g_slot_log.substr(from) : std::string();
     }
     if (!verb.empty())
-        return "usage: slot [bind <key>... | place <stock type> <key> | place off | starter <key> | starter off | egg <key> | "
-               "log [from]]\n";
+        return "usage: slot [bind <Digimon or item key>... | place <stock type> <key> | place off | starter <key> | "
+               "starter off | egg <key> | log [from]]\n";
     uint32_t bound = 0, reserved = 0;
     for (uint32_t i = 0; i < CONTENT_N_SLOTS; ++i) {
         const uint32_t row = A + CONTENT_OFF_SLOT_TABLE + i * CONTENT_SLOT_ROW;
@@ -1547,7 +1567,8 @@ std::string var_command(std::istringstream& in) {
 }
 
 /* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>], slot ..., var ...,
- * save log [from], save flags [set]. Replies are cut to the harness's 1 KiB, so long texts page by byte offset. */
+ * save log [from], save flags [set]; in test builds also move test add, select test and item give. Replies are cut to
+ * the harness's 1 KiB, so long texts page by byte offset. */
 int content_command(const char* args, char* reply, int cap) {
     try {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -1589,6 +1610,19 @@ int content_command(const char* args, char* reply, int cap) {
             }
             const bool ok = psx_mod_feature_enable(package.c_str(), feature.c_str(), on) && psx_mod_save_selection();
             std::snprintf(reply, (size_t)cap, "%s\n", ok ? "saved" : "refused");
+            return 0;
+        }
+        if (verb == "item") {  /* `item give <key> <count>` (test builds only): queued like a bind, logged likewise */
+            std::string give, key, n;
+            in >> give >> key >> n;
+            if (give != "give" || key.empty() || n.empty() || n.size() > 2 ||
+                n.find_first_not_of("0123456789") != std::string::npos) {
+                std::snprintf(reply, (size_t)cap, "usage: item give <key> <count 1-99>\n");
+                return 0;
+            }
+            std::lock_guard<std::mutex> slot_lock(g_slot_mu);
+            g_slot_queue.push_back("item give " + key + " " + n);
+            std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
             return 0;
         }
 #endif
@@ -1664,9 +1698,13 @@ int content_command(const char* args, char* reply, int cap) {
         } else {
             out = "usage: report [from] | keys [from] | get <key> | raised <species | key | guest [species]> | "
                   "evo [+<states> | run | @<from>] | chart [detail <key>] | moves [oracle | result] | "
-                  "slot [bind <key>... | place <stock type> <key> | place off | log [from]] | "
+                  "slot [bind <Digimon or item key>... | place <stock type> <key> | place off | log [from]] | "
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
-                  "save converted\n";
+                  "save converted"
+#ifdef DW_TEST_HOOKS
+                  " | item give <key> <count 1-99> (test builds)"
+#endif
+                  "\n";
         }
         std::snprintf(reply, (size_t)cap, "%s", out.c_str());
         return 0;

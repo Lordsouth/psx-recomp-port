@@ -2466,3 +2466,49 @@ function) [source].
 - `mode` = borrowed (no free region; ruling 2026-12-03)
 - `cell` = chosen and run-tagged by Task 6 (Part 7 Phase A)
 - `clut` = chosen and run-tagged by Task 6 (Part 7 Phase A)
+
+### 17.6 Where an item id lives, giveItem, the shop and the Item Keeper
+
+**Where an id is kept.** These are every place the content system's item slots count as naming an item (the reference
+rule, `content/content_slots.h`; the scan is `content/content_items.cpp`) [decomp]:
+
+- the bag, `INVENTORY` (`0x8013D474`): `types[30]`, `amounts[30]`, `names[30]` (each slot's text cell), `size` at +0x5A;
+  only `types[0..size)` count (`include/dw/item.h:41-50`);
+- the item in hand, `TAMER_ITEM` (`0x8013D4D0`): its `worldItem.type` at +8, 0xFF none (`removeTamerItem`,
+  `src/main/item.c:2655-2661`);
+- items on the field, `DROPPED_ITEMS[11]` (`0x8013D4E0`, 16 B: sprite `SVECTOR`, type at +8, `tileX`, `tileY`);
+  `changeMap` calls `clearDroppedItems` before the next map loads (`src/main/map.c:5331-5335`), so none outlives a map
+  change [run 2026-12-03, `verify_items.py release`: an entry written there was gone after the first door change];
+- chests, `CHEST_ARRAY[8]` (`0x80150F00`, 56 B, `item` at +50; 0xFF at every map's reset, `src/main/map_object.c:290`);
+- the shop and Item Keeper lists, the (id, count) pairs of `ITEM_MENU_LEFT` / `ITEM_MENU_RIGHT` (`0x80134F68`,
+  `0x80134F6C`: `ItemMenuBox*`, `buf` +0, `itemCount` u8 +8, `topRow` +9, `cursor` +10; `include/dw/script.h:194`);
+  `destroyItemMenuBox` frees both and zeroes the pointer (`src/main/script_common.c:1750-1755`);
+- `SHOP_ITEM_TYPE` (`0x80134F78`), the row last chosen in a list. Nothing clears it after a sale, so it still names a
+  sold item when the shop is gone; every reader runs while a list exists (the amount box, its name and icon, the sale,
+  `src/main/script_common.c:965`, `:1033`, `:1519`), so it counts only while a list box exists [run 2026-12-03,
+  `verify_items.py sell`: it still read the sold gem's value after the shop routine ended].
+
+**giveItem's rule** (`src/main/item.c:2562-2614`) [decomp]. If a bag slot below `size` holds the type, its amount grows
+to at most 99, and nothing is added when it already holds 99 (returns 0). Otherwise the first slot below `size` whose
+type is 0xFF takes (type, amount), and its name cell is the first cell 0..`size`-1 that no slot's `names` uses. The
+field pickup first calls `giveItem(type, 0)` as its room test, which makes a stack of 0 for a new type, then
+`pickupItem` gives 1 (`src/main/tamer.c:1449`, `src/main/item.c:2641-2649`). `content item give` (test builds) writes
+the bag by this rule [run 2026-12-03, `verify_items.py give`: a hole at slot 1 and name cells 1, -, 0 gave slot 1,
+cell 2; 99 more capped the stack at 99]. `removeItem` empties every slot holding
+the type once its amount runs out (`:2616-2637`).
+
+**The shop's sell list** (`shopFillSellItemList`, `src/main/script_common.c:764-795`) lists every bag slot and flags a
+stack 0x80 (sellable) when its `droppable` is not 0. The sale pays `amount * (value >> 1)` and calls `removeItem`
+(`:1985-1993`, `:1512-1519`); no trigger is written [run 2026-12-03, `verify_items.py sell`: a pack item of price
+100 sold for 50, triggers 0x180-0x27F unchanged].
+
+**The Item Keeper's panes** (`src/shop/script_menu.c:1536-1608`, `:1965-2229`) [decomp]. The left pane is his 128
+counters, `smth[0x54 + id]`, an entry flagged 0x80 when the bag has a free slot or a stack of it under 99. The right
+pane is every bag slot: (id, amount), flagged 0x80 unless his counter for the id is 99, and (0xFF, 0) for an empty slot.
+Left and right on the pad set the focus, `MAIN_D_80134F90` (`0x80134F90`, 0 his pane, 1 the bag's); confirm moves one,
+the alternate button ten, the 0x80 button the stack (`keeperMoveOne`, `keeperMoveTen`, `keeperMoveStack`), each of
+which refuses an entry without the 0x80 flag. For an id 128-254 the right pane reads the flag's counter past his 128,
+in `cards[]` and `triggers[]`, and a deposit would add to it there (17.1). The content system's wrap of
+`itemKeeperFillItemList` takes the flag off every right-pane entry 128-254 after each fill, so the deposit is refused
+and those bytes are untouched [run 2026-12-03, `verify_items.py keeper`: a confirm on the pack stack left the bag,
+`smth[0x54..0xD3]`, `cards[]` and `triggers[]` byte-identical; the stock stack beside it deposited one].

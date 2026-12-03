@@ -26,6 +26,20 @@
                of it (half its stock value) and the end box's drop line of a fight won with drop chance 100 are the
                same in both. FISH's sites are proven statically only (gen_content_core's census and byte checks).
 
+  Pack items (Part 7 Task 5), each with packs/dw.test installed (exhaust: a generated pack of 128 items instead):
+  give         `content item give dw.test:item/gem 3` (test builds): the bag stack giveItem's rule makes, value
+               128-254; the arena's ITEM_PARA, ITEM_DESCS, ITEM_CLUT and ITEM_FUNCTIONS rows of it; the bag draws its
+               name (the pixels that change when the arena name is zeroed equal a stock item's drawing "Test Gem");
+               99 more cap the stack at 99. Both content_items.cpp overrides registered and guarded.
+  release      Out of the bag and a map loaded: freed; kept in the bag: bound; lying in the field (poke_dropped):
+               bound while DROPPED_ITEMS keeps it, freed once the game clears it; picked up first: kept.
+  exhaust      127 bind to 128-254 in key order; the 128th is refused with slot_bind's ERROR, counted
+               (content.slot.exhausted), and no item row changes.
+  keeper       At the Item Keeper the gem's entry in the bag's pane lacks the move flag: a deposit press leaves the bag,
+               his counters, cards[] and triggers[] as they were; a stock stack beside it still deposits.
+  sell         Sold at the shop: listed at 50, the purse gains 50, triggers 0x180-0x27F unchanged, freed at the next
+               map load.
+
   python tools/verify_items.py vram_survey --build <abs build> --seed C:/Users/boura/hdb-world --port 7860
 """
 import argparse
@@ -33,6 +47,7 @@ import array
 import glob
 import os
 import re
+import shutil
 import struct
 import sys
 import time
@@ -42,16 +57,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from dwdbg import CmdError, Dead, Wedge                                         # noqa: E402
 from dwgame import kept_state                                                   # noqa: E402
-from field_drive import (INVENTORY, IS_SCRIPT_PAUSED, MENU_CURSOR, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP, TAMER,  # noqa: E402
-                         TRI_STATE, BATTLE, NPC_MODELS)
+from field_drive import (INVENTORY, IS_SCRIPT_PAUSED, MENU_CURSOR, MONEY, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
+                         TAMER, TRI_STATE, BATTLE, NPC_MODELS)
 from mips_reloc import scan_image                                               # noqa: E402
-from verify_content import ARENA, DD_STRIDE, EXE_TEXT, L, OVL_WINDOW, ROOT, Run, tim_image   # noqa: E402
+from verify_content import (ARENA, DD_STRIDE, EXE_TEXT, L, OVL_WINDOW, ROOT, TEST_PACK, Run, bind,  # noqa: E402
+                            slot_finish, slot_run, tim_image)
 from verify_house import boxes_until, move, wait_idle                     # noqa: E402
 
 ITEM_PARA, ITEM_DESCS, ITEM_CLUT_DATA, ITEM_FUNCTIONS = 0x801269DC, 0x801279DC, 0x80127BDC, 0x80127C88
 UI_BOX_DATA, UI_BOX_SIZE = 0x8013D390, 0x24          # UIBoxData[6]: state i16 at +0x12 (include/dw/ui.h)
 INVENTORY_POINTER, IS_INVENTORY_INITIALIZED = 0x80134E10, 0x80134E08
 DROPPED_ITEMS = 0x8013D4E0                           # DroppedItem[11]: SVECTOR spriteLocation, i32 type, i16 tileX, tileY
+TAMER_ITEM = 0x8013D4D0                              # TamerItem: WorldItem (SVECTOR, i32 type at +8), time
 TAMER_STATE, TAMER_SUB_STATE = 0x80134C91, 0x80134C92
 SCRIPT_STATE_2, SCRIPT_TEXTBOX_MODE, ITEM_MENU_TYPE = 0x80134FFA, 0x80135008, 0x80135011
 TRIGGER_BASE = 0x801BDFCD
@@ -208,6 +225,8 @@ def at_counter(f, row, cell):
     idle = types.SimpleNamespace(g=g, f=f)
     if f.screen() != row:
         g.warp(row)
+    if not f.check(f.screen() == row, "on row %d for its counter (on %d)" % (row, f.screen())):
+        return False
     wait_idle(idle)
     move(g, TAMER, (cell[0] - 50) * 100 + 50, (50 - cell[1]) * 100 - 50)
     g.advance(10)
@@ -277,7 +296,8 @@ def goto_shop(f, sell=False):
     g.d.write_bytes(bytes([0xFF]), ITEM_MENU_TYPE)
     if not at_counter(f, SHOP_ROW, SHOP_CELL):
         return False
-    boxes_until(types.SimpleNamespace(g=g, f=f), 0x10)          # SET_SELECTION: "I want a regular item" first
+    if boxes_until(types.SimpleNamespace(g=g, f=f), 0x10) is None:    # SET_SELECTION: "I want a regular item" first
+        return f.check(False, "the shop's section reaches its first choice")
     press(g, "cross", 30)
     return f.check(routine_until(f, lambda: list_open(g, 1 if sell else 0), choose=lambda: pick(g, 1 if sell else 0)),
                    "the shop's %s list is open" % ("sell" if sell else "buy"))
@@ -615,7 +635,7 @@ def use_slot0(f, battle):
         if now > last:
             rises.append(now - last)
         last = now
-        idle = (g.d.read(0x8013D4D0 + 8, 1)[0] == 0xFF) if battle else g.tamer_state == 0
+        idle = (g.d.read(TAMER_ITEM + 8, 1)[0] == 0xFF) if battle else g.tamer_state == 0
         settle = settle + 1 if rises and idle else 0
         if settle > 30:
             break
@@ -746,16 +766,439 @@ def parity(a):
     return r.finish("parity")
 
 
+# ---- pack items: the slots, the give verb, the Item Keeper and the shop (Part 7 Task 5) -------------------------
+
+GEM = "dw.test:item/gem"
+GEM_DESC = b"A gem the tests give."
+ITEM_SLOTS = ARENA + L["CONTENT_OFF_ITEM_SLOT_TABLE"]    # content_slots.h rows: u32 entry, u16 refs, u8 flags
+ITEM_MENU_LEFT, ITEM_MENU_RIGHT = 0x80134F68, 0x80134F6C  # ItemMenuBox*: buf +0, itemCount u8 +8, topRow +9, cursor +10
+KEEPER_PANE = 0x80134F90                             # MAIN_D_80134F90: the Item Keeper's focus, 0 his pane, 1 the bag's
+SHOP_ITEM_TYPE = 0x80134F78
+SCRIPT_STATE_PTR = 0x80134FB8                        # ScriptState*: smth[212], cards[33], triggers[100] (script.h:158)
+SHOP_TRIGGERS = (TRIGGER_BASE + 0x180 // 8, 0x100 // 8)   # triggers 0x180-0x27F: the shops' stock (script_common.c:719)
+OTHER_ROWS = (112, 106)                              # two rows to change map between (verify_content.py slots_free)
+
+
+def item_row(g, v):
+    """Item value v's slot row: (entry index, refs, flags)."""
+    return struct.unpack("<IHB", g.d.read(ITEM_SLOTS + (v - 128) * 8, 7))
+
+
+def give(r, key, n, timeout=30):
+    """`content item give <key> <n>` (test builds; made at the next VBlank) -> (value, bag slot, amount) or the refusal
+    text, from its `content slot log` line."""
+    at = len(r.slot_log())
+    got = r.cmd("item give %s %d" % (key, n))
+    if not got.startswith("queued"):
+        raise RuntimeError("item give: %s" % got.strip())
+    want = "item give %s %d " % (key, n)
+    end = time.time() + timeout
+    while time.time() < end:
+        for ln in r.slot_log()[at:].splitlines():
+            if ln.startswith(want):
+                print("GIVE %s" % ln, flush=True)
+                m = re.search(r"-> (\d+) in bag slot (\d+), (\d+)$", ln)
+                return tuple(map(int, m.groups())) if m else ln[len(want):]
+        time.sleep(0.1)
+    raise RuntimeError("the give was never made (%s)" % r.slot_log()[at:])
+
+
+def give_rule(bag, v, n):
+    """giveItem's rule (src/main/item.c:2562-2614), here from the decomp: an existing stack of v grows to at most 99;
+    else the first free slot below the bag's size takes (v, n) and the first name cell no slot uses. -> (slot, amount,
+    name cell) or None."""
+    size, t, a, nm = bag[90], bag[0:30], bag[30:60], bag[60:90]
+    for i in range(size):
+        if t[i] == v:
+            return i, min(99, a[i] + n), nm[i]
+    used = {nm[j] for j in range(size) if nm[j] != 0xFF}
+    for i in range(size):
+        if t[i] == 0xFF:
+            return i, n, min(j for j in range(size) if j not in used)
+    return None
+
+
+def poke_dropped(g, k, v, off=(3, 0)):
+    """DROPPED_ITEMS[k] written as spawnDroppedItems writes a battle drop (src/main/item.c:2403-2426): type v, the
+    sprite on the centre of the tile `off` tiles from the tamer's (y 0), and that tile. The bag's Drop makes none
+    (GAME.md 17.2) and a pack item cannot be a battle drop in Phase A. Only the entry is written: the field object that
+    draws it (addObject 0x195) is not made, so nothing is drawn; checkItemPickup and the pickup read the entry alone.
+    Three tiles off is out of the pickup's reach (within one tile, src/main/tamer.c:618-655). -> the sprite's (x, z)."""
+    ptr = struct.unpack("<I", g.d.read(TAMER + 4, 4))[0]
+    x, _y, z = struct.unpack("<3i", g.d.read(ptr + 120, 12))
+    tx, tz = int(x / 100) + 50 - (x < 0) + off[0], 50 - int(z / 100) - (z > 0) + off[1]   # verify_house.floor_at
+    sx, sz = (tx - 50) * 100 + 50, (50 - tz) * 100 - 50
+    g.d.write_bytes(struct.pack("<4hi2h", sx, 0, sz, 0, v, tx, tz), DROPPED_ITEMS + 16 * k)
+    return sx, sz
+
+
+def pane(g, which):
+    """An item menu box's list: [(id, count byte)] up to its itemCount, or None when the box does not exist."""
+    box = struct.unpack("<I", g.d.read(which, 4))[0]
+    if not 0x80000000 <= box < 0x80200000:
+        return None
+    buf, n = struct.unpack("<I", g.d.read(box, 4))[0], g.d.read(box + 8, 1)[0]
+    b = g.d.read(buf, 2 * n) if n else b""
+    return [(b[2 * i], b[2 * i + 1]) for i in range(n)]
+
+
+def pane_row(g, which):
+    box = struct.unpack("<I", g.d.read(which, 4))[0]
+    top, cur = g.d.read(box + 9, 2)
+    return top + cur
+
+
+def pane_to(g, which, row):
+    for _ in range(30):
+        at = pane_row(g, which)
+        if at == row:
+            return True
+        press(g, "down" if at < row else "up", 12)
+    return pane_row(g, which) == row
+
+
+def story(g):
+    """The saved state an Item Keeper deposit of an id >= 128 would write into: smth[0x54..0xD3] (his counters),
+    cards[] and triggers[] (include/dw/script.h:158-164)."""
+    st = struct.unpack("<I", g.d.read(SCRIPT_STATE_PTR, 4))[0]
+    return g.d.read(st + 0x54, 0x80), g.d.read(st + 212, 33), g.d.read(st + 245, 100)
+
+
+def other_row(g):
+    g.warp(OTHER_ROWS[0] if g.current_screen != OTHER_ROWS[0] else OTHER_ROWS[1])
+
+
+def freed_in_log(r, v, key):
+    return "freed item value %d (%s): nothing names it" % (v, key) in open(r.log, encoding="utf-8", errors="replace").read()
+
+
+def check_overrides(r):
+    """Both of content_items.cpp's overrides are registered, guarded by the stock words, with no guard miss."""
+    got = {o["id"]: o for o in r.g.d.cmd("func_override")["overrides"]}
+    for oid, addr in (("dw.content:item_use", 0x800C4950), ("dw.content:item_keeper", 0x80107444)):
+        o = got.get(oid)                         # the inventory lists the physical address
+        r.check(o and int(o["addr"], 16) == addr & 0x1FFFFFFF and o["guarded"] and o["guard_misses"] == 0,
+                "%s is registered at 0x%08X, guarded, no guard miss (%s)" % (oid, addr, o))
+    return got
+
+
+def bag_view(r, name):
+    """The open bag's screenshot with the figures' boxes read around it (bag_shot)."""
+    boxes = r.f.figures()
+    p = r.shot(name)
+    return p, boxes + r.f.figures()
+
+
+def pixels(view):
+    import numpy as np
+    from PIL import Image
+    return np.asarray(Image.open(view[0]).convert("RGB"))
+
+
+def outside_figures(shape, *views):
+    import numpy as np
+    keep = np.ones(shape[:2], bool)
+    sx, sy = shape[1] / 320.0, shape[0] / 240.0
+    for v in views:
+        for x0, y0, x1, y1 in v[1]:
+            keep[max(0, int(y0 * sy)):max(0, int(y1 * sy) + 1), max(0, int(x0 * sx)):max(0, int(x1 * sx) + 1)] = False
+    return keep
+
+
+def name_on_screen(r, v, slot, ref=1):
+    """The bag draws the gem's name from its arena row: the open bag with the gem (A); with its arena name zeroed (B),
+    the pixels that change are where the name draws; a stock item (`ref`) whose arena row is the gem's row, in the same
+    slot and name cell (C), draws the same pixels there. Rows and the slot are put back after."""
+    g, f, check = r.g, r.f, r.check
+    para = ARENA + L["CONTENT_OFF_ITEM_PARA"]
+    row, saved = g.d.read(para + 32 * v, 32), g.d.read(para + 32 * ref, 32)
+    views = []
+    try:
+        for step in ("gem", "blank", "ref"):
+            if step == "blank":
+                g.d.write_bytes(bytes(20), para + 32 * v)
+            if step == "ref":
+                g.d.write_bytes(row, para + 32 * v)
+                g.d.write_bytes(row, para + 32 * ref)
+                g.d.write_bytes(bytes([ref]), INVENTORY + slot)
+            if not goto_bag(f):
+                return False
+            g.advance(30)
+            views.append(bag_view(r, "bag_name_" + step))
+            close_bag(f)
+    finally:
+        g.d.write_bytes(row, para + 32 * v)
+        g.d.write_bytes(saved, para + 32 * ref)
+        g.d.write_bytes(bytes([v]), INVENTORY + slot)
+    a, b, c = (pixels(x) for x in views)
+    keep = outside_figures(a.shape, *views)
+    name = keep & (a != b).any(axis=2)
+    check(int(name.sum()) > 0, "the bag draws the gem's name: %d pixels change when its arena name is zeroed (%s, %s)"
+          % (int(name.sum()), views[0][0], views[1][0]))
+    same = bool((a[name] == c[name]).all())
+    return check(same and int(name.sum()) > 0, "and they are the pixels a stock item whose row reads \"Test Gem\" draws "
+                 "in the same place (%s)" % views[2][0])
+
+
+def give_mode(a):
+    """`content item give dw.test:item/gem 3`: a bag stack of (v, 3), v 128-254, where giveItem would put it; the
+    arena's rows of v; the bag draws its name; 99 more cap the stack at 99."""
+    r = slot_run(a, "items_give")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "give")
+        check_overrides(r)
+        f.enter()
+        # A hole at slot 1 and name cells 1, -, 0: giveItem puts the gem in slot 1 with name cell 2.
+        g.d.write_bytes(bytes([0, 0xFF, 4] + [0xFF] * 27 + [5, 0, 3] + [0] * 27 + [1, 0xFF, 0] + [0xFF] * 27), INVENTORY)
+        bag = f.bag()
+        got = give(r, GEM, 3)
+        if not check(isinstance(got, tuple), "the give is made (%s)" % (got,)):
+            return slot_finish(r, "give")
+        v, slot, n = got
+        check(128 <= v <= 254, "the gem has value %d, in 128-254" % v)
+        want = give_rule(bag, v, 3)
+        b = f.bag()
+        check(want == (1, 3, 2) and (slot, n) == want[:2] and (b[slot], b[30 + slot], b[60 + slot]) == (v, 3, want[2]),
+              "bag slot %d holds (%d, %d), name cell %d, as giveItem's rule puts it (%s)" % (slot, b[slot], b[30 + slot],
+                                                                                           b[60 + slot], want))
+        check(item_row(g, v)[0] == 1, "its item slot row is bound, entry 1 (%s)" % (item_row(g, v),))
+        para = g.d.read(ARENA + L["CONTENT_OFF_ITEM_PARA"] + 32 * v, 32)
+        price, merit, sort, gate, drop = struct.unpack_from("<iHhBB", para, 0x14)
+        check(para[:20] == b"Test Gem".ljust(20, b"\0") and price == 100 and merit == 0 and sort == 5 and gate == 0xFF
+              and drop == 1, "ITEM_PARA[%d]: name \"Test Gem\", price 100, merit 0, sort 5 (misc), gate 0xFF, droppable "
+              "(%s)" % (v, para.hex()))
+        desc = struct.unpack("<I", g.d.read(ARENA + L["CONTENT_OFF_ITEM_DESCS"] + 4 * v, 4))[0]
+        text = ARENA + L["CONTENT_OFF_ITEM_DESC_TEXT"] + (v - 128) * L["CONTENT_STRIDE_ITEM_DESC_TEXT"]
+        got_desc = g.d.read(desc, 48) if 0x80000000 <= desc < 0xA0000000 else b""
+        check(desc == text and got_desc == GEM_DESC.ljust(48, b"\0"), "ITEM_DESCS[%d] = 0x%08X, its ITEM_DESC_TEXT "
+              "row, reading %r" % (v, desc, got_desc.split(b"\0")[0]))
+        clut = g.d.read(ARENA + L["CONTENT_OFF_ITEM_CLUT"] + v, 1)[0]
+        func = struct.unpack("<I", g.d.read(ARENA + L["CONTENT_OFF_ITEM_FUNCTIONS"] + 4 * v, 4))[0]
+        check(clut == 0 and func == ITEM_HANDLER, "ITEM_CLUT[%d] = %d, ITEM_FUNCTIONS[%d] = 0x%08X" % (v, clut, v, func))
+        name_on_screen(r, v, slot)
+        got = give(r, GEM, 99)
+        b = f.bag()
+        check(got == (v, slot, 99) and b[slot] == v and b[30 + slot] == 99 and list(b[:30]).count(v) == 1,
+              "99 more: the same stack, capped at 99 (%s; bag slot %d (%d, %d))" % (got, slot, b[slot], b[30 + slot]))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "give")
+
+
+def release(a):
+    """The reference rule for items: out of the bag and a map loaded -> free; kept in the bag -> bound; lying in the
+    field -> bound while DROPPED_ITEMS keeps it, freed once the game clears it; picked up first -> kept."""
+    r = slot_run(a, "items_release")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "release")
+        f.enter()
+        f.set_bag([])
+        v, slot, _n = give(r, GEM, 3)
+        if goto_bag(f):
+            got = drop_from_bag(f, slot)
+            check(got == (0xFF, 0), "Drop empties bag slot %d (%s)" % (slot, got))
+        close_bag(f)
+        check(item_row(g, v)[0] == 1, "out of the bag, value %d stays bound until a map load (%s)" % (v, item_row(g, v)))
+        other_row(g)
+        check(item_row(g, v)[0] == 0, "the map load frees it (%s)" % (item_row(g, v),))
+        check(freed_in_log(r, v, GEM), "the plan log says it was freed")
+
+        v, slot, _n = give(r, GEM, 3)
+        other_row(g)
+        row = item_row(g, v)
+        check(row[0] == 1 and row[1] >= 1, "kept in the bag: still bound after a map load, refs %d (%s)" % (row[1], row))
+
+        f.set_bag([])                           # only the field names it now
+        poke_dropped(g, 0, v)
+        check([(k, t) for k, t, _x, _z in dropped(g)] == [(0, v)], "DROPPED_ITEMS[0] holds the gem (%s)" % dropped(g))
+        cleared = False
+        for i in range(3):
+            other_row(g)
+            kept = any(t == v for _k, t, _x, _z in dropped(g))
+            print("MEASURE map change %d: DROPPED_ITEMS %s" % (i + 1, dropped(g)), flush=True)
+            if kept:
+                check(item_row(g, v)[0] == 1, "the game kept the field entry over map change %d: still bound" % (i + 1))
+                continue
+            check(item_row(g, v)[0] == 0, "the game cleared the field entry by map change %d (changeMap's "
+                  "clearDroppedItems runs before loadMap): that map load frees it (%s)" % (i + 1, item_row(g, v)))
+            cleared = True
+            break
+        check(cleared, "the game cleared the field entry within three map changes")
+
+        v, slot, _n = give(r, GEM, 1)
+        f.set_bag([])
+        x, z = poke_dropped(g, 0, v)
+        move(g, TAMER, x, z)                    # checkItemPickup: the tamer's tile within 1 of the item's
+        if check(f.wait_for(lambda: g.d.read(TAMER_STATE, 1)[0] == 7 and g.d.read(TAMER_SUB_STATE, 1)[0] == 2, 15),
+                 "the pickup box is up"):
+            g.advance(15)
+            r.shot("pickup")
+        wait_idle(r)
+        b = f.bag()
+        check(not dropped(g) and list(b[:30]).count(v) == 1, "picked up: the bag holds the gem, the field nothing (%s)"
+              % dropped(g))
+        other_row(g)
+        check(item_row(g, v)[0] == 1, "picked up before the map change: still bound (%s)" % (item_row(g, v),))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "release")
+
+
+def exhaust(a):
+    """A throwaway pack of 128 items (the gem's file and icon), generated here: 127 bind, to 128-254 in key order; the
+    128th is refused loudly and no row changes."""
+    src = os.path.join(out_dir(a), "exhaust_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    gem_dir = os.path.join(TEST_PACK, "items", "gem")
+    toml = open(os.path.join(gem_dir, "item.toml"), encoding="utf-8").read()
+    os.makedirs(os.path.join(src, "items"))
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.xitems"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
+    keys = []
+    for i in range(128):
+        d = os.path.join(src, "items", "g%03d" % i)
+        os.makedirs(d)
+        with open(os.path.join(d, "item.toml"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(toml.replace('name = "Test Gem"', 'name = "Gem %03d"' % i))
+        shutil.copy(os.path.join(gem_dir, "icon.tim"), d)
+        keys.append("dw.xitems:item/g%03d" % i)
+    r = slot_run(a, "items_exhaust", packs={"dw.xitems": src})
+    g, check = r.g, r.check
+    lo = ARENA + L["CONTENT_OFF_ITEM_PARA"]
+    hi = ARENA + L["CONTENT_OFF_ITEM_DESC_TEXT"] + L["CONTENT_ROWS_ITEM_DESC_TEXT"] * L["CONTENT_STRIDE_ITEM_DESC_TEXT"]
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "exhaust")
+        got = bind(r, keys[:127])
+        check([got[k] for k in keys[:127]] == list(range(128, 255)), "127 bind, to 128-254 in key order (%s ...)"
+              % [got[k] for k in keys[:4]])
+        check([item_row(g, v)[0] for v in range(128, 255)] == list(range(1, 128)), "every item slot row is bound, "
+              "entries 1-127")
+        snap = g.d.read(lo, hi - lo)
+        c0 = r.counters().get("content.slot.exhausted", 0)
+        last = bind(r, keys[127:])[keys[127]]
+        check(isinstance(last, str) and "ERROR: all 127 item slots are bound" in last, "the 128th is refused: %s" % last)
+        c1 = r.counters().get("content.slot.exhausted", 0)
+        check(c1 - c0 == 1, "and counted: content.slot.exhausted rose by %d" % (c1 - c0))
+        log = open(r.log, encoding="utf-8", errors="replace").read()
+        check("ERROR: all 127 item slots are bound; %s is not bound" % keys[127] in log, "and said on the plan log")
+        after = g.d.read(lo, hi - lo)
+        changed = [o for o in range(0, len(snap), 4) if snap[o:o + 4] != after[o:o + 4]]
+        check(not changed, "no item table row, slot row or description changed (%d words; first %s)"
+              % (len(changed), ["0x%05X" % (lo - ARENA + o) for o in changed[:6]]))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+    return slot_finish(r, "exhaust")
+
+
+def keeper(a):
+    """The gem in the bag at the Item Keeper: its right-pane entry lacks the move flag 0x80, so a deposit press leaves
+    the bag and the saved counters, cards and triggers as they were; a stock item beside it still deposits."""
+    r = slot_run(a, "items_keeper")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "keeper")
+        f.enter()
+        f.set_bag([(0, 5)])
+        v, slot, _n = give(r, GEM, 3)
+        check(slot == 1, "the gem is in bag slot 1 (%d)" % slot)
+        if goto_keeper(f):
+            g.advance(20)
+            right = pane(g, ITEM_MENU_RIGHT) or []
+            check(len(right) > 1 and right[0] == (0, 5 | 0x80) and right[1] == (v, 3),
+                  "the bag's pane: the stock stack with the move flag, the gem's without (%s)" % right[:3])
+            before = story(g)
+            press(g, "right", 20)
+            on = f.wait_for(lambda: g.d.read(KEEPER_PANE, 1)[0] == 1, 5) and pane_to(g, ITEM_MENU_RIGHT, 1)
+            if check(on, "the bag's pane has the focus, on row 1 (pane %d, row %d)"
+                     % (g.d.read(KEEPER_PANE, 1)[0], pane_row(g, ITEM_MENU_RIGHT))):
+                press(g, "cross", 30)
+                g.advance(10)
+                b = f.bag()
+                check((b[1], b[31]) == (v, 3), "a deposit press on the gem leaves it in the bag (%d, %d)" % (b[1], b[31]))
+                after = story(g)
+                check(after == before, "and smth[0x54..0xD3], cards[] and triggers[] byte-identical (%s)"
+                      % [n for n, x, y in zip(("counters", "cards", "triggers"), before, after) if x != y])
+                check((pane(g, ITEM_MENU_RIGHT) or [None, None])[1] == (v, 3), "its entry still lacks the flag")
+                r.shot("keeper_gem")
+                if check(pane_to(g, ITEM_MENU_RIGHT, 0), "row 0, the stock stack"):
+                    press(g, "cross", 30)
+                    g.advance(10)
+                    b = f.bag()
+                    c = story(g)[0][0]
+                    check((b[0], b[30]) == (0, 4) and c == before[0][0] + 1,
+                          "the stock item still deposits: bag (%d, %d), his counter %d -> %d" % (b[0], b[30],
+                                                                                              before[0][0], c))
+        leave_routine(f)
+        o = {o["id"]: o for o in g.d.cmd("func_override")["overrides"]}.get("dw.content:item_keeper", {})
+        check(o.get("calls", 0) > 0, "itemKeeperFillItemList went through the override (%s calls)" % o.get("calls"))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "keeper")
+
+
+def sell(a):
+    """The gem sold at the shop: listed at half its price, the purse gains 50, triggers 0x180-0x27F unchanged, and its
+    value freed at the next map load."""
+    r = slot_run(a, "items_sell")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "sell")
+        f.enter()
+        f.set_bag([])
+        v, slot, _n = give(r, GEM, 1)
+        money, trig = f.i32(MONEY), g.d.read(*SHOP_TRIGGERS)
+        if goto_shop(f, sell=True):
+            g.advance(20)
+            check(sell_price(g, b"Test Gem") == 50, "the sell list prices the gem at 50 (%s)" % sell_price(g, b"Test Gem"))
+            right = pane(g, ITEM_MENU_RIGHT) or []
+            check(right[:1] == [(v, 1 | 0x80)] and pane_row(g, ITEM_MENU_RIGHT) == slot == 0,
+                  "row 0 is the gem, sellable (%s)" % right[:2])
+            r.shot("shop_sell")
+            press(g, "cross", 30)               # createItemMenuAmountBox (UI box 3), amount 1
+            if check(f.wait_for(lambda: box_state(g, 3) == 1, 10), "the amount box is up"):
+                press(g, "cross", 30)           # sold: MONEY += amount * price, removeItem
+                f.wait_for(lambda: f.i32(MONEY) != money, 10)
+        leave_routine(f)
+        b = f.bag()
+        check(f.i32(MONEY) - money == 50, "the purse gained %d (50)" % (f.i32(MONEY) - money))
+        check(g.d.read(*SHOP_TRIGGERS) == trig, "triggers 0x180-0x27F unchanged")
+        check(v not in b[:30], "the gem left the bag")
+        print("MEASURE SHOP_ITEM_TYPE after the routine: %d" % g.d.read(SHOP_ITEM_TYPE, 1)[0], flush=True)
+        check(item_row(g, v)[0] == 1, "still bound until a map load (%s)" % (item_row(g, v),))
+        other_row(g)
+        check(item_row(g, v)[0] == 0 and freed_in_log(r, v, GEM), "the next map load frees it (%s)" % (item_row(g, v),))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "sell")
+
+
+MODES = {"vram_survey": vram_survey, "stock_probe": stock_probe, "parity": parity, "give": give_mode,
+         "release": release, "exhaust": exhaust, "keeper": keeper, "sell": sell}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=("vram_survey", "stock_probe", "parity"))
+    ap.add_argument("mode", choices=MODES)
     ap.add_argument("--reuse", action="store_true", help="vram_survey: analyse the dumps already there")
     ap.add_argument("--port", type=int, default=7860)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     a = ap.parse_args()
     with kept_state(a.build):
-        return {"vram_survey": vram_survey, "stock_probe": stock_probe, "parity": parity}[a.mode](a)
+        return MODES[a.mode](a)
 
 
 if __name__ == "__main__":
