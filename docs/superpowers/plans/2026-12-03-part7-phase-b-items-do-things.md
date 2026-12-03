@@ -37,7 +37,7 @@ Phase A's code is `content/content_items.{h,cpp}`, and docs/CONTENT.md "Items" i
   | `stat` | `offense`, `defense`, `speed`, `brain` 0-999; `hp_max`, `mp_max` 0-9999 (at least one above 0) | field only |
   | `food` | `energy` 0-100, `weight` -99..99, `happiness` -100..100, `discipline` -100..100, `tiredness` -100..100, `lifetime` -999..999 hours, `hunger` bool (default true), `refuse_when_full` bool (default false) | field only |
   | `evolve` | `into` Digimon key (required), `from` list of 1-64 Digimon keys (optional) | field only |
-  | `set_var` | `name` (a variable name, CONTENT.md "Pack variables"), and exactly one of `value` or `add` (i32) | field and battle |
+  | `set_var` | `name` (a variable name, CONTENT.md "Pack variables"), and exactly one of `value` or `add` (i32; `add` saturates at the i32 bounds and an unset variable counts as 0) | field and battle |
 
 - **The rules for applying effects** (stock rules cited from the recon):
   - `heal`, `cure`, `revive` and `stat` follow recon 1. heal and cure do nothing at HP 0, with `addWithLimit`'s top
@@ -88,10 +88,22 @@ Phase A's code is `content/content_items.{h,cpp}`, and docs/CONTENT.md "Items" i
 - **Stock item overrides:** `[override."stock:item/<name>"]` may set `name`, `description`, `price`, `merit_price`,
   `use`, `droppable` and `sort`, checked as an item file's fields. They are written into the arena's rows 0-127 when
   the tables are filled.
+  - **`use` may only narrow the stock gate.** A stock `both` item takes any value; a `field` item takes field or
+    none; a `battle` item takes battle or none; a `none` item takes only none. Any other value is refused, naming the
+    stock gate. A stock handler that runs where its stock gate never lets it (an evolution item in battle, Various in
+    the field) corrupts the fight or reads an overlay that is not loaded (recon 5, 10.2).
+  - `sort = "food"` on a stock item is the real sort 2 (fishing draws stock ids right).
   - A stock item's `icon` and `[[effect]]` are listed by the mod report as not applied (a stock item keeps its icon
     and handler), as for a stock Digimon's `model`.
-  - An override of a pack item applies when it is bound, every field included (`content_fields` already merges
-    overrides).
+  - An overridden description's text goes into a 128-row block of 48 B rows (row = stock id).
+    `psx_mod_alloc_guest_memory` allocates it at activation in every session, as Phase A's icon block is allocated,
+    so savestates of sessions with and without packs share one layout. That means no cap and no arena bytes.
+- **Pack item overrides** apply when the item is bound, every field included (`content_fields` merges overrides;
+  Task 1 proves it for `[[effect]]`).
+  - The item-level rules (evolve only with `use = "field"`, one evolve at most) are checked on the merged item.
+  - A violation refuses that override, and the mod report says why, as a Digimon override that leaves a bad row is
+    refused.
+  - The runtime battle rule stays the backstop.
 - Unchanged from Phase A, and binding:
   - No guarded patch inside an overridden function except declining or call-original wraps with an `ALLOW` entry in
     `tools/check_mod_collisions.py` (THE INVARIANT, docs/INTERNALS.md 3.6). Manifests change only through their
@@ -131,6 +143,8 @@ Phase A's code is `content/content_items.{h,cpp}`, and docs/CONTENT.md "Items" i
    (Task 3 `food`.)
 5. **A `set_var` past the pack's 32 variables.** The other effects of the item still apply, the log says why, and the
    counter `content.item.effect_failed` rises (Task 2 `set_var`).
+6. **A stock evolution item overridden to `use = "both"`, or Various to `use = "field"`.** The override is refused at
+   load, naming the stock gate, so no stock handler runs where it cannot (Task 1 `test_stock_item_override`).
 
 ---
 
@@ -142,8 +156,9 @@ Phase A's code is `content/content_items.{h,cpp}`, and docs/CONTENT.md "Items" i
   - `content/content_schema.cpp` (the `effect` field's description, and `schema item`'s vocabulary table);
   - `content/content_check.cpp` (`new`'s item gets one `heal` effect);
   - `tests/content/good/` (the template's item);
-  - `docs/CONTENT.md` (the template text that `test_new_matches_good_fixture_and_doc` compares);
-  - `packs/dw.test/items/gem/item.toml` (gains `[[effect]] type = "set_var", name = "gems_used", add = 1`).
+  - `docs/CONTENT.md` (the template text and the gem's block, which the doc tests compare);
+  - `packs/dw.test/items/gem/item.toml` (becomes `use = "none"` with no effects, so its gate stays 0xFF and Phase A's
+    modes and screenshots stay an untouched baseline).
 - Create `content/content_effects.{h,cpp}` (the parsed form; add it to `CMakeLists.txt` and DEVELOPING.md's
   `--project-file` list).
 - Create `packs/dw.test/items/<name>/{item.toml,icon.tim}` for: `tonic` (heal hp 700, mp 300; both), `salve` (cure
@@ -151,7 +166,7 @@ Phase A's code is `content/content_items.{h,cpp}`, and docs/CONTENT.md "Items" i
   hp_max 200; field), `snack` (food energy 20, weight 2, happiness 5, discipline -1, tiredness -5, lifetime 1,
   refuse_when_full true; field), `bun` (food energy 20; field), `evo_tester` (evolve into `dw.test:digimon/tester`;
   field), `evo_greymon` (evolve into `stock:digimon/greymon`, from `["stock:digimon/agumon"]`; field), `brace`
-  (stat defense 40 and heal hp 500; both). Synthetic icons only.
+  (stat defense 40 and heal hp 500; both), `token` (set_var `tokens_used`, add 1; both). Synthetic icons only.
 - Test: `tools/test_content_check.py`.
 
 **Interfaces — Produces** (`content_effects.h`), used by Tasks 2-4:
@@ -180,11 +195,20 @@ void content_effect_check(const ContentValue& t, size_t n, std::vector<std::stri
     non-Digimon key refused);
   - `test_effect_warnings` (the four warnings, word for word);
   - `test_food_sort_warning` (the new text);
-  - `test_stock_item_override` (the seven fields accepted and checked: a 97 px name is refused; `icon` and `effect`
-    are reported not applied);
+  - `test_stock_item_override`:
+    - the seven fields are accepted and checked (a 97 px name is refused);
+    - `icon` and `effect` are reported not applied;
+    - widening `use` is refused, naming the stock gate, for an evolution item set to `both`, Various (8) set to
+      `field` and Meat set to `battle`;
+    - narrowing Small Recovery to `field` is accepted.
+  - `test_pack_item_override`:
+    - another pack overriding a pack item's `price` and its `[[effect]]` list is accepted, and
+      `content_item_effects` of the merged entry returns the override's list;
+    - an override that gives an evolve item `use = "both"` is refused, naming the rule.
   - `Schema.test_item_schema` (it lists the vocabulary).
 
-  Update Phase A's tests whose warning text changes.
+  Update Phase A's tests whose text changes: the use warning, and `test_item_override_refused`, which is now
+  accepted.
 - [ ] Run the tests: they fail.
 - [ ] Implement `content_effect_check`, `content_item_effects` and the loader changes.
 - [ ] Run `test_content_check.py`: it passes.
@@ -223,13 +247,13 @@ longer the Phase A line.
     - brace thrown in battle raises HP 500, and after the fight is won the six base stats equal their pre-fight
       values.
   - `set_var`:
-    - the gem used twice makes `content var get dw.test gems_used` 2;
-    - with 32 variables already set for dw.test, a further gem logs the refusal and `content.item.effect_failed`
+    - the token used twice (once in the field, then thrown in battle) makes `content var get dw.test tokens_used` 2;
+    - with 32 variables already set for dw.test, a further token logs the refusal and `content.item.effect_failed`
       rises.
 - [ ] Run the modes: they fail.
 - [ ] Implement.
-- [ ] Run each mode twice, plus `verify_items.py parity` and `give` (the gate changes the gem's name colour: give's
-  screenshot reference follows the new gate): all pass, and the md5 holds.
+- [ ] Run each mode twice, and the full Phase A `verify_items.py` list (all 17 modes, because ten more items in
+  `dw.test` touch slot order, icons and saves): all pass, and the md5 holds.
 - [ ] Commit: `content: pack item effects (heal, cure, revive, stat, set_var) and the use gate`.
 
 ### Task 3: Food and refusal
@@ -275,8 +299,8 @@ value, which Task 4 extends with evolve. A refusal logs `refused <key>: <why>` o
 The refusal binds the target (so the handler's bind cannot fail), and the handler binds again (the same value).
 
 - [ ] **Write the modes first.** `evolve`:
-  1. Agumon fed evo_greymon becomes Greymon: `partner_type` changes, `HAS_USED_EVOITEM` is cleared after the scene
-     (Evolution Item Fix on), and the item count goes down by 1.
+  1. Agumon fed evo_greymon becomes Greymon: when the scene starts, `EVOLUTION_TARGET` is Greymon and
+     `HAS_USED_EVOITEM` is 1; after it, `partner_type` is Greymon; and the item count goes down by 1.
   2. Koromon fed evo_greymon is refused (`from`) and keeps the item.
   3. Koromon fed evo_tester becomes `dw.test:digimon/tester`, its slot bound and named in the plan log, and survives
      the next map load (the sweep keeps it: the partner).
@@ -297,10 +321,8 @@ The refusal binds the target (so the handler's bind cannot fail), and the handle
 - Modify `dw_content.cpp` (the mod report's not-applied lines).
 - Modify `tools/verify_item_effects.py`.
 
-The descriptions of overridden stock items need text space. If the arena's 1856 B left cannot hold 128 x 48 B, an
-overridden description goes into `ITEM_DESC_TEXT`-sized rows taken from a new block of at most 1,536 B (32
-overridden descriptions; beyond that, a load-time refusal naming the limit). The implementer measures first and says
-which.
+Overridden descriptions go into the guest-memory block that Global Constraints describes (128 rows of 48 B, row =
+stock id).
 
 - [ ] **Write the mode first.** `override`: a test pack override of `stock:item/sm_recovery` (`name = "Tiny Tonic"`,
   `description = "Restores a little HP."`, `price = 60`, `use = "field"`):
@@ -310,7 +332,8 @@ which.
   - a field use still heals 500 (its stock handler).
 
   Without the pack, all of it is stock again (a fresh session). The mod report lists `icon` as not applied when the
-  override sets it.
+  override sets it. A savestate taken with the override loaded, then loaded again in the same session, shows the new
+  description (the block is guest memory).
 - [ ] Run the mode: it fails.
 - [ ] Implement.
 - [ ] Run twice, plus `verify_items.py parity`: it passes, and the md5 holds.
