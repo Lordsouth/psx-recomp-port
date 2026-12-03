@@ -814,6 +814,7 @@ icon and description, sells at the shop and is saved. It cannot be used, found o
 `items/gem/item.toml` (the test pack's gem, `packs/dw.test/items/gem/`, is a real one):
 
 ```toml
+# dw.test:item/gem -- the test pack's item. It holds no game data: its icon is a synthetic 16 x 16 TIM.
 format = 1
 name = "Test Gem"                 # at most 19 bytes and 96 px
 description = "A gem the tests give."   # at most 47 bytes and 244 px

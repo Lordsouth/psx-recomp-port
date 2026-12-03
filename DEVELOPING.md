@@ -185,8 +185,8 @@ screen's move list, so its pages 2+ can be driven (`tools/verify_moves.py --mode
 loads a pack item's icon, or ITEM.TIM's own words, into the VRAM cell pack icons are drawn through
 (`verify_items.py icon`). The option is OFF by default and must stay off in anything shipped: build the debug build with it on
 (`cmake -S . -B build-debug -DDW_TEST_HOOKS=ON`), never `build-setup` or a release. `tools/verify_setup_package.py`
-fails a package whose `.exe` or `.dll` holds the text of `move test add` or `select test`, or `dw_move_add_test` (it
-does not look for the two item verbs yet).
+fails a package whose `.exe` or `.dll` holds the text of `move test add`, `select test`, `item give <key>` or
+`item icon <key|stock>`, or `dw_move_add_test`.
 
 ## Notes on the configuration
 

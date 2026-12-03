@@ -2486,7 +2486,13 @@ the restore words.
   `src/main/game_menu.c:2257`, and a dropped item through `renderDroppedItem`, the field object `0x195` that
   `spawnItem` adds to `WORLD_OBJECTS`, `src/main/item.c:2430`, `:2440-2453`). An override (`dw.content:item_icon`) declines for ids 0-127; for
   128-254 it writes the prim's UVs, CLUT and tpage for the borrowed cell and records the prim's address in a list in
-  the guest packet block (`psx_mod_alloc_gpu_dma_memory`), so savestates, rewind and the 60 fps redraw carry it.
+  the guest packet block (`psx_mod_alloc_gpu_dma_memory`), so savestates, rewind and the 60 fps redraw carry it. Smooth
+  60 FPS's in-between images were dumped (`render_pass_dump`) in the bag, the battle item menu and the field: each shows
+  the gem's icon in its cell, never Giga Hand's, and on the field each equals its frame's own image inside the gem's and
+  Giga Hand's drawings [run 2026-12-03, `verify_items.py icon --smooth60`, `icon_battle --smooth60`, native internal
+  resolution]. The same proofs pass at 16:9 native-wide (the native-wide screenshot; the field HUD's clock sits at the
+  screen's left edge there, the 4:3 view on columns 53-372) and on the Software renderer [run 2026-12-03, `icon --wide`,
+  `icon_battle --wide`, `icon --renderer software`, `icon_battle --renderer software`].
 - `GsDrawOt` (`0x80098808`, `lw a0, 16(a0); jal DrawOTag`) hands the frame's ordering table to the GPU in the field and
   in battle (`gameLoop`, `BTL_battleTickFrame`, 10.1). A call-original override (`dw.content:item_icon_ot`) first
   splices each recorded prim that still carries the borrowed signature: three nodes in half the block (load: GP0 0xA0

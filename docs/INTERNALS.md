@@ -2951,7 +2951,11 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   widescreen pre-pass stops reading a node at its first 0xA0-0xBF word (`gpu_ws_prepass_linked_list`). Borrowed cell and
   row: Giga Hand's (item 125), VRAM cell (372, 112), CLUT row (224, 492). `item_icon`'s list holds 256 prims; the splice
   draws 64 and leaves the rest length 0 (nothing drawn, logged once), as it does a prim of an unbound value or a file that
-  broke since loading (icons are read once per key, host side, `content_icon_problem`-checked at load). The list, the half
+  broke since loading (icons are read once per key, host side, `content_icon_problem`-checked at load). Past 256 prims a
+  frame, or with no block, `item_icon` zeroes the prim's tag length itself (both callers run `SetPolyFT4` before it and
+  `AddPrim` keeps the length), so nothing is drawn rather than the borrowed cell (logged once). The restore uploads the
+  disc's words, not live VRAM's, so a texture mod's change to Giga Hand's cell is undone in a frame that draws a pack
+  icon. The list, the half
   selector and every node are guest memory, so savestates, rewind and the 60 fps redraw carry it. The core's manifest and
   the GPU DMA block changed, so savestates made before this phase are not offered.
 - **Saves** (`content_saves.cpp`, `content_record.*`). `content_save_remap` (the `createSavegameChecksum` entry, on the
@@ -2970,12 +2974,15 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   pairs, `static_assert`ed). The next save carries them: the tied entry's lines by index with the remaining counts,
   after the bag's own lines, re-tied to the new save, so a line kept for want of room is carried by every save after it. Not
   tied (an older state, a new game): the stamped entry's lines whose key this session lacks are carried instead (the
-  rule `raised` follows). Past 128 lines the oldest carried ones go (the end of the list), with an ERROR and
-  `content.save.items_over_limit`. If the tied entry is no longer in the record or its `.bak`, the lines are lost, with an
-  ERROR and `content.save.items_lost`. An unreadable record still resolves them for its side file: the stamped entry is
+  rule `raised` follows). Past 128 lines the oldest carried ones go (the end of the list), with an ERROR, the toast
+  "Record full: the oldest kept pack items are dropped" and `content.save.items_over_limit`. If the tied entry is no
+  longer in the record or its `.bak`, the lines are lost, with an ERROR, the toast "Kept pack items lost: their record
+  entry is gone" and `content.save.items_lost`. An unreadable record still resolves them for its side file: the stamped entry is
   looked up in the `.bak`, or the other card's record read only, and its lines go into
   `<record>.slot<N>.toml`; unresolvable, the ERROR says how many are not in it and to keep the old record (the player is
-  not to rename over it), and `content.save.items_lost` counts them. The load's log line reads `loaded slot N (checksum
+  not to rename over it), the unreadable-record toast becomes "Record unreadable: keep it, kept pack items are in it",
+  and `content.save.items_lost` counts them. (The host OSD shows one toast; an unreadable record's replaces the cap's.)
+  The load's log line reads `loaded slot N (checksum
   X): ... M items (P in part; K lines kept); ...`; `content.save.items_kept` counts the kept ones.
 - **Test builds** (`DW_TEST_HOOKS`; DEVELOPING.md): `content item give <key> <count 1-99>` (queued with the binds,
   made at the next VBlank; its result in `content slot log`) and `content item icon <key|stock>` (writes the borrowed cell
@@ -2986,7 +2993,10 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   item keys and the committed list, the record's items round trip and its worst card. `tools/verify_items.py` (in the game,
   `--build` and `--seed` absolute): `vram_survey` and `stock_probe` (17.1-17.2), `parity` (the relocation; its bag screenshot
   compare is masked outside the figures' boxes, about 90% of the frame), `give`, `release`, `exhaust`, `keeper`, `sell`,
-  `icon`, `icon_battle`, `icon_savestate` (icons and their savestates), and the save modes `save_strip` (also `--roster`),
+  `icon`, `icon_battle` (each also with `--smooth60`, `--wide` for 16:9 native-wide, and `--renderer software`: the
+  launcher's renderers and the display options the icon splice must hold under; `--smooth60` checks the in-between
+  images, `render_pass_dump`, for a gem drawn as Giga Hand), `icon_savestate` (icons and their savestates; a state of
+  another pack set keeps its stale value reserved), and the save modes `save_strip` (also `--roster`),
   `stock_load`, `missing_pack`, `carry`, `cap`, `side_file`. Neighbours that must still pass:
   `verify_content.py parity load slots_bind slots_free exhaust save_load stock_reads_card missing_pack
   raised_missing_pack versus` and the other verifiers the phase's final check lists. Known failures, at the base commit
@@ -2994,10 +3004,20 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `verify_starters.py stock` (the connection closes mid-object after the new game).
 - **Not proven.** FISH's seven sites (static only); `item_use`'s claim (never called); the close-up path where
   `renderOverworldItem` cuts the UVs to 15 x 15 (the splice's signature leaves u1-u3, v1-v3 unchecked, so it still applies);
-  the icons with `smooth60` or 16:9 on; the dropped-item, hand, chest and open-list references of the scan (decomp offsets
+  the icons on Vulkan (the runtime has `--renderer vulkan`, but the launcher does not offer it: `game.toml` has no
+  `offer_vulkan`); the icons at the shipped internal resolution with Smooth 60 or 16:9 on (those runs set native, so a
+  texel is a pixel); the "Kept pack items lost" toast and the no-block / past-256 transparent prims (no mode reaches
+  them: a readable record whose tied entry rotated out of it and its `.bak`, a failed block allocation, 256 pack icons in
+  a frame); the dropped-item, hand, chest and open-list references of the scan (decomp offsets
   only: `changeMap` clears dropped items before any sweep sees them); a `.bak` that resolves but cannot restore a line; one
   battle flake in `parity` (a 9999 heal in a scribbled battle failed once and passed on rerun, judged a battle-flow flake in
   older test code, not this diff).
+- **Phase C entry.** Once pack items can be battle drops or food, the slot scan (`scan_items`) must also read the Digimon
+  rows' `drop_item` and `favorite_food` and the pstats a script holds an item in, or a bound value is freed under them.
+  A line kept for want of room is only in the log (and comes back at the next load): give it an on-screen line. A shop
+  that lists pack items must grow its list buffer or check its length first. A savestate of another pack set leaves the
+  values its guest memory still names reserved (`content_items_fill`, so they are stripped at the next save instead of
+  turning into another item); they stay reserved until the next fill, one slot fewer each until a relaunch.
 
 ---
 
