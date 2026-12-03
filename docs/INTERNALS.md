@@ -1708,7 +1708,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     nothing. `pick_defined` is therefore always 1. A stock Fresh fetches no edges, so the guide never lists a pack
     Digimon whose `from` names it (that evolution can never happen). Still one owner (`dw.content:fresh`), no patch in
     the body. Test: `tools/verify_dw15.py fresh` (a synthetic pack generated in a temp folder).
-- **Debug command** `content slot` (counts), `content slot bind <key>...` (queued, made at the next VBlank on the
+- **Debug command** `content slot` (counts), `content slot bind <Digimon or item key>...` (queued, made at the next VBlank on the
   emulation thread) and `content slot log [from]` (the results, paged).
 - **Tests** (`tools/verify_content.py`, the test pack `packs/dw.test` copied into `<exe>/mods/packs` for the run):
   `slots_bind`, `slots_free`, `savestate_slots`, `exhaust` (a 76-Digimon pack generated in the run's folder) and
@@ -1886,22 +1886,26 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **The record** is `<card>.content.toml` beside the card file (`card1.mcd` -> `card1.content.toml`; the path is the
   bound card's, `memcard_debug_info`, so a `dw15`-style subfolder or card 2 follows). Its format is
   `content/content_record.{h,cpp}` (host code only, round-tripped offline by `content_check_test record`): TOML,
-  `format = 2`, 3 or 4 (the lowest that holds what is written: 4 when an entry has `moves_learned`, else 3 when one has
-  `raised`, else 2, so an older port still reads a card that needs nothing newer; 2-4 are read), one `[[save]]` table
+  `format = 2` to 5 (the lowest that holds what is written: 5 when an entry has `items`, else 4 when one has
+  `moves_learned`, else 3 when one has `raised`, else 2, so an older port still reads a card that needs nothing newer;
+  2-5 are read), one `[[save]]` table
   per entry: `slot` (the card file's slot digit, `MEMORY_CARD_SLOT`), `checksum`
   (the word the game stored at +4FC, read after the store), `payload` (an FNV-1a of the payload as written, over
   +000..+4E0 less the places a load puts back: +1B8..+1BB, +27C..+27F, +3ED, +3EE; the checksum is a byte sum, so it
   alone collides), `packs` ("id version", every loaded pack), `partner`, `pstat4`, `pstat5` (`{ key, stand_in,
   moves }`, moves the partner's four true slots), `registrations` ("index key stand-in slots-hex hash-hex", the hash
   an FNV-1a of the record's first 0x20 bytes as written), `vars` ("pack name value"), `raised` and `moves_learned`
-  (one "<pack> <name>..." string per pack; "Raised flags" and "The move pages" below). An entry matches a save only
+  (one "<pack> <name>..." string per pack; "Raised flags" and "The move pages" below) and `items` ("<bag slot> <key>
+  <count>" lines, at most 128 a save; "Part 7 Phase A: items exist" below). An entry matches a save only
   by slot, checksum and payload hash together. Read back through `content_parse_toml` with the record's own caps,
-  `CONTENT_RECORD_MAX_BYTES` 48 MiB and `CONTENT_RECORD_FILE_ITEMS` 24,576 (the pack files' depth and list caps kept):
+  `CONTENT_RECORD_MAX_BYTES` 52 MiB and `CONTENT_RECORD_FILE_ITEMS` 32,768 (the pack files' depth and list caps kept;
+  Part 1's were 48 MiB and 24,576, raised in Part 7 Phase A for the `items` lines):
   fifteen slots of four worst-case entries (`CONTENT_RECORD_PER_SLOT`: a slot keeps its three newest other entries,
   so up to three failed card writes in a row keep the card's save; a fourth loses the oldest; 64 packs with
   64-character ids, 128-character keys, 40 registrations, 128 variables, and every Digimon and move a launch can load
   raised and learned: a pack folder is one Digimon or one move, so the two lists share the registry's 64 × 256
-  entries) are 50,286,907 B and 23,042 items; its offline round trip took 12-15 s when measured and 41 s in a later
+  entries, and 128 `items` lines with 128-character keys in each of the four) are 51,347,287 B and 30,781 values (Part
+  1's worst card, without items, was 50,286,907 B and 23,042); its offline round trip took 12-15 s when measured and 41 s in a later
   run, 2026-11-25, cause not looked at (`test_content_check.py` `test_worst_full_card_round_trips` prints it). A whole save, measured through `content_check_test` (`record-load` for
   `content_save_remap`'s read at the checksum call, `record-add` for `content_save_record`: the record read, the new
   text parsed back, two durable writes), cost 0.84 s on the emulation thread on Part 1's worst card (1,591,567 B, no
@@ -2372,8 +2376,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   the stamped entry's keys this session has no move for, as `raised` does (one stamp lookup serves `raised` and
   `moves_learned`); a load sets each key it can and logs the rest ("N learned moves (M kept)"). The caps: a pack folder
   is one Digimon or one move, so the worst full card holds every pack in both lists (50,286,907 B, 23,042 items, within
-  48 MiB and the new 24,576). That worst case counts one name per folder: carried keys of a pack that no longer has
-  them (`carry`) can add names past it, with no per-string cap. A record that would pass 48 MiB or 24,576 items does
+  the 48 MiB and 24,576 of then; 52 MiB and 32,768 since Part 7 Phase A). That worst case counts one name per folder: carried keys of a pack that no longer has
+  them (`carry`) can add names past it, with no per-string cap. A record that would pass 52 MiB or 32,768 values does
   not read back, so `record_bytes` refuses the write: the record on disk is left as it was, the save logs an ERROR
   and loads with its stand-ins (`content.save.unrecorded`).
 - `content moves` prints the list size, pages, page, label and the learned bits set; `content moves oracle` runs, at
@@ -2880,6 +2884,141 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `verify_factory.py`, `verify_market.py`, `verify_newmap.py`, `verify_roster_*.py`, `verify_smooth60.py` and
   `verify_versus.py` with them, and `with_dw15` from `verify_dw15.py`. `tools/dw15_image.py` holds the 1.5 image helpers
   the kept tools still use. `verify_dw15.py toggle` no longer needs a baseline build (below).
+#### Part 7 Phase A: items exist
+
+- **What.** A pack's `items/<name>/item.toml` loads, takes a slot in 128-254, is drawn in the bag, the lists and the
+  boxes with its name, icon and description, sells, and is saved (CONTENT.md "Items"; spec
+  `docs/superpowers/specs/2026-12-02-items-from-files-design.md`; the decomp facts are GAME.md 17.1-17.6). It cannot be
+  used, found or bought: Phases B and C. Code: `content/content_items.{h,cpp}`; the schema's `item` type
+  (`content_schema.cpp`, `check_item` in `content_registry.cpp`); the record's `items` and the save hooks
+  (`content_record.*`, `content_saves.cpp`); the generator side in `tools/gen_content_core.py`.
+- **The relocation** (`gen_content_core.py`). `ITEM_PARA` (`0x801269DC`), `ITEM_DESCS` (`0x801279DC`), `ITEM_CLUT_DATA`
+  (`0x80127BDC`) and `ITEM_FUNCTIONS` (`0x80127C88`) became 255-row arena copies, every reader retargeted by the census
+  (39 sites: 38 retargeted, 31 of them `ITEM_PARA`'s, by field offset; the table is in GAME.md 17.3); `EVOLUTION_ITEM_TARGET`
+  (`0x80127C5C`) stays on the stock bytes. The one site left on the stock bytes is the kept alias
+  `0x800A745C` in `partnerWillRefuseItem` (`ITEM_CLUT_DATA` + 0x39 + id - 0x80, which lands in `EVOLUTION_ITEM_TARGET`):
+  `SITE_KEEP`, which `retarget()` skips and the build and the exclusion dry run share, with the target asserted at exactly
+  `0x80127C15` and its lo kept out of the generator's "done" set, so a patched lui feeding it fails the stray check.
+  The generator also stops on any word of the executable or an overlay inside 0x801269DC-0x80127E88, on `gp` +- 0x8000
+  reaching it (`gp` is `0x8013BB2C`, loaded by `__start`'s `lui`/`lw`), on a patch or cheat that writes there
+  (`item_writes`), and on a site inside `handleDoubleFloppy` or `itemKeeperFillItemList`. Four tables share one `%hi`
+  window (`0x9F023300-0x9F025BDB`), asserted. `content_items_fill` (called from `fill()` after the `EXE_TABLE` copies; its
+  zero loop stops at `REGISTRY_HASH`, so these blocks are cleared only there) copies rows 0-127 of each table and writes
+  rows 128-254 as empty items: a zero `ITEM_PARA` row with the gate 0xFF, `ITEM_DESCS` at the slot's own text row,
+  `ITEM_CLUT_DATA` 0, `ITEM_FUNCTIONS` `CONTENT_ITEM_HANDLER` (`handleDoubleFloppy`, `0x800C4950`).
+- **The arena** (`CONTENT_ARENA_SIZE` stays `0x28000`: a new size would reject every savestate). Blocks appended after
+  `EGG_STATE` in this order: `ITEM_PARA` 32 x 255 at `0x23300`, `ITEM_DESCS` 4 x 255 at `0x252E0`, `ITEM_CLUT` 1 x 255 at
+  `0x256E0`, `ITEM_FUNCTIONS` 4 x 255 at `0x257E0`, `ITEM_SLOT_TABLE` 8 x 127 at `0x25BE0`, `ITEM_DESC_TEXT` 48 x 127 at
+  `0x25FE0` (47 bytes of text and a NUL), `ITEMS_KEPT` 17 rows of 16 B (272 B) at `0x277B0`. The arena ends at `0x278C0`:
+  1856 B left (`gen_content_core.py`'s report prints it; the layout is `content/dw_content_layout.inc`).
+- **The slot table.** A `SlotTable` named "item" (`content_slots.h`) over values 128-254 (127 slots, 8-byte rows:
+  entry index, refs, flags), entries the pack items in key order (so a key's entry index is stable for a session),
+  `fill_item` writing a slot's rows (the name in 20 bytes at +0, `price` +0x14, `meritPrice` +0x18, the sort +0x1A with
+  food as misc, the gate +0x1C always 0xFF, `droppable` +0x1D) and `scan_items` counting the places that name an item. The
+  scan: the bag (`INVENTORY` `0x8013D474`, only `types[0..size)`), the item in hand (`TAMER_ITEM` `0x8013D4D0` +8), the 11
+  `DROPPED_ITEMS` (`0x8013D4E0`, type at +8), the 8 chests (`CHEST_ARRAY` `0x80150F00`, +50), and the (id, count) pairs of
+  the shop and Item Keeper lists (`ITEM_MENU_LEFT`/`ITEM_MENU_RIGHT`, not strict: scratch the next shop reuses), plus
+  `SHOP_ITEM_TYPE` (`0x80134F78`) only while one of those boxes exists (it is never cleared after a sale). The sweep runs
+  at every map load (`ov_map_loaded` calls `content_items_map_loaded`); binding is done by `content item give`, the
+  save's restore (`content_items_restore`) and `content slot bind <key>`. Exhaustion is `slot_bind`'s ERROR and
+  `content.slot.exhausted`. Not scanned yet: bound Digimon rows' `drop_item` and `favorite_food` (a pack item key there
+  is written as none; Phase C) and pstats a script holds an item in.
+- **The overrides** (all in `content_items.cpp`'s constructor, each guarded by the function's first four words;
+  `check_hooked` reads each address from a `#define`):
+
+  | Name | Function | Kind | Does |
+  |---|---|---|---|
+  | `dw.content:item_use` | `handleDoubleFloppy` `0x800C4950` | declining, credit 0 | ids 0-127 decline (stock body); ids >= 128 are claimed and only logged once a key |
+  | `dw.content:item_keeper` | `itemKeeperFillItemList` `0x80107444` | call-original, `FO_CREDIT_SELF` | after the stock fill, clears the 0x80 move flag of every right-pane entry 128-254 |
+  | `dw.content:item_icon` | `setItemTexture` `0x800E5DFC` | declining, credit 0 | ids 0-127 decline; 128-254 write the prim's UVs, CLUT and tpage for the borrowed cell and record the prim |
+  | `dw.content:item_icon_ot` | `GsDrawOt` `0x80098808` | call-original, `FO_CREDIT_SELF` | splices the recorded prims, then runs the original |
+
+  Only `item_icon` has a core word inside its function (the `ITEM_CLUT_DATA` retarget at `0x800E5E80`/`0x800E5E84`, which
+  declining keeps running in the stock body), so it has the one `ALLOW` entry, `("function override
+  dw.content:item_icon", "dw.core")` in `tools/check_mod_collisions.py`; `item_use` and `item_keeper` hold no core word
+  (the census asserts it), so THE INVARIANT needs no entry. `item_use` is registered and guarded in every run
+  (`verify_items.py give`) but no mode makes the game call it with a pack id: the gate 0xFF stops every menu path first.
+  `item_keeper` runs always, with or without packs, so an id over 127 that reached the bag from any source cannot be
+  deposited.
+- **The icon block** (GAME.md 17.2 is the survey and the ruling). At activation, once the arena is allocated,
+  `content_items_icons_activate` calls `psx_mod_alloc_gpu_dma_memory(56328, 32)` in every session, with packs or not, so
+  savestates of both kinds have one layout, and reads ITEM.TIM through `psx_mod_read_disc_file("\ETCDAT\ITEM.TIM")` for
+  the 32 + 128 bytes of the borrowed cell and CLUT row that each restore uploads (it checks the TIM's CLUT at (224, 488),
+  its 256 x 128 size and 4-bit depth, else logs `ITEM.TIM unreadable: pack item icons are not drawn`). The block: the
+  frame's list (a count, a half selector, 256 records of (prim, value)), then two halves of 64 icons' nodes, one half per
+  splice pass (double-buffered). An icon's three nodes: load (GP0 0xA0 of the cell, of the CLUT row, then 0x01), the
+  POLY_FT4's 9 words, restore (the same two uploads of ITEM.TIM's words). Uploads never share a node with the draw: the
+  widescreen pre-pass stops reading a node at its first 0xA0-0xBF word (`gpu_ws_prepass_linked_list`). Borrowed cell and
+  row: Giga Hand's (item 125), VRAM cell (372, 112), CLUT row (224, 492). `item_icon`'s list holds 256 prims; the splice
+  draws 64 and leaves the rest length 0 (nothing drawn, logged once), as it does a prim of an unbound value or a file that
+  broke since loading (icons are read once per key, host side, `content_icon_problem`-checked at load). Past 256 prims a
+  frame, or with no block, `item_icon` zeroes the prim's tag length itself (both callers run `SetPolyFT4` before it and
+  `AddPrim` keeps the length), so nothing is drawn rather than the borrowed cell (logged once). The restore uploads the
+  disc's words, not live VRAM's, so a texture mod's change to Giga Hand's cell is undone in a frame that draws a pack
+  icon. The list, the half
+  selector and every node are guest memory, so savestates, rewind and the 60 fps redraw carry it. The core's manifest and
+  the GPU DMA block changed, so savestates made before this phase are not offered.
+- **Saves** (`content_saves.cpp`, `content_record.*`). `content_save_remap` (the `createSavegameChecksum` entry, on the
+  staging copy `S0` `0x80131B2C`, before the checksum and the payload hash) calls `content_items_strip`: every bag stack
+  of 128-254 becomes an empty slot as `removeItem` leaves one (type 0xFF, amount 0, name 0xFF), so the card holds stock items
+  only, and each stack gives a line `"<bag slot> <key> <count>"` (a stack of 0, the pickup's room test, gives none; a count
+  over 99 is 99). A value no entry binds is stripped too, with an ERROR and `content.save.item_unbound`. The lines go to
+  the record entry's `items` (format 5; `CONTENT_RECORD_ITEMS_MAX` 128 an entry, caps 52 MiB and 32,768 values: the worst
+  full card is 51,347,287 B and 30,781). At `loadSavegame` `content_load_restore` puts each line back with
+  `content_items_restore` before the game copies the payload: onto the stack of that value if the bag has one (to at most
+  99), else into the line's slot if it is free, else the first free slot below the bag's size, with the first name cell
+  no slot uses. A line that cannot go in (an unknown key, a failed bind, no room, a stack past 99) never blocks the load: it
+  is **kept**. Kept lines live in the arena block `ITEMS_KEPT` so savestates, rewind and a fresh launch carry them with
+  the stamp: words 0-2 the stamp's words they are tied to (the entry's card, slot, checksum and payload hash), word 3 the
+  count n, then n pairs of `{u8 index into the tied entry's items, u8 count still to put back}` (17 x 16 B holds 128
+  pairs, `static_assert`ed). The next save carries them: the tied entry's lines by index with the remaining counts,
+  after the bag's own lines, re-tied to the new save, so a line kept for want of room is carried by every save after it. Not
+  tied (an older state, a new game): the stamped entry's lines whose key this session lacks are carried instead (the
+  rule `raised` follows). Past 128 lines the oldest carried ones go (the end of the list), with an ERROR, the toast
+  "Record full: the oldest kept pack items are dropped" and `content.save.items_over_limit`. If the tied entry is no
+  longer in the record or its `.bak`, the lines are lost, with an ERROR, the toast "Kept pack items lost: their record
+  entry is gone" and `content.save.items_lost`. An unreadable record still resolves them for its side file: the stamped entry is
+  looked up in the `.bak`, or the other card's record read only, and its lines go into
+  `<record>.slot<N>.toml`; unresolvable, the ERROR says how many are not in it and to keep the old record (the player is
+  not to rename over it), the unreadable-record toast becomes "Record unreadable: keep it, kept pack items are in it",
+  and `content.save.items_lost` counts them. (The host OSD shows one toast; an unreadable record's replaces the cap's.)
+  The load's log line reads `loaded slot N (checksum
+  X): ... M items (P in part; K lines kept); ...`; `content.save.items_kept` counts the kept ones.
+- **Test builds** (`DW_TEST_HOOKS`; DEVELOPING.md): `content item give <key> <count 1-99>` (queued with the binds,
+  made at the next VBlank; its result in `content slot log`) and `content item icon <key|stock>` (writes the borrowed cell
+  and CLUT row with a pack icon or ITEM.TIM's words, for the field reference of `verify_items.py icon`). The shipped
+  help line lists them only in a test build.
+- **Tests.** `test_content_check.py` (the doc-coupled ones included): the item type's schema and a template item,
+  loads and warnings, text limits in pixels, the icon check, an override refused, `sold_at` refused, folder budget, the
+  item keys and the committed list, the record's items round trip and its worst card. `tools/verify_items.py` (in the game,
+  `--build` and `--seed` absolute): `vram_survey` and `stock_probe` (17.1-17.2), `parity` (the relocation; its bag screenshot
+  compare is masked outside the figures' boxes, about 90% of the frame), `give`, `release`, `exhaust`, `keeper`, `sell`,
+  `icon`, `icon_battle` (each also with `--smooth60`, `--wide` for 16:9 native-wide, and `--renderer software`: the
+  launcher's renderers and the display options the icon splice must hold under; `--smooth60` checks the in-between
+  images, `render_pass_dump`, for a gem drawn as Giga Hand), `icon_savestate` (icons and their savestates; a state of
+  another pack set keeps its stale value reserved), and the save modes `save_strip` (also `--roster`),
+  `stock_load`, `missing_pack`, `carry`, `cap`, `side_file`. Neighbours that must still pass:
+  `verify_content.py parity load slots_bind slots_free exhaust save_load stock_reads_card missing_pack
+  raised_missing_pack versus` and the other verifiers the phase's final check lists. Known failures, at the base commit
+  too and not this phase's: `verify_cups.py` stock (the losing-cup legs: schedule cursor row, Grade C registration) and
+  `verify_starters.py stock` (the connection closes mid-object after the new game).
+- **Not proven.** FISH's seven sites (static only); `item_use`'s claim (never called); the close-up path where
+  `renderOverworldItem` cuts the UVs to 15 x 15 (the splice's signature leaves u1-u3, v1-v3 unchecked, so it still applies);
+  the icons on Vulkan (the runtime has `--renderer vulkan`, but the launcher does not offer it: `game.toml` has no
+  `offer_vulkan`); the icons at the shipped internal resolution with Smooth 60 or 16:9 on (those runs set native, so a
+  texel is a pixel); the "Kept pack items lost" toast and the no-block / past-256 transparent prims (no mode reaches
+  them: a readable record whose tied entry rotated out of it and its `.bak`, a failed block allocation, 256 pack icons in
+  a frame); the dropped-item, hand, chest and open-list references of the scan (decomp offsets
+  only: `changeMap` clears dropped items before any sweep sees them); a `.bak` that resolves but cannot restore a line; one
+  battle flake in `parity` (a 9999 heal in a scribbled battle failed once and passed on rerun, judged a battle-flow flake in
+  older test code, not this diff).
+- **Phase C entry.** Once pack items can be battle drops or food, the slot scan (`scan_items`) must also read the Digimon
+  rows' `drop_item` and `favorite_food` and the pstats a script holds an item in, or a bound value is freed under them.
+  A line kept for want of room is only in the log (and comes back at the next load): give it an on-screen line. A shop
+  that lists pack items must grow its list buffer or check its length first. A savestate of another pack set leaves the
+  values its guest memory still names reserved (`content_items_fill`, so they are stripped at the next save instead of
+  turning into another item); they stay reserved until the next fill, one slot fewer each until a relaunch.
+
 ---
 
 ## 4. Mod packages
@@ -4474,9 +4613,9 @@ different executables.
 
 | Tool | Produces |
 |---|---|
-| `gen_content_core.py` | `dw.core` (the species-table relocation at 255 rows) + `content/dw_content_layout.inc` (needs the 1.5 image for the shard bound, and numpy through `gen_market.py`; `--check`) |
+| `gen_content_core.py` | `dw.core` (the species-table relocation at 255 rows, and the four item tables at 255 rows, §3.6 Part 7 Phase A) + `content/dw_content_layout.inc` (needs the 1.5 image for the shard bound, and numpy through `gen_market.py`; `--check`) |
 | `gen_roster_mod.py` | `dw.vanilla.roster` + the plugin's data include, against the core's layout (`--check`) |
-| `gen_stock_keys.py` | `content/content_stock_names.inc`, the committed USA name list `content_check` falls back to and CONTENT.md's appendix (§3.6; `--check`) |
+| `gen_stock_keys.py` | `content/content_stock_names.inc`, the committed USA name list (Digimon, moves, items) `content_check` falls back to and CONTENT.md's appendix (§3.6; `--check`) |
 | `gen_market.py`, `gen_factory.py` | the Black Market and Abandoned Factory packages and their includes (§3.5, §3.4; need cv2/numpy; `--check`) |
 | `gen_overlay_map.py`, `gen_aot_captures.py` | `overlay_map.jsonl`, then `aot_captures.json`, play-free overlay captures (untracked dev outputs; `gen_aot_captures.py --check` needs the map and the extracted overlay blobs in `overlays/`) |
 | `gen_trainer.py` | `dw.vanilla.trainer` |
@@ -4516,6 +4655,7 @@ running, measured the same evening); the debug server's `turbo` adds nothing the
 | `verify_roster_evolution.py` | does the game's own chooser pick a roster species from requirements, and does its model actually stream? |
 | `verify_roster_triggers.py` | do the roster's raised flags land clear of the game's story flags? Reads the bits either side of an evolution. Enters with `Field.enter` (`--cards` a copy of the `hdb-rewind` card; `enter_game` ended in Jijimon's opening questions) |
 | `verify_content.py` | the content system (§3.6): `parity`, `chooser_parity`, `hooks`, `overrides`, `perf`; slots, models, saves, Versus and pack variables; the end-to-end test pack modes (`load`, `bad_folder`, `evolve_in`, `evolve_out`, `fight`, `roster_parity`). `--roster` adds the Expanded Roster to any mode; the docstring lists every mode |
+| `verify_items.py` | items in the game (§3.6 Part 7 Phase A): the relocation's parity, the bag, shops, Item Keeper, icons and saves, plus the VRAM survey and the stock-game probe behind GAME.md 17.1-17.2; `--roster` for `save_strip` |
 | `content_check` | offline: `check` loads a packs folder with the game's own loader; `new`, `schema`, `stock-keys` (CONTENT.md "Tools"); `tools/test_content_check.py` is its test |
 | `verify_roster_training.py` | is the relocated training table what a gym actually reads? |
 | `verify_model.py` | are a model file's bytes resident in guest RAM? |
@@ -4553,8 +4693,10 @@ registered override, run to the next symbol of the main executable's or that ove
 `disc_user` patch is placed through the disc's file table, and skipped, said, without the disc). A wrap that calls the
 original, or a replacement that reads the patched site from guest memory and applies it, may be allow-listed in
 `ALLOW` by hook and package, with why. Today: the roster's nine bracket words inside `STD_renderBracketDigimon` under
-`dw.content:bracket` (a wrap; 18 hits, two roster features), and Save Anywhere's 0x800B95A4 inside `tickPlayerMenu`
-under `dw.content:player_menu` (the replacement stores the immediate it reads there; Ruling R15). With no decomp
+`dw.content:bracket` (a wrap; 18 hits, two roster features), Save Anywhere's 0x800B95A4 inside `tickPlayerMenu`
+under `dw.content:player_menu` (the replacement stores the immediate it reads there; Ruling R15), and the
+`ITEM_CLUT_DATA` retarget inside `setItemTexture` under `dw.content:item_icon` (a declining override: the stock body runs
+for every stock id). With no decomp
 symbols it prints SKIPPED. `tools/test_check_mod_collisions.py` is its unit test.
 
 ```

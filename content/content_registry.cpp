@@ -516,6 +516,33 @@ void check_sleep_anim(const ContentFields& f, const StockCatalog* stock, const f
     if (!why.empty()) problems.push_back({pack, path, field, why + suffix});
 }
 
+/* An item.toml's checks beyond its fields (docs/CONTENT.md, "Items"), its fields already checked: the name and the
+ * description must fit their boxes in pixels (content_text_width), the icon file must be a 16 x 16 4-bit TIM
+ * (content_icon_problem), and what Phase A accepts without applying is warned: `use`, a food `sort` and `effect`. */
+void check_item(const ContentValue& data, const fs::path& dir, const std::string& pack, const std::string& path,
+                std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
+    for (const auto& [field, cap] : {std::pair<const char*, int>{"name", 96}, {"description", 244}}) {
+        uint8_t game[64];
+        ContentError err;
+        if (content_text_to_game(get(data, field)->as_string().str.c_str(), game, sizeof game, &err) < 0) continue;
+        const int px = content_text_width(game, sizeof game);
+        if (px > cap)
+            problems.push_back({pack, path, field, std::to_string(px) + " px wide in the game's font; at most " +
+                                                       std::to_string(cap)});
+    }
+    const std::string& icon = get(data, "icon")->as_string().str;
+    const std::vector<uint8_t> b = content_icon_file_head(dir / fs::u8path(icon));
+    const std::string why = content_icon_problem(b.data(), b.size());
+    if (!why.empty())
+        problems.push_back({pack, path, "icon", quoted(icon) + " is not an item icon (a 16 x 16 4-bit TIM with one "
+                                                               "16-colour CLUT row): " + why});
+    if (get(data, "use")->as_string().str != "none")
+        warnings.push_back({pack, path, "", "use: applied in Part 7 Phase B; until then it cannot be used"});
+    if (get(data, "sort")->as_string().str == "food")
+        warnings.push_back({pack, path, "sort", "sorted as misc until fishing handles pack bait, Part 7 Phase B"});
+    if (get(data, "effect")) warnings.push_back({pack, path, "", "effects: not applied yet (Part 7 Phase B)"});
+}
+
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
 void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentEntry>& entries,
                   std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
@@ -546,6 +573,9 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
                                      fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), "", p.folder,
                                      dir + t.file, "sleep_anim", "", problems);
             }
+            if (problems.size() == before && !std::strcmp(t.type, "item"))
+                check_item(data, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), p.folder, dir + t.file, problems,
+                           warnings);
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
                                    p.folder + "/" + dir.substr(0, dir.size() - 1), p.base, std::move(data), {}});
@@ -813,8 +843,8 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                 continue;
             }
             const ContentType* t = content_type(type.c_str());
-            if (!t || !t->dir) {
-                refuse(type + " content cannot be overridden yet");
+            if (!t || !t->dir || type == "item") {
+                refuse(type + " content cannot be overridden yet" + (type == "item" ? " (Part 7 Phase B)" : ""));
                 continue;
             }
             if (!resolves(key, entries)) {

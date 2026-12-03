@@ -1,0 +1,496 @@
+/* The four item tables at 255 rows, and pack items in them (content_items.h). */
+#include "content_items.h"
+#include "content_icons.h"
+#include "content_slots.h"
+#include "content_text.h"
+
+#include "cpu_state.h"
+#include "func_override.h"
+#include "mod_plugins.h"
+
+#include "dw_content_layout.inc"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <set>
+#include <sstream>
+#include <vector>
+
+/* itemKeeperFillItemList (src/shop/script_menu.c:1536), setItemTexture (src/main/utils2.c:288) and libgs's GsDrawOt,
+ * which hands the frame's ordering table to the GPU (a #define each: gen_content_core.py check_hooked reads them) */
+#define FN_ITEM_KEEPER_FILL 0x80107444u
+#define FN_SET_ITEM_TEXTURE 0x800E5DFCu
+#define FN_GS_DRAW_OT 0x80098808u
+
+namespace {
+constexpr uint32_t A = CONTENT_ARENA_BASE;
+constexpr uint32_t GATE = 0x1C;  /* Item.itemColor: 0 field, 1 battle, 2 both, 0xFF none (key item) */
+
+/* The places that name an item (include/dw/item.h, map_object.h, script.h:194; docs/GAME.md 17.6). */
+constexpr uint32_t INVENTORY = 0x8013D474u;       /* types[30], amounts[30], names[30], size u8 at +0x5A */
+constexpr uint32_t TAMER_ITEM = 0x8013D4D0u;      /* TamerItem: WorldItem (SVECTOR, i32 type at +8), time */
+constexpr uint32_t DROPPED_ITEMS = 0x8013D4E0u;   /* DroppedItem[11], 16 B: WorldItem, tileX, tileY */
+constexpr uint32_t CHEST_ARRAY = 0x80150F00u;     /* Chest[8], 56 B: u8 item at +50 */
+constexpr uint32_t SHOP_ITEM_TYPE = 0x80134F78u;  /* u8: the shop row last chosen, never cleared */
+constexpr uint32_t ITEM_MENU_LEFT = 0x80134F68u, ITEM_MENU_RIGHT = 0x80134F6Cu;  /* ItemMenuBox*: buf +0, count u8 +8 */
+
+void copy(uint32_t dst, uint32_t src, uint32_t n) {
+    for (uint32_t i = 0; i < n; ++i) psx_mod_write_byte(dst + i, psx_mod_read_byte(src + i));
+}
+
+void clear(uint32_t at, uint32_t n) {
+    for (uint32_t i = 0; i < n; ++i) psx_mod_write_byte(at + i, 0);
+}
+
+bool ram(uint32_t p) { return p >= 0x80000000u && p < 0x80200000u; }
+
+void plan_log(const std::string& s) {
+    std::printf("dw.content: %s\n", s.c_str());
+    std::fflush(stdout);
+}
+
+std::vector<const ContentEntry*> g_entries;  /* pack items in key order: entry_index i is [i - 1] */
+SlotTable g_items;
+bool g_ready;                                /* g_items holds this activation's entries */
+std::set<std::string> g_used_logged;         /* item_use's message, once a key (host side: a log, not game state) */
+
+uint32_t entry_index_of(const std::string& key) {
+    const auto it = std::lower_bound(g_entries.begin(), g_entries.end(), key,
+                                     [](const ContentEntry* e, const std::string& k) { return e->key < k; });
+    return it != g_entries.end() && (*it)->key == key ? (uint32_t)(it - g_entries.begin()) + 1 : 0;
+}
+
+/* SlotTable::fill for items: every row of value v from entry e (content_items.h). The use gate is 0xFF whatever `use`
+ * says (Phase A); food sorts as misc (5). */
+bool fill_item(uint32_t v, const ContentEntry& e, std::string* why) {
+    try {
+        const ContentFields f = content_fields(e);
+        static const char* const SORTS[] = {"heal", "cure", "food", "disk", "evolution", "misc"};
+        const std::string& sort = content_field(f, "sort")->as_string().str;
+        int16_t s = 5;
+        for (int16_t i = 0; i < 6; ++i)
+            if (sort == SORTS[i]) s = i == 2 ? 5 : i;
+        uint8_t name[20] = {0}, desc[CONTENT_STRIDE_ITEM_DESC_TEXT] = {0};
+        ContentError err;
+        if (content_text_to_game(content_field(f, "name")->as_string().str.c_str(), name, sizeof name, &err) < 0 ||
+            content_text_to_game(content_field(f, "description")->as_string().str.c_str(), desc, sizeof desc, &err) < 0)
+            return *why = e.key + ": " + err.message, false;
+        const uint32_t para = A + CONTENT_OFF_ITEM_PARA + v * CONTENT_STRIDE_ITEM_PARA;
+        const uint32_t text = A + CONTENT_OFF_ITEM_DESC_TEXT + (v - CONTENT_N_ITEM_STOCK) * CONTENT_STRIDE_ITEM_DESC_TEXT;
+        clear(para, CONTENT_STRIDE_ITEM_PARA);
+        for (uint32_t i = 0; i < sizeof name; ++i) psx_mod_write_byte(para + i, name[i]);
+        psx_mod_write_word(para + 0x14, (uint32_t)content_field(f, "price")->as_integer());
+        psx_mod_write_half(para + 0x18, (uint16_t)content_field(f, "merit_price")->as_integer());
+        psx_mod_write_half(para + 0x1A, (uint16_t)s);
+        psx_mod_write_byte(para + GATE, 0xFF);
+        psx_mod_write_byte(para + 0x1D, content_field(f, "droppable")->as_boolean() ? 1 : 0);
+        for (uint32_t i = 0; i < sizeof desc; ++i) psx_mod_write_byte(text + i, desc[i]);
+        psx_mod_write_word(A + CONTENT_OFF_ITEM_DESCS + v * 4, text);
+        psx_mod_write_byte(A + CONTENT_OFF_ITEM_CLUT + v, 0);
+        psx_mod_write_word(A + CONTENT_OFF_ITEM_FUNCTIONS + v * 4, CONTENT_ITEM_HANDLER);
+        plan_log("bound " + e.key + " to item value " + std::to_string(v));
+        return true;
+    } catch (const std::exception& ex) {
+        return *why = ex.what(), false;
+    }
+}
+
+std::vector<bool> g_held;  /* content_items_fill: the values the scan finds, by value */
+
+/* An item menu box's (id, count) pairs up to its itemCount (script.h:194; destroyItemMenuBox nulls the pointer). */
+void scan_menu(uint32_t ptr, void (*add)(uint32_t, const char*, bool)) {
+    const uint32_t box = psx_mod_read_word(ptr);
+    if (!ram(box)) return;
+    const uint32_t buf = psx_mod_read_word(box), n = psx_mod_read_byte(box + 8);
+    if (!ram(buf)) return;
+    for (uint32_t i = 0; i < n; ++i) add(psx_mod_read_byte(buf + 2 * i), "a shop or Item Keeper list", false);
+}
+
+/* SlotTable::scan for items (the reference rule, content_slots.h). The bag, the hand, the field and the chests hold
+ * only item ids (strict); the menus are scratch the next shop reuses (not strict). SHOP_ITEM_TYPE is never cleared
+ * after a sale, so it names an item only while a menu box exists: every reader runs inside the shop routine. */
+void scan_items(void (*add)(uint32_t, const char*, bool)) {
+    const uint32_t size = std::min<uint32_t>(psx_mod_read_byte(INVENTORY + 0x5A), 30);
+    for (uint32_t i = 0; i < size; ++i) add(psx_mod_read_byte(INVENTORY + i), "the bag", true);
+    add(psx_mod_read_byte(TAMER_ITEM + 8), "the item in hand", true);
+    for (uint32_t i = 0; i < 11; ++i) add(psx_mod_read_byte(DROPPED_ITEMS + 16 * i + 8), "an item on the field", true);
+    for (uint32_t i = 0; i < 8; ++i) add(psx_mod_read_byte(CHEST_ARRAY + 56 * i + 50), "a chest", true);
+    if (ram(psx_mod_read_word(ITEM_MENU_LEFT)) || ram(psx_mod_read_word(ITEM_MENU_RIGHT)))
+        add(psx_mod_read_byte(SHOP_ITEM_TYPE), "the shop's chosen item", false);
+    scan_menu(ITEM_MENU_LEFT, add);
+    scan_menu(ITEM_MENU_RIGHT, add);
+}
+
+/* giveItem's rule (src/main/item.c:2562-2614) on a bag laid out as INVENTORY: an existing stack of v below the size
+ * grows to at most 99; else slot `want` when it is below the size and free, else the first free slot below it, takes
+ * (v, n) with the first name cell no slot uses. The slot, with *added what went in; -1: no free slot; -2: the stack
+ * holds 99. */
+int bag_put(uint32_t bag, uint8_t v, uint32_t n, int want, uint32_t* added) {
+    const uint32_t size = std::min<uint32_t>(psx_mod_read_byte(bag + 0x5A), 30), amounts = bag + 30, names = bag + 60;
+    for (uint32_t i = 0; i < size; ++i) {
+        if (psx_mod_read_byte(bag + i) != v) continue;
+        const uint32_t have = psx_mod_read_byte(amounts + i);
+        if (have >= 99) return -2;
+        *added = std::min<uint32_t>(99 - have, n);
+        psx_mod_write_byte(amounts + i, (uint8_t)(have + *added));
+        return (int)i;
+    }
+    int at = want >= 0 && (uint32_t)want < size && psx_mod_read_byte(bag + (uint32_t)want) == 0xFF ? want : -1;
+    for (uint32_t i = 0; at < 0 && i < size; ++i)
+        if (psx_mod_read_byte(bag + i) == 0xFF) at = (int)i;
+    if (at < 0) return -1;
+    bool used[30] = {false};
+    for (uint32_t j = 0; j < size; ++j) {
+        const uint32_t c = psx_mod_read_byte(names + j);
+        if (c < size) used[c] = true;
+    }
+    uint32_t cell = 0;
+    while (cell < size && used[cell]) ++cell;
+    psx_mod_write_byte(bag + (uint32_t)at, v);
+    psx_mod_write_byte(amounts + (uint32_t)at, (uint8_t)n);
+    psx_mod_write_byte(names + (uint32_t)at, (uint8_t)cell);
+    *added = n;
+    return at;
+}
+
+/* handleDoubleFloppy(itemId) (src/main/item.c:2351), every slot row's handler: an id >= 128 is a pack item, which
+ * has no effect until Part 7 Phase B; the call is claimed so Double Floppy's heal never runs for it. */
+int ov_item_use(struct CPUState* cpu) {
+    const uint32_t id = cpu->gpr[4] & 0xFFFF;
+    if (id < CONTENT_N_ITEM_STOCK) return 0;
+    const ContentEntry* e = content_items_entry((uint8_t)id);
+    const std::string key = e ? e->key : "unbound item value " + std::to_string(id);
+    if (g_used_logged.insert(key).second) plan_log("used " + key + ": effects come with Part 7 Phase B");
+    return 1;
+}
+
+/* itemKeeperFillItemList (src/shop/script_menu.c:1536-1608): the bag's pane flags an entry 0x80 (movable) unless his
+ * counter for it is 99, a counter that for an id >= 128 lies past his 128 (smth[0x54 + id]: cards[] and triggers[]).
+ * The wrap takes the flag off every such entry, so keeperMoveOne/Ten/Stack refuse it (:2061-2229). Always on: an id
+ * >= 128 in the bag from any source must not reach the save's cards and triggers. */
+int ov_item_keeper(struct CPUState* cpu) {
+    func_override_call_original(cpu);
+    const uint32_t box = psx_mod_read_word(ITEM_MENU_RIGHT);
+    const uint32_t buf = ram(box) ? psx_mod_read_word(box) : 0;
+    if (!ram(buf)) return 1;
+    for (uint32_t i = 0, n = psx_mod_read_byte(box + 8); i < n; ++i) {
+        const uint8_t id = psx_mod_read_byte(buf + 2 * i);
+        if (id >= CONTENT_N_ITEM_STOCK && id != 0xFF)
+            psx_mod_write_byte(buf + 2 * i + 1, psx_mod_read_byte(buf + 2 * i + 1) & 0x7F);
+    }
+    return 1;
+}
+
+/* ---- pack item icons (docs/GAME.md 17.2: no free VRAM, so a pack icon borrows a stock cell per draw) ------------
+ * The borrowed cell and CLUT row are Giga Hand's (item 125): ITEM.TIM cell u 208, v 112 of the page at (320, 0), so
+ * VRAM (372, 112), 4 x 16 halfwords; CLUT row ITEM_CLUT_DATA[125] = 4, VRAM (224, 492), 16 halfwords. */
+constexpr uint32_t BORROW = 125;
+constexpr uint32_t CELL_X = 320 + BORROW % 16 * 4, CELL_Y = BORROW / 16 * 16, CLUT_X = 224, CLUT_Y = 488 + 4;
+constexpr uint32_t U = BORROW % 16 * 16, V = BORROW / 16 * 16;
+constexpr uint16_t CLUT = CLUT_Y << 6 | CLUT_X >> 4;  /* getClut */
+constexpr uint16_t TPAGE = 320 >> 6;                  /* getTPage(0, 0, 320, 0), as every caller sets it */
+constexpr uint32_t ICON_BYTES = 32 + 128;             /* an upload's payload: the 16 CLUT colours, then 4 x 16 pixels */
+
+/* The packet block (psx_mod_alloc_gpu_dma_memory, guest memory, so savestates, rewind and render passes carry it):
+ * the frame's list (u32 count, u32 half, then RECORDS rows of u32 prim, u32 value), then two halves of CAP icons'
+ * nodes, a half per splice pass. An icon's nodes: load (the cell upload, the CLUT upload, a cache flush), draw (the
+ * POLY_FT4's 9 words), restore (the uploads of ITEM.TIM's words). */
+constexpr uint32_t CAP = 64, RECORDS = 256;
+constexpr uint32_t UPLOAD_WORDS = 3 + 32 + 3 + 8 + 1;
+constexpr uint32_t NODE_BYTES = 4 * (2 * (1 + UPLOAD_WORDS) + 1 + 9);
+constexpr uint32_t LIST = 8, HALVES = LIST + 8 * RECORDS, BLOCK = HALVES + 2 * CAP * NODE_BYTES;
+
+uint32_t g_block;                               /* 0: no packet block, every pack icon is left undrawn */
+uint8_t g_stock_words[ICON_BYTES];              /* ITEM.TIM's borrowed words, read at activation */
+bool g_stock_ok;
+const ContentRegistry* g_reg;
+std::map<std::string, std::vector<uint8_t>> g_icons;  /* by key: the upload payload, empty when the file is unusable */
+std::set<std::string> g_icon_logged;            /* each icon message once (host side: a log, not game state) */
+
+void icon_log(const std::string& s) {
+    if (g_icon_logged.insert(s).second) plan_log(s);
+}
+
+/* The upload payload of value v's icon (its file read once by key), or nullptr: unbound, or no usable file. */
+const uint8_t* icon_of(uint8_t v) {
+    const ContentEntry* e = content_items_entry(v);
+    if (!e) return icon_log("item value " + std::to_string(v) + " is not bound: no icon is drawn"), nullptr;
+    auto it = g_icons.find(e->key);
+    if (it == g_icons.end()) {
+        std::vector<uint8_t> out;
+        const ContentValue* f = g_reg ? content_field(content_fields(*e), "icon") : nullptr;
+        if (f && f->is_string()) {
+            const std::vector<uint8_t> b = content_icon_file_head(
+                std::filesystem::u8path(content_asset_folder(*g_reg, *e, "icon")) / std::filesystem::u8path(f->as_string().str));
+            ContentTim t;
+            if (content_icon_problem(b.data(), b.size()).empty() && content_tim4(b, &t)) {
+                out.assign(b.begin() + 20, b.begin() + 52);
+                out.insert(out.end(), b.begin() + t.image, b.begin() + t.image + 128);
+            }
+        }
+        if (out.empty()) icon_log(e->key + ": its icon file is no longer a 16 x 16 4-bit TIM: no icon is drawn");
+        it = g_icons.emplace(e->key, std::move(out)).first;
+    }
+    return it->second.empty() ? nullptr : it->second.data();
+}
+
+/* Two GP0 0xA0 uploads (the cell's 4 x 16 halfwords, then the CLUT row's 16) and GP0 0x01 (texture cache flush) from
+ * an upload payload, at `at`: UPLOAD_WORDS words. */
+uint32_t put_uploads(uint32_t at, const uint8_t* p) {
+    const auto word = [&](uint32_t w) { psx_mod_write_word(at, w), at += 4; };
+    const auto data = [&](const uint8_t* b, uint32_t n) {
+        for (uint32_t i = 0; i < n; i += 4) word(b[i] | b[i + 1] << 8 | b[i + 2] << 16 | (uint32_t)b[i + 3] << 24);
+    };
+    word(0xA0000000u), word(CELL_Y << 16 | CELL_X), word(16u << 16 | 4u), data(p + 32, 128);
+    word(0xA0000000u), word(CLUT_Y << 16 | CLUT_X), word(1u << 16 | 16u), data(p, 32);
+    word(0x01000000u);
+    return at;
+}
+
+/* setItemTexture(POLY_FT4* prim, u8 id) (src/main/utils2.c:288-307): a stock id declines (the stock body runs, with
+ * dw.core's ITEM_CLUT retarget inside it). An id 128-254: the UVs, CLUT and tpage written as the stock body writes
+ * them (setUVWH(prim, u, v, 16, 16), setClut), naming the borrowed cell and row, and the prim recorded for the splice. */
+int ov_item_icon(struct CPUState* cpu) {
+    const uint32_t prim = cpu->gpr[4], id = cpu->gpr[5] & 0xFF;
+    if (id < CONTENT_N_ITEM_STOCK || id == 0xFF || !ram(prim)) return 0;
+    const uint32_t uv[4][2] = {{U, V}, {U + 16, V}, {U, V + 16}, {U + 16, V + 16}};
+    for (uint32_t k = 0; k < 4; ++k) {
+        psx_mod_write_byte(prim + 12 + 8 * k, (uint8_t)uv[k][0]);
+        psx_mod_write_byte(prim + 13 + 8 * k, (uint8_t)uv[k][1]);
+    }
+    psx_mod_write_half(prim + 14, CLUT);
+    psx_mod_write_half(prim + 22, TPAGE);
+    /* Unrecorded, the prim would draw the borrowed cell (Giga Hand): its tag length 0 instead, a transparent cell. Both
+     * callers SetPolyFT4 before this call and AddPrim after it keeps the length (utils2.c:276-285, item.c:2488-2501). */
+    if (!g_block) return psx_mod_write_byte(prim + 3, 0), icon_log("no packet block: pack item icons are not drawn"), 1;
+    const uint32_t n = psx_mod_read_word(g_block);
+    if (n >= RECORDS)
+        return psx_mod_write_byte(prim + 3, 0),
+               icon_log("more than " + std::to_string(RECORDS) + " pack item icons in a frame"), 1;
+    psx_mod_write_word(g_block + LIST + 8 * n, prim);
+    psx_mod_write_word(g_block + LIST + 8 * n + 4, id);
+    psx_mod_write_word(g_block, n + 1);
+    return 1;
+}
+
+/* The splice, before the ordering table goes to the GPU: each recorded prim that still carries the borrowed signature
+ * (a POLY_FT4 tag and code, tpage, CLUT, u0 v0; the field's close-up 15 x 15 UVs pass) gets three nodes in this pass's
+ * half, linked load -> draw -> restore -> the prim's old next, and its own tag becomes length 0 linking to the load. A
+ * prim past CAP, of an unbound value or a broken file, or with no stock words to restore, is left undrawn (its tag
+ * length 0, linking on): a transparent cell. The list is cleared. Uploads never share a node with the draw: the
+ * widescreen pre-pass stops reading a node at its first 0xA0-0xBF (psxrecomp gpu.c gpu_ws_prepass_linked_list). */
+void splice() {
+    if (!g_block) return;
+    const uint32_t n = std::min(psx_mod_read_word(g_block), RECORDS);
+    if (!n) return;
+    psx_mod_write_word(g_block, 0);
+    const uint32_t half = psx_mod_read_word(g_block + 4) & 1, base = g_block + HALVES + half * CAP * NODE_BYTES;
+    uint32_t used = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t prim = psx_mod_read_word(g_block + LIST + 8 * i);
+        const uint8_t v = (uint8_t)psx_mod_read_word(g_block + LIST + 8 * i + 4);
+        if (!ram(prim)) continue;
+        const uint32_t tag = psx_mod_read_word(prim), uvc = psx_mod_read_word(prim + 12);
+        if (tag >> 24 != 9 || (psx_mod_read_byte(prim + 7) & 0xFC) != 0x2C || uvc != ((uint32_t)CLUT << 16 | V << 8 | U) ||
+            psx_mod_read_half(prim + 22) != TPAGE)
+            continue;
+        const uint8_t* icon = icon_of(v);
+        if (!icon || used == CAP || !g_stock_ok) {
+            if (icon && used == CAP) icon_log("more than " + std::to_string(CAP) + " pack item icons in a frame: the rest are not drawn");
+            psx_mod_write_word(prim, tag & 0xFFFFFFu);
+            continue;
+        }
+        const uint32_t load = base + used++ * NODE_BYTES, draw = load + 4 * (1 + UPLOAD_WORDS),
+                       restore = draw + 4 * 10;
+        psx_mod_write_word(load, UPLOAD_WORDS << 24 | (draw & 0xFFFFFFu));
+        put_uploads(load + 4, icon);
+        psx_mod_write_word(draw, 9u << 24 | (restore & 0xFFFFFFu));
+        copy(draw + 4, prim + 4, 36);
+        psx_mod_write_word(restore, UPLOAD_WORDS << 24 | (tag & 0xFFFFFFu));
+        /* The disc's ITEM.TIM words, not live VRAM: a texture mod that changes Giga Hand's cell or row is put back to the
+         * disc's after a frame that draws a pack icon. */
+        put_uploads(restore + 4, g_stock_words);
+        psx_mod_write_word(prim, load & 0xFFFFFFu);
+    }
+    if (used) psx_mod_write_word(g_block + 4, half ^ 1);
+}
+
+/* GsDrawOt(GsOT*) (libgs; `lw a0, 16(a0); jal DrawOTag`): the splice, then the original. */
+int ov_draw_ot(struct CPUState* cpu) {
+    splice();
+    func_override_call_original(cpu);
+    return 1;
+}
+}  // namespace
+
+void content_items_fill() {
+#define STOCK_ROWS(T) copy(A + CONTENT_OFF_##T, CONTENT_SRC_##T, CONTENT_N_ITEM_STOCK * CONTENT_STRIDE_##T)
+    STOCK_ROWS(ITEM_PARA);
+    STOCK_ROWS(ITEM_DESCS);
+    STOCK_ROWS(ITEM_CLUT);
+    STOCK_ROWS(ITEM_FUNCTIONS);
+#undef STOCK_ROWS
+    clear(A + CONTENT_OFF_ITEM_SLOT_TABLE, CONTENT_ROWS_ITEM_SLOT_TABLE * CONTENT_STRIDE_ITEM_SLOT_TABLE);
+    clear(A + CONTENT_OFF_ITEM_DESC_TEXT, CONTENT_ROWS_ITEM_DESC_TEXT * CONTENT_STRIDE_ITEM_DESC_TEXT);
+    for (uint32_t v = CONTENT_N_ITEM_STOCK; v < CONTENT_ROWS_ITEM_PARA; ++v) {
+        const uint32_t para = A + CONTENT_OFF_ITEM_PARA + v * CONTENT_STRIDE_ITEM_PARA;
+        clear(para, CONTENT_STRIDE_ITEM_PARA);
+        psx_mod_write_byte(para + GATE, 0xFF);
+        psx_mod_write_word(A + CONTENT_OFF_ITEM_DESCS + v * 4,
+                           A + CONTENT_OFF_ITEM_DESC_TEXT + (v - CONTENT_N_ITEM_STOCK) * CONTENT_STRIDE_ITEM_DESC_TEXT);
+        psx_mod_write_byte(A + CONTENT_OFF_ITEM_CLUT + v, 0);
+        psx_mod_write_word(A + CONTENT_OFF_ITEM_FUNCTIONS + v * 4, CONTENT_ITEM_HANDLER);
+    }
+    if (g_ready) {  /* a value the guest still names (a savestate of another pack set) stays reserved, never rebound to
+                       another item: the next save strips it with its ERROR. ponytail: reserved until the next fill */
+        g_held.assign(256, false);
+        scan_items([](uint32_t v, const char*, bool) { if (v < 256) g_held[v] = true; });
+        slot_reset(g_items, g_held);
+    }
+}
+
+void content_items_activate(const StockCatalog*, const ContentRegistry* reg) {
+    g_ready = false;
+    g_entries.clear();
+    g_items.entries.clear();
+    g_used_logged.clear();
+    g_reg = reg;
+    g_icons.clear();
+    g_icon_logged.clear();
+    if (!reg) return;
+    for (const auto& [key, e] : reg->entries)
+        if (e.type && !std::strcmp(e.type->type, "item") && e.pack != "stock") g_entries.push_back(&e);
+    g_items = {"item", A + CONTENT_OFF_ITEM_SLOT_TABLE, CONTENT_N_ITEM_STOCK, CONTENT_N_ITEM_SLOTS, g_entries,
+               fill_item, scan_items};
+    g_ready = true;
+}
+
+void content_items_map_loaded() {
+    if (g_ready)
+        for (const std::string& l : slot_sweep(g_items)) plan_log(l);
+}
+
+int content_items_bind(const std::string& key, std::string* why) {
+    if (!g_ready) return *why = "dw.content is inert", -1;
+    const uint32_t e = entry_index_of(key);
+    if (!e) return *why = "not a pack item in this session", -1;
+    return slot_bind(g_items, e, why);
+}
+
+const ContentEntry* content_items_entry(uint8_t v) { return g_ready ? slot_entry(g_items, v) : nullptr; }
+
+bool content_items_known(const std::string& key) { return g_ready && entry_index_of(key) != 0; }
+
+constexpr uint32_t P_BAG = 0x40C;  /* the payload's inventory (docs/GAME.md 9.1) */
+
+std::vector<std::string> content_items_strip(uint32_t payload, std::vector<std::string>* errors) {
+    std::vector<std::string> out;
+    const uint32_t bag = payload + P_BAG;
+    for (uint32_t i = 0; i < 30; ++i) {  /* every slot, past the size too: the card must never hold one */
+        const uint8_t v = psx_mod_read_byte(bag + i);
+        if (v < CONTENT_N_ITEM_STOCK || v == 0xFF) continue;
+        const uint32_t n = std::min<uint32_t>(psx_mod_read_byte(bag + 30 + i), 99);
+        psx_mod_write_byte(bag + i, 0xFF);
+        psx_mod_write_byte(bag + 30 + i, 0);
+        psx_mod_write_byte(bag + 60 + i, 0xFF);
+        const ContentEntry* e = content_items_entry(v);
+        if (!e) {
+            const std::string m = "bag slot " + std::to_string(i) + " holds item value " + std::to_string(v) +
+                                  ", which nothing binds: the card holds an empty slot there and the record nothing";
+            plan_log("ERROR: " + m);
+            if (errors) errors->push_back(m);
+            psx_mod_counter_add("content.save.item_unbound", 1);
+            continue;
+        }
+        if (n) out.push_back(std::to_string(i) + " " + e->key + " " + std::to_string(n));
+    }
+    return out;
+}
+
+bool content_items_restore(uint32_t payload, const std::string& line, std::string* why, std::string* left) {
+    std::istringstream in(line);
+    int slot = -1;
+    uint32_t n = 0;
+    std::string key;
+    in >> slot >> key >> n;  /* content_record_parse validated the line */
+    if (left) *left = line;
+    if (!content_items_known(key)) return *why = "no such pack item in this session", false;
+    const int v = content_items_bind(key, why);
+    if (v < 0) return *why = "it cannot be given a slot: " + *why, false;
+    uint32_t added = 0;
+    const int at = bag_put(payload + P_BAG, (uint8_t)v, n, slot, &added);
+    if (at == -2) return *why = "the bag's stack of it holds 99", false;
+    if (at < 0) return *why = "the bag has no free slot", false;
+    if (added == n) {
+        if (left) left->clear();
+        return true;
+    }
+    if (left) *left = std::to_string(slot) + " " + key + " " + std::to_string(n - added);
+    return *why = "its stack in bag slot " + std::to_string(at) + " took " + std::to_string(added) + " (99 at most)",
+           false;
+}
+
+void content_items_icons_activate() {
+    g_block = psx_mod_alloc_gpu_dma_memory(BLOCK, 32);
+    if (!g_block) plan_log("no GPU packet block: pack item icons are not drawn");
+    std::vector<uint8_t> tim(0x4400);
+    uint32_t size = 0;
+    ContentTim t;
+    g_stock_ok = psx_mod_read_disc_file("\\ETCDAT\\ITEM.TIM",tim.data(), (uint32_t)tim.size(), &size) &&
+                 (tim.resize(size), content_tim4(tim, &t)) && t.clut_x == CLUT_X && t.clut_y == 488 &&
+                 t.clut_rows > CLUT_Y - 488 && t.width == 256 && t.height == 128;
+    if (!g_stock_ok) return plan_log("ITEM.TIM unreadable: pack item icons are not drawn");
+    std::memcpy(g_stock_words, &tim[20 + 32 * (CLUT_Y - 488)], 32);
+    for (uint32_t y = 0; y < 16; ++y)
+        std::memcpy(g_stock_words + 32 + 8 * y, &tim[t.image + (CELL_Y + y) * 128 + (CELL_X - 320) * 2], 8);
+}
+
+#ifdef DW_TEST_HOOKS
+std::string content_items_give(const std::string& key, int count) {
+    if (count < 1 || count > 99) return " refused: the count must be 1-99";
+    std::string why;
+    const int v = content_items_bind(key, &why);
+    if (v < 0) return " refused: " + why;
+    uint32_t added = 0;
+    const int i = bag_put(INVENTORY, (uint8_t)v, (uint32_t)count, -1, &added);
+    if (i == -2) return " refused: the bag's stack of it holds 99";
+    if (i < 0) return " refused: the bag has no free slot";
+    return " -> " + std::to_string(v) + " in bag slot " + std::to_string(i) + ", " +
+           std::to_string(psx_mod_read_byte(INVENTORY + 30 + (uint32_t)i));
+}
+
+std::string content_items_icon_test(const std::string& what) {
+    const uint8_t* p = g_stock_ok ? g_stock_words : nullptr;
+    if (what != "stock") {
+        std::string why;
+        const int v = content_items_bind(what, &why);
+        if (v < 0) return " refused: " + why;
+        p = icon_of((uint8_t)v);
+    }
+    if (!p) return " refused: no icon";
+    uint16_t px[64], clut[16];
+    for (uint32_t i = 0; i < 64; ++i) px[i] = (uint16_t)(p[32 + 2 * i] | p[33 + 2 * i] << 8);
+    for (uint32_t i = 0; i < 16; ++i) clut[i] = (uint16_t)(p[2 * i] | p[2 * i + 1] << 8);
+    psx_mod_vram_write(CELL_X, CELL_Y, 4, 16, px);
+    psx_mod_vram_write(CLUT_X, CLUT_Y, 16, 1, clut);
+    return " -> loaded";
+}
+#endif
+
+PSX_MOD_CONSTRUCTOR(content_items_register) {
+    /* Each function's first four words on the stock disc (both in the executable). */
+    static const uint32_t g_use[] = {0x3C018015u, 0x27BDFFE0u, 0x842257F4u, 0x00000000u};
+    static const uint32_t g_keeper[] = {0x8F82948Cu, 0x3C018014u, 0x24440054u, 0x8F82943Cu};
+    psx_mod_register_function_override("dw.content:item_use", CONTENT_ITEM_HANDLER, ov_item_use, g_use, 4, 0);
+    psx_mod_register_function_override("dw.content:item_keeper", FN_ITEM_KEEPER_FILL, ov_item_keeper, g_keeper, 4,
+                                       FO_CREDIT_SELF);
+    static const uint32_t g_icon[] = {0x27BDFFD8u, 0xAFBF0020u, 0xAFB1001Cu, 0xAFB00018u};
+    static const uint32_t g_draw_ot[] = {0x27BDFFE8u, 0xAFBF0010u, 0x8C840010u, 0x0C0252B3u};
+    psx_mod_register_function_override("dw.content:item_icon", FN_SET_ITEM_TEXTURE, ov_item_icon, g_icon, 4, 0);
+    psx_mod_register_function_override("dw.content:item_icon_ot", FN_GS_DRAW_OT, ov_draw_ot, g_draw_ot, 4,
+                                       FO_CREDIT_SELF);
+}

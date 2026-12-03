@@ -2350,3 +2350,306 @@ The Tech grid's marks (`renderDigimonMoveBox`, `src/main/game_menu.c:3183-3315`)
 alongside the cells, ids 0x00-0x38 with 0x30 skipped, so a list holding 0x30 stops the walk there and greys every
 later cell, its own moves included [decomp]. No stock row holds 0x30 beside any of 0x31-0x38: the rows holding 0x30
 or 0x39 are Numemon, SkullGreymon (26 and 148), Unimon, Centarumon, ShimaUnimon and Geremon [disc 2026-11-25].
+
+## 17. Items
+
+An item is an id 0-127, the row index of `ITEM_PARA` (`0x801269DC`, 32 B rows: name, price, merit price, sort
+category, use gate `itemColor` +0x1C, `droppable` +0x1D) and of its sibling tables `ITEM_DESCS` (`0x801279DC`, one
+`char*` each, US), `ITEM_CLUT_DATA` (`0x80127BDC`, u8) and `ITEM_FUNCTIONS` (`0x80127C88`, the use handler)
+(`include/dw/item.h:10-21`, `src/main/item.c:745-2062`). 0xFF means none everywhere an id is kept: the bag, the item
+in hand, dropped items, chests, drop rolls, menu lists (`src/main/item.c:2393-2473`, `:2562-2637`). The icons are
+`ITEM.TIM`, 128 cells of 16x16 4-bit at VRAM (320, 0), 64 x 128 halfwords; `setItemTexture` (`0x800E5DFC`) samples
+cell u = (id % 16) * 16, v = (id / 16) * 16 of the page at (320, 0) with CLUT (224, 488 + `ITEM_CLUT_DATA[id]`)
+(`src/main/utils2.c:288-307`) [disc: `ITEM.TIM`'s header; run 2026-12-03, `verify_items.py vram_survey`: its image
+is at (320, 0) in every dump].
+
+### 17.1 An id over 127 in the stock game
+
+No stock reader bounds an item id, and every table above has 128 rows, so an id 128-254 reads whatever follows its
+table [decomp]:
+
+- **The row.** `ITEM_PARA[130]` (`0x80127A1C`) is `ITEM_DESCS[16..23]`: its name is pointer bytes, its value -2146282280,
+  merit price 21748, sort -32750, `itemColor` 16, `droppable` 85 [run 2026-12-03, `verify_items.py stock_probe`, read
+  live].
+- **The description.** `ITEM_DESCS[130]` is 0x04070608, bytes 8-11 of `ITEM_CLUT_DATA` [run, same]; `ITEM_DESCS[128]`
+  is 0x03120100 [disc, the recon]. Neither is a RAM address. On the console that read is past the 8 MB RAM mirror, a
+  bus error [inferred from the PS1 memory map, not run on hardware].
+- **The rest.** `ITEM_CLUT_DATA[130]` is 0x15 (`EVOLUTION_ITEM_TARGET[2]`), `ITEM_FUNCTIONS[130]` is 0 [run, same].
+  `ITEM_FUNCTIONS[128]` is 0x4E554F53 (sound-table text) and `[137]` 0x801474C4 (RAM, not code); of 128-254, 51 rows read
+  as usable (`itemColor` 0-2) and 2 as droppable [disc, the recon].
+
+**What the port draws** [run 2026-12-03, `verify_items.py stock_probe`, port 7882, read from frames:
+`build-debug/verify_content/items_stock_probe/`]. Bag slot 0 set to (130, 1). Opening the bag puts the cursor on slot
+0 (`createInventoryView` resets `INVENTORY_POINTER`, `src/main/inventory.c:501`), so its description is read at once:
+the name draws as `HT` followed by triangles and `T`s (the pointer bytes), in a blue text colour (colour
+`itemColor` + 5 = 21, `src/main/inventory.c:592-596`); the icon is a red and brown tile of UI art, cell (32, 128) of the
+page, below `ITEM.TIM`; the description box stays empty. Moving the cursor off and back on and closing the bag change
+nothing, and the game runs on after each step. The port reads 0x04070608 without faulting, where the console would
+not (above). Use does nothing: `itemColor` 16 is neither 0 nor 2 (`src/main/inventory.c:887-905`).
+
+**Why a card must never hold one.** On the stock game, whether unmodded or this port with a pack missing:
+- hovering it in the bag reads the bad description pointer: a crash on the console (above);
+- selling it pays `value >> 1` bits, here -1073141140 (sellable because `droppable` is not 0;
+  `src/main/script_common.c:765-790`, `:1982-1995`) [inferred from the row read above];
+- Use calls whatever `ITEM_FUNCTIONS[id]` holds: a wild jump for most ids [disc, the recon];
+- the Item Keeper keeps 128 counters by id at `scriptState.smth[0x54..0xD3]`, so a deposit of id 128-254 writes into
+  the saved card counts and story triggers (`include/dw/script.h:158-164`, `src/shop/script_menu.c:2083-2229`)
+  [inferred].
+
+So a pack item must never reach the card as its id: the Part 7 design has the content system's saves write it as an
+empty slot and keep it in the record (`docs/superpowers/specs/2026-12-02-items-from-files-design.md`; built in
+Part 7 Phase A, 17.6 and docs/CONTENT.md "Saves").
+
+### 17.2 Room in VRAM for pack item icons
+
+A pack item's icon needs a 16x16 4-bit cell (4 x 16 halfwords) in one texture page that `setItemTexture`'s sampler can
+reach: x a multiple of 64, y 0 or 256, u and v under 256, and a 16-entry CLUT at x a multiple of 16. The survey looked
+for one by dumping the whole of VRAM (1024 x 512 halfwords, `vram_peek` in 128 x 128 tiles) twice, 2 s apart, in each
+scene below, into `<build>/verify_items/vram_<scene>_<n>.bin` (n 1, 2; `_gpu` beside each is the same read through
+`gl_fbo_peek`) [run 2026-12-03, `verify_items.py vram_survey`, port 7880, stock game, widescreen 16:9, OpenGL]:
+
+| Scene | Dumps |
+|---|---|
+| the field on row 204 (TWNA01, File City, CONTINUE) | `vram_field_204_*` |
+| the bag open (6 stacks set in, so icons show) | `vram_bag_*` |
+| the field on row 218 (ROOM08, Jijimon's house: four NPC species, model slots k 0-3) | `vram_field_218_*` |
+| the field on row 131 (GIAS06B, Gear Savanna) | `vram_field_131_*` |
+| the Market Manager's buy list and sell list (row 131, counter cell (48, 39), DG section 0x52) | `vram_shop_buy_*`, `vram_shop_sell_*` |
+| a battle, 600 frames in, its item menu open | `vram_battle_bag_*` |
+| an item dropped by the beaten enemy, on the field | `vram_dropped_*` |
+| its pickup box | `vram_pickup_*` |
+| the field after the pickup | `vram_field_after_battle_*` |
+| the Item Keeper's two panes (row 211, ROOM02, counter cell (51, 49), DG section 0x51) | `vram_keeper_left_*`, `vram_keeper_right_*` |
+
+The bag's Drop does not make a dropped item: `tickInventoryUI` case 7 only calls `removeItem`
+(`src/main/inventory.c:419-428`), and the run checks that Drop empties the slot and leaves `DROPPED_ITEMS`
+(`0x8013D4E0`) as it was. The dropped-item scene comes from a battle drop instead (the enemy's `dropChance` set to 100).
+
+ITEM.TIM's image is at (320, 0) in every dump, matching the disc file byte for byte.
+
+**What the dumps show.** 62,051 halfwords are zero in every dump, none of them in a place that no other user claims:
+
+- x 320-383 is the only column GAME.md 10.3 gives to no other user, and it holds `ITEM.TIM` (y 0-127) and the tamer's
+  and partner's textures: 2,082 of its halfwords are zero in every dump, scattered, not one whole cell.
+- Every page with zero cells belongs to a user the decomp names, and the dumps catch most of them writing. VRAM is not
+  cleared on a map change, so a page once written stays written into later scenes.
+
+| Page | Cells zero in every dump | Largest zero rectangle | Owner | Written in |
+|---|---|---|---|---|
+| (448, 256) | 0 (256 before row 218) | - | NPC model slots k 2-3: page 0x16 + k/2, k taken from 0 (`src/main/model.c:3392-3403`) | `field_218` and every scene after it, 16,352 of 16,384 halfwords |
+| (512, 256) | 12 | 48 x 16 at (528, 416) | NPC slot k 4, `SBOY.TIM` | every dump, 12,953 halfwords |
+| (576, 256) | 188 | 48 x 128 at (592, 256) | battle effect slots 0-7: page 0x19 + i/8, 32 rows each, i taken from 0 (`src/btl/battle_effect.c:1726-1742`); the Card tab's image (10.3) | `battle_bag` and after, 3,654 halfwords over rows 256-511 |
+| (640, 256) | 214 | 64 x 192 at (640, 320) | battle effect slots 8-15; the Card tab's image at x 640-650, y 256-435 | `battle_bag` and after, rows 256-319 (slots 8 and 9) |
+| (704, 256) | 74 | 29 x 99 at (739, 337) | text | the bag, the lists and the boxes |
+| (768, 256), (832, 256), (960, 256) | 53, 25, 21 | 30 x 80 at (802, 432) the largest | the tile window (to y 383), effect and HUD TIMs below it | - |
+| (0, 256) to (256, 256) | 4 to 16 | 32 x 32 at (288, 480) the largest | the frame buffers and their CLUTs (y 480-511) | - |
+
+The one large area no scene wrote, (640, 320) 64 x 192 (192 cells), passes the brief's test (zero in all 48 dumps)
+and is rejected here on the decomp alone: it is battle effect slots 10-15. The survey's battle took ten slots: the
+64 x 32 bands of slots 0-9 are written in `vram_battle_bag_1.bin` and those of 10-15 are empty [run, same, read from
+the dump], and a battle whose moves load more effect textures takes the rest, up to 16
+(`src/btl/battle_effect.c:1727-1731`). The other writer found is the Card tab's `CARD.ALL` image at x 640-650: of
+1,021 TIMs on the disc (the four `.STR` movies not scanned), its 66 are the only ones whose header lands in that
+rectangle [disc 2026-12-03, a TIM header scan]. Not checked: the texture animations' `MoveImage` targets, which come
+from map data (`src/main/anim.c:116`, `:331`). It is also the port's own widescreen sliver column: x 651-703, rows
+256-495 (`DW_SLIVER_X`, `DW_SLIVER_Y`, `dw_ws_sliver.c:119-122`) [source]. So the area is free only while no battle has
+loaded more than ten effects since the slots were last reset and no sliver is drawn, which a pack icon cannot rely on.
+
+**Decision record.** No free region: no 64 x 160 block and no 32 cells with their CLUT rows are free. Every page the
+stock game leaves zero in these scenes belongs to a user that writes it in another scene or on another map, and the
+column outside every user (x 320-383) holds the icons and the tamer's and partner's textures. So a pack icon takes no
+VRAM of its own: each draw borrows one stock `ITEM.TIM` cell and its CLUT row for the length of that one primitive, by
+GP0 0xA0 uploads spliced around the primitive in the ordering table (load the icon, draw, put the stock words back)
+[ruling 2026-12-03]. That works because the runtime runs a CPU-to-VRAM copy where it meets it inside a DMA linked list,
+in order with the draws around it: the walk hands each node's words to GP0 (`psxrecomp/runtime/src/dma.c:767-771`),
+which runs 0xA0-0xBF as `gp0_exec_cpu_to_vram` (`psxrecomp/runtime/src/gpu.c:6679-6696`, dispatched at `:7916-7924`), and the OpenGL pass journals it before its payload lands (`gl_renderer_pass_note_upload_open`, same
+function) [source].
+
+- `mode` = borrowed (no free region; ruling 2026-12-03)
+- `cell` = (372, 112): Giga Hand's (item 125, u 208, v 112 of the page at (320, 0)), 4 x 16 halfwords
+- `clut` = (224, 492): Giga Hand's row, `ITEM_CLUT_DATA[125]` = 4 [disc: `ITEM_CLUT_DATA`, `\ETCDAT\ITEM.TIM`]
+
+Why Giga Hand: a stock cell is only ever borrowed for the length of one pack primitive, so any cell works, including
+one drawn in the same frame (each restore puts ITEM.TIM's words back before the next prim in the list): the `icon`
+mode draws Giga Hand and the gem in one frame and Giga Hand keeps its stock pixels. Giga Hand is a rare one to have on
+screen at all: no enemy drops it and its price is 0 (`ITEM_PARA[125]`), and only the Expanded Roster makes it usable
+(`tools/gen_roster_mod.py` step 8). Its column 13 keeps it off the 15-pixel-wide column 15 and its row 7 off the
+15-high row 15 (`setItemTexture`'s w/h cut). ITEM.TIM is not at the disc's root: its ISO path is
+`\ETCDAT\ITEM.TIM` (LBA 7470, 17184 B) [disc 2026-12-03, ISO directory walk], which the runtime reads at activation for
+the restore words.
+
+**How a pack icon is drawn** (`content/content_items.cpp`) [source; run 2026-12-03, `verify_items.py icon`,
+`icon_battle`, port 7890, OpenGL, dithering off]:
+
+- `setItemTexture` (`0x800E5DFC`) has two callers: `renderItemSprite` (`src/main/utils2.c:269-286`: the bag and the
+  battle item menu, `renderInventoryTop`, `src/main/inventory.c:586-592`; the shop's lists,
+  `src/main/script_common.c:965`, `:2338`) and `renderOverworldItem` (`src/main/item.c:2475-2505`: the item in hand,
+  `src/main/game_menu.c:2257`, and a dropped item through `renderDroppedItem`, the field object `0x195` that
+  `spawnItem` adds to `WORLD_OBJECTS`, `src/main/item.c:2430`, `:2440-2453`). An override (`dw.content:item_icon`) declines for ids 0-127; for
+  128-254 it writes the prim's UVs, CLUT and tpage for the borrowed cell and records the prim's address in a list in
+  the guest packet block (`psx_mod_alloc_gpu_dma_memory`), so savestates, rewind and the 60 fps redraw carry it. Smooth
+  60 FPS's in-between images were dumped (`render_pass_dump`) in the bag, the battle item menu and the field: each shows
+  the gem's icon in its cell, never Giga Hand's, and on the field each equals its frame's own image inside the gem's and
+  Giga Hand's drawings [run 2026-12-03, `verify_items.py icon --smooth60`, `icon_battle --smooth60`, native internal
+  resolution]. The same proofs pass at 16:9 native-wide (the native-wide screenshot; the field HUD's clock sits at the
+  screen's left edge there, the 4:3 view on columns 53-372) and on the Software renderer [run 2026-12-03, `icon --wide`,
+  `icon_battle --wide`, `icon --renderer software`, `icon_battle --renderer software`].
+- `GsDrawOt` (`0x80098808`, `lw a0, 16(a0); jal DrawOTag`) hands the frame's ordering table to the GPU in the field and
+  in battle (`gameLoop`, `BTL_battleTickFrame`, 10.1). A call-original override (`dw.content:item_icon_ot`) first
+  splices each recorded prim that still carries the borrowed signature: three nodes in half the block (load: GP0 0xA0
+  of the icon's cell and of its CLUT row, then GP0 0x01; draw: the POLY_FT4's 9 words; restore: the same two uploads
+  of ITEM.TIM's words), the prim's own tag turned length 0 linking to the load node, the restore node linking on to the
+  prim's old next. 64 icons a frame; past that, an unbound value, or a file that broke since loading, the prim is left
+  length 0 (nothing drawn) and logged once.
+- On the field, four tiles east of the tamer on the CONTINUE map, the frames with and without the gem differ in a 25 x 16 px
+  box of the 4:3 screenshot (the west Giga Hand's change, its icon swapped, a 16 x 16 box), and the gem's drawing is exactly what a stock Giga
+  Hand with the gem's icon loaded draws in its place (the screenshots equal outside the west Giga Hand) [run
+  2026-12-03, `verify_items.py icon`]. Not measured: the close-up path where `renderOverworldItem` cuts the UVs to
+  15 x 15 (the splice's signature leaves u1-u3, v1-v3 unchecked so it still applies).
+- Inside the bag box the screen does not show 5-bit colour widened by `<< 3`: Giga Hand's 24 shows as 18, 80 as 74,
+  144 as 141 on the same screenshot, monotonic and the same at every place (tests compare against a reference frame or
+  by each colour's consistency and order, never by absolute value); the renderer's dithering (host option, default
+  mode 1) is set to 0 for exact pixels [run 2026-12-03, `verify_items.py icon`].
+
+### 17.3 The four tables, their rows and the use gate
+
+**The row** (`ItemPara`, 32 B, `include/dw/item.h:10-21`; `fill_item` in `content/content_items.cpp` writes it)
+[decomp]: the name, 20 bytes of game text, at +0; `price` (word) at +0x14; `meritPrice` (u16, 0 = not in the merit shop,
+`src/shop/script_menu.c:1501-1509`) at +0x18; the sort group (u16, 0 heal, 1 cure, 2 food, 3 disk, 4 evolution, 5 misc)
+at +0x1A; `itemColor`, the use gate, at +0x1C; `droppable` at +0x1D. The use gate: 0 usable in the field, 1 in battle,
+2 both, 0xFF none (a key item). The bag's Use is offered only for 0 and 2, the battle's item menu for 1 and 2
+(`src/main/inventory.c:880-905`).
+
+**The relocation.** All four tables live in the content arena at 255 rows (`ITEM_PARA` 32 x 255 at arena +0x23300,
+`ITEM_DESCS` 4 x 255 at +0x252E0, `ITEM_CLUT_DATA` 1 x 255 at +0x256E0, `ITEM_FUNCTIONS` 4 x 255 at +0x257E0), rows 0-127
+copied from the disc's tables at every fill and rows 128-254 the pack slots; `dw.core` retargets every reader. The
+census is 39 sites, 38 retargeted and 1 kept, each proven by address and (for `ITEM_PARA`) field offset at
+generation (`tools/gen_content_core.py`) [decomp, proof by generator]:
+
+| Table | Executable | Overlays |
+|---|---|---|
+| `ITEM_PARA` | 24 | battle 1 (`BTL_appendItemDroppedText`), fishing 6 |
+| `ITEM_DESCS` | 3 | |
+| `ITEM_CLUT_DATA` | 1 retargeted (`setItemTexture`, `0x800E5E84`) and 1 kept | fishing 1 (`FISH_drawBaitSprite`) |
+| `ITEM_FUNCTIONS` | 2 (`partnerTickFeedItem`, `tickThrownItem`) | |
+
+Of the 31 `ITEM_PARA` sites, 18 read the name at offset 0, 4 `price`, 3 `meritPrice`, 3 the sort, 2 `droppable` and 1
+the gate. The one kept site is `partnerWillRefuseItem` (`0x800A745C`): it reads `EVOLUTION_ITEM_TARGET[id]` as `ITEM_CLUT_DATA` +
+0x39 + id - 0x80, the US alias of the table that follows `ITEM_CLUT_DATA` (`0x80127C5C`, `src/main/partner_impl.c:1426-1429`),
+which is not relocated; the alias stays on the stock bytes [decomp]. No word of the executable or of any overlay points
+into 0x801269DC-0x80127E88 and `gp` +- 0x8000 does not reach it, so there is no hidden reader [disc, `gen_content_core.py`
+`check_item_data_refs`, 2026-12-03]. No site lies in `handleDoubleFloppy` or `itemKeeperFillItemList` (so their
+overrides may stand, 17.4), and `setItemTexture` holds exactly the one (17.2).
+
+**Proof.** With the stock tables scribbled (names, prices, descriptions, CLUT bytes, handlers) right after the fill,
+the bag's screenshot, a Small Recovery used in the field and one thrown in battle, the shop's sell price and the end box's
+drop line are the same as in an unscribbled session; no resident code in the executable or in the battle overlay window
+materialises a stock table's address but the kept alias [run 2026-12-03, `verify_items.py parity`, port 7900]. So every
+image but FISH is proven in the game; FISH's seven sites are proven statically only (the census, their addresses and
+field offsets), because no tool drives fishing. The bag's screenshot compare is masked: every figure's box is left out
+(the tamer's bag animation runs behind the list), so about 90% of the frame is compared at least (74,796 of 76,800 pixels
+in the run), not all of it.
+
+**Rows 128-254 as the fill leaves them** (an unbound slot): a zero `ITEM_PARA` row with the gate 0xFF; `ITEM_DESCS` pointing
+at the slot's own empty 48-byte text row (never 0, so reading it cannot fault); `ITEM_CLUT_DATA` 0; `ITEM_FUNCTIONS`
+`handleDoubleFloppy` (`0x800C4950`). A bound slot has the item's name, price, merit price, sort (food as misc), droppable
+and description; its gate stays 0xFF whatever `use` says (Phase A), its CLUT byte 0 and its handler the same
+`handleDoubleFloppy` [source, `content_items.cpp` `fill_item`; run 2026-12-03, `verify_items.py give`: the rows read live].
+
+### 17.4 Use: the dispatch and the refusal of an id over 127
+
+**Where an item is used** [decomp]:
+- In the field the bag's Use (`INVENTORY_ACTION` 5, gated by `itemColor`) calls `startFeedingItem` (`0x800BA418`), which
+  sets `TAMER_ITEM`'s type and the tamer and partner states; `partnerWillRefuseItem` (`0x800A72B0`) decides a refusal
+  first (`src/main/partner_impl.c:1431-1492`), then `partnerTickFeedItem` (`0x800DDEC0`) sub-state 6 calls
+  `ITEM_FUNCTIONS[type](type)`, `removeOneSelectedItem`, `removeTamerItem` and `partnerHandleFoodFeed(type)`
+  (`src/main/partner.c:494-510`).
+- In battle `startThrowingItem` (`0x800F0490`) starts `tickThrownItem` (`0x800F04F0`), which calls the same function after
+  0x18 ticks, then the particles and `removeTamerItem` (`src/main/main.c:4244-4285`).
+- Both calls are `lw` and `jalr` (`0x800DE1F8`, `0x800F06B4`) with a null test, so an override placed on a handler's
+  address fires from both [disc].
+
+**What the port does with an id of 128 or more.** Every pack row's function is `handleDoubleFloppy` (`src/main/item.c:2351`,
++1500 HP and MP), the one handler with no `dw.core` word inside it. The override `dw.content:item_use` on its first
+instruction declines every id below 128 (the stock body runs) and claims every call with an id of 128 or more: it does
+nothing but log `used <key>: effects come with Part 7 Phase B` once per key, so Double Floppy's heal can never run for a
+pack item. With the use gate 0xFF no menu reaches it in the first place, and nothing else calls the handler with such an id:
+the bag's Use is not offered (`itemColor` 0xFF is neither 0 nor 2), the battle item menu likewise [decomp; run
+2026-12-03, `verify_items.py give`: the override is registered and guarded, 0 guard misses]. The refusal itself is **not
+run**: no mode can make the game call it, because the gate stops every menu path before it. Phase B lifts the gate and
+fills the override in, with a declining override on `partnerWillRefuseItem` and `partnerHandleFoodFeed`, as the spec has it.
+
+### 17.5 The 128-sized stock state a pack item must stay out of
+
+Every structure below holds 128 entries by item id, so an id 128-254 reads or writes past it (17.1). In Phase A the port
+keeps a pack item out of each [decomp unless tagged]:
+
+- **The Item Keeper's counters**, `scriptState.smth[0x54..0xD3]` (`include/dw/script.h:158-164`): 128 bytes by id, and
+  0x54 + 128 is 0xD4, the end of `smth`, so an id 128-160 would index `cards[]` and 161-254 `triggers[]`, both saved
+  [computed from the struct]. The port's wrap on `itemKeeperFillItemList` (`0x80107444`, call-original) takes
+  the move flag off every bag entry 128-254, and every move path refuses an entry without it (`src/shop/script_menu.c:2075`,
+  `:2096`, `:2129`, `:2156`, `:2195`, `:2218`) [run 2026-12-03, `verify_items.py keeper`: see 17.6].
+- **The shop's stock triggers**, 0x180 + id, set by the shop NPC's script (`src/main/script_common.c:719-722`, `:1639-1644`).
+  An id of 128 or more would read triggers 0x200 and up, the raised flags (9.6) [computed]. Stock loops stop at 128, and
+  no buy list names a pack item in Phase A, so none is asked; the sale writes no trigger [run 2026-12-03, `verify_items.py sell`:
+  triggers 0x180-0x27F unchanged].
+- **The shop's list buffer** is 0x100 bytes, 128 (id, flag) pairs (`openShop`, `src/main/script_common.c:1629-1631`).
+  Phase C has to check or grow it before `sold_at` appends pack items [decomp; not run, nothing lists a pack item yet].
+- **Mojyamon's trade.** His lists are fixed (`MOJYAMON_ITEMS_GIVE` and `GET`, 12 each, `src/shop/script_menu.c:230-240`), and
+  the builder that draws them packs `item | 0x80` and masks `item &= 0x7F` (`calculateItemListStrings`,
+  `src/main/script_common.c:1585-1593`): an id of 128 or more cannot appear in that list, so a pack item is never offered
+  in a trade [decomp; not run]. The other list builders (`calculateItemMenuStrings`, `:2563-2600`) keep the full id byte and put
+  the flag in the count byte, so the buy, sell, merit, Keeper and recycle lists can hold 128-254 [decomp].
+- **The merit shop** lists every id below 0x80 whose `meritPrice` is not 0 (`src/shop/script_menu.c:1474-1530`), so a pack
+  item is not in it; `merit_price` takes effect in Phase C [decomp].
+- **The recycle shop** keeps its stock by `RECYCLABLE_ITEMS` index (78 entries, `0x8012FE78`; `smth[6..83]`), and
+  `getRecycleId` returns 0xFF for an id it does not know (`src/main/script_common.c:1327-1397`). An item lost on defeat (30% of
+  the filled slots) goes to the shop only if it is recyclable, else it is destroyed: a pack item lost on defeat is destroyed
+  by the stock rule, and no port code changes that [decomp; not run].
+
+### 17.6 Where an item id lives, giveItem, the shop and the Item Keeper
+
+**Where an id is kept.** These are every place the content system's item slots count as naming an item (the reference
+rule, `content/content_slots.h`; the scan is `content/content_items.cpp`) [decomp]:
+
+- the bag, `INVENTORY` (`0x8013D474`): `types[30]`, `amounts[30]`, `names[30]` (each slot's text cell), `size` at +0x5A;
+  only `types[0..size)` count (`include/dw/item.h:41-50`);
+- the item in hand, `TAMER_ITEM` (`0x8013D4D0`): its `worldItem.type` at +8, 0xFF none (`removeTamerItem`,
+  `src/main/item.c:2655-2661`);
+- items on the field, `DROPPED_ITEMS[11]` (`0x8013D4E0`, 16 B: sprite `SVECTOR`, type at +8, `tileX`, `tileY`);
+  `changeMap` calls `clearDroppedItems` before the next map loads (`src/main/map.c:5331-5335`), so none outlives a map
+  change [run 2026-12-03, `verify_items.py release`: an entry written there was gone after the first door change];
+- chests, `CHEST_ARRAY[8]` (`0x80150F00`, 56 B, `item` at +50; 0xFF at every map's reset, `src/main/map_object.c:290`);
+- the shop and Item Keeper lists, the (id, count) pairs of `ITEM_MENU_LEFT` / `ITEM_MENU_RIGHT` (`0x80134F68`,
+  `0x80134F6C`: `ItemMenuBox*`, `buf` +0, `itemCount` u8 +8, `topRow` +9, `cursor` +10; `include/dw/script.h:194`);
+  `destroyItemMenuBox` frees both and zeroes the pointer (`src/main/script_common.c:1750-1755`);
+- `SHOP_ITEM_TYPE` (`0x80134F78`), the row last chosen in a list. Nothing clears it after a sale, so it still names a
+  sold item when the shop is gone; every reader runs while a list exists (the amount box, its name and icon, the sale,
+  `src/main/script_common.c:965`, `:1033`, `:1519`), so it counts only while a list box exists [run 2026-12-03,
+  `verify_items.py sell`: it still read the sold gem's value after the shop routine ended].
+
+**giveItem's rule** (`src/main/item.c:2562-2614`) [decomp]. If a bag slot below `size` holds the type, its amount grows
+to at most 99, and nothing is added when it already holds 99 (returns 0). Otherwise the first slot below `size` whose
+type is 0xFF takes (type, amount), and its name cell is the first cell 0..`size`-1 that no slot's `names` uses. The
+field pickup first calls `giveItem(type, 0)` as its room test, which makes a stack of 0 for a new type, then
+`pickupItem` gives 1 (`src/main/tamer.c:1449`, `src/main/item.c:2641-2649`). `content item give` (test builds) writes
+the bag by this rule [run 2026-12-03, `verify_items.py give`: a hole at slot 1 and name cells 1, -, 0 gave slot 1,
+cell 2; 99 more capped the stack at 99]. `removeItem` empties every slot holding
+the type once its amount runs out (`:2616-2637`).
+
+**The shop's sell list** (`shopFillSellItemList`, `src/main/script_common.c:764-795`) lists every bag slot and flags a
+stack 0x80 (sellable) when its `droppable` is not 0. The sale pays `amount * (value >> 1)` and calls `removeItem`
+(`:1985-1993`, `:1512-1519`); no trigger is written [run 2026-12-03, `verify_items.py sell`: a pack item of price
+100 sold for 50, triggers 0x180-0x27F unchanged].
+
+**The Item Keeper's panes** (`src/shop/script_menu.c:1536-1608`, `:1965-2229`) [decomp]. The left pane is his 128
+counters, `smth[0x54 + id]`, an entry flagged 0x80 when the bag has a free slot or a stack of it under 99. The right
+pane is every bag slot: (id, amount), flagged 0x80 unless his counter for the id is 99, and (0xFF, 0) for an empty slot.
+Left and right on the pad set the focus, `MAIN_D_80134F90` (`0x80134F90`, 0 his pane, 1 the bag's); confirm moves one,
+the alternate button ten, the 0x80 button the stack (`keeperMoveOne`, `keeperMoveTen`, `keeperMoveStack`), each of
+which refuses an entry without the 0x80 flag. For an id 128-254 the right pane reads the flag's counter past his 128,
+in `cards[]` and `triggers[]`, and a deposit would add to it there (17.1). The content system's wrap of
+`itemKeeperFillItemList` takes the flag off every right-pane entry 128-254 after each fill, so the deposit is refused
+and those bytes are untouched [run 2026-12-03, `verify_items.py keeper`: a confirm on the pack stack left the bag,
+`smth[0x54..0xD3]`, `cards[]` and `triggers[]` byte-identical, its entry still unflagged after the refill a stock
+deposit made (the counter byte its flag reads was 0, not 99); the stock stack beside it deposited one].

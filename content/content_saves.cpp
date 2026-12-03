@@ -1,5 +1,6 @@
 /* Saves and pack variables (content_saves.h; docs/INTERNALS.md 3.6, "Saves and pack variables"). */
 #include "content_saves.h"
+#include "content_items.h"
 #include "content_record.h"
 #include "content_slots.h"
 
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <map>
@@ -238,6 +240,65 @@ void stamp_set(int card, const Entry& e) {
 
 void stamp_clear() { psx_mod_write_word(STAMP, 0); }
 
+/* ITEMS_KEPT: the stamped entry's item lines that are not in the bag (a pack missing, no room, the rest of a capped
+ * stack), in the arena so savestates, rewind and new sessions carry them with the stamp. Words 0-2: the stamp's words
+ * it is tied to (set by the load that kept them, or re-tied by the save that carried them, so a line kept for want of
+ * room is carried by every save after it); word 3: n; then n pairs {u8 index into the tied entry's items, u8 count
+ * still to put back}. Not tied to the stamp (an older state, a new game): the stamped entry's lines whose key this
+ * session lacks are carried instead. */
+constexpr uint32_t KEPT = A + CONTENT_OFF_ITEMS_KEPT;
+static_assert((CONTENT_ROWS_ITEMS_KEPT * CONTENT_STRIDE_ITEMS_KEPT - 16) / 2 >= CONTENT_RECORD_ITEMS_MAX,
+              "ITEMS_KEPT holds a pair for every line an entry can have");
+using KeptPairs = std::vector<std::pair<uint32_t, uint32_t>>;
+
+void kept_clear() {
+    for (uint32_t i = 0; i < 4; ++i) psx_mod_write_word(KEPT + 4 * i, 0);
+}
+
+void kept_set(const KeptPairs& pairs) {  /* tied to the stamp as it is now */
+    for (uint32_t i = 0; i < 3; ++i) psx_mod_write_word(KEPT + 4 * i, psx_mod_read_word(STAMP + 4 * i));
+    psx_mod_write_word(KEPT + 12, (uint32_t)pairs.size());
+    for (size_t i = 0; i < pairs.size(); ++i) {
+        psx_mod_write_byte(KEPT + 16 + 2 * (uint32_t)i, (uint8_t)pairs[i].first);
+        psx_mod_write_byte(KEPT + 17 + 2 * (uint32_t)i, (uint8_t)pairs[i].second);
+    }
+}
+
+bool kept_tied() {
+    if (!(psx_mod_read_word(STAMP) & 1)) return false;
+    for (uint32_t i = 0; i < 3; ++i)
+        if (psx_mod_read_word(KEPT + 4 * i) != psx_mod_read_word(STAMP + 4 * i)) return false;
+    return true;
+}
+
+/* An item line's parts ("<bag slot> <key> <count>"), and the line with another count. */
+std::string item_key(const std::string& line) {
+    std::istringstream in(line);
+    std::string slot, key;
+    in >> slot >> key;
+    return key;
+}
+
+uint32_t item_count(const std::string& line) {
+    const size_t sp = line.find_last_of(' ');
+    return sp == std::string::npos ? 0 : (uint32_t)std::strtoul(line.c_str() + sp + 1, nullptr, 10);
+}
+
+std::string item_with(const std::string& line, uint32_t count) {
+    return line.substr(0, line.find_last_of(' ') + 1) + std::to_string(count);
+}
+
+/* The kept lines of st, the tied entry (kept_tied: the stamped one), with the counts still to put back. */
+std::vector<std::string> kept_lines(const Entry& st) {
+    std::vector<std::string> out;
+    const uint32_t n = std::min<uint32_t>(psx_mod_read_word(KEPT + 12), CONTENT_RECORD_ITEMS_MAX);
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t at = psx_mod_read_byte(KEPT + 16 + 2 * i), c = psx_mod_read_byte(KEPT + 17 + 2 * i);
+        if (at < st.items.size() && c >= 1 && c <= 99) out.push_back(item_with(st.items[at], c));
+    }
+    return out;
+}
+
 /* The stamped entry, from the record of the card the stamp names (this card's, as read: es; the other card's read
  * only, content_record_read_only), record then .bak: its raised and learned strings. Empty when there is no stamp or
  * no such entry (said, with why: content_record_missing). */
@@ -337,6 +398,7 @@ struct Pending {
     bool on = false;
     Place partner, pstat4, pstat5;
     std::vector<Reg> regs;
+    std::vector<std::string> items;  /* the card copy's pack stacks, stripped (content_items_strip) */
 };
 Pending g_pending;
 
@@ -410,6 +472,9 @@ void content_save_remap(uint32_t ra) {
     if (!g_reg || (ra != RA_SLEEP && ra != RA_MACHINE)) return;
     g_pending = {};
     g_pending.on = true;
+    std::vector<std::string> unbound;
+    g_pending.items = content_items_strip(S0, &unbound);  /* the card never holds a pack item (docs/GAME.md 17.1) */
+    for (const std::string& u : unbound) say("ERROR: " + u);
     const uint32_t type = psx_mod_read_word(S0 + P_TYPE);
     uint32_t partner_s = 0;
     if (slot_value(type)) {
@@ -467,6 +532,7 @@ void content_save_record(uint32_t ra) {
     for (const ContentPack& p : g_reg->packs) e.packs.push_back(p.id + " " + p.version);
     e.partner = g_pending.partner, e.pstat4 = g_pending.pstat4, e.pstat5 = g_pending.pstat5;
     e.regs = g_pending.regs;
+    e.items = g_pending.items;
     g_pending = {};
     for (uint32_t i = 0; i < CONTENT_VAR_ROWS; ++i) {
         const uint8_t p = psx_mod_read_byte(var_row(i));
@@ -482,13 +548,46 @@ void content_save_record(uint32_t ra) {
      * from the entry of the save this game came from (the stamp; carry above). */
     std::map<std::string, std::string> raised = by_pack(dw_content_raised_keys());
     std::map<std::string, std::string> learned = by_pack(dw_content_learned_keys());
-    if (rec.ok) {
+    /* Items: the stamped entry's lines that are not in the bag are carried after the bag's own (ITEMS_KEPT above). */
+    /* An unreadable record still has kept lines resolved, for the side file: stamped_entry then searches the .bak (or
+     * the other card's record) read only. */
+    std::vector<std::string> carried;
+    const bool tied = kept_tied();
+    uint32_t kept_lost = 0;  /* tied kept lines whose entry cannot be found: not carried */
+    if (rec.ok || tied) {
         const Entry st = stamped_entry(all, path, card);
-        carry(&raised, st.raised);
-        carry(&learned, st.moves_learned);
+        if (rec.ok) {
+            carry(&raised, st.raised);
+            carry(&learned, st.moves_learned);
+        }
+        if (tied && st.slot >= 0) carried = kept_lines(st);
+        else if (tied) kept_lost = std::min<uint32_t>(psx_mod_read_word(KEPT + 12), CONTENT_RECORD_ITEMS_MAX);
+        else
+            for (const std::string& l : st.items)
+                if (!content_items_known(item_key(l))) carried.push_back(l);
+    }
+    if (kept_lost) psx_mod_counter_add("content.save.items_lost", kept_lost);
+    if (kept_lost && rec.ok) {
+        say("ERROR: slot " + std::to_string(e.slot) + "'s save carries none of the " + std::to_string(kept_lost) +
+            " item lines kept from the save this game came from: that save's record entry is gone from the record and "
+            "its .bak (rotated out), and the lines named their keys only there. They are lost");
+        host_osd_push("Kept pack items lost: their record entry is gone", 10000);
     }
     e.raised = capped(raised, e.slot, "raised Digimon", "content.save.raised_over_limit");
     e.moves_learned = capped(learned, e.slot, "learned moves", "content.save.learned_over_limit");
+    /* The bag's 30 at most: carried ones go, the oldest first. Each save writes its bag's lines, then the carried ones,
+     * and a load keeps lines in record order, so the newest kept lines lead the carried ones and the oldest end them. */
+    if (e.items.size() + carried.size() > CONTENT_RECORD_ITEMS_MAX) {
+        const size_t drop = e.items.size() + carried.size() - CONTENT_RECORD_ITEMS_MAX;
+        say("ERROR: slot " + std::to_string(e.slot) + "'s save has " + std::to_string(e.items.size() + carried.size()) +
+            " item lines; the record keeps " + std::to_string(CONTENT_RECORD_ITEMS_MAX) + ": the oldest " +
+            std::to_string(drop) + " carried ones are dropped");
+        host_osd_push("Record full: the oldest kept pack items are dropped", 10000);
+        psx_mod_counter_add("content.save.items_over_limit", 1);
+        carried.erase(carried.end() - (std::ptrdiff_t)drop, carried.end());
+    }
+    const size_t bag_lines = e.items.size();
+    e.items.insert(e.items.end(), carried.begin(), carried.end());
     const bool had = std::any_of(all.begin(), all.end(), [&](const Entry& x) { return x.slot == e.slot; });
     if (rec.ok && e.empty() && !had) return;  /* nothing the stock card cannot say, nothing said before: no record */
     if (!rec.ok) {  /* never written over: the other slots' keys are in it. This save's go to a file of their own */
@@ -498,8 +597,12 @@ void content_save_record(uint32_t ra) {
         say("ERROR: the content record " + path + " cannot be read (" + rec.err + "): it is left as it is. Slot " +
             std::to_string(e.slot) + "'s keys " + (kept ? "are written to " + side + " instead: move the unreadable "
             "record away and rename that file to " + path + " to load this save with its pack Digimon"
-            : "could not be written to " + side + " either (" + why + "): it holds stand-ins"));
-        host_osd_push(kept ? "Content record unreadable: keys saved aside" : "Content record unreadable: keys not saved",
+            : "could not be written to " + side + " either (" + why + "): it holds stand-ins") +
+            (kept_lost ? ". " + std::to_string(kept_lost) + " item lines kept from the save this game came from are "
+                         "not in it: their record entry cannot be read. Keep the unreadable record (do not rename "
+                         "over it or delete it): they are only there" : std::string()));
+        host_osd_push(kept_lost ? "Record unreadable: keep it, kept pack items are in it"  /* not to be renamed over */
+                      : kept ? "Content record unreadable: keys saved aside" : "Content record unreadable: keys not saved",
                       10000);
         psx_mod_counter_add(kept ? "content.save.recorded_aside" : "content.save.unrecorded", 1);
         return;
@@ -519,7 +622,8 @@ void content_save_record(uint32_t ra) {
     if (!e.pstat5.key.empty()) what += " pstat 5 " + e.pstat5.key + ";";
     if (!e.regs.empty()) what += " " + std::to_string(e.regs.size()) + " registrations;";
     what += " " + std::to_string(e.vars.size()) + " variables; raised of " + std::to_string(e.raised.size()) +
-            " packs; learned moves of " + std::to_string(e.moves_learned.size()) + " packs";
+            " packs; learned moves of " + std::to_string(e.moves_learned.size()) + " packs; " +
+            std::to_string(e.items.size()) + " items (" + std::to_string(carried.size()) + " carried)";
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)e.checksum);
     std::string why;
@@ -530,6 +634,9 @@ void content_save_record(uint32_t ra) {
         return;
     }
     stamp_set(card, e);  /* this game now comes from the entry just written */
+    KeptPairs pairs;     /* its carried lines follow its bag's */
+    for (size_t j = 0; j < carried.size(); ++j) pairs.emplace_back((uint32_t)(bag_lines + j), item_count(carried[j]));
+    kept_set(pairs);
     say("saved slot " + std::to_string(e.slot) + " (checksum " + cs + "):" + what + "; record " + path);
     psx_mod_counter_add("content.save.recorded", 1);
 }
@@ -591,6 +698,7 @@ void content_load_restore(uint32_t p) {
     dw_content_raised_clear();
     dw_content_learned_clear();
     stamp_clear();  /* a new game, or a save with no entry, came from no entry */
+    kept_clear();
     if (p != S0 && p != S1) return;
     const int slot = (int)psx_mod_read_word(MEMORY_CARD_SLOT);
     const uint32_t checksum = psx_mod_read_word(p + P_CHECKSUM);
@@ -699,13 +807,34 @@ void content_load_restore(uint32_t p) {
             say("WARNING: " + std::to_string(unset) + " learned moves of " + pack + " are not set: no such move in "
                 "this session; carried into the next save");
     }
+    /* Items: each line back into the payload's bag before the game copies it (after find_save hashed it). A line that
+     * cannot go in never blocks the load: it is kept, and the next save carries it (Kept). */
+    uint32_t items = 0, in_part = 0;
+    KeptPairs items_kept;
+    for (size_t i = 0; i < e->items.size(); ++i) {
+        const std::string& l = e->items[i];
+        std::string why, left;
+        if (content_items_restore(p, l, &why, &left)) {
+            ++items;
+            continue;
+        }
+        if (left != l) ++items, ++in_part;  /* a capped stack took some */
+        const std::string key = item_key(l), gone = content_items_known(key) ? "" : missing(*e, key);
+        say("WARNING: item " + l + " is not put back whole: " + (gone.empty() ? why : gone) + "; \"" + left +
+            "\" is kept for the next save");
+        items_kept.emplace_back((uint32_t)i, item_count(left));
+    }
+    if (!items_kept.empty()) psx_mod_counter_add("content.save.items_kept", (uint32_t)items_kept.size());
     stamp_set(card_now(), *e);
+    kept_set(items_kept);
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)checksum);
     say("loaded slot " + std::to_string(slot) + " (checksum " + cs +
         (from_bak ? "; its entry from the record's backup" : "") + "):" + done + " " + std::to_string(n) +
         " variables; " + std::to_string(raised) + " raised (" + std::to_string(kept) + " kept); " +
         std::to_string(learned) + " learned moves (" + std::to_string(learned_kept) + " kept); " +
+        std::to_string(items) + " items (" + std::to_string(in_part) + " in part; " +
+        std::to_string(items_kept.size()) + " lines kept); " +
         std::to_string(e->regs.size()) + " registrations keep their stand-ins until Versus mode reads "
         "them");
     psx_mod_counter_add("content.save.loaded", 1);

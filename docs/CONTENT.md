@@ -12,11 +12,12 @@ N** (the spec's order of work). Part 1, the foundation, is built: the game reads
 Digimon is given a slot, drawn, evolved into and out of, fought with and saved (the test pack below shows it end to
 end). Part 2 is built too: the evolution chart's pages with every Digimon on them, hiding a Digimon from the chart and
 the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves on
-the Tech screen). `content_check check` runs the
-game's own pack loader, so today it checks:
+the Tech screen). Part 7 Phase A is built as well: a pack can add items that load, sit in the bag with their name, icon
+and description, sell and save (Items); they cannot be used, found or bought until Phases B and C. `content_check
+check` runs the game's own pack loader, so today it checks:
 
 - which folders are packs, and each pack's budget;
-- every `pack.toml` and `digimon.toml` against the schema below: fields, types, ranges and format versions;
+- every `pack.toml`, `digimon.toml` and `item.toml` against the schema below: fields, types, ranges and format versions;
 - that no two packs share an id;
 - dependencies and their versions, and the load order;
 - that every key resolves, to stock content (read from your disc: see Tools) or to a loaded pack's;
@@ -172,20 +173,20 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
 - **Stock content has keys too:** `stock:digimon/agumon`, `stock:move/fire_tower`, `stock:model/agum`,
   `stock:texture/agumon`, `stock:voice/agumon`. A pack refers to stock and modded content the same way. The full stock
   key list is in the appendix, made by these rules from the USA disc's names.
-  - A Digimon (ids 0-179) or a move (ids 0-121) is named by its name in the game, lowercased, with every character
-    other than `a-z` and `0-9` turned into `_` (`H-Kabuterimon` is `h_kabuterimon`).
+  - A Digimon (ids 0-179), a move (ids 0-121) or an item (ids 0-127) is named by its name in the game, lowercased,
+    with every character other than `a-z` and `0-9` turned into `_` (`H-Kabuterimon` is `h_kabuterimon`).
   - A name a lower id already has gets `_<id>`: Greymon 5 is `greymon`, and the second Greymon row, 129, is
     `greymon_129`. A row with no name is `_<id>` (`stock:digimon/_114`).
   - A model is named by its MMD file's base name, from the disc's file list (Agumon's is `AGUM.MMD`, so
     `stock:model/agum`).
   - A texture or a voice is named like the Digimon it belongs to: `stock:texture/agumon` is Agumon's row of ALLTIM
     (`loadDigimonTexture` reads row `id * 9`), and `stock:voice/agumon` is the voice the game gives Agumon.
-- A few fields also take a stock id number where the game's own list has no keys yet: moves (0-121) and items (0-127).
+- A few fields also take a stock id number instead of a key: moves (0-121) and items (0-127).
   A Digimon is named only by key.
 - **Every key must resolve**, to stock content or to an entry of a pack that loads. One that does not refuses the
   content folder holding it: `my.pack/digimon/x/digimon.toml:moves[1]: unknown key 'stock:move/nope'`. A refused
   folder's own key is then gone, so a folder naming it is refused too. Loops are fine: two Digimon may name each other.
-  There are no item keys yet, so items are named by stock id.
+  A stock item (ids 0-127) is named like a move, by its name in `ITEM_PARA`: `stock:item/sm_recovery`.
 - The port's own packs use ids that begin with `dw.`: `dw.roster` when the Expanded Roster becomes a pack, and
   `dw.glade`, `dw.factory` and `dw.market` when part 8 converts them.
 
@@ -237,7 +238,8 @@ error naming the file and field (`longer than 128 bytes`), never a crash. Limits
 | a pack `id`, `name`, an entry of `load_after` | 64 |
 | `author`, a `version` range in `[[depends]]` | 128 |
 | `version` / `content_system` | 32 / 16; at most 9 digits per part of `version` (and of a range), 4 per part of `content_system` |
-| a Digimon's `name` | 19 in the game's encoding (the game's own limit; see Text) |
+| a Digimon's or an item's `name` | 19 in the game's encoding (the game's own limit; see Text) |
+| an item's `description` | 47 in the game's encoding (the 48th byte is the end mark) |
 
 The files themselves have limits too. Each limit allows its number and refuses anything more. A file over a limit
 gets one line naming it, and nothing in it is read:
@@ -646,13 +648,24 @@ field = "voice_field.vhb"
   `name` in `digimon.toml` stays the default language. One language is required and the others are optional. A future
   font pack extends what can be drawn, and the check follows the active font.
 
-## Slots — built in Part 1 (Digimon); planned (items part 7, maps part 8)
+## Slots — built in Part 1 (Digimon) and Part 7 Phase A (items); planned (maps part 8)
 
 The game numbers Digimon, items and maps with one byte. A modded Digimon is given a free number (a *slot*) only while
 the game needs it: as the partner, on a map, in a battle, or named by a script or menu. Today the free values are
 180-254, which is 75 at once. With at most a handful of Digimon alive at once, running out cannot happen in normal
 play. If it ever does, it is a loud error, never a silent reuse. Slots are the port's business: a pack never names a
 number, only keys.
+
+*Built in Part 7 Phase A (items):* a pack item takes a value of its own table, 128-254 (0xFF means none), 127 at once.
+- **When a slot is given.** When the game needs the number: `content item give` in a test build, and a save that puts
+  a pack item back in the bag. (Shop lists and drops come with Phase C.)
+- **What it holds.** The item's row in the four item tables: `ITEM_PARA` (name, price, merit price, sort, use gate,
+  droppable), its description text, its icon cell and its use handler. Every value 128-254 has a row even when nothing
+  is bound; an unbound one is an empty item that no menu offers to use.
+- **When it is given back.** At the next map load after nothing names it any more. Named means: in the bag (its
+  `size` slots), in the tamer's hand, lying on the field, in a chest, or in an open shop or Item Keeper list. Dropping
+  it from the bag, selling it or losing it frees it at the next map load. It is never freed in the middle of a scene.
+- **All 127 taken.** The 128th item is refused with an ERROR line (`content.slot.exhausted`); no row is overwritten.
 
 *Built in Part 1 (Digimon):*
 - **When a slot is given.** Today: when a pack Digimon wins an evolution decision. Maps, scripts and menus that name
@@ -682,8 +695,8 @@ number, only keys.
   `card2.content.toml`). For each save slot it names the packs and versions the save was made with, the key of every
   pack Digimon the card holds a stand-in for, and the pack variables. A save is matched to its entry by slot and by the
   checksum the game writes into the save, so copying the card and the record together keeps them together. The port
-  writes it; do not edit it. A save with no pack Digimon, no variables and nothing raised or learned that the card
-  cannot hold (below) needs no record, and none is written. Raising Panjyamon, Gigadramon or MetalEtemon with the
+  writes it; do not edit it. A save with no pack Digimon, no variables, no pack items and nothing raised or learned
+  that the card cannot hold (below) needs no record, and none is written. Raising Panjyamon, Gigadramon or MetalEtemon with the
   Expanded Roster off is such a thing, so that save writes a record even with no packs.
 - **Loading.** Each key is given a slot again (it may be another number than before; a pack never sees numbers) and
   takes its stand-in's place. The partner keeps its stats, moves and lifetime.
@@ -692,7 +705,7 @@ number, only keys.
   the game shows its "load failed" box, you are back at the card choice, a message names the pack and the key, and
   the memory card and the record are not changed. Install the pack and the save loads as before. What is safe to drop
   is decided per content type: a Battle Mode registration, Sukamon's memory or a tournament entry from a missing pack
-  keeps its stand-in and the save loads; an item may later become "unknown item"; a partner cannot.
+  keeps its stand-in and the save loads; a pack item stays in the record (below); a partner cannot.
 - **Removing a pack for good.** The saves that need it stay on the card, unloadable while the pack is gone; nothing
   deletes or changes them. To keep playing such a save without the pack, load it in the unmodded game, which plays
   the stand-in; save it there and it becomes an ordinary stock save.
@@ -728,6 +741,19 @@ number, only keys.
   <name>..."]`, one string per pack, for `<pack>:move/<name>`. A record holding one is `format = 4` (older ports read
   only records without it). Loaded without that pack, or with a version of it that no longer has that move, the save
   loads, the move stays in the record and the next save carries it, so it comes back with the pack (or the move).
+- **Pack items.** The card holds stock items only: a bag stack of a pack item is written to the card as an empty
+  slot, and the record keeps it by key, `items = ["<bag slot> <key> <count>"]`, for example `"2 dw.test:item/gem 3"`
+  (slot 0-29, count 1-99, at most 128 lines a save; a record holding one is `format = 5`, and older ports read only
+  records without it). A card played in an unmodded game simply has no pack items in it. Loading, each line goes back
+  into the bag: onto the stack of that item if the bag has one (99 at most), else into the same slot if it is free,
+  else into the first free one. A line that cannot go in does not stop the load: a pack that is not installed, a full bag, or the
+  part of a stack past 99 stays in the record, the log says so, and the next save carries it, so it comes back with
+  the pack or when there is room. If a save would pass 128 lines, the oldest carried lines are dropped, with an ERROR
+  line (`content.save.items_over_limit`). A pack item that no pack binds at the moment of the save is lost with an
+  ERROR line (`content.save.item_unbound`); that does not happen in normal play. If the record cannot be read, the
+  save's side file (above) takes the item lines the game was holding for it, read from the record's backup or from
+  the other card's record; when neither can be read the log says how many lines are not in it and to keep the old
+  record, and `content.save.items_lost` counts them.
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each
@@ -778,6 +804,77 @@ machine. Everything content can do is done by the port's own reviewed C code.
 Both players must run the same pack set. The pack folder's fingerprint (above) is part of what the two games compare.
 Netplay is not enabled in this build, so it has not been run with packs.
 
+## Items — built in Part 7 Phase A
+
+A pack adds an item with a folder `items/<name>/` holding `item.toml` and its icon. The folder name is the key's last
+part (`my.pack:item/gem`; the rules are under Keys, and an item folder counts toward the pack's 256 content folders,
+shared with Digimon and moves). Phase A makes the item *exist*: it loads, takes a slot, shows in the bag with its name,
+icon and description, sells at the shop and is saved. It cannot be used, found or bought yet (below).
+
+`items/gem/item.toml` (the test pack's gem, `packs/dw.test/items/gem/`, is a real one):
+
+```toml
+# dw.test:item/gem -- the test pack's item. It holds no game data: its icon is a synthetic 16 x 16 TIM.
+format = 1
+name = "Test Gem"                 # at most 19 bytes and 96 px
+description = "A gem the tests give."   # at most 47 bytes and 244 px
+price = 100
+merit_price = 0
+use = "field"
+droppable = true
+sort = "misc"
+icon = "icon.tim"
+```
+
+| Field | Value | What it does |
+|---|---|---|
+| `format` | `1` | The file's format. |
+| `name` | 1-19 bytes in the game's encoding, at most 96 px wide | Drawn in the bag, the lists and the boxes. |
+| `description` | 1-47 bytes, at most 244 px wide | The line under the bag. |
+| `price` | 0-999999 | What the shop pays you for it, half of it (as for a stock item: `amount * (price >> 1)`). Buying comes with Phase C. |
+| `merit_price` | 0-65535 | Its price in merit points (the merit shop; Phase C). |
+| `use` | `field`, `battle`, `both` or `none` | Where it can be used. **Phase A: nothing uses it.** Any value but `none` loads with the warning `use: applied in Part 7 Phase B; until then it cannot be used`. |
+| `droppable` | true or false | False: the shop will not buy it. |
+| `sort` | `heal`, `cure`, `food`, `disk`, `evolution` or `misc` | Its group when the bag sorts. **`food` sorts as `misc`**, with a warning, until fishing can take a pack item as bait (Phase B). |
+| `icon` | a `.tim` file in the folder | A 16 x 16 pixel, 4-bit TIM with one row of 16 colours. Anything else refuses the item and says why. |
+| `[[effect]]` | at most 16 tables, any fields | What using it will do. **Read and not applied yet**: loads with the warning `effects: not applied yet (Part 7 Phase B)`. |
+
+The name and the description are checked in pixels as well as bytes: the game's font is not fixed-width (`WWWWWWWW` is
+96 px, an `i` is 4), and a longer text would run out of its box. The message says `97 px wide in the game's font; at
+most 96`. Text is UTF-8, converted by the rules under Text.
+
+`sold_at` is reserved: the shops get keys in Phase C, and until then a file naming it is refused (`sold_at: unknown
+key`). An `[override]` of an item, stock or pack, is refused too (`item content cannot be overridden yet (Part 7
+Phase B)`).
+
+**The use gate and effects.** Whatever `use` says, a pack item's use gate in the game's table is "none", so the bag and
+the battle menu never offer it, and Double Floppy's own handler, which every pack row points at, is claimed by the port
+for any id of 128 or more: it does nothing but log `used <key>: effects come with Part 7 Phase B`, once a key. No path
+eats a pack item or heals with Double Floppy's body. Phase B lifts both.
+
+**Where a pack item can be.** Anywhere the game keeps an item id: the bag, the hand, the field, chests. In Phase A only
+the test build's give verb (below) and a loaded save put one there, and the game's own paths are kept away from it:
+- **The Item Keeper** does not take it: its entry in the bag's pane has no "move" flag (his 128 counters have no room for
+  it).
+- **The shops** cannot reach it but the sell list: Mojyamon's list, the shop triggers and the buy list never name a pack
+  item. Selling pays `price / 2` and writes no trigger.
+- **Recycling.** The recycle shop destroys an item lost on defeat, as for a stock one.
+
+**Keys.** `drop_item` and `raise.favorite_food` of a Digimon accept an item key. A `stock:item/<name>` key is its id
+(`stock:item/sm_recovery` is 0). A pack item key loads and is written as "none" until Phase C, and the loader says so
+(`drop_item (a pack item: Part 7 Phase C)`).
+
+**Test builds** (`DW_TEST_HOOKS`; DEVELOPING.md): `content item give <key> <count 1-99>` binds the item and puts it in the
+bag by the game's own rule (an existing stack grows to 99; else the first free slot below the bag's size), and answers
+` -> <value> in bag slot <slot>, <amount>` or ` refused: <why>`, through `content slot log`. `content item icon
+<key|stock>` loads the icon into the cell the port draws icons through (below), for the test that compares it with a
+stock item's drawing. Neither exists in a release.
+
+**Icons.** There is no free video memory for 127 icons, so a pack icon is drawn by borrowing, for the one primitive
+that draws it, the cell and colour row of a stock icon (Giga Hand's), and putting the stock pixels back right after.
+A frame draws 64 pack icons; more are left out (a transparent cell, logged once). docs/GAME.md 17.2 has the survey and
+INTERNALS.md 3.6 the mechanism.
+
 ## The game interface and events — planned, parts 7-8
 
 Everything content can *do* will go through one versioned interface in the port's C code: give and take items, change
@@ -787,10 +884,11 @@ talking to a character, a battle ending, an evolution, a day passing, an item us
 the map script language (part 8) are its first users. Any later scripting language would sit on this same interface,
 sandboxed.
 
-## Items and maps — planned, parts 7 and 8
+## Items and maps — planned
 
-- **Items (part 7):** `items/<name>/item.toml` (name, description, price, colour, whether it can be dropped, what it
-  does from a vocabulary of effects) and its icon. Item numbers 128-254 are slots.
+- **Items (part 7, Phases B and C):** Phase B gives items their effects (`use` and `[[effect]]` applied, a food sort that
+  fishing can take as bait) and allows overrides of items. Phase C puts them in the world: shop keys and `sold_at`,
+  the merit shop, drops by key, and a pack item named by `drop_item` and `favorite_food`.
 - **Maps (part 8):** `maps/<name>/` with the built map files and `map.toml` (entrances and exits, music, characters,
   chests and shops by key, save rule). The glade, the factory and the Black Market become map packs.
 
@@ -804,17 +902,20 @@ sandboxed.
   `content_check` (in the repo, `build-debug/../disc/`) when that file exists. With no disc it uses the USA name list
   committed in `content/content_stock_names.inc` (the appendix), and says
   `using the committed USA name list (no disc)` on the error stream and in the report.
-- `content_check schema <type>`: the JSON Schema for `pack` or `digimon`.
-- `content_check new <folder> <pack-id>`: a template pack with one complete Digimon.
+- `content_check schema <type>`: the JSON Schema for `pack`, `digimon` or `item`.
+- `content_check new <folder> <pack-id>`: a template pack with one complete Digimon and one item.
 - `content_check stock-keys [--disc <image.bin>]`: prints every stock key, from the disc or the committed list as
-  above: the appendix below, word for word. `tools/gen_stock_keys.py` refreshes the committed list from a disc.
+  above: the appendix below, word for word (Digimon, moves, items and models). `tools/gen_stock_keys.py` refreshes the
+  committed list from a disc.
+- `tools/verify_items.py` runs items in the game (the bag, the shop, the Item Keeper, icons, saves); it needs a
+  debug build with `DW_TEST_HOOKS` (DEVELOPING.md) and is how the Items section was checked.
 - **The mod report** in the game lists every pack, its contents, overrides and conflicts, and what was refused and why.
   It is readable from the launcher's log and the debug harness.
 - Hot reload while the game runs is not built. Nothing here rules it out: everything is rebuilt from files.
 
 ## The example pack
 
-`content_check new <folder> example` writes exactly these two files.
+`content_check new <folder> example` writes exactly these three files, and the item's icon.
 
 `example/pack.toml`:
 
@@ -923,6 +1024,23 @@ brains = 100
 [chart]
 icon = "stock:texture/agumon" # a .tim file in this folder, or a stock Digimon's chart icon (stock 1-61)
 hidden = false                # true: left off the evolution chart
+```
+
+`example/items/example/item.toml`, with `icon.tim` beside it (a made-up 16 x 16 tile, no game data):
+
+```toml
+# One item. The folder name is its key: example:item/example
+# docs/CONTENT.md explains every field.
+format = 1
+
+name = "Example Gem"                          # at most 19 bytes and 96 px in the game's font
+description = "An item of the example pack."  # at most 47 bytes and 244 px
+price = 100                                   # at a shop; 0 to 999999
+merit_price = 0                               # in merit points; 0 to 65535
+use = "none"                                  # field, battle, both or none; used from Part 7 Phase B
+droppable = true                              # false: it cannot be thrown away
+sort = "misc"                                 # heal, cure, food, disk, evolution or misc
+icon = "icon.tim"                             # a 16 x 16 4-bit TIM with one 16-colour CLUT row
 ```
 
 ### A Digimon with a model of its own — built in Part 3
@@ -1428,6 +1546,139 @@ the voice the game gives it.
 | 119 | `stock:move/bubble_119` |
 | 120 | `stock:move/bubble_120` |
 | 121 | `stock:move/_121` |
+
+### Items
+
+| Id | Key |
+|---|---|
+| 0 | `stock:item/sm_recovery` |
+| 1 | `stock:item/med_recovery` |
+| 2 | `stock:item/lrg_recovery` |
+| 3 | `stock:item/sup_recovery` |
+| 4 | `stock:item/mp_floppy` |
+| 5 | `stock:item/medium_mp` |
+| 6 | `stock:item/large_mp` |
+| 7 | `stock:item/double_flop` |
+| 8 | `stock:item/various` |
+| 9 | `stock:item/omnipotent` |
+| 10 | `stock:item/protection` |
+| 11 | `stock:item/restore` |
+| 12 | `stock:item/sup_restore` |
+| 13 | `stock:item/bandage` |
+| 14 | `stock:item/medicine` |
+| 15 | `stock:item/off__disk` |
+| 16 | `stock:item/def__disk` |
+| 17 | `stock:item/hispeed_dsk` |
+| 18 | `stock:item/omni_disk` |
+| 19 | `stock:item/s_off_disk` |
+| 20 | `stock:item/s_def_disk` |
+| 21 | `stock:item/s_speed_disk` |
+| 22 | `stock:item/auto_pilot` |
+| 23 | `stock:item/off__chip` |
+| 24 | `stock:item/def__chip` |
+| 25 | `stock:item/brain_chip` |
+| 26 | `stock:item/quick_chip` |
+| 27 | `stock:item/hp_chip` |
+| 28 | `stock:item/mp_chip` |
+| 29 | `stock:item/dv_chip_a` |
+| 30 | `stock:item/dv_chip_d` |
+| 31 | `stock:item/dv_chip_e` |
+| 32 | `stock:item/port__potty` |
+| 33 | `stock:item/trn__manual` |
+| 34 | `stock:item/rest_pillow` |
+| 35 | `stock:item/enemy_repel` |
+| 36 | `stock:item/enemy_bell` |
+| 37 | `stock:item/health_shoe` |
+| 38 | `stock:item/meat` |
+| 39 | `stock:item/giant_meat` |
+| 40 | `stock:item/sirloin` |
+| 41 | `stock:item/supercarrot` |
+| 42 | `stock:item/hawk_radish` |
+| 43 | `stock:item/spiny_green` |
+| 44 | `stock:item/digimushrm` |
+| 45 | `stock:item/ice_mushrm` |
+| 46 | `stock:item/deluxmushrm` |
+| 47 | `stock:item/digipine` |
+| 48 | `stock:item/blue_apple` |
+| 49 | `stock:item/red_berry` |
+| 50 | `stock:item/gold_acorn` |
+| 51 | `stock:item/big_berry` |
+| 52 | `stock:item/sweet_nut` |
+| 53 | `stock:item/super_veggy` |
+| 54 | `stock:item/pricklypear` |
+| 55 | `stock:item/orange_bana` |
+| 56 | `stock:item/power_fruit` |
+| 57 | `stock:item/power_ice` |
+| 58 | `stock:item/speed_leaf` |
+| 59 | `stock:item/sage_fruit` |
+| 60 | `stock:item/muscle_yam` |
+| 61 | `stock:item/calm_berry` |
+| 62 | `stock:item/digianchovy` |
+| 63 | `stock:item/digisnapper` |
+| 64 | `stock:item/digitrout` |
+| 65 | `stock:item/black_trout` |
+| 66 | `stock:item/digicatfish` |
+| 67 | `stock:item/digiseabass` |
+| 68 | `stock:item/moldy_meat` |
+| 69 | `stock:item/happymushrm` |
+| 70 | `stock:item/chain_melon` |
+| 71 | `stock:item/grey_claws` |
+| 72 | `stock:item/fireball` |
+| 73 | `stock:item/flamingwing` |
+| 74 | `stock:item/iron_hoof` |
+| 75 | `stock:item/mono_stone` |
+| 76 | `stock:item/steel_drill` |
+| 77 | `stock:item/white_fang` |
+| 78 | `stock:item/black_wing` |
+| 79 | `stock:item/spike_club` |
+| 80 | `stock:item/flamingmane` |
+| 81 | `stock:item/white_wing` |
+| 82 | `stock:item/torn_tatter` |
+| 83 | `stock:item/electo_ring` |
+| 84 | `stock:item/rainbowhorn` |
+| 85 | `stock:item/rooster` |
+| 86 | `stock:item/unihorn` |
+| 87 | `stock:item/horn_helmet` |
+| 88 | `stock:item/scissor_jaw` |
+| 89 | `stock:item/fertilizer` |
+| 90 | `stock:item/koga_laws` |
+| 91 | `stock:item/waterbottle` |
+| 92 | `stock:item/north_star` |
+| 93 | `stock:item/red_shell` |
+| 94 | `stock:item/hard_scale` |
+| 95 | `stock:item/bluecrystal` |
+| 96 | `stock:item/ice_crystal` |
+| 97 | `stock:item/hair_grower` |
+| 98 | `stock:item/sunglasses` |
+| 99 | `stock:item/metal_part` |
+| 100 | `stock:item/fatal_bone` |
+| 101 | `stock:item/cyber_part` |
+| 102 | `stock:item/mega_hand` |
+| 103 | `stock:item/silver_ball` |
+| 104 | `stock:item/metal_armor` |
+| 105 | `stock:item/chainsaw` |
+| 106 | `stock:item/small_spear` |
+| 107 | `stock:item/x_bandage` |
+| 108 | `stock:item/ray_gun` |
+| 109 | `stock:item/gold_banana` |
+| 110 | `stock:item/mysty_egg` |
+| 111 | `stock:item/red_ruby` |
+| 112 | `stock:item/beetlepearl` |
+| 113 | `stock:item/coral_charm` |
+| 114 | `stock:item/moon_mirror` |
+| 115 | `stock:item/blue_flute` |
+| 116 | `stock:item/old_fishrod` |
+| 117 | `stock:item/amazing_rod` |
+| 118 | `stock:item/leomonstone` |
+| 119 | `stock:item/mansion_key` |
+| 120 | `stock:item/gear` |
+| 121 | `stock:item/rain_plant` |
+| 122 | `stock:item/steak` |
+| 123 | `stock:item/frig_key` |
+| 124 | `stock:item/as_decoder` |
+| 125 | `stock:item/giga_hand` |
+| 126 | `stock:item/noble_mane` |
+| 127 | `stock:item/metalbanana` |
 
 ### Models
 

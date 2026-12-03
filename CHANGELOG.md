@@ -25,6 +25,16 @@ Roster or the 1.5 Digimon toggle on, and savestates made in the 1.5 edition itse
 mod settings, so they no longer
 appear. Saves on your memory cards are not affected.
 
+**New: content packs can add items (the first step).** A pack's `items/<name>/item.toml` and a 16 x 16 icon
+now make an item that exists in the game: it shows in the bag with its name, icon and description, the shop buys it
+back, and it is saved. A memory card still holds only the game's own items, so a stack of pack items is written to the card as an
+empty slot and kept in the content record beside it (a new `items` line), and comes back when the save loads, or later
+if its pack or room in the bag was missing. The Item Keeper will not take one. A pack item cannot be used, found or
+bought yet: using, effects, shops and drops come next. The item tables moved into the content area, so every part
+of the game that reads them was checked, the way the Digimon tables were. `docs/CONTENT.md` has the file format.
+Save states made before this update are not offered, because the content system's core and its graphics memory
+changed; memory cards are not affected.
+
 **New: Digimon World 1.5's Digimon in the original game.** Tick **"1.5 Digimon (built
 from your disc)"** in the launcher (Roster) and its 42 new Digimon join the original
 game as a content pack, beside the Expanded Roster and every other pack. The pack is

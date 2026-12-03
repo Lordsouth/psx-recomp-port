@@ -26,7 +26,7 @@ CHECK = os.path.join(BIN, "content_check" + EXE)
 CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
 # content_check reads stock names from this disc (../disc/ from its folder), or the committed list without it
 DISC = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
-RECORD_CAP = 48 * 1024 * 1024  # CONTENT_RECORD_MAX_BYTES
+RECORD_CAP = 52 * 1024 * 1024  # CONTENT_RECORD_MAX_BYTES
 
 # A model file with neither skeleton nor effect_type: two warnings, in this order (content_registry.cpp check_asset).
 def model_warns(where, rel):
@@ -593,6 +593,15 @@ class Loader(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertEqual([line.split(": ")[0] for line in out], ["e/digimon/a/digimon.toml:evolution." + field], out)
 
+    def test_drop_item_stock_item_key(self):
+        _, out, _ = run(CHECK, "stock-keys")
+        key = re.search(r"\| 0 \| `(stock:item/[a-z0-9_]+)` \|", chr(10).join(out)).group(1)
+        code, out, _ = load({"i": (pack_toml("i"), {"a": digimon(drop_item='"%s"' % key,
+                                                                 favorite_food='"%s"' % key)})})
+        self.assertEqual((code, out), (0, []))
+        code, out, _ = load({"i": (pack_toml("i"), {"a": digimon(drop_item='"stock:item/nope"')})})
+        self.assertEqual(out, ["i/digimon/a/digimon.toml:drop_item: unknown key 'stock:item/nope'"])
+
     def test_unknown_stock_asset(self):
         code, out, _ = load({"s": (pack_toml("s"), {"a": digimon(model='"stock:model/nope"',
                                                                  texture='"stock:texture/nope"')})})
@@ -795,9 +804,21 @@ class StockKeys(unittest.TestCase):
                      "| 48 | `stock:move/dynamite_kick_48` |"):
             self.assertIn(line, out)
         keys = re.findall(r"`(stock:[a-z]+/[a-z0-9_]+)`", "\n".join(out))
-        self.assertEqual(len(keys), 180 + 122 + 178)
+        self.assertEqual(len(keys), 180 + 122 + 128 + 178)
         self.assertEqual(len(keys), len(set(keys)))
         self.assertIn("stock:model/agum", keys)
+
+    def test_item_keys(self):
+        # the 128 stock items are keyed like moves, from the committed list, from the disc and by the generator
+        def rows(out):
+            text = chr(10).join(out)
+            self.assertIn("### Items", text)
+            return re.findall(r"(?m)^\| (\d+) \| `(stock:item/[a-z0-9_]+)` \|$", text.split("### Items")[1].split("###")[0])
+        committed = rows(run(CHECK, "stock-keys")[1])
+        self.assertEqual([int(i) for i, _ in committed], list(range(128)))
+        self.assertEqual(len({k for _, k in committed}), 128)
+        if os.path.isfile(DISC):
+            self.assertEqual(rows(run(CHECK, "stock-keys", "--disc", DISC)[1]), committed)
 
     def test_appendix_is_generated(self):
         code, out, _ = run(CHECK, "stock-keys")
@@ -863,8 +884,8 @@ def record_text(entries):
     t = ("# The content record of the memory card beside it, written by the port (docs/CONTENT.md, Saves).\n"
          "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
          "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\nformat = %d\n"
-         % (4 if any(e.get("moves_learned") for e in entries) else 3 if any(e.get("raised") for e in entries)
-            else 2))
+         % (5 if any(e.get("items") for e in entries) else 4 if any(e.get("moves_learned") for e in entries)
+            else 3 if any(e.get("raised") for e in entries) else 2))
     for e in entries:
         t += "\n[[save]]\nslot = %d\nchecksum = %d\npayload = \"%08x\"\n" % (e["slot"], e["checksum"], e["payload"])
         t += "packs = [%s]\n" % ", ".join(q(p) for p in e["packs"])
@@ -882,6 +903,8 @@ def record_text(entries):
             t += "raised = [%s]\n" % ", ".join(q(k) for k in e["raised"])
         if e.get("moves_learned"):
             t += "moves_learned = [%s]\n" % ", ".join(q(k) for k in e["moves_learned"])
+        if e.get("items"):
+            t += "items = [%s]\n" % ", ".join(q(k) for k in e["items"])
     return t
 
 
@@ -905,12 +928,14 @@ class Record(unittest.TestCase):
         versions, 128-character keys, 40 registrations, 128 variables with 64-character pack ids and 24-character
         names, the largest values, and every entry a launch can load raised or learned. A pack folder is one Digimon
         or one move, so the registry's maximum (64 packs of 256 folders) is shared by the two lists: the most bytes
-        are every pack in both, 255 Digimon and one move each, 48-character names, and the three stock Digimon."""
+        are every pack in both, 255 Digimon and one move each, 48-character names, and the three stock Digimon. Each
+        entry also holds CONTENT_RECORD_ITEMS_MAX (128) item lines of 128-character keys, two-digit slots and 99."""
         pid = lambda i: ("p%02d." % i + "x" * 64)[:64]
         key = lambda i: (pid(i % 64) + ":digimon/" + "k%03d" % i + "y" * 128)[:128]
         raised = ["%s %s" % (pid(p), " ".join(("n%03d" % n + "z" * 48)[:48] for n in range(255))) for p in range(64)]
         raised.append("stock gigadramon metaletemon panjyamon")
         learned = ["%s %s" % (pid(p), ("m255" + "z" * 48)[:48]) for p in range(64)]
+        items = ["%d %s 99" % (10 + n % 20, (pid(n % 64) + ":item/" + "i%03d" % n + "w" * 128)[:128]) for n in range(128)]
         out = []
         for slot in range(15):
             for gen in range(4):
@@ -921,7 +946,7 @@ class Record(unittest.TestCase):
                     pstat4=dict(key=key(2), stand_in=61), pstat5=dict(key=key(3), stand_in=3),
                     regs=[(i, key(i + 4), 255, "2e3dff", 0xFFFFFFFF - i) for i in range(40)],
                     vars=["%s %s %d" % (pid(i % 64), ("v%03d" % i + "z" * 24)[:24], -2147483648) for i in range(128)],
-                    raised=raised, moves_learned=learned))
+                    raised=raised, moves_learned=learned, items=items))
         return out
 
     def test_worst_full_card_round_trips(self):
@@ -930,7 +955,7 @@ class Record(unittest.TestCase):
         print("\nworst full card record: %d bytes, read and written in %.2f s" % (len(text.encode()), took))
         self.assertEqual((code, out), (0, ["entries 60"]))
         self.assertEqual(back, text)                         # every field kept, byte for byte
-        self.assertLess(len(text.encode()), 48 * 1024 * 1024)  # CONTENT_RECORD_MAX_BYTES
+        self.assertLess(len(text.encode()), RECORD_CAP)
 
     def test_small_record_round_trips(self):
         e = dict(slot=0, checksum=103672, payload=0x1234abcd, packs=["dw.test 1.0.0"],
@@ -996,13 +1021,40 @@ class Record(unittest.TestCase):
             self.assertIn('slot = 1\nchecksum = 9\npayload = "0000000f"\npacks = []\n'
                           'moves_learned = ["dw.gone fire_ball"]\n', read(rec))
 
+    def test_items_round_trip(self):
+        """An entry's pack items, one "<bag slot> <key> <count>" line a stack, read and are written back as they were,
+        format 5; with none the record stays format 4, 3 or 2, so older ports read it. An entry holding only items is an
+        entry."""
+        e = dict(slot=0, checksum=103672, payload=0x1234abcd, packs=["dw.test 1.0.0"], raised=["dw.test tester"],
+                 moves_learned=["dw.test zap"], items=["2 dw.test:item/gem 3", "29 dw.gone:item/rock 99"])
+        text = record_text([e])
+        self.assertIn("format = 5\n", text)
+        self.assertIn('items = ["2 dw.test:item/gem 3", "29 dw.gone:item/rock 99"]\n', text)
+        self.assertEqual(self.roundtrip(text)[:3], (0, ["entries 1"], text))
+        self.assertIn("format = 4\n", record_text([dict(e, items=[])]))
+        self.assertIn("format = 3\n", record_text([dict(e, items=[], moves_learned=[])]))
+        self.assertIn("format = 2\n", record_text([dict(e, items=[], moves_learned=[], raised=[])]))
+        only = dict(slot=1, checksum=9, payload=0xf, packs=[], items=["0 dw.gone:item/rock 1"])
+        self.assertEqual(self.roundtrip(record_text([only]))[:3], (0, ["entries 1"], record_text([only])))
+        many = dict(only, items=["%d dw.test:item/g%d 1" % (n % 30, n) for n in range(129)])   # past 128 lines
+        code, out, back, _ = self.roundtrip(record_text([many]))
+        self.assertEqual((code, back), (1, None))
+        self.assertTrue(out[0].startswith("unreadable: "), out)
+
     def test_unreadable_records_are_refused_whole(self):
         good = record_text(self.worst_card()[:2])
         m = ("m255" + "z" * 48)[:48]
         cases = {
             "not TOML": "this is [not toml\n",
-            "an older format": good.replace("format = 4", "format = 1"),
-            "a newer format": good.replace("format = 4", "format = 5"),
+            "an older format": good.replace("format = 5", "format = 1"),
+            "a newer format": good.replace("format = 5", "format = 6"),
+            "an item slot past 29": good.replace('items = ["10 ', 'items = ["30 ', 1),
+            "an item count of 0": good.replace(' 99", ', ' 0", ', 1),
+            "an item count of 100": good.replace(' 99", ', ' 100", ', 1),
+            "an item line with no count": good.replace(' 99", ', '", ', 1),
+            "an item line with more": good.replace(' 99", ', ' 99 1", ', 1),
+            "a key that is not an item's": good.replace(':item/i000', ':move/i000', 1),
+            "an item key past 128 characters": good.replace(':item/i000', ':item/i000w', 1),
             "a learned pack with no name": good.replace(" " + m + '"', '"', 1),
             "a learned name that is not a name": good.replace(" " + m, " " + m[:-1] + "-", 1),
             "a learned pack that is not a pack": good.replace('moves_learned = ["', 'moves_learned = ["Bad.Pack x", "', 1),
@@ -1011,7 +1063,7 @@ class Record(unittest.TestCase):
             "an entry with no payload": good.replace('payload = "80000000"\n', "", 1),
             "a bad registration": good.replace("2e3dff", "2e3d", 1),
             "a slot past 14": good.replace("slot = 0\n", "slot = 15\n", 1),
-            "past the byte cap": good + "#" * (48 * 1024 * 1024),
+            "past the byte cap": good + "#" * RECORD_CAP,
         }
         for what, text in cases.items():
             code, out, back, _ = self.roundtrip(text)
@@ -2242,6 +2294,14 @@ class Schema(unittest.TestCase):
             self.assertIn(name, doc["properties"])
         self.assertFalse(doc["additionalProperties"])
 
+    def test_item_schema(self):
+        code, out, err = run(CHECK, "schema", "item")
+        self.assertEqual(code, 0, err)
+        doc = json.loads("\n".join(out))
+        self.assertEqual(set(doc["required"]), {"format", "name", "description", "price", "merit_price", "use",
+                                                "droppable", "sort", "icon"})
+        self.assertFalse(doc["additionalProperties"])
+
     def test_pack_schema(self):
         code, out, err = run(CHECK, "schema", "pack")
         self.assertEqual(code, 0, err)
@@ -2258,14 +2318,17 @@ class Template(unittest.TestCase):
             code, out, err = run(CHECK, "check", tmp)
             self.assertEqual(code, 0, out + [err])
             good = os.path.join(FIX, "good", "example")
-            for rel in ("pack.toml", os.path.join("digimon", "example", "digimon.toml")):
+            for rel in ("pack.toml", os.path.join("digimon", "example", "digimon.toml"),
+                        os.path.join("items", "example", "item.toml")):
                 self.assertTrue(filecmp.cmp(os.path.join(pack, rel), os.path.join(good, rel), shallow=False), rel)
                 self.assertIn(read(os.path.join(pack, rel)), read(os.path.join(ROOT, "docs", "CONTENT.md")), "docs/CONTENT.md must show %s exactly as content_check new writes it" % rel)
+            rel = os.path.join("items", "example", "icon.tim")
+            self.assertTrue(filecmp.cmp(os.path.join(pack, rel), os.path.join(good, rel), shallow=False), rel)
 
     def test_test_pack_is_the_worked_example(self):
         """docs/CONTENT.md shows packs/dw.test word for word, and the pack loads with no problem."""
         doc = read(os.path.join(ROOT, "docs", "CONTENT.md"))
-        for rel in ("pack.toml", os.path.join("digimon", "tester", "digimon.toml")):
+        for rel in ("pack.toml", os.path.join("digimon", "tester", "digimon.toml"), os.path.join("items", "gem", "item.toml")):
             self.assertIn(read(os.path.join(ROOT, "packs", "dw.test", rel)), doc,
                           "docs/CONTENT.md must show packs/dw.test/%s exactly" % rel)
         code, out, err = run(CHECK, "check", os.path.join(ROOT, "packs"))
@@ -2421,6 +2484,107 @@ class Egg(unittest.TestCase):
     def test_egg_icon_missing_file_refused(self):
         self.assertEqual(self.looks('egg = { icon = "i.tim" }', {}),
                          (1, [self.WHERE + "egg.icon: 'i.tim' is not in this folder"]))
+
+
+class Items(unittest.TestCase):
+    """The item content type (docs/CONTENT.md, "Items"): text within the font's pixels, a 16 x 16 icon, the Phase A
+    warnings, and no overrides."""
+    GEM = os.path.join(ROOT, "packs", "dw.test", "items", "gem")
+    W = "x/items/a/item.toml:"
+
+    @staticmethod
+    def item(**edits):
+        fields = dict(name='"Test Gem"', description='"A gem the tests give."', price="100", merit_price="0",
+                      use='"none"', droppable="true", sort='"misc"', icon='"icon.tim"')
+        fields.update(edits)
+        return "format = 1\n" + "".join("%s = %s\n" % kv for kv in fields.items())
+
+    def check(self, text, icon=None, extra=""):
+        """Check a pack x holding one item folder a: text (plus extra lines after it) and its icon file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, "x", "items", "a")
+            os.makedirs(folder)
+            with open(os.path.join(tmp, "x", "pack.toml"), "w", newline="\n") as f:
+                f.write(pack_toml("x"))
+            with open(os.path.join(folder, "item.toml"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text + extra)
+            with open(os.path.join(folder, "icon.tim"), "wb") as f:
+                f.write(icon_tim() if icon is None else icon)
+            return run(CHECK, "check", tmp)
+
+    def test_item_loads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(self.GEM, os.path.join(tmp, "x", "items", "gem"))
+            with open(os.path.join(tmp, "x", "pack.toml"), "w", newline="\n") as f:
+                f.write(pack_toml("x"))
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(code, 0, out + [err])
+        self.assertEqual(out, ["warning: x/items/gem/item.toml: use: applied in Part 7 Phase B; until then it "
+                               "cannot be used"])
+        self.assertIn("x:item/gem", err)
+
+    def test_item_text_limits(self):
+        for what, edit, expect in (
+                ("name 96 px", dict(name='"WWWWWWWW"'), None),
+                ("name 97 px", dict(name='"WWWWWWWa."'), "name: 97 px wide in the game's font; at most 96"),
+                ("name apostrophe", dict(name='"iiiiiiiiiiiiiiiiiii\'"'),
+                 "name: longer than 19 bytes in the game's text"),
+                ("description 244 px", dict(description='"WWWWWWWWWWWWWWWWWWWWi"'), None),
+                ("description 245 px", dict(description='"WWWWWWWWWWWWWWWWWWWW."'),
+                 "description: 245 px wide in the game's font; at most 244"),
+                ("description 48 bytes", dict(description='"' + "i" * 48 + '"'),
+                 "description: longer than 47 bytes in the game's text")):
+            code, out, err = self.check(self.item(**edit))
+            if expect is None:
+                self.assertEqual((code, out), (0, []), what)
+            else:
+                self.assertEqual((code, out), (1, [self.W + expect]), what)
+
+    def test_item_icon_checked(self):
+        why = "'icon.tim' is not an item icon (a 16 x 16 4-bit TIM with one 16-colour CLUT row): "
+        for icon, reason in ((icon_tim(clut_rows=2), "its CLUT is not one row of 16 colours"),
+                             (icon_tim(w=8, h=32), "its image is not 16 x 16 pixels"),
+                             (icon_tim()[:100], "the file ends inside its image")):
+            code, out, err = self.check(self.item(), icon=icon)
+            self.assertEqual((code, out), (1, [self.W + "icon: " + why + reason]))
+
+    def test_item_override_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(self.GEM, os.path.join(tmp, "x", "items", "gem"))
+            with open(os.path.join(tmp, "x", "pack.toml"), "w", newline="\n") as f:
+                f.write(pack_toml("x", '[override."x:item/gem"]\nprice = 1\n[override."stock:item/anything"]\n'
+                                       'price = 1\n'))
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(code, 1)
+        self.assertEqual([l for l in out if not l.startswith("warning:")],
+                         ['x/pack.toml:override."stock:item/anything": item content cannot be overridden yet '
+                          '(Part 7 Phase B)',
+                          'x/pack.toml:override."x:item/gem": item content cannot be overridden yet (Part 7 Phase B)'])
+
+    def test_item_warnings(self):
+        code, out, err = self.check(self.item(sort='"food"'), extra="[[effect]]\nkind = \"heal\"\n")
+        self.assertEqual((code, out), (0, [
+            "warning: " + self.W + "sort: sorted as misc until fishing handles pack bait, Part 7 Phase B",
+            "warning: x/items/a/item.toml: effects: not applied yet (Part 7 Phase B)"]))
+        code, out, err = self.check(self.item(use='"both"'), extra="")
+        self.assertEqual((code, out), (0, ["warning: x/items/a/item.toml: use: applied in Part 7 Phase B; until then "
+                                           "it cannot be used"]))
+        code, out, err = self.check(self.item(), extra="".join("[[effect]]\nn = %d\n" % i for i in range(17)))
+        self.assertEqual((code, out), (1, [self.W + "effect: at most 16 entries (has 17)"]))
+
+    def test_item_sold_at_refused(self):
+        code, out, err = self.check(self.item(sold_at='"stock:shop/x"'))
+        self.assertEqual((code, out), (1, [self.W + "sold_at: unknown key"]))
+
+    def test_items_count_toward_folder_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"many": (pack_toml("many"), {"d%d" % i: "format = 1\n" for i in range(200)})})
+            for i in range(57):
+                os.makedirs(os.path.join(tmp, "many", "items", "i%d" % i))
+                with open(os.path.join(tmp, "many", "items", "i%d" % i, "item.toml"), "w", newline="\n") as f:
+                    f.write("format = 1\n")
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(out, ["many: more than 256 content folders (has 257); nothing in it is read"])
 
 
 class VoiceField(unittest.TestCase):

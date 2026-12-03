@@ -125,11 +125,13 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
                     "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
                     "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\n"
                     "format = ";
-    /* The oldest format that holds what is there, so older ports read it: 4 with learned moves, 3 with raised. */
+    /* The oldest format that holds what is there, so older ports read it: 5 with items, 4 with learned moves, 3 with
+     * raised. */
     const auto any = [&](std::vector<std::string> RecordEntry::*f) {
         return std::any_of(entries.begin(), entries.end(), [&](const RecordEntry& e) { return !(e.*f).empty(); });
     };
-    t += std::to_string(any(&RecordEntry::moves_learned) ? 4 : any(&RecordEntry::raised) ? 3 : 2) + "\n";
+    t += std::to_string(any(&RecordEntry::items) ? 5 : any(&RecordEntry::moves_learned) ? 4
+                        : any(&RecordEntry::raised) ? 3 : 2) + "\n";
     for (const RecordEntry& e : entries) {
         t += "\n[[save]]\nslot = " + std::to_string(e.slot) + "\nchecksum = " + std::to_string(e.checksum) +
              "\npayload = \"" + hex8(e.payload) + "\"\n";
@@ -145,6 +147,7 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
         if (!e.vars.empty()) t += list_text("vars", e.vars);
         if (!e.raised.empty()) t += list_text("raised", e.raised);
         if (!e.moves_learned.empty()) t += list_text("moves_learned", e.moves_learned);
+        if (!e.items.empty()) t += list_text("items", e.items);
     }
     return t;
 }
@@ -156,7 +159,7 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
         std::vector<RecordEntry> got;
         const Table& t = root.as_table();
         const long long format = whole(need(t, "format"), "format", 1, 1 << 20);
-        if (format < 2 || format > CONTENT_RECORD_FORMAT)  /* 2: before raised; 3: before moves_learned */
+        if (format < 2 || format > CONTENT_RECORD_FORMAT)  /* 2: before raised; 3: before moves_learned; 4: items */
             throw std::runtime_error("format " + std::to_string(format) + ", not 2 to " +
                                      std::to_string(CONTENT_RECORD_FORMAT));
         const auto saves = t.find("save");
@@ -186,6 +189,19 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
                             throw std::runtime_error(std::string(list == &e.raised ? "raised" : "moves_learned") +
                                                      " '" + r.substr(0, 80) + "' is not a pack and its names");
                     }
+                e.items = strings(m, "items");
+                if (e.items.size() > CONTENT_RECORD_ITEMS_MAX)
+                    throw std::runtime_error("items holds more than " + std::to_string(CONTENT_RECORD_ITEMS_MAX) +
+                                             " lines");
+                for (const std::string& r : e.items) {  /* "<bag slot 0-29> <pack>:item/<name> <count 1-99>" */
+                    std::istringstream rs(r);
+                    int slot = -1, count = 0;
+                    std::string key, type, extra;
+                    if (!(rs >> slot >> key >> count) || (rs >> extra) || slot < 0 || slot > 29 || count < 1 ||
+                        count > 99 || key.size() > CONTENT_KEY_MAX || !content_key_type(key, &type) || type != "item")
+                        throw std::runtime_error("item '" + r.substr(0, 80) + "' is not a bag slot, an item key and a "
+                                                 "count");
+                }
                 e.partner = place(m, "partner");
                 e.pstat4 = place(m, "pstat4");
                 e.pstat5 = place(m, "pstat5");

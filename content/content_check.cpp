@@ -3,7 +3,7 @@
  *                                        override conflict; the mod report on stderr. Exit 0 with no problems, else 1
  *                                        --pack <folder> (repeatable): one more pack, a folder beside <packs-dir>
  *   content_check schema <type>          JSON Schema for a content type
- *   content_check new <dir> <pack-id>    a template pack with one complete Digimon
+ *   content_check new <dir> <pack-id>    a template pack with one complete Digimon and one item
  *   content_check stock-keys             every stock key: docs/CONTENT.md's appendix
  *   content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>
  *                                        the Digimon World 1.5 Digimon as pack dw15 in <out-dir> (dw15_convert.h):
@@ -64,7 +64,7 @@ namespace fs = std::filesystem;
 
 #define DEFAULT_DISC "disc/Digimon World (USA).bin"
 
-/* docs/CONTENT.md shows these two files exactly as written here for pack id "example"
+/* docs/CONTENT.md shows these three files exactly as written here for pack id "example"
  * (tools/test_content_check.py checks it). @ID@ is the pack id. */
 static const char PACK_TOML[] = R"(# A pack. Put this folder in <game folder>/mods/packs/.
 # docs/CONTENT.md explains every field.
@@ -165,6 +165,20 @@ brains = 100
 [chart]
 icon = "stock:texture/agumon" # a .tim file in this folder, or a stock Digimon's chart icon (stock 1-61)
 hidden = false                # true: left off the evolution chart
+)";
+
+static const char ITEM_TOML[] = R"(# One item. The folder name is its key: @ID@:item/example
+# docs/CONTENT.md explains every field.
+format = 1
+
+name = "Example Gem"                          # at most 19 bytes and 96 px in the game's font
+description = "An item of the example pack."  # at most 47 bytes and 244 px
+price = 100                                   # at a shop; 0 to 999999
+merit_price = 0                               # in merit points; 0 to 65535
+use = "none"                                  # field, battle, both or none; used from Part 7 Phase B
+droppable = true                              # false: it cannot be thrown away
+sort = "misc"                                 # heal, cure, food, disk, evolution or misc
+icon = "icon.tim"                             # a 16 x 16 4-bit TIM with one 16-colour CLUT row
 )";
 
 static bool write_template(const fs::path& path, const char* text, const std::string& id) {
@@ -294,6 +308,8 @@ static int stock_keys(const char* disc, const char* argv0) {
     key_table("digimon", st.digimon);
     std::printf("\n### Moves\n\n");
     key_table("move", st.moves);
+    std::printf("\n### Items\n\n");
+    key_table("item", st.items);
     std::printf("\n### Models\n\n");
     for (size_t i = 0; i < st.models.size(); ++i)
         std::printf("`stock:model/%s`%s", st.models[i].c_str(),
@@ -685,8 +701,14 @@ int main(int argc, char** argv) {
             return 2;
         }
         fs::create_directories(dir / "digimon" / "example", ec);
-        if (ec || !write_template(dir / "pack.toml", PACK_TOML, id) ||
-            !write_template(dir / "digimon" / "example" / "digimon.toml", DIGIMON_TOML, id)) {
+        fs::create_directories(dir / "items" / "example", ec);
+        const std::vector<uint8_t> icon = content_icon_placeholder("Example Gem");
+        std::ofstream tim(dir / "items" / "example" / "icon.tim", std::ios::binary);
+        const bool tim_ok = (bool)tim.write((const char*)icon.data(), (std::streamsize)icon.size()) &&
+                            (tim.close(), (bool)tim);
+        if (ec || !tim_ok || !write_template(dir / "pack.toml", PACK_TOML, id) ||
+            !write_template(dir / "digimon" / "example" / "digimon.toml", DIGIMON_TOML, id) ||
+            !write_template(dir / "items" / "example" / "item.toml", ITEM_TOML, id)) {
             std::fprintf(stderr, "cannot write %s\n", argv[2]);
             return 1;
         }

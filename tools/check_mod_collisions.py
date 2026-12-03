@@ -91,6 +91,10 @@ ALLOW = {
     # retargets and the longer-life patch inside it always run, in its body.
     ("function override dw.content:egg_rebirth", "dw.core"): None,
     ("function override dw.content:egg_rebirth", "dw.vanilla.qol"): None,
+    # setItemTexture: dw.content's item_icon override (content_items.cpp ov_item_icon) declines for every stock id, so
+    # dw.core's ITEM_CLUT_DATA retarget at 0x800E5E80/0x800E5E84 always runs, in its stock body; only an id 128-254
+    # (no stock row) is claimed, pointed at the borrowed cell and spliced at GsDrawOt.
+    ("function override dw.content:item_icon", "dw.core"): None,
 }
 
 

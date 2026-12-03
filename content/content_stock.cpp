@@ -25,6 +25,7 @@ std::vector<std::string> key_names(const char* const* names, size_t n) {
 constexpr uint32_t EXE_BASE = 0x80090000;    /* SLUS_010.32 file offset 0 (dw_tables.Disc.ex) */
 constexpr uint32_t DIGIMON_DATA = 0x8012CEB4, DIGIMON_STRIDE = 52, N_DIGIMON = 180;
 constexpr uint32_t MOVE_NAMES = 0x80126054, N_MOVES = 122;
+constexpr uint32_t ITEM_PARA = 0x801269DC, ITEM_STRIDE = 32, N_ITEMS = 128;  /* names first, NUL-terminated */
 constexpr uint32_t MOVE_DATA = 0x8012623C;  /* Move[122], 16 B rows (include/dw/move.h) */
 constexpr uint32_t MMD_NAMES = 0x8011D19C;  /* char*[180], PTR_DIGIMON_FILE_NAMES (gen_content_core.py) */
 constexpr uint32_t EVO_CHART_BOXES = 0x80124544, N_CHART_BOXES = 61;  /* 8-byte rows {i16 x, i16 y, ...} */
@@ -52,14 +53,17 @@ bool extent(ContentSectorReader read, void* ctx, uint32_t lba, uint32_t size, st
 }  // namespace
 
 void content_stock_build(const char* const* digimon, size_t n_digimon, const char* const* moves, size_t n_moves,
-                         const char* const* models, size_t n_models, StockCatalog* out) {
+                         const char* const* items, size_t n_items, const char* const* models, size_t n_models,
+                         StockCatalog* out) {
     *out = {};
     out->digimon = key_names(digimon, n_digimon);
     out->moves = key_names(moves, n_moves);
+    out->items = key_names(items, n_items);
     out->models = key_names(models, n_models);
     for (const std::string& n : out->digimon)
         for (const char* type : {"digimon", "texture", "voice"}) out->keys.insert("stock:" + std::string(type) + "/" + n);
     for (const std::string& n : out->moves) out->keys.insert("stock:move/" + n);
+    for (const std::string& n : out->items) out->keys.insert("stock:item/" + n);
     for (const std::string& n : out->models) out->keys.insert("stock:model/" + n);
 }
 
@@ -183,7 +187,7 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
         const std::string s = exe.substr(at, n);
         return s.substr(0, s.find('\0'));
     };
-    std::vector<std::string> digimon, moves, models;
+    std::vector<std::string> digimon, moves, items, models;
     std::vector<std::pair<uint32_t, uint32_t>> extents;
     for (uint32_t i = 0; i < N_DIGIMON; ++i) digimon.push_back(cstr(DIGIMON_DATA + i * DIGIMON_STRIDE, 20));
     for (uint32_t i = 0; i < N_MOVES; ++i) {
@@ -191,6 +195,7 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
         const uint32_t p = at + 4 <= exe.size() ? u32(exe, at) : 0;
         moves.push_back(p >= EXE_BASE && p < 0x80200000 ? cstr(p, 64) : "");
     }
+    for (uint32_t i = 0; i < N_ITEMS; ++i) items.push_back(cstr(ITEM_PARA + i * ITEM_STRIDE, ITEM_STRIDE));
     for (const auto& kv : files)
         if (kv.first.size() > 4 && kv.first.compare(kv.first.size() - 4, 4, ".MMD") == 0)
             models.push_back(kv.first.substr(0, kv.first.size() - 4)), extents.push_back(kv.second);  /* sorted */
@@ -199,8 +204,8 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
         for (const std::string& s : v) p.push_back(s.c_str());
         return p;
     };
-    const auto d = ptrs(digimon), m = ptrs(moves), o = ptrs(models);
-    content_stock_build(d.data(), d.size(), m.data(), m.size(), o.data(), o.size(), out);
+    const auto d = ptrs(digimon), m = ptrs(moves), t = ptrs(items), o = ptrs(models);
+    content_stock_build(d.data(), d.size(), m.data(), m.size(), t.data(), t.size(), o.data(), o.size(), out);
     out->model_extents = extents;
     out->files = files;
     for (uint32_t i = 0; i < N_MOVES; ++i) {  /* the finisher rows' pristine copy (content_finisher.h) */
