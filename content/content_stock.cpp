@@ -208,6 +208,8 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
     content_stock_build(d.data(), d.size(), m.data(), m.size(), t.data(), t.size(), o.data(), o.size(), out);
     out->model_extents = extents;
     out->files = files;
+    for (uint32_t i = 0; i < N_ITEMS; ++i)  /* the use gates (StockCatalog::item_gates): inside the size checked above */
+        out->item_gates.push_back((uint8_t)exe[ITEM_PARA + i * ITEM_STRIDE + 0x1C - EXE_BASE]);
     for (uint32_t i = 0; i < N_MOVES; ++i) {  /* the finisher rows' pristine copy (content_finisher.h) */
         const uint32_t at = MOVE_NAMES + i * 4 - EXE_BASE;
         out->move_names.push_back(at + 4 <= exe.size() ? u32(exe, at) : 0);

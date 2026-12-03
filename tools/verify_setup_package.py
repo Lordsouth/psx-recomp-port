@@ -311,9 +311,11 @@ def check_test_pack(present, repo=ROOT):
 
     packs/dw.test is a debug-only tool: the harness copies it into a debug build's mods/packs for one run and removes
     it after. No package may carry it, nor any packs folder (the player's packs folder is theirs). The repo copy must
-    hold keys only, no game data: .toml files whose model, texture and voice are stock keys.
+    hold keys only, no game data: .toml files whose model, texture and voice are stock keys, and synthetic item icons
+    (check_tracked_assets.synthetic_icon: a 16 x 16 4-bit TIM in items/<name>/).
     """
     import tomllib
+    from check_tracked_assets import synthetic_icon
     bad = ["pack folder in the package  %s" % rel for rel in sorted(present)
            if rel.startswith(("packs/", "mods/packs/")) or "/dw.test/" in rel]
     base = os.path.join(repo, "packs", "dw.test")
@@ -324,7 +326,9 @@ def check_test_pack(present, repo=ROOT):
             path = os.path.join(dirpath, name)
             rel = os.path.relpath(path, repo).replace(os.sep, "/")
             if not name.endswith(".toml"):
-                bad.append("test pack holds a file that is not TOML (game data?)  %s" % rel)
+                with open(path, "rb") as f:
+                    if not synthetic_icon(rel, f.read(1 << 16)):
+                        bad.append("test pack holds a file that is not TOML (game data?)  %s" % rel)
                 continue
             with open(path, "rb") as f:
                 doc = tomllib.load(f)

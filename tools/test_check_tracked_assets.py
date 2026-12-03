@@ -1,5 +1,5 @@
 """Tests for check_tracked_assets.py (unittest; temp git repos, synthetic discs)."""
-import os, subprocess, sys, tempfile, unittest
+import os, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 TOOL = Path(__file__).with_name("check_tracked_assets.py")
@@ -61,6 +61,38 @@ class Case(unittest.TestCase):
     def test_synthetic_fixture_allowed(self):
         self.add("tests/x/a.synthetic.tim", os.urandom(5000))
         self.assertEqual(self.run_tool()[0], 0)
+
+    @staticmethod
+    def icon(w=4, h=16, clut_rows=1):
+        """A 4-bit TIM with clut_rows rows of 16 colours and w halfwords x h rows of pixels: 16 x 16 by default, the
+        item icon shape (192 B; content_icon_problem, test_content_check.icon_tim)."""
+        return (struct.pack("<II", 0x10, 8) + struct.pack("<IHHHH", 12 + 32 * clut_rows, 0, 0, 16, clut_rows) +
+                bytes(range(32)) * clut_rows + struct.pack("<IHHHH", 12 + w * h * 2, 0, 0, w, h) +
+                bytes((i * 7) & 0xFF for i in range(w * h * 2)))
+
+    def test_synthetic_item_icon_allowed(self):
+        """A 16 x 16 4-bit item icon in a test pack item folder or under tests/content is a synthetic test icon."""
+        for rel in ("packs/dw.test/items/gem/icon.tim", "tests/content/good/example/items/example/icon.tim",
+                    "tests/content/x/i.tim"):
+            self.add(rel, self.icon())
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+
+    def test_other_tim_still_fails(self):
+        """Another size or shape, or the icon shape anywhere else (or deeper in an item folder), is refused."""
+        for rel, data in (("packs/dw.test/items/gem/icon.tim", self.icon(w=8, h=32)),        # 32 x 32
+                          ("packs/dw.test/items/gem/icon.tim", self.icon(clut_rows=2)),      # two CLUT rows
+                          ("packs/dw.test/items/gem/icon.tim", self.icon()[:-1] + b"\0\0"),  # 193 B
+                          ("tests/content/x/i.tim", b"x" * 192),                             # not a TIM
+                          ("art/icon.tim", self.icon()),
+                          ("packs/dw.test/items/gem/sub/icon.tim", self.icon()),
+                          ("packs/other/items/gem/icon.tim", self.icon()),
+                          ("tests/other/icon.tim", self.icon())):
+            self.add(rel, data)
+            code, out = self.run_tool()
+            self.assertEqual(code, 1, (rel, out))
+            self.assertIn(rel + ": disc-derived asset type", out)
+            self.git("rm", "-q", "-f", rel)
 
     def test_synthetic_fixture_with_disc_sector_fails(self):
         self.add("tests/x/a.synthetic.tim", os.urandom(2048) + self.secs[1])

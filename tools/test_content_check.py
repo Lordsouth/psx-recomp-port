@@ -2599,17 +2599,18 @@ class Items(unittest.TestCase):
         edits.setdefault("use", '"field"')
         return self.check(self.item(**edits), extra="".join("[[effect]]\n%s\n" % t for t in tables))
 
-    def packs(self, packs):
+    def packs(self, packs, disc=True):
         """packs: {folder: (pack.toml text, {item folder: item.toml text})}; each item folder and each pack folder
-        (i.tim) gets a synthetic icon."""
+        (i.tim) gets a synthetic icon. disc False: content_check with no disc beside it (the committed names)."""
         with tempfile.TemporaryDirectory() as tmp:
-            write_packs(tmp, packs, sub="items", file="item.toml")
+            root = os.path.join(tmp, "packs")
+            write_packs(root, packs, sub="items", file="item.toml")
             for folder, (_, items) in packs.items():
-                for path in [os.path.join(tmp, folder, "i.tim")] + [os.path.join(tmp, folder, "items", n, "icon.tim")
-                                                                     for n in items]:
+                for path in [os.path.join(root, folder, "i.tim")] + [os.path.join(root, folder, "items", n, "icon.tim")
+                                                                      for n in items]:
                     with open(path, "wb") as f:
                         f.write(icon_tim())
-            return run(CHECK, "check", tmp)
+            return run(CHECK if disc else no_disc_copy(tmp), "check", root, cwd=tmp)
 
     def test_effects_load(self):
         code, out, err = run(CHECK, "check", os.path.join(ROOT, "packs"))
@@ -2723,6 +2724,8 @@ class Items(unittest.TestCase):
         code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/sm_recovery"]\n'
                                                           'effect = [{ type = "heal" }]\n'), {})})
         self.assertEqual((code, out), (1, [O % "sm_recovery" + "effect[0]: a heal effect needs hp or mp above 0"]))
+        if not os.path.isfile(DISC):
+            return   # the gates are read from the disc: test_stock_use_without_disc covers the rest
         for name, use, gate, may in (("grey_claws", "both", "field", "field or none"),
                                      ("various", "field", "battle", "battle or none"),
                                      ("meat", "battle", "field", "field or none"),
@@ -2737,6 +2740,34 @@ class Items(unittest.TestCase):
             code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/%s"]\nuse = "%s"\n'
                                                               % (name, use)), {})})
             self.assertEqual((code, out), (0, []), (name, use))
+
+    @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s to read the item gates from" % DISC)
+    def test_stock_gates_from_disc(self):
+        """The stock use gates are ITEM_PARA's +0x1C bytes from the disc (content_stock_from_iso): ids 0, 8, 13, 71 and
+        123 are both, battle, field, field and none, so each takes these uses and refuses the rest."""
+        gates = (("sm_recovery", "both"), ("various", "battle"), ("bandage", "field"), ("grey_claws", "field"),
+                 ("frig_key", "none"))
+        packs = {"p_%s_%s" % (name, use): (pack_toml("p.%s.%s" % (name.replace("_", ""), use),
+                                                     '[override."stock:item/%s"]\nuse = "%s"\n' % (name, use)), {})
+                 for name, _ in gates for use in ("field", "battle", "both", "none")}
+        code, out, err = self.packs(packs)
+        want = []
+        for name, gate in gates:
+            for use in ("field", "battle", "both", "none"):
+                if gate != "both" and use not in (gate, "none"):
+                    want.append('p_%s_%s/pack.toml:override."stock:item/%s".use: "%s" widens the stock gate "%s": a '
+                                "stock item's use may only narrow it (here %s)"
+                                % (name, use, name, use, gate, "none" if gate == "none" else gate + " or none"))
+        self.assertEqual(sorted(l for l in out if " set by " not in l), sorted(want))
+
+    def test_stock_use_without_disc(self):
+        """No disc, no gates: a stock item's use override is refused, its other fields still load."""
+        code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/sm_recovery"]\nuse = "field"\n'
+                                                          '[override."stock:item/meat"]\nprice = 3\n'), {})},
+                                    disc=False)
+        self.assertEqual((code, out), (1, ['x/pack.toml:override."stock:item/sm_recovery".use: its stock gate is read '
+                                           "from the disc, and there is none, so use cannot be checked"]))
+        self.assertIn("  override stock:item/meat price\n", err)
 
     def test_pack_item_override(self):
         base = self.item(use='"both"') + '[[effect]]\ntype = "heal"\nhp = 100\n[[effect]]\ntype = "cure"\ninjury = true\n'

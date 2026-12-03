@@ -613,20 +613,11 @@ void check_item(const ContentFields& f, const std::set<std::string>* here, bool 
         warnings.push_back({pack, path, prefix + "sort", "sorted as misc: a pack item cannot be fishing bait"});
 }
 
-/* A stock item's use gate (ITEM_PARA +0x1C, itemColor; content_items.cpp GATE) by id: 0 field, 1 battle, 2 both, 0xFF
- * none. The decomp's 128 rows (src/main/item.c:745-1920, read in the Phase B recon, section 6): no catalog carries the
- * byte. */
-int stock_item_gate(int id) {
-    if (id <= 7 || id == 9 || id == 12 || id == 121) return 2;    /* the heals and MP, Omnipotent, Sup Restore, Rain Plant */
-    if (id == 8 || id == 10 || id == 11 || (id >= 15 && id <= 21)) return 1;  /* Various, Protection, Restore, disks */
-    if (id == 123 || id == 124) return 0xFF;                       /* two key items */
-    return 0;                                                      /* the rest: field only */
-}
-
 /* An [override."stock:item/<name>"]'s rules beyond check_item (stock is the catalog, may be nullptr): `use` may only
- * narrow the stock gate (a stock handler run where its gate never lets it corrupts the fight or reads an overlay that
- * is not loaded: an evolution item in battle, Various in the field; recon 5, 10.2); and, when it is accepted, an icon
- * or [[effect]] is warned as not applied (a stock item keeps its icon and its handler). */
+ * narrow the stock gate, read from the disc (StockCatalog::item_gates; a stock handler run where its gate never lets
+ * it corrupts the fight or reads an overlay that is not loaded: an evolution item in battle, Various in the field;
+ * recon 5, 10.2), and with no disc it is refused; when the table is accepted, an icon or [[effect]] is warned as not
+ * applied (a stock item keeps its icon and its handler). */
 void check_stock_item(const std::string& key, const std::vector<ContentLeaf>& leaves, const StockCatalog* stock,
                       const std::string& pack, const std::string& where, std::vector<ContentProblem>& problems,
                       std::vector<ContentProblem>& warnings) {
@@ -639,17 +630,17 @@ void check_stock_item(const std::string& key, const std::vector<ContentLeaf>& le
             const auto it = std::find(stock->items.begin(), stock->items.end(), key.substr(11));  /* "stock:item/" */
             id = it == stock->items.end() ? -1 : (int)(it - stock->items.begin());
         }
-        if (id < 0 || id > 127) {
-            problems.push_back({pack, "pack.toml", where + ".use", "its stock gate is unknown with no stock catalog, so "
-                                                                   "use cannot be checked"});
+        if (id < 0 || (size_t)id >= stock->item_gates.size()) {
+            problems.push_back({pack, "pack.toml", where + ".use", "its stock gate is read from the disc, and there is "
+                                                                   "none, so use cannot be checked"});
             continue;
         }
-        const int gate = stock_item_gate(id);
+        const int gate = stock->item_gates[id];
         const std::string g = gate == 0 ? "field" : gate == 1 ? "battle" : gate == 2 ? "both" : "none";
         if (gate != 2 && use != g && use != "none")
             problems.push_back({pack, "pack.toml", where + ".use",
                                 "\"" + use + "\" widens the stock gate \"" + g + "\": a stock item's use may only "
-                                "narrow it (here " + (gate == 0xFF ? "none" : g + " or none") + ")"});
+                                "narrow it (here " + (g == "none" ? "none" : g + " or none") + ")"});
     }
     if (problems.size() != before) return;
     for (const ContentLeaf& l : leaves)
