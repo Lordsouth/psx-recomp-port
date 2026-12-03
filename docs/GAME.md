@@ -2464,8 +2464,44 @@ which runs 0xA0-0xBF as `gp0_exec_cpu_to_vram` (`psxrecomp/runtime/src/gpu.c:667
 function) [source].
 
 - `mode` = borrowed (no free region; ruling 2026-12-03)
-- `cell` = chosen and run-tagged by Task 6 (Part 7 Phase A)
-- `clut` = chosen and run-tagged by Task 6 (Part 7 Phase A)
+- `cell` = (372, 112): Giga Hand's (item 125, u 208, v 112 of the page at (320, 0)), 4 x 16 halfwords
+- `clut` = (224, 492): Giga Hand's row, `ITEM_CLUT_DATA[125]` = 4 [disc: `ITEM_CLUT_DATA`, `\ETCDAT\ITEM.TIM`]
+
+Why Giga Hand: a stock cell is only ever borrowed for the length of one pack primitive, so any cell works, including
+one drawn in the same frame (each restore puts ITEM.TIM's words back before the next prim in the list): the `icon`
+mode draws Giga Hand and the gem in one frame and Giga Hand keeps its stock pixels. Giga Hand is a rare one to have on
+screen at all: no enemy drops it and its price is 0 (`ITEM_PARA[125]`), and only the Expanded Roster makes it usable
+(`tools/gen_roster_mod.py` step 8). Its column 13 keeps it off the 15-pixel-wide column 15 and its row 7 off the
+15-high row 15 (`setItemTexture`'s w/h cut). ITEM.TIM is not at the disc's root: its ISO path is
+`\ETCDAT\ITEM.TIM` (LBA 7470, 17184 B) [disc 2026-12-03, ISO directory walk], which the runtime reads at activation for
+the restore words.
+
+**How a pack icon is drawn** (`content/content_items.cpp`) [source; run 2026-12-03, `verify_items.py icon`,
+`icon_battle`, port 7890, OpenGL, dithering off]:
+
+- `setItemTexture` (`0x800E5DFC`) has two callers: `renderItemSprite` (`src/main/utils2.c:269-286`: the bag and the
+  battle item menu, `renderInventoryTop`, `src/main/inventory.c:586-592`; the shop's lists,
+  `src/main/script_common.c:965`, `:2338`) and `renderOverworldItem` (`src/main/item.c:2475-2505`: the item in hand,
+  `src/main/game_menu.c:2257`, and a dropped item through `renderDroppedItem`, the field object `0x195` that
+  `spawnItem` adds to `WORLD_OBJECTS`, `src/main/item.c:2430`, `:2440-2453`). An override (`dw.content:item_icon`) declines for ids 0-127; for
+  128-254 it writes the prim's UVs, CLUT and tpage for the borrowed cell and records the prim's address in a list in
+  the guest packet block (`psx_mod_alloc_gpu_dma_memory`), so savestates, rewind and the 60 fps redraw carry it.
+- `GsDrawOt` (`0x80098808`, `lw a0, 16(a0); jal DrawOTag`) hands the frame's ordering table to the GPU in the field and
+  in battle (`gameLoop`, `BTL_battleTickFrame`, 10.1). A call-original override (`dw.content:item_icon_ot`) first
+  splices each recorded prim that still carries the borrowed signature: three nodes in half the block (load: GP0 0xA0
+  of the icon's cell and of its CLUT row, then GP0 0x01; draw: the POLY_FT4's 9 words; restore: the same two uploads
+  of ITEM.TIM's words), the prim's own tag turned length 0 linking to the load node, the restore node linking on to the
+  prim's old next. 64 icons a frame; past that, an unbound value, or a file that broke since loading, the prim is left
+  length 0 (nothing drawn) and logged once.
+- On the field, four tiles east of the tamer on the CONTINUE map, the frames with and without the gem differ in a 25 x 16 px
+  box of the 4:3 screenshot (the west Giga Hand's change, its icon swapped, a 16 x 16 box), and the gem's drawing is exactly what a stock Giga
+  Hand with the gem's icon loaded draws in its place (the screenshots equal outside the west Giga Hand) [run
+  2026-12-03, `verify_items.py icon`]. Not measured: the close-up path where `renderOverworldItem` cuts the UVs to
+  15 x 15 (the splice's signature leaves u1-u3, v1-v3 unchecked so it still applies).
+- Inside the bag box the screen does not show 5-bit colour widened by `<< 3`: Giga Hand's 24 shows as 18, 80 as 74,
+  144 as 141 on the same screenshot, monotonic and the same at every place (tests compare against a reference frame or
+  by each colour's consistency and order, never by absolute value); the renderer's dithering (host option, default
+  mode 1) is set to 0 for exact pixels [run 2026-12-03, `verify_items.py icon`].
 
 ### 17.6 Where an item id lives, giveItem, the shop and the Item Keeper
 

@@ -818,18 +818,43 @@ def give_rule(bag, v, n):
     return None
 
 
+WORLD_OBJECTS, RENDER_DROPPED_ITEM = 0x80137418, 0x800C4C78   # WorldObject[128], 12 B: i16 id, i16 instance, tick, render
+
+
+def drop_object(g, k):
+    """The WORLD_OBJECTS row index of (0x195, k), the field object that draws DROPPED_ITEMS[k], or None."""
+    b = g.d.read(WORLD_OBJECTS, 128 * 12)
+    for i in range(128):
+        oid, inst = struct.unpack_from("<hh", b, 12 * i)
+        if (oid, inst) == (0x195, k):
+            return i
+    return None
+
+
 def poke_dropped(g, k, v, off=(3, 0)):
-    """DROPPED_ITEMS[k] written as spawnDroppedItems writes a battle drop (src/main/item.c:2403-2426): type v, the
-    sprite on the centre of the tile `off` tiles from the tamer's (y 0), and that tile. The bag's Drop makes none
-    (GAME.md 17.2) and a pack item cannot be a battle drop in Phase A. Only the entry is written: the field object that
-    draws it (addObject 0x195) is not made, so nothing is drawn; checkItemPickup and the pickup read the entry alone.
-    Three tiles off is out of the pickup's reach (within one tile, src/main/tamer.c:618-655). -> the sprite's (x, z)."""
+    """DROPPED_ITEMS[k] made as spawnItem makes one (src/main/item.c:2440-2453): type v, the sprite on the centre of the
+    tile `off` tiles from the tamer's (y 0), that tile, and the field object that draws it, addObject(0x195, k, 0,
+    renderDroppedItem) (src/main/world_object.c:19-46: the first row whose id is -1). The bag's Drop makes none
+    (GAME.md 17.2) and a pack item cannot be a battle drop in Phase A. Three tiles off is out of the pickup's reach
+    (within one tile, src/main/tamer.c:618-655). -> the sprite's (x, z)."""
     ptr = struct.unpack("<I", g.d.read(TAMER + 4, 4))[0]
     x, _y, z = struct.unpack("<3i", g.d.read(ptr + 120, 12))
     tx, tz = int(x / 100) + 50 - (x < 0) + off[0], 50 - int(z / 100) - (z > 0) + off[1]   # verify_house.floor_at
     sx, sz = (tx - 50) * 100 + 50, (50 - tz) * 100 - 50
     g.d.write_bytes(struct.pack("<4hi2h", sx, 0, sz, 0, v, tx, tz), DROPPED_ITEMS + 16 * k)
+    if drop_object(g, k) is None:
+        b = g.d.read(WORLD_OBJECTS, 128 * 12)
+        free = next(i for i in range(128) if struct.unpack_from("<h", b, 12 * i)[0] == -1)
+        g.d.write_bytes(struct.pack("<hhII", 0x195, k, 0, RENDER_DROPPED_ITEM), WORLD_OBJECTS + 12 * free)
     return sx, sz
+
+
+def clear_dropped(g, k):
+    """deleteDroppedItem(k) (src/main/item.c:2429-2433): its object row freed (id and instance -1) and the type 0xFF."""
+    i = drop_object(g, k)
+    if i is not None:
+        g.d.write_bytes(struct.pack("<hhII", -1, -1, 0, 0), WORLD_OBJECTS + 12 * i)
+    g.d.write_bytes(struct.pack("<i", 0xFF), DROPPED_ITEMS + 16 * k + 8)
 
 
 def pane(g, which):
@@ -895,12 +920,13 @@ def pixels(view):
     return np.asarray(Image.open(view[0]).convert("RGB"))
 
 
-def outside_figures(shape, *views):
+def outside_figures(shape, *views, pad=0):
     import numpy as np
     keep = np.ones(shape[:2], bool)
     sx, sy = shape[1] / 320.0, shape[0] / 240.0
     for v in views:
         for x0, y0, x1, y1 in v[1]:
+            x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
             keep[max(0, int(y0 * sy)):max(0, int(y1 * sy) + 1), max(0, int(x0 * sx)):max(0, int(x1 * sx) + 1)] = False
     return keep
 
@@ -1191,8 +1217,508 @@ def sell(a):
     return slot_finish(r, "sell")
 
 
+# ---- pack item icons (Part 7 Task 6) -----------------------------------------------------------------------------
+
+BORROWED = 125                       # Giga Hand: the stock cell and CLUT row a pack icon borrows (GAME.md 17.2)
+CELL, CLUT_AT = (320 + (BORROWED % 16) * 4, (BORROWED // 16) * 16), (224, 492)   # 4 x 16 halfwords; 16 halfwords
+REF = 1                              # Medium Recovery: a stock icon that stands in for the gem's in the reference frames
+SLOT_DX, ROW_DY = 0x9A - 0xA, 0x12   # the bag's two columns and its rows (renderInventoryTop, inventory.c:586-592)
+CLOCK_BOX = (20, 16, 80, 76)       # the field clock, x -137..-85 and y -100..-48 of the centre (clock.c renderGameClock)
+ICON_BAG = [(0, 1), (BORROWED, 1)]  # the cursor's slot 0 a stock item (its bar tints what it covers), Giga Hand slot 1,
+GEM_SLOT = 2                        # so the gem lands in slot 2: the left column's second row
+EFFECT_BANDS = (576, 256, 128, 256)  # battle effect slots 0-15 (GAME.md 17.2's page table): x, y, w, h
+
+
+def icon_of_tim(tim):
+    """(16 colours, 256 indexes row by row) of a 16x16 4-bit TIM with one CLUT row (content_icons.h)."""
+    clut = struct.unpack_from("<16H", tim, 20)
+    px = tim[8 + 44 + 12:8 + 44 + 12 + 128]
+    return clut, [px[i // 2] >> (4 * (i & 1)) & 15 for i in range(256)]
+
+
+def stock_icon(item_tim, clut_data, i):
+    """(16 colours, 256 indexes) of stock item i: its ITEM.TIM cell with its ITEM_CLUT_DATA row (GAME.md 17)."""
+    clut = struct.unpack_from("<16H", item_tim, 20 + 32 * clut_data[i])
+    o = 8 + struct.unpack_from("<I", item_tim, 8)[0] + 12
+    row = lambda y: item_tim[o + (16 * (i // 16) + y) * 128 + 8 * (i % 16):][:8]
+    return clut, [row(k // 16)[(k % 16) // 2] >> (4 * (k & 1)) & 15 for k in range(256)]
+
+
+def stock_words(item_tim):
+    """The borrowed cell's 4 x 16 halfwords and the borrowed CLUT row's 16, as ITEM.TIM holds them (bytes)."""
+    o = 8 + struct.unpack_from("<I", item_tim, 8)[0] + 12
+    cell = b"".join(item_tim[o + (CELL[1] + y) * 128 + (CELL[0] - 320) * 2:][:8] for y in range(16))
+    return cell, item_tim[20 + 32 * (CLUT_AT[1] - 488):][:32]
+
+
+def icon_fits(cells, icon):
+    """Whether each 16x16 of `cells` (..., 3, 16, 16, as sliding_window_view lays them out) shows the icon: each opaque
+    colour of its CLUT one screen colour wherever it is used, and per channel in the CLUT's order (two colours with the
+    same 5-bit value the same, a smaller one smaller). The screen widens and tints 5-bit colour its own way (inside the
+    bag box 24 -> 18, 80 -> 74, 144 -> 141 [run 2026-12-03, icon]), monotonic and the same everywhere, so this holds
+    for exactly the icon's pixels under any such mapping and tells the gem from the rock (its colours inverted)."""
+    import numpy as np
+    clut, idx = icon
+    idx = np.array(idx).reshape(16, 16)
+    ok, reps = np.ones(cells.shape[:-3], bool), {}
+    for c in sorted({clut[i] for i in idx.flat} - {0}):
+        ys, xs = np.where(np.isin(idx, [i for i in range(16) if clut[i] == c]))
+        g = cells[..., :, ys, xs].astype(np.int32)
+        ok &= (g == g[..., :1]).all(axis=(-2, -1))
+        reps[c] = g[..., 0]
+    cs = list(reps)
+    for i, ca in enumerate(cs):
+        for cb in cs[i + 1:]:
+            for ch in range(3):
+                va, vb = ca >> 5 * ch & 31, cb >> 5 * ch & 31
+                x, y = reps[ca][..., ch], reps[cb][..., ch]
+                ok &= (x < y) if va < vb else (x > y) if va > vb else (x == y)
+    return ok
+
+
+def find_icon(img, icon):
+    """[(x, y)]: every place where the screenshot shows the icon (icon_fits)."""
+    import numpy as np
+    from numpy.lib.stride_tricks import sliding_window_view
+    ok = icon_fits(sliding_window_view(img, (16, 16), axis=(0, 1)), icon)
+    return [(int(x), int(y)) for y, x in np.argwhere(ok)]
+
+
+def cell(img, at):
+    return img[at[1]:at[1] + 16, at[0]:at[0] + 16]
+
+
+def check_cell(r, label, a, at, icon, ref=None, what="the frame where a stock item draws the gem's texels there"):
+    """The 16x16 at `at` of screenshot a shows the icon (icon_fits) and, with a reference frame, is its 16x16 there
+    exactly: opaque and transparent pixels."""
+    import numpy as np
+    fits = bool(icon_fits(np.moveaxis(cell(a, at), 2, 0), icon))
+    same = ref is None or bool((cell(a, at) == cell(ref, at)).all())
+    return r.check(fits and same, "%s: the 16x16 at %s shows the icon through its CLUT (%s)%s" % (
+        label, at, fits, "" if ref is None else ", all 256 pixels as %s (%s)" % (what, same)))
+
+
+def diff_box(a, b, keep):
+    """(x0, y0, x1, y1) around the pixels where screenshots a and b differ (outside the figures), or None."""
+    import numpy as np
+    ys, xs = np.where((a != b).any(axis=2) & keep)
+    return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1) if len(xs) else None
+
+
+def at_slot(gx, gy, slot):
+    """The screen place of bag slot `slot`'s icon from Giga Hand's (bag slot 1, ICON_BAG)."""
+    return gx + SLOT_DX * ((slot & 1) - 1), gy + ROW_DY * (slot // 2)
+
+
+def inside(box, outer):
+    return box is None or (outer[0] <= box[0] and outer[1] <= box[1] and box[2] <= outer[2] and box[3] <= outer[3])
+
+
+def vram_put_back(r, words, label):
+    """After the frame, VRAM's borrowed cell and row hold ITEM.TIM's words again, in both copies (vram_all)."""
+    cell, clut = words
+    for cmd in ("vram_peek", "gl_fbo_peek"):
+        try:
+            v = vram_all(r.g, cmd)
+        except CmdError as e:
+            r.check(False, "%s: %s refused: %s" % (label, cmd, e))
+            continue
+        got_cell = b"".join(v[((CELL[1] + y) * 1024 + CELL[0]) * 2:][:8] for y in range(16))
+        got_clut = v[(CLUT_AT[1] * 1024 + CLUT_AT[0]) * 2:][:32]
+        r.check(got_cell == cell and got_clut == clut, "%s: %s reads the borrowed cell %s and row %s back as ITEM.TIM's "
+                "words" % (label, cmd, CELL, CLUT_AT))
+
+
+def icon_overrides(r):
+    """Both icon overrides registered at their functions, guarded, no guard miss; -> {id: inventory row}."""
+    got = {o["id"]: o for o in r.g.d.cmd("func_override")["overrides"]}
+    for oid, addr in (("dw.content:item_icon", 0x800E5DFC), ("dw.content:item_icon_ot", 0x80098808)):
+        o = got.get(oid)
+        r.check(o and int(o["addr"], 16) == addr & 0x1FFFFFFF and o["guarded"] and o["guard_misses"] == 0,
+                "%s is registered at 0x%08X, guarded, no guard miss (%s)" % (oid, addr, o))
+    return got
+
+
+def icon_calls(r):
+    got = icon_overrides(r)
+    r.check(all(got.get(k, {}).get("calls", 0) > 0 for k in ("dw.content:item_icon", "dw.content:item_icon_ot")),
+            "both icon overrides were called (%s)" % [got.get(k, {}).get("calls") for k in
+                                                     ("dw.content:item_icon", "dw.content:item_icon_ot")])
+
+
+def icon_load(r, what, timeout=30):
+    """`content item icon <key|stock>` (test builds; made at the next VBlank): VRAM's borrowed cell and row written with
+    a pack item's icon (or ITEM.TIM's words again) and left there, so a stock Giga Hand draws it: the field's reference
+    frame. -> its log line's tail."""
+    at = len(r.slot_log())
+    got = r.cmd("item icon %s" % what)
+    if not got.startswith("queued"):
+        raise RuntimeError("item icon: %s" % got.strip())
+    end = time.time() + timeout
+    while time.time() < end:
+        for ln in r.slot_log()[at:].splitlines():
+            if ln.startswith("item icon %s" % what):
+                return ln[len("item icon %s" % what):]
+        time.sleep(0.1)
+    raise RuntimeError("the icon load was never made")
+
+
+def no_dither(r):
+    """The renderer's dithering off (a host option, GL), so drawn pixels are the texels' colours exactly."""
+    was = r.g.d.cmd("dithering")["mode"]
+    r.check(r.g.d.cmd("dithering", mode=0)["mode"] == 0, "the renderer's dithering is off for exact pixels (was mode %d)"
+            % was)
+
+
+def icon_data():
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    item_tim = disc.read("ITEM.TIM")
+    clut_data = disc.ex(ITEM_CLUT_DATA, 128)
+    gem = icon_of_tim(open(os.path.join(TEST_PACK, "items", "gem", "icon.tim"), "rb").read())
+    return item_tim, clut_data, gem
+
+
+def anchor(r, label, img, giga):
+    """The borrowed stock item's icon on screen (find_icon): (x, y) of its one place, or None."""
+    hits = find_icon(img, giga)
+    if not r.check(len(hits) == 1, "%s: the borrowed stock item's icon (Giga Hand) draws its stock pixels, once (%s)"
+                   % (label, hits)):
+        return None
+    print("MEASURE %s: Giga Hand at %s" % (label, hits[0]), flush=True)
+    return hits[0]
+
+
+def gem_reference(r, put, label):
+    """A frame where a stock Giga Hand stands where the gem was (put(True) puts it there, put(False) the gem back) with
+    the gem's icon loaded into the borrowed words: what the gem must look like there. -> its view."""
+    put(True)
+    try:
+        got = icon_load(r, GEM)
+        r.check(got == " -> loaded", "%s: the gem's icon loaded into the borrowed words (%s)" % (label, got))
+        r.g.advance(10)
+        return bag_view(r, label)
+    finally:
+        r.check(icon_load(r, "stock") == " -> loaded", "%s: ITEM.TIM's words put back" % label)
+        put(False)
+        r.g.advance(5)
+
+
+def bag_icon_proof(r, v, slot, giga, gem, words, label="bag"):
+    """The bag open with ICON_BAG (Giga Hand in slot 1) and the gem in `slot`. Frames: A as is; B the slot holding REF
+    whose arena row is the gem's (the same name, colour and count: only the icon differs); C the slot empty; R a stock
+    Giga Hand in the slot with the gem's icon loaded (gem_reference). A's 16x16 at the gem's place is R's there; A equals
+    B outside that cell; Giga Hand draws its stock pixels, the same as in C (no pack icon drawn); VRAM's borrowed words
+    are back after the frame."""
+    g = r.g
+    para = ARENA + L["CONTENT_OFF_ITEM_PARA"]
+    row, saved = g.d.read(para + 32 * v, 32), g.d.read(para + 32 * REF, 32)
+    views = []
+    try:
+        views.append(bag_view(r, label + "_gem"))
+        vram_put_back(r, words, label)
+        g.d.write_bytes(row, para + 32 * REF)
+        g.d.write_bytes(bytes([REF]), INVENTORY + slot)
+        g.advance(10)
+        views.append(bag_view(r, label + "_ref"))
+        g.d.write_bytes(b"\xff", INVENTORY + slot)
+        g.advance(10)
+        views.append(bag_view(r, label + "_empty"))
+        views.append(gem_reference(r, lambda on: g.d.write_bytes(bytes([BORROWED if on else 0xFF]), INVENTORY + slot),
+                                   label + "_giga_as_gem"))
+    finally:
+        g.d.write_bytes(saved, para + 32 * REF)
+        g.d.write_bytes(bytes([v]), INVENTORY + slot)
+    a, b, c, ref = (pixels(x) for x in views)
+    keep = outside_figures(a.shape, *views)
+    hit = anchor(r, label, a, giga)
+    if not hit:
+        return
+    at = at_slot(hit[0], hit[1], slot)
+    check_cell(r, label, a, at, gem, ref)
+    r.check(bool((cell(a, hit) == cell(c, hit)).all()), "%s: Giga Hand's 16x16 is the same as in the frame with no pack "
+            "icon drawn" % label)
+    box = diff_box(a, b, keep)
+    r.check(box is not None and inside(box, (at[0], at[1], at[0] + 16, at[1] + 16)), "%s: the frame with a stock item "
+            "named like the gem in its slot differs only inside the gem's 16x16 (%s, %d pixels compared)"
+            % (label, box, int(keep.sum())))
+    r.check(find_icon(b, giga) == [hit] and find_icon(c, giga) == [hit], "%s: Giga Hand draws its stock pixels in the "
+            "other frames too" % label)
+
+
+def icon_mode(a):
+    """The gem's icon in the bag, the shop's sell list and on the field, each beside the borrowed stock item's."""
+    import numpy as np
+    item_tim, clut_data, gem = icon_data()
+    giga, words = stock_icon(item_tim, clut_data, BORROWED), stock_words(item_tim)
+    r = slot_run(a, "items_icon")
+    g, f, check = r.g, r.f, r.check
+    no_dither(r)
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "icon")
+        icon_overrides(r)
+        f.enter()
+        f.set_bag(ICON_BAG)
+        v, slot, _n = give(r, GEM, 3)
+        check(slot == GEM_SLOT, "the gem is in bag slot %d (%d)" % (GEM_SLOT, slot))
+        if goto_bag(f):
+            g.advance(30)
+            bag_icon_proof(r, v, slot, giga, gem, words)
+        close_bag(f)
+
+        # The field: the gem four tiles east, Giga Hand four west, each a dropped item with its field object. Frames:
+        # A both; C without the gem; B Giga Hand in the gem's place with the gem's icon loaded into the borrowed words,
+        # so stock draws there exactly what the gem should look like at that size.
+        poke_dropped(g, 0, v, (4, 0))
+        poke_dropped(g, 1, BORROWED, (-4, 0))
+        g.advance(30)
+        fa = bag_view(r, "field_gem")
+        vram_put_back(r, words, "field")
+        clear_dropped(g, 0)
+        g.advance(10)
+        fc = bag_view(r, "field_without")
+        poke_dropped(g, 0, BORROWED, (4, 0))
+        got = icon_load(r, GEM)
+        check(got == " -> loaded", "the gem's icon loaded into the borrowed words (%s)" % got)
+        g.advance(10)
+        fb = bag_view(r, "field_giga_as_gem")
+        check(icon_load(r, "stock") == " -> loaded", "ITEM.TIM's words put back")
+        g.advance(5)
+        clear_dropped(g, 0)
+        clear_dropped(g, 1)
+        A, B, C = pixels(fa), pixels(fb), pixels(fc)
+        keep = outside_figures(A.shape, fa, fb, fc, pad=6)   # the partner's head bobs past its box [run 2026-12-03]
+        keep[CLOCK_BOX[1]:CLOCK_BOX[3], CLOCK_BOX[0]:CLOCK_BOX[2]] = False   # its bells animate per frame
+        gem_box, giga_box = diff_box(A, C, keep), diff_box(A, B, keep)
+        print("MEASURE field: the gem's drawing %s, Giga Hand's %s" % (gem_box, giga_box), flush=True)
+        if check(gem_box and giga_box and (gem_box[2] <= giga_box[0] or giga_box[2] <= gem_box[0]),
+                 "field: the gem draws (frames with and without it differ, %s) apart from Giga Hand (%s)"
+                 % (gem_box, giga_box)):
+            same = keep.copy()
+            same[giga_box[1]:giga_box[3], giga_box[0]:giga_box[2]] = False
+            check(bool((A[same] == B[same]).all()), "field: the gem draws the pixels a stock item draws there from the "
+                  "gem's icon (A equals B outside Giga Hand's drawing, %d pixels)" % int(same.sum()))
+            check(not (A[gem_box[1]:gem_box[3], gem_box[0]:gem_box[2]] ==
+                       C[gem_box[1]:gem_box[3], gem_box[0]:gem_box[2]]).all() and inside(gem_box, (
+                gem_box[0], gem_box[1], gem_box[0] + 64, gem_box[1] + 64)), "field: only the gem's drawing differs "
+                "from the frame without it (%s), Giga Hand's stock drawing is the same in both" % (gem_box,))
+        if goto_shop(f, sell=True):             # the sell list: one row per bag slot, the icons at x2, y2 + 0x12 a row
+            g.advance(20)
+            box = struct.unpack("<I", g.d.read(ITEM_MENU_RIGHT, 4))[0]
+            buf = struct.unpack("<I", g.d.read(box, 4))[0]
+            check(g.d.read(buf, 6)[0::2] == bytes([0, BORROWED, v]), "the sell list's rows 0-2: Small Recovery, Giga Hand, the gem")
+            views = [bag_view(r, "sell_gem")]
+            vram_put_back(r, words, "sell list")
+            para = ARENA + L["CONTENT_OFF_ITEM_PARA"]
+            saved = g.d.read(para + 32 * REF, 32)
+            g.d.write_bytes(g.d.read(para + 32 * v, 32), para + 32 * REF)
+            g.d.write_bytes(bytes([REF]), buf + 4)  # row 2 a stock item named and priced like the gem: only the icon
+            g.advance(10)                           # differs (an 0xFF row draws no text either)
+            views.append(bag_view(r, "sell_ref"))
+            g.d.write_bytes(saved, para + 32 * REF)
+            views.append(gem_reference(r, lambda on: g.d.write_bytes(bytes([BORROWED if on else v]), buf + 4),
+                                       "sell_giga_as_gem"))
+            sa, sc, sr = pixels(views[0]), pixels(views[1]), pixels(views[2])
+            keep = outside_figures(sa.shape, *views)
+            hit = anchor(r, "sell list", sa, giga)
+            if hit:
+                at = (hit[0], hit[1] + ROW_DY)
+                check_cell(r, "sell list", sa, at, gem, sr)
+                check(bool((cell(sa, hit) == cell(sc, hit)).all()), "sell list: Giga Hand's 16x16 is the same as in "
+                      "the frame with no pack icon drawn")
+                d = diff_box(sa, sc, keep)
+                check(d is not None and inside(d, (at[0], at[1], at[0] + 16, at[1] + 16)), "sell list: the frame with a "
+                      "stock item named like the gem in its row differs only inside the gem's 16x16 (%s)" % (d,))
+        leave_routine(f)
+
+        icon_calls(r)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "icon")
+
+
+def icon_battle(a):
+    """A battle with its item menu open and the gem in the bag: the effect bands of VRAM byte-identical to the same
+    battle (a savestate) without the gem in the bag, the gem's icon right, the borrowed words back after the frame."""
+    item_tim, clut_data, gem = icon_data()
+    giga, words = stock_icon(item_tim, clut_data, BORROWED), stock_words(item_tim)
+    r = slot_run(a, "items_icon_battle")
+    g, f, check = r.g, r.f, r.check
+    no_dither(r)
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "icon_battle")
+        f.enter()
+        f.set_bag(ICON_BAG)
+        v, slot, _n = give(r, GEM, 3)
+        if check(r.battle(), "a battle runs"):
+            g.advance(600)                      # both sides attack first: battle effects load per move
+            press(g, "triangle", 30)            # tamerTickBattle: CANCEL (triangle, US) -> addInventoryUI
+            if check(f.wait_for(lambda: box_state(g, 1) == 1, 10), "the battle's item menu is open"):
+                g.savestate("save", 3)
+                shots, bands = [], []
+                for with_gem in (True, False):
+                    if not with_gem:
+                        g.savestate("load", 3)
+                        g.d.write_bytes(b"\xff", INVENTORY + slot)
+                    g.advance(30)
+                    shots.append(r.shot("battle_" + ("gem" if with_gem else "without")))
+                    vr = vram_all(g)
+                    x, y, w, h = EFFECT_BANDS
+                    bands.append(b"".join(vr[((y + k) * 1024 + x) * 2:][:w * 2] for k in range(h)))
+                    if with_gem:
+                        vram_put_back(r, words, "battle")
+                check(bands[0] == bands[1], "battle: the effect bands %s of VRAM are byte-identical with and without "
+                      "the gem in the bag" % (EFFECT_BANDS,))
+                import numpy as np
+                ia = pixels((shots[0], []))
+                g.savestate("load", 3)
+                g.advance(30)
+                ir = pixels(gem_reference(r, lambda on: g.d.write_bytes(bytes([BORROWED if on else v]), INVENTORY + slot),
+                                          "battle_giga_as_gem"))
+                hit = anchor(r, "battle", ia, giga)
+                if hit:
+                    check_cell(r, "battle", ia, at_slot(hit[0], hit[1], slot), gem, ir)
+        icon_calls(r)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "icon_battle")
+
+
+def rock_pack(a):
+    """A throwaway pack beside dw.test: dw.xicon:item/rock, the gem's file and pixels with its CLUT's colours inverted
+    (colour 0 kept: the same transparent pixels, different opaque ones). -> (folder, its icon)."""
+    src = os.path.join(out_dir(a), "rock_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    gem_dir = os.path.join(TEST_PACK, "items", "gem")
+    tim = bytearray(open(os.path.join(gem_dir, "icon.tim"), "rb").read())
+    for i in range(16):
+        c = struct.unpack_from("<H", tim, 20 + 2 * i)[0]
+        struct.pack_into("<H", tim, 20 + 2 * i, c and (0x7FFF ^ c) or 0)
+    d = os.path.join(src, "items", "rock")
+    os.makedirs(d)
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.xicon"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
+    toml = open(os.path.join(gem_dir, "item.toml"), encoding="utf-8").read()
+    with open(os.path.join(d, "item.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(toml.replace('name = "Test Gem"', 'name = "Test Rock"'))
+    open(os.path.join(d, "icon.tim"), "wb").write(bytes(tim))
+    return src, icon_of_tim(bytes(tim))
+
+
+def icon_savestate(a):
+    """A savestate with the gem bound; the gem freed and another pack item bound to its value; the state loaded: name
+    and icon are the gem's again. Then a session with no packs loads that state: the entry has no name and no icon,
+    the game runs, and the next sweep logs the unbound reference."""
+    item_tim, clut_data, gem = icon_data()
+    giga = stock_icon(item_tim, clut_data, BORROWED)
+    src, rock = rock_pack(a)
+    r = slot_run(a, "items_icon_savestate", packs={"dw.test": TEST_PACK, "dw.xicon": src})
+    g, f, check = r.g, r.f, r.check
+    no_dither(r)
+    para = ARENA + L["CONTENT_OFF_ITEM_PARA"]
+
+    def bag_cell(label, icon):
+        """The bag opened: its view, and whether the 16x16 in GEM_SLOT is `icon` (opaque pixels)."""
+        if not goto_bag(f):
+            return None
+        g.advance(30)
+        view = bag_view(r, label)
+        close_bag(f)
+        img = pixels(view)
+        hit = anchor(r, label, img, giga)
+        if hit:
+            check_cell(r, label, img, at_slot(hit[0], hit[1], GEM_SLOT), icon)
+        return view
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "icon_savestate")
+        f.enter()
+        f.set_bag(ICON_BAG)
+        v, slot, _n = give(r, GEM, 1)
+        check(slot == GEM_SLOT, "the gem is in bag slot %d (%d)" % (GEM_SLOT, slot))
+        before = bag_cell("gem_before", gem)
+        g.savestate("save", 7)
+        f.set_bag(ICON_BAG)
+        other_row(g)
+        check(freed_in_log(r, v, GEM), "out of the bag, a map load freed value %d" % v)
+        got = give(r, "dw.xicon:item/rock", 1)
+        check(got[:2] == (v, GEM_SLOT), "the rock takes the same value, %d, and bag slot %d (%s)" % (v, GEM_SLOT, got))
+        bag_cell("rock", rock)
+        g.savestate("load", 7)
+        g.advance(60)
+        check(g.d.read(para + 32 * v, 20).split(b"\0")[0] == b"Test Gem", "loaded: ITEM_PARA[%d] names the gem" % v)
+        after = bag_cell("gem_after", gem)
+        if before and after:
+            pa, pb = pixels(before), pixels(after)
+            keep = outside_figures(pa.shape, before, after)
+            check(bool((pa[keep] == pb[keep]).all()), "loaded: the bag is the one before the save, name and icon "
+                  "(outside the figures' boxes)")
+        state = sorted(glob.glob(os.path.join(r.cards, "**", "*_slot07.pst"), recursive=True))
+        check(len(state) == 1, "the state's file (%s)" % state)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+        state = []
+    slot_finish(r, "icon_savestate (with the packs)")
+    shutil.rmtree(src, ignore_errors=True)
+    if len(state) != 1:
+        return 1
+    prior = r.fails
+    a.port += 1
+    r = Run(a, "items_icon_nopack", "", cards=r.cards)   # the same card folder: its savestate files too
+    r.fails[:0] = prior
+    g, f, check = r.g, r.f, r.check
+    no_dither(r)
+    try:
+        check(r.wait_filled(), "a session with no packs filled the arena")
+        f.enter()
+        g.savestate("save", 9)                  # its own file name (the plan's token), for the copy below
+        mine = [p for p in glob.glob(os.path.join(r.cards, "**", "*_slot09.pst"), recursive=True)]
+        dest = mine[0].replace("_slot09.pst", "_slot07.pst")
+        check(dest != state[0], "the two sessions name their states apart (%s, %s)" % (state[0], dest))
+        shutil.copyfile(state[0], dest)
+        c0 = r.counters().get("content.savestate_other_packs", 0)
+        g.savestate("load", 7)
+        g.advance(60)
+        check(r.counters().get("content.savestate_other_packs", 0) == c0 + 1, "the packs' state loaded and was refilled")
+        b = f.bag()
+        check(b[GEM_SLOT] == v and g.d.read(para + 32 * v, 20) == bytes(20), "bag slot %d holds value %d, its row has no "
+                  "name" % (GEM_SLOT, v))
+        if goto_bag(f):
+            g.advance(30)
+            views = [bag_view(r, "nopack_unbound")]
+            g.d.write_bytes(b"\xff", INVENTORY + GEM_SLOT)
+            g.advance(10)
+            views.append(bag_view(r, "nopack_empty"))
+            g.d.write_bytes(bytes([v]), INVENTORY + GEM_SLOT)
+            na, ne = pixels(views[0]), pixels(views[1])
+            keep = outside_figures(na.shape, *views)
+            hit = anchor(r, "no packs", na, giga)
+            if hit:
+                x, y = at_slot(hit[0], hit[1], GEM_SLOT)
+                d = (na != ne).any(axis=2) & keep
+                check(not d[y:y + 16, x:x + 16].any() and not d[y + 2:y + 14, x + 0x13:x + 0x13 + 0x60].any(),
+                      "no packs: nothing is drawn in the entry's icon cell or name (only its count; differing pixels %s)"
+                      % (diff_box(na, ne, keep),))
+        close_bag(f)
+        dead = r.alive()
+        check(dead is None, "the game runs%s" % ("" if dead is None else ": " + dead))
+        other_row(g)
+        log = open(r.log, encoding="utf-8", errors="replace").read()
+        check("a reference to unbound item value %d" % v in log, "the next sweep logs the unbound reference")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return r.finish("icon_savestate")
+
+
 MODES = {"vram_survey": vram_survey, "stock_probe": stock_probe, "parity": parity, "give": give_mode,
-         "release": release, "exhaust": exhaust, "keeper": keeper, "sell": sell}
+         "release": release, "exhaust": exhaust, "keeper": keeper, "sell": sell, "icon": icon_mode,
+         "icon_battle": icon_battle, "icon_savestate": icon_savestate}
 
 
 def main():

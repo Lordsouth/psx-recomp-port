@@ -33,6 +33,17 @@ void content_items_activate(const StockCatalog* stock, const ContentRegistry* re
 /* At every map load (dw_content.cpp's ov_map_loaded): the item table's sweep, its lines to the plan log. */
 void content_items_map_loaded();
 
+/* At activation (dw_content.cpp, once the arena is allocated): the GPU packet block pack item icons draw through
+ * (psx_mod_alloc_gpu_dma_memory, every session, so savestates of sessions with and without packs have one layout) and
+ * ITEM.TIM's words of the borrowed cell and CLUT row (psx_mod_read_disc_file), which each icon's restore uploads.
+ *
+ * Pack item icons (docs/GAME.md 17.2): VRAM has no free cell, so each draw borrows Giga Hand's (item 125) cell and
+ * CLUT row for the length of its one primitive. An override on setItemTexture names the borrowed cell for an id
+ * 128-254 and records the prim; one on GsDrawOt splices each recorded prim, before the ordering table goes to the GPU,
+ * into three nodes: upload the icon, draw, upload the stock words back. An unbound value, a file that broke since
+ * loading, or an icon past 64 in a frame is not drawn (a transparent cell), logged once. */
+void content_items_icons_activate();
+
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */
 int content_items_bind(const std::string& key, std::string* why);
 /* The pack item value v holds now, or nullptr. */
@@ -46,4 +57,8 @@ bool content_items_known(const std::string& key);
  * the bag's size takes it with the first name cell no slot uses. count 1-99. Returns the log line's tail:
  * " -> <value> in bag slot <slot>, <amount>" or " refused: <why>" (the bind failed, a full stack, no free slot). */
 std::string content_items_give(const std::string& key, int count);
+/* `content item icon <key|stock>` (test builds), made at the VBlank: VRAM's borrowed cell and CLUT row written with
+ * the (bound) pack item's icon, or ITEM.TIM's words, and left there, so a stock Giga Hand draws them (verify_items.py
+ * icon's field reference). Returns " -> loaded" or " refused: <why>". */
+std::string content_items_icon_test(const std::string& what);
 #endif

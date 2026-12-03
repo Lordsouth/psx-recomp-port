@@ -931,6 +931,7 @@ void content_activate() {
         plan_log(b);
         return;
     }
+    content_items_icons_activate();
     /* A test seam (verify_content.py activation_fail): nothing a player can put in the packs folder throws here. */
     const char* fault = std::getenv("DW_CONTENT_FAULT");  /* "activate": the load throws; "fallback": its fallback too */
     try {
@@ -1169,6 +1170,10 @@ void slot_queue_run() {
             int n = 0;
             in >> k >> n;
             out += key + content_items_give(k, n) + "\n";
+            continue;
+        }
+        if (!key.compare(0, 10, "item icon ")) {  /* "item icon <key|stock>" (test builds) */
+            out += key + content_items_icon_test(key.substr(10)) + "\n";
             continue;
         }
 #endif
@@ -1567,7 +1572,7 @@ std::string var_command(std::istringstream& in) {
 }
 
 /* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>], slot ..., var ...,
- * save log [from], save flags [set]; in test builds also move test add, select test and item give. Replies are cut to
+ * save log [from], save flags [set]; in test builds also move test add, select test, item give and item icon. Replies are cut to
  * the harness's 1 KiB, so long texts page by byte offset. */
 int content_command(const char* args, char* reply, int cap) {
     try {
@@ -1612,16 +1617,18 @@ int content_command(const char* args, char* reply, int cap) {
             std::snprintf(reply, (size_t)cap, "%s\n", ok ? "saved" : "refused");
             return 0;
         }
-        if (verb == "item") {  /* `item give <key> <count>` (test builds only): queued like a bind, logged likewise */
+        if (verb == "item") {  /* `item give <key> <count>`, `item icon <key|stock>` (test builds only): queued like a
+                                  bind, logged likewise */
             std::string give, key, n;
             in >> give >> key >> n;
-            if (give != "give" || key.empty() || n.empty() || n.size() > 2 ||
-                n.find_first_not_of("0123456789") != std::string::npos) {
-                std::snprintf(reply, (size_t)cap, "usage: item give <key> <count 1-99>\n");
+            const bool icon = give == "icon" && !key.empty() && n.empty();
+            if (!icon && (give != "give" || key.empty() || n.empty() || n.size() > 2 ||
+                          n.find_first_not_of("0123456789") != std::string::npos)) {
+                std::snprintf(reply, (size_t)cap, "usage: item give <key> <count 1-99> | item icon <key|stock>\n");
                 return 0;
             }
             std::lock_guard<std::mutex> slot_lock(g_slot_mu);
-            g_slot_queue.push_back("item give " + key + " " + n);
+            g_slot_queue.push_back(icon ? "item icon " + key : "item give " + key + " " + n);
             std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
             return 0;
         }
@@ -1702,7 +1709,7 @@ int content_command(const char* args, char* reply, int cap) {
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
                   "save converted"
 #ifdef DW_TEST_HOOKS
-                  " | item give <key> <count 1-99> (test builds)"
+                  " | item give <key> <count 1-99> | item icon <key|stock> (test builds)"
 #endif
                   "\n";
         }
