@@ -172,7 +172,8 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
 - **Stock content has keys too:** `stock:digimon/agumon`, `stock:move/fire_tower`, `stock:model/agum`,
   `stock:texture/agumon`, `stock:voice/agumon`. A pack refers to stock and modded content the same way. The full stock
   key list is in the appendix, made by these rules from the USA disc's names.
-  - A Digimon (ids 0-179) or a move (ids 0-121) is named by its name in the game, lowercased, with every character
+  - A Digimon (ids 0-179), a move (ids 0-121) or an item (ids 0-127) is named by its name in the game, lowercased,
+    with every character
     other than `a-z` and `0-9` turned into `_` (`H-Kabuterimon` is `h_kabuterimon`).
   - A name a lower id already has gets `_<id>`: Greymon 5 is `greymon`, and the second Greymon row, 129, is
     `greymon_129`. A row with no name is `_<id>` (`stock:digimon/_114`).
@@ -180,12 +181,12 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
     `stock:model/agum`).
   - A texture or a voice is named like the Digimon it belongs to: `stock:texture/agumon` is Agumon's row of ALLTIM
     (`loadDigimonTexture` reads row `id * 9`), and `stock:voice/agumon` is the voice the game gives Agumon.
-- A few fields also take a stock id number where the game's own list has no keys yet: moves (0-121) and items (0-127).
+- A few fields also take a stock id number instead of a key: moves (0-121) and items (0-127).
   A Digimon is named only by key.
 - **Every key must resolve**, to stock content or to an entry of a pack that loads. One that does not refuses the
   content folder holding it: `my.pack/digimon/x/digimon.toml:moves[1]: unknown key 'stock:move/nope'`. A refused
   folder's own key is then gone, so a folder naming it is refused too. Loops are fine: two Digimon may name each other.
-  There are no item keys yet, so items are named by stock id.
+  A stock item (ids 0-127) is named like a move, by its name in `ITEM_PARA`: `stock:item/sm_recovery`.
 - The port's own packs use ids that begin with `dw.`: `dw.roster` when the Expanded Roster becomes a pack, and
   `dw.glade`, `dw.factory` and `dw.market` when part 8 converts them.
 
@@ -1428,6 +1429,139 @@ the voice the game gives it.
 | 119 | `stock:move/bubble_119` |
 | 120 | `stock:move/bubble_120` |
 | 121 | `stock:move/_121` |
+
+### Items
+
+| Id | Key |
+|---|---|
+| 0 | `stock:item/sm_recovery` |
+| 1 | `stock:item/med_recovery` |
+| 2 | `stock:item/lrg_recovery` |
+| 3 | `stock:item/sup_recovery` |
+| 4 | `stock:item/mp_floppy` |
+| 5 | `stock:item/medium_mp` |
+| 6 | `stock:item/large_mp` |
+| 7 | `stock:item/double_flop` |
+| 8 | `stock:item/various` |
+| 9 | `stock:item/omnipotent` |
+| 10 | `stock:item/protection` |
+| 11 | `stock:item/restore` |
+| 12 | `stock:item/sup_restore` |
+| 13 | `stock:item/bandage` |
+| 14 | `stock:item/medicine` |
+| 15 | `stock:item/off__disk` |
+| 16 | `stock:item/def__disk` |
+| 17 | `stock:item/hispeed_dsk` |
+| 18 | `stock:item/omni_disk` |
+| 19 | `stock:item/s_off_disk` |
+| 20 | `stock:item/s_def_disk` |
+| 21 | `stock:item/s_speed_disk` |
+| 22 | `stock:item/auto_pilot` |
+| 23 | `stock:item/off__chip` |
+| 24 | `stock:item/def__chip` |
+| 25 | `stock:item/brain_chip` |
+| 26 | `stock:item/quick_chip` |
+| 27 | `stock:item/hp_chip` |
+| 28 | `stock:item/mp_chip` |
+| 29 | `stock:item/dv_chip_a` |
+| 30 | `stock:item/dv_chip_d` |
+| 31 | `stock:item/dv_chip_e` |
+| 32 | `stock:item/port__potty` |
+| 33 | `stock:item/trn__manual` |
+| 34 | `stock:item/rest_pillow` |
+| 35 | `stock:item/enemy_repel` |
+| 36 | `stock:item/enemy_bell` |
+| 37 | `stock:item/health_shoe` |
+| 38 | `stock:item/meat` |
+| 39 | `stock:item/giant_meat` |
+| 40 | `stock:item/sirloin` |
+| 41 | `stock:item/supercarrot` |
+| 42 | `stock:item/hawk_radish` |
+| 43 | `stock:item/spiny_green` |
+| 44 | `stock:item/digimushrm` |
+| 45 | `stock:item/ice_mushrm` |
+| 46 | `stock:item/deluxmushrm` |
+| 47 | `stock:item/digipine` |
+| 48 | `stock:item/blue_apple` |
+| 49 | `stock:item/red_berry` |
+| 50 | `stock:item/gold_acorn` |
+| 51 | `stock:item/big_berry` |
+| 52 | `stock:item/sweet_nut` |
+| 53 | `stock:item/super_veggy` |
+| 54 | `stock:item/pricklypear` |
+| 55 | `stock:item/orange_bana` |
+| 56 | `stock:item/power_fruit` |
+| 57 | `stock:item/power_ice` |
+| 58 | `stock:item/speed_leaf` |
+| 59 | `stock:item/sage_fruit` |
+| 60 | `stock:item/muscle_yam` |
+| 61 | `stock:item/calm_berry` |
+| 62 | `stock:item/digianchovy` |
+| 63 | `stock:item/digisnapper` |
+| 64 | `stock:item/digitrout` |
+| 65 | `stock:item/black_trout` |
+| 66 | `stock:item/digicatfish` |
+| 67 | `stock:item/digiseabass` |
+| 68 | `stock:item/moldy_meat` |
+| 69 | `stock:item/happymushrm` |
+| 70 | `stock:item/chain_melon` |
+| 71 | `stock:item/grey_claws` |
+| 72 | `stock:item/fireball` |
+| 73 | `stock:item/flamingwing` |
+| 74 | `stock:item/iron_hoof` |
+| 75 | `stock:item/mono_stone` |
+| 76 | `stock:item/steel_drill` |
+| 77 | `stock:item/white_fang` |
+| 78 | `stock:item/black_wing` |
+| 79 | `stock:item/spike_club` |
+| 80 | `stock:item/flamingmane` |
+| 81 | `stock:item/white_wing` |
+| 82 | `stock:item/torn_tatter` |
+| 83 | `stock:item/electo_ring` |
+| 84 | `stock:item/rainbowhorn` |
+| 85 | `stock:item/rooster` |
+| 86 | `stock:item/unihorn` |
+| 87 | `stock:item/horn_helmet` |
+| 88 | `stock:item/scissor_jaw` |
+| 89 | `stock:item/fertilizer` |
+| 90 | `stock:item/koga_laws` |
+| 91 | `stock:item/waterbottle` |
+| 92 | `stock:item/north_star` |
+| 93 | `stock:item/red_shell` |
+| 94 | `stock:item/hard_scale` |
+| 95 | `stock:item/bluecrystal` |
+| 96 | `stock:item/ice_crystal` |
+| 97 | `stock:item/hair_grower` |
+| 98 | `stock:item/sunglasses` |
+| 99 | `stock:item/metal_part` |
+| 100 | `stock:item/fatal_bone` |
+| 101 | `stock:item/cyber_part` |
+| 102 | `stock:item/mega_hand` |
+| 103 | `stock:item/silver_ball` |
+| 104 | `stock:item/metal_armor` |
+| 105 | `stock:item/chainsaw` |
+| 106 | `stock:item/small_spear` |
+| 107 | `stock:item/x_bandage` |
+| 108 | `stock:item/ray_gun` |
+| 109 | `stock:item/gold_banana` |
+| 110 | `stock:item/mysty_egg` |
+| 111 | `stock:item/red_ruby` |
+| 112 | `stock:item/beetlepearl` |
+| 113 | `stock:item/coral_charm` |
+| 114 | `stock:item/moon_mirror` |
+| 115 | `stock:item/blue_flute` |
+| 116 | `stock:item/old_fishrod` |
+| 117 | `stock:item/amazing_rod` |
+| 118 | `stock:item/leomonstone` |
+| 119 | `stock:item/mansion_key` |
+| 120 | `stock:item/gear` |
+| 121 | `stock:item/rain_plant` |
+| 122 | `stock:item/steak` |
+| 123 | `stock:item/frig_key` |
+| 124 | `stock:item/as_decoder` |
+| 125 | `stock:item/giga_hand` |
+| 126 | `stock:item/noble_mane` |
+| 127 | `stock:item/metalbanana` |
 
 ### Models
 

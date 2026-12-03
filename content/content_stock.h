@@ -12,6 +12,7 @@
 struct StockCatalog {
     std::vector<std::string> digimon;  /* key names by id: stock:digimon/<name>, and its texture and voice */
     std::vector<std::string> moves;    /* key names by id: stock:move/<name> */
+    std::vector<std::string> items;    /* key names by id: stock:item/<name> */
     std::vector<std::string> models;   /* stock:model/<name>, the MMD base names, sorted */
     std::set<std::string> keys;        /* every stock key */
     /* From a disc only (empty from the committed names), for content_check's move-count check (docs/CONTENT.md,
@@ -60,12 +61,14 @@ int content_mmd_object_count(const uint8_t* mmd, size_t size);
 
 /* The one naming rule, which every filler uses, so the host and the game agree. A name is lowercased with every
  * character outside a-z and 0-9 turned into '_'. A name already taken by a lower id, or an empty one, gets "_<id>".
- * digimon[id]: DIGIMON_DATA (0x8012CEB4) names; moves[id]: MOVE_NAMES (0x80126054); models: MMD base names. */
+ * digimon[id]: DIGIMON_DATA (0x8012CEB4) names; moves[id]: MOVE_NAMES (0x80126054); items[id]: ITEM_PARA (0x801269DC)
+ * names; models: MMD base names. */
 void content_stock_build(const char* const* digimon, size_t n_digimon, const char* const* moves, size_t n_moves,
+                         const char* const* items, size_t n_items,
                          const char* const* models, size_t n_models, StockCatalog* out);
 
-/* The game's names, read from a Digimon World (USA) disc through read: the 180 DIGIMON_DATA names and the 122
- * MOVE_NAMES from SLUS_010.32 as it is on the disc (no patch touches the file), and every .MMD base name from the disc's
+/* The game's names, read from a Digimon World (USA) disc through read: the 180 DIGIMON_DATA names, the 122
+ * MOVE_NAMES and the 128 ITEM_PARA names from SLUS_010.32 as it is on the disc (no patch touches the file), and every .MMD base name from the disc's
  * directories. Both sides call it: content_check with a .bin image (content_stock_from_disc), the dw.content plugin with
  * the mounted disc (psx_mod_read_disc_sectors). read fills one 2048-byte user sector and returns false on failure.
  * Returns 0, or -1 with *error set. */

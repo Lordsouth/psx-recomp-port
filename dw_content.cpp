@@ -215,7 +215,6 @@ struct Num {
 constexpr Num NUMS[] = {
     {"radius", CONTENT_OFF_DIGIMON_DATA, DD_ROW, 24, 2, 0},
     {"height", CONTENT_OFF_DIGIMON_DATA, DD_ROW, 26, 2, 0},
-    {"drop_item", CONTENT_OFF_DIGIMON_DATA, DD_ROW, 33, 1, 0},
     {"drop_chance", CONTENT_OFF_DIGIMON_DATA, DD_ROW, 34, 1, 0},
     {"weight", CONTENT_OFF_RAISE, 28, 21, 1, 0},  /* RaiseData, include/dw/partner.h:6-22 */
     {"raise.energy_cap", CONTENT_OFF_RAISE, 28, 8, 1, 0},
@@ -223,7 +222,6 @@ constexpr Num NUMS[] = {
     {"raise.energy_usage", CONTENT_OFF_RAISE, 28, 10, 1, 0},
     {"raise.poop_timer", CONTENT_OFF_RAISE, 28, 12, 2, 0},
     {"raise.poop_size", CONTENT_OFF_RAISE, 28, 16, 1, 0},
-    {"raise.favorite_food", CONTENT_OFF_RAISE, 28, 17, 1, 0},
     {"raise.sleep_cycle", CONTENT_OFF_RAISE, 28, 18, 1, 0},
     {"raise.favored_region", CONTENT_OFF_RAISE, 28, 19, 1, 0},
     {"raise.training_type", CONTENT_OFF_RAISE, 28, 20, 1, 0},
@@ -277,6 +275,19 @@ int move_id(const ContentValue& v) {
     return it == m.end() ? -1 : (int)(it - m.begin());
 }
 
+/* An item as written: a stock id, a stock:item/<name> key as its id, a pack item key -2 (its slot is Part 7 Phase C's
+ * to fill), else -1. The loader checked the key exists. */
+int item_id(const ContentValue& v) {
+    if (v.is_integer()) return (int)v.as_integer();
+    if (!v.is_string()) return -1;
+    const std::string& k = v.as_string().str;
+    const std::string pre = "stock:item/";
+    if (k.compare(0, pre.size(), pre) != 0) return k.compare(0, 6, "stock:") == 0 ? -1 : -2;
+    const auto& m = g_stock.items;
+    const auto it = std::find(m.begin(), m.end(), k.substr(pre.size()));
+    return it == m.end() ? -1 : (int)(it - m.begin());
+}
+
 struct Write {
     uint32_t addr;
     std::vector<uint8_t> bytes;
@@ -306,6 +317,14 @@ bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::v
                 done = true;
             }
         if (done) continue;
+        if (field == "drop_item" || field == "raise.favorite_food") {
+            const int item = item_id(v);
+            if (item == -1) return *why = field + ": " + toml::format(v) + " is not an item", false;
+            if (item == -2) later->push_back(field + " (a pack item: Part 7 Phase C)");
+            const uint32_t at = field == "drop_item" ? row + 33 : A + CONTENT_OFF_RAISE + id * 28 + 17;
+            w->push_back({at, {(uint8_t)(item == -2 ? 0xFF : item)}});
+            continue;
+        }
         if (field == "name") {
             uint8_t name[20] = {0};
             ContentError err;

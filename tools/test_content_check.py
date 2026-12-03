@@ -593,6 +593,15 @@ class Loader(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertEqual([line.split(": ")[0] for line in out], ["e/digimon/a/digimon.toml:evolution." + field], out)
 
+    def test_drop_item_stock_item_key(self):
+        _, out, _ = run(CHECK, "stock-keys")
+        key = re.search(r"\| 0 \| `(stock:item/[a-z0-9_]+)` \|", chr(10).join(out)).group(1)
+        code, out, _ = load({"i": (pack_toml("i"), {"a": digimon(drop_item='"%s"' % key,
+                                                                 favorite_food='"%s"' % key)})})
+        self.assertEqual((code, out), (0, []))
+        code, out, _ = load({"i": (pack_toml("i"), {"a": digimon(drop_item='"stock:item/nope"')})})
+        self.assertEqual(out, ["i/digimon/a/digimon.toml:drop_item: unknown key 'stock:item/nope'"])
+
     def test_unknown_stock_asset(self):
         code, out, _ = load({"s": (pack_toml("s"), {"a": digimon(model='"stock:model/nope"',
                                                                  texture='"stock:texture/nope"')})})
@@ -795,9 +804,21 @@ class StockKeys(unittest.TestCase):
                      "| 48 | `stock:move/dynamite_kick_48` |"):
             self.assertIn(line, out)
         keys = re.findall(r"`(stock:[a-z]+/[a-z0-9_]+)`", "\n".join(out))
-        self.assertEqual(len(keys), 180 + 122 + 178)
+        self.assertEqual(len(keys), 180 + 122 + 128 + 178)
         self.assertEqual(len(keys), len(set(keys)))
         self.assertIn("stock:model/agum", keys)
+
+    def test_item_keys(self):
+        # the 128 stock items are keyed like moves, from the committed list, from the disc and by the generator
+        def rows(out):
+            text = chr(10).join(out)
+            self.assertIn("### Items", text)
+            return re.findall(r"(?m)^\| (\d+) \| `(stock:item/[a-z0-9_]+)` \|$", text.split("### Items")[1].split("###")[0])
+        committed = rows(run(CHECK, "stock-keys")[1])
+        self.assertEqual([int(i) for i, _ in committed], list(range(128)))
+        self.assertEqual(len({k for _, k in committed}), 128)
+        if os.path.isfile(DISC):
+            self.assertEqual(rows(run(CHECK, "stock-keys", "--disc", DISC)[1]), committed)
 
     def test_appendix_is_generated(self):
         code, out, _ = run(CHECK, "stock-keys")
