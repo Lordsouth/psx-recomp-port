@@ -2349,3 +2349,112 @@ The Tech grid's marks (`renderDigimonMoveBox`, `src/main/game_menu.c:3183-3315`)
 alongside the cells, ids 0x00-0x38 with 0x30 skipped, so a list holding 0x30 stops the walk there and greys every
 later cell, its own moves included [decomp]. No stock row holds 0x30 beside any of 0x31-0x38: the rows holding 0x30
 or 0x39 are Numemon, SkullGreymon (26 and 148), Unimon, Centarumon, ShimaUnimon and Geremon [disc 2026-11-25].
+
+## 17. Items
+
+An item is an id 0-127, the row index of `ITEM_PARA` (`0x801269DC`, 32 B rows: name, price, merit price, sort
+category, use gate `itemColor` +0x1C, `droppable` +0x1D) and of its sibling tables `ITEM_DESCS` (`0x801279DC`, one
+`char*` each, US), `ITEM_CLUT_DATA` (`0x80127BDC`, u8) and `ITEM_FUNCTIONS` (`0x80127C88`, the use handler)
+(`include/dw/item.h:10-21`, `src/main/item.c:745-2062`). 0xFF means none everywhere an id is kept: the bag, the item
+in hand, dropped items, chests, drop rolls, menu lists (`src/main/item.c:2393-2473`, `:2562-2637`). The icons are
+`ITEM.TIM`, 128 cells of 16x16 4-bit at VRAM (320, 0), 64 x 128 halfwords; `setItemTexture` (`0x800E5DFC`) samples
+cell u = (id % 16) * 16, v = (id / 16) * 16 of the page at (320, 0) with CLUT (224, 488 + `ITEM_CLUT_DATA[id]`)
+(`src/main/utils2.c:288-307`) [disc: `ITEM.TIM`'s header; run 2026-12-03, `verify_items.py vram_survey`: its image
+is at (320, 0) in every dump].
+
+### 17.1 An id over 127 in the stock game
+
+No stock reader bounds an item id, and every table above has 128 rows, so an id 128-254 reads whatever follows its
+table [decomp]:
+
+- **The row.** `ITEM_PARA[130]` (`0x80127A1C`) is `ITEM_DESCS[16..23]`: its name is pointer bytes, its value -2146282280,
+  merit price 21748, sort -32750, `itemColor` 16, `droppable` 85 [run 2026-12-03, `verify_items.py stock_probe`, read
+  live].
+- **The description.** `ITEM_DESCS[130]` is 0x04070608, bytes 8-11 of `ITEM_CLUT_DATA` [run, same]; `ITEM_DESCS[128]`
+  is 0x03120100 [disc, the recon]. Neither is a RAM address. On the console that read is past the 8 MB RAM mirror, a
+  bus error [inferred from the PS1 memory map, not run on hardware].
+- **The rest.** `ITEM_CLUT_DATA[130]` is 0x15 (`EVOLUTION_ITEM_TARGET[2]`), `ITEM_FUNCTIONS[130]` is 0 [run, same].
+  `ITEM_FUNCTIONS[128]` is 0x4E554F53 (sound-table text) and `[137]` 0x801474C4 (RAM, not code); of 128-254, 51 rows read
+  as usable (`itemColor` 0-2) and 2 as droppable [disc, the recon].
+
+**What the port draws** [run 2026-12-03, `verify_items.py stock_probe`, port 7882, read from frames:
+`build-debug/verify_content/items_stock_probe/`]. Bag slot 0 set to (130, 1). Opening the bag puts the cursor on slot
+0 (`createInventoryView` resets `INVENTORY_POINTER`, `src/main/inventory.c:501`), so its description is read at once:
+the name draws as `HT` followed by triangles and `T`s (the pointer bytes), in a blue text colour (colour
+`itemColor` + 5 = 21, `src/main/inventory.c:592-596`); the icon is a red and brown tile of UI art, cell (32, 128) of the
+page, below `ITEM.TIM`; the description box stays empty. Moving the cursor off and back on and closing the bag change
+nothing, and the game runs on after each step. The port reads 0x04070608 without faulting, where the console would
+not (above). Use does nothing: `itemColor` 16 is neither 0 nor 2 (`src/main/inventory.c:887-905`).
+
+**Why a card must never hold one.** On the stock game, whether unmodded or this port with a pack missing:
+- hovering it in the bag reads the bad description pointer: a crash on the console (above);
+- selling it pays `value >> 1` bits, here -1073141140 (sellable because `droppable` is not 0;
+  `src/main/script_common.c:765-790`, `:1982-1995`) [inferred from the row read above];
+- Use calls whatever `ITEM_FUNCTIONS[id]` holds: a wild jump for most ids [disc, the recon];
+- the Item Keeper keeps 128 counters by id at `scriptState.smth[0x54..0xD3]`, so a deposit of id 128-254 writes into
+  the saved card counts and story triggers (`include/dw/script.h:158-164`, `src/shop/script_menu.c:2083-2229`)
+  [inferred].
+
+So a pack item must never reach the card as its id: the Part 7 design has the content system's saves write it as an
+empty slot and keep it in the record (`docs/superpowers/specs/2026-12-02-items-from-files-design.md`; not built yet).
+
+### 17.2 Room in VRAM for pack item icons
+
+A pack item's icon needs a 16x16 4-bit cell (4 x 16 halfwords) in one texture page that `setItemTexture`'s sampler can
+reach: x a multiple of 64, y 0 or 256, u and v under 256, and a 16-entry CLUT at x a multiple of 16. The survey looked
+for one by dumping the whole of VRAM (1024 x 512 halfwords, `vram_peek` in 128 x 128 tiles) twice, 2 s apart, in each
+scene below, into `<build>/verify_items/vram_<scene>_<n>.bin` (n 1, 2; `_gpu` beside each is the same read through
+`gl_fbo_peek`) [run 2026-12-03, `verify_items.py vram_survey`, port 7880, stock game, widescreen 16:9, OpenGL]:
+
+| Scene | Dumps |
+|---|---|
+| the field on row 204 (TWNA01, File City, CONTINUE) | `vram_field_204_*` |
+| the bag open (6 stacks set in, so icons show) | `vram_bag_*` |
+| the field on row 218 (ROOM08, Jijimon's house: four NPC species, model slots k 0-3) | `vram_field_218_*` |
+| the field on row 131 (GIAS06B, Gear Savanna) | `vram_field_131_*` |
+| the Market Manager's buy list and sell list (row 131, counter cell (48, 39), DG section 0x52) | `vram_shop_buy_*`, `vram_shop_sell_*` |
+| a battle, 600 frames in, its item menu open | `vram_battle_bag_*` |
+| an item dropped by the beaten enemy, on the field | `vram_dropped_*` |
+| its pickup box | `vram_pickup_*` |
+| the field after the pickup | `vram_field_after_battle_*` |
+| the Item Keeper's two panes (row 211, ROOM02, counter cell (51, 49), DG section 0x51) | `vram_keeper_left_*`, `vram_keeper_right_*` |
+
+The bag's Drop does not make a dropped item: `tickInventoryUI` case 7 only calls `removeItem`
+(`src/main/inventory.c:419-428`), and the run checks that Drop empties the slot and leaves `DROPPED_ITEMS`
+(`0x8013D4E0`) as it was. The dropped-item scene comes from a battle drop instead (the enemy's `dropChance` set to 100).
+
+ITEM.TIM's image is at (320, 0) in every dump, matching the disc file byte for byte.
+
+**What the dumps show.** 62,051 halfwords are zero in every dump, none of them where an icon can go:
+
+- x 320-383 is the only column GAME.md 10.3 gives to no other user, and it holds `ITEM.TIM` (y 0-127) and the tamer's
+  and partner's textures: 2,082 of its halfwords are zero in every dump, scattered, not one whole cell.
+- Every page with zero cells belongs to a user the decomp names, and the dumps catch most of them writing. VRAM is not
+  cleared on a map change, so a page once written stays written into later scenes.
+
+| Page | Cells zero in every dump | Largest zero rectangle | Owner | Written in |
+|---|---|---|---|---|
+| (448, 256) | 0 (256 before row 218) | - | NPC model slots k 2-3: page 0x16 + k/2, k taken from 0 (`src/main/model.c:3392-3403`) | `field_218` and every scene after it, 16,352 of 16,384 halfwords |
+| (512, 256) | 12 | 48 x 16 at (528, 416) | NPC slot k 4, `SBOY.TIM` | every dump, 12,953 halfwords |
+| (576, 256) | 188 | 48 x 128 at (592, 256) | battle effect slots 0-7: page 0x19 + i/8, 32 rows each, i taken from 0 (`src/btl/battle_effect.c:1726-1742`); the Card tab's image (10.3) | `battle_bag` and after, 3,654 halfwords over rows 256-511 |
+| (640, 256) | 214 | 64 x 192 at (640, 320) | battle effect slots 8-15; the Card tab's image at x 640-650, y 256-435 | `battle_bag` and after, rows 256-319 (slots 8 and 9) |
+| (704, 256) | 74 | 29 x 99 at (739, 337) | text | the bag, the lists and the boxes |
+| (768, 256), (832, 256), (960, 256) | 53, 25, 21 | 30 x 80 at (802, 432) the largest | the tile window (to y 383), effect and HUD TIMs below it | - |
+| (0, 256) to (256, 256) | 4 to 16 | 32 x 32 at (288, 480) the largest | the frame buffers and their CLUTs (y 480-511) | - |
+
+The one large area no scene wrote, (640, 320) 64 x 192 (192 cells), is battle effect slots 10-15: the survey's battle
+took ten slots (0-9), and a battle whose moves load more effect textures takes the rest, up to 16
+(`src/btl/battle_effect.c:1727-1731`). Outside battle only the Card tab writes there, at x 640-650. It is free, then,
+only while no battle has loaded more than ten effects since the last reset of the slots, which is not a property a pack
+icon can rely on [decomp; run, same].
+
+**Decision record.** BLOCKED: no 64 x 160 block and no 32 cells with their CLUT rows are free. Every page the stock
+game leaves zero in these scenes belongs to a user that writes it in another scene or on another map, and the column
+outside every user (x 320-383) holds the icons and the tamer's and partner's textures. Under the brief's stop rule the
+owner decides how pack icons get room before Task 6; until then:
+
+- `mode` = undecided (BLOCKED)
+- `image` = none
+- `cells` = 0
+- `clut` = none
+- `clut_per_row` = none
