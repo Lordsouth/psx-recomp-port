@@ -198,7 +198,8 @@ seen so far [run 2026-12-03]:
   psxrecomp `e4d09d49` (branch `fix/watchdog-suspend`) a laptop sleep did this: the clock counts Modern
   Standby, so the first check after the wake saw the whole sleep. Compare the System log's Kernel-Power
   506/507 events with the report's time. A 6 s `NtSuspendProcess` reproduces it.
-- **A real crash** leaves a Windows Error Reporting event (Application log, ID 1000) for the game.
+- **A real crash**: the runtime's own exception handler writes the report with `reason: "seh"` and ends the
+  process with the exception code (`psxrecomp/runtime/src/crash_trace.c`, `psx_seh_handler`; not seen in a run yet).
 
 `Run.finish` prints the exit code and the log tail when the game itself exited, before `Run` deletes the log on
 the next run of that name. `PSX_FREEZE_DUMP_MAX=N` in the environment lets the runtime write up to N freeze dumps

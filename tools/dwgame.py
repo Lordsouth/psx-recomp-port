@@ -177,6 +177,8 @@ class Game:
         self.d = dbg
         self.proc = proc
         self.log_path = log_path
+        self.own_exit = None        # the code it exited with BY ITSELF, as the first shutdown() found it
+        self._shut = False
 
     # ---- lifecycle -------------------------------------------------------
     @classmethod
@@ -232,6 +234,8 @@ class Game:
         return cls(d)
 
     def shutdown(self):
+        if self.proc and not self._shut:    # before any kill of ours: tells a death from our own kill
+            self._shut, self.own_exit = True, self.proc.poll()
         if self.proc and self.proc.poll() is None:
             self.proc.kill()
             self.proc.wait(timeout=15)
