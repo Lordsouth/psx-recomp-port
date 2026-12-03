@@ -78,3 +78,29 @@ int content_text_to_game(const char* utf8, uint8_t* out, size_t cap, ContentErro
     out[len] = 0;
     return (int)len;
 }
+
+int content_text_width(const uint8_t* game, size_t n) {
+    int px = 0;
+    for (size_t i = 0; i < n && game[i]; ++i) {
+        const int b = game[i];
+        if (b >= 0x80) {  /* a pair, as content_text_to_game writes them: the apostrophe 5, the double quote 8, a shape 12 */
+            const int code = b << 8 | (i + 1 < n ? game[++i] : 0);
+            px += code == 0x8175 ? 5 : code == 0x8176 ? 8 : 12;
+        } else if (b == ' ') {
+            px += 4;
+        } else if (b == '.' || b == ',' || b == '!' || b == ':' || b == ';') {
+            px += 5;
+        } else if (b == '?' || b == '\\') {
+            px += 8;
+        } else if ((b >= 'A' && b <= 'Z') || b == '+' || b == '-' || b == '=') {
+            px += 12;
+        } else if (b == 'f' || b == 'j') {
+            px += 6;
+        } else if (b == 'i' || b == 'l') {
+            px += 4;
+        } else {
+            px += 8;  /* a-z, 0-9 */
+        }
+    }
+    return px;
+}

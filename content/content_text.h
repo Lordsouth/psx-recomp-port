@@ -17,3 +17,12 @@ struct ContentError {
  * shapes are written as their pair: ASCII ' and " convert to 8166 and 8168, which have no glyph (drawString alone
  * turns ' into 8175 first). */
 int content_text_to_game(const char* utf8, uint8_t* out, size_t cap, ContentError* err);
+
+/* Pixels the game's drawString advances over game text of n bytes (what content_text_to_game wrote), summed from
+ * docs/GAME.md 4.9's glyph widths: A-Z 12; a-z 8, but f and j 6, i and l 4; 0-9 8; . , ! : ; and the apostrophe 5; ?
+ * and \ 8; + - = and the four button shapes 12. A space is 4: drawString (src/main/font.c:1740-1760, US) advances by
+ * what drawGlyph returns, the glyph's own width, and 0x8140 is the table's own glyph (CHAR_TO_GLYPH_TABLE, width 4),
+ * not the textbox's rule of the previous glyph's advance (src/main/script_textbox.c:780-804). Item names and
+ * descriptions are drawn by drawString. A byte with the high bit set and the byte after it are one Shift-JIS pair;
+ * a pair with no glyph draws the triangle, 12. */
+int content_text_width(const uint8_t* game, size_t n);

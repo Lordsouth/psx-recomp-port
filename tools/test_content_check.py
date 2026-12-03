@@ -2263,6 +2263,14 @@ class Schema(unittest.TestCase):
             self.assertIn(name, doc["properties"])
         self.assertFalse(doc["additionalProperties"])
 
+    def test_item_schema(self):
+        code, out, err = run(CHECK, "schema", "item")
+        self.assertEqual(code, 0, err)
+        doc = json.loads("\n".join(out))
+        self.assertEqual(set(doc["required"]), {"format", "name", "description", "price", "merit_price", "use",
+                                                "droppable", "sort", "icon"})
+        self.assertFalse(doc["additionalProperties"])
+
     def test_pack_schema(self):
         code, out, err = run(CHECK, "schema", "pack")
         self.assertEqual(code, 0, err)
@@ -2279,9 +2287,12 @@ class Template(unittest.TestCase):
             code, out, err = run(CHECK, "check", tmp)
             self.assertEqual(code, 0, out + [err])
             good = os.path.join(FIX, "good", "example")
-            for rel in ("pack.toml", os.path.join("digimon", "example", "digimon.toml")):
+            for rel in ("pack.toml", os.path.join("digimon", "example", "digimon.toml"),
+                        os.path.join("items", "example", "item.toml")):
                 self.assertTrue(filecmp.cmp(os.path.join(pack, rel), os.path.join(good, rel), shallow=False), rel)
                 self.assertIn(read(os.path.join(pack, rel)), read(os.path.join(ROOT, "docs", "CONTENT.md")), "docs/CONTENT.md must show %s exactly as content_check new writes it" % rel)
+            rel = os.path.join("items", "example", "icon.tim")
+            self.assertTrue(filecmp.cmp(os.path.join(pack, rel), os.path.join(good, rel), shallow=False), rel)
 
     def test_test_pack_is_the_worked_example(self):
         """docs/CONTENT.md shows packs/dw.test word for word, and the pack loads with no problem."""
@@ -2442,6 +2453,107 @@ class Egg(unittest.TestCase):
     def test_egg_icon_missing_file_refused(self):
         self.assertEqual(self.looks('egg = { icon = "i.tim" }', {}),
                          (1, [self.WHERE + "egg.icon: 'i.tim' is not in this folder"]))
+
+
+class Items(unittest.TestCase):
+    """The item content type (docs/CONTENT.md, "Items"): text within the font's pixels, a 16 x 16 icon, the Phase A
+    warnings, and no overrides."""
+    GEM = os.path.join(ROOT, "packs", "dw.test", "items", "gem")
+    W = "x/items/a/item.toml:"
+
+    @staticmethod
+    def item(**edits):
+        fields = dict(name='"Test Gem"', description='"A gem the tests give."', price="100", merit_price="0",
+                      use='"none"', droppable="true", sort='"misc"', icon='"icon.tim"')
+        fields.update(edits)
+        return "format = 1\n" + "".join("%s = %s\n" % kv for kv in fields.items())
+
+    def check(self, text, icon=None, extra=""):
+        """Check a pack x holding one item folder a: text (plus extra lines after it) and its icon file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, "x", "items", "a")
+            os.makedirs(folder)
+            with open(os.path.join(tmp, "x", "pack.toml"), "w", newline="\n") as f:
+                f.write(pack_toml("x"))
+            with open(os.path.join(folder, "item.toml"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text + extra)
+            with open(os.path.join(folder, "icon.tim"), "wb") as f:
+                f.write(icon_tim() if icon is None else icon)
+            return run(CHECK, "check", tmp)
+
+    def test_item_loads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(self.GEM, os.path.join(tmp, "x", "items", "gem"))
+            with open(os.path.join(tmp, "x", "pack.toml"), "w", newline="\n") as f:
+                f.write(pack_toml("x"))
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(code, 0, out + [err])
+        self.assertEqual(out, ["warning: x/items/gem/item.toml: use: applied in Part 7 Phase B; until then it "
+                               "cannot be used"])
+        self.assertIn("x:item/gem", err)
+
+    def test_item_text_limits(self):
+        for what, edit, expect in (
+                ("name 96 px", dict(name='"WWWWWWWW"'), None),
+                ("name 97 px", dict(name='"WWWWWWWa."'), "name: 97 px wide in the game's font; at most 96"),
+                ("name apostrophe", dict(name='"iiiiiiiiiiiiiiiiiii\'"'),
+                 "name: longer than 19 bytes in the game's text"),
+                ("description 244 px", dict(description='"WWWWWWWWWWWWWWWWWWWWi"'), None),
+                ("description 245 px", dict(description='"WWWWWWWWWWWWWWWWWWWW."'),
+                 "description: 245 px wide in the game's font; at most 244"),
+                ("description 48 bytes", dict(description='"' + "i" * 48 + '"'),
+                 "description: longer than 47 bytes in the game's text")):
+            code, out, err = self.check(self.item(**edit))
+            if expect is None:
+                self.assertEqual((code, out), (0, []), what)
+            else:
+                self.assertEqual((code, out), (1, [self.W + expect]), what)
+
+    def test_item_icon_checked(self):
+        why = "'icon.tim' is not an item icon (a 16 x 16 4-bit TIM with one 16-colour CLUT row): "
+        for icon, reason in ((icon_tim(clut_rows=2), "its CLUT is not one row of 16 colours"),
+                             (icon_tim(w=8, h=32), "its image is not 16 x 16 pixels"),
+                             (icon_tim()[:100], "the file ends inside its image")):
+            code, out, err = self.check(self.item(), icon=icon)
+            self.assertEqual((code, out), (1, [self.W + "icon: " + why + reason]))
+
+    def test_item_override_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(self.GEM, os.path.join(tmp, "x", "items", "gem"))
+            with open(os.path.join(tmp, "x", "pack.toml"), "w", newline="\n") as f:
+                f.write(pack_toml("x", '[override."x:item/gem"]\nprice = 1\n[override."stock:item/anything"]\n'
+                                       'price = 1\n'))
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(code, 1)
+        self.assertEqual([l for l in out if not l.startswith("warning:")],
+                         ['x/pack.toml:override."stock:item/anything": item content cannot be overridden yet '
+                          '(Part 7 Phase B)',
+                          'x/pack.toml:override."x:item/gem": item content cannot be overridden yet (Part 7 Phase B)'])
+
+    def test_item_warnings(self):
+        code, out, err = self.check(self.item(sort='"food"'), extra="[[effect]]\nkind = \"heal\"\n")
+        self.assertEqual((code, out), (0, [
+            "warning: " + self.W + "sort: sorted as misc until fishing handles pack bait, Part 7 Phase B",
+            "warning: x/items/a/item.toml: effects: not applied yet (Part 7 Phase B)"]))
+        code, out, err = self.check(self.item(use='"both"'), extra="")
+        self.assertEqual((code, out), (0, ["warning: x/items/a/item.toml: use: applied in Part 7 Phase B; until then "
+                                           "it cannot be used"]))
+        code, out, err = self.check(self.item(), extra="".join("[[effect]]\nn = %d\n" % i for i in range(17)))
+        self.assertEqual((code, out), (1, [self.W + "effect: at most 16 entries (has 17)"]))
+
+    def test_item_sold_at_refused(self):
+        code, out, err = self.check(self.item(sold_at='"stock:shop/x"'))
+        self.assertEqual((code, out), (1, [self.W + "sold_at: unknown key"]))
+
+    def test_items_count_toward_folder_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"many": (pack_toml("many"), {"d%d" % i: "format = 1\n" for i in range(200)})})
+            for i in range(57):
+                os.makedirs(os.path.join(tmp, "many", "items", "i%d" % i))
+                with open(os.path.join(tmp, "many", "items", "i%d" % i, "item.toml"), "w", newline="\n") as f:
+                    f.write("format = 1\n")
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual(out, ["many: more than 256 content folders (has 257); nothing in it is read"])
 
 
 class VoiceField(unittest.TestCase):

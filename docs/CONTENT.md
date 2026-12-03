@@ -790,8 +790,11 @@ sandboxed.
 
 ## Items and maps — planned, parts 7 and 8
 
-- **Items (part 7):** `items/<name>/item.toml` (name, description, price, colour, whether it can be dropped, what it
-  does from a vocabulary of effects) and its icon. Item numbers 128-254 are slots.
+- **Items (part 7):** `items/<name>/item.toml` and its icon. Phase A reads the file: `name` (19 bytes, 96 px),
+  `description` (47 bytes, 244 px), `price` (0-999999), `merit_price` (0-65535), `use` (field, battle, both, none),
+  `droppable`, `sort` (heal, cure, food, disk, evolution, misc), `icon` (16 x 16 4-bit TIM, one CLUT row) and a list
+  of `[[effect]]` tables. `use`, a `food` sort and effects load with a warning and do nothing until Part 7 Phase B,
+  which also allows overrides of items. Item numbers 128-254 are slots.
 - **Maps (part 8):** `maps/<name>/` with the built map files and `map.toml` (entrances and exits, music, characters,
   chests and shops by key, save rule). The glade, the factory and the Black Market become map packs.
 
@@ -805,8 +808,8 @@ sandboxed.
   `content_check` (in the repo, `build-debug/../disc/`) when that file exists. With no disc it uses the USA name list
   committed in `content/content_stock_names.inc` (the appendix), and says
   `using the committed USA name list (no disc)` on the error stream and in the report.
-- `content_check schema <type>`: the JSON Schema for `pack` or `digimon`.
-- `content_check new <folder> <pack-id>`: a template pack with one complete Digimon.
+- `content_check schema <type>`: the JSON Schema for `pack`, `digimon` or `item`.
+- `content_check new <folder> <pack-id>`: a template pack with one complete Digimon and one item.
 - `content_check stock-keys [--disc <image.bin>]`: prints every stock key, from the disc or the committed list as
   above: the appendix below, word for word. `tools/gen_stock_keys.py` refreshes the committed list from a disc.
 - **The mod report** in the game lists every pack, its contents, overrides and conflicts, and what was refused and why.
@@ -815,7 +818,7 @@ sandboxed.
 
 ## The example pack
 
-`content_check new <folder> example` writes exactly these two files.
+`content_check new <folder> example` writes exactly these three files, and the item's icon.
 
 `example/pack.toml`:
 
@@ -924,6 +927,23 @@ brains = 100
 [chart]
 icon = "stock:texture/agumon" # a .tim file in this folder, or a stock Digimon's chart icon (stock 1-61)
 hidden = false                # true: left off the evolution chart
+```
+
+`example/items/example/item.toml`, with `icon.tim` beside it (a made-up 16 x 16 tile, no game data):
+
+```toml
+# One item. The folder name is its key: example:item/example
+# docs/CONTENT.md explains every field.
+format = 1
+
+name = "Example Gem"                          # at most 19 bytes and 96 px in the game's font
+description = "An item of the example pack."  # at most 47 bytes and 244 px
+price = 100                                   # at a shop; 0 to 999999
+merit_price = 0                               # in merit points; 0 to 65535
+use = "none"                                  # field, battle, both or none; used from Part 7 Phase B
+droppable = true                              # false: it cannot be thrown away
+sort = "misc"                                 # heal, cure, food, disk, evolution or misc
+icon = "icon.tim"                             # a 16 x 16 4-bit TIM with one 16-colour CLUT row
 ```
 
 ### A Digimon with a model of its own — built in Part 3

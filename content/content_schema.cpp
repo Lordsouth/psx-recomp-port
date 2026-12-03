@@ -326,6 +326,26 @@ constexpr ContentField DIGIMON[] = {
     T("chart", false, CHART, "port-defined: the evolution chart (content_chart.h)"),
 };
 
+/* A pack item (content_items.h; docs/CONTENT.md, "Items"): one slot of ITEM_PARA's 128-254 rows (include/dw/item.h,
+ * the 32 B ItemPara) with its description, icon and handler. Phase A makes the item exist; Phase B applies `use`. */
+constexpr const char* USE[] = {"field", "battle", "both", "none", nullptr};
+constexpr const char* SORT[] = {"heal", "cure", "food", "disk", "evolution", "misc", nullptr};
+constexpr ContentField ITEM[] = {
+    X("name", true, 1, 19, "port-defined: the item's name, at most 19 bytes and 96 px as drawString advances it "
+                           "(content_text_width)"),
+    X("description", true, 1, 47, "ITEM_DESCS row, 48 B in the arena (47 + NUL); at most 244 px (content_text_width)"),
+    I("price", true, 0, 999999, "ItemPara.price (include/dw/item.h); MONEY caps at 999999"),
+    I("merit_price", true, 0, 65535, "ItemPara.meritPrice, a u16"),
+    E("use", true, USE, "where the item can be used; applied in Part 7 Phase B, until then it cannot be used"),
+    B("droppable", true, "whether the item can be thrown away"),
+    E("sort", true, SORT, "the pack's sort group; food sorts as misc until fishing handles pack bait (Part 7 Phase B)"),
+    A("icon", true, nullptr, ".tim", "port-defined: its icon, a 16 x 16 4-bit TIM with one 16-colour CLUT row "
+                                     "(content_icon_problem)"),
+    L({"effect", K::Table, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr, 0,
+       "port-defined: what using it does, a list of tables of any fields; read in Part 7 Phase B, accepted and not "
+       "applied until then", nullptr}, 0, 16),
+};
+
 #ifdef CONTENT_TEST_TYPES
 constexpr ContentField TEST_WIDGET[] = {
     X("label", true, 1, 32, "fixture field"),
@@ -339,6 +359,7 @@ constexpr ContentField TEST_WIDGET[] = {
 const ContentType TYPES[] = {
     {"pack", "pack.toml", 1, PACK, N(PACK), nullptr},
     {"digimon", "digimon.toml", 1, DIGIMON, N(DIGIMON), "digimon"},
+    {"item", "item.toml", 1, ITEM, N(ITEM), "items"},
 #ifdef CONTENT_TEST_TYPES
     {"test_widget", "widget.toml", 1, TEST_WIDGET, N(TEST_WIDGET), "test_widget"},
 #endif

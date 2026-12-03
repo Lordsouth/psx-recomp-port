@@ -1,0 +1,12 @@
+# One item. The folder name is its key: example:item/example
+# docs/CONTENT.md explains every field.
+format = 1
+
+name = "Example Gem"                          # at most 19 bytes and 96 px in the game's font
+description = "An item of the example pack."  # at most 47 bytes and 244 px
+price = 100                                   # at a shop; 0 to 999999
+merit_price = 0                               # in merit points; 0 to 65535
+use = "none"                                  # field, battle, both or none; used from Part 7 Phase B
+droppable = true                              # false: it cannot be thrown away
+sort = "misc"                                 # heal, cure, food, disk, evolution or misc
+icon = "icon.tim"                             # a 16 x 16 4-bit TIM with one 16-colour CLUT row
