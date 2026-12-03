@@ -2511,4 +2511,5 @@ which refuses an entry without the 0x80 flag. For an id 128-254 the right pane r
 in `cards[]` and `triggers[]`, and a deposit would add to it there (17.1). The content system's wrap of
 `itemKeeperFillItemList` takes the flag off every right-pane entry 128-254 after each fill, so the deposit is refused
 and those bytes are untouched [run 2026-12-03, `verify_items.py keeper`: a confirm on the pack stack left the bag,
-`smth[0x54..0xD3]`, `cards[]` and `triggers[]` byte-identical; the stock stack beside it deposited one].
+`smth[0x54..0xD3]`, `cards[]` and `triggers[]` byte-identical, its entry still unflagged after the refill a stock
+deposit made (the counter byte its flag reads was 0, not 99); the stock stack beside it deposited one].

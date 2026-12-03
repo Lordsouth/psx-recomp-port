@@ -1101,7 +1101,8 @@ def exhaust(a):
 
 def keeper(a):
     """The gem in the bag at the Item Keeper: its right-pane entry lacks the move flag 0x80, so a deposit press leaves
-    the bag and the saved counters, cards and triggers as they were; a stock item beside it still deposits."""
+    the bag and the saved counters, cards and triggers as they were. The stock stack beside it is deposited first, so the
+    gem's entry is checked after a refill too."""
     r = slot_run(a, "items_keeper")
     g, f, check = r.g, r.f, r.check
     try:
@@ -1116,28 +1117,33 @@ def keeper(a):
             right = pane(g, ITEM_MENU_RIGHT) or []
             check(len(right) > 1 and right[0] == (0, 5 | 0x80) and right[1] == (v, 3),
                   "the bag's pane: the stock stack with the move flag, the gem's without (%s)" % right[:3])
-            before = story(g)
             press(g, "right", 20)
-            on = f.wait_for(lambda: g.d.read(KEEPER_PANE, 1)[0] == 1, 5) and pane_to(g, ITEM_MENU_RIGHT, 1)
-            if check(on, "the bag's pane has the focus, on row 1 (pane %d, row %d)"
+            on = f.wait_for(lambda: g.d.read(KEEPER_PANE, 1)[0] == 1, 5) and pane_to(g, ITEM_MENU_RIGHT, 0)
+            if check(on, "the bag's pane has the focus, on row 0 (pane %d, row %d)"
                      % (g.d.read(KEEPER_PANE, 1)[0], pane_row(g, ITEM_MENU_RIGHT))):
-                press(g, "cross", 30)
+                c0 = story(g)[0][0]
+                press(g, "cross", 30)           # keeperMoveOne, then itemKeeperFillItemList again
                 g.advance(10)
                 b = f.bag()
-                check((b[1], b[31]) == (v, 3), "a deposit press on the gem leaves it in the bag (%d, %d)" % (b[1], b[31]))
-                after = story(g)
-                check(after == before, "and smth[0x54..0xD3], cards[] and triggers[] byte-identical (%s)"
-                      % [n for n, x, y in zip(("counters", "cards", "triggers"), before, after) if x != y])
-                check((pane(g, ITEM_MENU_RIGHT) or [None, None])[1] == (v, 3), "its entry still lacks the flag")
-                r.shot("keeper_gem")
-                if check(pane_to(g, ITEM_MENU_RIGHT, 0), "row 0, the stock stack"):
+                c = story(g)[0][0]
+                check((b[0], b[30]) == (0, 4) and c == c0 + 1, "the stock item deposits: bag (%d, %d), his counter %d "
+                      "-> %d" % (b[0], b[30], c0, c))
+                st = struct.unpack("<I", g.d.read(SCRIPT_STATE_PTR, 4))[0]
+                own = g.d.read(st + 0x54 + v, 1)[0]
+                check((pane(g, ITEM_MENU_RIGHT) or [None, None])[1] == (v, 3) and own != 0x63,
+                      "after that refill the gem's entry still lacks the flag, which stock would set: the byte its flag "
+                      "reads, smth[0x54 + %d], is %d, not 99" % (v, own))
+                before = story(g)
+                if check(pane_to(g, ITEM_MENU_RIGHT, 1), "row 1, the gem (row %d)" % pane_row(g, ITEM_MENU_RIGHT)):
                     press(g, "cross", 30)
                     g.advance(10)
                     b = f.bag()
-                    c = story(g)[0][0]
-                    check((b[0], b[30]) == (0, 4) and c == before[0][0] + 1,
-                          "the stock item still deposits: bag (%d, %d), his counter %d -> %d" % (b[0], b[30],
-                                                                                              before[0][0], c))
+                    check((b[1], b[31]) == (v, 3), "a deposit press on the gem leaves it in the bag (%d, %d)"
+                          % (b[1], b[31]))
+                    after = story(g)
+                    check(after == before, "and smth[0x54..0xD3], cards[] and triggers[] byte-identical (%s)"
+                          % [n for n, x, y in zip(("counters", "cards", "triggers"), before, after) if x != y])
+                    r.shot("keeper_gem")
         leave_routine(f)
         o = {o["id"]: o for o in g.d.cmd("func_override")["overrides"]}.get("dw.content:item_keeper", {})
         check(o.get("calls", 0) > 0, "itemKeeperFillItemList went through the override (%s calls)" % o.get("calls"))
