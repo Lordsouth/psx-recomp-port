@@ -2449,16 +2449,20 @@ the dump], and a battle whose moves load more effect textures takes the rest, up
 (`src/btl/battle_effect.c:1727-1731`). The other writer found is the Card tab's `CARD.ALL` image at x 640-650: of
 1,021 TIMs on the disc (the four `.STR` movies not scanned), its 66 are the only ones whose header lands in that
 rectangle [disc 2026-12-03, a TIM header scan]. Not checked: the texture animations' `MoveImage` targets, which come
-from map data (`src/main/anim.c:116`, `:331`). So the area is free only while no battle has loaded more than ten
-effects since the slots were last reset, which a pack icon cannot rely on.
+from map data (`src/main/anim.c:116`, `:331`). It is also the port's own widescreen sliver column: x 651-703, rows
+256-495 (`DW_SLIVER_X`, `DW_SLIVER_Y`, `dw_ws_sliver.c:119-122`) [source]. So the area is free only while no battle has
+loaded more than ten effects since the slots were last reset and no sliver is drawn, which a pack icon cannot rely on.
 
-**Decision record.** BLOCKED: no 64 x 160 block and no 32 cells with their CLUT rows are free. Every page the stock
-game leaves zero in these scenes belongs to a user that writes it in another scene or on another map, and the column
-outside every user (x 320-383) holds the icons and the tamer's and partner's textures. Under the brief's stop rule the
-owner decides how pack icons get room before Task 6; until then:
+**Decision record.** No free region: no 64 x 160 block and no 32 cells with their CLUT rows are free. Every page the
+stock game leaves zero in these scenes belongs to a user that writes it in another scene or on another map, and the
+column outside every user (x 320-383) holds the icons and the tamer's and partner's textures. So a pack icon takes no
+VRAM of its own: each draw borrows one stock `ITEM.TIM` cell and its CLUT row for the length of that one primitive, by
+GP0 0xA0 uploads spliced around the primitive in the ordering table (load the icon, draw, put the stock words back)
+[ruling 2026-12-03]. That works because the runtime runs a CPU-to-VRAM copy where it meets it inside a DMA linked list,
+in order with the draws around it: the walk hands each node's words to GP0 (`psxrecomp/runtime/src/dma.c:767-771`),
+which runs 0xA0-0xBF as `gp0_exec_cpu_to_vram` (`psxrecomp/runtime/src/gpu.c:6679-6696`, dispatched at `:7916-7924`), and the OpenGL pass journals it before its payload lands (`gl_renderer_pass_note_upload_open`, same
+function) [source].
 
-- `mode` = undecided (BLOCKED)
-- `image` = none
-- `cells` = 0
-- `clut` = none
-- `clut_per_row` = none
+- `mode` = borrowed (no free region; ruling 2026-12-03)
+- `cell` = chosen and run-tagged by Task 6 (Part 7 Phase A)
+- `clut` = chosen and run-tagged by Task 6 (Part 7 Phase A)
