@@ -183,6 +183,29 @@ default and must stay off in anything shipped: build the debug build with it on
 (`cmake -S . -B build-debug -DDW_TEST_HOOKS=ON`), never `build-setup` or a release. `tools/verify_setup_package.py`
 fails a package whose `.exe` or `.dll` holds either verb's text or `dw_move_add_test`.
 
+### When a test run dies
+
+`Dead(...)` from `tools/dwdbg.py` says that the socket closed. It does not say that the game died. Three causes
+seen so far [run 2026-12-03]:
+
+- **The game is alive and the reply was cut off.** The debug server sends a reply in 1 MB chunks, with a 2 s
+  timeout per chunk and 15 s in all (`send_all_blocking`). A client that reads more slowly gets
+  `connection closed mid-object`. While it sends, the emulator waits on `s_io_mutex` and stops. Keep replies
+  small: pass `count` (and `addr`) to every `*_dump` verb. `verify_starters stock` used to pull the whole
+  `rtrace_dump` ring, 21 MB.
+- **The starvation watchdog exited the game: code 2.** The game.log line reads `starvation_watchdog: N us
+  without heartbeat`, and `<build>/psx_last_run_report.json` says `exit_origin: starvation_watchdog`. Until
+  psxrecomp `e4d09d49` (branch `fix/watchdog-suspend`) a laptop sleep did this: the clock counts Modern
+  Standby, so the first check after the wake saw the whole sleep. Compare the System log's Kernel-Power
+  506/507 events with the report's time. A 6 s `NtSuspendProcess` reproduces it.
+- **A real crash** leaves a Windows Error Reporting event (Application log, ID 1000) for the game.
+
+`Run.finish` prints the exit code and the log tail when the game itself exited, before `Run` deletes the log on
+the next run of that name. `PSX_FREEZE_DUMP_MAX=N` in the environment lets the runtime write up to N freeze dumps
+(`psx_freeze_dump_*.json`, about 60 MB each, in the build folder) when frames stop for 2 s. Their `main_stack`
+shows where the emulation thread is waiting; symbolize the game's frames with
+`llvm-symbolizer --obj=<exe>` at 0x140000000 + rva.
+
 ## Notes on the configuration
 
 `text_size` is forced to `0xA4000` in `game.toml`. The header's own value runs
