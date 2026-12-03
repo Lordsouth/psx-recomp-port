@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <sstream>
 #include <vector>
 
 /* itemKeeperFillItemList (src/shop/script_menu.c:1536), setItemTexture (src/main/utils2.c:288) and libgs's GsDrawOt,
@@ -120,6 +121,38 @@ void scan_items(void (*add)(uint32_t, const char*, bool)) {
         add(psx_mod_read_byte(SHOP_ITEM_TYPE), "the shop's chosen item", false);
     scan_menu(ITEM_MENU_LEFT, add);
     scan_menu(ITEM_MENU_RIGHT, add);
+}
+
+/* giveItem's rule (src/main/item.c:2562-2614) on a bag laid out as INVENTORY: an existing stack of v below the size
+ * grows to at most 99; else slot `want` when it is below the size and free, else the first free slot below it, takes
+ * (v, n) with the first name cell no slot uses. The slot, with *added what went in; -1: no free slot; -2: the stack
+ * holds 99. */
+int bag_put(uint32_t bag, uint8_t v, uint32_t n, int want, uint32_t* added) {
+    const uint32_t size = std::min<uint32_t>(psx_mod_read_byte(bag + 0x5A), 30), amounts = bag + 30, names = bag + 60;
+    for (uint32_t i = 0; i < size; ++i) {
+        if (psx_mod_read_byte(bag + i) != v) continue;
+        const uint32_t have = psx_mod_read_byte(amounts + i);
+        if (have >= 99) return -2;
+        *added = std::min<uint32_t>(99 - have, n);
+        psx_mod_write_byte(amounts + i, (uint8_t)(have + *added));
+        return (int)i;
+    }
+    int at = want >= 0 && (uint32_t)want < size && psx_mod_read_byte(bag + (uint32_t)want) == 0xFF ? want : -1;
+    for (uint32_t i = 0; at < 0 && i < size; ++i)
+        if (psx_mod_read_byte(bag + i) == 0xFF) at = (int)i;
+    if (at < 0) return -1;
+    bool used[30] = {false};
+    for (uint32_t j = 0; j < size; ++j) {
+        const uint32_t c = psx_mod_read_byte(names + j);
+        if (c < size) used[c] = true;
+    }
+    uint32_t cell = 0;
+    while (cell < size && used[cell]) ++cell;
+    psx_mod_write_byte(bag + (uint32_t)at, v);
+    psx_mod_write_byte(amounts + (uint32_t)at, (uint8_t)n);
+    psx_mod_write_byte(names + (uint32_t)at, (uint8_t)cell);
+    *added = n;
+    return at;
 }
 
 /* handleDoubleFloppy(itemId) (src/main/item.c:2351), every slot row's handler: an id >= 128 is a pack item, which
@@ -339,6 +372,53 @@ const ContentEntry* content_items_entry(uint8_t v) { return g_ready ? slot_entry
 
 bool content_items_known(const std::string& key) { return g_ready && entry_index_of(key) != 0; }
 
+constexpr uint32_t P_BAG = 0x40C;  /* the payload's inventory (docs/GAME.md 9.1) */
+
+std::vector<std::string> content_items_strip(uint32_t payload) {
+    std::vector<std::string> out;
+    const uint32_t bag = payload + P_BAG;
+    for (uint32_t i = 0; i < 30; ++i) {  /* every slot, past the size too: the card must never hold one */
+        const uint8_t v = psx_mod_read_byte(bag + i);
+        if (v < CONTENT_N_ITEM_STOCK || v == 0xFF) continue;
+        const uint32_t n = std::min<uint32_t>(psx_mod_read_byte(bag + 30 + i), 99);
+        psx_mod_write_byte(bag + i, 0xFF);
+        psx_mod_write_byte(bag + 30 + i, 0);
+        psx_mod_write_byte(bag + 60 + i, 0xFF);
+        const ContentEntry* e = content_items_entry(v);
+        if (!e) {
+            plan_log("ERROR: bag slot " + std::to_string(i) + " holds item value " + std::to_string(v) +
+                     ", which nothing binds: the card holds an empty slot there and the record nothing");
+            psx_mod_counter_add("content.save.item_unbound", 1);
+            continue;
+        }
+        if (n) out.push_back(std::to_string(i) + " " + e->key + " " + std::to_string(n));
+    }
+    return out;
+}
+
+bool content_items_restore(uint32_t payload, const std::string& line, std::string* why, std::string* left) {
+    std::istringstream in(line);
+    int slot = -1;
+    uint32_t n = 0;
+    std::string key;
+    in >> slot >> key >> n;  /* content_record_parse validated the line */
+    if (left) *left = line;
+    if (!content_items_known(key)) return *why = "no such pack item in this session", false;
+    const int v = content_items_bind(key, why);
+    if (v < 0) return *why = "it cannot be given a slot: " + *why, false;
+    uint32_t added = 0;
+    const int at = bag_put(payload + P_BAG, (uint8_t)v, n, slot, &added);
+    if (at == -2) return *why = "the bag's stack of it holds 99", false;
+    if (at < 0) return *why = "the bag has no free slot", false;
+    if (added == n) {
+        if (left) left->clear();
+        return true;
+    }
+    if (left) *left = std::to_string(slot) + " " + key + " " + std::to_string(n - added);
+    return *why = "its stack in bag slot " + std::to_string(at) + " took " + std::to_string(added) + " (99 at most)",
+           false;
+}
+
 void content_items_icons_activate() {
     g_block = psx_mod_alloc_gpu_dma_memory(BLOCK, 32);
     if (!g_block) plan_log("no GPU packet block: pack item icons are not drawn");
@@ -360,34 +440,12 @@ std::string content_items_give(const std::string& key, int count) {
     std::string why;
     const int v = content_items_bind(key, &why);
     if (v < 0) return " refused: " + why;
-    const uint32_t size = std::min<uint32_t>(psx_mod_read_byte(INVENTORY + 0x5A), 30);
-    const uint32_t amounts = INVENTORY + 30, names = INVENTORY + 60;
-    const auto done = [&](uint32_t i) {
-        return " -> " + std::to_string(v) + " in bag slot " + std::to_string(i) + ", " +
-               std::to_string(psx_mod_read_byte(amounts + i));
-    };
-    for (uint32_t i = 0; i < size; ++i) {
-        if (psx_mod_read_byte(INVENTORY + i) != (uint32_t)v) continue;
-        const uint32_t n = psx_mod_read_byte(amounts + i);
-        if (n >= 99) return " refused: the bag's stack of it holds 99";
-        psx_mod_write_byte(amounts + i, (uint8_t)std::min<uint32_t>(99, n + (uint32_t)count));
-        return done(i);
-    }
-    for (uint32_t i = 0; i < size; ++i) {
-        if (psx_mod_read_byte(INVENTORY + i) != 0xFF) continue;
-        bool used[30] = {false};
-        for (uint32_t j = 0; j < size; ++j) {
-            const uint32_t c = psx_mod_read_byte(names + j);
-            if (c < size) used[c] = true;
-        }
-        uint32_t cell = 0;
-        while (cell < size && used[cell]) ++cell;
-        psx_mod_write_byte(INVENTORY + i, (uint8_t)v);
-        psx_mod_write_byte(amounts + i, (uint8_t)count);
-        psx_mod_write_byte(names + i, (uint8_t)cell);
-        return done(i);
-    }
-    return " refused: the bag has no free slot";
+    uint32_t added = 0;
+    const int i = bag_put(INVENTORY, (uint8_t)v, (uint32_t)count, -1, &added);
+    if (i == -2) return " refused: the bag's stack of it holds 99";
+    if (i < 0) return " refused: the bag has no free slot";
+    return " -> " + std::to_string(v) + " in bag slot " + std::to_string(i) + ", " +
+           std::to_string(psx_mod_read_byte(INVENTORY + 30 + (uint32_t)i));
 }
 
 std::string content_items_icon_test(const std::string& what) {

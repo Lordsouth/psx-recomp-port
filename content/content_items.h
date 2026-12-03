@@ -4,7 +4,7 @@
  * but for content_items_activate (the main thread, at activation).
  *
  * Pack items take rotating slots (content_slots.h): a second SlotTable, "item", over values 128-254, bound when the
- * game needs one (the give verb; Task 7's save restore) and freed at the map-load sweep once nothing names it. The
+ * game needs one (the give verb, a save's restore) and freed at the map-load sweep once nothing names it. The
  * places that name an item are the bag, the item in hand, dropped items, chests, and the shop and Item Keeper menus
  * (docs/GAME.md 17.6). Two overrides keep a pack item out of stock paths that would misuse it: handleDoubleFloppy, every
  * slot row's handler, claims every call with an id >= 128 and only logs it (Phase B gives items effects);
@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 /* Every slot row's handler: handleDoubleFloppy, which holds no core word (a declining override claims ids >= 128). */
 #define CONTENT_ITEM_HANDLER 0x800C4950u
@@ -50,6 +51,19 @@ int content_items_bind(const std::string& key, std::string* why);
 const ContentEntry* content_items_entry(uint8_t v);
 /* key is a pack item of this session. */
 bool content_items_known(const std::string& key);
+
+/* A save's payload (docs/GAME.md 9.1; its bag at +0x40C, INVENTORY's layout) as the card will hold it, at
+ * content_save_remap: every bag stack of a value 128-254 becomes an empty slot as removeItem leaves one (type 0xFF,
+ * amount 0, name 0xFF), so a stock game never reads a pack item. Returns each stack's record line, "<bag slot> <key>
+ * <count>" (a stack of 0, as the pickup's room test leaves one, has none; a count over 99 is 99). A value nothing binds
+ * is stripped too, with an ERROR and no line. */
+std::vector<std::string> content_items_strip(uint32_t payload);
+/* A record line back into a payload's bag at loadSavegame, before the game copies it (content_load_restore): the key
+ * bound, then onto the bag's stack of that value if there is one (to at most 99: giveItem keeps one stack a type and
+ * removeItem empties every match), else into the line's slot when it is free, else the first free slot below the
+ * bag's size, with the first name cell no slot uses. True when all of it went in; false with *why (an unknown key, a
+ * bind refused, no room) and *left the line still to keep: the whole line, or what a capped stack did not take. */
+bool content_items_restore(uint32_t payload, const std::string& line, std::string* why, std::string* left = nullptr);
 
 #ifdef DW_TEST_HOOKS
 /* `content item give <key> <count>` (test builds), made at the VBlank: key bound, then the bag written by giveItem's

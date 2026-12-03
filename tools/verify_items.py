@@ -40,6 +40,16 @@
   sell         Sold at the shop: listed at 50, the purse gains 50, triggers 0x180-0x27F unchanged, freed at the next
                map load.
 
+  Saves (Part 7 Task 7):
+  save_strip   [--roster] the gem x3 in bag slot 2 and stock stacks, Save Anywhere: no bag type of 128-254 on the card,
+               the record entry items ["2 dw.test:item/gem 3"], format 5, the live bag still holds it; relaunched and
+               Continued, slot 2 holds the gem x3 with its name, icon and description.
+  stock_load   save_strip's card with dw.core off and no packs: it loads, slot 2 empty, the stock stacks intact, plays.
+  missing_pack save_strip's card with no packs: not refused, the log names the kept gem; saved again, the entry keeps
+               its line; the pack back, Continue restores it.
+  carry        kept lines carried and put back: a full bag keeps them (logged); one whose key the bag holds merges
+               (capped at 99, the rest kept); one whose slot is taken goes to the first empty slot.
+
   python tools/verify_items.py vram_survey --build <abs build> --seed C:/Users/boura/hdb-world --port 7860
 """
 import argparse
@@ -58,10 +68,12 @@ sys.path.insert(0, HERE)
 from dwdbg import CmdError, Dead, Wedge                                         # noqa: E402
 from dwgame import kept_state                                                   # noqa: E402
 from field_drive import (INVENTORY, IS_SCRIPT_PAUSED, MENU_CURSOR, MONEY, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
-                         TAMER, TRI_STATE, BATTLE, NPC_MODELS)
+                         TAMER, TRI_STATE, BATTLE, NPC_MODELS, UP, RIGHT)
 from mips_reloc import scan_image                                               # noqa: E402
-from verify_content import (ARENA, DD_STRIDE, EXE_TEXT, L, OVL_WINDOW, ROOT, TEST_PACK, Run, bind,  # noqa: E402
+from verify_content import (ARENA, DD_STRIDE, EXE_TEXT, L, OVL_WINDOW, PKG, ROOT, TEST_PACK, Run, bind,  # noqa: E402
+                            install_packs, newest_entry, read_record, relaunch, repack, save_anywhere, save_log,
                             slot_finish, slot_run, tim_image)
+from verify_roster_saves import SAVE_ANYWHERE                                  # noqa: E402
 from verify_house import boxes_until, move, wait_idle                     # noqa: E402
 
 ITEM_PARA, ITEM_DESCS, ITEM_CLUT_DATA, ITEM_FUNCTIONS = 0x801269DC, 0x801279DC, 0x80127BDC, 0x80127C88
@@ -1716,15 +1728,267 @@ def icon_savestate(a):
     return r.finish("icon_savestate")
 
 
+# ---- saves (Part 7 Task 7): pack items stripped from the card, kept in the record, restored at a load -------------
+STRIP = "items_save_strip"                           # save_strip's run (its cards feed stock_load and missing_pack)
+ROCK = "dw.xicon:item/rock"
+
+
+def card_bags(cards):
+    """Both payload copies' bags (+0x40C, 0x5B B: GAME.md 9.1) of the card's slot 0 save."""
+    card = open(os.path.join(cards, "card1.mcd"), "rb").read()
+    blk = next(i for i in range(1, 16) if card[i * 128 + 10:i * 128 + 26] == b"BASLUS-01032DMR0")
+    return [card[blk * 0x2000 + 0x200 + c * 0xF00 + 0x40C:][:0x5B] for c in (0, 1)]
+
+
+def strip_cards(a, name):
+    """A copy of save_strip's cards (run it first) in <build>/verify_content/<name>_cards."""
+    src = os.path.join(a.build, "verify_content", STRIP, "cards")
+    if not os.path.exists(os.path.join(src, "card1.content.toml")):
+        raise SystemExit("run save_strip first: %s has no record" % src)
+    dst = os.path.join(a.build, "verify_content", name + "_cards")
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(src, dst)
+    return dst
+
+
+def item_named(g, v):
+    """ITEM_PARA[v]'s name in the arena."""
+    return g.d.read(ARENA + L["CONTENT_OFF_ITEM_PARA"] + 32 * v, 20).split(b"\0")[0]
+
+
+def gem_rows(r, v, label):
+    """Value v is the gem: its arena name and description rows."""
+    g = r.g
+    desc = struct.unpack("<I", g.d.read(ARENA + L["CONTENT_OFF_ITEM_DESCS"] + 4 * v, 4))[0]
+    text = g.d.read(desc, 48) if 0x80000000 <= desc < 0xA0000000 else b""
+    return r.check(item_named(g, v) == b"Test Gem" and text == GEM_DESC.ljust(48, b"\0"), "%s: value %d is the gem: "
+                   "ITEM_PARA names \"Test Gem\", ITEM_DESCS reads %r" % (label, v, text.split(b"\0")[0]))
+
+
+def save_strip(a):
+    """The gem x3 in bag slot 2 beside stock stacks, Save Anywhere: neither payload copy on the card holds a bag type
+    of 128-254 (slot 2 an empty slot as removeItem leaves one, the stock stacks as they were); the record entry has
+    items ["2 dw.test:item/gem 3"], format 5; the live bag still holds the gem. Relaunched and Continued: slot 2 holds
+    the gem x3, its name, icon (Task 6's proofs) and description rows. --roster: the same with the Expanded Roster."""
+    item_tim, clut_data, gem = icon_data()
+    giga, words = stock_icon(item_tim, clut_data, BORROWED), stock_words(item_tim)
+    name = STRIP + ("_roster" if a.roster else "")   # the --roster run keeps save_strip's own cards
+    r = slot_run(a, name, SAVE_ANYWHERE)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "save_strip")
+        f.enter()
+        f.set_bag(ICON_BAG)
+        v, slot, _n = give(r, GEM, 3)
+        check(slot == GEM_SLOT, "the gem x3 is in bag slot %d (%d, value %d)" % (GEM_SLOT, slot, v))
+        s0, _rec = save_anywhere(r)
+        bags = card_bags(r.cards)
+        check(all(not any(128 <= t <= 254 for t in b[:30]) for b in bags), "neither payload copy on the card holds a "
+              "bag type of 128-254 (%s)" % [b[:30].hex() for b in bags])
+        check(all((b[GEM_SLOT], b[30 + GEM_SLOT], b[60 + GEM_SLOT]) == (0xFF, 0, 0xFF) for b in bags),
+              "the card's slot %d is an empty slot as removeItem leaves one (type 0xFF, amount 0, name 0xFF)" % GEM_SLOT)
+        check(all(b[0:2] == bytes([0, BORROWED]) and b[30:32] == b"\x01\x01" and b[60:62] == b"\x00\x01"
+                  for b in bags), "the card's stock stacks are as they were")
+        rd, e = read_record(r.cards) or {}, newest_entry(r.cards)
+        check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and e.get("items") == ["2 %s 3" % GEM]
+              and rd.get("format") == 5, "the record's entry of the save holds items [\"2 %s 3\"], format 5 (%s, "
+              "format %s)" % (GEM, e.get("items"), rd.get("format")))
+        b = f.bag()
+        check((b[GEM_SLOT], b[30 + GEM_SLOT]) == (v, 3), "the live bag still holds the gem x3 (%d, %d)"
+              % (b[GEM_SLOT], b[30 + GEM_SLOT]))
+        r = relaunch(r, a, name + "_continue", SAVE_ANYWHERE, 1)
+        g, f, check = r.g, r.f, r.check
+        no_dither(r)
+        check(r.wait_filled(), "the new session filled the arena")
+        f.enter()
+        b = f.bag()
+        v = b[GEM_SLOT]
+        check(128 <= v <= 254 and b[30 + GEM_SLOT] == 3 and b[0:2] == bytes([0, BORROWED]),
+              "Continued: bag slot %d holds value %d x%d beside the stock stacks" % (GEM_SLOT, v, b[30 + GEM_SLOT]))
+        gem_rows(r, v, "Continued")
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        check("loaded slot 0" in lg and "1 items (0 kept)" in lg, "the load's line counts the item restored")
+        if goto_bag(f):
+            g.advance(30)
+            bag_icon_proof(r, v, GEM_SLOT, giga, gem, words, "continued")
+        close_bag(f)
+        name_on_screen(r, v, GEM_SLOT)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "save_strip")
+
+
+def stock_load(a):
+    """save_strip's card on the stock game (verify_content.py stock_reads_card's switch: dw.core off, no packs): it
+    loads, slot 2 is empty, the stock stacks intact, the game plays."""
+    if a.roster:
+        raise SystemExit("stock_load has no --roster run: the roster needs dw.core, which this mode switches off")
+    cards = strip_cards(a, "items_stock_load")
+    cleanup = install_packs(a, {})
+    r = Run(a, "items_stock_load", PKG("dw.core", "core", on=False), cards=cards)
+    r.cleanup = cleanup
+    g, f, check = r.g, r.f, r.check
+    try:
+        f.enter()
+        lui = struct.unpack("<I", g.d.read(0x800A9150, 4))[0]
+        check(lui == 0x3C028013, "dw.core is off: 0x800A9150 reads the stock lui (%08X)" % lui)
+        b = f.bag()
+        check((b[GEM_SLOT], b[30 + GEM_SLOT]) == (0xFF, 0) and not any(128 <= t <= 254 for t in b[:30]),
+              "the bag's slot %d is empty and no type is 128-254 (%s)" % (GEM_SLOT, b[:30].hex()))
+        check(b[0:2] == bytes([0, BORROWED]) and b[30:32] == b"\x01\x01", "the stock stacks are intact")
+        p = f.pos()
+        f.walk(UP, 1)
+        f.walk(RIGHT, 1)
+        check(f.pos() != p, "the partner and tamer walk: %s -> %s" % (p, f.pos()))
+        log = open(r.log, encoding="utf-8", errors="replace").read()
+        check("dw.content:" not in log, "no dw.content line in the log (the plugin is out of the plan)")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    try:
+        dead = r.alive()
+        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+        return r.finish("stock_load")
+    finally:
+        r.cleanup()
+
+
+def items_missing_pack(a):
+    """save_strip's card with no packs: Continue is not refused, slot 2 is empty and the log names the kept gem; saved
+    again, the new entry still holds the gem's line; with the pack back, Continue restores it."""
+    cards = strip_cards(a, "items_missing_pack")
+    cleanup = install_packs(a, {})
+    r = Run(a, "items_missing_pack", SAVE_ANYWHERE, cards=cards)
+    r.cleanup = cleanup
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "missing_pack")
+        f.enter()
+        b = f.bag()
+        check(not r.counters().get("content.save.refused") and g.partner_type and b[GEM_SLOT] == 0xFF,
+              "Continue loaded, not refused; bag slot %d is empty (%d)" % (GEM_SLOT, b[GEM_SLOT]))
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        check("0 items (1 kept)" in lg and "2 %s 3" % GEM in lg and "dw.test" in lg and "not installed" in lg,
+              "the log names the kept gem and its missing pack")
+        s0, _rec = save_anywhere(r)
+        e = newest_entry(cards)
+        check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and e.get("items") == ["2 %s 3" % GEM],
+              "saved again with no packs, the new entry still holds the gem's line (%s)" % e.get("items"))
+        r = repack(r, a, "items_missing_pack_back", SAVE_ANYWHERE, {"dw.test": TEST_PACK}, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the session with the pack back filled the arena")
+        f.enter()
+        b = f.bag()
+        v = b[GEM_SLOT]
+        check(128 <= v <= 254 and b[30 + GEM_SLOT] == 3, "the pack back, Continue restores the gem x3 in slot %d "
+              "(value %d x%d)" % (GEM_SLOT, v, b[30 + GEM_SLOT]))
+        gem_rows(r, v, "restored")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "missing_pack")
+
+
+def carry(a):
+    """Record lines carried and put back (dw.test and a throwaway dw.xicon). The gem x3 (slot 2) and the rock (slot 3)
+    are saved; Continued with no packs, both are kept and the bag is filled with stock stacks, then saved: the entry
+    carries both. Both packs back, Continue finds the bag full: neither goes in, the log says so; three slots emptied
+    and the gem x97 given, the save's entry holds its line and both kept ones. Continued: the gem x97 is back in its
+    slot, the kept gem x3 merges into it (capped at 99, the rest, 1, kept), the rock's slot is taken by a stock stack
+    so it goes to the first empty slot. Saved twice more: each entry still carries the kept gem x1."""
+    src, _rock = rock_pack(a)
+    both = {"dw.test": TEST_PACK, "dw.xicon": src}
+    r = slot_run(a, "items_carry", SAVE_ANYWHERE, packs=both)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "carry")
+        f.enter()
+        f.set_bag(ICON_BAG)
+        got = give(r, GEM, 3), give(r, ROCK, 1)
+        check([x[1:] for x in got] == [(2, 3), (3, 1)], "the gem x3 in slot 2, the rock x1 in slot 3 (%s)" % (got,))
+        save_anywhere(r)
+        check(newest_entry(r.cards).get("items") == ["2 %s 3" % GEM, "3 %s 1" % ROCK], "the entry holds both lines")
+
+        r = repack(r, a, "items_carry_none", SAVE_ANYWHERE, {}, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the session with no packs filled the arena")
+        f.enter()
+        size = f.bag()[90]
+        f.set_bag([(i, 1) for i in range(size)])              # every slot below the size a stock stack
+        s0, _rec = save_anywhere(r)
+        e = newest_entry(r.cards)
+        check(e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and
+              e.get("items") == ["2 %s 3" % GEM, "3 %s 1" % ROCK], "no packs, the bag full of stock stacks: the save "
+              "carries both lines (%s)" % e.get("items"))
+
+        r = repack(r, a, "items_carry_full", SAVE_ANYWHERE, both, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the session with both packs filled the arena")
+        f.enter()
+        b = f.bag()
+        check(not any(128 <= t <= 254 for t in b[:30]) and 0xFF not in b[:size], "the bag is full: neither went in "
+              "(%s)" % b[:30].hex())
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        check("0 items (2 kept)" in lg and lg.count("the bag has no free slot") == 2 and GEM in lg and ROCK in lg,
+              "the log says both stay in the record: the bag has no free slot")
+        free = [size - 3, size - 2, size - 1]
+        bb = bytearray(b)
+        for i in free:
+            bb[i], bb[30 + i], bb[60 + i] = 0xFF, 0, 0xFF
+        g.d.write_bytes(bytes(bb[:90]), INVENTORY)
+        got = give(r, GEM, 97)
+        check(got[1:] == (free[0], 97), "the gem x97 given into slot %d (%s)" % (free[0], got))
+        save_anywhere(r)
+        want = ["%d %s 97" % (free[0], GEM), "2 %s 3" % GEM, "3 %s 1" % ROCK]
+        check(newest_entry(r.cards).get("items") == want, "the save's entry holds the gem x97 and both kept lines (%s)"
+              % newest_entry(r.cards).get("items"))
+
+        r = relaunch(r, a, "items_carry_merge", SAVE_ANYWHERE, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the new session filled the arena")
+        f.enter()
+        b = f.bag()
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        vg, vr = b[free[0]], b[free[1]]
+        check(128 <= vg <= 254 and item_named(g, vg) == b"Test Gem" and b[30 + free[0]] == 99,
+              "the gem x97 is back in slot %d and the kept gem x3 merged into it, capped at 99 (%d x%d)"
+              % (free[0], vg, b[30 + free[0]]))
+        check(128 <= vr <= 254 and item_named(g, vr) == b"Test Rock" and b[30 + free[1]] == 1 and b[2] == 2 and
+              b[3] == 3, "the rock's slot 3 holds a stock stack, so it went to the first empty slot, %d (%d x%d)"
+              % (free[1], vr, b[30 + free[1]]))
+        check(b[free[2]] == 0xFF and list(b[:30]).count(vg) == 1, "one gem stack; slot %d still empty" % free[2])
+        check("2 items (1 kept)" in lg and "took 2" in lg, "the log says the rest of the gem, 1, is kept")
+        for n in (1, 2):
+            save_anywhere(r)
+            got = newest_entry(r.cards).get("items")
+            check(got == ["%d %s 99" % (free[0], GEM), "%d %s 1" % (free[1], ROCK), "2 %s 1" % GEM],
+                  "save %d after it: the entry holds both stacks and still carries the kept gem x1 (%s)" % (n, got))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    slot_finish(r, "carry")
+    shutil.rmtree(src, ignore_errors=True)
+    return 1 if r.fails else 0
+
+
 MODES = {"vram_survey": vram_survey, "stock_probe": stock_probe, "parity": parity, "give": give_mode,
          "release": release, "exhaust": exhaust, "keeper": keeper, "sell": sell, "icon": icon_mode,
-         "icon_battle": icon_battle, "icon_savestate": icon_savestate}
+         "icon_battle": icon_battle, "icon_savestate": icon_savestate, "save_strip": save_strip,
+         "stock_load": stock_load, "missing_pack": items_missing_pack, "carry": carry}
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=MODES)
     ap.add_argument("--reuse", action="store_true", help="vram_survey: analyse the dumps already there")
+    ap.add_argument("--roster", action="store_true", help="save_strip: with the Expanded Roster on")
     ap.add_argument("--port", type=int, default=7860)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
