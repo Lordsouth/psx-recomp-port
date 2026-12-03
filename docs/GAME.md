@@ -2396,7 +2396,8 @@ not (above). Use does nothing: `itemColor` 16 is neither 0 nor 2 (`src/main/inve
   [inferred].
 
 So a pack item must never reach the card as its id: the Part 7 design has the content system's saves write it as an
-empty slot and keep it in the record (`docs/superpowers/specs/2026-12-02-items-from-files-design.md`; not built yet).
+empty slot and keep it in the record (`docs/superpowers/specs/2026-12-02-items-from-files-design.md`; built in
+Part 7 Phase A, 17.6 and docs/CONTENT.md "Saves").
 
 ### 17.2 Room in VRAM for pack item icons
 
@@ -2425,7 +2426,7 @@ The bag's Drop does not make a dropped item: `tickInventoryUI` case 7 only calls
 
 ITEM.TIM's image is at (320, 0) in every dump, matching the disc file byte for byte.
 
-**What the dumps show.** 62,051 halfwords are zero in every dump, none of them where an icon can go:
+**What the dumps show.** 62,051 halfwords are zero in every dump, none of them in a place that no other user claims:
 
 - x 320-383 is the only column GAME.md 10.3 gives to no other user, and it holds `ITEM.TIM` (y 0-127) and the tamer's
   and partner's textures: 2,082 of its halfwords are zero in every dump, scattered, not one whole cell.
@@ -2502,6 +2503,102 @@ the restore words.
   144 as 141 on the same screenshot, monotonic and the same at every place (tests compare against a reference frame or
   by each colour's consistency and order, never by absolute value); the renderer's dithering (host option, default
   mode 1) is set to 0 for exact pixels [run 2026-12-03, `verify_items.py icon`].
+
+### 17.3 The four tables, their rows and the use gate
+
+**The row** (`ItemPara`, 32 B, `include/dw/item.h:10-21`; `fill_item` in `content/content_items.cpp` writes it)
+[decomp]: the name, 20 bytes of game text, at +0; `price` (word) at +0x14; `meritPrice` (u16, 0 = not in the merit shop,
+`src/shop/script_menu.c:1501-1509`) at +0x18; the sort group (u16, 0 heal, 1 cure, 2 food, 3 disk, 4 evolution, 5 misc)
+at +0x1A; `itemColor`, the use gate, at +0x1C; `droppable` at +0x1D. The use gate: 0 usable in the field, 1 in battle,
+2 both, 0xFF none (a key item). The bag's Use is offered only for 0 and 2, the battle's item menu for 1 and 2
+(`src/main/inventory.c:880-905`).
+
+**The relocation.** All four tables live in the content arena at 255 rows (`ITEM_PARA` 32 x 255 at arena +0x23300,
+`ITEM_DESCS` 4 x 255 at +0x252E0, `ITEM_CLUT_DATA` 1 x 255 at +0x256E0, `ITEM_FUNCTIONS` 4 x 255 at +0x257E0), rows 0-127
+copied from the disc's tables at every fill and rows 128-254 the pack slots; `dw.core` retargets every reader. The
+census is 39 sites, 38 retargeted and 1 kept, each proven by address and (for `ITEM_PARA`) field offset at
+generation (`tools/gen_content_core.py`) [decomp, proof by generator]:
+
+| Table | Executable | Overlays |
+|---|---|---|
+| `ITEM_PARA` | 24 | battle 1 (`BTL_appendItemDroppedText`), fishing 6 |
+| `ITEM_DESCS` | 3 | |
+| `ITEM_CLUT_DATA` | 1 retargeted (`setItemTexture`, `0x800E5E84`) and 1 kept | fishing 1 (`FISH_drawBaitSprite`) |
+| `ITEM_FUNCTIONS` | 2 (`partnerTickFeedItem`, `tickThrownItem`) | |
+
+Of the 31 `ITEM_PARA` sites, 18 read the name at offset 0, 4 `price`, 3 `meritPrice`, 3 the sort, 2 `droppable` and 1
+the gate. The one kept site is `partnerWillRefuseItem` (`0x800A745C`): it reads `EVOLUTION_ITEM_TARGET[id]` as `ITEM_CLUT_DATA` +
+0x39 + id - 0x80, the US alias of the table that follows `ITEM_CLUT_DATA` (`0x80127C5C`, `src/main/partner_impl.c:1426-1429`),
+which is not relocated; the alias stays on the stock bytes [decomp]. No word of the executable or of any overlay points
+into 0x801269DC-0x80127E88 and `gp` +- 0x8000 does not reach it, so there is no hidden reader [disc, `gen_content_core.py`
+`check_item_data_refs`, 2026-12-03]. No site lies in `handleDoubleFloppy` or `itemKeeperFillItemList` (so their
+overrides may stand, 17.4), and `setItemTexture` holds exactly the one (17.2).
+
+**Proof.** With the stock tables scribbled (names, prices, descriptions, CLUT bytes, handlers) right after the fill,
+the bag's screenshot, a Small Recovery used in the field and one thrown in battle, the shop's sell price and the end box's
+drop line are the same as in an unscribbled session; no resident code in the executable or in the battle overlay window
+materialises a stock table's address but the kept alias [run 2026-12-03, `verify_items.py parity`, port 7900]. So every
+image but FISH is proven in the game; FISH's seven sites are proven statically only (the census, their addresses and
+field offsets), because no tool drives fishing. The bag's screenshot compare is masked: every figure's box is left out
+(the tamer's bag animation runs behind the list), so about 90% of the frame is compared at least (74,796 of 76,800 pixels
+in the run), not all of it.
+
+**Rows 128-254 as the fill leaves them** (an unbound slot): a zero `ITEM_PARA` row with the gate 0xFF; `ITEM_DESCS` pointing
+at the slot's own empty 48-byte text row (never 0, so reading it cannot fault); `ITEM_CLUT_DATA` 0; `ITEM_FUNCTIONS`
+`handleDoubleFloppy` (`0x800C4950`). A bound slot has the item's name, price, merit price, sort (food as misc), droppable
+and description; its gate stays 0xFF whatever `use` says (Phase A), its CLUT byte 0 and its handler the same
+`handleDoubleFloppy` [source, `content_items.cpp` `fill_item`; run 2026-12-03, `verify_items.py give`: the rows read live].
+
+### 17.4 Use: the dispatch and the refusal of an id over 127
+
+**Where an item is used** [decomp]:
+- In the field the bag's Use (`INVENTORY_ACTION` 5, gated by `itemColor`) calls `startFeedingItem` (`0x800BA418`), which
+  sets `TAMER_ITEM`'s type and the tamer and partner states; `partnerWillRefuseItem` (`0x800A72B0`) decides a refusal
+  first (`src/main/partner_impl.c:1431-1492`), then `partnerTickFeedItem` (`0x800DDEC0`) sub-state 6 calls
+  `ITEM_FUNCTIONS[type](type)`, `removeOneSelectedItem`, `removeTamerItem` and `partnerHandleFoodFeed(type)`
+  (`src/main/partner.c:494-510`).
+- In battle `startThrowingItem` (`0x800F0490`) starts `tickThrownItem` (`0x800F04F0`), which calls the same function after
+  0x18 ticks, then the particles and `removeTamerItem` (`src/main/main.c:4244-4285`).
+- Both calls are `lw` and `jalr` (`0x800DE1F8`, `0x800F06B4`) with a null test, so an override placed on a handler's
+  address fires from both [disc].
+
+**What the port does with an id of 128 or more.** Every pack row's function is `handleDoubleFloppy` (`src/main/item.c:2351`,
++1500 HP and MP), the one handler with no `dw.core` word inside it. The override `dw.content:item_use` on its first
+instruction declines every id below 128 (the stock body runs) and claims every call with an id of 128 or more: it does
+nothing but log `used <key>: effects come with Part 7 Phase B` once per key, so Double Floppy's heal can never run for a
+pack item. With the use gate 0xFF no menu reaches it in the first place, and nothing else calls the handler with such an id:
+the bag's Use is not offered (`itemColor` 0xFF is neither 0 nor 2), the battle item menu likewise [decomp; run
+2026-12-03, `verify_items.py give`: the override is registered and guarded, 0 guard misses]. The refusal itself is **not
+run**: no mode can make the game call it, because the gate stops every menu path before it. Phase B lifts the gate and
+fills the override in, with a declining override on `partnerWillRefuseItem` and `partnerHandleFoodFeed`, as the spec has it.
+
+### 17.5 The 128-sized stock state a pack item must stay out of
+
+Every structure below holds 128 entries by item id, so an id 128-254 reads or writes past it (17.1). In Phase A the port
+keeps a pack item out of each [decomp unless tagged]:
+
+- **The Item Keeper's counters**, `scriptState.smth[0x54..0xD3]` (`include/dw/script.h:158-164`): 128 bytes by id, and
+  0x54 + 128 is 0xD4, the end of `smth`, so an id 128-160 would index `cards[]` and 161-254 `triggers[]`, both saved
+  [computed from the struct]. The port's wrap on `itemKeeperFillItemList` (`0x80107444`, call-original) takes
+  the move flag off every bag entry 128-254, and every move path refuses an entry without it (`src/shop/script_menu.c:2075`,
+  `:2096`, `:2129`, `:2156`, `:2195`, `:2218`) [run 2026-12-03, `verify_items.py keeper`: see 17.6].
+- **The shop's stock triggers**, 0x180 + id, set by the shop NPC's script (`src/main/script_common.c:719-722`, `:1639-1644`).
+  An id of 128 or more would read triggers 0x200 and up, the raised flags (9.6) [computed]. Stock loops stop at 128, and
+  no buy list names a pack item in Phase A, so none is asked; the sale writes no trigger [run 2026-12-03, `verify_items.py sell`:
+  triggers 0x180-0x27F unchanged].
+- **The shop's list buffer** is 0x100 bytes, 128 (id, flag) pairs (`openShop`, `src/main/script_common.c:1629-1631`).
+  Phase C has to check or grow it before `sold_at` appends pack items [decomp; not run, nothing lists a pack item yet].
+- **Mojyamon's trade.** His lists are fixed (`MOJYAMON_ITEMS_GIVE` and `GET`, 12 each, `src/shop/script_menu.c:230-240`), and
+  the builder that draws them packs `item | 0x80` and masks `item &= 0x7F` (`calculateItemListStrings`,
+  `src/main/script_common.c:1585-1593`): an id of 128 or more cannot appear in that list, so a pack item is never offered
+  in a trade [decomp; not run]. The other list builders (`calculateItemMenuStrings`, `:2563-2600`) keep the full id byte and put
+  the flag in the count byte, so the buy, sell, merit, Keeper and recycle lists can hold 128-254 [decomp].
+- **The merit shop** lists every id below 0x80 whose `meritPrice` is not 0 (`src/shop/script_menu.c:1474-1530`), so a pack
+  item is not in it; `merit_price` takes effect in Phase C [decomp].
+- **The recycle shop** keeps its stock by `RECYCLABLE_ITEMS` index (78 entries, `0x8012FE78`; `smth[6..83]`), and
+  `getRecycleId` returns 0xFF for an id it does not know (`src/main/script_common.c:1327-1397`). An item lost on defeat (30% of
+  the filled slots) goes to the shop only if it is recyclable, else it is destroyed: a pack item lost on defeat is destroyed
+  by the stock rule, and no port code changes that [decomp; not run].
 
 ### 17.6 Where an item id lives, giveItem, the shop and the Item Keeper
 
