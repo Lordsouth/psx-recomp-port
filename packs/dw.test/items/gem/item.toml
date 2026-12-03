@@ -1,8 +1,7 @@
 # dw.test:item/gem -- the test pack's item. It holds no game data: its icon is a synthetic 16 x 16 TIM.
 format = 1
-
-name = "Test Gem"
-description = "A gem the tests give."
+name = "Test Gem"                 # at most 19 bytes and 96 px
+description = "A gem the tests give."   # at most 47 bytes and 244 px
 price = 100
 merit_price = 0
 use = "field"

@@ -54,6 +54,10 @@
   side_file    save_strip's card, no packs: a save to a card whose record does not read puts the kept gem line in its
                side file (resolved from the other card's record); unresolvable, the ERROR says so and to keep the record.
 
+  Configurations (any mode; the icon modes are the ones that must hold under all of them): --smooth60 (Smooth 60 FPS
+  on, a hidden window; the icon modes also check its in-between images), --wide (16:9 native-wide), --renderer software
+  (the launcher's other renderer). --wide and --smooth60 set the native internal resolution, so a texel is a pixel.
+
   python tools/verify_items.py vram_survey --build <abs build> --seed C:/Users/boura/hdb-world --port 7860
 """
 import argparse
@@ -509,8 +513,9 @@ def analyse(a):
         print("DECISION mode = per-frame, page %s, cells = %d, clut slots = %d (layout to be read from the lists)"
               % (best, len(cells[best]), len(clut)))
         return 0
-    print("BLOCKED fewer than 32 free cells with CLUT rows")
-    return 2
+    print("DECISION mode = borrowed, cell = %s, clut = %s: fewer than 32 free cells with CLUT rows, so a pack icon "
+          "borrows Giga Hand's cell and CLUT row for each draw (Task 1's ruling, GAME.md 17.2)" % (CELL, CLUT_AT))
+    return 0
 
 
 # ---- the stock game with an id over 127 ------------------------------------------------------------------------
@@ -743,6 +748,11 @@ def parity_session(a, disc, poisoned):
                 lines = [t for t in seen if any(d in t for d in drops)]
                 out["endbox"] = lines[-1] if lines else None
                 print("MEASURE end box: drops %s, line %r" % (drops, out["endbox"]), flush=True)
+        if poisoned:                                # nothing undid the scribble, so the session proved something
+            para = g.d.read(ITEM_PARA, 128 * 32)
+            check(all(para[32 * i:32 * i + 20] == POISON for i in range(128))
+                  and g.d.read(ITEM_CLUT_DATA, 128) == b"\x17" * 128 and g.d.read(ITEM_FUNCTIONS, 512) == bytes(512),
+                  "the old tables still read as scribbled at the session's end (names, CLUT bytes, handlers)")
         dead = r.alive()
         check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
     except Exception as e:
@@ -940,12 +950,19 @@ def pixels(view):
 def outside_figures(shape, *views, pad=0):
     import numpy as np
     keep = np.ones(shape[:2], bool)
-    sx, sy = shape[1] / 320.0, shape[0] / 240.0
+    sx = sy = shape[0] / 240.0
+    ox = wide_x(shape)
     for v in views:
         for x0, y0, x1, y1 in v[1]:
             x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
-            keep[max(0, int(y0 * sy)):max(0, int(y1 * sy) + 1), max(0, int(x0 * sx)):max(0, int(x1 * sx) + 1)] = False
+            keep[max(0, int(y0 * sy)):max(0, int(y1 * sy) + 1),
+                 max(0, int(x0 * sx) + ox):max(0, int(x1 * sx) + 1 + ox)] = False
     return keep
+
+
+def wide_x(shape):
+    """Where the 4:3 view's column 0 is in a screenshot: 0, or the native-wide reveal's width (53 at 16:9 native)."""
+    return int(shape[1] - 320 * shape[0] / 240.0) // 2
 
 
 def name_on_screen(r, v, slot, ref=1):
@@ -1305,12 +1322,17 @@ def cell(img, at):
     return img[at[1]:at[1] + 16, at[0]:at[0] + 16]
 
 
-def check_cell(r, label, a, at, icon, ref=None, what="the frame where a stock item draws the gem's texels there"):
+def check_cell(r, label, a, at, icon, ref=None, what="the frame where a stock item draws the gem's texels there",
+               clear=None):
     """The 16x16 at `at` of screenshot a shows the icon (icon_fits) and, with a reference frame, is its 16x16 there
-    exactly: opaque and transparent pixels."""
+    exactly: opaque and transparent pixels. With `clear` (a frame of the same moment with nothing in the cell: the
+    scene behind animates, so a later reference differs there) the transparent pixels are clear's instead."""
     import numpy as np
     fits = bool(icon_fits(np.moveaxis(cell(a, at), 2, 0), icon))
     same = ref is None or bool((cell(a, at) == cell(ref, at)).all())
+    if ref is not None and clear is not None:
+        see = np.array([icon[0][i] == 0 for i in icon[1]]).reshape(16, 16)
+        same = bool((cell(a, at)[~see] == cell(ref, at)[~see]).all() and (cell(a, at)[see] == cell(clear, at)[see]).all())
     return r.check(fits and same, "%s: the 16x16 at %s shows the icon through its CLUT (%s)%s" % (
         label, at, fits, "" if ref is None else ", all 256 pixels as %s (%s)" % (what, same)))
 
@@ -1334,7 +1356,7 @@ def inside(box, outer):
 def vram_put_back(r, words, label):
     """After the frame, VRAM's borrowed cell and row hold ITEM.TIM's words again, in both copies (vram_all)."""
     cell, clut = words
-    for cmd in ("vram_peek", "gl_fbo_peek"):
+    for cmd in ("vram_peek", "gl_fbo_peek") if gpu_side(r) else ("vram_peek",):
         try:
             v = vram_all(r.g, cmd)
         except CmdError as e:
@@ -1361,6 +1383,29 @@ def icon_calls(r):
     r.check(all(got.get(k, {}).get("calls", 0) > 0 for k in ("dw.content:item_icon", "dw.content:item_icon_ot")),
             "both icon overrides were called (%s)" % [got.get(k, {}).get("calls") for k in
                                                      ("dw.content:item_icon", "dw.content:item_icon_ot")])
+    config_checks(r)
+
+
+def gpu_side(r):
+    """Whether gl_fbo_peek has a GPU copy to read: OpenGL ran (Smooth 60 forces it)."""
+    return r.a.smooth60 or r.a.renderer == "opengl"
+
+
+def config_checks(r):
+    """The configuration asked for ran (--smooth60, --wide, --renderer), from the runtime's log, counters and a shot."""
+    a = r.a
+    log = open(r.log, encoding="utf-8", errors="replace").read()
+    want = "opengl" if gpu_side(r) else "software"
+    r.check(re.search(r"renderer backend requested: %s\b" % want, log) is not None
+            and ("OpenGL context created" in log) == (want == "opengl"),
+            "the %s renderer ran (%s)" % (want, re.findall(r"renderer backend requested: [^\n]*", log)))
+    if a.smooth60:
+        cnt = {k: v for k, v in r.counters().items() if "smooth60" in k}
+        r.check("temporal blending" in log and cnt.get("dw.smooth60.passes", 0) > 0,
+                "Smooth 60 FPS is active: the temporal-blending line is in the log, its counters %s" % cnt)
+    w = pixels((r.shot("config"), []))
+    r.check((w.shape[1] > 320) == a.wide, "the screenshot is %d px wide: %s" % (w.shape[1], "native-wide 16:9" if
+            a.wide else "4:3"))
 
 
 def icon_load(r, what, timeout=30):
@@ -1385,6 +1430,10 @@ def no_dither(r):
     was = r.g.d.cmd("dithering")["mode"]
     r.check(r.g.d.cmd("dithering", mode=0)["mode"] == 0, "the renderer's dithering is off for exact pixels (was mode %d)"
             % was)
+    if r.a.wide or r.a.smooth60:    # the native-wide shot and Smooth 60's pass images are drawn at the internal
+        got = r.g.d.cmd("video_set", internal_resolution=1, supersample=1000)    # resolution: native, a texel a pixel
+        r.check(got.get("restart") == 0 and got.get("applied_internal_resolution") == 1, "the internal resolution set "
+                "to native live (%s)" % got)
 
 
 def icon_data():
@@ -1453,6 +1502,7 @@ def bag_icon_proof(r, v, slot, giga, gem, words, label="bag"):
         return
     at = at_slot(hit[0], hit[1], slot)
     check_cell(r, label, a, at, gem, ref)
+    pass_proof(r, label, a, giga, gem, hit, at)
     r.check(bool((cell(a, hit) == cell(c, hit)).all()), "%s: Giga Hand's 16x16 is the same as in the frame with no pack "
             "icon drawn" % label)
     box = diff_box(a, b, keep)
@@ -1461,6 +1511,74 @@ def bag_icon_proof(r, v, slot, giga, gem, words, label="bag"):
             % (label, box, int(keep.sum())))
     r.check(find_icon(b, giga) == [hit] and find_icon(c, giga) == [hit], "%s: Giga Hand draws its stock pixels in the "
             "other frames too" % label)
+
+
+def dump_passes(r, label, frames=3):
+    """--smooth60: render_pass_dump of the next `frames` frames that get passes (each frame's own image _00, then the
+    images Smooth 60 FPS draws between it and the next), at the native internal resolution no_dither set. -> its folder,
+    or None without --smooth60."""
+    if not r.a.smooth60:
+        return None
+    d = os.path.join(r.out, "passes_" + label)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    r.g.d.cmd("render_pass_dump", path=d, count=frames)
+    end = time.time() + 30
+    while time.time() < end and len({n.split("_")[0] for n in os.listdir(d)}) < frames:
+        r.g.advance(2)
+    time.sleep(0.5)                                     # the last generation's files written
+    return d
+
+
+def pass_images(d, ref):
+    """{generation: [its own image, then its passes]} of a dump_passes folder, each the way up screenshot `ref` is (GL
+    textures may read bottom row first)."""
+    import numpy as np
+    gens = {}
+    for n in sorted(os.listdir(d)):
+        gens.setdefault(n.split("_")[0], []).append(pixels((os.path.join(d, n), [])))
+    first = next(iter(gens.values()))[0].astype(int)
+    flip = np.abs(first[::-1] - ref).mean() < np.abs(first - ref).mean() if first.shape == ref.shape else False
+    return {k: [x[::-1] if flip else x for x in v] for k, v in gens.items()}
+
+
+def pass_proof(r, label, ref, giga, gem, hit, at):
+    """--smooth60, the bag and the battle menu: Giga Hand at its place and the gem's icon in its cell in every frame's
+    image and every in-between one, so a pass never shows the borrowed stock icon where the gem is (a flicker)."""
+    import numpy as np
+    d = dump_passes(r, label)
+    if d is None:
+        return
+    gens = pass_images(d, ref)
+    bad, n = [], 0
+    for k, imgs in gens.items():
+        for i, img in enumerate(imgs):
+            n += i > 0
+            if find_icon(img, giga) != [hit] or not bool(icon_fits(np.moveaxis(cell(img, at), 2, 0), gem)):
+                bad.append("%s_%02d" % (k, i))
+    r.check(n and not bad, "%s, Smooth 60 FPS: %d frames' own images and %d in-between images each show Giga Hand at %s "
+            "and the gem's icon at %s (not: %s)" % (label, len(gens), n, hit, at, bad))
+
+
+def field_pass_proof(r, d, a, c, boxes):
+    """--smooth60, the field (the icons drawn scaled, so compared, not matched): in each dumped frame its in-between
+    images equal its own image inside the gem's and Giga Hand's drawings, and its own image there is not the frame
+    without the gem (the gem is drawn)."""
+    if d is None:
+        return
+    gens = pass_images(d, a)
+    bad, n = [], 0
+    for k, imgs in gens.items():
+        for j, (x0, y0, x1, y1) in enumerate(boxes):    # boxes[0] the gem's
+            own = imgs[0][y0:y1, x0:x1]
+            if j == 0 and (own == c[y0:y1, x0:x1]).all():
+                bad.append("%s_00 at %s" % (k, (x0, y0)))
+            for i, img in enumerate(imgs[1:], 1):
+                n += 1
+                if not (img[y0:y1, x0:x1] == own).all():
+                    bad.append("%s_%02d at %s" % (k, i, (x0, y0)))
+    r.check(n and not bad, "field, Smooth 60 FPS: %d in-between images equal their frame's own image inside the gem's "
+            "and Giga Hand's drawings %s, and each frame draws the gem (not: %s)" % (n // len(boxes), boxes, bad))
 
 
 def icon_mode(a):
@@ -1491,6 +1609,7 @@ def icon_mode(a):
         poke_dropped(g, 1, BORROWED, (-4, 0))
         g.advance(30)
         fa = bag_view(r, "field_gem")
+        field_passes = dump_passes(r, "field")
         vram_put_back(r, words, "field")
         clear_dropped(g, 0)
         g.advance(10)
@@ -1506,7 +1625,8 @@ def icon_mode(a):
         clear_dropped(g, 1)
         A, B, C = pixels(fa), pixels(fb), pixels(fc)
         keep = outside_figures(A.shape, fa, fb, fc, pad=6)   # the partner's head bobs past its box [run 2026-12-03]
-        keep[CLOCK_BOX[1]:CLOCK_BOX[3], CLOCK_BOX[0]:CLOCK_BOX[2]] = False   # its bells animate per frame
+        # its bells animate per frame; native-wide moves the HUD out to the screen's edges, so the clock stays here
+        keep[CLOCK_BOX[1]:CLOCK_BOX[3], CLOCK_BOX[0]:CLOCK_BOX[2]] = False
         gem_box, giga_box = diff_box(A, C, keep), diff_box(A, B, keep)
         print("MEASURE field: the gem's drawing %s, Giga Hand's %s" % (gem_box, giga_box), flush=True)
         if check(gem_box and giga_box and (gem_box[2] <= giga_box[0] or giga_box[2] <= gem_box[0]),
@@ -1520,6 +1640,7 @@ def icon_mode(a):
                        C[gem_box[1]:gem_box[3], gem_box[0]:gem_box[2]]).all() and inside(gem_box, (
                 gem_box[0], gem_box[1], gem_box[0] + 64, gem_box[1] + 64)), "field: only the gem's drawing differs "
                 "from the frame without it (%s), Giga Hand's stock drawing is the same in both" % (gem_box,))
+            field_pass_proof(r, field_passes, A, C, [gem_box, giga_box])
         if goto_shop(f, sell=True):             # the sell list: one row per bag slot, the icons at x2, y2 + 0x12 a row
             g.advance(20)
             box = struct.unpack("<I", g.d.read(ITEM_MENU_RIGHT, 4))[0]
@@ -1597,7 +1718,8 @@ def icon_battle(a):
                                           "battle_giga_as_gem"))
                 hit = anchor(r, "battle", ia, giga)
                 if hit:
-                    check_cell(r, "battle", ia, at_slot(hit[0], hit[1], slot), gem, ir)
+                    check_cell(r, "battle", ia, at_slot(hit[0], hit[1], slot), gem, ir, clear=pixels((shots[1], [])))
+                    pass_proof(r, "battle", ia, giga, gem, hit, at_slot(hit[0], hit[1], slot))
         icon_calls(r)
     except Exception as e:
         check(False, "exception: %r" % (e,))
@@ -1628,8 +1750,9 @@ def rock_pack(a):
 
 def icon_savestate(a):
     """A savestate with the gem bound; the gem freed and another pack item bound to its value; the state loaded: name
-    and icon are the gem's again. Then a session with no packs loads that state: the entry has no name and no icon,
-    the game runs, and the next sweep logs the unbound reference."""
+    and icon are the gem's again. Then a session with another pack set (the rock's pack alone) loads that state: the
+    entry has no name and no icon, the game runs, the next sweep logs the unbound reference, and the value stays
+    reserved: the rock given there takes another value (content_items_fill)."""
     item_tim, clut_data, gem = icon_data()
     giga = stock_icon(item_tim, clut_data, BORROWED)
     src, rock = rock_pack(a)
@@ -1681,12 +1804,14 @@ def icon_savestate(a):
         r.shot("exception")
         state = []
     slot_finish(r, "icon_savestate (with the packs)")
-    shutil.rmtree(src, ignore_errors=True)
     if len(state) != 1:
+        shutil.rmtree(src, ignore_errors=True)
         return 1
     prior = r.fails
     a.port += 1
+    cleanup = install_packs(a, {"dw.xicon": src})
     r = Run(a, "items_icon_nopack", "", cards=r.cards)   # the same card folder: its savestate files too
+    r.cleanup = cleanup
     r.fails[:0] = prior
     g, f, check = r.g, r.f, r.check
     no_dither(r)
@@ -1727,10 +1852,17 @@ def icon_savestate(a):
         other_row(g)
         log = open(r.log, encoding="utf-8", errors="replace").read()
         check("a reference to unbound item value %d" % v in log, "the next sweep logs the unbound reference")
+        got = give(r, ROCK, 1)
+        check(isinstance(got, tuple) and got[0] != v and f.bag()[GEM_SLOT] == v, "the stale value %d stays reserved: "
+              "the rock takes %s, bag slot %d still holds %d" % (v, got if isinstance(got, str) else got[0], GEM_SLOT, v))
     except Exception as e:
         check(False, "exception: %r" % (e,))
         r.shot("exception")
-    return r.finish("icon_savestate")
+    try:
+        return r.finish("icon_savestate")
+    finally:
+        r.cleanup()
+        shutil.rmtree(src, ignore_errors=True)
 
 
 # ---- saves (Part 7 Task 7): pack items stripped from the card, kept in the record, restored at a load -------------
@@ -2020,6 +2152,17 @@ def carry(a):
     return 1 if r.fails else 0
 
 
+def osd_says(r, msg, label):
+    """The host OSD toast is up and as wide as `msg` in its 8 x 8 font: (2 x 2 + 8 per character) x 2 px (host_osd.c
+    rasterize_text), which tells it from the record's other toasts."""
+    try:
+        osd = r.g.d.cmd("host_osd_shot", path=os.path.join(r.out, "osd_%s.png" % label))
+    except CmdError as e:
+        osd = {"error": str(e)}
+    return r.check(osd.get("ok") and osd.get("width") == (4 + 8 * len(msg)) * 2, "%s: the player is told on screen, a "
+                   "toast as wide as \"%s\" (%s)" % (label, msg, osd))
+
+
 def cap(a):
     """The record keeps 128 item lines an entry; past it the save drops the oldest carried lines, which end the carried
     ones. The gem x1 saved in slot 2; with no game running its entry's items edited to that line and 127 lines of a
@@ -2059,6 +2202,7 @@ def cap(a):
         check(give(r, ROCK, 1)[1:] == (3, 1), "the rock x1 in slot 3")
         c0 = r.counters().get("content.save.items_over_limit", 0)
         save_anywhere(r)
+        osd_says(r, "Record full: the oldest kept pack items are dropped", "cap")
         got = newest_entry(r.cards).get("items")
         want = ["2 %s 1" % GEM, "3 %s 1" % ROCK] + gone[:126]
         check(got == want, "the entry holds the two stacks and the first 126 carried lines; the last, the oldest, is "
@@ -2114,6 +2258,7 @@ def side_file(a):
         spoil(1)
         at = len(save_log(r))
         save_anywhere(r)
+        osd_says(r, "Record unreadable: keep it, kept pack items are in it", "side_file")
         side1 = tomllib_load(os.path.join(cards, "card1.content.toml.slot0.toml")) or {}
         items = [e.get("items") for e in side1.get("save", [])]
         lg = save_log(r)[at:]
@@ -2145,7 +2290,14 @@ def main():
     ap.add_argument("--port", type=int, default=7860)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
+    ap.add_argument("--smooth60", action="store_true", help="Smooth 60 FPS on, in a hidden window (it presents)")
+    ap.add_argument("--wide", action="store_true", help="widescreen 16:9 (native-wide) on")
+    ap.add_argument("--renderer", choices=("opengl", "software"), default="opengl",
+                    help="the launcher's two renderers (game.toml offers no Vulkan)")
     a = ap.parse_args()
+    a.extra_state = (STATE if a.wide else "") + (PKG("dw.smooth60", "smooth60") if a.smooth60 else "")
+    a.view = ["--hidden-window"] if a.smooth60 else ["--headless", "--renderer", "software"]         if a.renderer == "software" else ["--headless-opengl"]
+    a.tags = "".join(" --" + t for t in ("smooth60", "wide") if getattr(a, t)) +         ("" if a.renderer == "opengl" else " --renderer " + a.renderer)
     with kept_state(a.build):
         return MODES[a.mode](a)
 

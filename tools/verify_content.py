@@ -181,11 +181,12 @@ class Run:
         self.cards = cards
         if getattr(a, "roster", False) and 'id = "dw.vanilla.roster"' not in state:   # --roster: every mode
             state += ROSTER_STATE.split("\n", 1)[1]
+        state += getattr(a, "extra_state", "")       # a caller's configuration (verify_items --smooth60, --wide)
         with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
             fh.write("format_version = 2\n" + state)
         self.log = os.path.join(self.out, "game.log")
         self.g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port, memcard_dir=cards,
-                             extra_args=["--headless-opengl"] + list(extra), log_path=self.log,
+                             extra_args=getattr(a, "view", ["--headless-opengl"]) + list(extra), log_path=self.log,
                              boot_timeout=boot_timeout,
                              env=dict({"PSX_OVERLAY_CAPTURES": os.path.join(self.out, "captures.json")}, **(env or {})))
         self.f = Field(self.g, self.check, lambda n: self.shot(n))
@@ -270,6 +271,7 @@ class Run:
         self.g.shutdown()
         if getattr(self.a, "roster", False) and "--roster" not in label:
             label += " --roster"
+        label += getattr(self.a, "tags", "")
         print("RESULT %s: %s" % (label, "FAIL %s" % self.fails if self.fails else "PASS"), flush=True)
         return 1 if self.fails else 0
 

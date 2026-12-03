@@ -567,10 +567,12 @@ void content_save_record(uint32_t ra) {
                 if (!content_items_known(item_key(l))) carried.push_back(l);
     }
     if (kept_lost) psx_mod_counter_add("content.save.items_lost", kept_lost);
-    if (kept_lost && rec.ok)
+    if (kept_lost && rec.ok) {
         say("ERROR: slot " + std::to_string(e.slot) + "'s save carries none of the " + std::to_string(kept_lost) +
             " item lines kept from the save this game came from: that save's record entry is gone from the record and "
             "its .bak (rotated out), and the lines named their keys only there. They are lost");
+        host_osd_push("Kept pack items lost: their record entry is gone", 10000);
+    }
     e.raised = capped(raised, e.slot, "raised Digimon", "content.save.raised_over_limit");
     e.moves_learned = capped(learned, e.slot, "learned moves", "content.save.learned_over_limit");
     /* The bag's 30 at most: carried ones go, the oldest first. Each save writes its bag's lines, then the carried ones,
@@ -580,6 +582,7 @@ void content_save_record(uint32_t ra) {
         say("ERROR: slot " + std::to_string(e.slot) + "'s save has " + std::to_string(e.items.size() + carried.size()) +
             " item lines; the record keeps " + std::to_string(CONTENT_RECORD_ITEMS_MAX) + ": the oldest " +
             std::to_string(drop) + " carried ones are dropped");
+        host_osd_push("Record full: the oldest kept pack items are dropped", 10000);
         psx_mod_counter_add("content.save.items_over_limit", 1);
         carried.erase(carried.end() - (std::ptrdiff_t)drop, carried.end());
     }
@@ -598,7 +601,8 @@ void content_save_record(uint32_t ra) {
             (kept_lost ? ". " + std::to_string(kept_lost) + " item lines kept from the save this game came from are "
                          "not in it: their record entry cannot be read. Keep the unreadable record (do not rename "
                          "over it or delete it): they are only there" : std::string()));
-        host_osd_push(kept ? "Content record unreadable: keys saved aside" : "Content record unreadable: keys not saved",
+        host_osd_push(kept_lost ? "Record unreadable: keep it, kept pack items are in it"  /* not to be renamed over */
+                      : kept ? "Content record unreadable: keys saved aside" : "Content record unreadable: keys not saved",
                       10000);
         psx_mod_counter_add(kept ? "content.save.recorded_aside" : "content.save.unrecorded", 1);
         return;

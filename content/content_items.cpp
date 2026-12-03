@@ -99,6 +99,8 @@ bool fill_item(uint32_t v, const ContentEntry& e, std::string* why) {
     }
 }
 
+std::vector<bool> g_held;  /* content_items_fill: the values the scan finds, by value */
+
 /* An item menu box's (id, count) pairs up to its itemCount (script.h:194; destroyItemMenuBox nulls the pointer). */
 void scan_menu(uint32_t ptr, void (*add)(uint32_t, const char*, bool)) {
     const uint32_t box = psx_mod_read_word(ptr);
@@ -262,9 +264,13 @@ int ov_item_icon(struct CPUState* cpu) {
     }
     psx_mod_write_half(prim + 14, CLUT);
     psx_mod_write_half(prim + 22, TPAGE);
-    if (!g_block) return icon_log("no packet block: pack item icons are not drawn"), 1;
+    /* Unrecorded, the prim would draw the borrowed cell (Giga Hand): its tag length 0 instead, a transparent cell. Both
+     * callers SetPolyFT4 before this call and AddPrim after it keeps the length (utils2.c:276-285, item.c:2488-2501). */
+    if (!g_block) return psx_mod_write_byte(prim + 3, 0), icon_log("no packet block: pack item icons are not drawn"), 1;
     const uint32_t n = psx_mod_read_word(g_block);
-    if (n >= RECORDS) return icon_log("more than " + std::to_string(RECORDS) + " pack item icons in a frame"), 1;
+    if (n >= RECORDS)
+        return psx_mod_write_byte(prim + 3, 0),
+               icon_log("more than " + std::to_string(RECORDS) + " pack item icons in a frame"), 1;
     psx_mod_write_word(g_block + LIST + 8 * n, prim);
     psx_mod_write_word(g_block + LIST + 8 * n + 4, id);
     psx_mod_write_word(g_block, n + 1);
@@ -305,6 +311,8 @@ void splice() {
         psx_mod_write_word(draw, 9u << 24 | (restore & 0xFFFFFFu));
         copy(draw + 4, prim + 4, 36);
         psx_mod_write_word(restore, UPLOAD_WORDS << 24 | (tag & 0xFFFFFFu));
+        /* The disc's ITEM.TIM words, not live VRAM: a texture mod that changes Giga Hand's cell or row is put back to the
+         * disc's after a frame that draws a pack icon. */
         put_uploads(restore + 4, g_stock_words);
         psx_mod_write_word(prim, load & 0xFFFFFFu);
     }
@@ -337,7 +345,12 @@ void content_items_fill() {
         psx_mod_write_byte(A + CONTENT_OFF_ITEM_CLUT + v, 0);
         psx_mod_write_word(A + CONTENT_OFF_ITEM_FUNCTIONS + v * 4, CONTENT_ITEM_HANDLER);
     }
-    if (g_ready) slot_reset(g_items, {});
+    if (g_ready) {  /* a value the guest still names (a savestate of another pack set) stays reserved, never rebound to
+                       another item: the next save strips it with its ERROR. ponytail: reserved until the next fill */
+        g_held.assign(256, false);
+        scan_items([](uint32_t v, const char*, bool) { if (v < 256) g_held[v] = true; });
+        slot_reset(g_items, g_held);
+    }
 }
 
 void content_items_activate(const StockCatalog*, const ContentRegistry* reg) {

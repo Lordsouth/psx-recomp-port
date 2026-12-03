@@ -42,7 +42,8 @@ void content_items_map_loaded();
  * CLUT row for the length of its one primitive. An override on setItemTexture names the borrowed cell for an id
  * 128-254 and records the prim; one on GsDrawOt splices each recorded prim, before the ordering table goes to the GPU,
  * into three nodes: upload the icon, draw, upload the stock words back. An unbound value, a file that broke since
- * loading, or an icon past 64 in a frame is not drawn (a transparent cell), logged once. */
+ * loading, or an icon past 64 in a frame is not drawn (a transparent cell), logged once; so is one with no packet block
+ * or past 256 recorded prims in a frame (its tag length zeroed in setItemTexture). */
 void content_items_icons_activate();
 
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */

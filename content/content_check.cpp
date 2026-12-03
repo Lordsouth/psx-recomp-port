@@ -703,12 +703,12 @@ int main(int argc, char** argv) {
         fs::create_directories(dir / "digimon" / "example", ec);
         fs::create_directories(dir / "items" / "example", ec);
         const std::vector<uint8_t> icon = content_icon_placeholder("Example Gem");
-        std::ofstream(dir / "items" / "example" / "icon.tim", std::ios::binary)
-            .write((const char*)icon.data(), (std::streamsize)icon.size());
-        if (ec || !write_template(dir / "pack.toml", PACK_TOML, id) ||
+        std::ofstream tim(dir / "items" / "example" / "icon.tim", std::ios::binary);
+        const bool tim_ok = (bool)tim.write((const char*)icon.data(), (std::streamsize)icon.size()) &&
+                            (tim.close(), (bool)tim);
+        if (ec || !tim_ok || !write_template(dir / "pack.toml", PACK_TOML, id) ||
             !write_template(dir / "digimon" / "example" / "digimon.toml", DIGIMON_TOML, id) ||
-            !write_template(dir / "items" / "example" / "item.toml", ITEM_TOML, id) ||
-            !fs::exists(dir / "items" / "example" / "icon.tim", ec)) {
+            !write_template(dir / "items" / "example" / "item.toml", ITEM_TOML, id)) {
             std::fprintf(stderr, "cannot write %s\n", argv[2]);
             return 1;
         }

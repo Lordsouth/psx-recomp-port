@@ -2328,7 +2328,7 @@ class Template(unittest.TestCase):
     def test_test_pack_is_the_worked_example(self):
         """docs/CONTENT.md shows packs/dw.test word for word, and the pack loads with no problem."""
         doc = read(os.path.join(ROOT, "docs", "CONTENT.md"))
-        for rel in ("pack.toml", os.path.join("digimon", "tester", "digimon.toml")):
+        for rel in ("pack.toml", os.path.join("digimon", "tester", "digimon.toml"), os.path.join("items", "gem", "item.toml")):
             self.assertIn(read(os.path.join(ROOT, "packs", "dw.test", rel)), doc,
                           "docs/CONTENT.md must show packs/dw.test/%s exactly" % rel)
         code, out, err = run(CHECK, "check", os.path.join(ROOT, "packs"))
