@@ -1,0 +1,15 @@
+# dw.test:item/evo_greymon -- evolves an Agumon into Greymon. Synthetic icon, no game data.
+format = 1
+name = "Evo Greymon"
+description = "Evolves an Agumon."
+price = 100
+merit_price = 0
+use = "field"
+droppable = true
+sort = "evolution"
+icon = "icon.tim"
+
+[[effect]]
+type = "evolve"
+into = "stock:digimon/greymon"
+from = ["stock:digimon/agumon"]

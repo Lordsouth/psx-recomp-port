@@ -35,8 +35,10 @@
  *                               disc-art <cache-dir> [--disc <bin>]  content_disc_art: "built" or "cached" (or
  *                                 why there is none), then "species TIM-hex" per icon; an empty dir: no cache
  * check with a disc also warns of a move list longer than its model has animations for (check_move_slots), and puts
- * each Digimon's chart placement with the mod report (content_chart_lines). */
+ * each Digimon's chart placement with the mod report (content_chart_lines). check, disc or not, puts each pack item's
+ * effects there too, as the game reads them ("effects: <key>: ...", content_item_effects). */
 #include "content_chart.h"
+#include "content_effects.h"
 #include "content_icons.h"
 #include "content_record.h"
 #include "content_registry.h"
@@ -175,10 +177,15 @@ name = "Example Gem"                          # at most 19 bytes and 96 px in th
 description = "An item of the example pack."  # at most 47 bytes and 244 px
 price = 100                                   # at a shop; 0 to 999999
 merit_price = 0                               # in merit points; 0 to 65535
-use = "none"                                  # field, battle, both or none; used from Part 7 Phase B
+use = "both"                                  # where it is used: field, battle, both or none
 droppable = true                              # false: it cannot be thrown away
-sort = "misc"                                 # heal, cure, food, disk, evolution or misc
+sort = "heal"                                 # heal, cure, food, disk, evolution or misc
 icon = "icon.tim"                             # a 16 x 16 4-bit TIM with one 16-colour CLUT row
+
+# What using it does, in order: at most 16 effects (docs/CONTENT.md lists every type and field).
+[[effect]]
+type = "heal"
+hp = 500                                      # 0 to 9999
 )";
 
 static bool write_template(const fs::path& path, const char* text, const std::string& id) {
@@ -653,6 +660,42 @@ int main(int argc, char** argv) {
                          key.c_str(), fin.stand_in, fin.stand_in_from, fin.two_hit ? "true" : "false",
                          name.c_str(), hex_of(std::vector<uint8_t>(fin.row, fin.row + 16)).c_str(),
                          fin.effect.c_str(), (unsigned long long)(ec ? 0 : size));
+        }
+        /* Each pack item's effects as the game reads them (content_item_effects), with the mod report. */
+        for (const auto& [key, e] : reg.entries) {
+            if (std::string(e.type->type) != "item" || e.pack == "stock") continue;
+            std::string line;
+            for (const ItemEffect& x : content_item_effects(e)) {
+                const auto n = [](const char* k, int32_t v) { return std::string(" ") + k + " " + std::to_string(v); };
+                std::string s;
+                switch (x.type) {
+                case EffectType::Heal: s = "heal" + n("hp", x.hp) + n("mp", x.mp); break;
+                case EffectType::Cure:
+                    s = std::string("cure") + (x.status ? " status" : "") + (x.injury ? " injury" : "") +
+                        (x.sickness ? " sickness" : "");
+                    break;
+                case EffectType::Revive: s = std::string("revive ") + (x.full ? "full" : "half"); break;
+                case EffectType::Stat:
+                    s = "stat" + n("offense", x.off) + n("defense", x.def) + n("speed", x.speed) + n("brain", x.brain) +
+                        n("hp_max", x.hp_max) + n("mp_max", x.mp_max);
+                    break;
+                case EffectType::Food:
+                    s = "food" + n("energy", x.energy) + n("weight", x.weight) + n("happiness", x.happiness) +
+                        n("discipline", x.discipline) + n("tiredness", x.tiredness) + n("lifetime", x.lifetime) +
+                        " hunger " + (x.hunger ? "true" : "false") + " refuse_when_full " +
+                        (x.refuse_when_full ? "true" : "false");
+                    break;
+                case EffectType::Evolve:
+                    s = "evolve into " + x.into;
+                    for (size_t i = 0; i < x.from.size(); ++i) s += (i ? "," : " from ") + x.from[i];
+                    break;
+                case EffectType::SetVar:
+                    s = "set_var " + x.var + (x.has_add ? " add " : " value ") + std::to_string(x.value);
+                    break;
+                }
+                line += (line.empty() ? "" : "; ") + s;
+            }
+            if (!line.empty()) std::fprintf(stderr, "effects: %s: %s\n", key.c_str(), line.c_str());
         }
         /* The chart: warnings with the others, placement with the mod report; icon sources with this disc's art (as
          * the game reports it: expected from the disc's files, not built; content_disc_art_expected). */

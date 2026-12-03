@@ -1,0 +1,15 @@
+# dw.test:item/tonic -- heals HP and MP, in the field and in battle. Synthetic icon, no game data.
+format = 1
+name = "Test Tonic"
+description = "Heals 700 HP and 300 MP."
+price = 100
+merit_price = 0
+use = "both"
+droppable = true
+sort = "heal"
+icon = "icon.tim"
+
+[[effect]]
+type = "heal"
+hp = 700
+mp = 300

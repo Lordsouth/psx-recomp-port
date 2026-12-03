@@ -1,0 +1,14 @@
+# dw.test:item/evo_tester -- evolves a Koromon into the test pack's Digimon. Synthetic icon, no game data.
+format = 1
+name = "Evo Tester"
+description = "Evolves a Koromon."
+price = 100
+merit_price = 0
+use = "field"
+droppable = true
+sort = "evolution"
+icon = "icon.tim"
+
+[[effect]]
+type = "evolve"
+into = "dw.test:digimon/tester"

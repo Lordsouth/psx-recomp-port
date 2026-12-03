@@ -820,7 +820,7 @@ name = "Test Gem"                 # at most 19 bytes and 96 px
 description = "A gem the tests give."   # at most 47 bytes and 244 px
 price = 100
 merit_price = 0
-use = "field"
+use = "none"
 droppable = true
 sort = "misc"
 icon = "icon.tim"
@@ -1037,10 +1037,15 @@ name = "Example Gem"                          # at most 19 bytes and 96 px in th
 description = "An item of the example pack."  # at most 47 bytes and 244 px
 price = 100                                   # at a shop; 0 to 999999
 merit_price = 0                               # in merit points; 0 to 65535
-use = "none"                                  # field, battle, both or none; used from Part 7 Phase B
+use = "both"                                  # where it is used: field, battle, both or none
 droppable = true                              # false: it cannot be thrown away
-sort = "misc"                                 # heal, cure, food, disk, evolution or misc
+sort = "heal"                                 # heal, cure, food, disk, evolution or misc
 icon = "icon.tim"                             # a 16 x 16 4-bit TIM with one 16-colour CLUT row
+
+# What using it does, in order: at most 16 effects (docs/CONTENT.md lists every type and field).
+[[effect]]
+type = "heal"
+hp = 500                                      # 0 to 9999
 ```
 
 ### A Digimon with a model of its own — built in Part 3

@@ -1,0 +1,18 @@
+# dw.test:item/brace -- raises defense and heals; in battle the defense lasts that fight. Synthetic icon, no game data.
+format = 1
+name = "Test Brace"
+description = "Defense +40 and 500 HP."
+price = 100
+merit_price = 0
+use = "both"
+droppable = true
+sort = "misc"
+icon = "icon.tim"
+
+[[effect]]
+type = "stat"
+defense = 40
+
+[[effect]]
+type = "heal"
+hp = 500

@@ -1,0 +1,14 @@
+# dw.test:item/bun -- a food it eats even when full. Synthetic icon, no game data.
+format = 1
+name = "Test Bun"
+description = "A plain bun."
+price = 100
+merit_price = 0
+use = "field"
+droppable = true
+sort = "misc"
+icon = "icon.tim"
+
+[[effect]]
+type = "food"
+energy = 20

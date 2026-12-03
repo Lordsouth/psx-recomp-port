@@ -1,0 +1,14 @@
+# dw.test:item/antidote -- cures a status (poison...), in battle. Synthetic icon, no game data.
+format = 1
+name = "Antidote"
+description = "Cures a status in battle."
+price = 100
+merit_price = 0
+use = "battle"
+droppable = true
+sort = "cure"
+icon = "icon.tim"
+
+[[effect]]
+type = "cure"
+status = true

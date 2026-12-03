@@ -327,7 +327,8 @@ constexpr ContentField DIGIMON[] = {
 };
 
 /* A pack item (content_items.h; docs/CONTENT.md, "Items"): one slot of ITEM_PARA's 128-254 rows (include/dw/item.h,
- * the 32 B ItemPara) with its description, icon and handler. Phase A makes the item exist; Phase B applies `use`. */
+ * the 32 B ItemPara) with its description, icon and handler, and its [[effect]] tables (content_effects.h, which
+ * checks them: `effect`'s description below is that vocabulary, what `content_check schema item` shows). */
 constexpr const char* USE[] = {"field", "battle", "both", "none", nullptr};
 constexpr const char* SORT[] = {"heal", "cure", "food", "disk", "evolution", "misc", nullptr};
 constexpr ContentField ITEM[] = {
@@ -336,14 +337,24 @@ constexpr ContentField ITEM[] = {
     X("description", true, 1, 47, "ITEM_DESCS row, 48 B in the arena (47 + NUL); at most 244 px (content_text_width)"),
     I("price", true, 0, 999999, "ItemPara.price (include/dw/item.h); MONEY caps at 999999"),
     I("merit_price", true, 0, 65535, "ItemPara.meritPrice, a u16"),
-    E("use", true, USE, "where the item can be used; applied in Part 7 Phase B, until then it cannot be used"),
+    E("use", true, USE, "where the item can be used: ItemPara.itemColor, the use gate (field 0, battle 1, both 2, "
+                        "none 0xFF)"),
     B("droppable", true, "whether the item can be thrown away"),
-    E("sort", true, SORT, "the pack's sort group; food sorts as misc until fishing handles pack bait (Part 7 Phase B)"),
+    E("sort", true, SORT, "the pack's sort group; food sorts as misc, as a pack item cannot be fishing bait"),
     A("icon", true, nullptr, ".tim", "port-defined: its icon, a 16 x 16 4-bit TIM with one 16-colour CLUT row "
                                      "(content_icon_problem)"),
     L({"effect", K::Table, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr, 0,
-       "port-defined: what using it does, a list of tables of any fields; read in Part 7 Phase B, accepted and not "
-       "applied until then", nullptr}, 0, 16),
+       "port-defined: what using it does, effect vocabulary 1, run in order; each table's type is one of: "
+       "heal: hp 0-9999, mp 0-9999 (one above 0), field and battle; "
+       "cure: status, injury, sickness (true or false, one true), status only in battle; "
+       "revive: hp \"half\" or \"full\", field and battle; "
+       "stat: offense, defense, speed, brain 0-999; hp_max, mp_max 0-9999 (one above 0), field only; "
+       "food: energy 0-100, weight -99-99, happiness, discipline, tiredness -100-100, lifetime -999-999, hunger "
+       "(default true), refuse_when_full (default false), field only (lifetime in hours); "
+       "evolve: into (a Digimon key), from (1-64 Digimon keys), field only, at most one an item, with use = \"field\"; "
+       "without from, the target's level must be the partner's + 1; "
+       "set_var: name, value or add (one of them, a 32-bit whole number), the pack variable set or added to, field "
+       "and battle (content_effects.h)", nullptr}, 0, 16),
 };
 
 #ifdef CONTENT_TEST_TYPES

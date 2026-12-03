@@ -1,0 +1,14 @@
+# dw.test:item/phoenix -- revives with full HP, in the field and in battle. Synthetic icon, no game data.
+format = 1
+name = "Test Phoenix"
+description = "Revives with full HP."
+price = 100
+merit_price = 0
+use = "both"
+droppable = true
+sort = "heal"
+icon = "icon.tim"
+
+[[effect]]
+type = "revive"
+hp = "full"

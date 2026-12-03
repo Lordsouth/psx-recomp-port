@@ -2301,6 +2301,14 @@ class Schema(unittest.TestCase):
         self.assertEqual(set(doc["required"]), {"format", "name", "description", "price", "merit_price", "use",
                                                 "droppable", "sort", "icon"})
         self.assertFalse(doc["additionalProperties"])
+        # the effect vocabulary, every type with its fields and ranges (docs/CONTENT.md, "Items")
+        vocab = doc["properties"]["effect"]["description"]
+        for part in ("effect vocabulary 1", "heal: hp 0-9999, mp 0-9999", "cure: status, injury, sickness",
+                     'revive: hp "half" or "full"', "stat: offense, defense, speed, brain 0-999; hp_max, mp_max 0-9999",
+                     "food: energy 0-100, weight -99-99, happiness, discipline, tiredness -100-100, lifetime -999-999, "
+                     "hunger (default true), refuse_when_full (default false)",
+                     "evolve: into (a Digimon key), from (1-64 Digimon keys)", "set_var: name, value or add"):
+            self.assertIn(part, vocab)
 
     def test_pack_schema(self):
         code, out, err = run(CHECK, "schema", "pack")
@@ -2487,8 +2495,8 @@ class Egg(unittest.TestCase):
 
 
 class Items(unittest.TestCase):
-    """The item content type (docs/CONTENT.md, "Items"): text within the font's pixels, a 16 x 16 icon, the Phase A
-    warnings, and no overrides."""
+    """The item content type (docs/CONTENT.md, "Items"): text within the font's pixels, a 16 x 16 icon, the effect
+    vocabulary (Phase B) and its warnings, and overrides of stock and pack items."""
     GEM = os.path.join(ROOT, "packs", "dw.test", "items", "gem")
     W = "x/items/a/item.toml:"
 
@@ -2519,8 +2527,7 @@ class Items(unittest.TestCase):
                 f.write(pack_toml("x"))
             code, out, err = run(CHECK, "check", tmp)
         self.assertEqual(code, 0, out + [err])
-        self.assertEqual(out, ["warning: x/items/gem/item.toml: use: applied in Part 7 Phase B; until then it "
-                               "cannot be used"])
+        self.assertEqual(out, [])   # use = "none", no effects: inert (Phase A's baseline)
         self.assertIn("x:item/gem", err)
 
     def test_item_text_limits(self):
@@ -2548,29 +2555,211 @@ class Items(unittest.TestCase):
             code, out, err = self.check(self.item(), icon=icon)
             self.assertEqual((code, out), (1, [self.W + "icon: " + why + reason]))
 
-    def test_item_override_refused(self):
+    def test_item_override_accepted(self):
+        """Phase B: items can be overridden; a key that does not resolve is still refused."""
         with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(self.GEM, os.path.join(tmp, "x", "items", "gem"))
             with open(os.path.join(tmp, "x", "pack.toml"), "w", newline="\n") as f:
                 f.write(pack_toml("x", '[override."x:item/gem"]\nprice = 1\n[override."stock:item/anything"]\n'
                                        'price = 1\n'))
             code, out, err = run(CHECK, "check", tmp)
-        self.assertEqual(code, 1)
-        self.assertEqual([l for l in out if not l.startswith("warning:")],
-                         ['x/pack.toml:override."stock:item/anything": item content cannot be overridden yet '
-                          '(Part 7 Phase B)',
-                          'x/pack.toml:override."x:item/gem": item content cannot be overridden yet (Part 7 Phase B)'])
+        self.assertEqual((code, out), (1, ['x/pack.toml:override."stock:item/anything": unknown key '
+                                           "'stock:item/anything'"]))
+        self.assertIn("  override x:item/gem price", err)
 
     def test_item_warnings(self):
-        code, out, err = self.check(self.item(sort='"food"'), extra="[[effect]]\nkind = \"heal\"\n")
-        self.assertEqual((code, out), (0, [
-            "warning: " + self.W + "sort: sorted as misc until fishing handles pack bait, Part 7 Phase B",
-            "warning: x/items/a/item.toml: effects: not applied yet (Part 7 Phase B)"]))
         code, out, err = self.check(self.item(use='"both"'), extra="")
-        self.assertEqual((code, out), (0, ["warning: x/items/a/item.toml: use: applied in Part 7 Phase B; until then "
-                                           "it cannot be used"]))
+        self.assertEqual((code, out), (0, ["warning: " + self.W + 'use: "both" with no effects: using it does '
+                                                                  "nothing"]))
         code, out, err = self.check(self.item(), extra="".join("[[effect]]\nn = %d\n" % i for i in range(17)))
         self.assertEqual((code, out), (1, [self.W + "effect: at most 16 entries (has 17)"]))
+
+    # ---- Phase B: the effect vocabulary (docs/CONTENT.md, "Items"; content/content_effects.h) ----
+
+    # The test pack's items as content_check reports content_item_effects of each (gem: none).
+    TEST_ITEMS = {
+        "dw.test:item/antidote": "cure status",
+        "dw.test:item/brace": "stat offense 0 defense 40 speed 0 brain 0 hp_max 0 mp_max 0; heal hp 500 mp 0",
+        "dw.test:item/bun": "food energy 20 weight 0 happiness 0 discipline 0 tiredness 0 lifetime 0 hunger true "
+                            "refuse_when_full false",
+        "dw.test:item/chip": "stat offense 30 defense 0 speed 0 brain 0 hp_max 200 mp_max 0",
+        "dw.test:item/evo_greymon": "evolve into stock:digimon/greymon from stock:digimon/agumon",
+        "dw.test:item/evo_tester": "evolve into dw.test:digimon/tester",
+        "dw.test:item/gem": None,
+        "dw.test:item/phoenix": "revive full",
+        "dw.test:item/salve": "cure injury sickness",
+        "dw.test:item/snack": "food energy 20 weight 2 happiness 5 discipline -1 tiredness -5 lifetime 1 hunger true "
+                              "refuse_when_full true",
+        "dw.test:item/token": "set_var tokens_used add 1",
+        "dw.test:item/tonic": "heal hp 700 mp 300",
+    }
+
+    def effects(self, *tables, **edits):
+        """Check item a holding these [[effect]] tables (TOML body text each); use defaults to field."""
+        edits.setdefault("use", '"field"')
+        return self.check(self.item(**edits), extra="".join("[[effect]]\n%s\n" % t for t in tables))
+
+    def packs(self, packs):
+        """packs: {folder: (pack.toml text, {item folder: item.toml text})}; each item folder and each pack folder
+        (i.tim) gets a synthetic icon."""
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, packs, sub="items", file="item.toml")
+            for folder, (_, items) in packs.items():
+                for path in [os.path.join(tmp, folder, "i.tim")] + [os.path.join(tmp, folder, "items", n, "icon.tim")
+                                                                     for n in items]:
+                    with open(path, "wb") as f:
+                        f.write(icon_tim())
+            return run(CHECK, "check", tmp)
+
+    def test_effects_load(self):
+        code, out, err = run(CHECK, "check", os.path.join(ROOT, "packs"))
+        self.assertEqual(code, 0, out + [err])
+        self.assertEqual(out, ["warning: dw.test/items/brace/item.toml:effect[0]: a stat effect does nothing in "
+                               "battle"])
+        for key in self.TEST_ITEMS:
+            self.assertIn("  " + key + "\n", err)   # loaded
+        self.assertEqual(dict(re.findall(r"(?m)^effects: (\S+): (.*)$", err)),
+                         {k: v for k, v in self.TEST_ITEMS.items() if v})
+
+    def test_effect_unknown_type(self):
+        self.assertEqual(self.effects('type = "teleport"')[:2],
+                         (1, [self.W + "effect[0].type: unknown effect type 'teleport': this build knows effect "
+                                       "vocabulary version 1"]))
+        self.assertEqual(self.effects("hp = 5")[:2], (1, [self.W + "effect[0].type: missing required field"]))
+
+    def test_effect_unknown_field(self):
+        self.assertEqual(self.effects('type = "heal"\nhp = 10\nmp_max = 5', use='"both"')[:2],
+                         (1, [self.W + "effect[0].mp_max: unknown key: a heal effect's fields are hp, mp"]))
+        self.assertEqual(self.effects('type = "evolve"\ninto = "stock:digimon/greymon"\nlevel = 3')[:2],
+                         (1, [self.W + "effect[0].level: unknown key: an evolve effect's fields are into, from"]))
+
+    def test_effect_ranges(self):
+        for tables, use, expect in (
+                (['type = "heal"\nhp = 10000'], "both", "effect[0].hp: 10000 is out of range 0..9999"),
+                (['type = "heal"\nhp = 9999\nmp = 9999'], "both", None),
+                (['type = "heal"\nhp = 1', 'type = "food"\nenergy = 101'], "field",
+                 "effect[1].energy: 101 is out of range 0..100"),
+                (['type = "stat"\noffense = 1000'], "field", "effect[0].offense: 1000 is out of range 0..999"),
+                (['type = "stat"\nhp_max = 9999\nbrain = 999'], "field", None),
+                (['type = "food"\nweight = -100'], "field", "effect[0].weight: -100 is out of range -99..99"),
+                (['type = "food"\nlifetime = 1000'], "field", "effect[0].lifetime: 1000 is out of range -999..999"),
+                (['type = "food"\nhunger = 1'], "field", "effect[0].hunger: expected true or false"),
+                (['type = "food"'], "field", None),
+                (['type = "revive"\nhp = "most"'], "both", 'effect[0].hp: expected "half" or "full"'),
+                (['type = "revive"'], "both", "effect[0].hp: missing required field"),
+                (['type = "set_var"\nname = "n"\nvalue = 1\nadd = 1'], "both",
+                 "effect[0]: a set_var effect takes exactly one of value or add"),
+                (['type = "set_var"\nname = "n"'], "both",
+                 "effect[0]: a set_var effect takes exactly one of value or add"),
+                (['type = "set_var"\nname = "Bad-Name"\nadd = 1'], "both",
+                 "effect[0].name: 'Bad-Name' is not a variable name (1 to 24 of a-z, 0-9 and _)"),
+                (['type = "set_var"\nname = "n"\nadd = 2147483648'], "both",
+                 "effect[0].add: 2147483648 is out of range -2147483648..2147483647"),
+                (['type = "set_var"\nname = "n"\nvalue = -2147483648'], "both", None),
+                (['type = "heal"'], "both", "effect[0]: a heal effect needs hp or mp above 0"),
+                (['type = "stat"\noffense = 0'], "field", "effect[0]: a stat effect needs one of its numbers above 0"),
+                (['type = "cure"\nstatus = false'], "battle", "effect[0]: a cure effect needs one of its fields true"),
+                (["type = 3"], "both", "effect[0].type: expected text in quotes")):
+            code, out, err = self.effects(*tables, use='"%s"' % use)
+            if expect is None:
+                self.assertEqual((code, out), (0, []), tables)
+            else:
+                self.assertEqual((code, out), (1, [self.W + expect]), tables)
+
+    def test_evolve_rules(self):
+        evolve = 'type = "evolve"\ninto = "stock:digimon/greymon"'
+        self.assertEqual(self.effects(evolve)[:2], (0, []))
+        self.assertEqual(self.effects(evolve + '\nfrom = ["stock:digimon/agumon", "x:digimon/nobody"]')[:2],
+                         (1, [self.W + "effect[0].from[1]: unknown key 'x:digimon/nobody'"]))
+        self.assertEqual(self.effects(evolve, use='"both"')[:2],
+                         (1, [self.W + 'effect[0]: an evolve effect needs use = "field" (this item\'s use is '
+                                       '"both")']))
+        self.assertEqual(self.effects(evolve, evolve)[:2], (1, [self.W + "effect[1]: one evolve effect at most"]))
+        self.assertEqual(self.effects('type = "evolve"\ninto = "x:digimon/nobody"')[:2],
+                         (1, [self.W + "effect[0].into: unknown key 'x:digimon/nobody'"]))
+        self.assertEqual(self.effects(evolve + '\nfrom = ["stock:item/meat"]')[:2],
+                         (1, [self.W + "effect[0].from[0]: expected a digimon key (<pack>:digimon/<name>)"]))
+        self.assertEqual(self.effects(evolve + "\nfrom = []")[:2],
+                         (1, [self.W + "effect[0].from: 1 to 64 Digimon keys (has 0)"]))
+        self.assertEqual(self.effects('type = "evolve"')[:2], (1, [self.W + "effect[0].into: missing required field"]))
+
+    def test_effect_warnings(self):
+        self.assertEqual(self.effects('type = "heal"\nhp = 5', use='"none"')[:2],
+                         (0, ["warning: " + self.W + 'use: "none" with effects: they are never used']))
+        self.assertEqual(self.effects(use='"field"')[:2],
+                         (0, ["warning: " + self.W + 'use: "field" with no effects: using it does nothing']))
+        self.assertEqual(self.effects('type = "stat"\nspeed = 5', 'type = "heal"\nhp = 5', 'type = "food"',
+                                      use='"both"')[:2],
+                         (0, ["warning: " + self.W + "effect[0]: a stat effect does nothing in battle",
+                              "warning: " + self.W + "effect[2]: a food effect does nothing in battle"]))
+        self.assertEqual(self.effects('type = "food"', use='"battle"')[:2],
+                         (0, ["warning: " + self.W + "effect[0]: a food effect does nothing in battle"]))
+        self.assertEqual(self.effects('type = "cure"\nstatus = true\ninjury = true', use='"field"')[:2],
+                         (0, ["warning: " + self.W + "effect[0].status: only cured in battle, and this item is used "
+                                                     "only in the field"]))
+        self.assertEqual(self.effects('type = "cure"\nstatus = true', use='"both"')[:2], (0, []))
+
+    def test_food_sort_warning(self):
+        self.assertEqual(self.check(self.item(sort='"food"'))[:2],
+                         (0, ["warning: " + self.W + "sort: sorted as misc: a pack item cannot be fishing bait"]))
+
+    def test_stock_item_override(self):
+        O = 'x/pack.toml:override."stock:item/%s".'
+        seven = ('[override."stock:item/sm_recovery"]\nname = "Tiny Tonic"\ndescription = "Restores a little HP."\n'
+                 'price = 60\nmerit_price = 5\nuse = "field"\ndroppable = false\nsort = "food"\n')
+        code, out, err = self.packs({"x": (pack_toml("x", seven), {})})
+        self.assertEqual((code, out), (0, []), err)
+        for field in ("name", "description", "price", "merit_price", "use", "droppable", "sort"):
+            self.assertIn("  override stock:item/sm_recovery %s\n" % field, err)
+        code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/sm_recovery"]\n'
+                                                          'name = "WWWWWWWa."\n'), {})})
+        self.assertEqual((code, out), (1, [O % "sm_recovery" + "name: 97 px wide in the game's font; at most 96"]))
+        code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/sm_recovery"]\nicon = "i.tim"\n'
+                                                          'effect = [{ type = "heal", hp = 5 }]\n'), {})})
+        self.assertEqual((code, out), (0, ["warning: " + O % "sm_recovery" + "effect: not applied: a stock item keeps "
+                                                                             "its own handler",
+                                           "warning: " + O % "sm_recovery" + "icon: not applied: a stock item keeps "
+                                                                             "its own icon"]))
+        code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/sm_recovery"]\n'
+                                                          'effect = [{ type = "heal" }]\n'), {})})
+        self.assertEqual((code, out), (1, [O % "sm_recovery" + "effect[0]: a heal effect needs hp or mp above 0"]))
+        for name, use, gate, may in (("grey_claws", "both", "field", "field or none"),
+                                     ("various", "field", "battle", "battle or none"),
+                                     ("meat", "battle", "field", "field or none"),
+                                     ("as_decoder", "field", "none", "none")):
+            code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/%s"]\nuse = "%s"\nprice = 1\n'
+                                                              % (name, use)), {})})
+            self.assertEqual((code, out), (1, [O % name + 'use: "%s" widens the stock gate "%s": a stock item\'s use '
+                                                          "may only narrow it (here %s)" % (use, gate, may)]), name)
+            self.assertNotIn("override stock:item/%s" % name, err)   # the whole table refused
+        for name, use in (("sm_recovery", "field"), ("sm_recovery", "battle"), ("sm_recovery", "none"),
+                          ("various", "none"), ("meat", "field")):
+            code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/%s"]\nuse = "%s"\n'
+                                                              % (name, use)), {})})
+            self.assertEqual((code, out), (0, []), (name, use))
+
+    def test_pack_item_override(self):
+        base = self.item(use='"both"') + '[[effect]]\ntype = "heal"\nhp = 100\n[[effect]]\ntype = "cure"\ninjury = true\n'
+        over = ('[[depends]]\nid = "x"\n[override."x:item/a"]\nprice = 7\n'
+                '[[override."x:item/a".effect]]\ntype = "heal"\nhp = 42\n')
+        code, out, err = self.packs({"x": (pack_toml("x"), {"a": base}), "y": (pack_toml("y", over), {})})
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("  override x:item/a price\n", err)
+        self.assertIn("effects: x:item/a: heal hp 42 mp 0\n", err)   # the override's list replaces the item's
+        evolve = self.item(use='"field"') + '[[effect]]\ntype = "evolve"\ninto = "stock:digimon/greymon"\n'
+        code, out, err = self.packs({"x": (pack_toml("x"), {"a": evolve}),
+                                     "y": (pack_toml("y", '[[depends]]\nid = "x"\n[override."x:item/a"]\n'
+                                                          'use = "both"\n'), {})})
+        self.assertEqual((code, out), (1, ['y/pack.toml:override."x:item/a".effect[0]: an evolve effect needs use = '
+                                           '"field" (this item\'s use is "both")']))
+        self.assertNotIn("override x:item/a use", err)
+        # an overridden [[effect]] list is checked as the file's own, its keys resolved
+        code, out, err = self.packs({"x": (pack_toml("x"), {"a": base}),
+                                     "y": (pack_toml("y", '[[depends]]\nid = "x"\n[override."x:item/a"]\nuse = "field"'
+                                                          '\neffect = [{ type = "evolve", into = "x:digimon/no" }]\n'),
+                                           {})})
+        self.assertEqual((code, out), (1, ['y/pack.toml:override."x:item/a".effect[0].into: unknown key '
+                                           "'x:digimon/no'"]))
 
     def test_item_sold_at_refused(self):
         code, out, err = self.check(self.item(sold_at='"stock:shop/x"'))
