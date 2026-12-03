@@ -240,7 +240,8 @@ over the same new game: `initializePartner` writes `moves[0..3]` (0x800A4640-0x8
 SET_STAT ops (`scriptInstruction28to3F`, 0x801030DC, `src/main/script_interp.c:1180-1190`) at frame 8309, after
 `initializePartner`, so they are the same for either partner; an earlier write at frame 2714 comes from
 `loadSavegame` (0x80112E94) [run 2026-11-30, port 17750]. Whether anything reads pstat 0xFE after the questions is not
-measured (the read trace's range was not applied).
+measured: the debug server's read trace (`rtrace_*`) records MMIO reads only, never RAM
+(`psxrecomp/runtime/src/debug_server.c`, `debug_server_trace_mmio_read`, called from the MMIO read wrappers).
 
 ### 3.3 MAP container and setup block
 Little-endian. u32 offsets from file start, consumed in order by `loadMap`: setup, n8 x 8bpp TIM, n4 x 4bpp TIM,

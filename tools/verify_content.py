@@ -267,6 +267,9 @@ class Run:
         return f.wait_for(lambda: f.gstate() == 1, 60)
 
     def finish(self, label):
+        if self.g.proc.poll() is not None:     # it died under the test: say how (exit code 2 = starvation watchdog)
+            tail = open(self.log, encoding="utf-8", errors="replace").read().splitlines()[-5:]
+            self.check(False, "the game exited, code %s; log tail: %s" % (self.g.proc.returncode, tail))
         self.g.shutdown()
         if getattr(self.a, "roster", False) and "--roster" not in label:
             label += " --roster"

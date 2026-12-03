@@ -125,7 +125,7 @@ def blank_cards(a, name):
     return d
 
 
-PARA, PSTAT_FE = 0x80138460, 0x801BE031 + 0xFE   # PartnerPara (remainingLifetime +0x48); pstat 0xFE (field_drive)
+PARA = 0x80138460                               # PartnerPara (remainingLifetime +0x48)
 
 
 def trace_arm(g):
@@ -133,8 +133,6 @@ def trace_arm(g):
     g.d.cmd("wtrace_reset")
     g.d.cmd("wtrace_arm", lo="0x%08X" % (PARTNER_ENTITY + 0x38), hi="0x%08X" % (PARTNER_ENTITY + 0x58))
     g.d.cmd("wtrace_arm", lo="0x%08X" % (PARA + 0x48), hi="0x%08X" % (PARA + 0x4A))
-    g.d.cmd("rtrace_clear")
-    g.d.cmd("rtrace_arm", lo="0x%08X" % PSTAT_FE, hi="0x%08X" % (PSTAT_FE + 1))
 
 
 def trace_report(g):
@@ -145,8 +143,6 @@ def trace_report(g):
         for x in e:
             pcs.setdefault(str(x.get("pc")), []).append((x.get("addr"), x.get("value"), x.get("frame")))
         print("MEASURE writes to %s: %d; by pc: %s" % (what, len(e), {k: v[:4] for k, v in pcs.items()}), flush=True)
-    rd = g.d.cmd("rtrace_dump")
-    print("MEASURE reads of pstat 0xFE: %s" % str(rd)[:1500], flush=True)
     g.d.cmd("wtrace_disarm_all")
 
 
@@ -171,7 +167,7 @@ def stock(a):
                 g, check = r.g, r.check
             c0 = r.counters()
             if not answer:                           # measure (GAME.md): who writes the starter's stats and lifetime,
-                trace_arm(g)                         # and who reads pstat 0xFE after the questions
+                trace_arm(g)                         # (no pstat 0xFE reader: rtrace sees MMIO reads only)
             r.f.new_game((0, answer))
             if not answer:
                 trace_report(g)
