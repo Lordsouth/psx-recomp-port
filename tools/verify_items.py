@@ -48,7 +48,9 @@
   missing_pack save_strip's card with no packs: not refused, the log names the kept gem; saved again, the entry keeps
                its line; the pack back, Continue restores it.
   carry        kept lines carried and put back: a full bag keeps them (logged); one whose key the bag holds merges
-               (capped at 99, the rest kept); one whose slot is taken goes to the first empty slot.
+               (capped at 99, the rest kept); one whose slot is taken goes to the first empty slot; kept lines
+               survive savestates loaded after a save, after a Continue, and in a fresh launch.
+  cap          past 128 lines an entry, the save drops the oldest carried lines (the end of them), with an ERROR.
 
   python tools/verify_items.py vram_survey --build <abs build> --seed C:/Users/boura/hdb-world --port 7860
 """
@@ -1809,7 +1811,7 @@ def save_strip(a):
         gem_rows(r, v, "Continued")
         lg = save_log(r)
         print("SAVE LOG\n" + lg, flush=True)
-        check("loaded slot 0" in lg and "1 items (0 kept)" in lg, "the load's line counts the item restored")
+        check("loaded slot 0" in lg and "1 items (0 in part; 0 lines kept)" in lg, "the load's line counts the item restored")
         if goto_bag(f):
             g.advance(30)
             bag_icon_proof(r, v, GEM_SLOT, giga, gem, words, "continued")
@@ -1872,7 +1874,7 @@ def items_missing_pack(a):
               "Continue loaded, not refused; bag slot %d is empty (%d)" % (GEM_SLOT, b[GEM_SLOT]))
         lg = save_log(r)
         print("SAVE LOG\n" + lg, flush=True)
-        check("0 items (1 kept)" in lg and "2 %s 3" % GEM in lg and "dw.test" in lg and "not installed" in lg,
+        check("0 items (0 in part; 1 lines kept)" in lg and "2 %s 3" % GEM in lg and "dw.test" in lg and "not installed" in lg,
               "the log names the kept gem and its missing pack")
         s0, _rec = save_anywhere(r)
         e = newest_entry(cards)
@@ -1899,7 +1901,10 @@ def carry(a):
     carries both. Both packs back, Continue finds the bag full: neither goes in, the log says so; three slots emptied
     and the gem x97 given, the save's entry holds its line and both kept ones. Continued: the gem x97 is back in its
     slot, the kept gem x3 merges into it (capped at 99, the rest, 1, kept), the rock's slot is taken by a stock stack
-    so it goes to the first empty slot. Saved twice more: each entry still carries the kept gem x1."""
+    so it goes to the first empty slot. Then the kept gem x1 across savestates (ITEMS_KEPT): a state taken after the
+    Continue, a save, the state loaded back and saved again; the gem stack cut to 50 and saved, a state taken, relaunched
+    and Continued (the kept x1 merges: 51), that state loaded in the fresh launch and saved. Each save's entry carries
+    the kept gem x1 exactly once beside the bag's stacks."""
     src, _rock = rock_pack(a)
     both = {"dw.test": TEST_PACK, "dw.xicon": src}
     r = slot_run(a, "items_carry", SAVE_ANYWHERE, packs=both)
@@ -1935,7 +1940,7 @@ def carry(a):
               "(%s)" % b[:30].hex())
         lg = save_log(r)
         print("SAVE LOG\n" + lg, flush=True)
-        check("0 items (2 kept)" in lg and lg.count("the bag has no free slot") == 2 and GEM in lg and ROCK in lg,
+        check("0 items (0 in part; 2 lines kept)" in lg and lg.count("the bag has no free slot") == 2 and GEM in lg and ROCK in lg,
               "the log says both stay in the record: the bag has no free slot")
         free = [size - 3, size - 2, size - 1]
         bb = bytearray(b)
@@ -1964,12 +1969,46 @@ def carry(a):
               b[3] == 3, "the rock's slot 3 holds a stock stack, so it went to the first empty slot, %d (%d x%d)"
               % (free[1], vr, b[30 + free[1]]))
         check(b[free[2]] == 0xFF and list(b[:30]).count(vg) == 1, "one gem stack; slot %d still empty" % free[2])
-        check("2 items (1 kept)" in lg and "took 2" in lg, "the log says the rest of the gem, 1, is kept")
-        for n in (1, 2):
-            save_anywhere(r)
-            got = newest_entry(r.cards).get("items")
-            check(got == ["%d %s 99" % (free[0], GEM), "%d %s 1" % (free[1], ROCK), "2 %s 1" % GEM],
-                  "save %d after it: the entry holds both stacks and still carries the kept gem x1 (%s)" % (n, got))
+        check("3 items (1 in part; 1 lines kept)" in lg and "took 2" in lg, "the log says the rest of the gem, 1, is "
+              "kept and counts the merge as in part")
+        kept = "2 %s 1" % GEM
+        stacks = ["%d %s 99" % (free[0], GEM), "%d %s 1" % (free[1], ROCK)]
+        # Route 2: a state from right after the Continue; a save re-ties the kept line to its entry; the state loaded
+        # back names the Continue's entry again, and the next save still carries the kept gem x1.
+        g.savestate("save", 5)
+        save_anywhere(r)
+        got = newest_entry(r.cards).get("items")
+        check(got == stacks + [kept], "saved after the Continue: both stacks and the kept gem x1 (%s)" % got)
+        g.savestate("load", 5)
+        g.advance(60)
+        save_anywhere(r)
+        got, b = newest_entry(r.cards).get("items"), f.bag()
+        check(got == stacks + [kept] and b[30 + free[0]] == 99 and list(b[:30]).count(vg) == 1,
+              "the state from before that save loaded, saved again: the kept gem x1 is still carried, once (%s)" % got)
+        # Routes 3 and 1: the gem stack cut to 50 and saved (its entry carries the kept x1), a state taken; relaunched
+        # and Continued, the kept x1 merges (51); that state loaded in the fresh launch (the same entry stamped, the
+        # bag 50) and saved: the kept x1 is carried, not lost and not doubled.
+        g.d.write_bytes(b"\x32", INVENTORY + 30 + free[0])
+        save_anywhere(r)
+        want = ["%d %s 50" % (free[0], GEM), "%d %s 1" % (free[1], ROCK), kept]
+        got = newest_entry(r.cards).get("items")
+        check(got == want, "the gem cut to 50 and saved: its entry carries the kept gem x1 (%s)" % got)
+        g.savestate("save", 6)
+        r = relaunch(r, a, "items_carry_state", SAVE_ANYWHERE, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the new session filled the arena")
+        f.enter()
+        b = f.bag()
+        check(item_named(g, b[free[0]]) == b"Test Gem" and b[30 + free[0]] == 51, "Continued: the kept gem x1 merged "
+              "into the stack of 50 (%d)" % b[30 + free[0]])
+        g.savestate("load", 6)
+        g.advance(60)
+        b = f.bag()
+        check(item_named(g, b[free[0]]) == b"Test Gem" and b[30 + free[0]] == 50, "the state loaded in the fresh "
+              "launch: the bag as it was saved, the gem x%d" % b[30 + free[0]])
+        save_anywhere(r)
+        got = newest_entry(r.cards).get("items")
+        check(got == want, "saved from that state: the entry carries the kept gem x1 once beside the gem x50 (%s)" % got)
     except Exception as e:
         check(False, "exception: %r" % (e,))
         r.shot("exception")
@@ -1978,10 +2017,64 @@ def carry(a):
     return 1 if r.fails else 0
 
 
+def cap(a):
+    """The record keeps 128 item lines an entry; past it the save drops the oldest carried lines, which end the carried
+    ones. The gem x1 saved in slot 2; with no game running its entry's items edited to that line and 127 lines of a
+    pack not installed (dw.gone); Continued, the gem is back and the 127 kept. The rock given and saved: 2 stacks and
+    127 carried lines are 129, so the entry holds the two stacks and the first 126 carried lines, the last one dropped,
+    said with an ERROR and counted (content.save.items_over_limit)."""
+    src, _rock = rock_pack(a)
+    both = {"dw.test": TEST_PACK, "dw.xicon": src}
+    gone = ["%d dw.gone:item/g%03d 1" % (5 + n % 20, n) for n in range(127)]
+    r = slot_run(a, "items_cap", SAVE_ANYWHERE, packs=both)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "cap")
+        f.enter()
+        f.set_bag(ICON_BAG)
+        check(give(r, GEM, 1)[1:] == (2, 1), "the gem x1 in slot 2")
+        save_anywhere(r)
+        cards, old = r.cards, 'items = ["2 %s 1"]' % GEM
+        edited = []
+
+        def edit():
+            for name in ("card1.content.toml", "card1.content.toml.bak"):
+                path = os.path.join(cards, name)
+                text = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+                if old in text:
+                    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                        fh.write(text.replace(old, "items = [%s]" % ", ".join('"%s"' % x for x in ["2 %s 1" % GEM] + gone)))
+                    edited.append(name)
+        r = repack(r, a, "items_cap_full", SAVE_ANYWHERE, both, 1, between=edit)
+        g, f, check = r.g, r.f, r.check
+        check("card1.content.toml" in edited, "the entry's items edited to 128 lines (%s)" % edited)
+        check(r.wait_filled(), "the new session filled the arena")
+        f.enter()
+        lg = save_log(r)
+        check("1 items (0 in part; 127 lines kept)" in lg, "Continued: the gem back, the 127 dw.gone lines kept")
+        check(give(r, ROCK, 1)[1:] == (3, 1), "the rock x1 in slot 3")
+        c0 = r.counters().get("content.save.items_over_limit", 0)
+        save_anywhere(r)
+        got = newest_entry(r.cards).get("items")
+        want = ["2 %s 1" % GEM, "3 %s 1" % ROCK] + gone[:126]
+        check(got == want, "the entry holds the two stacks and the first 126 carried lines; the last, the oldest, is "
+              "dropped (%d lines, last %s)" % (len(got or []), (got or [None])[-1]))
+        lg = save_log(r)
+        check("the oldest 1 carried ones are dropped" in lg and
+              r.counters().get("content.save.items_over_limit", 0) == c0 + 1, "said with an ERROR and counted")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    slot_finish(r, "cap")
+    shutil.rmtree(src, ignore_errors=True)
+    return 1 if r.fails else 0
+
+
 MODES = {"vram_survey": vram_survey, "stock_probe": stock_probe, "parity": parity, "give": give_mode,
          "release": release, "exhaust": exhaust, "keeper": keeper, "sell": sell, "icon": icon_mode,
          "icon_battle": icon_battle, "icon_savestate": icon_savestate, "save_strip": save_strip,
-         "stock_load": stock_load, "missing_pack": items_missing_pack, "carry": carry}
+         "stock_load": stock_load, "missing_pack": items_missing_pack, "carry": carry, "cap": cap}
 
 
 def main():

@@ -98,6 +98,8 @@ REST = [
     # pack slots), one %hi window, then the slot table and each slot's description text (47 bytes + NUL).
     ("ITEM_PARA", 32, N_ROWS), ("ITEM_DESCS", 4, N_ROWS), ("ITEM_CLUT", 1, N_ROWS), ("ITEM_FUNCTIONS", 4, N_ROWS),
     ("ITEM_SLOT_TABLE", 8, N_ROWS - 128), ("ITEM_DESC_TEXT", 48, N_ROWS - 128),
+    ("ITEMS_KEPT", 16, 17),           # Part 7 Task 7 (content_saves.cpp): the record lines a load could not put back,
+    #                                   tied to the stamp: u32 x3 the stamp's words, u32 n, then 128 {u8 index, u8 count}
 ]
 N_ITEM_STOCK = 128
 N_ITEM_SLOTS = N_ROWS - N_ITEM_STOCK

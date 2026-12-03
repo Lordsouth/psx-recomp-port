@@ -56,8 +56,8 @@ bool content_items_known(const std::string& key);
  * content_save_remap: every bag stack of a value 128-254 becomes an empty slot as removeItem leaves one (type 0xFF,
  * amount 0, name 0xFF), so a stock game never reads a pack item. Returns each stack's record line, "<bag slot> <key>
  * <count>" (a stack of 0, as the pickup's room test leaves one, has none; a count over 99 is 99). A value nothing binds
- * is stripped too, with an ERROR and no line. */
-std::vector<std::string> content_items_strip(uint32_t payload);
+ * is stripped too, with an ERROR (plan log, and into *errors when given) and no line. */
+std::vector<std::string> content_items_strip(uint32_t payload, std::vector<std::string>* errors = nullptr);
 /* A record line back into a payload's bag at loadSavegame, before the game copies it (content_load_restore): the key
  * bound, then onto the bag's stack of that value if there is one (to at most 99: giveItem keeps one stack a type and
  * removeItem empties every match), else into the line's slot when it is free, else the first free slot below the

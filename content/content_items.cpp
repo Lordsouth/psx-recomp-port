@@ -374,7 +374,7 @@ bool content_items_known(const std::string& key) { return g_ready && entry_index
 
 constexpr uint32_t P_BAG = 0x40C;  /* the payload's inventory (docs/GAME.md 9.1) */
 
-std::vector<std::string> content_items_strip(uint32_t payload) {
+std::vector<std::string> content_items_strip(uint32_t payload, std::vector<std::string>* errors) {
     std::vector<std::string> out;
     const uint32_t bag = payload + P_BAG;
     for (uint32_t i = 0; i < 30; ++i) {  /* every slot, past the size too: the card must never hold one */
@@ -386,8 +386,10 @@ std::vector<std::string> content_items_strip(uint32_t payload) {
         psx_mod_write_byte(bag + 60 + i, 0xFF);
         const ContentEntry* e = content_items_entry(v);
         if (!e) {
-            plan_log("ERROR: bag slot " + std::to_string(i) + " holds item value " + std::to_string(v) +
-                     ", which nothing binds: the card holds an empty slot there and the record nothing");
+            const std::string m = "bag slot " + std::to_string(i) + " holds item value " + std::to_string(v) +
+                                  ", which nothing binds: the card holds an empty slot there and the record nothing";
+            plan_log("ERROR: " + m);
+            if (errors) errors->push_back(m);
             psx_mod_counter_add("content.save.item_unbound", 1);
             continue;
         }
