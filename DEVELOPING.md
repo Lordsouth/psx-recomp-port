@@ -109,6 +109,7 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file content/content_voice.cpp --project-file content/content_voice.h \
   --project-file content/content_starter.cpp --project-file content/content_starter.h \
   --project-file content/content_egg.cpp --project-file content/content_egg.h \
+  --project-file content/content_items.cpp --project-file content/content_items.h \
   --project-file content/content_stock_names.inc \
   --project-file content/dw15_convert.cpp --project-file content/dw15_convert.h \
   --project-file content/dw15_prepare.cpp \

@@ -94,7 +94,14 @@ REST = [
     ("STARTER_STATE", 16, 1),         # Part 4 Phase A (content_starter.cpp): u8 pending, u8 value, u8 list open, u8 cursor,
     #                                   u8 top row, u8 stats pending, u8 the answer's state, u8 answered
     ("EGG_STATE", 16, 1),             # Part 4 Phase B (content_egg.cpp): the rebirth's egg pick and the egg box's list
+    # Part 7 Phase A (content_items.cpp): the four item tables at 255 rows (ids 0-254; rows 0-127 stock, 128-254 the
+    # pack slots), one %hi window, then the slot table and each slot's description text (47 bytes + NUL).
+    ("ITEM_PARA", 32, N_ROWS), ("ITEM_DESCS", 4, N_ROWS), ("ITEM_CLUT", 1, N_ROWS), ("ITEM_FUNCTIONS", 4, N_ROWS),
+    ("ITEM_SLOT_TABLE", 8, N_ROWS - 128), ("ITEM_DESC_TEXT", 48, N_ROWS - 128),
 ]
+N_ITEM_STOCK = 128
+N_ITEM_SLOTS = N_ROWS - N_ITEM_STOCK
+ITEM_TABLES = ["ITEM_PARA", "ITEM_DESCS", "ITEM_CLUT", "ITEM_FUNCTIONS"]
 
 
 def build_layout():
@@ -111,6 +118,9 @@ def build_layout():
     for name, (o, s, r) in out.items():
         if any(name == n for n, _s, _r in SPECIES):    # one %hi window, so a lui shared by two fields agrees
             assert (ARENA + o + 0x8000) >> 16 == (ARENA + o + s * r - 1 + 0x8000) >> 16, name
+    # The item tables likewise, all four in one window: a lui shared by two of them agrees.
+    lo, (o, s, r) = out[ITEM_TABLES[0]][0], out[ITEM_TABLES[-1]]
+    assert (ARENA + lo + 0x8000) >> 16 == (ARENA + o + s * r - 1 + 0x8000) >> 16, "the item tables span two %hi windows"
     return out, off
 
 
@@ -135,7 +145,27 @@ STOCK = {
     "TRN2_ANIM": ("TRN2_REL.BIN", 0x8008DA20, 68 * 2),     # TRN2_D_8008DA20
     "STD_GLYPH": ("STD_REL.BIN", 0x80079CBC, 112 * 14),    # the battle-intro name banner
     "STD_ICONS": ("STD_REL.BIN", 0x8007A50C, 112),         # the cup bracket's projectile icons
+    "ITEM_PARA": (None, 0x801269DC, 128 * 32),
+    "ITEM_DESCS": (None, 0x801279DC, 128 * 4),
+    "ITEM_CLUT": (None, 0x80127BDC, 128),                  # ITEM_CLUT_DATA
+    "ITEM_FUNCTIONS": (None, 0x80127C88, 128 * 4),
 }
+# The stock item tables' span (EVOLUTION_ITEM_TARGET, 0x80127C5C-0x80127C87, inside it, stays): nothing may point
+# into it or write it (check_item_data_refs, item_writes).
+ITEM_SPAN = (STOCK["ITEM_PARA"][1], STOCK["ITEM_FUNCTIONS"][1] + STOCK["ITEM_FUNCTIONS"][2])
+# Sites counted in WANT that are never retargeted: {(image, lui or lo address): (the target asserted, why)}.
+SITE_KEEP = {("EXE", 0x800A745C): (0x80127C15, "partnerWillRefuseItem reads EVOLUTION_ITEM_TARGET[id] as ITEM_CLUT_DATA "
+                                               "+ 0x39 + id - 0x80 (the US alias, partner_impl.c:1426-1429); that "
+                                               "table is not relocated")}
+# The item sites by address (recon items-recon.md 1): {(image, table): addresses, each the site's lui or its lo}, and
+# ITEM_PARA's by field offset {offset: sites}.
+ITEM_SITES = {("EXE", "ITEM_DESCS"): {0x800DC64C, 0x800FD754, 0x800FD770},
+              ("EXE", "ITEM_FUNCTIONS"): {0x800DE1DC, 0x800F0698},
+              ("EXE", "ITEM_CLUT"): {0x800E5E84, 0x800A745C}, ("FISH", "ITEM_CLUT"): {0x80073774}}
+ITEM_PARA_OFFSETS = {0: 18, 0x14: 4, 0x18: 3, 0x1A: 3, 0x1D: 2, 0x1C: 1}
+# No item site in these (Phase A overrides them, or a later task does): {name}. setItemTexture's one is reported.
+ITEM_SITE_NEVER = ("handleDoubleFloppy", "itemKeeperFillItemList")
+ITEM_TEXTURE_FN, ITEM_TEXTURE_SITE = "setItemTexture", 0x800E5E84
 
 # The stock-executable probe of the plugin rule (docs/INTERNALS.md 3.6): a word that tells the stock executable from
 # 1.5's and that no package patches, so it reads the same with every co-enabled feature. The DIGIMON_DATA lui at
@@ -234,6 +264,9 @@ WANT = {
     ("EXE", "EVO_PATHS_STOCK"): 9,
     ("EVL", "EVO_GAINS"): 1, ("EVL", "RAISE"): 1, ("TRN", "RAISE"): 3, ("TRN2", "RAISE"): 3,
     ("TRN", "TRAIN_ANIM"): 5, ("TRN2", "TRN2_ANIM"): 3, ("STD", "STD_GLYPH"): 6, ("STD", "STD_ICONS"): 4,
+    # Part 7 Phase A, the recon's census (items-recon.md 1); EXE ITEM_CLUT holds SITE_KEEP's alias
+    ("EXE", "ITEM_PARA"): 24, ("FISH", "ITEM_PARA"): 6, ("BTL", "ITEM_PARA"): 1, ("EXE", "ITEM_DESCS"): 3,
+    ("EXE", "ITEM_CLUT"): 2, ("FISH", "ITEM_CLUT"): 1, ("EXE", "ITEM_FUNCTIONS"): 2,
 }
 # Of those, the sites inside EXCLUDE: {(image, table): sites}. The four choosers hold 15 EVO_REQ and 3 EVO_PATHS sites;
 # the native chart's three functions hold the other 6 path sites and 2 DIGIMON_DATA sites (the detail box's level and
@@ -408,13 +441,37 @@ def census(disc, ranges, want_excluded=None):
     return sites, total, excluded
 
 
+def kept(site):
+    """The SITE_KEEP entry of a census site (by its lui or lo), or None."""
+    return SITE_KEEP.get((site[0], site[4])) or SITE_KEEP.get((site[0], site[6]))
+
+
+def check_item_sites(sites):
+    """The item sites where the recon put them (ITEM_SITES, each expected address one site's lui or lo, one to one),
+    ITEM_PARA's by field offset, and SITE_KEEP's at exactly its target. A difference stops: never adjust to fit."""
+    for (tag, name), want in ITEM_SITES.items():
+        got = [s for s in sites if (s[0], s[3]) == (tag, name)]
+        match = {a: [s for s in got if a in (s[4], s[6])] for a in want}
+        assert len(got) == len(want) and all(len(m) == 1 for m in match.values()) and \
+            len({id(m[0]) for m in match.values()}) == len(got), "%s %s sites moved: got %s, wanted %s" % (
+                tag, name, ["0x%08X/0x%08X" % (s[4], s[6]) for s in got], ["0x%08X" % a for a in sorted(want)])
+    offs = Counter(s[8] - STOCK["ITEM_PARA"][1] for s in sites if s[3] == "ITEM_PARA")
+    assert dict(offs) == ITEM_PARA_OFFSETS, "ITEM_PARA sites by offset: got %s, wanted %s" % (
+        {hex(k): v for k, v in offs.items()}, {hex(k): v for k, v in ITEM_PARA_OFFSETS.items()})
+    for key, (tgt, _why) in SITE_KEEP.items():
+        hit = [s for s in sites if key in ((s[0], s[4]), (s[0], s[6]))]
+        assert len(hit) == 1 and hit[0][8] == tgt and not hit[0][9], "SITE_KEEP %s 0x%08X: %s" % (
+            key[0], key[1], [(s[3], "0x%08X" % s[8], s[9]) for s in hit])
+
+
 def retarget(disc, sites):
     """-> {(tag, va): (fn, lba, old, new)} for every lui and lo16 rewrite. Each patched lui must feed only
-    retargeted sites, and a lui shared by several sites must retarget the same way for all of them."""
+    retargeted sites, and a lui shared by several sites must retarget the same way for all of them. A SITE_KEEP site
+    is skipped: neither a patch nor a dropped one, and its lo is not in `done`, so a patched lui feeding it fails."""
     out = {}
-    done = {(s[0], s[6]) for s in sites if not s[9]}
+    done = {(s[0], s[6]) for s in sites if not s[9] and not kept(s)}
     for tag, fn, lba, name, lui_va, lui_w, lo_va, lo_w, tgt, ex in sites:
-        if ex:
+        if ex or kept((tag, None, None, None, lui_va, None, lo_va)):
             continue
         _owner, base, _size = STOCK[name]
         off, stride, rows = LAYOUT[name]
@@ -433,6 +490,68 @@ def retarget(disc, sites):
                 stray = sorted(u for u in uses.get(va, ()) if (tag, u) not in done)
                 assert not stray, "%s lui 0x%08X also feeds 0x%s" % (tag, va, ", 0x".join("%08X" % u for u in stray))
     return out
+
+
+def check_item_data_refs(disc):
+    """No aligned word of the executable file or of any overlay image (code and data) points into ITEM_SPAN, and the
+    executable's gp +- 0x8000 does not reach it: the census (lui/lo pairs) is then every way code finds the tables.
+    gp comes from __start (pc0 in the header): lui at,%hi(_gp_addr) / lw gp,%lo(_gp_addr)(at), _gp_addr holding it.
+    -> gp."""
+    lo, hi = ITEM_SPAN
+    imgs = [("EXE", 0x80090000, disc.exe)] + [(fn, OVL_BASES[fn], disc.read(fn)) for fn in sorted(OVL_BASES)]
+    hits = []
+    for name, base, data in imgs:
+        words = struct.unpack_from("<%dI" % (len(data) // 4), data)
+        hits += ["%s 0x%08X: 0x%08X" % (name, base + 4 * i, w) for i, w in enumerate(words) if lo <= w < hi]
+    assert not hits, "words point into the stock item tables (a word patch each, with its reason, or stop): %s" % hits
+    pc0 = struct.unpack_from("<I", disc.exe, 0x10)[0]
+    code = struct.unpack_from("<16I", disc.exe, pc0 - 0x80090000)
+    gp_addr = None
+    for a, b in zip(code, code[1:]):
+        if a >> 21 == 0x0F << 5 and b >> 26 == 0x23 and (b >> 16) & 31 == 28 and (b >> 21) & 31 == (a >> 16) & 31:
+            gp_addr = ((a & 0xFFFF) << 16) + (b & 0xFFFF if b & 0x8000 == 0 else (b & 0xFFFF) - 0x10000)
+    assert gp_addr, "no lui/lw gp in __start at 0x%08X" % pc0
+    gp = struct.unpack("<I", disc.ex(gp_addr, 4))[0]
+    assert gp + 0x8000 <= lo or gp - 0x8000 >= hi, "gp 0x%08X reaches the item tables" % gp
+    return gp
+
+
+def item_writes(disc, patches):
+    """[(who, address)] of every write into ITEM_SPAN: this package's patches, every other preloaded manifest's patch
+    (disc_user ones placed through the disc's file table, check_mod_collisions.place) and every cheats.txt write (30
+    byte, 80 halfword, 50 repeating the next write). A write there would stop reaching the game."""
+    from check_mod_collisions import load_patches, place
+    lo, hi = ITEM_SPAN
+    out = [("dw.core", va) for tag, va in patches if tag == "EXE" and va < hi and va + 4 > lo]
+    files = sorted((lba * 2048, lba * 2048 + size, n) for n, (lba, size) in disc.files.items())
+    for p in load_patches(True, [os.path.join(ROOT, "mods", "preloaded", "packages")]):
+        at = place(p, files) if p["pkg"] != PKG_ID else None
+        if at and at[0] == "main" and at[1] < hi and at[1] + p["hi"] - p["lo"] > lo:
+            out.append((p["pkg"], at[1]))
+    repeat = None
+    for line in open(os.path.join(ROOT, "cheats.txt"), encoding="utf-8", errors="replace"):
+        m = re.match(r"^([0-9A-Fa-f]{8}) ([0-9A-Fa-f]{4})", line)
+        if not m:
+            continue
+        code, val = int(m.group(1), 16), int(m.group(2), 16)
+        kind, at = code >> 24, 0x80000000 | (code & 0xFFFFFF)
+        if kind == 0x50:
+            repeat = ((code >> 8) & 0xFF, code & 0xFF)
+            continue
+        if kind in (0x30, 0x80):
+            n, step = repeat or (1, 0)
+            out += [("cheats.txt", at + k * step) for k in range(n)
+                    if at + k * step < hi and at + k * step + (1 if kind == 0x30 else 2) > lo]
+        repeat = None
+    return out
+
+
+def item_symbols(tag):
+    """The decomp symbols an image's addresses resolve in: main for EXE, symbols_<overlay>.txt for an overlay."""
+    if tag == "EXE":
+        return symbols()
+    from check_mod_collisions import read_symbols
+    return read_symbols(os.path.join(os.path.dirname(SYMBOLS), "symbols_%s.txt" % tag.lower()))
 
 
 def word_at(disc, fn, va):
@@ -479,6 +598,7 @@ def check_vs_stock_rows(disc):
 def build(disc):
     ranges = excluded_ranges(disc.exe)
     sites, total, excluded = census(disc, ranges)
+    check_item_sites(sites)
     patches = retarget(disc, sites)
     for va, stock in CEILINGS.items():
         assert word_at(disc, None, va) == stock, "ceiling 0x%08X is 0x%08X" % (va, word_at(disc, None, va))
@@ -504,6 +624,10 @@ def build(disc):
         assert word_at(disc, fn, va) == old, "%s 0x%08X is not 0x%08X on the disc" % (tag, va, old)
     CHECKED["dropped"] = check_exclusion(disc, ranges, patches)
     CHECKED["hooked"] = check_hooked(patches)
+    CHECKED["gp"] = check_item_data_refs(disc)
+    writes = item_writes(disc, patches)
+    assert not writes, "writes into the stock item tables 0x%08X-0x%08X: %s" % (
+        ITEM_SPAN[0], ITEM_SPAN[1], [(w, "0x%08X" % a) for w, a in writes])
     return sites, total, excluded, ranges, patches
 
 
@@ -714,6 +838,8 @@ def layout_text(std_icons_lui):
         "#define CONTENT_N_ROWS %du" % N_ROWS,
         "#define CONTENT_N_STOCK %du" % N_STOCK,
         "#define CONTENT_N_SLOTS %du" % N_SLOTS,
+        "#define CONTENT_N_ITEM_STOCK %du" % N_ITEM_STOCK,
+        "#define CONTENT_N_ITEM_SLOTS %du" % N_ITEM_SLOTS,
         "",
     ]
     for name, (off, stride, rows) in LAYOUT.items():
@@ -740,12 +866,28 @@ def layout_text(std_icons_lui):
 
 def report(sites, total, excluded, ranges, patches, bound):
     syms = symbols()
-    print("arena: 0x%X of 0x%X used (%d B)" % (LAYOUT_END, ARENA_SIZE, LAYOUT_END))
+    print("arena: 0x%X of 0x%X used (%d B), %d B left" % (LAYOUT_END, ARENA_SIZE, LAYOUT_END, ARENA_SIZE - LAYOUT_END))
     for name, (off, stride, rows) in LAYOUT.items():
         print("  %-17s 0x%05X  %3d x %-5d = %6d B" % (name, off, stride, rows, stride * rows))
-    print("census (image, table): total / retargeted / excluded")
+    keep = Counter((s[0], s[3]) for s in sites if kept(s))
+    print("census (image, table): total / retargeted / excluded / kept")
     for k in sorted(WANT):
-        print("  %-5s %-16s %3d / %3d / %d" % (k + (total[k], total[k] - excluded[k], excluded[k])))
+        print("  %-5s %-16s %3d / %3d / %d / %d" % (k + (total[k], total[k] - excluded[k] - keep[k], excluded[k],
+                                                         keep[k])))
+    print("item sites (image, table, lui, lo, target, function):")
+    by_tag = {}
+    for s in sorted((s for s in sites if s[3] in ITEM_TABLES), key=lambda s: (s[0], s[3], s[6])):
+        fn = function_of(by_tag.setdefault(s[0], item_symbols(s[0])), s[6])
+        assert not (s[0] == "EXE" and fn in ITEM_SITE_NEVER), "an item site 0x%08X lies in %s" % (s[6], fn)
+        print("  %-5s %-15s 0x%08X 0x%08X 0x%08X %s%s" % (s[0], s[3], s[4], s[6], s[8], fn,
+                                                         "  KEPT: " + kept(s)[1] if kept(s) else ""))
+    tex = [s for s in sites if s[0] == "EXE" and s[3] in ITEM_TABLES and function_of(syms, s[6]) == ITEM_TEXTURE_FN]
+    assert len(tex) == 1 and ITEM_TEXTURE_SITE in (tex[0][4], tex[0][6]), "%s's item sites: %s" % (
+        ITEM_TEXTURE_FN, [(s[3], "0x%08X/0x%08X" % (s[4], s[6])) for s in tex])
+    print("item sites in %s: %s (Task 6's ALLOW); none in %s; executable gp 0x%08X, item tables outside gp +- 0x8000;"
+          " no word of the executable or an overlay points into 0x%08X-0x%08X, no patch or cheat writes there" % (
+              ITEM_TEXTURE_FN, ", ".join("%s lui 0x%08X lo 0x%08X" % (s[3], s[4], s[6]) for s in tex),
+              " or ".join(ITEM_SITE_NEVER), CHECKED["gp"], ITEM_SPAN[0], ITEM_SPAN[1]))
     print("excluded functions:")
     for start, end, name, task, why in ranges:
         left = Counter(s[3] for s in sites if s[9] and (inside([(start, end)], s[4]) or inside([(start, end)], s[6])))

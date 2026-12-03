@@ -28,6 +28,7 @@
 #include "content/content_chart.h"
 #include "content/content_finisher.h"
 #include "content/content_icons.h"
+#include "content/content_items.h"
 #include "content/content_registry.h"
 #include "content/content_saves.h"
 #include "content/content_slots.h"
@@ -738,6 +739,7 @@ void fill() {
     EXE_TABLE(ORIGINAL_TYPES, CONTENT_N_STOCK);
     EXE_TABLE(VBALL_SOUND, CONTENT_N_STOCK);
 #undef EXE_TABLE
+    content_items_fill();  /* the item tables: their blocks lie past REGISTRY_HASH, so the zero loop above leaves them */
 #define OVL_TABLE(T) \
     copy_file(A + CONTENT_OFF_##T, CONTENT_FILE_##T, CONTENT_FILE_BASE_##T, CONTENT_SRC_##T, \
               CONTENT_N_STOCK * CONTENT_STRIDE_##T)
