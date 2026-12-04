@@ -16,8 +16,9 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
   stat     chip in the field: offense +30, base HP +200, current HP unchanged; offense 990 + 30 gives 999. brace
            thrown in battle: HP +500, no base stat changes, and after the fight is won the six base stats are the
            pre-fight ones plus the win's STATS_GAINS (the stat effect does nothing in battle).
-  set_var  32 variables of dw.test set, a token's set_var is refused (logged, content.item.effect_failed +1, the item
-           still used); from a savestate before them, a token used in the field and one thrown in battle make
+  set_var  A throwaway pack dw.xvar beside dw.test, its elixir a set_var then a heal of 300: with 32 variables of
+           dw.xvar set, the set_var is refused (logged, content.item.effect_failed +1) and the heal still applies (HP
+           +300), the elixir used. Then a token used in the field and one thrown in battle make
            `content var get dw.test tokens_used` 2.
 
   python tools/verify_item_effects.py heal --build <abs build> --seed C:/Users/boura/hdb-world --port 7890
@@ -25,6 +26,7 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
 import argparse
 import os
 import re
+import shutil
 import struct
 import sys
 
@@ -46,7 +48,7 @@ DEAD = 0x8000                             # FighterData.flags: 0 poisoned, 15 de
 
 
 def key(name):
-    return "dw.test:item/" + name
+    return name if ":" in name else "dw.test:item/" + name
 
 
 def gate_of(g, v):
@@ -76,9 +78,10 @@ def snapshot(r):
             g.d.read(PARA + 0x42, 2))
 
 
-def session(a, name, items):
-    """A game with packs/dw.test, in the field, the bag holding only `items` [(name, count)] in that order (slot i)."""
-    cleanup = install_packs(a, {"dw.test": TEST_PACK})
+def session(a, name, items, packs=None):
+    """A game with packs/dw.test (and `packs` {folder: source} beside it), in the field, the bag holding only `items`
+    [(name or full key, count)] in that order (slot i)."""
+    cleanup = install_packs(a, dict({"dw.test": TEST_PACK}, **(packs or {})))
     try:
         r = Run(a, "effects_" + name, "")
     except BaseException:
@@ -387,36 +390,56 @@ def stat(a):
     return finish(r, "stat")
 
 
+ELIXIR = "dw.xvar:item/elixir"
+
+
+def var_pack(a):
+    """A throwaway pack beside dw.test, so dw.test's slot order is untouched: dw.xvar:item/elixir (field), a set_var
+    (add 1) then a heal of 300 HP, with the gem's synthetic icon. -> its folder."""
+    src = os.path.join(a.build, "verify_content", "effects_xvar_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    d = os.path.join(src, "items", "elixir")
+    os.makedirs(d)
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.xvar"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
+    with open(os.path.join(d, "item.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nname = "Test Elixir"\ndescription = "Counts, then heals 300 HP."\nprice = 100\n'
+                 'merit_price = 0\nuse = "field"\ndroppable = true\nsort = "heal"\nicon = "icon.tim"\n\n'
+                 '[[effect]]\ntype = "set_var"\nname = "elixirs_used"\nadd = 1\n\n'
+                 '[[effect]]\ntype = "heal"\nhp = 300\n')
+    shutil.copy(os.path.join(TEST_PACK, "items", "gem", "icon.tim"), d)
+    return src
+
+
 def set_var_mode(a):
-    r = session(a, "set_var", [("token", 5)])
+    r = session(a, "set_var", [("token", 3), (ELIXIR, 3)], packs={"dw.xvar": var_pack(a)})
     g, f, check = r.g, r.f, r.check
     try:
-        g.savestate("save", 8)
-        got = [var_set(r, "dw.test", "v%02d" % i, i) for i in range(32)]
-        check(got == ["ok"] * 32, "32 variables of dw.test set (%s)" % sorted(set(got)))
+        got = [var_set(r, "dw.xvar", "v%02d" % i, i) for i in range(32)]
+        check(got == ["ok"] * 32, "32 variables of dw.xvar set (%s)" % sorted(set(got)))
         c0 = r.counters().get("content.item.effect_failed", 0)
+        mp = cur(g)[1]
+        g.d.write_bytes(struct.pack("<h", 2000), PARTNER_MAX_HP)
+        g.d.write_bytes(struct.pack("<h", 1000), PARTNER_MAX_HP + 4)
         if goto_bag(f):
-            use(r, 0, False)
+            use(r, 1, False)
             log = open(r.log, encoding="utf-8", errors="replace").read()
-            m = re.search(r"dw\.content: item dw\.test:item/token: effect 0 \(set_var\) not applied: (.*)", log)
+            m = re.search(r"dw\.content: item dw\.xvar:item/elixir: effect 0 \(set_var\) not applied: (.*)", log)
             check(m is not None, "the refusal is logged (%s)" % (m.group(0) if m else "no line"))
             check(r.counters().get("content.item.effect_failed", 0) == c0 + 1, "content.item.effect_failed rose by 1 "
                   "(%d -> %d)" % (c0, r.counters().get("content.item.effect_failed", 0)))
-            check(not isinstance(var_get(r, "dw.test", "tokens_used"), int) and f.bag()[30] == 4,
-                  "tokens_used is not set (%r) and the token was used (4 left: %d)"
-                  % (var_get(r, "dw.test", "tokens_used"), f.bag()[30]))
-        g.savestate("load", 8)
-        g.advance(30)
-        lst = r.cmd("var list")
-        check(lst.startswith("vars 0 ") and f.bag()[30] == 5, "the savestate from before them: %r, 5 tokens"
-              % lst.splitlines()[0])
+            check(cur(g) == (1300, mp), "the next effect still applied: HP 1000 -> %d of 2000 (heal 300), MP %d"
+                  % cur(g))
+            check(not isinstance(var_get(r, "dw.xvar", "elixirs_used"), int) and f.bag()[31] == 2,
+                  "elixirs_used is not set (%r) and the elixir was used (2 left: %d)"
+                  % (var_get(r, "dw.xvar", "elixirs_used"), f.bag()[31]))
         if goto_bag(f):
             use(r, 0, False)
             check(var_get(r, "dw.test", "tokens_used") == 1, "field: tokens_used %r" % var_get(r, "dw.test", "tokens_used"))
         if in_battle(r) and open_battle_box(r):
             use(r, 0, True)
-            check(var_get(r, "dw.test", "tokens_used") == 2 and f.bag()[30] == 3, "thrown in battle: tokens_used %r, "
-                  "3 left (%d)" % (var_get(r, "dw.test", "tokens_used"), f.bag()[30]))
+            check(var_get(r, "dw.test", "tokens_used") == 2 and f.bag()[30] == 1, "thrown in battle: tokens_used %r, "
+                  "1 left (%d)" % (var_get(r, "dw.test", "tokens_used"), f.bag()[30]))
     except Exception as e:
         check(False, "exception: %r" % (e,))
         r.shot("exception")
