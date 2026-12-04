@@ -2915,7 +2915,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   entry index, refs, flags), entries the pack items in key order (so a key's entry index is stable for a session),
   `fill_item` writing a slot's rows (the name in 20 bytes at +0, `price` +0x14, `meritPrice` +0x18, the sort +0x1A with
   food as misc, the gate +0x1C (Phase A: always 0xFF; since Phase B: `use`'s), `droppable` +0x1D) and `scan_items`
-  counting the places that name an item. The scan: the bag (`INVENTORY` `0x8013D474`, only `types[0..size)`), the item in hand (`TAMER_ITEM` `0x8013D4D0` +8), the 11
+  counting the places that name an item. The
+  scan: the bag (`INVENTORY` `0x8013D474`, only `types[0..size)`), the item in hand (`TAMER_ITEM` `0x8013D4D0` +8), the 11
   `DROPPED_ITEMS` (`0x8013D4E0`, type at +8), the 8 chests (`CHEST_ARRAY` `0x80150F00`, +50), and the (id, count) pairs of
   the shop and Item Keeper lists (`ITEM_MENU_LEFT`/`ITEM_MENU_RIGHT`, not strict: scratch the next shop reuses), plus
   `SHOP_ITEM_TYPE` (`0x80134F78`) only while one of those boxes exists (it is never cleared after a sale). The sweep runs
