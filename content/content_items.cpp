@@ -42,6 +42,17 @@ namespace {
 constexpr uint32_t A = CONTENT_ARENA_BASE;
 constexpr uint32_t GATE = 0x1C;  /* Item.itemColor: 0 field, 1 battle, 2 both, 0xFF none (key item) */
 
+/* `use` as the gate byte (getItemOptionColor, src/main/inventory.c:215-240). */
+uint8_t gate_of(const std::string& use) { return use == "field" ? 0 : use == "battle" ? 1 : use == "both" ? 2 : 0xFF; }
+
+/* `sort` as the stock sort index (heal 0 .. misc 5, food 2); -1 for none of them. */
+int sort_index(const std::string& sort) {
+    static const char* const SORTS[] = {"heal", "cure", "food", "disk", "evolution", "misc"};
+    for (int i = 0; i < 6; ++i)
+        if (sort == SORTS[i]) return i;
+    return -1;
+}
+
 /* The places that name an item (include/dw/item.h, map_object.h, script.h:194; docs/GAME.md 17.6). */
 constexpr uint32_t INVENTORY = 0x8013D474u;       /* types[30], amounts[30], names[30], size u8 at +0x5A */
 constexpr uint32_t TAMER_ITEM = 0x8013D4D0u;      /* TamerItem: WorldItem (SVECTOR, i32 type at +8), time */
@@ -109,11 +120,8 @@ uint32_t entry_index_of(const std::string& key) {
 bool fill_item(uint32_t v, const ContentEntry& e, std::string* why) {
     try {
         const ContentFields f = content_fields(e);
-        static const char* const SORTS[] = {"heal", "cure", "food", "disk", "evolution", "misc"};
-        const std::string& sort = content_field(f, "sort")->as_string().str;
-        int16_t s = 5;
-        for (int16_t i = 0; i < 6; ++i)
-            if (sort == SORTS[i]) s = i == 2 ? 5 : i;
+        const int si = sort_index(content_field(f, "sort")->as_string().str);
+        const int16_t s = si < 0 || si == 2 ? 5 : (int16_t)si;
         uint8_t name[20] = {0}, desc[CONTENT_STRIDE_ITEM_DESC_TEXT] = {0};
         ContentError err;
         if (content_text_to_game(content_field(f, "name")->as_string().str.c_str(), name, sizeof name, &err) < 0 ||
@@ -126,8 +134,7 @@ bool fill_item(uint32_t v, const ContentEntry& e, std::string* why) {
         psx_mod_write_word(para + 0x14, (uint32_t)content_field(f, "price")->as_integer());
         psx_mod_write_half(para + 0x18, (uint16_t)content_field(f, "merit_price")->as_integer());
         psx_mod_write_half(para + 0x1A, (uint16_t)s);
-        const std::string& use = content_field(f, "use")->as_string().str;
-        psx_mod_write_byte(para + GATE, use == "field" ? 0 : use == "battle" ? 1 : use == "both" ? 2 : 0xFF);
+        psx_mod_write_byte(para + GATE, gate_of(content_field(f, "use")->as_string().str));
         psx_mod_write_byte(para + 0x1D, content_field(f, "droppable")->as_boolean() ? 1 : 0);
         for (uint32_t i = 0; i < sizeof desc; ++i) psx_mod_write_byte(text + i, desc[i]);
         psx_mod_write_word(A + CONTENT_OFF_ITEM_DESCS + v * 4, text);
@@ -612,7 +619,6 @@ void stock_overrides() {
     if (g_desc) clear(g_desc, CONTENT_N_ITEM_STOCK * CONTENT_STRIDE_ITEM_DESC_TEXT);
     if (!g_reg) return;
     static const std::string pre = "stock:item/";
-    static const char* const SORTS[] = {"heal", "cure", "food", "disk", "evolution", "misc"};
     const auto& names = g_reg->stock.items;
     for (const auto& [key, e] : g_reg->entries) {
         if (e.pack != "stock" || e.overrides.empty() || key.compare(0, pre.size(), pre)) continue;
@@ -645,11 +651,10 @@ void stock_overrides() {
                 } else if (f == "merit_price") {
                     psx_mod_write_half(para + 0x18, (uint16_t)v.as_integer());
                 } else if (f == "sort") {
-                    for (uint16_t i = 0; i < 6; ++i)
-                        if (v.as_string().str == SORTS[i]) psx_mod_write_half(para + 0x1A, i);
+                    const int s = sort_index(v.as_string().str);
+                    if (s >= 0) psx_mod_write_half(para + 0x1A, (uint16_t)s);
                 } else if (f == "use") {
-                    const std::string& u = v.as_string().str;
-                    psx_mod_write_byte(para + GATE, u == "field" ? 0 : u == "battle" ? 1 : u == "both" ? 2 : 0xFF);
+                    psx_mod_write_byte(para + GATE, gate_of(v.as_string().str));
                 } else if (f == "droppable") {
                     psx_mod_write_byte(para + 0x1D, v.as_boolean() ? 1 : 0);
                 }
