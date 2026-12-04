@@ -375,8 +375,8 @@ constexpr ContentField ITEM[] = {
  * `script.txt` beside map.toml. Phase A fields (docs/superpowers/specs/2026-12-04-maps-from-files-design.md); the
  * registry checks the files and the rules across fields (content_registry.cpp check_map). */
 constexpr ContentField MAP_MUSIC[] = {
-    I("font", true, 0, 255, "MAP_ENTRIES flags' sound font, as the built MAPHEAD names it"),
-    I("bank", true, 0, 255, "the sound bank, as the built MAPHEAD names it"),
+    I("font", true, 0, 33, "the music: SET_BGM's font (docs/GAME.md 5), the screen's MAPHEAD section's 5D <font>, 1-33; 0 keeps the music playing (playMusic refuses it, src/main/sound.c:754)"),
+    I("bank", true, 0, 21, "the sound bank: MAP_ENTRIES flags bits 0-4, an index into MAP_SOUND_PARA[22] (docs/GAME.md 3.1)"),
     I("variant", false, 0, 10, "pstat 0xF5 (docs/GAME.md 5): 0 day and night variants, 1 fixed, 2-10 forced pairs; omitted: 0"),
 };
 constexpr ContentField MAP_ARRIVAL[] = {
@@ -417,7 +417,8 @@ constexpr ContentField MAP[] = {
                                     "text (docs/GAME.md 3.1); omitted: 0"),
     B("time_of_day", false, "whether the screen follows the day and night light; omitted: true"),
     T("music", false, MAP_MUSIC, "port-defined: the screen's music"),
-    L(T("arrival", false, MAP_ARRIVAL, "port-defined: the spots the tamer can arrive at"), 0, 32),
+    L(T("arrival", false, MAP_ARRIVAL, "port-defined: the spots the tamer can arrive at; arrival n is the built file's warp "
+                                        "slot n's spawn, where exit number n puts the tamer"), 0, 10),
     L(T("exit", false, MAP_EXIT, "port-defined: the built file's warps and where they lead"), 0, 10),
     L(T("entrance", false, MAP_ENTRANCE, "port-defined: doors added to stock screens at run time"), 0, 10),
     T("save", false, MAP_SAVE, "port-defined: where a card made here puts the tamer"),

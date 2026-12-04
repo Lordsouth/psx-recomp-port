@@ -56,6 +56,7 @@ RAISED_BITS = 1 + 64 * 256 + 3
 # The per-save learned moves past the card's 64 bits (dw_moves.cpp): bit i is move-list index 64 + i, one bit for every
 # entry a launch can load (each could be a move), the same bound as the raised set; dw_moves.cpp asserts it.
 LEARNED_BITS = 64 * 256
+N_MAP_FIRST, N_MAP_SLOTS = 239, 14   # MAP_ENTRIES rows 239-252 (docs/GAME.md 3.1): the map-row slot table
 
 # ---- the layout -------------------------------------------------------------------------------------------------
 # (name, row bytes, rows). The roster's small tables come first, below 0x8000, so their %hi stays 0x9F00: the roster's
@@ -100,6 +101,8 @@ REST = [
     ("ITEM_SLOT_TABLE", 8, N_ROWS - 128), ("ITEM_DESC_TEXT", 48, N_ROWS - 128),
     ("ITEMS_KEPT", 16, 17),           # Part 7 Task 7 (content_saves.cpp): the record lines a load could not put back,
     #                                   tied to the stamp: u32 x3 the stamp's words, u32 n, then 128 {u8 index, u8 count}
+    ("MAP_SLOT_TABLE", 8, N_MAP_SLOTS),  # Part 8 Phase A (content_maps.cpp): the map-row slot table, MAP_ENTRIES rows
+    #                                   239-252 (247-249 always reserved: rows the stock disc uses)
 ]
 N_ITEM_STOCK = 128
 N_ITEM_SLOTS = N_ROWS - N_ITEM_STOCK
@@ -842,6 +845,8 @@ def layout_text(std_icons_lui):
         "#define CONTENT_N_SLOTS %du" % N_SLOTS,
         "#define CONTENT_N_ITEM_STOCK %du" % N_ITEM_STOCK,
         "#define CONTENT_N_ITEM_SLOTS %du" % N_ITEM_SLOTS,
+        "#define CONTENT_MAP_FIRST %du" % N_MAP_FIRST,
+        "#define CONTENT_N_MAP_SLOTS %du" % N_MAP_SLOTS,
         "",
     ]
     for name, (off, stride, rows) in LAYOUT.items():

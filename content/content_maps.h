@@ -1,5 +1,5 @@
-/* Maps from files (docs/superpowers/specs/2026-12-04-maps-from-files-design.md). This part: entrances into stock
- * screens, added at run time.
+/* Maps from files (docs/superpowers/specs/2026-12-04-maps-from-files-design.md): entrances into stock screens, added
+ * at run time, and pack screens on rotating MAP_ENTRIES rows, served from their folders.
  *
  * THE HOOK (docs/GAME.md 3.2). loadMap is called only by MAPHEAD op FB, as loadMap(CURRENT_SCREEN_ID)
  * (src/main/script_interp.c:2853). It reads the row's MAP into GENERAL_BUFFER with readFile, then hands the entity
@@ -22,17 +22,19 @@
 
 struct MapEntrance {
     std::string key;                       /* who asked (a pack screen's key; test entrances say "test:...") */
+    std::string target_key;                /* the pack screen it leads to, bound by the patch; "" for target_row */
     int host_row;                          /* the stock MAP_ENTRIES row the door is added to */
     int slot;                              /* the host's warp slot, 0-9; its cells become 110 + slot */
     std::vector<std::pair<int, int>> cells;  /* {row, column}, each 0-99 */
     int16_t back_x, back_y, back_z, back_facing;  /* the slot's spawn: where the tamer stands coming back */
-    int target_row;                        /* the row the door leads to (resolved by the caller) */
+    int target_row;                        /* the row the door leads to when target_key is "" */
     int target_exit;
     uint32_t host_hash;                    /* the host file's stock hash (content_maps_stock_hash) */
 };
 
-/* Replaces the list. */
+/* Replaces the list (content_maps_activate sets the folders'); _add appends one (the test verb). */
 void content_maps_set_entrances(std::vector<MapEntrance> e);
+void content_maps_add_entrance(MapEntrance e);
 
 /* True when this readFile path is the MAP of the row loadMap is loading and an entrance names that row: the read is
  * wrapped. */
@@ -48,3 +50,55 @@ std::string content_maps_path(int row);
 
 /* A stock row's MAP file hash, content_fnv over its size as the disc holds it. False if it cannot be read. */
 bool content_maps_stock_hash(int row, uint32_t* out);
+
+/* ---- Pack screens on rotating rows ------------------------------------------------------------------------------
+ * THE POOL. MAP_ENTRIES rows 239-246 and 250-252 (empty on the stock disc, docs/GAME.md 3.1) whose 16 bytes are zero at
+ * the arena fill: a SlotTable (content_slots.h) "map row" over values 239-252 in the arena's MAP_SLOT_TABLE, 247-249
+ * and every row a package still patches reserved. A pack screen holds a row only while bound. Exhaustion is the loud
+ * error `ERROR: map rows exhausted: <key> not bound` (counter content.map.rows_exhausted), never a reuse.
+ *
+ * BINDING A ROW writes, in guest memory (so savestates carry it):
+ *   - MAP_ENTRIES[row]: file "PK<row>" (never a disc name: its reads are answered here), n8 and n4 from the built
+ *     MAP's TIMs, flags = [music] bank | 0x40 unless time_of_day | 0x80 (records are read), loading_name;
+ *   - its MAPHEAD section, `FB 00 <script id> <row>`, `1E 00 F5 <variant>`, `5D <font>`, one `46 <type>` per species and
+ *     `47 <type> <slot> 00` per map-Digimon record of the built file (they stand as the old glade's did), `FE 00`, at
+ *     MAPHEAD offset 0x6680 + 64 x the row's pool index (table entries 310-479: past the Black Market's sections at
+ *     entries 256-304, never read by getScript, docs/GAME.md 4.1), and row's entry in MAPHEAD's section table
+ *     repointed there. Script id 241 + (row - 239) for rows 239-246, 249 + (row - 250) for 250-252.
+ *
+ * WHAT BINDS: the entrance patch, the screen its door leads to (before it writes targetMap); serving a pack screen's
+ * MAP, every pack screen its [[exit]]s and its script's warps name (before loadMapEntities copies the warps); the
+ * `content map bind` verb. WHAT HOLDS (the sweep at every map load, content_maps_map_loaded): CURRENT_SCREEN_ID (the
+ * row loading: CURRENT_SCREEN is still the last one at loadMapCollisionData), CURRENT_SCREEN, PREVIOUS_SCREEN,
+ * TARGET_MAP and the live MAP_WARPS' targetMap, all strict. A freed row's MAP_ENTRIES row is zeroed and the poop piles
+ * on it removed (WORLD_POOP, as dw_newmaps.c does at a save).
+ *
+ * SERVING (dw.content's file overrides, content_assets.cpp): \MAP\MAP<n>\PK<row>.MAP and .TFS of a bound row are the
+ * folder's screen.map and screen.tfs. The MAP is written first: warp slot i's spawn from [[arrival]] i; each
+ * [[exit]]'s slot to its bound row and arrival; a slot no exit names, or an exit whose pack screen got no row, gets
+ * targetMap -1 and its 110 + slot cells become wall (0x80): a warp cell reads targetMap with no check
+ * (src/main/tamer.c:694-698), so -1 there would change map to row 255. getScript(script id) is answered by compiling
+ * script.txt with the values bound now (items bound in the item table), every call: values rotate, so an active id is
+ * never trusted. Emulation thread, but for dw_content_map_tfs. */
+struct ContentRegistry;
+struct ContentEntry;
+struct StockCatalog;
+
+/* The registry's map entries become the pool's, their [[entrance]]s the entrance list (one line each to *log for an
+ * entrance that cannot be guarded). Both null: inert. */
+void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg, std::vector<std::string>* log);
+/* At the arena fill: the pool's rows cleared and the reserved ones marked. Returns the report line. */
+std::string content_maps_fill();
+/* At every map load: the sweep. One line per freed row and per broken reference. */
+std::vector<std::string> content_maps_map_loaded();
+/* A bound pack screen's MAP (written as above) or TFS for this readFile path; false for any other path. */
+bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out);
+
+int content_map_row(const std::string& key);       /* the row a pack screen is bound to, or -1 */
+std::string content_map_key(int row);               /* the pack screen bound to a row, or "" */
+const ContentEntry* content_map_entry(int row);     /* likewise its entry, or nullptr */
+int content_map_bind(const std::string& key, std::string* why);  /* binds (or finds) a pack screen's row; -1 with *why */
+std::string content_map_rows_text();                /* `content map rows`: "row <n> <key|free|reserved> refs <r>" */
+
+/* dw_ws_sliver.c's TFS source: a bound pack row's screen.tfs (1, *size its bytes) or 0. Any thread. */
+extern "C" int dw_content_map_tfs(int32_t row, uint8_t* buf, uint32_t cap, uint32_t* size);

@@ -1053,11 +1053,10 @@ talking to a character, a battle ending, an evolution, a day passing, an item us
 the map script language (part 8) are its first users. Any later scripting language would sit on this same interface,
 sandboxed.
 
-## Maps — built in Part 8 Phase A (the folder, keys and entrances; nothing plays yet)
+## Maps — built in Part 8 Phase A (the folder, keys, entrances and the screen playing on a rotating row)
 
-A pack screen is a folder, **`maps/<name>/`**, and its key is `<pack>:map/<name>`. This phase defines and checks the
-folder; the game does not serve a folder yet (the next steps of Phase A do). `content_check` reads it with the game's own
-loader.
+A pack screen is a folder, **`maps/<name>/`**, and its key is `<pack>:map/<name>`. `content_check` reads it with the
+game's own loader, and the game plays it from the folder (How a screen plays, below).
 
 ```
 maps/<name>/map.toml       the screen's fields (below)
@@ -1068,7 +1067,12 @@ maps/<name>/script.txt     the screen's script
 
 - **Files.** All four must be there. `screen.map` and `screen.tfs` are at most **0x78800 bytes** (493,568), what the
   game reads a MAP or TFS into. A folder missing a file, or over the limit, is refused whole: `my.pack/maps/a/screen.map:
-  missing: a map folder needs a screen.map`.
+  missing: a map folder needs a screen.map`. The built files are checked as the game reads them, so a placeholder is
+  never served: `screen.map` needs its header (3 or 5-10 offsets in order), its images as TIMs (8-bit before 4-bit, at
+  most 3 of each), a tile grid of at most 11 x 8 and 35 tiles, the 120-byte warps and 0-8 map-Digimon records of 0-8
+  waypoints, and a collision block of 10,000 bytes (`.../screen.map: not a built MAP: its header (0) is not 3 or 5-10
+  offsets`); `screen.tfs` needs 1-5 palettes and at least 8 + 512 x palettes + 16,388 x the MAP's tiles bytes
+  (`.../screen.tfs: not this MAP's built TFS: 520 bytes, short of ...`).
 - **Keys.** A pack screen's key follows the usual name rule. A stock screen's key is **`stock:map/<FILE>`**, the file's
   name as the disc spells it, upper case (`stock:map/MAYO03`, the village the player starts in). The game's map table
   has 255 rows, 11 of them empty (239-246 and 250-252, which have no key). A file used by exactly one row is keyed by
@@ -1083,7 +1087,8 @@ maps/<name>/script.txt     the screen's script
   door cell on one host, and the slots the port's own packages already use: **GIAS09 slot 1** (the factory), **GCAN07
   slot 2** and **ROOM07 slot 1** (the market). That list grows when those packages change.
 - **Exits** are the warps in the built file: `slot` (0-9), `to` (a map key, stock or pack) and `arrival`: an arrival name
-  of a pack screen, or the exit number (0-9) of a stock screen.
+  of a pack screen (this one's or another's: an unknown name is refused, `exit[0].arrival: 'east' is not an arrival of
+  x:map/b`), or the exit number (0-9) of a stock screen.
 - **Not overridable.** `[override]` of a map key is refused.
 
 A complete `map.toml` (the test pack's `packs/dw.test/maps/screen/map.toml`):
@@ -1095,11 +1100,11 @@ loading_name = 0               # a stock loading-name index 0-69 (default 0)
 time_of_day = true             # follows day and night light (default true)
 
 [music]
-font = 0
-bank = 0
+font = 0                       # SET_BGM font 1-33; 0 keeps the music that plays
+bank = 0                       # sound bank 0-21 (MAP_ENTRIES flags bits 0-4)
 variant = 0                    # 0 day and night variants, 1 fixed, 2-10 forced pairs (default 0)
 
-[[arrival]]                    # at most 32; names are a-z, 0-9, _ and each used once
+[[arrival]]                    # at most 10: arrival n stands at warp slot n's spawn; names a-z, 0-9, _, once each
 name = "start"
 x = -100
 y = 0
@@ -1127,6 +1132,31 @@ spawn = { x = 1350, y = 0, z = 2350, facing = 0 }
 Unknown keys are refused as everywhere. `name` is the only required field. `content_check schema map` prints the schema.
 The test pack commits only `map.toml` and `script.txt`; its tests copy a built pair in, and the game data never goes in
 the repository.
+
+### How a screen plays
+
+- **Rows.** A pack screen plays on one of the map table's empty rows, **239-246 and 250-252**, while the game needs it,
+  like a Digimon's slot. Rows 247-249 are never used, and a row a package of the port fills (the factory's 240-246, the
+  market's 250-251) is not free: with both on, two rows are left. The row is given when something leads to the screen:
+  the host of its `[[entrance]]` loading (before the door is written), or a screen being served whose `[[exit]]` or
+  script `warp` names it. It is kept while the game holds it (the screen loaded or loading, the screen before, a warp
+  target, a live warp slot) and freed at the first map load after that; a poop pile left on a freed row goes with it.
+  No free row is a loud error, `ERROR: map rows exhausted: <key> not bound` (`content.map.rows_exhausted`): the door or
+  exit leading there does nothing.
+- **What a row holds.** Its map-table row (the file name `PK<row>`, the TIM counts read from `screen.map`, the sound bank
+  `bank`, no day and night light when `time_of_day = false`, map Digimon read, the area card `loading_name`) and its
+  load section in the game's map header table (`[music]`: `variant` as pstat 0xF5, the `font` the screen plays, and
+  each map-Digimon record of `screen.map` placed). Its script is `script.txt`, compiled with the values bound at that
+  moment each time the game asks for it.
+- **Serving.** The game reads `\MAP\MAP<n>\PK<row>.MAP` and `.TFS`, and gets `screen.map` and `screen.tfs`. Each warp
+  slot an `[[exit]]` names leads to its target's row (a pack target bound then); arrival n is where warp slot n's spawn
+  puts the player. A slot no exit names, or whose pack target has no row, has no target and its cells are wall. After a
+  battle the game reads the TFS again and gets the folder's again; the 21:9 edges are drawn from the same bytes.
+- **Checked at load.** A script's pack keys (the items of a `reward`, the screens of a `warp`) must be loaded pack
+  content: a key no pack loads, or one naming a refused folder, refuses the screen with `script.txt: unknown key
+  '<key>'`, and a door to a refused screen is not added.
+- **Test builds.** `content map rows` prints each pool row (`row <n> <key|free|reserved> refs <r>`); `content map bind
+  <key>` gives a screen a row now (its result in `content slot log`).
 
 ## Map scripts — built in Part 8 Phase A
 

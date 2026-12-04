@@ -98,6 +98,18 @@ struct MapFiles {
     std::string map_path, tfs_path, script_path;
 };
 MapFiles content_map_files(const ContentEntry& e);
+/* What loadMap reads of a built MAP (docs/GAME.md 3.3, 3.7-3.9; src/main/map.c:4033-4081): its TIM counts by depth
+ * (MAP_ENTRIES' n8 and n4, which the file does not store: each TIM's pmode says), the entity and collision blocks'
+ * offsets, the non -1 tiles of its grid and each map-Digimon record's typeId. content_map_shape returns why the bytes
+ * are not a MAP the game can load ("" when they are); content_tfs_problem why a TFS is not one for `tiles` tiles
+ * (at least docs/GAME.md 3.5's size, which every stock pair is exactly; a longer file's tail is never read). The load refuses a folder either fails (so a placeholder is
+ * never served). */
+struct MapShape {
+    uint32_t n8 = 0, n4 = 0, entities = 0, collision = 0, tiles = 0;
+    std::vector<int16_t> record_types;
+};
+std::string content_map_shape(const uint8_t* b, size_t n, MapShape* out);
+std::string content_tfs_problem(const uint8_t* b, size_t n, uint32_t tiles);
 /* A loaded `map` entry's [[arrival]] names in order (a script's `warp` names one; its index is what the port uses). */
 std::vector<std::string> content_map_arrivals(const ContentEntry& e);
 /* The absolute folder (root + "/" + folder) a file asset `field` of e is read from: the overriding pack's folder when

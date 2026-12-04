@@ -68,14 +68,32 @@ def files_in(d):
     return {n: raw(os.path.join(d, n)) for n in sorted(os.listdir(d))}
 
 
+def tiny_map(w=1, h=1, extra=0):
+    """The smallest file content_map_shape takes for a built MAP (docs/GAME.md 3.3): a 3-offset header (no images),
+    a setup block whose grid is w x h tiles 0.., the 120-byte warps and no records, a 10000-byte collision block (plus
+    extra bytes). Not game data: no image, all zero."""
+    setup = struct.pack("<38i", *([0] * 36 + [w, h])) + struct.pack("<%di" % (w * h), *range(w * h))
+    ents = b"\0" * 122
+    head = struct.pack("<3I", 12, 12 + len(setup), 12 + len(setup) + len(ents))
+    return head + setup + ents + b"\0" * (10000 + extra)
+
+
+def tiny_tfs(tiles=1, cluts=1):
+    """A TFS for tiny_map's tiles (docs/GAME.md 3.5's size): 8 + 512 x palettes + 16388 x tiles bytes."""
+    return struct.pack("<ii", 0, cluts) + b"\0" * (512 * cluts + 16388 * tiles)
+
+
+TINY = {"screen.map": tiny_map(), "screen.tfs": tiny_tfs()}
+
+
 def committed_packs(tmp):
     """A copy of the repo's packs/ in tmp/packs. packs/dw.test/maps/screen commits only map.toml and script.txt (game
-    data never goes under packs), so the copy gets placeholder screen.map and screen.tfs beside them."""
+    data never goes under packs), so the copy gets the stand-ins tiny_map and tiny_tfs beside them."""
     dest = os.path.join(tmp, "packs")
     shutil.copytree(os.path.join(ROOT, "packs"), dest)
-    for name in ("screen.map", "screen.tfs"):
+    for name, b in TINY.items():
         with open(os.path.join(dest, "dw.test", "maps", "screen", name), "wb") as f:
-            f.write(b"\0" * 100)
+            f.write(b)
     return dest
 
 
@@ -2932,8 +2950,8 @@ class Items(unittest.TestCase):
 
 class Maps(unittest.TestCase):
     """The map type (docs/CONTENT.md, "Maps"): a folder maps/<name>/ with map.toml and the built screen.map, screen.tfs
-    and script.txt, its keys, the file limits and the entrance conflicts. screen.map and screen.tfs are placeholder
-    bytes here (only their presence and size are checked); packs/dw.test/maps/screen holds just map.toml and script.txt."""
+    and script.txt, its keys, the file limits and the entrance conflicts. screen.map and screen.tfs are the stand-ins
+    tiny_map and tiny_tfs here; packs/dw.test/maps/screen holds just map.toml and script.txt."""
     SCREEN = os.path.join(ROOT, "packs", "dw.test", "maps", "screen")
     GOOD = read(os.path.join(SCREEN, "map.toml"))
     DOOR = 'host = "stock:map/MAYO03"\nslot = 4\n'     # the entrance's host and slot
@@ -2952,7 +2970,7 @@ class Maps(unittest.TestCase):
                     os.makedirs(d)
                     with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as f:
                         f.write(text)
-                    for n, b in dict({"screen.map": b"\0" * 100, "screen.tfs": b"\0" * 100,
+                    for n, b in dict({"screen.map": TINY["screen.map"], "screen.tfs": TINY["screen.tfs"],
                                       "script.txt": raw(os.path.join(self.SCREEN, "script.txt"))}, **files).items():
                         if b is not None:
                             with open(os.path.join(d, n), "wb") as f:
@@ -2966,7 +2984,7 @@ class Maps(unittest.TestCase):
         code, out, err = self.one(self.GOOD)
         self.assertEqual((code, out), (0, []), err)
         self.assertIn("\n  x:map/a\n", err)
-        self.assertIn("map: x:map/a: 'Test screen', screen.map 100 B, screen.tfs 100 B, 1 arrivals, 1 exits, "
+        self.assertIn("map: x:map/a: 'Test screen', screen.map 10290 B, screen.tfs 16908 B, 1 arrivals, 1 exits, "
                       "entrances: stock:map/MAYO03 slot 4\n", err)
 
     def test_files_are_needed(self):
@@ -2976,7 +2994,8 @@ class Maps(unittest.TestCase):
 
     def test_file_size_limits(self):
         for name in ("screen.map", "screen.tfs"):
-            self.assertEqual(self.one(self.GOOD, {name: b"\0" * 0x78800})[:2], (0, []), name)
+            big = {"screen.map": tiny_map(6, 5, 0x78800 - len(tiny_map(6, 5))), "screen.tfs": tiny_tfs(30)}
+            self.assertEqual(self.one(self.GOOD, big)[:2], (0, []), name)  # the MAP at 0x78800 B, the TFS 492160 B
             code, out, _ = self.one(self.GOOD, {name: b"\0" * 0x78801})
             self.assertEqual((code, out), (1, ["x/maps/a/%s: 493569 bytes: the game reads it into a 493568 byte "
                                                "buffer (0x78800)" % name]), name)
@@ -3031,6 +3050,48 @@ class Maps(unittest.TestCase):
             self.assertEqual(self.one(text)[:2], (1, [self.W + expect]), what)
         self.assertEqual(self.one(self.GOOD.replace('to = "stock:map/MAYO03"\narrival = "4"',
                                                     'to = "x:map/a"\narrival = "start"'))[:2], (0, []))
+
+    def test_built_files_are_checked(self):
+        """A placeholder is never served: the MAP must have the shape loadMap reads, the TFS the size its tiles give."""
+        for what, files, expect in (
+                ("a 100-byte MAP", {"screen.map": b"\0" * 100},
+                 "x/maps/a/screen.map: not a built MAP: its header (0) is not 3 or 5-10 offsets"),
+                ("a 100-byte TFS", {"screen.tfs": b"\0" * 100},
+                 "x/maps/a/screen.tfs: not this MAP's built TFS: 0 palettes, not 1-5"),
+                ("a TFS short of its tiles", {"screen.tfs": tiny_tfs(0)},
+                 "x/maps/a/screen.tfs: not this MAP's built TFS: 520 bytes, short of 8 + 512 x 1 palettes + 16388 x 1 "
+                 "tiles = 16908 (docs/GAME.md 3.5)"),
+                ("a grid past 35 tiles", {"screen.map": tiny_map(6, 6)},
+                 "x/maps/a/screen.map: not a built MAP: its tile grid 6 x 6 is not within 11 x 8, 35 tiles"),
+                ("no collision", {"screen.map": tiny_map()[:-1]},
+                 "x/maps/a/screen.map: not a built MAP: its collision block is shorter than 10000 bytes")):
+            self.assertEqual(self.one(self.GOOD, files)[:2], (1, [expect]), what)
+
+    def test_exit_to_another_pack_screen_names_its_arrival(self):
+        b = Maps.GOOD[:Maps.GOOD.index("# A door added")]  # a second screen, no door
+        to_b = lambda arrival: self.GOOD.replace('to = "stock:map/MAYO03"\narrival = "4"',
+                                                 'to = "x:map/b"\narrival = "%s"' % arrival)
+        self.assertEqual(self.check({"x": {"a": to_b("start"), "b": b}})[:2], (0, []))
+        code, out, _ = self.check({"x": {"a": to_b("east"), "b": b}})
+        self.assertEqual((code, out), (1, [self.W + "exit[0].arrival: 'east' is not an arrival of x:map/b"]))
+
+    def test_script_pack_keys_must_resolve(self):
+        """A script's pack keys (an item it gives, a screen it warps to) are checked at load like map.toml's: a key no
+        pack loads refuses the folder, and so does one naming a refused folder."""
+        b = Maps.GOOD[:Maps.GOOD.index("# A door added")]
+        for what, script, expect in (
+                ("an unknown item", 'section talk 5\nreward flag 630 items x:item/nothing 5 money 100\nend\n', "x:item/nothing"),
+                ("an unknown screen", 'section arrival\nwarp x:map/nowhere start\nend\n', "x:map/nowhere")):
+            code, out, err = self.one(self.GOOD, {"script.txt": script.encode()})
+            self.assertEqual(code, 1, (what, out, err))
+            self.assertEqual(len(out), 1, (what, out))
+            self.assertIn("x/maps/a/script.txt", out[0], what)
+            self.assertIn(expect, out[0], what)
+        code, out, _ = self.check({"x": {"a": (self.GOOD, {"script.txt": b'section arrival\nwarp x:map/b start\nend\n'}),
+                                         "b": (b, {"screen.map": b"\0" * 100})}})
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 2, out)
+        self.assertTrue(any(o.startswith("x/maps/a/script.txt") and "x:map/b" in o for o in out), out)
 
     def test_exits_use_distinct_slots(self):
         twice = self.GOOD + '\n[[exit]]\nslot = 0\nto = "stock:map/MAYO03"\narrival = "0"\n'
@@ -3210,7 +3271,7 @@ class MapScript(unittest.TestCase):
                 f.write('section talk 5\nsay "%s"\nend\n' % ("a" * 29))
             for n in ("screen.map", "screen.tfs"):
                 with open(os.path.join(tmp, "dw.test", "maps", "screen", n), "wb") as f:
-                    f.write(b"\0" * 100)
+                    f.write(TINY[n])
             code, out, _ = run(CHECK, "check", tmp)
             self.assertEqual(code, 1)
             self.assertIn("dw.test/maps/screen/script.txt: line 2: a line is at most 28 characters (this one has 29)", out)
@@ -3235,7 +3296,7 @@ class MapScript(unittest.TestCase):
                 f.write(script)
             for n in ("screen.map", "screen.tfs"):
                 with open(os.path.join(d, n), "wb") as f:
-                    f.write(b"\0" * 100)
+                    f.write(TINY[n])
         return packs
 
     def test_warp_to_a_pack_screen_names_an_arrival(self):

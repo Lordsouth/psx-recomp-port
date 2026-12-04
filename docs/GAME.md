@@ -366,6 +366,10 @@ into 188 slots (TRAI00 uses all) (`src/main/overworld.c:331-374`).
 It comes first, is 120 B, and is **six parallel arrays**, not ten records, copied to `MAP_WARPS` 0x80138730
 (`src/main/tamer.c:158-165,390`). There is no warp count. All i16[10]: `spawnX` +00, `spawnY` +14, `spawnZ` +28,
 `rotation` +3C, `targetMap` +50, `targetExit` +64. -1 means no target; a live doorway at -1 can fade to black [Horizon].
+The warp cell code reads `targetMap` unchecked into `TARGET_MAP`, a u8, so a live cell 110+n on a slot whose target is
+-1 asks for map 255 (`src/main/tamer.c:694-698`) [code]: a slot with no target needs its cells to be something else.
+The port's pack screens wall them (0x80, 3.9) [run 2026-12-04: `verify_maps.py rows_exhausted`, the walled exit did
+nothing].
 
 Slot n is one pair: spawn n is where you appear via exit n, and cell 110+n leaves through n, setting `CURRENT_EXIT =
 targetExit[n]`, `PREVIOUS_EXIT = n` (`src/main/tamer.c:694-698`). Fleeing returns to spawn `PREVIOUS_EXIT` of
@@ -493,6 +497,11 @@ ids). A bare `:NNN` stays in the last file named.
 26 specials 0x4C4..0x4E5. Its room is the tail 0x6070..0x61A8: 312 bytes for all 11 free rows, of which the glade's
 section uses 20 (`MH_NEW` in `tools/gen_newmap.py`). Boot reads whole sectors, 0x6800 bytes (`src/main/file.c:91`), so anything past
 the buffer lands in `SCRIPT_OFFSET_TABLE` and the table read straight after overwrites it [inferred].
+It is read once: `initializeScripts` reads MAPHEAD and DG.SCN's table, and `main` calls it once at boot, after
+`initializeHeap` (`src/main/main.c:3383,3401`); nothing else reads either file into those buffers [code]. A section
+written at run time stays: a write trace over MAPHEAD and the DG table up to 0x6940, from the field on, saw no write
+but the port's own across warps, a pack screen's map loads, a battle and its TFS re-read [run 2026-12-04:
+`verify_maps.py serve`].
 
 **DG.SCN** is at LBA 142589, 0xC4800 bytes, ending where MAPHEAD starts, so no tail slack. The ISO directory finds it; the
 start sector is cached after the first read (`src/main/script_interp.c:2793-2804`). Its first 0x2000 bytes are u32 offsets, read at boot into
@@ -507,6 +516,14 @@ script runs into `SCRIPT_STATE` [inferred].
 the generated `market-15`, every market screen on 1.5: `walk --dw15`, `boss --dw15`, ports 7726, 7731].
 - 223..226 are free on stock: no package writes the table. Digimon World 1.5 owns 222-225 (its `table[222..226]`, 0xC5800..0xCD000, the last its file's size).
 - 227..230 are the Abandoned Factory's screens, never in the table: `dw_newmaps.c`'s `getScript` hook serves them from MMM.DAT sectors 1011-1014 (`dw_newmaps_scripts.inc`, `tools/gen_factory.py`). 231 is the Hidden Glade's boss script, sector 1015 (`tools/gen_newmap.py`). 232..236 are the Black Market's (`dw_market_scripts.inc`, `tools/gen_market.py`), from sector 1016; 235 (row 250) ran [run 2026-11-21]. 237..240 are Jijimon's house's (`dw_house.cpp`: 237-239 the house rows' served scripts, 240 the guide's advice; 4.11). Later maps start at 241. Each ran on arrival [run 2026-11-13: `verify_factory.py walk`, `fights`, `boss`].
+- 241..251 are the pack screens' (`content/content_maps.h`): row 239+k (k 0-7) runs script 241+k, row 250+k (k 0-2)
+  script 249+k. dw.content's `getScript` filter consumes those ids whatever is bound and serves the screen's compiled
+  `script.txt`, compiled again at every call (the values it names rotate), or an empty section table when the row is
+  unbound. Each pool row's load section is written when the row is bound, at MAPHEAD offset 0x6680 + 64 x its pool
+  index (rows 239-246 then 250-252, so 0x6680-0x693F: entries 310-485 of the table above, past the market's
+  0x65A8-0x666A and before entry 512), and the row's table entry is repointed there. It is `FB 00`, the script id and the row as u16s,
+  `F5` as pstat 0xF5 (`variant`), `5D <font>`, `46 <type>` once per species and `47 <type> <slot> 00` per map-Digimon
+  record of the served MAP, then `FE` [run 2026-12-04: `verify_maps.py serve`, row 239].
 
 Both files share one layout: u16 first-body offset (0x468 in MAPHEAD), then {u16 section, u16 offset from the script
 start} pairs ended by 0xFFFF, then the bodies. Only `setMapHeadActive` reads the first word (`:671-689`, `:2181-2188`).

@@ -813,6 +813,9 @@ SLOT_TABLES = ["DIGIMON_DATA", "RAISE", "EVO_GAINS", "EVO_REQ", "EVO_PATHS", "TR
                "MMD_NAMES", "ORIGINAL_TYPES", "VBALL_SOUND"]
 
 
+GLADE_ASSETS = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "assets")
+
+
 def install_packs(a, packs):
     """packs: {folder name: source dir}, copied into <build>/mods/packs; returns the cleanup."""
     root = os.path.join(a.build, "mods", "packs")
@@ -822,12 +825,13 @@ def install_packs(a, packs):
         shutil.copytree(src, os.path.join(root, name))
         maps = os.path.join(root, name, "maps")
         for screen in os.listdir(maps) if os.path.isdir(maps) else []:   # packs/dw.test/maps/<n> commits no built files
-            for built in ("screen.map", "screen.tfs"):
-                if not os.path.exists(os.path.join(maps, screen, built)):
-                    open(os.path.join(maps, screen, built), "wb").write(bytes(100))   # placeholder: only presence is checked
+            for built, glade in (("screen.map", "glade.map"), ("screen.tfs", "glade.tfs")):
+                if not os.path.exists(os.path.join(maps, screen, built)):   # the glade's built pair (port art)
+                    shutil.copyfile(os.path.join(GLADE_ASSETS, glade), os.path.join(maps, screen, built))
 
     def cleanup():
-        shutil.rmtree(root, ignore_errors=True)
+        for name in packs:   # only what this installed: the packs folder itself stays
+            shutil.rmtree(os.path.join(root, name), ignore_errors=True)
     return cleanup
 
 

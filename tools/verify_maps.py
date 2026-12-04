@@ -17,20 +17,36 @@ verb `content map entrance <host row> <slot> <row,col;...> <target row> <target 
   entrance_guard  the verb with a wrong hash: the door is not there (slot 4 empty, the cells as stock) and the log has
                   the refusal line.
 
+Pack screens on rotating rows (content/content_maps.h); each mode installs its pack, the glade's built pair copied in:
+  serve           dw.test's screen (its folder's door on MAYO03 slot 4, its exit back, a talk that says one line and
+                  fights), at 21:9: the MAYO03 load binds it to a pool row, walking in serves its MAP and TFS, the
+                  line shows, the TFS is served again after the battle, the 21:9 edges are its backdrop before and
+                  after, walking out returns to MAYO03 and one load later the row is free. A write trace over MAPHEAD
+                  from the field on sees nothing but the bind's own row (MAPHEAD is read once, at boot).
+  rows_exhausted  three screens chained by exits with the factory and the market on (pool 239, 252): the third binding
+                  fails with the ERROR line and content.map.rows_exhausted, the second screen's exit is inert.
+  bad_script      dw.test's screen with a script naming an unknown item: the report refuses it and says why, the pack
+                  loads without it, the MAYO03 door is not applied.
+
   py -3.12 tools/verify_maps.py entrance_probe --build <abs build-debug> --seed C:/Users/boura/hdb-world --port 7890
 """
 import argparse
+import json
 import os
 import re
+import shutil
 import struct
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from dwgame import kept_state                                        # noqa: E402
-from field_drive import TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP   # noqa: E402
-from verify_content import Run, PKG, save_anywhere                   # noqa: E402
+from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
+                         GENERAL_BUFFER, HOUR)
+from verify_content import Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_ASSETS   # noqa: E402
+import newmap_engine as E                                            # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 MAP_WARPS, MAP_COLLISION = 0x80138730, 0x801AF398       # GAME.md 3.7, 3.9
@@ -74,10 +90,10 @@ def cells(g):
     return {r: [grid[c + r * 100] for c in range(62, 68)] for r in (22, 23)}
 
 
-def door_in_place(r, label):
+def door_in_place(r, label, target=TARGET, target_exit=TARGET_EXIT):
     g = r.g
     f6 = slot_fields(g)
-    r.check(f6 == [BACK[0], 0, BACK[1], BACK[2], TARGET, TARGET_EXIT],
+    r.check(f6 == [BACK[0], 0, BACK[1], BACK[2], target, target_exit],
             "%s: MAP_WARPS slot %d is (x, y, z, rot, map, exit) %s" % (label, SLOT, f6))
     c = cells(g)
     r.check(all(v == 110 + SLOT for row in c.values() for v in row), "%s: the 12 door cells are %d (%s)"
@@ -105,7 +121,7 @@ def south_vec(r):
     return vec
 
 
-def walk_in(r, label):
+def walk_in(r, label, target=TARGET):
     """From south of the door to the back position, then north (+z) into the cells, the partner following. A Goburimon
     that catches the tamer on the way is beaten first (win_battle), then the walk starts again."""
     g, f = r.g, r.f
@@ -119,12 +135,12 @@ def walk_in(r, label):
         if f.gstate() in BATTLE:
             continue
         f.pad(north)
-        f.wait_for(lambda: f.screen() == TARGET or g.tamer_state == 5 or f.gstate() in BATTLE, 10)
+        f.wait_for(lambda: f.screen() == target or g.tamer_state == 5 or f.gstate() in BATTLE, 10)
         f.pad(0)
         if f.gstate() not in BATTLE:
             break
-    ok = f.wait_for(lambda: f.screen() == TARGET and g.tamer_state == 0, 30)
-    return r.check(ok, "%s: walking into the cells reaches row %d (CURRENT_SCREEN %d)" % (label, TARGET, f.screen()))
+    ok = f.wait_for(lambda: f.screen() == target and g.tamer_state == 0, 30)
+    return r.check(ok, "%s: walking into the cells reaches row %d (CURRENT_SCREEN %d)" % (label, target, f.screen()))
 
 
 def counter(r, name):
@@ -199,7 +215,7 @@ def battle_here(r):
     return win_battle(r)
 
 
-def win_battle(r):
+def win_battle(r, row=HOST):
     """Each enemy on 1 HP, the partner topped up, confirm per tick until the field is back on MAYO03."""
     g, f = r.g, r.f
     end = time.time() + 240
@@ -213,8 +229,8 @@ def win_battle(r):
                     g.d.write_bytes(struct.pack("<h", 1), at)
             g.d.write_bytes(struct.pack("<hh", 9999, 9999), PARTNER_MAX_HP + 4)
         g.route("3:cross,21:none")
-    return r.check(f.gstate() == 0 and g.tamer_state == 0 and f.screen() == HOST,
-                   "the battle is over and the field is back on MAYO03 (row %d)" % f.screen())
+    return r.check(f.gstate() == 0 and g.tamer_state == 0 and f.screen() == row,
+                   "the battle is over and the field is back on row %d (row %d)" % (row, f.screen()))
 
 
 def entrance_skip(a):
@@ -303,7 +319,283 @@ def entrance_guard(a):
     return finish(r, "entrance_guard")
 
 
-MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard}
+# ---- pack screens on rotating rows (Task 4) -------------------------------------------------------------------------
+WIDE = ('\n[[package]]\nid = "psx.enhancement.widescreen"\nversion = "1.0.0"\n\n'
+        '[[feature]]\npackage_id = "psx.enhancement.widescreen"\nid = "widescreen"\nenabled = true\n'
+        '[feature.values]\naspect = "21:9"\n')
+FACTORY_MARKET = PKG("dw.newmaps.factory", "factory") + PKG("dw.newmaps.market", "market")
+POOL = list(range(239, 247)) + [250, 251, 252]
+MAPHEAD, SECTIONS, MAP_ENTRIES = 0x801B1D30, 0x6680, 0x801292D4      # content_maps.h, docs/GAME.md 4.1
+TEXT_LINES = (0x801BE174, 0x540)                                      # TEXTBOX_LINES_BUFFER
+SCREEN_KEY, TALK = "dw.test:map/screen", "Hello from a file."
+SPEC = os.path.join(ROOT, "build-debug", "newmap", "spec.json")       # the glade's geometry (tools/gen_newmap.py)
+TALK_SCRIPT = 'section arrival\nend\n\nsection talk 5\nsay "%s"\nbattle\nend\n' % TALK
+
+
+def pack_copy(tmp, script=None):
+    """packs/dw.test copied into tmp, its screen's script.txt replaced by `script` when given."""
+    dest = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dest)
+    if script is not None:
+        with open(os.path.join(dest, "maps", "screen", "script.txt"), "w", newline="\n") as fh:
+            fh.write(script)
+    return dest
+
+
+def map_rows(r):
+    """`content map rows`: {row: (key or "free"/"reserved", refs)}."""
+    out = {}
+    for line in r.cmd("map rows").splitlines():
+        m = re.match(r"row (\d+) (\S+) refs (\d+)$", line)
+        if m:
+            out[int(m.group(1))] = (m.group(2), int(m.group(3)))
+    return out
+
+
+def row_of(rows, key):
+    return next((v for v, (k, _) in rows.items() if k == key), None)
+
+
+def pool_index(v):
+    return v - 239 if v <= 246 else v - 242
+
+
+def section_ok(r, v, label):
+    """MAPHEAD row v points at its section in the pack area, which starts FB 00 <script id> <row>, both u16
+    (content_maps.h; the glade's own section starts fb 00 e7 00 ef 00)."""
+    g = r.g
+    at = struct.unpack("<H", g.d.read(MAPHEAD + 4 + 4 * v, 2))[0]
+    sec = g.d.read(MAPHEAD + at, 6)
+    sid = 241 + v - 239 if v <= 246 else 249 + v - 250
+    return r.check(at == SECTIONS + 64 * pool_index(v) and sec == bytes([0xFB, 0, sid, 0, v, 0]),
+                   "%s: MAPHEAD row %d's section is at %#x and starts %s" % (label, v, at, sec.hex(" ")))
+
+
+def tfs_resident(r, label):
+    """GENERAL_BUFFER holds the served TFS (the glade's): its palettes and every tile."""
+    tfs = open(os.path.join(GLADE_ASSETS, "glade.tfs"), "rb").read()
+    used = 8 + 512 * struct.unpack_from("<i", tfs, 4)[0] + 16388 * 24
+    ram = b"".join(r.g.d.read(GENERAL_BUFFER + o, min(0x4000, used - o)) for o in range(0, used, 0x4000))
+    return r.check(ram == tfs[:used], "%s: the served TFS is resident in GENERAL_BUFFER (%d bytes)" % (label, used))
+
+
+def arm_maphead_trace(g):
+    g.d.cmd("wtrace_disarm_all")
+    g.d.cmd("wtrace_reset")
+    g.d.cmd("wtrace_arm", lo="0x%08X" % MAPHEAD, hi="0x%08X" % (MAPHEAD + SECTIONS + 64 * 11))
+
+
+def maphead_writes(g, v):
+    """Writes the trace saw in MAPHEAD (and the DG offsets after it, up to the pack sections' end), outside row v's
+    pointer and section, which the bind writes."""
+    es = g.d.cmd("wtrace_dump", count=4096)["entries"]
+    mine = (MAPHEAD + 4 + 4 * v, MAPHEAD + 6 + 4 * v)
+    sec = (MAPHEAD + SECTIONS + 64 * pool_index(v), MAPHEAD + SECTIONS + 64 * (pool_index(v) + 1))
+    other = []
+    for e in es:
+        at = int(e["addr"], 16) | 0x80000000
+        if not (mine[0] <= at < mine[1] or sec[0] <= at < sec[1]):
+            other.append(e)
+    return len(es), other
+
+
+def serve(a):
+    spec = json.load(open(SPEC))
+    boss, meadow, spawn = spec["boss"]["at"], [tuple(t) for t in spec["meadow"]], spec["spawn"]
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": pack_copy(tmp, TALK_SCRIPT)})
+    try:
+        r = Run(a, "maps_serve", STATE + WIDE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "serve")
+            rep = r.report()
+            check("map rows: 11 free of 239-246, 250-252 for 1 pack screens" in rep, "the fill freed the whole pool: %s"
+                  % (re.findall(r"map rows: .*", rep) or ["(no map rows line)"])[0])
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)          # day: the slivers are judged lit
+            arm_maphead_trace(g)
+            g.warp(HOST, SLOT)
+            check(counter(r, "content.map.entrance_applied") >= 1, "the folder's entrance was applied at the MAYO03 load")
+            rows = map_rows(r)
+            v = row_of(rows, SCREEN_KEY)
+            if not check(v in POOL and rows[v][1] >= 1, "the MAYO03 load bound %s to pool row %s with references (%s)"
+                         % (SCREEN_KEY, v, rows)):
+                return finish(r, "serve")
+            door_in_place(r, "on MAYO03", target=v, target_exit=0)
+            section_ok(r, v, "after the bind")
+            if not walk_in(r, "walking in", target=v):
+                return finish(r, "serve")
+            g.advance(20)
+            p = f.pos(TAMER)
+            check(p is not None and (p[0], p[2]) == (spawn[0], spawn[2]), "arrived at the screen's arrival %s" % (p,))
+            check(struct.unpack("<H", g.d.read(CURRENT_SCREEN_ID, 2))[0] == v, "CURRENT_SCREEN_ID is row %d" % v)
+            rows = map_rows(r)
+            check(rows.get(v, ("", 0))[0] == SCREEN_KEY and rows[v][1] >= 1, "on the screen: row %d bound with "
+                  "references (%s)" % (v, rows.get(v)))
+            c = r.counters()
+            check(c.get("content.serve.map_file", 0) >= 1 and c.get("content.serve.map_tfs", 0) >= 1,
+                  "the MAP and the TFS were served from the folder (%s)" % {k: n for k, n in c.items() if "serve.map" in k})
+            tfs_resident(r, "on arrival")
+            check(g.d.read(MAP_ENTRIES + 16 * v, 6) == b"PK%d\0" % v, "MAP_ENTRIES row %d names PK%d" % (v, v))
+            g.advance(60)
+            f.slivers("wide_arrival", spec["backdrop"], "on arrival")
+            vec = f.calibrate()
+            g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+            f.open_talk(vec, boss, meadow[1])
+            g.advance(30)
+            text = g.d.read(*TEXT_LINES)
+            at = text.find(E.dialog_text([TALK]))
+            check(at >= 0, "the talk section's line %r is in the text box (at byte %d of TEXTBOX_LINES_BUFFER)"
+                  % (TALK, at))
+            r.shot("talk_line")
+            n_tfs = counter(r, "content.serve.map_tfs")
+            end = time.time() + 30
+            while time.time() < end and f.gstate() not in BATTLE:
+                g.route("4:cross,20:none")
+            if not check(f.gstate() in BATTLE, "the talk's `battle` started the fight"):
+                return finish(r, "serve")
+            win_battle(r, row=v)
+            g.advance(30)
+            check(counter(r, "content.serve.map_tfs") > n_tfs, "the TFS was served again after the battle (%d -> %d)"
+                  % (n_tfs, counter(r, "content.serve.map_tfs")))
+            tfs_resident(r, "after the battle")
+            f.slivers("wide_after_battle", spec["backdrop"], "after the battle")
+            section_ok(r, v, "after the battle")
+            for leg in (meadow[1], (spawn[0], spawn[2])):
+                f.go(leg, lambda: f.near(*leg) or f.screen() != v, limit=60, vec=vec)
+            f.go((spec["path"][1][0], spec["strip_z"] - 400), lambda: f.screen() != v or g.tamer_state == 5, vec=vec)
+            check(f.wait_for(lambda: f.screen() == HOST and g.tamer_state == 0, 30),
+                  "the screen's exit leads back to MAYO03 (row %d)" % f.screen())
+            at_back(r, "walked out")
+            rows = map_rows(r)
+            check(rows.get(v, ("", 0))[0] == SCREEN_KEY, "on MAYO03 the door still holds row %d (%s)" % (v, rows.get(v)))
+            g.warp(TARGET, 0)                                        # the next map load, away from the door
+            rows = map_rows(r)
+            check(rows.get(v) == ("free", 0) and g.d.read(MAP_ENTRIES + 16 * v, 16) == bytes(16),
+                  "one load past MAYO03 row %d is free and its MAP_ENTRIES row empty (%s)" % (v, rows.get(v)))
+            n, other = maphead_writes(g, v)
+            check(not other, "MAPHEAD was not read again after boot: %d writes, none outside row %d's pointer and "
+                  "section (%s)" % (n, v, other[:3]))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "serve")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def chain_pack(tmp):
+    """Pack x: screens s1 (the door on MAYO03 slot 4) -> s2 -> s3 -> MAYO03, each by warp slot 0, with the glade's built
+    files (install_packs copies them in)."""
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    door = good[good.index("# A door added"):good.index("# A card")]
+    dest = os.path.join(tmp, "x")
+    os.makedirs(dest)
+    with open(os.path.join(dest, "pack.toml"), "w", newline="\n") as fh:
+        fh.write('format = 1\nid = "x"\nname = "Chain"\nversion = "1.0.0"\nauthor = "test"\ncontent_system = "1.0"\n'
+                 'load_after = []\n')
+    for i, to in ((1, 'to = "x:map/s2"\narrival = "start"'), (2, 'to = "x:map/s3"\narrival = "start"'),
+                  (3, 'to = "stock:map/MAYO03"\narrival = "4"')):
+        d = os.path.join(dest, "maps", "s%d" % i)
+        os.makedirs(d)
+        text = good.replace('to = "stock:map/MAYO03"\narrival = "4"', to).replace('"Test screen"', '"Chain %d"' % i)
+        with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text if i == 1 else text.replace(door, ""))
+        with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
+            fh.write("section arrival\nend\n")
+    return dest
+
+
+def walk_south(r, v, vec, spawn, strip_z, seconds=6):
+    """From the arrival onto the screen's south strip (warp slot 0): True if it changed map."""
+    g, f = r.g, r.f
+    f.go((spawn[0], strip_z - 400), lambda: f.screen() != v or g.tamer_state == 5, limit=int(seconds * 4), vec=vec)
+    return f.wait_for(lambda: f.screen() != v and g.tamer_state == 0, 20)
+
+
+def rows_exhausted(a):
+    spec = json.load(open(SPEC))
+    spawn, strip_z = spec["spawn"], spec["strip_z"]
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"x": chain_pack(tmp)})
+    try:
+        r = Run(a, "maps_rows_exhausted", STATE + FACTORY_MARKET)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "rows_exhausted")
+            rows = map_rows(r)
+            free = [v for v, (k, _) in rows.items() if k == "free"]
+            check(free == [239, 252], "with the factory and the market the pool is rows 239 and 252 (%s)" % rows)
+            f.enter()
+            g.warp(HOST, SLOT)
+            v1 = row_of(map_rows(r), "x:map/s1")
+            check(v1 in (239, 252), "the MAYO03 load bound s1 to row %s" % v1)
+            if not walk_in(r, "into s1", target=v1):
+                return finish(r, "rows_exhausted")
+            g.advance(20)
+            rows = map_rows(r)
+            v2 = row_of(rows, "x:map/s2")
+            check(v2 in (239, 252) and v2 != v1, "s1's served MAP bound its exit's s2 to row %s (%s)" % (v2, rows))
+            vec = f.calibrate()
+            if not check(walk_south(r, v1, vec, spawn, strip_z) and f.screen() == v2, "s1's exit leads to s2 (row %d)"
+                         % f.screen()):
+                return finish(r, "rows_exhausted")
+            g.advance(20)
+            check(counter(r, "content.map.rows_exhausted") >= 1, "binding s3 found no row: content.map.rows_exhausted "
+                  "%d" % counter(r, "content.map.rows_exhausted"))
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            check("ERROR: map rows exhausted: x:map/s3 not bound" in log, "the log has the ERROR line")
+            f6 = slot_fields(g, 0)
+            check(f6[4] == -1, "s2's warp slot 0 has no target (%s)" % f6)
+            moved = walk_south(r, v2, vec, spawn, strip_z)
+            check(not moved and f.screen() == v2, "s2's exit is inert: walking onto its strip stays on row %d" % f.screen())
+            r.shot("inert_exit")
+            check(f.gstate() == 0, "the field still plays (game state %d)" % f.gstate())
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "rows_exhausted")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def bad_script(a):
+    tmp = tempfile.mkdtemp()
+    script = 'section arrival\nend\n\nsection talk 5\nreward flag 630 items dw.test:item/nothing 1 money 100\nend\n'
+    cleanup = install_packs(a, {"dw.test": pack_copy(tmp, script)})
+    try:
+        r = Run(a, "maps_bad_script", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "bad_script")
+            rep = r.report()
+            line = re.search(r".*maps/screen/script\.txt.*", rep)
+            check(line is not None and "dw.test:item/nothing" in line.group(0),
+                  "the mod report refuses the screen and says why (%s)" % (line.group(0) if line else None))
+            check(re.search(r"(?m)^\s+dw\.test:item/tonic$", rep) is not None and SCREEN_KEY not in
+                  re.findall(r"(?m)^\s+(\S+)$", rep), "the pack loads without the map")
+            check("map rows: 11 free of 239-246, 250-252 for 0 pack screens" in rep, "no pack screen in the pool")
+            f.enter()
+            g.warp(HOST, 0)
+            check(counter(r, "content.map.entrance_applied") == 0, "no entrance was applied")
+            f6 = slot_fields(g)
+            check(f6[4] == -1 and f6[5] == -1, "MAP_WARPS slot %d is empty as stock (%s)" % (SLOT, f6))
+            c = cells(g)
+            check(c == STOCK_CELLS, "the door cells are as stock (%s)" % c)
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "bad_script")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
+         "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script}
 
 
 def main():

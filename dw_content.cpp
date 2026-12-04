@@ -816,6 +816,7 @@ void fill() {
                     (g_slots_ready ? "" : ", dw.content is inert") +
                     (reserved.empty() ? "" : "; ERROR: rows past the stock count are written, reserved:" + reserved));
     if (!reserved.empty()) psx_mod_counter_add("content.slot.reserved", 1);
+    if (g_slots_ready) lines.push_back(content_maps_fill());  /* the pack screens' rows (content_maps.h) */
     for (uint32_t i = 0; i < 32; ++i) psx_mod_write_byte(A + CONTENT_OFF_REGISTRY_HASH + i, g_hash[i]);
     g_radius_seen = psx_mod_read_half(STOCK_RADIUS0);
     /* The chart placement content_check prints, for this roster state (nothing is raised before a save loads). After
@@ -940,6 +941,7 @@ void content_activate() {
     content_starter_activate(nullptr, nullptr);
     content_egg_activate(nullptr, nullptr);
     content_items_activate(nullptr, nullptr);
+    content_maps_activate(nullptr, nullptr, nullptr);
     content_assets_house_place(-1, -1);
     g_guide_key.clear();
     g_entries.clear();
@@ -999,6 +1001,8 @@ void content_activate() {
         content_starter_activate(&g_stock, &g_reg);
         content_egg_activate(&g_stock, &g_reg);
         content_items_activate(&g_stock, &g_reg);
+        std::vector<std::string> map_lines;
+        content_maps_activate(&g_stock, &g_reg, &map_lines);
         g_guide_key.clear();
         for (const auto& [key, e] : g_reg.entries) {  /* the first guide by key (dw_house.cpp) */
             if (e.pack == "stock" || !e.type || std::strcmp(e.type->type, "digimon")) continue;
@@ -1035,6 +1039,7 @@ void content_activate() {
                  "\nregistry hash " + hb + ", folder sha256 " + hex(folder, 32) + ", arena hash " + hex(g_hash, 8) +
                  "\n" + report + edges +
                  std::to_string(g_entries.size()) + " pack Digimon for the slots\n";
+        for (const std::string& l : map_lines) g_text += l + "\n";
         g_active = true;
         plan_log(g_text.substr(0, g_text.size() && g_text.back() == '\n' ? g_text.size() - 1 : g_text.size()));
     } catch (...) {
@@ -1056,6 +1061,7 @@ void content_activate() {
         g_slots_ready = false;
         content_slots_set_digimon(nullptr);
         content_items_activate(nullptr, nullptr);  /* its entries point into g_reg, reset below */
+        content_maps_activate(nullptr, nullptr, nullptr);
         content_saves_activate(nullptr, nullptr, nullptr);
         content_assets_activate(&g_stock, &g_reg);
         static const char marker[] = "dw.content: no packs, activation failed";
@@ -1125,6 +1131,7 @@ int ov_map_loaded(struct CPUState*) {
     if (g_slots_ready)
         for (const std::string& l : slot_sweep(g_slots)) plan_log(l);
     content_items_map_loaded();
+    for (const std::string& l : content_maps_map_loaded()) plan_log(l);
     return 0;
 }
 
@@ -1141,8 +1148,6 @@ std::string g_slot_log;
 /* `content map entrance <host row> <slot> <row,col;row,col...> <target row> <target exit> [<back x> <back z>
  * <facing>] [hash=<hex>]` (test builds): one more entrance (content_maps.h) with stock rows on both sides, guarded by
  * the host file's stock hash read from the disc now, or by the hash given. Emulation thread (the disc read). */
-std::vector<MapEntrance> g_test_entrances;
-
 std::string map_entrance_test(const std::string& args) try {
     std::istringstream in(args);
     MapEntrance e{};
@@ -1169,8 +1174,7 @@ std::string map_entrance_test(const std::string& args) try {
     e.back_x = (int16_t)bx, e.back_y = 0, e.back_z = (int16_t)bz, e.back_facing = (int16_t)facing;
     e.key = "test:entrance/" + std::to_string(e.host_row) + "." + std::to_string(e.slot);
     if (!hashed && !content_maps_stock_hash(e.host_row, &e.host_hash)) return " refused: the host's MAP cannot be read";
-    g_test_entrances.push_back(e);
-    content_maps_set_entrances(g_test_entrances);
+    content_maps_add_entrance(e);  /* beside the folders' entrances */
     char b[32];
     std::snprintf(b, sizeof b, " ok hash %08x", e.host_hash);
     return b;
@@ -1249,6 +1253,11 @@ void slot_queue_run() {
         }
         if (!key.compare(0, 13, "map entrance ")) {  /* the `content map entrance` verb (test builds) */
             out += key + map_entrance_test(key.substr(13)) + "\n";
+            continue;
+        }
+        if (!key.compare(0, 9, "map bind ")) {  /* the `content map bind` verb (test builds) */
+            const int v = content_map_bind(key.substr(9), &why);
+            out += key + (v >= 0 ? " -> " + std::to_string(v) : " refused: " + why) + "\n";
             continue;
         }
 #endif
@@ -1706,17 +1715,22 @@ int content_command(const char* args, char* reply, int cap) {
             std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
             return 0;
         }
-        if (verb == "map") {  /* `map entrance ...` (test builds only): queued like a bind, logged likewise */
+        if (verb == "map") {  /* `map entrance ...`, `map bind <key>` (test builds only): queued like a bind, logged
+                                 likewise; `map rows`: the pool now (content_maps.h) */
             std::string what, rest;
             in >> what;
             std::getline(in >> std::ws, rest);
-            if (what != "entrance" || rest.empty()) {
-                std::snprintf(reply, (size_t)cap, "usage: map entrance <host row> <slot> <row,col;...> <target row> "
-                              "<target exit> [<back x> <back z> <facing>] [hash=<hex>]\n");
+            if (what == "rows" && rest.empty()) {
+                std::snprintf(reply, (size_t)cap, "%s", content_map_rows_text().c_str());
+                return 0;
+            }
+            if ((what != "entrance" && what != "bind") || rest.empty()) {
+                std::snprintf(reply, (size_t)cap, "usage: map rows | map bind <key> | map entrance <host row> <slot> "
+                              "<row,col;...> <target row> <target exit> [<back x> <back z> <facing>] [hash=<hex>]\n");
                 return 0;
             }
             std::lock_guard<std::mutex> slot_lock(g_slot_mu);
-            g_slot_queue.push_back("map entrance " + rest);
+            g_slot_queue.push_back("map " + what + " " + rest);
             std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
             return 0;
         }
@@ -1802,7 +1816,7 @@ int content_command(const char* args, char* reply, int cap) {
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
                   "save converted"
 #ifdef DW_TEST_HOOKS
-                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map entrance ... (test builds)"
+                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map rows | map bind <key> | map entrance ... (test builds)"
 #endif
                   "\n";
         }

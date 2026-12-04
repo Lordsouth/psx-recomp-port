@@ -687,17 +687,34 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
                std::vector<ContentProblem>& problems) {
     const std::string path = dir + "map.toml";
     const auto bad = [&](const std::string& field, const std::string& m) { problems.push_back({p.folder, path, field, m}); };
+    std::vector<uint8_t> built[2];  /* screen.map, screen.tfs */
+    bool have[2] = {false, false};  /* each read: present and in size */
     for (const char* f : {"screen.map", "screen.tfs", "script.txt"}) {
         if (!p.files.count(dir + f)) {
             problems.push_back({p.folder, dir + f, "", std::string("missing: a map folder needs a ") + f});
             continue;
         }
         std::error_code ec;
-        const uintmax_t size = fs::file_size(fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir + f), ec);
-        if (!ec && std::strcmp(f, "script.txt") && size > MAP_FILE_MAX)
+        const fs::path at = fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir + f);
+        const uintmax_t size = fs::file_size(at, ec);
+        if (ec || !std::strcmp(f, "script.txt")) continue;
+        if (size > MAP_FILE_MAX) {
             problems.push_back({p.folder, dir + f, "", std::to_string(size) + " bytes: the game reads it into a " +
                                                            std::to_string(MAP_FILE_MAX) + " byte buffer (0x78800)"});
+            continue;
+        }
+        std::ifstream in(at, std::ios::binary);
+        built[f[7] == 't'].assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        have[f[7] == 't'] = true;
     }
+    /* What the game reads of them (content_map_shape): a file that is not a built MAP or TFS is never served. */
+    MapShape shape;
+    std::string why;
+    if (have[0] && !(why = content_map_shape(built[0].data(), built[0].size(), &shape)).empty())
+        problems.push_back({p.folder, dir + "screen.map", "", "not a built MAP: " + why});
+    else if (have[0] && have[1] &&
+             !(why = content_tfs_problem(built[1].data(), built[1].size(), shape.tiles)).empty())
+        problems.push_back({p.folder, dir + "screen.tfs", "", "not this MAP's built TFS: " + why});
     const auto list = [&](const char* k) -> const ContentValue::array_type& {
         static const ContentValue::array_type none;
         const ContentValue* v = get(data, k);
@@ -788,17 +805,45 @@ void refuse_entrance_conflicts(std::vector<ContentEntry>& found, std::vector<Con
 }
 
 /* Every map's script.txt compiled (content_mapscript.h), now that every folder's arrivals are known: a script that does not
- * compile refuses its folder, with the line. A pack screen's `warp` names an arrival of that screen, from any pack. The
- * game compiles the script again to serve it. */
-void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* stock, std::vector<ContentProblem>& problems) {
+ * compile refuses its folder, with the line. A pack screen's `warp` names an arrival of that screen, from any pack, and
+ * so must an [[exit]] to another pack's screen. The pack keys a script names (its items and warps), compiled here with
+ * placeholder values, go to stage 4 in *script_refs as references of their folder ("script.txt", key): a key that does
+ * not resolve, or names a folder refused, refuses the folder there, so the game never serves a script naming one. The
+ * game compiles the script again to serve it, with the values bound then. */
+void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* stock, std::vector<ContentProblem>& problems,
+                        std::map<std::string, std::vector<std::pair<std::string, std::string>>>* script_refs) {
     std::map<std::string, std::vector<std::string>> arrivals;
     for (const ContentEntry& e : found)
         if (!std::strcmp(e.type->type, "map")) arrivals[e.key] = content_map_arrivals(e);
-    const MapKeyResolver keys = content_mapscript_offline(stock, &arrivals);
+    const MapKeyResolver offline = content_mapscript_offline(stock, &arrivals);
+    std::vector<std::pair<std::string, std::string>>* named = nullptr;  /* the folder being compiled's pack keys */
+    MapKeyResolver keys = offline;
+    const auto pack = [](const std::string& key) { return key.compare(0, 6, "stock:") != 0; };
+    keys.item = [&](const std::string& key) {
+        if (pack(key) && named) named->push_back({"script.txt", key});
+        return offline.item(key);
+    };
+    keys.map_row = [&](const std::string& key) {
+        if (pack(key) && named) named->push_back({"script.txt", key});
+        return offline.map_row(key);
+    };
     found.erase(std::remove_if(found.begin(), found.end(),
                                [&](const ContentEntry& e) {
                                    if (std::strcmp(e.type->type, "map")) return false;
                                    ContentProblem p = entry_problem(e, "", "");
+                                   const ContentValue* exits = get(e.data, "exit");
+                                   for (size_t i = 0; exits && i < exits->as_array().size(); ++i) {
+                                       const ContentValue& x = exits->as_array()[i];
+                                       const std::string to = get(x, "to")->as_string().str,
+                                                         name = get(x, "arrival")->as_string().str;
+                                       const auto it = arrivals.find(to);
+                                       if (to == e.key || it == arrivals.end() ||
+                                           std::count(it->second.begin(), it->second.end(), name))
+                                           continue;  /* its own screen: check_map; an unknown key: stage 4 */
+                                       problems.push_back(entry_problem(e, "exit[" + std::to_string(i) + "].arrival",
+                                                                        quoted(name) + " is not an arrival of " + to));
+                                       return true;
+                                   }
                                    p.path = p.path.substr(0, p.path.rfind('/') + 1) + "script.txt";
                                    std::ifstream in(fs::u8path(content_map_files(e).script_path), std::ios::binary);
                                    if (!in) {
@@ -809,7 +854,10 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                    const std::string src((std::istreambuf_iterator<char>(in)),
                                                          std::istreambuf_iterator<char>());
                                    MapScriptOut compiled;
-                                   if (content_mapscript_compile(src, "", keys, &compiled, &p.message)) return false;
+                                   named = &(*script_refs)[e.key];
+                                   const bool ok = content_mapscript_compile(src, "", keys, &compiled, &p.message);
+                                   named = nullptr;
+                                   if (ok) return false;
                                    problems.push_back(p);
                                    return true;
                                }),
@@ -1066,7 +1114,8 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
     }
 
     refuse_entrance_conflicts(found, problems);
-    refuse_bad_scripts(found, stock, problems);
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> script_refs;  /* map key -> its script's */
+    refuse_bad_scripts(found, stock, problems, &script_refs);
 
     /* Stage 4, keys: a key that does not resolve refuses the folder holding it, and a refused folder's referrers are
      * checked again (a worklist over a reverse index: each reference is looked at a bounded number of times). */
@@ -1077,6 +1126,8 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
     std::deque<std::string> work;
     for (const auto& [key, e] : entries) {
         refs[key] = entry_refs(e);
+        if (const auto s = script_refs.find(key); s != script_refs.end())
+            refs[key].insert(refs[key].end(), s->second.begin(), s->second.end());
         bool bad = false;
         for (const auto& r : refs[key]) {
             referrers[r.second].push_back(key);
@@ -1092,7 +1143,12 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
         bool bad = false;
         for (const auto& [field, ref] : refs[key])
             if (!resolves(ref, entries)) {
-                problems.push_back(entry_problem(it->second, field, "unknown key " + quoted(ref)));
+                ContentProblem pr = entry_problem(it->second, field, "unknown key " + quoted(ref));
+                if (field == "script.txt") {  /* refuse_bad_scripts' references: the script names it */
+                    pr.path = pr.path.substr(0, pr.path.rfind('/') + 1) + field;
+                    pr.field.clear();
+                }
+                problems.push_back(pr);
                 bad = true;
             }
         if (!bad) continue;
@@ -1328,6 +1384,62 @@ std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry&
 MapFiles content_map_files(const ContentEntry& e) {
     const std::string dir = e.root + "/" + e.folder + "/";
     return {dir + "screen.map", dir + "screen.tfs", dir + "script.txt"};
+}
+
+std::string content_map_shape(const uint8_t* b, size_t n, MapShape* out) {
+    const auto word = [&](size_t at) { return (uint32_t)b[at] | b[at + 1] << 8 | b[at + 2] << 16 | (uint32_t)b[at + 3] << 24; };
+    const auto half = [&](size_t at) { return (int16_t)(b[at] | b[at + 1] << 8); };
+    *out = {};
+    if (n < 12) return std::to_string(n) + " bytes, too short for its header";
+    const uint32_t words = word(0) / 4;
+    /* setup, n8 + n4 TIMs, the object block when there is a TIM, entities, collision (docs/GAME.md 3.3) */
+    if (word(0) % 4 || words < 3 || words == 4 || words > 10 || words * 4 > n)
+        return "its header (" + std::to_string(word(0)) + ") is not 3 or 5-10 offsets";
+    std::vector<uint32_t> off(words);
+    for (uint32_t i = 0; i < words; ++i) {
+        off[i] = word(4 * i);
+        if (off[i] > n || (i && off[i] < off[i - 1]))
+            return "offset " + std::to_string(i) + " (" + std::to_string(off[i]) + ") is out of order or past its end";
+    }
+    for (uint32_t i = 1; i + 3 < words; ++i) {  /* the TIMs: 8bpp (pmode 1) first, then 4bpp (pmode 0) */
+        if (off[i] + 8 > n || word(off[i]) != 0x10) return "image " + std::to_string(i - 1) + " is not a TIM";
+        const uint32_t pmode = word(off[i] + 4) & 7;
+        if (pmode > 1 || (pmode == 1 && out->n4)) return "image " + std::to_string(i - 1) + " is not 8bpp then 4bpp";
+        ++(pmode ? out->n8 : out->n4);
+    }
+    if (out->n8 > 3 || out->n4 > 3) return "more than 3 images of one depth (MAP_ENTRIES' counts, docs/GAME.md 3.1)";
+    const uint32_t setup = off[0], end_setup = off[1];
+    if (end_setup - setup < 38 * 4) return "its setup block is short";
+    const int32_t w = (int32_t)word(setup + 36 * 4), h = (int32_t)word(setup + 37 * 4);
+    if (w < 1 || h < 1 || w > 11 || h > 8 || w * h > 35 || end_setup - setup < (38u + (uint32_t)(w * h)) * 4)
+        return "its tile grid " + std::to_string(w) + " x " + std::to_string(h) + " is not within 11 x 8, 35 tiles";
+    for (int32_t k = 0; k < w * h; ++k) out->tiles += (int32_t)word(setup + (38u + (uint32_t)k) * 4) != -1;
+    out->entities = off[words - 2];
+    out->collision = off[words - 1];
+    if (out->collision - out->entities < 122) return "its entity block is shorter than the warps and the record count";
+    if ((size_t)out->collision + 10000 > n) return "its collision block is shorter than 10000 bytes";
+    const int16_t count = half(out->entities + 120);
+    if (count < 0 || count > 8) return std::to_string(count) + " map-Digimon records, not 0-8";
+    for (uint32_t at = out->entities + 122, i = 0; i < (uint32_t)count; ++i) {
+        if (at + 84 > out->collision) return "record " + std::to_string(i) + " runs into the collision block";
+        const int16_t points = half(at + 0x42);
+        if (points < 0 || points > 8) return "record " + std::to_string(i) + " has " + std::to_string(points) + " waypoints";
+        out->record_types.push_back(half(at));
+        at += 84 + 6u * (uint32_t)points;
+        if (at > out->collision) return "record " + std::to_string(i) + " runs into the collision block";
+    }
+    return "";
+}
+
+std::string content_tfs_problem(const uint8_t* b, size_t n, uint32_t tiles) {
+    if (n < 8) return std::to_string(n) + " bytes, too short for its header";
+    const int16_t cluts = (int16_t)(b[4] | b[5] << 8);  /* truncated to i16 by setupMap */
+    const size_t want = 8 + 512 * (size_t)(cluts > 0 ? cluts : 0) + 16388 * (size_t)tiles;
+    if (cluts < 1 || cluts > 5) return std::to_string(cluts) + " palettes, not 1-5";
+    if (n < want)  /* more is read past (tools/gen_newmap.py's files carry a tail) */
+        return std::to_string(n) + " bytes, short of 8 + 512 x " + std::to_string(cluts) + " palettes + 16388 x " +
+               std::to_string(tiles) + " tiles = " + std::to_string(want) + " (docs/GAME.md 3.5)";
+    return "";
 }
 
 std::vector<std::string> content_map_arrivals(const ContentEntry& e) {
