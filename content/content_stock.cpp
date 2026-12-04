@@ -52,6 +52,12 @@ bool extent(ContentSectorReader read, void* ctx, uint32_t lba, uint32_t size, st
 }
 }  // namespace
 
+const std::vector<std::string>& content_stock_shops() {
+    static const std::vector<std::string> shops = {"market_manager", "betamon", "item_shop", "secret_numemon",
+                                                   "secret_mojyamon", "secret_mamemon", "secret_devimon"};
+    return shops;
+}
+
 void content_stock_build(const char* const* digimon, size_t n_digimon, const char* const* moves, size_t n_moves,
                          const char* const* items, size_t n_items, const char* const* models, size_t n_models,
                          StockCatalog* out) {
@@ -65,6 +71,8 @@ void content_stock_build(const char* const* digimon, size_t n_digimon, const cha
     for (const std::string& n : out->moves) out->keys.insert("stock:move/" + n);
     for (const std::string& n : out->items) out->keys.insert("stock:item/" + n);
     for (const std::string& n : out->models) out->keys.insert("stock:model/" + n);
+    out->shops = content_stock_shops();
+    for (const std::string& n : out->shops) out->keys.insert("stock:shop/" + n);
 }
 
 int content_mmd_move_slots(const uint8_t* mmd, size_t size) {

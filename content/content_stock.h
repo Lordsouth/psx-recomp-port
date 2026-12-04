@@ -14,6 +14,7 @@ struct StockCatalog {
     std::vector<std::string> moves;    /* key names by id: stock:move/<name> */
     std::vector<std::string> items;    /* key names by id: stock:item/<name> */
     std::vector<std::string> models;   /* stock:model/<name>, the MMD base names, sorted */
+    std::vector<std::string> shops;    /* stock:shop/<name>: port-defined, the same from a disc or the committed names */
     std::set<std::string> keys;        /* every stock key */
     /* From a disc only (empty from the committed names), for content_check's move-count check (docs/CONTENT.md,
      * "Moves and a borrowed model"): each models[i]'s file extent (lba, bytes), and each Digimon's model as an index
@@ -67,6 +68,8 @@ int content_mmd_object_count(const uint8_t* mmd, size_t size);
  * character outside a-z and 0-9 turned into '_'. A name already taken by a lower id, or an empty one, gets "_<id>".
  * digimon[id]: DIGIMON_DATA (0x8012CEB4) names; moves[id]: MOVE_NAMES (0x80126054); items[id]: ITEM_PARA (0x801269DC)
  * names; models: MMD base names. */
+/* The shops' key names (stock:shop/<name>), port-defined and fixed, in the appendix's order. */
+const std::vector<std::string>& content_stock_shops();
 void content_stock_build(const char* const* digimon, size_t n_digimon, const char* const* moves, size_t n_moves,
                          const char* const* items, size_t n_items,
                          const char* const* models, size_t n_models, StockCatalog* out);

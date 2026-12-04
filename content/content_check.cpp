@@ -317,6 +317,8 @@ static int stock_keys(const char* disc, const char* argv0) {
     key_table("move", st.moves);
     std::printf("\n### Items\n\n");
     key_table("item", st.items);
+    std::printf("\n### Shops\n\n| Key |\n|---|\n");
+    for (const std::string& n : st.shops) std::printf("| `stock:shop/%s` |\n", n.c_str());
     std::printf("\n### Models\n\n");
     for (size_t i = 0; i < st.models.size(); ++i)
         std::printf("`stock:model/%s`%s", st.models[i].c_str(),

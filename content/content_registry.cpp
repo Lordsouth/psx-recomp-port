@@ -582,6 +582,17 @@ void check_item(const ContentFields& f, const std::set<std::string>* here, bool 
                 problems.push_back({pack, path, prefix + s.substr(0, colon), s.substr(colon + 2)});
             }
         }
+    const ContentValue* sold_at = content_field(f, "sold_at");
+    const bool sold = sold_at && sold_at->is_array() && !sold_at->as_array().empty();
+    if (rules && sold && set_here("sold_at")) {
+        const std::vector<std::string>& shops = content_stock_shops();
+        for (size_t i = 0; i < sold_at->as_array().size(); ++i) {
+            const std::string& k = sold_at->as_array()[i].as_string().str;
+            if (k.compare(0, 11, "stock:shop/") || std::find(shops.begin(), shops.end(), k.substr(11)) == shops.end())
+                problems.push_back({pack, path, prefix + "sold_at[" + std::to_string(i) + "]",
+                                    "unknown shop key " + quoted(k)});
+        }
+    }
     if (!rules || problems.size() != before) return;
     const std::string use = text("use");
     const auto type = [&](size_t i) { return list[i].as_table().at("type").as_string().str; };
@@ -615,6 +626,16 @@ void check_item(const ContentFields& f, const std::set<std::string>* here, bool 
     }
     if (set_here("sort") && text("sort") == "food")
         warnings.push_back({pack, path, prefix + "sort", "sorted as misc: a pack item cannot be fishing bait"});
+    const auto number = [&](const char* k) {
+        const ContentValue* v = content_field(f, k);
+        return v && v->is_integer() ? v->as_integer() : 0;
+    };
+    if (sold && (set_here("price") || set_here("sold_at"))) {
+        if (number("price") == 0) warnings.push_back({pack, path, prefix + "price", "free in the shop"});
+        if (number("price") > 9999) warnings.push_back({pack, path, prefix + "price", "the shop prints 4 digits"});
+    }
+    if (set_here("merit_price") && number("merit_price") > 9999)
+        warnings.push_back({pack, path, prefix + "merit_price", "the shop prints 4 digits"});
 }
 
 /* An [override."stock:item/<name>"]'s rules beyond check_item (stock is the catalog, may be nullptr): `use` may only
@@ -626,6 +647,9 @@ void check_stock_item(const std::string& key, const std::vector<ContentLeaf>& le
                       const std::string& pack, const std::string& where, std::vector<ContentProblem>& problems,
                       std::vector<ContentProblem>& warnings) {
     const size_t before = problems.size();
+    for (const ContentLeaf& l : leaves)
+        if (l.field == "sold_at") problems.push_back({pack, "pack.toml", where + ".sold_at", "pack items only"});
+    if (problems.size() != before) return;
     for (const ContentLeaf& l : leaves) {
         if (l.field != "use") continue;
         const std::string& use = l.value->as_string().str;
@@ -1068,6 +1092,20 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                                             "\".chart.icon", msg});
         else
             report->warnings.push_back(entry_problem(e, "chart.icon", msg));
+    }
+
+    /* More than 100 pack items on one shop key (the shop's list is 128 rows): said at the 101st item in key order */
+    std::map<std::string, size_t> on_shop;
+    for (const auto& [key, e] : entries) {
+        const ContentValue* sold = e.pack == "stock" || std::strcmp(e.type->type, "item") ? nullptr
+                                                                                         : content_field(content_fields(e), "sold_at");
+        if (!sold || !sold->is_array()) continue;
+        std::set<std::string> once;
+        for (const ContentValue& k : sold->as_array())
+            if (once.insert(k.as_string().str).second && ++on_shop[k.as_string().str] == 101)
+                report->warnings.push_back(entry_problem(
+                    e, "sold_at", "more than 100 pack items on " + k.as_string().str +
+                                      ": a shop lists at most 128 rows; the fullest stock shop has 19"));
     }
 
     for (const auto& [key, e] : entries)

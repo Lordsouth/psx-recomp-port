@@ -852,8 +852,21 @@ The name and the description are checked in pixels as well as bytes: the game's 
 96 px, an `i` is 4), and a longer text would run out of its box. The message says `97 px wide in the game's font; at
 most 96`. Text is UTF-8, converted by the rules under Text.
 
-`sold_at` is reserved: the shops get keys in Phase C, and until then a file naming it is refused (`sold_at: unknown
-key`).
+`sold_at` (optional) lists the shops that sell the item: 1 to 7 of the shop keys in the appendix, which match these
+shops:
+
+| Shop key | Matches |
+|---|---|
+| `stock:shop/market_manager` | the market manager's buy list |
+| `stock:shop/betamon` | Betamon's shops |
+| `stock:shop/item_shop` | the item shop |
+| `stock:shop/secret_numemon`, `secret_mojyamon`, `secret_mamemon`, `secret_devimon` | the four secret shops |
+
+It is for pack items only: an `[override]` of a stock item that names it is refused (`sold_at: pack items only`), and a
+key that is not one of the seven is refused (`sold_at[0]: unknown shop key 'stock:shop/x'`). Pack rows follow the stock
+rows in a shop's list. A sold item loads with a warning when its `price` is 0 (`free in the shop`) or above 9999, and any
+item when its `merit_price` is above 9999 (`the shop prints 4 digits`), and when more than 100 pack items name one shop
+key (`a shop lists at most 128 rows; the fullest stock shop has 19`).
 
 **Effects** (effect vocabulary 1). Each `[[effect]]` table has a `type` and that type's fields; a field left out is 0,
 or false, unless the table gives another default. The game runs them in file order on the partner.
@@ -1797,6 +1810,18 @@ the voice the game gives it.
 | 125 | `stock:item/giga_hand` |
 | 126 | `stock:item/noble_mane` |
 | 127 | `stock:item/metalbanana` |
+
+### Shops
+
+| Key |
+|---|
+| `stock:shop/market_manager` |
+| `stock:shop/betamon` |
+| `stock:shop/item_shop` |
+| `stock:shop/secret_numemon` |
+| `stock:shop/secret_mojyamon` |
+| `stock:shop/secret_mamemon` |
+| `stock:shop/secret_devimon` |
 
 ### Models
 
