@@ -1727,7 +1727,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   - `addFileReadRequestPath` (0x800E3938): `loadMMDAsync`'s model (the evolution scene and the egg); its size comes
     from `lookupFileSize`, and `applyMMD` copies it into the partner buffer, so `applyMMD` reads nothing itself (its
     NPC branch reads `.TMD`/`.MTN` files, but both callers pass 3).
-  Each declines anything but a bound slot species' file, so stock reads take the stock path untouched:
+  Each declines anything but a bound slot species' file, so stock reads take the stock path untouched, with one
+  exception: `readFile` also wraps the MAP read of a stock screen an entrance names (call-original, then the entrance
+  patch; `content/content_maps.h`, GAME.md 3.2):
   - a model path `CHDAT\MMD<v/30>\<name>.MMD` is a slot's only when its folder digit is 6-8 (types 180-254; stock gives
     0-5) and `<name>` is the name row of a bound value in that range;
   - a texture read is a slot's only when the file is `ALLTIM.TIM`, 9 sectors at a multiple of 9 whose quotient is a

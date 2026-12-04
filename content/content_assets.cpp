@@ -246,12 +246,19 @@ int ov_read_file(struct CPUState* cpu) {
         const std::string p = guest_str(path, 48);
         if (psx_mod_disc_file_extent(p.c_str(), &lba, &size) && size)
             content_maps_patch_host(path, buffer, size, &log);
-        else
+        else {
+            psx_mod_counter_add("content.map.entrance_refused", 1);
             log = "ERROR: " + p + ": no size on the disc; its entrances are not applied\n";
+        }
         for (size_t at = 0, nl; (nl = log.find('\n', at)) != std::string::npos; at = nl + 1)
             log_line(log.substr(at, nl - at));
         DW_HOOK_COUNT("content.map.host_read");
-    } catch (...) {
+    } catch (...) {  /* the host loads as read */
+        psx_mod_counter_add("content.map.entrance_refused", 1);
+        try {
+            log_line("ERROR: a host MAP read's entrances failed while being applied; the host loads as read");
+        } catch (...) {
+        }
     }
     return 1;  /* the original ran: never run it twice */
 }

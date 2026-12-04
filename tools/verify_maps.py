@@ -10,8 +10,9 @@ verb `content map entrance <host row> <slot> <row,col;...> <target row> <target 
                   loadMapEntities), the slot and the cells are in MAP_WARPS and the collision grid, walking into the
                   cells reaches row 1, and the game's own warp back by exit 4 lands at the back position again.
   entrance_skip   the same entrance through the loads that could skip the MAP read: a battle on MAYO03 (trigger 246
-                  set, so its Goburimon are placed) and the return to the field (no map load: the door still works), a Save Anywhere there and a CONTINUE in a new
-                  session (the entrance applied at that load, the door works). A write trace over SKIP_MAP_FILE_READ
+                  set, so its Goburimon are placed) and the return to the field (no map load: the door still works),
+                  a Save Anywhere there and a CONTINUE in a new session (the entrance applied at that load, the door
+                  works). A write trace over SKIP_MAP_FILE_READ
                   sees its every-load clear (loadMap's end) and never a nonzero write.
   entrance_guard  the verb with a wrong hash: the door is not there (slot 4 empty, the cells as stock) and the log has
                   the refusal line.
@@ -28,7 +29,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from dwgame import kept_state                                        # noqa: E402
-from field_drive import TAMER, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP   # noqa: E402
+from field_drive import TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP   # noqa: E402
 from verify_content import Run, PKG, save_anywhere                   # noqa: E402
 
 ROOT = os.path.dirname(HERE)
@@ -89,14 +90,29 @@ def at_back(r, label):
                    "%s: the tamer stands on MAYO03 at the back position (%s, row %d)" % (label, p, r.f.screen()))
 
 
+def south_vec(r):
+    """One second south (pad DOWN is -z on MAYO03), clear of the door; then the pad-to-world vectors, measured there
+    once a session: calibration's four 0.35 s steps include one north (about 350 units), so they must never start near
+    the door. The camera is fixed on this screen, so the vectors hold anywhere on it. During a fight: the stored ones,
+    or pad UP/DOWN alone, and nothing is measured."""
+    f = r.f
+    f.walk(DOWN, 1)
+    if getattr(r, "vec", None) is not None or f.gstate() in BATTLE:
+        return getattr(r, "vec", None) or {DOWN: (0, -1), UP: (0, 1)}
+    vec = f.calibrate()
+    if f.gstate() not in BATTLE and f.screen() == HOST:    # a fight mid-calibration measures nothing: not kept
+        r.vec = vec
+    return vec
+
+
 def walk_in(r, label):
-    """From the back position, north (+z) into the cells, the partner following. A Goburimon that catches the tamer on
-    the way is beaten first (win_battle), then the walk starts again."""
+    """From south of the door to the back position, then north (+z) into the cells, the partner following. A Goburimon
+    that catches the tamer on the way is beaten first (win_battle), then the walk starts again."""
     g, f = r.g, r.f
     for _ in range(3):
         if f.gstate() in BATTLE:
             win_battle(r)
-        vec = f.calibrate()
+        vec = south_vec(r)
         north = max(vec, key=lambda d: vec[d][1])
         f.go((BACK[0], BACK[1]), lambda: f.near(BACK[0], BACK[1], 80) or f.screen() != HOST or f.gstate() in BATTLE,
              limit=40, vec=vec)
@@ -137,8 +153,6 @@ def entrance_probe(a):
         check(counter(r, "content.map.entrance_applied") >= 1, "the entrance was applied at the MAYO03 load")
         at_back(r, "arriving by exit %d" % SLOT)
         door_in_place(r, "on MAYO03")
-        npcs = [(s, n["type"], n["on_map"]) for s, n in ((s, f.npc(s)) for s in range(8)) if n]
-        print("MEASURE MAYO03 NPC slots (slot, type, on map): %s" % npcs, flush=True)
         r.shot("probe_back")
         if walk_in(r, "first visit"):
             g.warp(HOST, SLOT)                         # the game's own door code, by the entrance's exit
@@ -167,7 +181,7 @@ def skip_writes(g):
 def battle_here(r):
     """Walk into a Goburimon on this screen; win (each enemy on 1 HP, the partner topped up). False if none."""
     g, f = r.g, r.f
-    f.walk(DOWN, 1)                  # south, clear of the door: the walker's calibration steps north 350 units first
+    vec = south_vec(r)
     end = time.time() + 120
     while time.time() < end and f.gstate() not in BATTLE:
         npcs = [n for n in map(f.npc, range(8)) if n and n["on_map"] and n["pos"] and n["type"] == 80]
@@ -177,7 +191,9 @@ def battle_here(r):
                                                  range(8)) if n]), flush=True)
             return False
         e = npcs[0]["pos"]
-        f.go((e[0], e[2]), lambda: f.gstate() in BATTLE, limit=20)
+        f.go((e[0], e[2]), lambda: f.gstate() in BATTLE or f.screen() != HOST, limit=20, vec=vec)
+        if f.screen() != HOST:
+            break
     if not r.check(f.gstate() in BATTLE, "a battle started on MAYO03"):
         return False
     return win_battle(r)
