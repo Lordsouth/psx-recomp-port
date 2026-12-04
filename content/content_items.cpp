@@ -28,6 +28,8 @@
 #define FN_ITEM_KEEPER_FILL 0x80107444u
 #define FN_SET_ITEM_TEXTURE 0x800E5DFCu
 #define FN_GS_DRAW_OT 0x80098808u
+/* partnerWillRefuseItem (src/main/partner_impl.c:1431), the field feed's accept test */
+#define FN_REFUSE_ITEM 0x800A72B0u
 
 namespace {
 constexpr uint32_t A = CONTENT_ARENA_BASE;
@@ -48,10 +50,16 @@ constexpr uint32_t GAME_STATE = 0x80134F0Au, ENTITY_TABLE = 0x8012F344u;
 constexpr uint32_t PARTNER = 0x801557A8u, BASE_OFF = PARTNER + 0x38, BASE_HP = PARTNER + 0x48, BASE_MP = PARTNER + 0x4A,
                    CUR_HP = PARTNER + 0x4C, CUR_MP = PARTNER + 0x4E;
 constexpr uint32_t PARA = 0x80138460u, AREA_TIMER = PARA + 0x34, SICK_TIMER = PARA + 0x36, INJURY_TIMER = PARA + 0x38;
+/* PARTNER_PARA's food fields (i16) and the partner's RAISE_DATA row (28 B: energyCap u8 +8, energyThreshold u8 +9),
+ * read from the arena, where dw.core moves the game's reads. PARTNER_ANIMATION (i8) is written with startAnimation. */
+constexpr uint32_t POOP = PARA + 0x18, TIRED = PARA + 0x22, DISCIPLINE = PARA + 0x28, HAPPINESS = PARA + 0x2A,
+                   ENERGY = PARA + 0x3C, STARVATION = PARA + 0x40, WEIGHT = PARA + 0x42, LIFETIME = PARA + 0x48,
+                   TRAIN_BOOST = PARA + 0x4C;
+constexpr uint32_t PARTNER_ANIMATION = 0x80134E2Cu;
 /* The guest functions the stock handlers call (decomp config/us/symbols*.txt); the BTL_ two live in the battle
  * overlay window, so only with GAME_STATE 1. */
 constexpr uint32_t ADD_HEALING_PARTICLE = 0x800C1560u, ADD_ENTITY_TEXT = 0x800DF868u, START_ANIMATION = 0x800C1A04u,
-                   BTL_HEAL_STATUS = 0x8005ED08u, BTL_REMOVE_DEATH_COUNTDOWN = 0x80062874u;
+                   SET_FOOD_TIMER = 0x800A4A08u, BTL_HEAL_STATUS = 0x8005ED08u, BTL_REMOVE_DEATH_COUNTDOWN = 0x80062874u;
 
 void copy(uint32_t dst, uint32_t src, uint32_t n) {
     for (uint32_t i = 0; i < n; ++i) psx_mod_write_byte(dst + i, psx_mod_read_byte(src + i));
@@ -72,6 +80,7 @@ std::vector<const ContentEntry*> g_entries;  /* pack items in key order: entry_i
 SlotTable g_items;
 bool g_ready;                                /* g_items holds this activation's entries */
 std::set<std::string> g_used_logged;         /* item_use's message, once a key (host side: a log, not game state) */
+std::set<std::string> g_refuse_logged;       /* item_refuse's message, once a key a map (host side, as above) */
 
 uint32_t entry_index_of(const std::string& key) {
     const auto it = std::lower_bound(g_entries.begin(), g_entries.end(), key,
@@ -184,6 +193,21 @@ int ov_item_use(struct CPUState* cpu) {
     const std::string key = e ? e->key : "unbound item value " + std::to_string(id);
     if (g_used_logged.insert(key).second) plan_log("used " + key);
     if (e) content_effects_run(cpu, *e, (int8_t)psx_mod_read_byte(GAME_STATE) == 1);
+    return 1;
+}
+
+/* partnerWillRefuseItem() (src/main/partner_impl.c:1431-1495; 1 refuses: the head shake, the item stays in the bag
+ * and its handler never runs): the original first, so stock ids and the RNG draws are unchanged, then a pack item it
+ * accepted (an id >= 128 passes every stock test) gets the pack rule, content_items_refuse. */
+int ov_item_refuse(struct CPUState* cpu) {
+    func_override_call_original(cpu);
+    const uint32_t id = psx_mod_read_word(TAMER_ITEM + 8);
+    if (cpu->gpr[2] != 0 || id < CONTENT_N_ITEM_STOCK || id > 254) return 1;
+    std::string why;
+    if (!content_items_refuse((uint8_t)id, &why)) return 1;
+    cpu->gpr[2] = 1;
+    const std::string key = content_items_entry((uint8_t)id)->key;
+    if (g_refuse_logged.insert(key).second) plan_log("refused " + key + ": " + why);
     return 1;
 }
 
@@ -350,7 +374,64 @@ void add_limit(uint32_t at, int32_t amount, int32_t limit) {
     const int32_t v = (int16_t)psx_mod_read_half(at) + amount;
     psx_mod_write_half(at, (uint16_t)(v > limit ? limit : v));
 }
+
+int32_t half(uint32_t at) { return (int16_t)psx_mod_read_half(at); }
+void put(uint32_t at, int32_t v) { psx_mod_write_half(at, (uint16_t)v); }
+uint32_t raise_row() { return A + CONTENT_OFF_RAISE + psx_mod_read_word(PARTNER) * CONTENT_STRIDE_RAISE; }
+
+/* handleFood's epilogue (src/main/item.c:2905-2927) with a pack food's values: addEnergy (capped at energyCap),
+ * reduceTiredness (here a delta: + tires, floored at 0), addHappiness and addDiscipline (capped at 100, no floor),
+ * addWeight (1-99), decreasePoopLevel, setTrainingBoost(0, 0, 0) (a running boost cancelled) and the lifetime. No
+ * favourite-food bonus (a pack item is never one until Phase C) and no sickness roll. */
+void food(const ItemEffect& x) {
+    put(ENERGY, std::min<int32_t>(half(ENERGY) + x.energy, psx_mod_read_byte(raise_row() + 8)));
+    put(TIRED, std::max(half(TIRED) + x.tiredness, 0));
+    put(HAPPINESS, std::min(half(HAPPINESS) + x.happiness, 100));
+    put(DISCIPLINE, std::min(half(DISCIPLINE) + x.discipline, 100));
+    put(WEIGHT, std::clamp(half(WEIGHT) + x.weight, 1, 99));
+    put(POOP, half(POOP) - 1);
+    for (uint32_t i = 0; i < 3; ++i) put(TRAIN_BOOST + 2 * i, 0);
+    put(LIFETIME, half(LIFETIME) + x.lifetime);
+}
+
+/* partnerHandleFoodFeed (src/main/partner_impl.c:1615-1654), which returns early for an id >= 128 when the stock call
+ * after the handler makes it, so this is its only run. Hungry: at the energy threshold, happiness +5, discipline +1,
+ * the hungry bit cleared, setFoodTimer and starvation 0, and animation 0xB. Fed while full: happiness -3, discipline -2.
+ * No clamps (tickConditionBoundaries clamps). */
+void hunger(Guest& g, int32_t partner) {
+    const uint32_t type = psx_mod_read_word(PARTNER);
+    const bool sated = half(ENERGY) >= psx_mod_read_byte(raise_row() + 9);
+    const uint32_t c = psx_mod_read_word(PARA);
+    if (!(c & 4)) {
+        put(HAPPINESS, half(HAPPINESS) - 3);
+        put(DISCIPLINE, half(DISCIPLINE) - 2);
+        return;
+    }
+    if (!sated) return;
+    put(HAPPINESS, half(HAPPINESS) + 5);
+    put(DISCIPLINE, half(DISCIPLINE) + 1);
+    psx_mod_write_word(PARA, c & ~4u);
+    g.call(SET_FOOD_TIMER, {(int32_t)type});
+    put(STARVATION, 0);
+    psx_mod_write_byte(PARTNER_ANIMATION, 0xB);
+    g.call(START_ANIMATION, {partner, 0xB});
+}
 }  // namespace
+
+bool content_items_refuse(uint8_t v, std::string* why) {
+    const ContentEntry* e = content_items_entry(v);
+    if (!e) return false;  /* unbound: the use override claims it and does nothing */
+    std::vector<ItemEffect> fx;
+    try {
+        fx = content_item_effects(*e);
+    } catch (const std::exception&) {
+        return false;  /* the use override logs it */
+    }
+    for (const ItemEffect& x : fx)
+        if (x.type == EffectType::Food && x.refuse_when_full && !(psx_mod_read_word(PARA) & 4))
+            return *why = "the partner is full (refuse_when_full)", true;
+    return false;
+}
 
 /* The stock handlers' work (recon 1; src/main/item.c) on the partner, effect by effect in file order. In battle stat,
  * food and evolve do nothing, and the floating numbers and BTL_ calls run only there. */
@@ -365,6 +446,8 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
     Guest g(cpu);
     const int32_t partner = (int32_t)psx_mod_read_word(ENTITY_TABLE + 4);
     const auto text = [&](int32_t value, int icon) { g.call(ADD_ENTITY_TEXT, {partner, 0, 0xB, value, icon}); };
+    bool fed = false;  /* a food effect with hunger: partnerHandleFoodFeed's work once, after them all, as the stock
+                          call follows the handler (two such effects get one hunger test, on their summed energy) */
     for (size_t n = 0; n < fx.size(); ++n) {
         const ItemEffect& x = fx[n];
         const bool alive = psx_mod_read_half(CUR_HP) != 0;
@@ -407,7 +490,11 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
             if (x.mp_max) add_limit(BASE_MP, x.mp_max, 9999);
             break;
         }
-        case EffectType::Food:    /* Task 3 */
+        case EffectType::Food:  /* handleFood's epilogue */
+            if (battle) break;
+            food(x);
+            fed |= x.hunger;
+            break;
         case EffectType::Evolve:  /* Task 4 */
             break;
         case EffectType::SetVar: {
@@ -427,6 +514,7 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
         }
         }
     }
+    if (fed) hunger(g, partner);
 }
 
 void content_items_fill() {
@@ -460,6 +548,7 @@ void content_items_activate(const StockCatalog*, const ContentRegistry* reg) {
     g_entries.clear();
     g_items.entries.clear();
     g_used_logged.clear();
+    g_refuse_logged.clear();
     g_reg = reg;
     g_icons.clear();
     g_icon_logged.clear();
@@ -472,6 +561,7 @@ void content_items_activate(const StockCatalog*, const ContentRegistry* reg) {
 }
 
 void content_items_map_loaded() {
+    g_refuse_logged.clear();
     if (g_ready)
         for (const std::string& l : slot_sweep(g_items)) plan_log(l);
 }
@@ -589,6 +679,9 @@ PSX_MOD_CONSTRUCTOR(content_items_register) {
     static const uint32_t g_keeper[] = {0x8F82948Cu, 0x3C018014u, 0x24440054u, 0x8F82943Cu};
     psx_mod_register_function_override("dw.content:item_use", CONTENT_ITEM_HANDLER, ov_item_use, g_use, 4, 0);
     psx_mod_register_function_override("dw.content:item_keeper", FN_ITEM_KEEPER_FILL, ov_item_keeper, g_keeper, 4,
+                                       FO_CREDIT_SELF);
+    static const uint32_t g_refuse[] = {0x27BDFFD8u, 0xAFBF0024u, 0x3C018014u, 0xAFB40020u};
+    psx_mod_register_function_override("dw.content:item_refuse", FN_REFUSE_ITEM, ov_item_refuse, g_refuse, 4,
                                        FO_CREDIT_SELF);
     static const uint32_t g_icon[] = {0x27BDFFD8u, 0xAFBF0020u, 0xAFB1001Cu, 0xAFB00018u};
     static const uint32_t g_draw_ot[] = {0x27BDFFE8u, 0xAFBF0010u, 0x8C840010u, 0x0C0252B3u};

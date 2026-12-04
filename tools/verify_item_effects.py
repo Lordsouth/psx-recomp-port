@@ -20,6 +20,14 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
            dw.xvar set, the set_var is refused (logged, content.item.effect_failed +1) and the heal still applies (HP
            +300), the elixir used. Then a token used in the field and one thrown in battle make
            `content var get dw.test tokens_used` 2.
+  food     A throwaway pack dw.xbun overrides the bun to use "both". Hungry, energy at the threshold - 1: the snack
+           clears the hungry bit and runs setFoodTimer, happiness +5 +5, discipline -1 +1, weight +2, tiredness -5,
+           lifetime +1, poopLevel -1, the training boost cancelled, animation 0xB. Full: the snack (refuse_when_full)
+           is refused (head shake, kept, nothing changed, logged once); the bun is eaten with happiness -3 and
+           discipline -2 once; a stock Giant Meat the same, the stock way. In battle the thrown bun changes nothing but its
+           count. Each feed's changes are read across the two samples its boost flag goes 0x29 -> 0 in.
+  refuse   At discipline 0 a stock Small Recovery is refused in 14-20 of 20 tries (the stock roll); a pack tonic in
+           none. A full partner refuses the snack twice on one map: one `refused` line.
 
   python tools/verify_item_effects.py heal --build <abs build> --seed C:/Users/boura/hdb-world --port 7890
 """
@@ -45,6 +53,10 @@ COUNTDOWN_TIMER = 0x80073E78 + 0x26       # BTL_DEATH_COUNTDOWN.data.timer (GsSP
 STATS_GAINS = 0x8013D468                  # i16[6]: hp, mp, off, def, speed, brains, added after a win
 INITIAL_COMBAT_STATS = 0x8013D610         # i16[6] per fighter, the partner's first: copied at BTL_setup
 DEAD = 0x8000                             # FighterData.flags: 0 poisoned, 15 dead
+SHAKES = (0x0D, 0x19)                     # partnerTickFeedItem's refusal animations (partner.c:425-515, tamer.c:1648)
+ITEM_SCOLD_FLAG = 0x80134C59              # u8: 1 after a discipline refusal, 2 after the scold (the next item taken)
+CURRENT_FRAME = 0x80134F08                # u16: the field frame counter the partner's ticks test (% 200, % 1200)
+SM_RECOVERY, GIANT_MEAT = 0x00, 0x27      # stock item ids (Meat, 0x26, is the seed partner's favourite food)
 
 
 def key(name):
@@ -117,11 +129,13 @@ def close_battle_box(r):
         press(r.g, "triangle", 20)
 
 
-def use(r, slot, battle, watch=None, frames=900):
+def use(r, slot, battle, watch=None, frames=900, refusable=False):
     """Bag `slot` used through the item box (verify_items.use_slot0's checked presses, no stat written), the bag or
     the battle's item box already open. False: Use was not taken (the item box stayed up; it is closed again).
     True: then stepped a frame at a time, watch() each frame, until the stack changed and he is idle again (the
-    tamer in the field; in battle the item gone from his hand), and 20 frames more."""
+    tamer in the field; in battle the item gone from his hand), and 20 frames more. `refusable` (field): a head shake
+    (partner animation 13, or 0x19 after a refusal not yet scolded; tamer.c:1648) ends it too, the stack unchanged;
+    r.shook says whether one was seen."""
     g, f = r.g, r.f
     amount = lambda: f.bag()[30 + slot]
     before = amount()
@@ -140,13 +154,15 @@ def use(r, slot, battle, watch=None, frames=900):
         else:
             close_bag(f)
         return False
-    settle = 0
+    settle, r.shook = 0, False
     for _ in range(frames):
         g.advance(1)
         if watch:
             watch()
+        if refusable and g.d.read(PARTNER_ANIM, 1)[0] in SHAKES:
+            r.shook = True
         idle = (g.d.read(TAMER_ITEM + 8, 1)[0] == 0xFF) if battle else g.tamer_state == 0
-        settle = settle + 1 if idle and amount() != before else 0
+        settle = settle + 1 if idle and (amount() != before or r.shook) else 0
         if settle > 20:
             break
     if not battle:
@@ -446,7 +462,230 @@ def set_var_mode(a):
     return finish(r, "set_var")
 
 
-MODES = {"gate": gate, "heal": heal, "cure": cure, "revive": revive, "stat": stat, "set_var": set_var_mode}
+# ---- food and refusal (Task 3) -----------------------------------------------------------------------------------
+
+# PARTNER_PARA fields (include/dw/params.h): {name: (offset, format)}
+PF = {"cond": (0x00, "<I"), "poop": (0x18, "<h"), "tired": (0x22, "<h"), "disc": (0x28, "<h"), "happy": (0x2A, "<h"),
+      "hunger_hour": (0x3A, "<h"), "energy": (0x3C, "<h"), "food": (0x3E, "<h"), "starve": (0x40, "<h"),
+      "weight": (0x42, "<h"), "life": (0x48, "<h"), "boost": (0x4C, "<3h")}
+
+
+def para(g):
+    b = g.d.read(PARA, 0x54)
+    out = {k: struct.unpack_from(f, b, o) for k, (o, f) in PF.items()}
+    return {k: v if len(v) > 1 else v[0] for k, v in out.items()}
+
+
+def put_para(g, **kw):
+    for k, v in kw.items():
+        o, f = PF[k]
+        g.d.write_bytes(struct.pack(f, *(v if isinstance(v, tuple) else (v,))), PARA + o)
+
+
+def raise_row(g):
+    """The partner's RAISE_DATA row in the arena (dw.core moves the game's reads there): energyCap +8,
+    energyThreshold +9, favoriteFood +0x11."""
+    b = g.d.read(ARENA + L["CONTENT_OFF_RAISE"] + L["CONTENT_STRIDE_RAISE"] * g.partner_type, 28)
+    return {"cap": b[8], "threshold": b[9], "favorite": b[0x11]}
+
+
+def prep(g, hungry, energy):
+    """Mid-range values every food change shows in (discipline 0 would clamp a -2 away; tickConditionBoundaries),
+    a training boost running, sleepy clear; hungry: bit 4 with the starvation timer far from 0 and foodLevel 0; full:
+    bit 4 clear and foodLevel far from 0. The food timer's two fields hold sentinels setFoodTimer overwrites."""
+    c = struct.unpack("<I", g.d.read(PARA, 4))[0] & ~0x05
+    put_para(g, cond=c | (4 if hungry else 0), poop=100, tired=20, disc=50, happy=50, hunger_hour=99, energy=energy,
+             food=0 if hungry else 500, starve=180 if hungry else 0, weight=20, life=100, boost=(0x29, 12, 6000))
+
+
+def feed(r, slot):
+    """Bag `slot` fed in the field (refusable). -> [(stack, para, partner animation, CURRENT_FRAME)] a sample each
+    step, the first before the bag opens; None when the bag does not open. The game runs on while it is sampled
+    (Game.advance only waits), so one sample's reads may straddle a frame."""
+    g, f = r.g, r.f
+    frames = []
+
+    def watch():
+        frames.append((f.bag()[30 + slot], para(g), g.d.read(PARTNER_ANIM, 1)[0],
+                       struct.unpack("<H", g.d.read(CURRENT_FRAME, 2))[0]))
+    watch()
+    if not goto_bag(f):
+        return None
+    use(r, slot, False, watch, refusable=True)
+    return frames
+
+
+def eaten(frames):
+    """-> (PARTNER_PARA in the last sample before the feed, in the first after it, animations from then on, whether a
+    200-frame tick boundary lies between the two), or None (the stack never dropped, or no feed seen). The handler
+    and partnerHandleFoodFeed run in one frame (partnerTickFeedItem sub-state 6), and every food zeroes the training
+    boost prep() starts (flag 0x29), so the first sample with the flag 0 is the first after the feed: one PARTNER_PARA
+    read, whatever the stack's read saw. Only a few frames lie between the two samples, so the ticks (poopLevel every
+    200 frames, energy and lifetime every 1200) almost never fall there; when one may have, it is reported."""
+    if frames[-1][0] >= frames[0][0]:
+        return None
+    for j in range(1, len(frames)):
+        if frames[j][1]["boost"][0] == 0 and frames[j - 1][1]["boost"][0] == 0x29:
+            f0, f1 = frames[j - 1][3], frames[j][3]
+            tick = f1 < f0 or any(n % 200 == 0 for n in range(f0 + 1, f1 + 1))
+            return frames[j - 1][1], frames[j][1], {a for _, _, a, _ in frames[j:]}, tick
+    return None
+
+
+def delta(before, at):
+    return {k: at[k] - before[k] for k in ("happy", "disc", "weight", "tired", "life", "poop", "energy")}
+
+
+def feed_check(r, e, want, label):
+    d = delta(e[0], e[1])
+    return r.check(d == want, "%s: changes %s (want %s)%s" % (
+        label, d, want, " -- a 200-frame tick boundary lies between the two samples" if e[3] else ""))
+
+
+def refused_lines(r, k):
+    log = open(r.log, encoding="utf-8", errors="replace").read()
+    return re.findall(r"dw\.content: refused %s: (.*)" % re.escape(k), log)
+
+
+def refused(r, frames, label):
+    """A refusal: the head shake, the stack kept, and no field changed on any frame (energy and lifetime, which time
+    only lowers, never rose; the boost's flag and value kept, its timer counting down on its own; poopLevel, which
+    time lowers every 200 frames, is left out)."""
+    check = r.check
+    s0 = frames[0][1]
+    same = all(p[k] == s0[k] and p["boost"][:2] == s0["boost"][:2]
+               for _, p, _, _ in frames for k in ("happy", "disc", "weight", "tired"))
+    rose = any(p["energy"] > s0["energy"] or p["life"] > s0["life"] for _, p, _, _ in frames)
+    hunger = {p["cond"] & 4 for _, p, _, _ in frames}
+    return check(r.shook and frames[-1][0] == frames[0][0] and same and not rose and hunger == {s0["cond"] & 4},
+                 "%s: refused (head shake %s, stack %d -> %d, happiness/discipline/weight/tiredness/boost unchanged "
+                 "%s, energy or lifetime rose %s, hungry bit %s)" % (label, r.shook, frames[0][0], frames[-1][0], same,
+                                                                     rose, sorted(hunger)))
+
+
+def bun_pack(a):
+    """A throwaway pack loaded after dw.test: `[override."dw.test:item/bun"] use = "both"` (food usable in battle loads
+    with a warning), so the bun can be thrown. -> its folder."""
+    src = os.path.join(a.build, "verify_content", "effects_xbun_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(src)
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.xbun"\nversion = "1.0.0"\ncontent_system = "1.0"\nload_after = ["dw.test"]\n\n'
+                 '[override."dw.test:item/bun"]\nuse = "both"\n')
+    return src
+
+
+def food(a):
+    r = session(a, "food", [("snack", 3), ("bun", 3)], packs={"dw.xbun": bun_pack(a)})
+    g, f, check = r.g, r.f, r.check
+    try:
+        rr = raise_row(g)
+        print("RAISE partner type %d: %s" % (g.partner_type, rr), flush=True)
+        check(rr["favorite"] != GIANT_MEAT, "Giant Meat (0x27) is not the partner's favourite food (%d), so it takes "
+              "the plain stock path" % rr["favorite"])
+        check(gate_of(g, r.v["bun"]) == 2, "the bun's override use = \"both\" applied: gate %d" % gate_of(g, r.v["bun"]))
+        f.set_bag([(r.v["snack"], 3), (r.v["bun"], 3), (GIANT_MEAT, 3)])
+        cap, thr = rr["cap"], rr["threshold"]
+
+        # hungry, energy at the threshold - 1: the snack (energy 20, weight 2, happiness 5, discipline -1,
+        # tiredness -5, lifetime 1) and partnerHandleFoodFeed's work
+        prep(g, True, thr - 1)
+        fr = feed(r, 0)
+        e = fr and eaten(fr)
+        if check(e, "hungry: the snack was eaten (stack %s)" % (fr and [fr[0][0], fr[-1][0]])):
+            b, at, anims, _ = e
+            feed_check(r, e, {"happy": 10, "disc": 0, "weight": 2, "tired": -5, "life": 1, "poop": -1,
+                              "energy": min(thr - 1 + 20, cap) - (thr - 1)}, "hungry (happiness +5 +5, discipline -1 +1)")
+            check(b["cond"] & 4 and not at["cond"] & 4 and at["starve"] == 0,
+                  "hungry: the hungry bit cleared (0x%X -> 0x%X), starvation timer %d" % (b["cond"], at["cond"],
+                                                                                           at["starve"]))
+            check(0 <= at["hunger_hour"] < 24 and at["food"] > 0, "hungry: setFoodTimer ran: next hunger hour 99 -> "
+                  "%d, foodLevel 0 -> %d" % (at["hunger_hour"], at["food"]))
+            check(at["boost"] == (0, 0, 0), "hungry: the running training boost cancelled (%s)" % (at["boost"],))
+            check(0x0B in anims, "hungry: animation 0xB (seen %s)" % sorted(anims))
+
+        # full: the snack (refuse_when_full) is refused, once logged
+        prep(g, False, thr)
+        fr = feed(r, 0)
+        if check(fr, "full: the bag opened for the snack"):
+            refused(r, fr, "full, snack")
+            lines = refused_lines(r, key("snack"))
+            check(len(lines) == 1, "full: the refusal is logged once (%s)" % lines)
+
+        # full: the bun (energy 20, no refuse_when_full) is eaten, with the fed-while-full penalty once
+        prep(g, False, thr)
+        fr = feed(r, 1)
+        e = fr and eaten(fr)
+        if check(e, "full: the bun was eaten (stack %s)" % (fr and [fr[0][0], fr[-1][0]])):
+            at = e[1]
+            feed_check(r, e, {"happy": -3, "disc": -2, "weight": 0, "tired": 0, "life": 0, "poop": -1,
+                              "energy": min(thr + 20, cap) - thr}, "full, bun (happiness -3, discipline -2: once)")
+            check(at["boost"] == (0, 0, 0) and not at["cond"] & 4, "full: boost cancelled %s, still not hungry"
+                  % (at["boost"],))
+
+        # full: a stock Giant Meat (energy 24, weight 2) takes the stock path, its -3 and -2 from partnerHandleFoodFeed
+        prep(g, False, thr)
+        fr = feed(r, 2)
+        e = fr and eaten(fr)
+        if check(e, "full: the Giant Meat was eaten (stack %s)" % (fr and [fr[0][0], fr[-1][0]])):
+            feed_check(r, e, {"happy": -3, "disc": -2, "weight": 2, "tired": 0, "life": 0, "poop": -1,
+                              "energy": min(thr + 24, cap) - thr}, "full, stock Giant Meat")
+
+        # in battle, the bun (use "both" by the override) changes nothing but its count
+        if in_battle(r) and open_battle_box(r):
+            p0, s0, n0 = para(g), base6(g), f.bag()[31]                 # the base stats: the enemy's hits move HP
+            use(r, 1, True)
+            p1 = para(g)
+            keep = ("cond", "happy", "disc", "weight", "tired", "life", "poop", "energy", "food", "boost")
+            check(f.bag()[31] == n0 - 1, "battle: the bun was thrown (%d -> %d)" % (n0, f.bag()[31]))
+            check(all(p1[k] == p0[k] for k in keep) and base6(g) == s0, "battle: food changed nothing (%s, base "
+                  "stats %s -> %s)" % ({k: (p0[k], p1[k]) for k in keep if p0[k] != p1[k]}, s0, base6(g)))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return finish(r, "food")
+
+
+def refuse(a):
+    r = session(a, "refuse", [("tonic", 20), ("snack", 3)])
+    g, f, check = r.g, r.f, r.check
+    try:
+        f.set_bag([(SM_RECOVERY, 20), (r.v["tonic"], 20), (r.v["snack"], 3)])
+        put_para(g, food=5000)                # never hungry here
+
+        def tries(slot, label):
+            no = 0
+            for i in range(20):
+                g.d.write_bytes(struct.pack("<h", 0), PARA + 0x28)      # discipline 0
+                g.d.write_bytes(b"\x00", ITEM_SCOLD_FLAG)               # no "taken after a scold"
+                n = f.bag()[30 + slot]
+                if not goto_bag(f):
+                    check(False, "%s: the bag opened (try %d)" % (label, i))
+                    return None
+                use(r, slot, False, refusable=True)
+                no += f.bag()[30 + slot] == n
+            return no
+        n = tries(0, "Small Recovery")
+        # partnerWillRefuseItem's roll at discipline 0: randomLimit(100) < 100 - randomLimit(10); 16 of 20 in every run
+        check(n is not None and 14 <= n <= 20, "stock Small Recovery at discipline 0: %s of 20 refused (the stock "
+              "band 14-20)" % n)
+        n = tries(1, "tonic")
+        check(n == 0, "pack tonic at discipline 0: %s of 20 refused (pack items get no discipline roll)" % n)
+        put_para(g, cond=struct.unpack("<I", g.d.read(PARA, 4))[0] & ~4, food=5000)
+        for i in range(2):
+            fr = feed(r, 2)
+            if check(fr, "full: the bag opened for the snack (%d)" % i):
+                refused(r, fr, "full, snack %d" % i)
+        lines = refused_lines(r, key("snack"))
+        check(len(lines) == 1, "two refusals on one map, one line: %s" % lines)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return finish(r, "refuse")
+
+
+MODES = {"gate": gate, "heal": heal, "cure": cure, "revive": revive, "stat": stat, "set_var": set_var_mode,
+         "food": food, "refuse": refuse}
 
 
 def main():

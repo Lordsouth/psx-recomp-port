@@ -6,10 +6,10 @@
  * Pack items take rotating slots (content_slots.h): a second SlotTable, "item", over values 128-254, bound when the
  * game needs one (the give verb, a save's restore) and freed at the map-load sweep once nothing names it. The
  * places that name an item are the bag, the item in hand, dropped items, chests, and the shop and Item Keeper menus
- * (docs/GAME.md 17.6). Two overrides keep a pack item out of stock paths that would misuse it: handleDoubleFloppy, every
+ * (docs/GAME.md 17.6). Overrides keep a pack item out of stock paths that would misuse it: handleDoubleFloppy, every
  * slot row's handler, claims every call with an id >= 128 and runs its effects (content_effects_run);
  * itemKeeperFillItemList's wrap takes the move flag off every bag entry >= 128, so the Item Keeper cannot write one into
- * his 128 counters. */
+ * his 128 counters; partnerWillRefuseItem's wrap adds the pack refusal rule (content_items_refuse). */
 #pragma once
 #include "content_registry.h"
 #include "content_stock.h"
@@ -52,6 +52,12 @@ void content_items_icons_activate();
  * content.item.effect_failed and the rest still run. */
 struct CPUState;
 void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battle);
+
+/* The pack rule of the partnerWillRefuseItem wrap (dw.content:item_refuse) for pack value v, which the stock test
+ * accepted: true refuses it (the item stays in the bag), with *why for the "refused <key>: <why>" line the wrap logs
+ * once a key a map. Refused: a food with refuse_when_full while the hungry bit (PARTNER_PARA.condition & 4) is clear.
+ * An unbound value is never refused. */
+bool content_items_refuse(uint8_t v, std::string* why);
 
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */
 int content_items_bind(const std::string& key, std::string* why);

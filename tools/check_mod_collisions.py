@@ -95,6 +95,14 @@ ALLOW = {
     # dw.core's ITEM_CLUT_DATA retarget at 0x800E5E80/0x800E5E84 always runs, in its stock body; only an id 128-254
     # (no stock row) is claimed, pointed at the borrowed cell and spliced at GsDrawOt.
     ("function override dw.content:item_icon", "dw.core"): None,
+    # partnerWillRefuseItem: dw.content's item_refuse wrap (content_items.cpp ov_item_refuse) calls the original
+    # (func_override_call_original) on every call and only then may turn a pack item's (id 128-254) accept into a
+    # refusal, so dw.core's retargets inside it (DIGIMON_DATA levels and RAISE_DATA favoriteFood to the arena) always
+    # run, in its stock body.
+    ("function override dw.content:item_refuse", "dw.core"): None,
+    # The same wrap: the roster's branch over the level tests of items 0x7D-0x7F (0x800A7378) runs in the original's
+    # body on every call; the wrap reads only its result.
+    ("function override dw.content:item_refuse", "dw.vanilla.roster"): None,
 }
 
 
