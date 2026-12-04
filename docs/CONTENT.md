@@ -937,8 +937,8 @@ warning says so. Its `food` effects work whatever its sort.
     used where its own gate never lets it, an evolution item in battle or Various in the field, would break the fight
     or run code that is not loaded.
   - The stock gate is read from the disc, so with no disc `content_check` refuses a `use` override (`its stock gate is
-    read from the disc, and there is none, so use cannot be checked`); its other fields still load. The game always has
-    the disc.
+    read from the disc, and there is none, so use cannot be checked`), and with it that whole table; a stock item's table
+    that does not set `use` still loads. The game always has the disc.
   - `sort = "food"` on a stock item is the real food sort, so fishing offers it as bait (a fish still bites only its own
     bait).
   - `icon` and `[[effect]]` load with a warning, and the mod report lists them as not applied (`not applied: <key> icon
