@@ -96,6 +96,7 @@ bool numbers(const std::string& s, size_t* i, int dots, int max_digits, int* out
     return true;
 }
 bool is_pack_id(const std::string& s) { return pack_id_span(s, 0, s.size()); }
+bool is_name(const std::string& s) { return name_span(s, 0, s.size()); }
 /* 64 lower-case hex digits */
 bool is_sha256(const std::string& s) {
     return s.size() == 64 && std::all_of(s.begin(), s.end(), [](char c) { return digit(c) || (c >= 'a' && c <= 'f'); });
@@ -129,11 +130,22 @@ bool is_version_range(const std::string& s) {
 }
 /* MAJOR.MINOR.PATCH from s[*i], compared part by part */
 bool version3(const std::string& s, size_t* i, std::array<int, 3>* out) { return numbers(s, i, 2, 9, out->data()); }
+/* A stock map's key name (content_stock.cpp): the disc's upper-case file name, and ".<row>" when several rows use the
+ * file: [A-Z0-9_]+(\.[0-9]{1,3})? over s[b, e) */
+bool stock_map_name(const std::string& s, size_t b, size_t e) {
+    size_t i = b;
+    for (; i < e && (std::isupper((unsigned char)s[i]) || digit(s[i]) || s[i] == '_'); ++i) {}
+    if (i == b) return false;
+    if (i == e) return true;
+    return s[i] == '.' && e - i - 1 >= 1 && e - i - 1 <= 3 && std::all_of(s.begin() + i + 1, s.begin() + e, digit);
+}
 /* <pack>:<type>/<name> */
 bool is_key(const std::string& s, const char* type) {
     const size_t colon = s.find(':'), tn = std::strlen(type);
     if (colon == std::string::npos || !pack_id_span(s, 0, colon)) return false;
     if (s.compare(colon + 1, tn, type) != 0 || s.size() <= colon + 1 + tn || s[colon + 1 + tn] != '/') return false;
+    if (!std::strcmp(type, "map") && s.compare(0, colon, "stock") == 0)
+        return stock_map_name(s, colon + 2 + tn, s.size());
     return name_span(s, colon + 2 + tn, s.size());
 }
 
@@ -359,6 +371,58 @@ constexpr ContentField ITEM[] = {
        "and battle (content_effects.h)", nullptr}, 0, 16),
 };
 
+/* A pack map (docs/CONTENT.md, "Maps"): one screen from a folder, its built `screen.map`, `screen.tfs` and
+ * `script.txt` beside map.toml. Phase A fields (docs/superpowers/specs/2026-12-04-maps-from-files-design.md); the
+ * registry checks the files and the rules across fields (content_registry.cpp check_map). */
+constexpr ContentField MAP_MUSIC[] = {
+    I("font", true, 0, 255, "MAP_ENTRIES flags' sound font, as the built MAPHEAD names it"),
+    I("bank", true, 0, 255, "the sound bank, as the built MAPHEAD names it"),
+    I("variant", false, 0, 10, "pstat 0xF5 (docs/GAME.md 5): 0 day and night variants, 1 fixed, 2-10 forced pairs; omitted: 0"),
+};
+constexpr ContentField MAP_ARRIVAL[] = {
+    SC("name", true, 1, 32, is_name, "^[a-z0-9_]+$", "port-defined: what exits, entrances and scripts call this spot"),
+    I("x", true, -32768, 32767, "where the tamer stands (MapWarps units, docs/GAME.md 3.7)"),
+    I("y", true, -32768, 32767, "where the tamer stands"),
+    I("z", true, -32768, 32767, "where the tamer stands"),
+    I("facing", true, 0, 4095, "the tamer's facing, 0-4095"),
+};
+constexpr ContentField MAP_EXIT[] = {
+    I("slot", true, 0, 9, "the built file's warp slot (docs/GAME.md 3.7)"),
+    R("to", true, "map", 0, -1, "port-defined: the screen it leads to, a map key (stock or pack)"),
+    SC("arrival", true, 1, 32, is_name, "^[a-z0-9_]+$",
+       "port-defined: an arrival name of a pack screen, or a stock screen's exit number 0-9"),
+};
+constexpr ContentField MAP_SPOT[] = {
+    I("x", true, -32768, 32767, "where the tamer stands"),
+    I("y", true, -32768, 32767, "where the tamer stands"),
+    I("z", true, -32768, 32767, "where the tamer stands"),
+    I("facing", true, 0, 4095, "the tamer's facing, 0-4095"),
+};
+constexpr ContentField MAP_ENTRANCE[] = {
+    R("host", true, "map", 0, -1, "port-defined: the stock screen the door is added to, a stock:map key"),
+    I("slot", true, 0, 9, "the host's warp slot the door takes; it must be empty there (docs/GAME.md 3.7)"),
+    L(P("cells", true, 0, 99, "the host's collision cells that become the door, [row, column]; warp cell 110 + slot "
+                              "(docs/GAME.md 3.9)"), 1, 100),
+    T("back", true, MAP_SPOT, "where the tamer stands in the host on the way back"),
+    SC("to", true, 1, 32, is_name, "^[a-z0-9_]+$", "port-defined: this screen's arrival the door leads to"),
+};
+constexpr ContentField MAP_SAVE[] = {
+    R("host", true, "map", 0, -1, "port-defined: the stock screen a memory card names when you save here"),
+    I("exit", true, 0, 9, "the host's stock exit number the card names"),
+    T("spawn", true, MAP_SPOT, "port-defined: where the tamer stands in the host after loading"),
+};
+constexpr ContentField MAP[] = {
+    X("name", true, 1, 20, "port-defined: the screen's name, at most 20 bytes in the game's text"),
+    I("loading_name", false, 0, 69, "MapEntry.loadingName: an index into MAP_NAME_PTR's 70 stock names, the area card's "
+                                    "text (docs/GAME.md 3.1); omitted: 0"),
+    B("time_of_day", false, "whether the screen follows the day and night light; omitted: true"),
+    T("music", false, MAP_MUSIC, "port-defined: the screen's music"),
+    L(T("arrival", false, MAP_ARRIVAL, "port-defined: the spots the tamer can arrive at"), 0, 32),
+    L(T("exit", false, MAP_EXIT, "port-defined: the built file's warps and where they lead"), 0, 10),
+    L(T("entrance", false, MAP_ENTRANCE, "port-defined: doors added to stock screens at run time"), 0, 10),
+    T("save", false, MAP_SAVE, "port-defined: where a card made here puts the tamer"),
+};
+
 #ifdef CONTENT_TEST_TYPES
 constexpr ContentField TEST_WIDGET[] = {
     X("label", true, 1, 32, "fixture field"),
@@ -373,6 +437,7 @@ const ContentType TYPES[] = {
     {"pack", "pack.toml", 1, PACK, N(PACK), nullptr},
     {"digimon", "digimon.toml", 1, DIGIMON, N(DIGIMON), "digimon"},
     {"item", "item.toml", 1, ITEM, N(ITEM), "items"},
+    {"map", "map.toml", 1, MAP, N(MAP), "maps"},
 #ifdef CONTENT_TEST_TYPES
     {"test_widget", "widget.toml", 1, TEST_WIDGET, N(TEST_WIDGET), "test_widget"},
 #endif
@@ -922,8 +987,10 @@ std::string schema_value(const ContentField& f) {
         return o + "]}";
     }
     case K::Ref: {
+        const std::string pack_key = std::string("[a-z0-9]+(\\.[a-z0-9]+)*:") + f.ref + "/[a-z0-9_]+";
         const std::string key = "{\"type\":\"string\",\"maxLength\":" + std::to_string(CONTENT_KEY_MAX) + ",\"pattern\":" +
-                                js(std::string("^[a-z0-9]+(\\.[a-z0-9]+)*:") + f.ref + "/[a-z0-9_]+$") + "}";
+                                js(!std::strcmp(f.ref, "map") ? "^(" + pack_key + "|stock:map/[A-Z0-9_]+(\\.[0-9]{1,3})?)$"
+                                                              : "^" + pack_key + "$") + "}";
         const std::string table = f.fields ? "," + schema_object(f.fields, f.n_fields, 0) : "";
         if (f.max < f.min) return table.empty() ? key : "{\"anyOf\":[" + key + table + "]}";
         return "{\"anyOf\":[" + key + ",{\"type\":\"integer\",\"minimum\":" + std::to_string(f.min) +

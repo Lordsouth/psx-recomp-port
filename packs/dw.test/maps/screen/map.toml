@@ -1,0 +1,38 @@
+# dw.test:map/screen -- the test pack's screen (docs/CONTENT.md, "Maps"). It holds no game data: screen.map and
+# screen.tfs are not committed, a test copies a built pair in beside this file (a folder without them is refused).
+format = 1
+name = "Test screen"
+loading_name = 0
+time_of_day = true
+
+[music]
+font = 0
+bank = 0
+variant = 0
+
+[[arrival]]
+name = "start"
+x = -100
+y = 0
+z = -3500
+facing = 2048
+
+# Its one warp leads back to the stock village, its exit 4 (the spot the door below comes out at).
+[[exit]]
+slot = 0
+to = "stock:map/MAYO03"
+arrival = "4"
+
+# A door added to the village at run time: warp slot 4 of MAYO03, door cells in the east wall.
+[[entrance]]
+host = "stock:map/MAYO03"
+slot = 4
+cells = [[22, 62], [22, 63], [22, 64], [22, 65], [22, 66], [22, 67], [23, 62], [23, 63], [23, 64], [23, 65], [23, 66], [23, 67]]
+to = "start"
+back = { x = 1350, y = 0, z = 2350, facing = 0 }
+
+# A card made here puts the tamer back in the village.
+[save]
+host = "stock:map/MAYO03"
+exit = 0
+spawn = { x = 1350, y = 0, z = 2350, facing = 0 }

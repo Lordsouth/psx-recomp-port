@@ -92,6 +92,12 @@ const ContentEntry* content_find(const ContentRegistry* reg, const char* key);
 using ContentFields = std::map<std::string, const ContentValue*>;
 ContentFields content_fields(const ContentEntry& e);
 const ContentValue* content_field(const ContentFields& f, const char* name);
+/* A pack map's built files (docs/CONTENT.md, "Maps"), absolute paths; e is a loaded `map` entry (its folder checked to
+ * hold them, each MAP and TFS within the game's 0x78800-byte read buffer). */
+struct MapFiles {
+    std::string map_path, tfs_path, script_path;
+};
+MapFiles content_map_files(const ContentEntry& e);
 /* The absolute folder (root + "/" + folder) a file asset `field` of e is read from: the overriding pack's folder when
  * another pack's override set it (its paths are from that pack's root), else the entry's own folder. "" when none. */
 std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry& e, const char* field);

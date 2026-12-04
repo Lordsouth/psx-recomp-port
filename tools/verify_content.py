@@ -820,6 +820,11 @@ def install_packs(a, packs):
         raise SystemExit("this mode needs an empty packs folder: %s holds %s" % (root, os.listdir(root)))
     for name, src in packs.items():
         shutil.copytree(src, os.path.join(root, name))
+        maps = os.path.join(root, name, "maps")
+        for screen in os.listdir(maps) if os.path.isdir(maps) else []:   # packs/dw.test/maps/<n> commits no built files
+            for built in ("screen.map", "screen.tfs"):
+                if not os.path.exists(os.path.join(maps, screen, built)):
+                    open(os.path.join(maps, screen, built), "wb").write(bytes(100))   # placeholder: only presence is checked
 
     def cleanup():
         shutil.rmtree(root, ignore_errors=True)

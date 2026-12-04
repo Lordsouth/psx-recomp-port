@@ -323,6 +323,11 @@ static int stock_keys(const char* disc, const char* argv0) {
     for (size_t i = 0; i < st.models.size(); ++i)
         std::printf("`stock:model/%s`%s", st.models[i].c_str(),
                     i + 1 == st.models.size() ? "\n" : i % 6 == 5 ? ",\n" : ", ");
+    std::printf("\n### Maps\n\n"
+                "A screen is a row of the game's map table; its key is the file's name as on the disc. A file several rows\n"
+                "use is keyed once per row (`<FILE>.<row>`) and its bare name is no key.\n\n"
+                "| Row | Key |\n|---|---|\n");
+    for (const std::string& n : st.maps) std::printf("| %d | `stock:map/%s` |\n", st.map_rows.at(n), n.c_str());
     return 0;
 }
 
@@ -703,6 +708,27 @@ int main(int argc, char** argv) {
                 line += (line.empty() ? "" : "; ") + s;
             }
             if (!line.empty()) std::fprintf(stderr, "effects: %s: %s\n", key.c_str(), line.c_str());
+        }
+        /* Each pack map as the loader read it (content_map_files), with the mod report. */
+        for (const auto& [key, e] : reg.entries) {
+            if (std::string(e.type->type) != "map" || e.pack == "stock") continue;
+            const ContentFields f = content_fields(e);
+            const MapFiles files = content_map_files(e);
+            const auto count = [&](const char* k) {
+                const ContentValue* v = content_field(f, k);
+                return v && v->is_array() ? v->as_array().size() : (size_t)0;
+            };
+            std::error_code ec;
+            const auto size = [&](const std::string& p) { return (unsigned long long)fs::file_size(fs::u8path(p), ec); };
+            std::string doors;
+            if (const ContentValue* v = content_field(f, "entrance"))
+                for (const ContentValue& d : v->as_array())
+                    doors += (doors.empty() ? "" : ", ") + d.as_table().at("host").as_string().str + " slot " +
+                             std::to_string(d.as_table().at("slot").as_integer());
+            std::fprintf(stderr, "map: %s: '%s', screen.map %llu B, screen.tfs %llu B, %zu arrivals, %zu exits, "
+                                 "entrances: %s\n", key.c_str(), content_field(f, "name")->as_string().str.c_str(),
+                         size(files.map_path), size(files.tfs_path), count("arrival"), count("exit"),
+                         doors.empty() ? "none" : doors.c_str());
         }
         /* The chart: warnings with the others, placement with the mod report; icon sources with this disc's art (as
          * the game reports it: expected from the disc's files, not built; content_disc_art_expected). */

@@ -15,6 +15,12 @@ struct StockCatalog {
     std::vector<std::string> items;    /* key names by id: stock:item/<name> */
     std::vector<std::string> models;   /* stock:model/<name>, the MMD base names, sorted */
     std::vector<std::string> shops;    /* stock:shop/<name>: port-defined, the same from a disc or the committed names */
+    /* stock:map/<name>: the disc's MAP_ENTRIES (0x801292D4, 255 rows of 16 B; docs/GAME.md 3.1), the same from a disc or
+     * the committed names. A file used by one row is keyed by its upper-case name ("MAYO03"); a file used by several
+     * rows is keyed once per row ("YAKA25.65", "YAKA25.232") and its bare name is no key. Empty rows have no key.
+     * maps: the key names in row order; map_rows: key name -> row. */
+    std::vector<std::string> maps;
+    std::map<std::string, int> map_rows;
     std::set<std::string> keys;        /* every stock key */
     /* From a disc only (empty from the committed names), for content_check's move-count check (docs/CONTENT.md,
      * "Moves and a borrowed model"): each models[i]'s file extent (lba, bytes), and each Digimon's model as an index
@@ -41,6 +47,10 @@ struct StockCatalog {
      * both, anything else none (inventory.c getItemOptionColor). Empty: no disc, so a stock item's gate is unknown and
      * an override of its `use` is refused (content_registry.cpp). */
     std::vector<uint8_t> item_gates;
+    /* From a disc only: each stock MAP file's content_fnv over its whole extent as readFile delivers it, by the file's
+     * upper-case name without ".MAP" ("MAYO03"). The entrance guard compares what loadMap read against it
+     * (content_maps.h). */
+    std::map<std::string, uint32_t> map_hashes;
     std::function<bool(int model, std::vector<uint8_t>* out)> model_bytes;
 };
 
@@ -64,16 +74,21 @@ int content_anim_ends(const uint8_t* tbl, size_t n, uint32_t id, int bones);
  * end. */
 int content_mmd_object_count(const uint8_t* mmd, size_t size);
 
+/* The disc's map file for each MAP_ENTRIES row ("" for an empty row), as the game builds the path (buildMapPath,
+ * src/main/map.c:4101); 255 rows. */
+#define CONTENT_MAP_ROWS 255
+
 /* The shops' key names (stock:shop/<name>), port-defined and fixed, in the appendix's order. */
 const std::vector<std::string>& content_stock_shops();
 
 /* The one naming rule, which every filler uses, so the host and the game agree. A name is lowercased with every
  * character outside a-z and 0-9 turned into '_'. A name already taken by a lower id, or an empty one, gets "_<id>".
  * digimon[id]: DIGIMON_DATA (0x8012CEB4) names; moves[id]: MOVE_NAMES (0x80126054); items[id]: ITEM_PARA (0x801269DC)
- * names; models: MMD base names. */
+ * names; models: MMD base names; map_files: MAP_ENTRIES' file names by row, "" for an empty row (the key rule above). */
 void content_stock_build(const char* const* digimon, size_t n_digimon, const char* const* moves, size_t n_moves,
                          const char* const* items, size_t n_items,
-                         const char* const* models, size_t n_models, StockCatalog* out);
+                         const char* const* models, size_t n_models, const char* const* map_files, size_t n_map_files,
+                         StockCatalog* out);
 
 /* The game's names, read from a Digimon World (USA) disc through read: the 180 DIGIMON_DATA names, the 122
  * MOVE_NAMES and the 128 ITEM_PARA names from SLUS_010.32 as it is on the disc (no patch touches the file), and every .MMD base name from the disc's

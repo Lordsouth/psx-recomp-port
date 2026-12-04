@@ -195,7 +195,7 @@ factory's slot 1 points a save at stock exit 0 instead. The tamer walks in throu
 [run 2026-11-13: `verify_factory.py walk`]. This edge was chosen because, past the campfire and its bucket, the grass
 visibly runs on between the camp and the boulders toward the open savanna, where stock walls you off and no warp goes.
 Gear Savanna's other screens were ruled out: their edges either carry stock exits or show no way on, and rows 75 and 131
-are one place in two story states [inferred: both are GIAS06, and row 70 leads to 131].
+are one place in two story states [inferred: row 70 leads to 131]. Their `MAP_ENTRIES` names are `GIAS06A` and `GIAS06B`, two files [disc: `content_check stock-keys`, 2026-12-04]; the only file two rows share is `YAKA25` (rows 65 and 232).
 Only MGEN17 has a file and no row. Rows 50 and 61 name files not on the disc and row 65 names `YAKA25`, which belongs
 to row 232; no warp reaches those three, so they may be reusable, though two `TELEPORT` ops were not traced [inferred].
 Live: `CURRENT_SCREEN` 0x80134DA8 (u8), `PREVIOUS_SCREEN` +1, `CURRENT_EXIT` +2, `PREVIOUS_EXIT` +3, `TARGET_MAP` 0x80134DE0.

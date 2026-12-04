@@ -1,0 +1,7 @@
+# dw.test:map/screen's script (map script language, docs/CONTENT.md).
+section arrival
+end
+
+section talk 5
+say "Hello from a file."
+end

@@ -679,6 +679,113 @@ void check_stock_item(const std::string& key, const std::vector<ContentLeaf>& le
                                     (l.field == "icon" ? "icon" : "handler")});
 }
 
+/* A map folder (docs/CONTENT.md, "Maps"): its three files beside map.toml, the built MAP and TFS within what loadMap
+ * reads them into (GENERAL_BUFFER, 0x78800 B), and the rules across map.toml's fields. map.toml itself is checked. */
+constexpr uintmax_t MAP_FILE_MAX = 0x78800;
+void check_map(const ContentValue& data, const Pack& p, const std::string& dir, const std::string& key,
+               std::vector<ContentProblem>& problems) {
+    const std::string path = dir + "map.toml";
+    const auto bad = [&](const std::string& field, const std::string& m) { problems.push_back({p.folder, path, field, m}); };
+    for (const char* f : {"screen.map", "screen.tfs", "script.txt"}) {
+        if (!p.files.count(dir + f)) {
+            problems.push_back({p.folder, dir + f, "", std::string("missing: a map folder needs a ") + f});
+            continue;
+        }
+        std::error_code ec;
+        const uintmax_t size = fs::file_size(fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir + f), ec);
+        if (!ec && std::strcmp(f, "script.txt") && size > MAP_FILE_MAX)
+            problems.push_back({p.folder, dir + f, "", std::to_string(size) + " bytes: the game reads it into a " +
+                                                           std::to_string(MAP_FILE_MAX) + " byte buffer (0x78800)"});
+    }
+    const auto list = [&](const char* k) -> const ContentValue::array_type& {
+        static const ContentValue::array_type none;
+        const ContentValue* v = get(data, k);
+        return v ? v->as_array() : none;
+    };
+    const auto text = [&](const ContentValue& t, const char* k) { return get(t, k)->as_string().str; };
+    const auto stock = [](const std::string& k) { return !k.compare(0, 6, "stock:"); };
+    std::map<std::string, size_t> arrivals;
+    for (size_t i = 0; i < list("arrival").size(); ++i) {
+        const auto [at, fresh] = arrivals.emplace(text(list("arrival")[i], "name"), i);
+        if (!fresh)
+            bad("arrival[" + std::to_string(i) + "].name", quoted(at->first) + " is also arrival[" +
+                                                              std::to_string(at->second) + "]'s name");
+    }
+    std::map<long long, size_t> slots;
+    for (size_t i = 0; i < list("exit").size(); ++i) {
+        const ContentValue& x = list("exit")[i];
+        const std::string at = "exit[" + std::to_string(i) + "]", to = text(x, "to"), arrival = text(x, "arrival");
+        const auto [s, fresh] = slots.emplace(get(x, "slot")->as_integer(), i);
+        if (!fresh) bad(at + ".slot", "warp slot " + std::to_string(s->first) + " is also exit[" + std::to_string(s->second) + "]'s");
+        if (stock(to) && !(arrival.size() == 1 && arrival[0] >= '0' && arrival[0] <= '9'))
+            bad(at + ".arrival", quoted(arrival) + " is not a stock exit number 0-9 (a stock screen has no named arrivals)");
+        if (to == key && !arrivals.count(arrival))
+            bad(at + ".arrival", quoted(arrival) + " is not an arrival of this screen");
+    }
+    for (size_t i = 0; i < list("entrance").size(); ++i) {
+        const ContentValue& e = list("entrance")[i];
+        const std::string at = "entrance[" + std::to_string(i) + "]";
+        if (!stock(text(e, "host"))) bad(at + ".host", quoted(text(e, "host")) + " is not a stock screen (stock:map/<FILE>)");
+        if (!arrivals.count(text(e, "to")))
+            bad(at + ".to", quoted(text(e, "to")) + " is not an arrival of this screen");
+    }
+    if (const ContentValue* s = get(data, "save"); s && !stock(text(*s, "host")))
+        bad("save.host", quoted(text(*s, "host")) + " is not a stock screen (stock:map/<FILE>)");
+}
+
+/* Entrance spots a shipped package patches into its host (docs/GAME.md 3.1): a pack's entrance there would find the
+ * slot taken. ponytail: this table grows when a package's patches change; a host's slot cannot be read here. */
+const struct { const char* host; int slot; const char* package; } SHIPPED_SPOTS[] = {
+    {"stock:map/GIAS09", 1, "the factory"}, {"stock:map/GCAN07", 2, "the market"}, {"stock:map/ROOM07", 1, "the market"}};
+
+/* Conflicts between folders' entrances (both named): the same host and slot, cells on the same host, a shipped
+ * package's spot. Refuses every folder holding one, whole, before keys are checked (its referrers then fall with it).
+ * Linear in the cells: a map of the first owner of each slot and cell. */
+void refuse_entrance_conflicts(std::vector<ContentEntry>& found, std::vector<ContentProblem>& problems) {
+    using Spot = std::pair<size_t, size_t>;  /* entry, entrance */
+    std::map<std::pair<std::string, long long>, Spot> slot_owner, cell_owner;  /* (host, slot), (host, cell) */
+    std::set<std::pair<Spot, Spot>> said;
+    std::map<Spot, std::vector<std::string>> why;
+    const auto name = [&](const Spot& s) { return found[s.first].key + " entrance[" + std::to_string(s.second) + "]"; };
+    const auto clash = [&](const Spot& a, const Spot& b, const std::string& what) {  /* a came first */
+        if (!said.insert({a, b}).second) return;
+        why[a].push_back(what + " " + name(b));
+        why[b].push_back(what + " " + name(a));
+    };
+    for (size_t n = 0; n < found.size(); ++n) {
+        if (std::strcmp(found[n].type->type, "map")) continue;
+        const ContentValue* list = get(found[n].data, "entrance");
+        for (size_t i = 0; list && i < list->as_array().size(); ++i) {
+            const ContentValue& e = list->as_array()[i];
+            const Spot me{n, i};
+            const std::string host = get(e, "host")->as_string().str;
+            const long long slot = get(e, "slot")->as_integer();
+            for (const auto& s : SHIPPED_SPOTS)
+                if (host == s.host && slot == s.slot)
+                    why[me].push_back(std::string("slot ") + std::to_string(slot) + " of " + host + " is where " + s.package +
+                                      " package adds its door");
+            const auto owner = slot_owner.emplace(std::make_pair(host, slot), me);
+            if (!owner.second) clash(owner.first->second, me, "slot " + std::to_string(slot) + " of " + host + " is also taken by");
+            for (const ContentValue& c : get(e, "cells")->as_array()) {
+                const long long cell = c.as_array()[0].as_integer() * 100 + c.as_array()[1].as_integer();
+                const auto at = cell_owner.emplace(std::make_pair(host, cell), me);
+                if (!at.second && at.first->second != me)
+                    clash(at.first->second, me, "cell [" + std::to_string(cell / 100) + ", " + std::to_string(cell % 100) +
+                                                    "] of " + host + " is also a door cell of");
+            }
+        }
+    }
+    std::set<size_t> refused;
+    for (const auto& [spot, lines] : why) {
+        for (const std::string& m : lines)
+            problems.push_back(entry_problem(found[spot.first], "entrance[" + std::to_string(spot.second) + "]", m));
+        refused.insert(spot.first);
+    }
+    size_t at = 0;
+    found.erase(std::remove_if(found.begin(), found.end(), [&](const ContentEntry&) { return refused.count(at++) > 0; }),
+                found.end());
+}
+
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
 void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentEntry>& entries,
                   std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
@@ -714,6 +821,8 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
                 check_item(content_fields(probe), nullptr, true, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir),
                            p.folder, dir + t.file, "", problems, warnings);
             }
+            if (problems.size() == before && !std::strcmp(t.type, "map"))
+                check_map(data, p, dir, p.id + ":map/" + key.second, problems);
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
                                    p.folder + "/" + dir.substr(0, dir.size() - 1), p.base, std::move(data), {}});
@@ -926,6 +1035,8 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
         admitted.push_back(p);
     }
 
+    refuse_entrance_conflicts(found, problems);
+
     /* Stage 4, keys: a key that does not resolve refuses the folder holding it, and a refused folder's referrers are
      * checked again (a worklist over a reverse index: each reference is looked at a bounded number of times). */
     std::map<std::string, ContentEntry>& entries = out->entries;
@@ -981,7 +1092,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                 continue;
             }
             const ContentType* t = content_type(type.c_str());
-            if (!t || !t->dir) {
+            if (!t || !t->dir || !std::strcmp(t->type, "map")) {
                 refuse(type + " content cannot be overridden yet");
                 continue;
             }
@@ -1181,6 +1292,11 @@ std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry&
     for (const ContentPack& p : reg.packs)
         if (p.id == o->second.pack) return p.root + "/" + p.folder;
     return "";
+}
+
+MapFiles content_map_files(const ContentEntry& e) {
+    const std::string dir = e.root + "/" + e.folder + "/";
+    return {dir + "screen.map", dir + "screen.tfs", dir + "script.txt"};
 }
 
 const ContentEntry* content_find(const ContentRegistry* reg, const char* key) {
