@@ -240,6 +240,12 @@ def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
     check(c.marks()[0].split()[5:7] == ["5", "5"], "agumon: handed 5")
     before = c.files()
     check(c.run() == [] and c.files() == before, "agumon: a second run changes nothing")
+    # The same save converted fresh: its entry exists only for the Gems, at the slot they were taken from.
+    f = Case(a, tmp, "gem-agumon-fresh", bytes(ag))
+    f.run()
+    k = list(pl[0x40C:0x40C + 30]).index(127)
+    check(f.record()["save"] == [dict(want, items=["%d %s 5" % (k, item)])] and f.card() == c.card(),
+          "agumon fresh: an entry of the Gems alone (%s)" % f.record()["save"])
 
     # A full bag (made on the card, the format-2 mark's converted save set to it: a real conversion always leaves the
     # Gems' slot free): the line is written all the same, kept at load until the bag has room.
