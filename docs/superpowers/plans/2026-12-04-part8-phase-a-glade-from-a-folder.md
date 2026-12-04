@@ -41,9 +41,13 @@ player back on it; the glade ships as the first such folder and plays exactly as
   `ERROR: map rows exhausted: <key> not bound`, counter `content.map.rows_exhausted`), never a reuse.
 - **What binds a row:** at every map load (the existing `loadMapCollisionData` override), the current screen if it is
   a pack screen, every map key its `[[exit]]`s and compiled `warp`s name, the previous screen (`PREVIOUS_SCREEN`
-  0x80134DA9) if it is a pack row, and a record's map key at a load. Everything else bound is swept: the scan names
+  0x80134DA9) if it is a pack row, a record's map key at a load, and (bound by the entrance patch itself, before it
+  writes targetMap, since the host's read comes before the map-load hook) the pack screen each applied entrance leads
+  to. Everything else bound is swept: the scan names
   `CURRENT_SCREEN` 0x80134DA8, `PREVIOUS_SCREEN`, `TARGET_MAP` 0x80134DE0 and the current screen's exit targets
   (strict) and `WORLD_POOP[100].map` (0x80138504; a pile on a row being freed is removed, as `dw_newmaps.c` does).
+- **Test states:** Tasks 1-5's game modes run with the old `glade` feature off (it patches MAYO03 slot 4 and row
+  239); `rows_exhausted` turns the factory and market on, so the pool is rows 239 and 252.
 - **Script ids** for served pack screens: 241 + (row - 239) for rows 239-246, 249 + (row - 250) for rows 250-252
   (241-251, all free per GAME.md 4.1).
 - **`map.toml` format 1 (Phase A fields):** `format = 1`; `name` (string, at most 20 characters, the area card text is
@@ -203,7 +207,7 @@ player back on it; the glade ships as the first such folder and plays exactly as
   id, or 128 for a pack item; map: 239) so sizes and errors are checked; `item_name` gives the name the paid boxes
   print.
 
-- [ ] **Write the failing tests:** the glade's script (written as Task 6's `script.txt`: arrival `end`; talk 12 with
+- [ ] **Write the failing tests:** the glade's script (written as Task 6's `script.txt`: arrival `end`; talk 5 with
   the two boss lines, `battle`, the reward of HAUL and 60000 bits under trigger 630) compiles to bytes equal to the
   shipped `mods/preloaded/packages/dw.newmaps/1.0.0/assets/glade.dg` (trailing zero padding ignored), using the USA
   item names; errors with file and line: an unknown item key, a 29-character line, a 4-line box, a character outside
