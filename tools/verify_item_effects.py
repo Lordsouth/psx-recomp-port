@@ -39,6 +39,14 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
            generated pack of 75 Digimon, every slot pinned by `content slot bind`: Agumon fed evo_tester is refused for
            the level with no bind tried (no ERROR); Koromon fed evo_tester is refused, kept, an ERROR names the item and
            the target, and nothing evolves.
+  override A throwaway pack dw.xstock overrides stock:item/sm_recovery (name "Tiny Tonic", description "Restores a
+           little HP.", price 60, use "field", an icon): ITEM_PARA[0] holds the name, price and gate 0 over the stock
+           row; ITEM_DESCS[0] points past the arena into the stock description block, reading the description; the
+           report lists the fields applied and the icon not applied; the bag draws the name (name_on_screen) and the
+           description (its pixels change when the row is blanked); a field use heals the stock 500 once; a savestate
+           taken then, its description row scribbled after the save, loads it back; the sell list pays 30; in battle
+           its Use is not taken. Relaunched without dw.xstock: ITEM_PARA[0] and ITEM_DESCS[0] are the disc's, the
+           block is there and empty, the report names no override, and the battle Use is taken.
 
   --roster turns the Expanded Roster on (Run adds it).
 
@@ -56,10 +64,11 @@ sys.path.insert(0, HERE)
 from dwgame import kept_state                                                   # noqa: E402
 from field_drive import PARTNER_ANIM, PARTNER_MAX_HP, PARTNER_STATS     # noqa: E402
 from verify_content import (ARENA, FIRST_SLOT, KOROMON, AGUMON, GREYMON, L, N_SLOTS, ROOT, TEST_PACK, TESTER, Run,  # noqa: E402
-                            bind, install_packs, setup, slot_finish, slot_table, var_get, var_set)
+                            bind, install_packs, relaunch, setup, slot_finish, slot_table, var_get, var_set)
 from verify_roster_training import fresh                                        # noqa: E402
-from verify_items import (COMBAT_DATA_PTR, TAMER_ITEM, bag_cursor_to, box_state, close_bag, give, goto_bag, i16,  # noqa: E402
-                          press, use_slot0, win_with_drops)
+from verify_items import (COMBAT_DATA_PTR, HEALING_VALUES, TAMER_ITEM, bag_cursor_to, bag_view, box_state,  # noqa: E402
+                          close_bag, give, goto_bag, goto_shop, i16, leave_routine, name_on_screen, outside_figures,
+                          pixels, press, sell_price, use_slot0, win_with_drops)
 
 PARA = 0x80138460                         # PARTNER_PARA: condition u32 +0, areaEffectTimer +0x34, sickness +0x36, injury +0x38
 DEATH_COUNTDOWN = 0x80134D6A              # i16: the fight ends at 0xAB (BTL_isBattleFinished)
@@ -938,8 +947,134 @@ def evolve_pinned(a):
     return finish(r, "evolve_pinned")
 
 
+# ---- stock item overrides (Task 5) -------------------------------------------------------------------------------
+
+ITEM_PARA_SRC, ITEM_DESCS_SRC = 0x801269DC, 0x801279DC   # the executable's stock tables (the disc's bytes)
+TONIC = b"Tiny Tonic"
+TONIC_DESC = b"Restores a little HP."
+
+
+def stock_pack(a):
+    """A throwaway pack beside dw.test: `[override."stock:item/sm_recovery"]` with a name, a description, price 60,
+    use "field" (the stock gate is both) and an icon (not applied). -> its folder."""
+    src = os.path.join(a.build, "verify_content", "effects_xstock_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(src)
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.xstock"\nversion = "1.0.0"\ncontent_system = "1.0"\n\n'
+                 '[override."stock:item/sm_recovery"]\nname = "Tiny Tonic"\ndescription = "Restores a little HP."\n'
+                 'price = 60\nuse = "field"\nicon = "icon.tim"\n')
+    shutil.copy(os.path.join(TEST_PACK, "items", "gem", "icon.tim"), src)   # the loader checks the file is there
+    return src
+
+
+def desc_ptr(g, v):
+    return struct.unpack("<I", g.d.read(ARENA + L["CONTENT_OFF_ITEM_DESCS"] + 4 * v, 4))[0]
+
+
+def drawn_from(r, at, label):
+    """The open bag (cursor on slot 0) draws the text at `at`: the pixels outside the figures' boxes change when its
+    first byte is zeroed (the bag closed and opened again between). The byte is put back."""
+    g, f = r.g, r.f
+    keep_byte, views = g.d.read(at, 1), []
+    try:
+        for step in ("text", "blank"):
+            if step == "blank":
+                g.d.write_bytes(b"\0", at)
+            if not goto_bag(f):
+                return False
+            g.advance(30)
+            views.append(bag_view(r, "bag_%s_%s" % (label, step)))
+            close_bag(f)
+    finally:
+        g.d.write_bytes(keep_byte, at)
+    pa, pb = (pixels(x) for x in views)
+    keep = outside_figures(pa.shape, *views)
+    n = int((keep & (pa != pb).any(axis=2)).sum())
+    return r.check(n > 0, "the bag draws its %s from 0x%08X: %d pixels change when it is blanked" % (label, at, n))
+
+
+def override(a):
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    stock_row = disc.ex(ITEM_PARA_SRC + 32 * SM_RECOVERY, 32)
+    stock_desc = struct.unpack("<I", disc.ex(ITEM_DESCS_SRC + 4 * SM_RECOVERY, 4))[0]
+    heal = struct.unpack("<h", disc.ex(HEALING_VALUES, 2))[0]
+    src = stock_pack(a)
+    r = session(a, "override", [], packs={"dw.xstock": src})
+    g, f, check = r.g, r.f, r.check
+    para = ARENA + L["CONTENT_OFF_ITEM_PARA"] + 32 * SM_RECOVERY
+    try:
+        want = bytearray(stock_row)
+        want[:20] = TONIC.ljust(20, b"\0")
+        want[0x14:0x18] = struct.pack("<i", 60)
+        want[0x1C] = 0
+        row = g.d.read(para, 32)
+        check(row == bytes(want), "ITEM_PARA[0]: name \"Tiny Tonic\", price 60, gate 0 (field), the rest stock (%s)"
+              % row.hex())
+        p = desc_ptr(g, SM_RECOVERY)
+        text = g.d.read(p, 48) if 0x80000000 <= p < 0xA0000000 else b""
+        arena_text = ARENA + L["CONTENT_OFF_ITEM_DESC_TEXT"]
+        check(p >= ARENA + L["CONTENT_ARENA_SIZE"] and text == TONIC_DESC.ljust(48, b"\0"),
+              "ITEM_DESCS[0] = 0x%08X, past the arena (the stock description block), reading %r"
+              % (p, text.split(b"\0")[0]))
+        rep = r.report()
+        lines = [ln for ln in rep.splitlines() if "stock:item/sm_recovery" in ln]
+        print("REPORT stock:item lines: %s" % lines, flush=True)
+        check(not any(ln.startswith("problem: ") for ln in lines), "the loader accepted the override")
+        check(any(ln.startswith("applied: stock:item/sm_recovery: ") and "description (dw.xstock)" in ln
+                  and "icon" not in ln for ln in lines), "the report lists the override's fields as applied")
+        check("not applied: stock:item/sm_recovery icon (a stock item keeps its own icon)" in lines,
+              "the report lists icon as not applied")
+        check(not any("applied when its slot is bound" in ln for ln in lines), "no \"applied when its slot is bound\"")
+        f.set_bag([(SM_RECOVERY, 5)])
+        name_on_screen(r, SM_RECOVERY, 0)
+        if p >= ARENA + L["CONTENT_ARENA_SIZE"]:
+            drawn_from(r, p, "description")
+        if goto_bag(f):                                    # discipline 100 (no stock refusal), HP 5000 of 9999
+            rises, left = use_slot0(f, False)
+            check(rises == [heal] and left == 4, "field: the stock handler heals %d once (%s), 4 left (%s)"
+                  % (heal, rises, left))
+        close_bag(f)
+        g.savestate("save", 7)
+        g.d.write_bytes(b"X" * 47 + b"\0", p)
+        g.savestate("load", 7)
+        g.advance(60)
+        check(desc_ptr(g, SM_RECOVERY) == p and g.d.read(p, 48) == TONIC_DESC.ljust(48, b"\0"),
+              "a savestate of the session, its description row scribbled after the save, loads it back: %r"
+              % g.d.read(p, 48).split(b"\0")[0])
+        if goto_shop(f, sell=True):
+            g.advance(20)
+            check(sell_price(g, TONIC) == 30, "the sell list pays 30 for the Tiny Tonic (%s)" % sell_price(g, TONIC))
+            r.shot("shop_sell")
+        leave_routine(f)
+        if in_battle(r) and open_battle_box(r):
+            took = use(r, 0, True)
+            check(not took and f.bag()[30] == 4, "battle: its Use is not taken, 4 left (%d)" % f.bag()[30])
+        shutil.rmtree(os.path.join(a.build, "mods", "packs", "dw.xstock"))
+        r = relaunch(r, a, "effects_override_nopack", "", 1)
+        g, f, check = r.g, r.f, r.check
+        if check(r.wait_filled(), "a session without dw.xstock filled the arena"):
+            check(g.d.read(para, 32) == stock_row and desc_ptr(g, SM_RECOVERY) == stock_desc,
+                  "without the pack: ITEM_PARA[0] and ITEM_DESCS[0] are the disc's (%s, 0x%08X)"
+                  % (g.d.read(para, 32).hex(), desc_ptr(g, SM_RECOVERY)))
+            check(g.d.read(p, 48) == bytes(48), "the stock description block is there and empty")
+            check("stock:item/sm_recovery" not in r.report(), "the report names no stock item override")
+            f.enter()
+            f.set_bag([(SM_RECOVERY, 5)])
+            if in_battle(r) and open_battle_box(r):
+                took = use(r, 0, True)
+                check(took and f.bag()[30] == 4, "battle: the Small Recovery's Use is taken, 4 left (%d)" % f.bag()[30])
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+    return finish(r, "override")
+
+
 MODES = {"gate": gate, "heal": heal, "cure": cure, "revive": revive, "stat": stat, "set_var": set_var_mode,
-         "food": food, "refuse": refuse, "evolve": evolve}
+         "food": food, "refuse": refuse, "evolve": evolve, "override": override}
 
 
 def main():

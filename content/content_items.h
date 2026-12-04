@@ -22,7 +22,9 @@
 #define CONTENT_ITEM_HANDLER 0x800C4950u
 
 /* fill()'s part (dw_content.cpp; its zero loop stops at REGISTRY_HASH, so these blocks are cleared only here): rows
- * 0-127 copied from the stock tables in guest RAM; every row 128-254 an empty item that no menu offers to use (a zero
+ * 0-127 copied from the stock tables in guest RAM, then each stock item override written over them (name, description,
+ * price, merit_price, use, droppable, sort; a description into the stock description block's row, which ITEM_DESCS
+ * then points at; the block cleared first); every row 128-254 an empty item that no menu offers to use (a zero
  * ITEM_PARA row with gate 0xFF), its description its own empty ITEM_DESC_TEXT row (never 0), CLUT 0 and the handler;
  * the text rows and ITEM_SLOT_TABLE cleared, and the item slot table reset (nothing bound) when it is active. */
 void content_items_fill();
@@ -34,8 +36,10 @@ void content_items_activate(const StockCatalog* stock, const ContentRegistry* re
 /* At every map load (dw_content.cpp's ov_map_loaded): the item table's sweep, its lines to the plan log. */
 void content_items_map_loaded();
 
-/* At activation (dw_content.cpp, once the arena is allocated): the GPU packet block pack item icons draw through
- * (psx_mod_alloc_gpu_dma_memory, every session, so savestates of sessions with and without packs have one layout) and
+/* At activation (dw_content.cpp, once the arena is allocated): the stock description block (128 rows of 48 B, row =
+ * stock id, psx_mod_alloc_guest_memory right after the arena), the GPU packet block pack item icons draw through
+ * (psx_mod_alloc_gpu_dma_memory), both every session, so savestates of sessions with and without packs have one
+ * layout, and
  * ITEM.TIM's words of the borrowed cell and CLUT row (psx_mod_read_disc_file), which each icon's restore uploads.
  *
  * Pack item icons (docs/GAME.md 17.2): VRAM has no free cell, so each draw borrows Giga Hand's (item 125) cell and

@@ -599,6 +599,64 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
     if (fed && !evolved) hunger(g, partner);
 }
 
+/* The stock description block (content_items.h): row id holds stock item id's overridden description. 0: none. */
+uint32_t g_desc;
+
+/* Every [override."stock:item/<name>"] field the loader accepted, over the stock row just copied (fill_item's layout;
+ * sort is the real index, food 2). A description goes into g_desc's row id, and ITEM_DESCS[id] points at it. icon and
+ * effect are not applied (a stock item keeps its own icon and handler: dw_content.cpp's report says so). */
+void stock_overrides() {
+    if (g_desc) clear(g_desc, CONTENT_N_ITEM_STOCK * CONTENT_STRIDE_ITEM_DESC_TEXT);
+    if (!g_reg) return;
+    static const std::string pre = "stock:item/";
+    static const char* const SORTS[] = {"heal", "cure", "food", "disk", "evolution", "misc"};
+    const auto& names = g_reg->stock.items;
+    for (const auto& [key, e] : g_reg->entries) {
+        if (e.pack != "stock" || e.overrides.empty() || key.compare(0, pre.size(), pre)) continue;
+        const auto it = std::find(names.begin(), names.end(), key.substr(pre.size()));
+        const uint32_t id = (uint32_t)(it - names.begin());
+        if (it == names.end() || id >= CONTENT_N_ITEM_STOCK) continue;  /* the report refuses it: no catalog row */
+        const uint32_t para = A + CONTENT_OFF_ITEM_PARA + id * CONTENT_STRIDE_ITEM_PARA;
+        for (const auto& [f, ov] : e.overrides) {
+            try {
+                const ContentValue& v = ov.value;
+                if (f == "name" || f == "description") {
+                    const bool name = f == "name";
+                    uint8_t b[CONTENT_STRIDE_ITEM_DESC_TEXT] = {0};
+                    ContentError err;
+                    if (content_text_to_game(v.as_string().str.c_str(), b, name ? 20 : sizeof b, &err) < 0) {
+                        plan_log("ERROR: " + key + " " + f + " not applied: " + err.message);
+                        continue;
+                    }
+                    if (name) {
+                        for (uint32_t i = 0; i < 20; ++i) psx_mod_write_byte(para + i, b[i]);
+                    } else if (g_desc) {
+                        const uint32_t text = g_desc + id * CONTENT_STRIDE_ITEM_DESC_TEXT;
+                        for (uint32_t i = 0; i < sizeof b; ++i) psx_mod_write_byte(text + i, b[i]);
+                        psx_mod_write_word(A + CONTENT_OFF_ITEM_DESCS + id * 4, text);
+                    } else {
+                        plan_log("ERROR: " + key + " description not applied: no stock description block");
+                    }
+                } else if (f == "price") {
+                    psx_mod_write_word(para + 0x14, (uint32_t)v.as_integer());
+                } else if (f == "merit_price") {
+                    psx_mod_write_half(para + 0x18, (uint16_t)v.as_integer());
+                } else if (f == "sort") {
+                    for (uint16_t i = 0; i < 6; ++i)
+                        if (v.as_string().str == SORTS[i]) psx_mod_write_half(para + 0x1A, i);
+                } else if (f == "use") {
+                    const std::string& u = v.as_string().str;
+                    psx_mod_write_byte(para + GATE, u == "field" ? 0 : u == "battle" ? 1 : u == "both" ? 2 : 0xFF);
+                } else if (f == "droppable") {
+                    psx_mod_write_byte(para + 0x1D, v.as_boolean() ? 1 : 0);
+                }
+            } catch (const std::exception& ex) {
+                plan_log("ERROR: " + key + " " + f + " not applied: " + ex.what());
+            }
+        }
+    }
+}
+
 void content_items_fill() {
 #define STOCK_ROWS(T) copy(A + CONTENT_OFF_##T, CONTENT_SRC_##T, CONTENT_N_ITEM_STOCK * CONTENT_STRIDE_##T)
     STOCK_ROWS(ITEM_PARA);
@@ -606,6 +664,7 @@ void content_items_fill() {
     STOCK_ROWS(ITEM_CLUT);
     STOCK_ROWS(ITEM_FUNCTIONS);
 #undef STOCK_ROWS
+    stock_overrides();
     clear(A + CONTENT_OFF_ITEM_SLOT_TABLE, CONTENT_ROWS_ITEM_SLOT_TABLE * CONTENT_STRIDE_ITEM_SLOT_TABLE);
     clear(A + CONTENT_OFF_ITEM_DESC_TEXT, CONTENT_ROWS_ITEM_DESC_TEXT * CONTENT_STRIDE_ITEM_DESC_TEXT);
     for (uint32_t v = CONTENT_N_ITEM_STOCK; v < CONTENT_ROWS_ITEM_PARA; ++v) {
@@ -709,6 +768,8 @@ bool content_items_restore(uint32_t payload, const std::string& line, std::strin
 }
 
 void content_items_icons_activate() {
+    g_desc = psx_mod_alloc_guest_memory(CONTENT_N_ITEM_STOCK * CONTENT_STRIDE_ITEM_DESC_TEXT, 16);
+    if (!g_desc) plan_log("no stock description block: an overridden stock item description is not applied");
     g_block = psx_mod_alloc_gpu_dma_memory(BLOCK, 32);
     if (!g_block) plan_log("no GPU packet block: pack item icons are not drawn");
     std::vector<uint8_t> tim(0x4400);
