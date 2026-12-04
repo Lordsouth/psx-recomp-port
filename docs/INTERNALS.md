@@ -2914,7 +2914,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
 - **The slot table.** A `SlotTable` named "item" (`content_slots.h`) over values 128-254 (127 slots, 8-byte rows:
   entry index, refs, flags), entries the pack items in key order (so a key's entry index is stable for a session),
   `fill_item` writing a slot's rows (the name in 20 bytes at +0, `price` +0x14, `meritPrice` +0x18, the sort +0x1A with
-  food as misc, the gate +0x1C always 0xFF, `droppable` +0x1D) and `scan_items` counting the places that name an item. The
+  food as misc, the gate +0x1C always 0xFF (since Phase B `use`'s), `droppable` +0x1D) and `scan_items` counting the
+  places that name an item. The
   scan: the bag (`INVENTORY` `0x8013D474`, only `types[0..size)`), the item in hand (`TAMER_ITEM` `0x8013D4D0` +8), the 11
   `DROPPED_ITEMS` (`0x8013D4E0`, type at +8), the 8 chests (`CHEST_ARRAY` `0x80150F00`, +50), and the (id, count) pairs of
   the shop and Item Keeper lists (`ITEM_MENU_LEFT`/`ITEM_MENU_RIGHT`, not strict: scratch the next shop reuses), plus
@@ -2928,7 +2929,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
 
   | Name | Function | Kind | Does |
   |---|---|---|---|
-  | `dw.content:item_use` | `handleDoubleFloppy` `0x800C4950` | declining, credit 0 | ids 0-127 decline (stock body); ids >= 128 are claimed and only logged once a key |
+  | `dw.content:item_use` | `handleDoubleFloppy` `0x800C4950` | declining, credit 0 | ids 0-127 decline (stock body); ids >= 128 are claimed and only logged once a key (since Phase B: the item's effects) |
   | `dw.content:item_keeper` | `itemKeeperFillItemList` `0x80107444` | call-original, `FO_CREDIT_SELF` | after the stock fill, clears the 0x80 move flag of every right-pane entry 128-254 |
   | `dw.content:item_icon` | `setItemTexture` `0x800E5DFC` | declining, credit 0 | ids 0-127 decline; 128-254 write the prim's UVs, CLUT and tpage for the borrowed cell and record the prim |
   | `dw.content:item_icon_ot` | `GsDrawOt` `0x80098808` | call-original, `FO_CREDIT_SELF` | splices the recorded prims, then runs the original |
@@ -2937,7 +2938,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   declining keeps running in the stock body), so it has the one `ALLOW` entry, `("function override
   dw.content:item_icon", "dw.core")` in `tools/check_mod_collisions.py`; `item_use` and `item_keeper` hold no core word
   (the census asserts it), so THE INVARIANT needs no entry. `item_use` is registered and guarded in every run
-  (`verify_items.py give`) but no mode makes the game call it with a pack id: the gate 0xFF stops every menu path first.
+  (`verify_items.py give`) but no mode makes the game call it with a pack id: the gate 0xFF stops every menu path first
+  (Phase B opens the gate: `verify_item_effects.py`).
   `item_keeper` runs always, with or without packs, so an id over 127 that reached the bag from any source cannot be
   deposited.
 - **The icon block** (GAME.md 17.2 is the survey and the ruling). At activation, once the arena is allocated,
@@ -3002,7 +3004,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   raised_missing_pack versus` and the other verifiers the phase's final check lists. Known failures, at the base commit
   too and not this phase's: `verify_cups.py` stock (the losing-cup legs: schedule cursor row, Grade C registration) and
   `verify_starters.py stock` (the connection closes mid-object after the new game).
-- **Not proven.** FISH's seven sites (static only); `item_use`'s claim (never called); the close-up path where
+- **Not proven.** FISH's seven sites (static only); `item_use`'s claim (never called in Phase A; Phase B runs it); the
+  close-up path where
   `renderOverworldItem` cuts the UVs to 15 x 15 (the splice's signature leaves u1-u3, v1-v3 unchecked, so it still applies);
   the icons on Vulkan (the runtime has `--renderer vulkan`, but the launcher does not offer it: `game.toml` has no
   `offer_vulkan`); the icons at the shipped internal resolution with Smooth 60 or 16:9 on (those runs set native, so a
@@ -3018,6 +3021,87 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   that lists pack items must grow its list buffer or check its length first. A savestate of another pack set leaves the
   values its guest memory still names reserved (`content_items_fill`, so they are stripped at the next save instead of
   turning into another item); they stay reserved until the next fill, one slot fewer each until a relaunch.
+
+#### Part 7 Phase B: items do things
+
+- **What.** A pack item's `use` and `[[effect]]` apply (effect vocabulary 1: `heal`, `cure`, `revive`, `stat`, `food`,
+  `evolve`, `set_var`), the partner can refuse it, and items can be overridden, stock ones included (CONTENT.md "Items";
+  spec `docs/superpowers/specs/2026-12-02-items-from-files-design.md` Phase B; plan
+  `docs/superpowers/plans/2026-12-03-part7-phase-b-items-do-things.md`; the decomp facts are GAME.md 17.7-17.10). The
+  `dw.core` manifest and the arena layout are unchanged.
+
+  | File | Holds |
+  |---|---|
+  | `content/content_effects.{h,cpp}` | the vocabulary: `ItemEffect`, `content_effect_check` (the loader's check of one table) and `content_item_effects` (an entry's effects, overrides merged: what the game and `content_check` read) |
+  | `content/content_items.{h,cpp}` | `fill_item`'s gate, `content_effects_run`, `content_items_refuse` and the `item_refuse` wrap, `stock_overrides` and the description block |
+  | `content/content_registry.cpp` | `check_item` (the item rules on the merged fields, the warnings), `check_stock_item` (`use` narrowing, `icon` and `effect` warned), `effect_refs` (an evolve's `into` and `from` resolved) |
+  | `content/content_stock.{h,cpp}` | `StockCatalog::item_gates`, the disc's `ITEM_PARA` +0x1C bytes (`content_stock_from_iso`) |
+  | `content/content_schema.cpp`, `content/content_check.cpp` | the vocabulary text (`content_check schema item`); the `effects: <key>: ...` lines with the mod report, and the template item's heal |
+  | `dw_content.cpp` | the mod report's stock item lines (`apply_overrides`); `dw_content_key_of`, the partner's key for `from` |
+  | `packs/dw.test/items/*` | eleven effect items; the gem made inert (`use = "none"`) so Phase A's modes keep an item that does nothing |
+
+- **The effect entry point.** `item_use` on `handleDoubleFloppy` stays the only one. It declines every id below 128
+  (stock items, and `handleStatusItems(9)`'s own call of it) and, for an id of 128 or more, calls
+  `content_effects_run(cpu, entry, GAME_STATE == 1)`; an unbound value is claimed and does nothing. No stock handler
+  ever gets a pack id, since each misreads one (GAME.md 17.7). The effects run in file order as the stock handlers'
+  arithmetic in C, with the guest calls through `Guest` (`addHealingParticleEffect`, `addEntityText`, `startAnimation`,
+  `setFoodTimer`, `removeTamerItem`, `closeInventoryBoxes`, `tamerSetState`, `partnerSetState`). `BTL_healStatusEffect`
+  and `BTL_removeDeathCountdown` are called only with `GAME_STATE` 1, the only time their overlay is resident. In battle
+  `stat`, `food` and `evolve` are skipped (GAME.md 17.9). A failed effect logs `item <key>: effect <n> (<type>) not
+  applied: <why>`, counts `content.item.effect_failed`, and the loop goes on. `content_item_effects` is read inside a
+  try, so a throw logs an ERROR instead of unwinding through the guest call. `fill_item` writes `use`'s gate (field 0,
+  battle 1, both 2, none 0xFF); `sort = "food"` stays 5, so a pack item never reaches fishing's readers (GAME.md 17.10).
+- **The refusal wrap**, `dw.content:item_refuse` on `partnerWillRefuseItem` (`0x800A72B0`; call-original,
+  `FO_CREDIT_SELF`). It reads `ITEM_SCOLD_FLAG` (`0x80134C59`), calls the original, and for a result of 0 with
+  `TAMER_ITEM`'s type 128-254 asks `content_items_refuse`. A refusal sets `v0` to 1, writes the scold flag 2 back if it
+  was 2 (the original spent the grace on the accept it undoes), and logs `refused <key>: <why>` once a key, the set
+  cleared at every map load. The original's body holds `dw.core`'s words (the `DIGIMON_DATA` level tests and
+  `RAISE_DATA` `favoriteFood`, retargeted to the arena) and `dw.vanilla.roster`'s branch at `0x800A7378` (it skips the
+  level tests of 0x7D-0x7F). All of them run on every call, so THE INVARIANT has two `ALLOW` entries in
+  `tools/check_mod_collisions.py`: `("function override dw.content:item_refuse", "dw.core")` and `("function override
+  dw.content:item_refuse", "dw.vanilla.roster")`. Pack items get no discipline roll (a ruling: the stock roll covers
+  ids below 0x26 only, and pack items are meant to be generous).
+- **Evolve.** `evolve_refusal` decides in the wrap, in this order: the target is the partner; `from` lacks the partner's
+  key (`dw_content_key_of`); with no `from`, the target's level is not the partner's + 1 (`DIGIMON_DATA` +0x1D from the
+  arena; for a pack target not bound yet, its registry level through `dw_content_pack_info`, the byte its bind will
+  write); and only when all of those pass, the bind (`dw_content_bind_key`), whose failure is the ERROR naming the item
+  and the target. So a full slot table reports the level's reason first, and the handler's `evolve_target` reads back
+  the value the wrap bound. The handler `content_slot_ref`s it as the pending `EVOLUTION_TARGET` (the sweep counts that
+  word anyway), writes `EVOLUTION_TARGET` and `HAS_USED_EVOITEM` = 1, and makes `handleEvoItems`' four guest calls; the
+  Evolution Item Fix and the roster's flag clear then run unchanged.
+- **The hunger work in the handler.** `partnerHandleFoodFeed` returns at once for an id outside 0x26-0x46, 0x79 and
+  0x7A, so it is not overridden. `content_effects_run` does its work (`hunger()`) once, after the loop, when any `food`
+  had `hunger = true` and no `evolve` ran: two food effects get one hunger test, on their summed energy, as one feed
+  makes one stock call. The handler runs before that stock call and reads the hungry bit and the energy live, and the
+  stock call then returns early for the pack id, so nothing applies twice and no third wrap (nor `ALLOW` entry) is
+  needed. The loader refuses a `food` beside an `evolve`; the `!evolved` test is the backstop that keeps an animation
+  and `setFoodTimer` off a partner already set to evolve.
+- **Stock item overrides.** The loader checks the table alone (`check_item`, no item-level rules) and then
+  `check_stock_item`: `use` against `StockCatalog::item_gates` (no disc: refused), `icon` and `effect` warned as not
+  applied. `content_items_fill` copies the stock rows, then `stock_overrides()` writes each accepted field over them
+  (the sort as its real index, so food is 2). A description goes into a 128 x 48 B block that
+  `content_items_icons_activate` allocates with `psx_mod_alloc_guest_memory` right after the arena, in every session,
+  packs or not, and `ITEM_DESCS[id]` points at its row; the block is cleared at every fill. It is not in the arena,
+  which keeps its 1856 B for Phase C and Part 8. The mod report (`apply_overrides`) lists `applied: <key>: <fields>` and
+  `not applied: <key> icon|effect (...)`; with no stock catalog the table is `refused`.
+- **Pack item overrides** are merged by `content_fields`, as a Digimon's are, and apply when the item is bound. The
+  loader checks the merged item (`check_item` on the entry's fields with the table's over them), so the one-evolve,
+  field-only and no-food-beside-evolve rules hold on what the fill reads; a table that breaks them is refused.
+- **Savestates.** The description block changes the guest-memory layout, so a dev-build savestate made after Phase A and
+  before this phase is listed but refused at load by the layout check (`Load failed slot N`, the reason only on stderr,
+  no crash). States of the last release were already not offered (Phase A).
+- **Tests.** `test_content_check.py`: each effect type, field and range; the unknown type and field messages; the
+  item-level rules and warnings; the schema's vocabulary text; stock overrides (with the disc, each gate's widening and
+  narrowing; without it, `use` refused); pack overrides on the merged item; the test pack's `effects:` lines.
+  `tools/verify_item_effects.py` (in the game, a `DW_TEST_HOOKS` build, `--build` and `--seed` absolute; `--roster` adds
+  the Expanded Roster): `gate`, `heal`, `cure`, `revive`, `stat`, `set_var`, `food`, `refuse`, `evolve` (a second
+  session pins every Digimon slot with `content slot bind` for the failed bind) and `override`. The throwaway packs it
+  needs (`dw.xvar`, `dw.xbun`, `dw.xsame`, `dw.xstock`, a pin pack of 75 Digimon) are written per run beside `dw.test`.
+  Phase A's 17 `verify_items.py` modes passed on the effect code, and `parity`, `parity --roster`, `icon_savestate` and
+  `verify_content.py slots_evolve` on the later tasks' code.
+- **Not proven in a run.** Fishing (no tool drives it); `cure`'s particle on an injury alone, which a stock Bandage
+  would not draw (source only, a known difference); the handler's failed-bind line and the hunger backstop after an
+  evolve (no run reaches either: the wrap binds first, and the loader refuses food beside evolve).
 
 ---
 
@@ -4656,6 +4740,7 @@ running, measured the same evening); the debug server's `turbo` adds nothing the
 | `verify_roster_triggers.py` | do the roster's raised flags land clear of the game's story flags? Reads the bits either side of an evolution. Enters with `Field.enter` (`--cards` a copy of the `hdb-rewind` card; `enter_game` ended in Jijimon's opening questions) |
 | `verify_content.py` | the content system (§3.6): `parity`, `chooser_parity`, `hooks`, `overrides`, `perf`; slots, models, saves, Versus and pack variables; the end-to-end test pack modes (`load`, `bad_folder`, `evolve_in`, `evolve_out`, `fight`, `roster_parity`). `--roster` adds the Expanded Roster to any mode; the docstring lists every mode |
 | `verify_items.py` | items in the game (§3.6 Part 7 Phase A): the relocation's parity, the bag, shops, Item Keeper, icons and saves, plus the VRAM survey and the stock-game probe behind GAME.md 17.1-17.2; `--roster` for `save_strip` |
+| `verify_item_effects.py` | using items (§3.6 Part 7 Phase B): the use gate, each effect, food and hunger, the refusal, evolve and stock item overrides, behind GAME.md 17.7-17.9; `--roster` for any mode; the docstring lists every mode |
 | `content_check` | offline: `check` loads a packs folder with the game's own loader; `new`, `schema`, `stock-keys` (CONTENT.md "Tools"); `tools/test_content_check.py` is its test |
 | `verify_roster_training.py` | is the relocated training table what a gym actually reads? |
 | `verify_model.py` | are a model file's bytes resident in guest RAM? |
