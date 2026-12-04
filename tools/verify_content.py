@@ -830,8 +830,9 @@ def install_packs(a, packs):
                     shutil.copyfile(os.path.join(GLADE_ASSETS, glade), os.path.join(maps, screen, built))
 
     def cleanup():
-        for name in packs:   # only what this installed: the packs folder itself stays
-            shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+        for name in os.listdir(root) if os.path.isdir(root) else []:   # it was empty: the packs folder itself stays
+            p = os.path.join(root, name)
+            shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
     return cleanup
 
 

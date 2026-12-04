@@ -250,18 +250,21 @@ static int dw_tfs_read(int32_t map, uint8_t* buf, uint32_t cap, uint32_t* size) 
 }
 
 static void dw_bank_prepare(int32_t map);
-static void dw_bank_rotate(int32_t map);
+static void dw_bank_rotate(int32_t map, int served);
 
 static void dw_tfs_load(int32_t map) {
     uint32_t size;
+    int served;
 
     dw_tfs_invalidate();
     dw_tfs_tried = 1;
-    if (!dw_tfs_read(map, dw_tfs, sizeof dw_tfs, &size))
+    served = map >= 0 && map < DW_MAP_ENTRY_COUNT &&
+             dw_content_map_tfs(map, dw_tfs, sizeof dw_tfs, &size) && size >= 8;
+    if (!served && !dw_tfs_read(map, dw_tfs, sizeof dw_tfs, &size))
         return;
     dw_tfs_size = size;
     dw_tfs_map = map;
-    dw_bank_rotate(map);
+    dw_bank_rotate(map, served);
     if (psx_mod_renderer_accelerated())
         dw_bank_prepare(map);             /* Software: at its first draw (21:9) */
 }
@@ -413,13 +416,17 @@ static volatile int dw_bank_off;            /* debug: mod_cmd dw.ws.banks off */
 static uint16_t dw_bank_px[DW_BANK_W_MAX * DW_BANK_H_MAX];
 
 /* A bank's pixels are fixed once defined (psx_mod_define_texture_bank_live_clut
- * refuses other pixels for the same id), so the rows pack screens rotate on
- * (239-252, content/content_maps.h) take a fresh id each time a row's TFS
- * changes; every other map is bank map + 1. */
+ * refuses other pixels for the same id), so a pack screen's served TFS
+ * (content/content_maps.h: rows 239-252 rotate between screens) takes the id
+ * of its bytes, one per distinct TFS this process has met; every other map,
+ * the port's packages' rows included, is bank map + 1. */
 #define DW_ROTATING_FIRST 239
 #define DW_ROTATING_LAST 252
+#define DW_BANK_SEEN_MAX 64
 static uint16_t dw_bank_ids[DW_MAP_ENTRY_COUNT];   /* 0: map + 1 */
-static uint32_t dw_bank_hash[DW_MAP_ENTRY_COUNT];
+static uint32_t dw_bank_seen_hash[DW_BANK_SEEN_MAX];
+static uint16_t dw_bank_seen_id[DW_BANK_SEEN_MAX];
+static uint32_t dw_bank_seen;
 static uint16_t dw_bank_next = DW_MAP_ENTRY_COUNT + 1;
 
 static uint16_t dw_bank_id(int32_t map) {
@@ -436,19 +443,34 @@ static int32_t dw_bank_map(uint16_t id) {
     return -1;
 }
 
-static void dw_bank_rotate(int32_t map) {
+/* After dw_tfs_load: the id of the bytes the copy holds. A disc TFS on a row
+ * that held a served one goes back to map + 1. */
+static void dw_bank_rotate(int32_t map, int served) {
     uint32_t h = 2166136261u, i;
+    uint16_t id = 0;
     if (map < DW_ROTATING_FIRST || map > DW_ROTATING_LAST)
         return;
-    for (i = 0; i < dw_tfs_size; i++)
-        h = (h ^ dw_tfs[i]) * 16777619u;
-    if (dw_bank_ids[map] && dw_bank_hash[map] == h)
-        return;
-    if (dw_bank_next == 0)                 /* 65280 screens later: no more banks */
-        return;
-    dw_bank_ids[map] = dw_bank_next++;
-    dw_bank_hash[map] = h;
-    dw_bank_state[map] = DW_BANK_UNKNOWN;
+    if (served) {
+        for (i = 0; i < dw_tfs_size; i++)
+            h = (h ^ dw_tfs[i]) * 16777619u;
+        for (i = 0; i < dw_bank_seen && !id; i++)
+            if (dw_bank_seen_hash[i] == h)
+                id = dw_bank_seen_id[i];
+        /* ponytail: past 64 distinct TFS files every new one takes a new
+         * bank, never freed (define_bank's 256 MB cap); a bigger table if a
+         * pack set ever has that many screens */
+        if (!id && dw_bank_next) {
+            id = dw_bank_next++;
+            if (dw_bank_seen < DW_BANK_SEEN_MAX) {
+                dw_bank_seen_hash[dw_bank_seen] = h;
+                dw_bank_seen_id[dw_bank_seen++] = id;
+            }
+        }
+    }
+    if (dw_bank_ids[map] != id) {
+        dw_bank_ids[map] = id;
+        dw_bank_state[map] = DW_BANK_UNKNOWN;
+    }
 }
 
 /* Define map's bank (dw_bank_id) from a tile file image. */

@@ -554,6 +554,15 @@ def rows_exhausted(a):
             check(not moved and f.screen() == v2, "s2's exit is inert: walking onto its strip stays on row %d" % f.screen())
             r.shot("inert_exit")
             check(f.gstate() == 0, "the field still plays (game state %d)" % f.gstate())
+            n = counter(r, "content.map.rows_exhausted")
+            got = r.cmd("map bind x:map/s3")                       # the test verb: no row, the same loud refusal
+            line = None
+            if check(got.startswith("queued"), "the map bind verb is queued (%s)" % got.strip()):
+                f.wait_for(lambda: "map bind x:map/s3 " in r.slot_log(), 30)
+                line = next((l for l in r.slot_log().splitlines() if l.startswith("map bind x:map/s3 ")), None)
+            check(line is not None and "refused: ERROR: map rows exhausted" in line
+                  and counter(r, "content.map.rows_exhausted") == n + 1,
+                  "`content map bind x:map/s3` is refused as exhausted (%s), counted once more" % line)
         except Exception as e:
             check(False, "exception: %r" % (e,))
         return finish(r, "rows_exhausted")

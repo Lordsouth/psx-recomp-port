@@ -1729,7 +1729,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     NPC branch reads `.TMD`/`.MTN` files, but both callers pass 3).
   Each declines anything but a bound slot species' file, so stock reads take the stock path untouched, with one
   exception: `readFile` also wraps the MAP read of a stock screen an entrance names (call-original, then the entrance
-  patch; `content/content_maps.h`, GAME.md 3.2):
+  patch; `content/content_maps.h`, GAME.md 3.2). All four also serve a bound pack screen's `PK<row>.MAP` and `.TFS`
+  from its folder (Part 8 Phase A Task 4; `addFileReadRequestPath` only without a callback); its rows are the arena's
+  `MAP_SLOT_TABLE` (14 x 8 B, values 239-252), and a `getScript` filter (0x80106218, plugin `dw.content`) serves its
+  script ids 241-251 (GAME.md 4.1):
   - a model path `CHDAT\MMD<v/30>\<name>.MMD` is a slot's only when its folder digit is 6-8 (types 180-254; stock gives
     0-5) and `<name>` is the name row of a bound value in that range;
   - a texture read is a slot's only when the file is `ALLTIM.TIM`, 9 sectors at a multiple of 9 whose quotient is a
