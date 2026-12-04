@@ -39,6 +39,7 @@ from verify_items import (COMBAT_DATA_PTR, TAMER_ITEM, bag_cursor_to, box_state,
 
 PARA = 0x80138460                         # PARTNER_PARA: condition u32 +0, areaEffectTimer +0x34, sickness +0x36, injury +0x38
 DEATH_COUNTDOWN = 0x80134D6A              # i16: the fight ends at 0xAB (BTL_isBattleFinished)
+COUNTDOWN_TIMER = 0x80073E78 + 0x26       # BTL_DEATH_COUNTDOWN.data.timer (GsSPRITE, step, timer): -1 = not up
 STATS_GAINS = 0x8013D468                  # i16[6]: hp, mp, off, def, speed, brains, added after a win
 INITIAL_COMBAT_STATS = 0x8013D610         # i16[6] per fighter, the partner's first: copied at BTL_setup
 DEAD = 0x8000                             # FighterData.flags: 0 poisoned, 15 dead
@@ -302,13 +303,29 @@ def revive(a):
     try:
         if in_battle(r):
             g.d.write_bytes(struct.pack("<4h", 3000, 9999, 3000, 9999), PARTNER_MAX_HP)
-            if fall(r) and open_battle_box(r):
-                anims, hps = set(), []
+            fell = fall(r)
+            check(f.wait_for(lambda: i16(g, DEATH_COUNTDOWN) >= 0x14, 20) and i16(g, COUNTDOWN_TIMER) != -1,
+                  "the on-screen death countdown is up (DEATH_COUNTDOWN %d, its timer %d)"
+                  % (i16(g, DEATH_COUNTDOWN), i16(g, COUNTDOWN_TIMER)))
+            if fell and open_battle_box(r):
+                at = fighter0(g) + 0x34
+                g.d.write_bytes(struct.pack("<H", struct.unpack("<H", g.d.read(at, 2))[0] | 1), at)   # poisoned too
+                anims, hps, timers = set(), [], []
 
                 def watch():
-                    anims.add(g.d.read(PARTNER_ANIM, 1)[0])
+                    a_ = g.d.read(PARTNER_ANIM, 1)[0]
+                    if a_ == 0x2C and 0x2C not in anims:   # the frame the handler ran: the timer before and now
+                        timers[:] = [timers[-1] if timers else None, i16(g, COUNTDOWN_TIMER)]
+                    elif 0x2C not in anims:
+                        timers[:] = [i16(g, COUNTDOWN_TIMER)]
+                    anims.add(a_)
                     hps.append(cur(g)[0])
                 use(r, 0, True, watch)
+                check(len(timers) == 2 and timers[0] is not None and timers[0] != -1 and timers[1] == -1,
+                      "BTL_removeDeathCountdown: the countdown's timer %s the frame before 0x2C, %s with it"
+                      % tuple((timers + [None, None])[:2]))
+                fl0 = struct.unpack("<H", g.d.read(at, 2))[0]
+                check(fl0 & 1 == 0, "full revive in battle cured the poison too (flags 0x%04X)" % fl0)
                 check(0x2C in anims, "the get-up animation 0x2C ran (animations seen %s)" % sorted(anims))
                 check(hps and max(hps) == 3000, "HP 0 -> base HP 3000 (max %s)" % (max(hps) if hps else None))
                 check(f.bag()[30] == 2, "the phoenix is gone (2 left: %d)" % f.bag()[30])
