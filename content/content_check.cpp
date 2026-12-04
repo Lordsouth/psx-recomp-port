@@ -4,7 +4,8 @@
  *                                        --pack <folder> (repeatable): one more pack, a folder beside <packs-dir>
  *   content_check schema <type>          JSON Schema for a content type
  *   content_check new <dir> <pack-id>    a template pack with one complete Digimon and one item
- *   content_check script <folder>        <folder>/script.txt compiled as a map script (content_mapscript.h): the
+ *   content_check script <folder> [--packs <packs-dir>]
+ *                                        <folder>/script.txt compiled as a map script (content_mapscript.h): the
  *                                        bytes as hex, or the error and exit 1
  *   content_check stock-keys             every stock key: docs/CONTENT.md's appendix
  *   content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>
@@ -638,16 +639,26 @@ int main(int argc, char** argv) {
         disc = argv[argc - 1];
         argc -= 2;
     }
-    if (argc == 3 && std::string(argv[1]) == "script") {
+    if ((argc == 3 || (argc == 5 && std::string(argv[3]) == "--packs")) && std::string(argv[1]) == "script") {
         StockCatalog stock;
         std::string source;
         if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
         std::ifstream in(fs::u8path(argv[2]) / "script.txt", std::ios::binary);
         if (!in) return std::printf("script.txt: cannot be read\n"), 1;
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::map<std::string, std::vector<std::string>> arrivals;  /* with --packs: the pack screens a warp may name */
+        if (argc == 5) {
+            ContentRegistry reg;
+            ContentReport report;
+            const auto dir = fs::u8path(argv[4]).u8string();
+            content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, {});
+            for (const auto& [key, e] : reg.entries)
+                if (std::string(e.type->type) == "map") arrivals[key] = content_map_arrivals(e);
+        }
         MapScriptOut out;
         std::string err;
-        if (!content_mapscript_compile(text, "script.txt", content_mapscript_offline(&stock), &out, &err))
+        if (!content_mapscript_compile(text, "script.txt", content_mapscript_offline(&stock, argc == 5 ? &arrivals : nullptr),
+                                       &out, &err))
             return std::printf("%s\n", err.c_str()), 1;
         for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
         std::printf("\n");

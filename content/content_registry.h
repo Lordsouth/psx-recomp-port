@@ -98,6 +98,8 @@ struct MapFiles {
     std::string map_path, tfs_path, script_path;
 };
 MapFiles content_map_files(const ContentEntry& e);
+/* A loaded `map` entry's [[arrival]] names in order (a script's `warp` names one; its index is what the port uses). */
+std::vector<std::string> content_map_arrivals(const ContentEntry& e);
 /* The absolute folder (root + "/" + folder) a file asset `field` of e is read from: the overriding pack's folder when
  * another pack's override set it (its paths are from that pack's root), else the entry's own folder. "" when none. */
 std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry& e, const char* field);

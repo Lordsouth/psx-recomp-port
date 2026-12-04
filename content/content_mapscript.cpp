@@ -240,17 +240,25 @@ bool run(const std::string& text, const MapKeyResolver& keys, MapScriptOut* out,
             }
         } else if (k == "warp") {
             st.kind = Stmt::WARP;
-            if (t.size() != 3 || t[1].quoted || !number(t[2].s, 0, 255, &v))
-                return fail("expected `warp <map key> <arrival number 0-255>`");
+            const char* usage = "expected `warp <map key> <arrival>` (a stock exit number 0-255, or a pack screen's arrival name)";
+            if (t.size() != 3 || t[1].quoted) return fail(usage);
             st.row = keys.map_row(t[1].s);
             if (st.row < 0 || st.row > 255) return fail("unknown map key " + t[1].s);
-            st.exit = (int)v;
+            if (t[1].s.compare(0, 6, "stock:") == 0) {
+                if (!number(t[2].s, 0, 255, &v)) return fail(usage);
+                st.exit = (int)v;
+            } else {
+                st.exit = keys.arrival(t[1].s, t[2].s);
+                if (st.exit < 0 || st.exit > 255)
+                    return fail("unknown arrival \"" + t[2].s + "\" of " + t[1].s);
+            }
             if (std::find(out->map_keys.begin(), out->map_keys.end(), t[1].s) == out->map_keys.end())
                 out->map_keys.push_back(t[1].s);
         } else if (k == "reward") {
             st.kind = Stmt::REWARD;
             const char* usage = "expected `reward flag <trigger> items <key> <n>[, <key> <n>...] money <bits>`";
             size_t i = 1;
+            std::vector<std::string> item_keys;
             if (t.size() < 8 || t[i].s != "flag" || !number(t[i + 1].s, 0, 0xFFFF, &v)) return fail(usage);
             st.trigger = (unsigned)v;
             i += 2;
@@ -259,6 +267,9 @@ bool run(const std::string& text, const MapKeyResolver& keys, MapScriptOut* out,
                 if (i + 1 >= t.size() || t[i].quoted) return fail(usage);
                 const int id = keys.item(t[i].s);
                 if (id < 0 || id > 255) return fail("unknown item key " + t[i].s);
+                if (std::find(item_keys.begin(), item_keys.end(), t[i].s) != item_keys.end())
+                    return fail("item key " + t[i].s + " is named twice in one reward");
+                item_keys.push_back(t[i].s);
                 if (!number(t[i + 1].s, 1, 99, &v)) return fail("an amount is 1 to 99 (the stack limit)");
                 st.items.push_back({id, (int)v});
                 i += 2;
@@ -332,7 +343,8 @@ bool content_mapscript_compile(const std::string& text, const std::string& file,
     return false;
 }
 
-MapKeyResolver content_mapscript_offline(const StockCatalog* stock) {
+MapKeyResolver content_mapscript_offline(const StockCatalog* stock,
+                                         const std::map<std::string, std::vector<std::string>>* arrivals) {
     const auto kind = [](const std::string& key, const char* type, std::string* name, bool* is_stock) {
         const std::string mid = std::string(":") + type + "/";
         const size_t at = key.find(mid);
@@ -357,6 +369,13 @@ MapKeyResolver content_mapscript_offline(const StockCatalog* stock) {
         if (!is_stock || !stock) return 239;
         const auto it = stock->map_rows.find(name);
         return it == stock->map_rows.end() ? -1 : it->second;
+    };
+    r.arrival = [=](const std::string& key, const std::string& name) {
+        if (!arrivals) return 0;
+        const auto it = arrivals->find(key);
+        if (it == arrivals->end()) return -1;
+        const auto at = std::find(it->second.begin(), it->second.end(), name);
+        return at == it->second.end() ? -1 : (int)(at - it->second.begin());
     };
     r.item_name = [=](int id) {
         return stock && id >= 0 && (size_t)id < stock->item_names.size() ? stock->item_names[id] : std::string("Pack item");

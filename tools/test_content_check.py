@@ -3185,7 +3185,11 @@ class MapScript(unittest.TestCase):
                 ("unknown map", "section arrival\nwarp stock:map/NOPE 0\nend\n", "2: unknown map key stock:map/NOPE"),
                 ("after reward", item("stock:item/hp_chip") .replace("end\n", 'say "a"\nend\n'),
                  "3: `say` can never run: every path of a reward ends the script"),
-                ("unknown statement", "section arrival\njump 3\nend\n", "2: unknown statement `jump`")):
+                ("unknown statement", "section arrival\njump 3\nend\n", "2: unknown statement `jump`"),
+                ("duplicate item", 'section talk 5\nreward flag 630 items stock:item/hp_chip 5, stock:item/hp_chip 2 '
+                 'money 100\nend\n', "2: item key stock:item/hp_chip is named twice in one reward"),
+                ("stock warp by name", "section arrival\nwarp stock:map/MAYO03 start\nend\n",
+                 "2: expected `warp <map key> <arrival>` (a stock exit number 0-255, or a pack screen's arrival name)")):
             with self.subTest(what):
                 self.fails(text, expect)
 
@@ -3204,9 +3208,57 @@ class MapScript(unittest.TestCase):
             shutil.copytree(os.path.join(ROOT, "packs", "dw.test"), os.path.join(tmp, "dw.test"))
             with open(os.path.join(tmp, "dw.test", "maps", "screen", "script.txt"), "w", newline="\n") as f:
                 f.write('section talk 5\nsay "%s"\nend\n' % ("a" * 29))
+            for n in ("screen.map", "screen.tfs"):
+                with open(os.path.join(tmp, "dw.test", "maps", "screen", n), "wb") as f:
+                    f.write(b"\0" * 100)
             code, out, _ = run(CHECK, "check", tmp)
             self.assertEqual(code, 1)
             self.assertIn("dw.test/maps/screen/script.txt: line 2: a line is at most 28 characters (this one has 29)", out)
+
+    EAST = '\n[[arrival]]\nname = "east"\nx = 0\ny = 0\nz = 0\nfacing = 0\n'
+
+    def packs_with(self, tmp, scripts):
+        """A packs folder with pack x: map `a` (the dw.test screen plus a second arrival, "east") and a map per
+        {name: script text}. Returns the packs folder."""
+        packs = os.path.join(tmp, "packs")
+        os.makedirs(os.path.join(packs, "x"))
+        with open(os.path.join(packs, "x", "pack.toml"), "w", newline="\n") as f:
+            f.write(pack_toml("x", ""))
+        for name, script in dict({"a": 'section arrival\nend\n'}, **scripts).items():
+            d = os.path.join(packs, "x", "maps", name)
+            os.makedirs(d)
+            with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as f:
+                # only `a` keeps the door: two folders on one host slot are refused
+                door = Maps.GOOD.index("# A door added")
+                f.write((Maps.GOOD if name == "a" else Maps.GOOD[:door] + Maps.GOOD[Maps.GOOD.index("# A card"):]) + self.EAST)
+            with open(os.path.join(d, "script.txt"), "w", newline="\n") as f:
+                f.write(script)
+            for n in ("screen.map", "screen.tfs"):
+                with open(os.path.join(d, n), "wb") as f:
+                    f.write(b"\0" * 100)
+        return packs
+
+    def test_warp_to_a_pack_screen_names_an_arrival(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs_with(tmp, {})
+            folder = os.path.join(tmp, "b")
+            os.makedirs(folder)
+            for arrival, expect in (("start", "4b ef 00 ff"), ("east", "4b ef 01 ff")):
+                with open(os.path.join(folder, "script.txt"), "w", newline="\n") as f:
+                    f.write("section arrival\nwarp x:map/a %s\nend\n" % arrival)
+                code, out, err = run(CHECK, "script", folder, "--packs", packs)
+                self.assertEqual((code, out[0]), (0, "08 00 fe 00 08 00 ff ff %s fe 00" % expect), err)
+            with open(os.path.join(folder, "script.txt"), "w", newline="\n") as f:
+                f.write("section arrival\nsay \"a\"\nwarp x:map/a west\nend\n")
+            code, out, _ = run(CHECK, "script", folder, "--packs", packs)
+            self.assertEqual((code, out), (1, ['script.txt:3: unknown arrival "west" of x:map/a']))
+
+    def test_load_checks_a_warps_arrival_across_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs_with(tmp, {"b": "section arrival\nwarp x:map/a east\nend\n",
+                                          "c": "section arrival\nend\nsection talk 5\nwarp x:map/a west\nend\n"})
+            code, out, _ = run(CHECK, "check", packs)
+            self.assertEqual((code, out), (1, ['x/maps/c/script.txt: line 4: unknown arrival "west" of x:map/a']))
 
     def test_the_committed_test_screen_script_compiles(self):
         code, out, _ = run(CHECK, "script", os.path.join(ROOT, "packs", "dw.test", "maps", "screen"))

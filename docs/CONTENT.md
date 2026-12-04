@@ -1142,11 +1142,11 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `say "<line>" ["<line>" ...]` | one text box of 1 to 3 lines, each at most 28 characters of `A-Z a-z 0-9` space `. , ! ? ' -` |
 | `battle` | starts the fight with the talking Digimon |
 | `reward flag <trigger> items <key> <n>[, <key> <n>...] money <bits>` | a one-time haul: it gives every item (1 to 99 each) and the bits, then sets the stock trigger; nothing is given if the bag, an item stack or the purse cannot take it all, and the box says which. The boxes name each item as the game does. Nothing may follow it but `end` |
-| `warp <map key> <arrival>` | goes to that screen (a stock key or a pack screen's) at that arrival number |
+| `warp <map key> <arrival>` | goes to that screen. For a stock key the arrival is the stock exit number (0-255); for a pack screen it is the `name` of one of that screen's `[[arrival]]` tables (any pack's), which an unknown name refuses |
 | `end` | closes the section |
 
-Every section ends with `end`; a section may appear once. Errors name the file, line and reason: an unknown item or
-map key, a line over 28 characters, a fourth line, a character with no glyph, a talk section outside 5 to 12, a section
+Every section ends with `end`; a section may appear once. Errors name the file, line and reason: an unknown item,
+map key or arrival name, an item named twice in one reward, a line over 28 characters, a fourth line, a character with no glyph, a talk section outside 5 to 12, a section
 with no `end`.
 
 The Hidden Glade's script, which compiles to the bytes the game shipped it with:

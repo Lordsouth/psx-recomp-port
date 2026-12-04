@@ -684,7 +684,7 @@ void check_stock_item(const std::string& key, const std::vector<ContentLeaf>& le
  * reads them into (GENERAL_BUFFER, 0x78800 B), and the rules across map.toml's fields. map.toml itself is checked. */
 constexpr uintmax_t MAP_FILE_MAX = 0x78800;
 void check_map(const ContentValue& data, const Pack& p, const std::string& dir, const std::string& key,
-               const StockCatalog* catalog, std::vector<ContentProblem>& problems) {
+               std::vector<ContentProblem>& problems) {
     const std::string path = dir + "map.toml";
     const auto bad = [&](const std::string& field, const std::string& m) { problems.push_back({p.folder, path, field, m}); };
     for (const char* f : {"screen.map", "screen.tfs", "script.txt"}) {
@@ -697,14 +697,6 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
         if (!ec && std::strcmp(f, "script.txt") && size > MAP_FILE_MAX)
             problems.push_back({p.folder, dir + f, "", std::to_string(size) + " bytes: the game reads it into a " +
                                                            std::to_string(MAP_FILE_MAX) + " byte buffer (0x78800)"});
-    }
-    if (p.files.count(dir + "script.txt")) {  /* compiled here for its errors; the game compiles it again to serve it */
-        std::ifstream in(fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir + "script.txt"), std::ios::binary);
-        const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        MapScriptOut compiled;
-        std::string why;
-        if (!content_mapscript_compile(src, "", content_mapscript_offline(catalog), &compiled, &why))
-            problems.push_back({p.folder, dir + "script.txt", "", why});
     }
     const auto list = [&](const char* k) -> const ContentValue::array_type& {
         static const ContentValue::array_type none;
@@ -795,6 +787,35 @@ void refuse_entrance_conflicts(std::vector<ContentEntry>& found, std::vector<Con
                 found.end());
 }
 
+/* Every map's script.txt compiled (content_mapscript.h), now that every folder's arrivals are known: a script that does not
+ * compile refuses its folder, with the line. A pack screen's `warp` names an arrival of that screen, from any pack. The
+ * game compiles the script again to serve it. */
+void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* stock, std::vector<ContentProblem>& problems) {
+    std::map<std::string, std::vector<std::string>> arrivals;
+    for (const ContentEntry& e : found)
+        if (!std::strcmp(e.type->type, "map")) arrivals[e.key] = content_map_arrivals(e);
+    const MapKeyResolver keys = content_mapscript_offline(stock, &arrivals);
+    found.erase(std::remove_if(found.begin(), found.end(),
+                               [&](const ContentEntry& e) {
+                                   if (std::strcmp(e.type->type, "map")) return false;
+                                   ContentProblem p = entry_problem(e, "", "");
+                                   p.path = p.path.substr(0, p.path.rfind('/') + 1) + "script.txt";
+                                   std::ifstream in(fs::u8path(content_map_files(e).script_path), std::ios::binary);
+                                   if (!in) {
+                                       p.message = "cannot be read";
+                                       problems.push_back(p);
+                                       return true;
+                                   }
+                                   const std::string src((std::istreambuf_iterator<char>(in)),
+                                                         std::istreambuf_iterator<char>());
+                                   MapScriptOut compiled;
+                                   if (content_mapscript_compile(src, "", keys, &compiled, &p.message)) return false;
+                                   problems.push_back(p);
+                                   return true;
+                               }),
+                found.end());
+}
+
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
 void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentEntry>& entries,
                   std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
@@ -831,7 +852,7 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
                            p.folder, dir + t.file, "", problems, warnings);
             }
             if (problems.size() == before && !std::strcmp(t.type, "map"))
-                check_map(data, p, dir, p.id + ":map/" + key.second, stock, problems);
+                check_map(data, p, dir, p.id + ":map/" + key.second, problems);
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
                                    p.folder + "/" + dir.substr(0, dir.size() - 1), p.base, std::move(data), {}});
@@ -1045,6 +1066,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
     }
 
     refuse_entrance_conflicts(found, problems);
+    refuse_bad_scripts(found, stock, problems);
 
     /* Stage 4, keys: a key that does not resolve refuses the folder holding it, and a refused folder's referrers are
      * checked again (a worklist over a reverse index: each reference is looked at a bounded number of times). */
@@ -1306,6 +1328,13 @@ std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry&
 MapFiles content_map_files(const ContentEntry& e) {
     const std::string dir = e.root + "/" + e.folder + "/";
     return {dir + "screen.map", dir + "screen.tfs", dir + "script.txt"};
+}
+
+std::vector<std::string> content_map_arrivals(const ContentEntry& e) {
+    std::vector<std::string> names;
+    const ContentValue* list = get(e.data, "arrival");
+    for (size_t i = 0; list && i < list->as_array().size(); ++i) names.push_back(get(list->as_array()[i], "name")->as_string().str);
+    return names;
 }
 
 const ContentEntry* content_find(const ContentRegistry* reg, const char* key) {

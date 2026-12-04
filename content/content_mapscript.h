@@ -4,6 +4,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,8 @@ struct MapScriptOut {
 struct MapKeyResolver {
     std::function<int(const std::string&)> item;
     std::function<int(const std::string&)> map_row;
+    /* a pack screen's arrival by name: its 0-based index in that screen's [[arrival]] list, or -1 */
+    std::function<int(const std::string& key, const std::string& arrival)> arrival;
     std::function<std::string(int)> item_name;
 };
 
@@ -28,5 +31,7 @@ bool content_mapscript_compile(const std::string& text, const std::string& file,
 struct StockCatalog;
 /* The resolver content_check and the load-time check use: a stock key answers with its stock id (item) or row (map),
  * any other well-formed key with a placeholder (item 128, map 239), anything else -1. With no catalog a stock key is
- * not checked (item 128, map 239). item_name is the game's name for a stock id, "Pack item" for the rest. */
-MapKeyResolver content_mapscript_offline(const StockCatalog* stock);
+ * not checked (item 128, map 239). arrivals: pack map key -> its arrival names in order; a name is looked up there
+ * (null: every name is index 0, so sizes and other errors are still checked). item_name is the game's name for a stock id, "Pack item" for the rest. */
+MapKeyResolver content_mapscript_offline(
+    const StockCatalog* stock, const std::map<std::string, std::vector<std::string>>* arrivals = nullptr);
