@@ -24,10 +24,12 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
            clears the hungry bit and runs setFoodTimer, happiness +5 +5, discipline -1 +1, weight +2, tiredness -5,
            lifetime +1, poopLevel -1, the training boost cancelled, animation 0xB. Full: the snack (refuse_when_full)
            is refused (head shake, kept, nothing changed, logged once); the bun is eaten with happiness -3 and
-           discipline -2 once; a stock Giant Meat the same, the stock way. In battle the thrown bun changes nothing but its
+           discipline -2 once; a stock Giant Meat the same, the stock way. dw.xbun's feast (two food effects of energy
+           10, hungry at the threshold - 1) gets the hunger work once: +5, +1, the bit cleared, no -3/-2. In battle the thrown bun changes nothing but its
            count. Each feed's changes are read across the two samples its boost flag goes 0x29 -> 0 in.
   refuse   At discipline 0 a stock Small Recovery is refused in 14-20 of 20 tries (the stock roll); a pack tonic in
-           none. A full partner refuses the snack twice on one map: one `refused` line.
+           none (each try's outcome printed). A full partner refuses the snack twice on one map: one `refused` line;
+           after a map load a third refusal logs a second line.
 
   python tools/verify_item_effects.py heal --build <abs build> --seed C:/Users/boura/hdb-world --port 7890
 """
@@ -55,6 +57,7 @@ INITIAL_COMBAT_STATS = 0x8013D610         # i16[6] per fighter, the partner's fi
 DEAD = 0x8000                             # FighterData.flags: 0 poisoned, 15 dead
 SHAKES = (0x0D, 0x19)                     # partnerTickFeedItem's refusal animations (partner.c:425-515, tamer.c:1648)
 ITEM_SCOLD_FLAG = 0x80134C59              # u8: 1 after a discipline refusal, 2 after the scold (the next item taken)
+FEAST = "dw.xbun:item/feast"
 CURRENT_FRAME = 0x80134F08                # u16: the field frame counter the partner's ticks test (% 200, % 1200)
 SM_RECOVERY, GIANT_MEAT = 0x00, 0x27      # stock item ids (Meat, 0x26, is the seed partner's favourite food)
 
@@ -565,18 +568,26 @@ def refused(r, frames, label):
 
 def bun_pack(a):
     """A throwaway pack loaded after dw.test: `[override."dw.test:item/bun"] use = "both"` (food usable in battle loads
-    with a warning), so the bun can be thrown. -> its folder."""
+    with a warning), so the bun can be thrown; and dw.xbun:item/feast, two food effects of energy 10 each (hunger on).
+    -> its folder."""
     src = os.path.join(a.build, "verify_content", "effects_xbun_pack")
     shutil.rmtree(src, ignore_errors=True)
     os.makedirs(src)
     with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write('format = 1\nid = "dw.xbun"\nversion = "1.0.0"\ncontent_system = "1.0"\nload_after = ["dw.test"]\n\n'
                  '[override."dw.test:item/bun"]\nuse = "both"\n')
+    d = os.path.join(src, "items", "feast")
+    os.makedirs(d)
+    with open(os.path.join(d, "item.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nname = "Test Feast"\ndescription = "Two foods of energy 10."\nprice = 100\n'
+                 'merit_price = 0\nuse = "field"\ndroppable = true\nsort = "misc"\nicon = "icon.tim"\n\n'
+                 '[[effect]]\ntype = "food"\nenergy = 10\n\n[[effect]]\ntype = "food"\nenergy = 10\n')
+    shutil.copy(os.path.join(TEST_PACK, "items", "gem", "icon.tim"), d)
     return src
 
 
 def food(a):
-    r = session(a, "food", [("snack", 3), ("bun", 3)], packs={"dw.xbun": bun_pack(a)})
+    r = session(a, "food", [("snack", 3), ("bun", 3), (FEAST, 3)], packs={"dw.xbun": bun_pack(a)})
     g, f, check = r.g, r.f, r.check
     try:
         rr = raise_row(g)
@@ -584,7 +595,7 @@ def food(a):
         check(rr["favorite"] != GIANT_MEAT, "Giant Meat (0x27) is not the partner's favourite food (%d), so it takes "
               "the plain stock path" % rr["favorite"])
         check(gate_of(g, r.v["bun"]) == 2, "the bun's override use = \"both\" applied: gate %d" % gate_of(g, r.v["bun"]))
-        f.set_bag([(r.v["snack"], 3), (r.v["bun"], 3), (GIANT_MEAT, 3)])
+        f.set_bag([(r.v["snack"], 3), (r.v["bun"], 3), (GIANT_MEAT, 3), (r.v[FEAST], 3)])
         cap, thr = rr["cap"], rr["threshold"]
 
         # hungry, energy at the threshold - 1: the snack (energy 20, weight 2, happiness 5, discipline -1,
@@ -603,6 +614,16 @@ def food(a):
                   "%d, foodLevel 0 -> %d" % (at["hunger_hour"], at["food"]))
             check(at["boost"] == (0, 0, 0), "hungry: the running training boost cancelled (%s)" % (at["boost"],))
             check(0x0B in anims, "hungry: animation 0xB (seen %s)" % sorted(anims))
+
+        # hungry at the threshold - 1, the feast's two food effects: the first already reaches the threshold; the
+        # hunger work runs once after both (+5, +1, the bit cleared), never the fed-while-full -3/-2 for the second
+        prep(g, True, thr - 1)
+        fr = feed(r, 3)
+        e = fr and eaten(fr)
+        if check(e, "hungry: the feast was eaten (stack %s)" % (fr and [fr[0][0], fr[-1][0]])):
+            feed_check(r, e, {"happy": 5, "disc": 1, "weight": 0, "tired": 0, "life": 0, "poop": -2,
+                              "energy": min(thr - 1 + 20, cap) - (thr - 1)}, "hungry, two food effects (hunger once)")
+            check(e[0]["cond"] & 4 and not e[1]["cond"] & 4, "hungry, feast: the hungry bit cleared")
 
         # full: the snack (refuse_when_full) is refused, once logged
         prep(g, False, thr)
@@ -654,7 +675,7 @@ def refuse(a):
         put_para(g, food=5000)                # never hungry here
 
         def tries(slot, label):
-            no = 0
+            no, seq = 0, ""
             for i in range(20):
                 g.d.write_bytes(struct.pack("<h", 0), PARA + 0x28)      # discipline 0
                 g.d.write_bytes(b"\x00", ITEM_SCOLD_FLAG)               # no "taken after a scold"
@@ -664,9 +685,11 @@ def refuse(a):
                     return None
                 use(r, slot, False, refusable=True)
                 no += f.bag()[30 + slot] == n
+                seq += "R" if f.bag()[30 + slot] == n else "a"
+            print("TRIES %s: %s (R refused, a accepted)" % (label, seq), flush=True)
             return no
         n = tries(0, "Small Recovery")
-        # partnerWillRefuseItem's roll at discipline 0: randomLimit(100) < 100 - randomLimit(10); 16 of 20 in every run
+        # partnerWillRefuseItem's roll at discipline 0: randomLimit(100) < 100 - randomLimit(10); 16 or 19 of 20 seen, with and without the wrap
         check(n is not None and 14 <= n <= 20, "stock Small Recovery at discipline 0: %s of 20 refused (the stock "
               "band 14-20)" % n)
         n = tries(1, "tonic")
@@ -678,6 +701,14 @@ def refuse(a):
                 refused(r, fr, "full, snack %d" % i)
         lines = refused_lines(r, key("snack"))
         check(len(lines) == 1, "two refusals on one map, one line: %s" % lines)
+        g.warp(112 if g.current_screen != 112 else 106)                  # a map load: content_items_map_loaded
+        f.enter()
+        put_para(g, cond=struct.unpack("<I", g.d.read(PARA, 4))[0] & ~4, food=5000)
+        fr = feed(r, 2)
+        if check(fr, "after a map load: the bag opened for the snack"):
+            refused(r, fr, "after a map load, snack")
+        lines = refused_lines(r, key("snack"))
+        check(len(lines) == 2, "after a map load the refusal is logged again: %s" % lines)
     except Exception as e:
         check(False, "exception: %r" % (e,))
         r.shot("exception")
