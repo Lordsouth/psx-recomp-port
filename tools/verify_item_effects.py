@@ -1026,7 +1026,6 @@ def override(a):
               % (AUTO_PILOT, row.hex()))
         p = desc_ptr(g, SM_RECOVERY)
         text = g.d.read(p, 48) if 0x80000000 <= p < 0xA0000000 else b""
-        arena_text = ARENA + L["CONTENT_OFF_ITEM_DESC_TEXT"]
         check(p >= ARENA + L["CONTENT_ARENA_SIZE"] and text == TONIC_DESC.ljust(48, b"\0"),
               "ITEM_DESCS[0] = 0x%08X, past the arena (the stock description block), reading %r"
               % (p, text.split(b"\0")[0]))
