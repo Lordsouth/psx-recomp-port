@@ -32,10 +32,11 @@
 #define FN_REFUSE_ITEM 0x800A72B0u
 
 /* dw_content.cpp: a Digimon key's byte value now (its stock id, or its bound slot; -1), a pack Digimon key bound (-1
- * with why), and the key species v has now. */
+ * with why), the key species v has now, and a pack Digimon's name and level from the registry (no bind). */
 int dw_content_key_value(const std::string& key);
 int dw_content_bind_key(const std::string& key, std::string* why);
 std::string dw_content_key_of(int32_t v);
+bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level);
 
 namespace {
 constexpr uint32_t A = CONTENT_ARENA_BASE;
@@ -444,26 +445,35 @@ uint8_t level_of(int32_t t) {
     return psx_mod_read_byte(A + CONTENT_OFF_DIGIMON_DATA + (uint32_t)t * CONTENT_STRIDE_DIGIMON_DATA + DD_LEVEL);
 }
 
+/* The slot table's why without its leading "ERROR: ", for a line that has its own. */
+std::string unprefixed(std::string why) {
+    if (!why.compare(0, 7, "ERROR: ")) why.erase(0, 7);
+    return why;
+}
+
 /* The evolve rules (handleEvoItems' and partnerWillRefuseItem's, without the stock bug: GAME.md 12.2): "" accepts.
- * `from` must hold the partner's key; with no `from` the target is one level up. The target is bound here (so the
- * handler's bind, right after, cannot fail); one that cannot be bound is an ERROR naming the item and the target. */
+ * The target is not the partner; `from` holds the partner's key; with no `from` the target is one level up (the
+ * DIGIMON_DATA level byte, or for a pack target not bound yet its registry level, the byte its bind writes). Only an
+ * accepted target is bound, here, so the handler's bind right after cannot fail; one that cannot be bound is an ERROR
+ * naming the item and the target. */
 std::string evolve_refusal(const ContentEntry& e, const ItemEffect& x) {
     const int32_t partner = (int32_t)psx_mod_read_word(PARTNER);
+    const int now = dw_content_key_value(x.into);  /* -1: a pack target not bound (never the partner, which is) */
+    if (now == partner) return "evolve: the partner is " + x.into + " already";
     const std::string pkey = dw_content_key_of(partner);
     if (!x.from.empty() && std::find(x.from.begin(), x.from.end(), pkey) == x.from.end())
         return "evolve: the partner (" + (pkey.empty() ? std::to_string(partner) : pkey) + ") is not in its from list";
+    uint8_t name[21];
+    int level = now >= 0 ? level_of(now) : -1;
+    if (x.from.empty() && (now >= 0 || dw_content_pack_info(x.into, name, &level)) && level != level_of(partner) + 1)
+        return "evolve: " + x.into + " is level " + std::to_string(level) + ", the partner level " +
+               std::to_string(level_of(partner)) + " (no from list: one level up only)";
     std::string why;
-    const int v = evolve_target(x.into, &why);
-    if (v < 0) {
-        if (!why.compare(0, 7, "ERROR: ")) why.erase(0, 7);
-        plan_log("ERROR: item " + e.key + ": its evolve target " + x.into + " cannot be bound: " + why +
+    if (now < 0 && evolve_target(x.into, &why) < 0) {
+        plan_log("ERROR: item " + e.key + ": its evolve target " + x.into + " cannot be bound: " + unprefixed(why) +
                  "; the feed is refused and the item kept");
         return "evolve: its target " + x.into + " cannot be bound";
     }
-    if (v == partner) return "evolve: the partner is " + x.into + " already";
-    if (x.from.empty() && level_of(v) != level_of(partner) + 1)
-        return "evolve: " + x.into + " is level " + std::to_string(level_of(v)) + ", the partner level " +
-               std::to_string(level_of(partner)) + " (no from list: one level up only)";
     return "";
 }
 }  // namespace
@@ -500,6 +510,8 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
     const auto text = [&](int32_t value, int icon) { g.call(ADD_ENTITY_TEXT, {partner, 0, 0xB, value, icon}); };
     bool fed = false;  /* a food effect with hunger: partnerHandleFoodFeed's work once, after them all, as the stock
                           call follows the handler (two such effects get one hunger test, on their summed energy) */
+    bool evolved = false;  /* the loader refuses food with evolve; this backstop keeps the hunger work (an animation,
+                              setFoodTimer) off a partner already set to evolve */
     for (size_t n = 0; n < fx.size(); ++n) {
         const ItemEffect& x = fx[n];
         const bool alive = psx_mod_read_half(CUR_HP) != 0;
@@ -552,7 +564,8 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
             std::string why;
             const int v = evolve_target(x.into, &why);
             if (v < 0) {
-                plan_log("ERROR: item " + e.key + ": its evolve target " + x.into + " cannot be bound: " + why);
+                plan_log("ERROR: item " + e.key + ": effect " + std::to_string(n) + " (" + TYPES[(int)x.type] +
+                         ") not applied: its target " + x.into + " cannot be bound: " + unprefixed(why));
                 psx_mod_counter_add("content.item.effect_failed", 1);
                 break;
             }
@@ -563,6 +576,7 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
             g.call(CLOSE_INVENTORY_BOXES, {});
             g.call(TAMER_SET_STATE, {6});
             g.call(PARTNER_SET_STATE, {0xD});
+            evolved = true;
             break;
         }
         case EffectType::SetVar: {
@@ -582,7 +596,7 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
         }
         }
     }
-    if (fed) hunger(g, partner);
+    if (fed && !evolved) hunger(g, partner);
 }
 
 void content_items_fill() {

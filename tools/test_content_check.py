@@ -2676,6 +2676,11 @@ class Items(unittest.TestCase):
                          (1, [self.W + 'effect[0]: an evolve effect needs use = "field" (this item\'s use is '
                                        '"both")']))
         self.assertEqual(self.effects(evolve, evolve)[:2], (1, [self.W + "effect[1]: one evolve effect at most"]))
+        # food's hunger work would run on a partner already in the evolution state
+        self.assertEqual(self.effects(evolve, 'type = "food"')[:2],
+                         (1, [self.W + "effect[0]: evolve: an item cannot also have a food effect"]))
+        self.assertEqual(self.effects('type = "food"\nenergy = 5', 'type = "heal"\nhp = 5', evolve)[:2],
+                         (1, [self.W + "effect[2]: evolve: an item cannot also have a food effect"]))
         self.assertEqual(self.effects('type = "evolve"\ninto = "x:digimon/nobody"')[:2],
                          (1, [self.W + "effect[0].into: unknown key 'x:digimon/nobody'"]))
         self.assertEqual(self.effects(evolve + '\nfrom = ["stock:item/meat"]')[:2],
@@ -2784,6 +2789,13 @@ class Items(unittest.TestCase):
         self.assertEqual((code, out), (1, ['y/pack.toml:override."x:item/a".effect[0]: an evolve effect needs use = '
                                            '"field" (this item\'s use is "both")']))
         self.assertNotIn("override x:item/a use", err)
+        # the merged item gets the food-and-evolve rule too: an override's list adding a food to an evolve
+        code, out, err = self.packs({"x": (pack_toml("x"), {"a": evolve}),
+                                     "y": (pack_toml("y", '[[depends]]\nid = "x"\n[override."x:item/a"]\neffect = ['
+                                                          '{ type = "evolve", into = "stock:digimon/greymon" }, '
+                                                          '{ type = "food", energy = 5 }]\n'), {})})
+        self.assertEqual((code, out), (1, ['y/pack.toml:override."x:item/a".effect[0]: evolve: an item cannot also '
+                                           'have a food effect']))
         # an overridden [[effect]] list is checked as the file's own, its keys resolved
         code, out, err = self.packs({"x": (pack_toml("x"), {"a": base}),
                                      "y": (pack_toml("y", '[[depends]]\nid = "x"\n[override."x:item/a"]\nuse = "field"'

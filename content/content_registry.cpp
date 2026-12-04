@@ -585,6 +585,8 @@ void check_item(const ContentFields& f, const std::set<std::string>* here, bool 
     if (!rules || problems.size() != before) return;
     const std::string use = text("use");
     const auto type = [&](size_t i) { return list[i].as_table().at("type").as_string().str; };
+    bool food = false;
+    for (size_t i = 0; i < list.size(); ++i) food |= type(i) == "food";
     for (size_t i = 0, evolves = 0; i < list.size(); ++i) {
         if (type(i) != "evolve") continue;
         const std::string at = prefix + "effect[" + std::to_string(i) + "]";
@@ -592,6 +594,8 @@ void check_item(const ContentFields& f, const std::set<std::string>* here, bool 
             problems.push_back({pack, path, at, "an evolve effect needs use = \"field\" (this item's use is \"" + use +
                                                     "\")"});
         if (++evolves > 1) problems.push_back({pack, path, at, "one evolve effect at most"});
+        /* food's hunger work (partnerHandleFoodFeed's) would run on a partner already set to evolve */
+        if (food) problems.push_back({pack, path, at, "evolve: an item cannot also have a food effect"});
     }
     if (problems.size() != before) return;
     if (set_here("use") || set_here("effect")) {

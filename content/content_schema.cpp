@@ -351,7 +351,8 @@ constexpr ContentField ITEM[] = {
        "stat: offense, defense, speed, brain 0-999; hp_max, mp_max 0-9999 (one above 0), field only; "
        "food: energy 0-100, weight -99-99, happiness, discipline, tiredness -100-100, lifetime -999-999, hunger "
        "(default true), refuse_when_full (default false), field only (lifetime in hours); "
-       "evolve: into (a Digimon key), from (1-64 Digimon keys), field only, at most one an item, with use = \"field\"; "
+       "evolve: into (a Digimon key), from (1-64 Digimon keys), field only, at most one an item, with use = \"field\" "
+       "and no food effect; "
        "without from, the target's level must be the partner's + 1; "
        "set_var: name, value or add (one of them, a 32-bit whole number), the pack variable set or added to, field "
        "and battle (content_effects.h)", nullptr}, 0, 16),

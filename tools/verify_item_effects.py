@@ -34,9 +34,11 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
            one fewer. Koromon fed evo_greymon is refused (`from`), kept, and with ITEM_SCOLD_FLAG 2 before it the flag
            reads 2 after (a pack refusal does not spend the "after a scold" grace). Koromon fed evo_tester becomes the
            tester: its slot bound (the plan log's "bound" line names that value), and after a map load it is still the
-           partner, still bound. Agumon fed evo_tester is refused (the same level). A second session with a generated
-           pack of 75 Digimon, every slot pinned by `content slot bind`: Koromon fed evo_tester is refused, kept, an ERROR
-           names the item and the target, and nothing evolves.
+           partner, still bound. Agumon fed evo_tester is refused (the same level), and dw.xsame:item/same (a throwaway
+           pack's item, no `from`, into Agumon) is refused because the target is the partner. A second session with a
+           generated pack of 75 Digimon, every slot pinned by `content slot bind`: Agumon fed evo_tester is refused for
+           the level with no bind tried (no ERROR); Koromon fed evo_tester is refused, kept, an ERROR names the item and
+           the target, and nothing evolves.
 
   --roster turns the Expanded Roster on (Run adds it).
 
@@ -566,14 +568,21 @@ def refused(r, frames, label):
     time lowers every 200 frames, is left out)."""
     check = r.check
     s0 = frames[0][1]
-    same = all(p[k] == s0[k] and p["boost"][:2] == s0["boost"][:2]
-               for _, p, _, _ in frames for k in ("happy", "disc", "weight", "tired"))
+    moved = {}                                # field -> (first value, the first different one, its sample)
+    for i, (_, p, _, _) in enumerate(frames):
+        for k in ("happy", "disc", "weight", "tired", "boost"):
+            a, b = (s0[k][:2], p[k][:2]) if k == "boost" else (s0[k], p[k])
+            if a != b and k not in moved:
+                moved[k] = (a, b, i)
+    same = not moved
     rose = any(p["energy"] > s0["energy"] or p["life"] > s0["life"] for _, p, _, _ in frames)
     hunger = {p["cond"] & 4 for _, p, _, _ in frames}
     return check(r.shook and frames[-1][0] == frames[0][0] and same and not rose and hunger == {s0["cond"] & 4},
                  "%s: refused (head shake %s, stack %d -> %d, happiness/discipline/weight/tiredness/boost unchanged "
-                 "%s, energy or lifetime rose %s, hungry bit %s)" % (label, r.shook, frames[0][0], frames[-1][0], same,
-                                                                     rose, sorted(hunger)))
+                 "%s%s, energy or lifetime rose %s, hungry bit %s)"
+                 % (label, r.shook, frames[0][0], frames[-1][0], same,
+                    "" if same else " (moved {field: (first, then, at sample i of %d)}: %s)" % (len(frames), moved),
+                    rose, sorted(hunger)))
 
 
 def bun_pack(a):
@@ -798,13 +807,32 @@ def pin_pack(a):
     return src, keys
 
 
+XSAME = "dw.xsame:item/same"
+
+
+def same_pack(a):
+    """A throwaway pack beside dw.test: dw.xsame:item/same, an evolve into Agumon with no `from`. -> its folder."""
+    src = os.path.join(a.build, "verify_content", "effects_xsame_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    d = os.path.join(src, "items", "same")
+    os.makedirs(d)
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.xsame"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
+    with open(os.path.join(d, "item.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nname = "Test Same"\ndescription = "Evolves into Agumon."\nprice = 100\n'
+                 'merit_price = 0\nuse = "field"\ndroppable = true\nsort = "evolution"\nicon = "icon.tim"\n\n'
+                 '[[effect]]\ntype = "evolve"\ninto = "stock:digimon/agumon"\n')
+    shutil.copy(os.path.join(TEST_PACK, "items", "gem", "icon.tim"), d)
+    return src
+
+
 def evolve(a):
     rc = evolve_main(a)
     return evolve_pinned(a) or rc
 
 
 def evolve_main(a):
-    r = session(a, "evolve", [("evo_greymon", 3), ("evo_tester", 3)])
+    r = session(a, "evolve", [("evo_greymon", 3), ("evo_tester", 3), (XSAME, 3)], packs={"dw.xsame": same_pack(a)})
     g, f, check = r.g, r.f, r.check
     try:
         # 1: Agumon fed evo_greymon (from = [agumon]) becomes Greymon, the stock way
@@ -856,6 +884,13 @@ def evolve_main(a):
             evo_refused(r, 1, "Agumon, evo_tester")
             lines = refused_lines(r, key("evo_tester"))
             check(len(lines) == 1, "the refusal is logged (%s)" % lines)
+
+        # 4b: Agumon fed an evolve into Agumon (no `from`) is refused: the target is the partner
+        if evo_ready(r, AGUMON):
+            evo_refused(r, 2, "Agumon, same (into Agumon)")
+            lines = refused_lines(r, XSAME)
+            check(lines == ["evolve: the partner is stock:digimon/agumon already"],
+                  "refused because the target is the partner (%s)" % lines)
     except Exception as e:
         check(False, "exception: %r" % (e,))
         r.shot("exception")
@@ -867,11 +902,21 @@ def evolve_pinned(a):
     r = session(a, "evolve_pinned", [("evo_tester", 3)], packs={"dw.xpin": src})
     g, check = r.g, r.check
     try:
-        # 5: every Digimon slot pinned (no map load between the binds and the feed: the sweep would free them)
-        if evo_ready(r, KOROMON):
+        # 5: every Digimon slot pinned (no map load from the binds to the last feed: the sweep would free them)
+        if evo_ready(r, AGUMON):
             got = bind(r, keys)
             check(all(isinstance(got[k], int) for k in keys), "%d pins bound" % len(keys))
             check(all(e != 0 for _v, e, _r, _f in slot_table(g)), "every Digimon slot is bound")
+            # 5a: Agumon fed evo_tester: refused for the level, which needs no bind (the first refusal of it on this
+            # map, so its line is logged)
+            at = len(log_text(r))
+            evo_refused(r, 0, "every slot pinned, Agumon, evo_tester")
+            log = log_text(r)[at:]
+            check("ERROR" not in log, "no bind was tried: no ERROR (%s)" % re.findall(r"ERROR.*", log))
+            lines = refused_lines(r, key("evo_tester"))
+            check(len(lines) == 1 and "is level 3, the partner level 3" in lines[0], "refused for the level (%s)" % lines)
+        if evo_ready(r, KOROMON):
+            check(all(e != 0 for _v, e, _r, _f in slot_table(g)), "every Digimon slot is still bound")
             at = len(log_text(r))
             evo_refused(r, 0, "every slot pinned, Koromon, evo_tester")
             log = log_text(r)[at:]
