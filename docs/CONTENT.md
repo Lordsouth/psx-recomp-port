@@ -653,7 +653,7 @@ field = "voice_field.vhb"
   `name` in `digimon.toml` stays the default language. One language is required and the others are optional. A future
   font pack extends what can be drawn, and the check follows the active font.
 
-## Slots — built in Part 1 (Digimon) and Part 7 Phase A (items); planned (maps part 8)
+## Slots — built in Part 1 (Digimon) and Part 7 Phases A and C (items); planned (maps part 8)
 
 The game numbers Digimon, items and maps with one byte. A modded Digimon is given a free number (a *slot*) only while
 the game needs it: as the partner, on a map, in a battle, or named by a script or menu. Today the free values are
@@ -669,7 +669,7 @@ number, only keys.
   droppable), its description text, its icon cell and its use handler. Every value 128-254 has a row even when nothing
   is bound; an unbound one is an empty item that no menu offers to use.
 - **When it is given back.** At the next map load after nothing names it any more. Named means: in the bag (its
-  `size` slots), in the tamer's hand, lying on the field, in a chest, or in an open shop or Item Keeper list. Dropping
+  `size` slots), in the tamer's hand, lying on the field, in a chest, as a Digimon row's `drop_item`, or in an open shop or Item Keeper list. Dropping
   it from the bag, selling it or losing it frees it at the next map load. It is never freed in the middle of a scene.
 - **All 127 taken.** The 128th item is refused with an ERROR line (`content.slot.exhausted`); no row is overwritten.
 
@@ -754,8 +754,9 @@ number, only keys.
   into the bag: onto the stack of that item if the bag has one (99 at most), else into the same slot if it is free,
   else into the first free one. A line that cannot go in does not stop the load: a pack that is not installed, a full bag, or the
   part of a stack past 99 stays in the record, the log says so, and the next save carries it, so it comes back with
-  the pack or when there is room. A line kept for want of room (a full bag, a stack at 99) also shows "Pack items kept:
-  bag full, they come back next load" on screen for 10 seconds; a line kept for a missing pack shows nothing.
+  the pack or when there is room. A line kept for want of room (a full bag, a stack at 99) also shows "Pack items kept
+  for now: they come back next load" on screen for 10 seconds ("Record restored from backup; some pack items kept" when
+  the record was restored from its backup in the same load); a line kept for a missing pack shows nothing.
   If a save would pass 128 lines, the oldest carried lines are dropped, with an ERROR line
   (`content.save.items_over_limit`). A pack item that no pack binds at the moment of the save is lost with an ERROR line (`content.save.item_unbound`); that does not happen in normal play. If the record cannot be read, the
   save's side file (above) takes the item lines the game was holding for it, read from the record's backup or from

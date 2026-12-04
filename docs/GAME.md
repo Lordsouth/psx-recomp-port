@@ -2632,7 +2632,9 @@ rule, `content/content_slots.h`; the scan is `content/content_items.cpp`) [decom
 - `SHOP_ITEM_TYPE` (`0x80134F78`), the row last chosen in a list. Nothing clears it after a sale, so it still names a
   sold item when the shop is gone; every reader runs while a list exists (the amount box, its name and icon, the sale,
   `src/main/script_common.c:965`, `:1033`, `:1519`), so it counts only while a list box exists [run 2026-12-03,
-  `verify_items.py sell`: it still read the sold gem's value after the shop routine ended].
+  `verify_items.py sell`: it still read the sold gem's value after the shop routine ended];
+- the Digimon rows' `drop_item`, `DIGIMON_DATA[type].dropItem` (+0x21, 17.12): a bound row's pinned drop byte, and any
+  stock row's, count as naming that item [run 2026-12-04, `verify_items.py drop`].
 
 **giveItem's rule** (`src/main/item.c:2562-2614`) [decomp]. If a bag slot below `size` holds the type, its amount grows
 to at most 99, and nothing is added when it already holds 99 (returns 0). Otherwise the first slot below `size` whose
@@ -2813,7 +2815,7 @@ MAPHEAD section decoded; a raw scan for the opcode found no other) [disc]. The p
 | `item_shop` | 216 | by level (story value 26): 1: 0 1 4 8 15 16 17 22 32 38; 2-3: + 2 5; 4: + 7 6 11; 5: + 9 3 10 12; plus the keeper's own (9, 3, 12, 10 by story value 25); 11 to 19 rows | DG 176 |
 | `secret_*` | 217 | story value 24: 0 Numemon 35 36; 1 Mojyamon 34 37; 2 Mamemon 18 19 20 21; 3 Devimon 29 30 31 | DG 177 |
 
-[disc; run 2026-12-04, `verify_items.py shop_keys`: the port's key for each row, 180, 203, 216, 217 with story value
+[disc; run 2026-12-04, `verify_items.py shop_keys`: the port's key for each row, 131, 180, 203, 216, 217 with story value
 24 = 0-3, each warped to directly, and `none` on row 204]. The developer menu's "Shop" (DG 209, reached from rows 204 and
 218) lists 62 ids and is not one of them. The market manager's own list on the test seed is 1 5 15 16 17 22 39, item 1
 costing 500 bits [run 2026-12-04, `buy`]. The fullest real shop lists 19 (item shop, level 5).

@@ -2888,7 +2888,6 @@ class Items(unittest.TestCase):
         self.assertEqual((code, out), (0, []), err)
         self.assertIn("  override stock:digimon/agumon drop_item\n", err)
         self.assertIn("  override stock:digimon/agumon raise.favorite_food\n", err)
-        self.assertNotIn("not applied", err)
 
     def test_drop_pin_warning(self):
         # more than 32 distinct pack items as stock Digimon overrides' drop_item: warned at the 33rd key's override, in

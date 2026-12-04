@@ -2765,8 +2765,8 @@ def kept_toast(a):
     """The on-screen line for pack items kept for room. The gem x3 saved with room in the bag; Continued with the pack
     back, nothing is kept and no toast of that width is up. Relaunched with no packs the bag is filled with stock
     stacks and saved (the line is carried); relaunched with the pack and Continued, the bag is full: the log keeps the
-    line (items_kept counted) and the toast "Pack items kept: bag full, they come back next load" is up."""
-    msg = "Pack items kept: bag full, they come back next load"
+    line (items_kept counted) and the toast "Pack items kept for now: they come back next load" is up."""
+    msg = "Pack items kept for now: they come back next load"
     r = slot_run(a, "items_kept_toast", SAVE_ANYWHERE)
     g, f, check = r.g, r.f, r.check
     try:

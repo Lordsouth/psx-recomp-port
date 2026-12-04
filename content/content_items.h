@@ -80,6 +80,12 @@ bool content_items_refuse(uint8_t v, std::string* why);
  * a stack of it holds 99), at most 128 rows. A bind that fails skips its row with "shop <key>: <item> not listed:
  * <why>" ("merit shop: ..."); an unbought listed value is freed at the next sweep, a bought stack is a bag reference. */
 std::string content_shop_key(uint16_t row, int pstat24);
+/* The open shop's key read from the live game (CURRENT_SCREEN_ID and pstat 24 of the ScriptState): what the shop wraps
+ * use, and the test builds' `content shop key` verb. */
+std::string content_shop_key_now();
+
+/* ScriptState* (0x80134FB8) and where its pstats start (smth[212], cards[33], triggers[100]: include/dw/script.h:158-164). */
+constexpr uint32_t SCRIPT_STATE_PTR = 0x80134FB8u, PSTATS = 212 + 33 + 100;
 
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */
 int content_items_bind(const std::string& key, std::string* why);

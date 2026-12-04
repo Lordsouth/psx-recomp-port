@@ -64,12 +64,13 @@ int content_anim_ends(const uint8_t* tbl, size_t n, uint32_t id, int bones);
  * end. */
 int content_mmd_object_count(const uint8_t* mmd, size_t size);
 
+/* The shops' key names (stock:shop/<name>), port-defined and fixed, in the appendix's order. */
+const std::vector<std::string>& content_stock_shops();
+
 /* The one naming rule, which every filler uses, so the host and the game agree. A name is lowercased with every
  * character outside a-z and 0-9 turned into '_'. A name already taken by a lower id, or an empty one, gets "_<id>".
  * digimon[id]: DIGIMON_DATA (0x8012CEB4) names; moves[id]: MOVE_NAMES (0x80126054); items[id]: ITEM_PARA (0x801269DC)
  * names; models: MMD base names. */
-/* The shops' key names (stock:shop/<name>), port-defined and fixed, in the appendix's order. */
-const std::vector<std::string>& content_stock_shops();
 void content_stock_build(const char* const* digimon, size_t n_digimon, const char* const* moves, size_t n_moves,
                          const char* const* items, size_t n_items,
                          const char* const* models, size_t n_models, StockCatalog* out);

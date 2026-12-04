@@ -252,6 +252,11 @@ void hand_back(const std::string& head, int card_no, const std::vector<uint8_t>&
     for (Dw15Mark& m : *marks)
         if (m.card == card_no && m.gems > m.handed && m.handed >= 0) todo.push_back(&m);
     if (todo.empty()) return;
+    /* The conversion's own preconditions: without them convert_payload would throw, or no save would be found and
+     * every mark would burn. */
+    if (!formatted(dw15_card) || !formatted(card) || stock_moves.size() <= 12 ||
+        std::any_of(stock_moves.begin() + 1, stock_moves.begin() + 13, [](const auto& m) { return m.size() != 16; }))
+        return;
     std::vector<RecordEntry> entries;
     std::string err, note, why;
     if (record_path.empty() || !content_record_load(record_path, &entries, &err, &note))

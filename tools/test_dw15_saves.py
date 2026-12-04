@@ -217,6 +217,16 @@ def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
     before = c.files()
     check(c.run() == [] and c.files() == before, "overwritten: never retried")
 
+    # A stock card without its "MC" magic: the conversion bails out, so the hand-back must not burn the mark.
+    c = legacy_case(a, tmp, "gem-unformatted", gt_src)
+    card = bytearray(c.card())
+    card[0:2] = bytes(2)
+    open(c.card_path, "wb").write(bytes(card))
+    marks = c.marks()
+    out = c.run()
+    check(c.marks() == marks and not any("not handed back" in l for l in out),
+          "unformatted card: the marker is unchanged (%s) %s" % (c.marks(), out))
+
     # Agumon holding Gems: a stock partner and nothing raised, so Part 6 wrote no record entry; the pass makes one.
     ag = bytearray(gt_src)
     _, blk, pl = saves(ag)[0]

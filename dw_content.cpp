@@ -589,8 +589,6 @@ constexpr uint32_t EVOLUTION_TARGET = 0x80134E50u;   /* int16, -1 none */
 constexpr uint32_t MAP_DIGIMON_TABLE = 0x8013CB50u;  /* MapDigimonEntity[8], 0xC4 B, int16 typeId at +0 (-1 none) */
 constexpr uint32_t ENTITY_TABLE = 0x8012F344u;       /* Entity*[10]: [0] partner, [1] Tamer, [2..9] map NPCs */
 constexpr uint32_t LOADED_MODELS = 0x801BE7ECu;      /* LOADED_DIGIMON_MODELS int32[8] (script LOAD_DIGIMON), -1 */
-constexpr uint32_t SCRIPT_STATE_PTR = 0x80134FB8u;   /* ScriptState*: smth[212], cards[33], triggers[100], pstats */
-constexpr uint32_t PSTATS = 212 + 33 + 100;          /* include/dw/script.h:158-164 */
 
 void scan_refs(void (*add)(uint32_t, const char*, bool)) {
     add(psx_mod_read_word(PARTNER_TYPE), "the partner", true);
@@ -1336,13 +1334,17 @@ void convert_dw15_saves() {
                                content_items_known(pk->id + ":item/glimpup_gem"));
     }
     std::string text;
-    bool converted = false, gave = false, kept = false;
+    bool converted = false, gave = false, kept = false, waited = false, failed = false;
     for (const std::string& l : lines) {
         plan_log("1.5 saves: " + l);
         text += l + "\n";
         converted |= l.find(" -> stock slot ") != std::string::npos && l.find("(already on the card)") == std::string::npos;
         gave |= l.find("Glimpup Gems handed back") != std::string::npos;
         kept |= l.find("Glimpup Gems not handed back") != std::string::npos;
+        waited |= l.find("Glimpup Gems wait") != std::string::npos;
+        /* anything else that is not a conversion or a Gem line (and not its indented detail) is a failure */
+        failed |= l.find("Glimpup Gems") == std::string::npos && l.find(" -> stock slot ") == std::string::npos &&
+                  l.compare(0, 2, "  ") != 0;
     }
     /* One toast at a time (host_osd_push replaces the last): the conversion and the Gems' hand-back share it, 63
      * characters at most. A save left behind (no free slot, say) is said at every start until it converts. */
@@ -1351,7 +1353,9 @@ void convert_dw15_saves() {
                                   : gave ? "1.5 saves converted; Glimpup Gems handed back"
                                          : "1.5 saves converted: saves/dw15/conversion-report.txt"
                       : kept ? "Glimpup Gems not handed back: see conversion-report.txt"
-                      : gave ? "Glimpup Gems handed back: see saves/dw15/conversion-report.txt"
+                      : gave ? (failed ? "1.5 saves not converted, Glimpup Gems handed back: see report"
+                                       : "Glimpup Gems handed back: see saves/dw15/conversion-report.txt")
+                      : waited && !failed ? "Glimpup Gems come at the next start: see conversion-report.txt"
                              : "1.5 saves not converted: see saves/dw15/conversion-report.txt",
                       10000);
     std::lock_guard<std::mutex> lock(g_convert_mu);
@@ -1744,10 +1748,7 @@ int content_command(const char* args, char* reply, int cap) {
             }
 #ifdef DW_TEST_HOOKS
         } else if (verb == "shop" && arg == "key") {  /* the open shop's key now (content_shop_key), or none */
-            const uint32_t st = psx_mod_read_word(SCRIPT_STATE_PTR);
-            const std::string k = content_shop_key(psx_mod_read_half(0x80134FFEu),  /* CURRENT_SCREEN_ID */
-                                                   st >= 0x80000000u && st < 0x80200000u
-                                                       ? psx_mod_read_byte(st + PSTATS + 24) : -1);
+            const std::string k = content_shop_key_now();
             out = (k.empty() ? "none" : k) + "\n";
 #endif
         } else {

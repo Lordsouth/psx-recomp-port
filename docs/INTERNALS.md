@@ -2931,8 +2931,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `SHOP_ITEM_TYPE` (`0x80134F78`) only while one of those boxes exists (it is never cleared after a sale). The sweep runs
   at every map load (`ov_map_loaded` calls `content_items_map_loaded`); binding is done by `content item give`, the
   save's restore (`content_items_restore`) and `content slot bind <key>`. Exhaustion is `slot_bind`'s ERROR and
-  `content.slot.exhausted`. Not scanned yet: bound Digimon rows' `drop_item` and `favorite_food` (a pack item key there
-  is written as none; Phase C) and pstats a script holds an item in.
+  `content.slot.exhausted`. Phase C also scans the 255-row `DIGIMON_DATA` `dropItem` (+0x21) bytes. Not scanned: `favorite_food` (a pack
+  item key there stays "not applied") and pstats a script holds an item in (no path puts a pack id there).
 - **The overrides** (all in `content_items.cpp`'s constructor, each guarded by the function's first four words;
   `check_hooked` reads each address from a `#define`):
 
@@ -3025,10 +3025,9 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   only: `changeMap` clears dropped items before any sweep sees them); a `.bak` that resolves but cannot restore a line; one
   battle flake in `parity` (a 9999 heal in a scribbled battle failed once and passed on rerun, judged a battle-flow flake in
   older test code, not this diff).
-- **Phase C entry.** Once pack items can be battle drops or food, the slot scan (`scan_items`) must also read the Digimon
-  rows' `drop_item` and `favorite_food` and the pstats a script holds an item in, or a bound value is freed under them.
-  A line kept for want of room is only in the log (and comes back at the next load): give it an on-screen line. A shop
-  that lists pack items must grow its list buffer or check its length first. A savestate of another pack set leaves the
+- **Phase C entry (done in Phase C).** The slot scan now reads the Digimon rows' `drop_item`, the kept-items line has its
+  toast and a pack shop's list is capped at 128 rows. Moot: `favorite_food` and script pstats (no Phase C path puts a pack
+  id there). Still true: a savestate of another pack set leaves the
   values its guest memory still names reserved (`content_items_fill`, so they are stripped at the next save instead of
   turning into another item); they stay reserved until the next fill, one slot fewer each until a relaunch.
 
@@ -3092,7 +3091,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   (the sort as its real index, so food is 2). A description goes into a 128 x 48 B block that
   `content_items_icons_activate` allocates with `psx_mod_alloc_guest_memory` right after the arena, in every session,
   packs or not, and `ITEM_DESCS[id]` points at its row; the block is cleared at every fill. It is not in the arena,
-  which keeps its 1856 B for Phase C and Part 8. The mod report (`apply_overrides`) lists `applied: <key>: <fields>` and
+  which keeps its 1856 B for Part 8 (Phase C used no arena bytes). The mod report (`apply_overrides`) lists `applied: <key>: <fields>` and
   `not applied: <key> icon|effect (...)`; with no stock catalog the table is `refused`.
 - **Pack item overrides** are merged by `content_fields`, as a Digimon's are, and apply when the item is bound. The
   loader checks the merged item (`check_item` on the entry's fields with the table's over them), so the one-evolve,
@@ -3176,11 +3175,16 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   one: "1.5 saves converted; Glimpup Gems handed back" (45), "1.5 saves converted, Glimpup Gems not handed back: see
   report" (61), the old "1.5 saves converted: saves/dw15/conversion-report.txt", "Glimpup Gems handed back: see
   saves/dw15/conversion-report.txt" (58) or "Glimpup Gems not handed back: see conversion-report.txt" (55) when nothing
-  converted, and the old "1.5 saves not converted: ..." otherwise. So a hand-back toast hides "not converted" in a start
-  that did both; the report keeps both lines. At load `content_load_restore` pushes "Pack items kept: bag full, they
-  come back next load" (10 s) after its items loop when at least one line was kept for room (not for a missing pack); a
-  partner refusal never reaches the restore and the record-mismatch toast returns before the loop, so the three do not
-  stack.
+  converted, "1.5 saves not converted, Glimpup Gems handed back: see report" (61) when a conversion failed but Gems
+  were handed back, "Glimpup Gems come at the next start: see conversion-report.txt" (62) when the only lines are
+  transient "wait" ones, and the old "1.5 saves not converted: ..." otherwise. So a hand-back toast hides "not
+  converted" in a start that did both; the report keeps both lines. At load `content_load_restore` pushes "Pack items
+  kept for now: they come back next load" (49, 10 s) after its items loop when at least one line was kept for room (not
+  for a missing pack), or "Record restored from backup; some pack items kept" (49) when the "Content record restored
+  from its backup" toast fired earlier in the same load (`Record::restored`), so neither notice is lost; a partner
+  refusal never reaches the restore and the record-mismatch toast returns before the loop, so the three do not stack.
+  The hand-back pass returns (marks untouched) unless the conversion's own preconditions hold: both cards formatted
+  and the stock move lists known.
 - **Tests.** Offline: `test_content_check.py` (shop keys and `sold_at` rules, warnings, `StockKeys.test_shop_keys`, drop
   keys and the pin warning, the worked example); `test_dw15_saves.py` (145 checks: the Gem item against the constraint
   dict and the disc icon, a fresh conversion's lines and marker, the legacy pack's format-1 case, the hand-back run twice,

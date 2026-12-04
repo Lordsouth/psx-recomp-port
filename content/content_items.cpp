@@ -63,10 +63,9 @@ constexpr uint32_t DROPPED_ITEMS = 0x8013D4E0u;   /* DroppedItem[11], 16 B: Worl
 constexpr uint32_t CHEST_ARRAY = 0x80150F00u;     /* Chest[8], 56 B: u8 item at +50 */
 constexpr uint32_t SHOP_ITEM_TYPE = 0x80134F78u;  /* u8: the shop row last chosen, never cleared */
 constexpr uint32_t ITEM_MENU_LEFT = 0x80134F68u, ITEM_MENU_RIGHT = 0x80134F6Cu;  /* ItemMenuBox*: buf +0, count u8 +8 */
-/* The shop lists' budgets (MONEY i32, MERIT i16), the map row (CURRENT_SCREEN_ID u16) and ScriptState* (pstats after
- * smth[212], cards[33], triggers[100]: include/dw/script.h:158-164). */
-constexpr uint32_t MONEY = 0x80134EB8u, MERIT = 0x80134FC4u, SCREEN_ROW = 0x80134FFEu, SCRIPT_STATE_PTR = 0x80134FB8u;
-constexpr uint32_t PSTATS = 212 + 33 + 100;
+/* The shop lists' budgets (MONEY i32, MERIT i16) and the map row (CURRENT_SCREEN_ID u16); ScriptState* and PSTATS are
+ * in content_items.h. */
+constexpr uint32_t MONEY = 0x80134EB8u, MERIT = 0x80134FC4u, SCREEN_ROW = 0x80134FFEu;
 
 /* What effects touch (include/dw/entity.h, params.h): the partner's stats in PARTNER_ENTITY (base off, def, speed,
  * brain at +0x38..+0x3E, base hp +0x48, mp +0x4A, current hp +0x4C, mp +0x4E) and PARTNER_PARA's condition (u32 +0:
@@ -570,9 +569,7 @@ bool pack_rows(uint32_t ptr, const std::string& shop) {
 int ov_shop_buy(struct CPUState* cpu) {
     func_override_call_original(cpu);
     if (!g_ready || g_entries.empty()) return 1;
-    const uint32_t st = psx_mod_read_word(SCRIPT_STATE_PTR);
-    const std::string shop =
-        content_shop_key(psx_mod_read_half(SCREEN_ROW), ram(st) ? psx_mod_read_byte(st + PSTATS + 24) : -1);
+    const std::string shop = content_shop_key_now();
     if (!shop.empty() && pack_rows(ITEM_MENU_LEFT, shop)) cpu->gpr[2] = 1;
     return 1;
 }
@@ -595,6 +592,11 @@ std::string content_shop_key(uint16_t row, int pstat24) {
                   : row == 217 && pstat24 >= 0 && pstat24 < 4 ? 3 + pstat24
                                                               : -1;
     return i < 0 ? "" : "stock:shop/" + s[(size_t)i];
+}
+
+std::string content_shop_key_now() {
+    const uint32_t st = psx_mod_read_word(SCRIPT_STATE_PTR);
+    return content_shop_key(psx_mod_read_half(SCREEN_ROW), ram(st) ? psx_mod_read_byte(st + PSTATS + 24) : -1);
 }
 
 bool content_items_refuse(uint8_t v, std::string* why) {
