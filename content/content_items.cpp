@@ -1,8 +1,11 @@
 /* The four item tables at 255 rows, and pack items in them (content_items.h). */
 #include "content_items.h"
+#include "content_effects.h"
 #include "content_icons.h"
+#include "content_saves.h"
 #include "content_slots.h"
 #include "content_text.h"
+#include "../dw_guest.h"
 
 #include "cpu_state.h"
 #include "func_override.h"
@@ -38,6 +41,18 @@ constexpr uint32_t CHEST_ARRAY = 0x80150F00u;     /* Chest[8], 56 B: u8 item at 
 constexpr uint32_t SHOP_ITEM_TYPE = 0x80134F78u;  /* u8: the shop row last chosen, never cleared */
 constexpr uint32_t ITEM_MENU_LEFT = 0x80134F68u, ITEM_MENU_RIGHT = 0x80134F6Cu;  /* ItemMenuBox*: buf +0, count u8 +8 */
 
+/* What effects touch (include/dw/entity.h, params.h): the partner's stats in PARTNER_ENTITY (base off, def, speed,
+ * brain at +0x38..+0x3E, base hp +0x48, mp +0x4A, current hp +0x4C, mp +0x4E) and PARTNER_PARA's condition (u32 +0:
+ * 0x20 injured, 0x40 sick) and timers. GAME_STATE (i8) 1 is a fight, the stock handlers' only battle test. */
+constexpr uint32_t GAME_STATE = 0x80134F0Au, ENTITY_TABLE = 0x8012F344u;
+constexpr uint32_t PARTNER = 0x801557A8u, BASE_OFF = PARTNER + 0x38, BASE_HP = PARTNER + 0x48, BASE_MP = PARTNER + 0x4A,
+                   CUR_HP = PARTNER + 0x4C, CUR_MP = PARTNER + 0x4E;
+constexpr uint32_t PARA = 0x80138460u, AREA_TIMER = PARA + 0x34, SICK_TIMER = PARA + 0x36, INJURY_TIMER = PARA + 0x38;
+/* The guest functions the stock handlers call (decomp config/us/symbols*.txt); the BTL_ two live in the battle
+ * overlay window, so only with GAME_STATE 1. */
+constexpr uint32_t ADD_HEALING_PARTICLE = 0x800C1560u, ADD_ENTITY_TEXT = 0x800DF868u, START_ANIMATION = 0x800C1A04u,
+                   BTL_HEAL_STATUS = 0x8005ED08u, BTL_REMOVE_DEATH_COUNTDOWN = 0x80062874u;
+
 void copy(uint32_t dst, uint32_t src, uint32_t n) {
     for (uint32_t i = 0; i < n; ++i) psx_mod_write_byte(dst + i, psx_mod_read_byte(src + i));
 }
@@ -64,8 +79,9 @@ uint32_t entry_index_of(const std::string& key) {
     return it != g_entries.end() && (*it)->key == key ? (uint32_t)(it - g_entries.begin()) + 1 : 0;
 }
 
-/* SlotTable::fill for items: every row of value v from entry e (content_items.h). The use gate is 0xFF whatever `use`
- * says (Phase A); food sorts as misc (5). */
+/* SlotTable::fill for items: every row of value v from entry e (content_items.h). The use gate from `use`: field 0,
+ * battle 1, both 2, none 0xFF (getItemOptionColor, src/main/inventory.c:215-240); food sorts as misc (5): fishing
+ * lists sort 2 as bait and draws its own sprite, so a pack item is never bait. */
 bool fill_item(uint32_t v, const ContentEntry& e, std::string* why) {
     try {
         const ContentFields f = content_fields(e);
@@ -86,7 +102,8 @@ bool fill_item(uint32_t v, const ContentEntry& e, std::string* why) {
         psx_mod_write_word(para + 0x14, (uint32_t)content_field(f, "price")->as_integer());
         psx_mod_write_half(para + 0x18, (uint16_t)content_field(f, "merit_price")->as_integer());
         psx_mod_write_half(para + 0x1A, (uint16_t)s);
-        psx_mod_write_byte(para + GATE, 0xFF);
+        const std::string& use = content_field(f, "use")->as_string().str;
+        psx_mod_write_byte(para + GATE, use == "field" ? 0 : use == "battle" ? 1 : use == "both" ? 2 : 0xFF);
         psx_mod_write_byte(para + 0x1D, content_field(f, "droppable")->as_boolean() ? 1 : 0);
         for (uint32_t i = 0; i < sizeof desc; ++i) psx_mod_write_byte(text + i, desc[i]);
         psx_mod_write_word(A + CONTENT_OFF_ITEM_DESCS + v * 4, text);
@@ -157,14 +174,16 @@ int bag_put(uint32_t bag, uint8_t v, uint32_t n, int want, uint32_t* added) {
     return at;
 }
 
-/* handleDoubleFloppy(itemId) (src/main/item.c:2351), every slot row's handler: an id >= 128 is a pack item, which
- * has no effect until Part 7 Phase B; the call is claimed so Double Floppy's heal never runs for it. */
+/* handleDoubleFloppy(itemId) (src/main/item.c:2351), every slot row's handler: an id >= 128 is a pack item, whose
+ * effects run here (content_effects_run) and never a stock handler's body. An id below 128 declines: stock items, and
+ * handleStatusItems(9)'s own call of it. */
 int ov_item_use(struct CPUState* cpu) {
     const uint32_t id = cpu->gpr[4] & 0xFFFF;
     if (id < CONTENT_N_ITEM_STOCK) return 0;
     const ContentEntry* e = content_items_entry((uint8_t)id);
     const std::string key = e ? e->key : "unbound item value " + std::to_string(id);
-    if (g_used_logged.insert(key).second) plan_log("used " + key + ": effects come with Part 7 Phase B");
+    if (g_used_logged.insert(key).second) plan_log("used " + key);
+    if (e) content_effects_run(cpu, *e, (int8_t)psx_mod_read_byte(GAME_STATE) == 1);
     return 1;
 }
 
@@ -325,7 +344,90 @@ int ov_draw_ot(struct CPUState* cpu) {
     func_override_call_original(cpu);
     return 1;
 }
+
+/* addWithLimit (src/main/item.c:2917): *v += amount, capped on top only. */
+void add_limit(uint32_t at, int32_t amount, int32_t limit) {
+    const int32_t v = (int16_t)psx_mod_read_half(at) + amount;
+    psx_mod_write_half(at, (uint16_t)(v > limit ? limit : v));
+}
 }  // namespace
+
+/* The stock handlers' work (recon 1; src/main/item.c) on the partner, effect by effect in file order. In battle stat,
+ * food and evolve do nothing, and the floating numbers and BTL_ calls run only there. */
+void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battle) {
+    std::vector<ItemEffect> fx;
+    try {
+        fx = content_item_effects(e);
+    } catch (const std::exception& ex) {
+        return plan_log("ERROR: item " + e.key + ": its effects do not read: " + ex.what());
+    }
+    static const char* const TYPES[] = {"heal", "cure", "revive", "stat", "food", "evolve", "set_var"};
+    Guest g(cpu);
+    const int32_t partner = (int32_t)psx_mod_read_word(ENTITY_TABLE + 4);
+    const auto text = [&](int32_t value, int icon) { g.call(ADD_ENTITY_TEXT, {partner, 0, 0xB, value, icon}); };
+    for (size_t n = 0; n < fx.size(); ++n) {
+        const ItemEffect& x = fx[n];
+        const bool alive = psx_mod_read_half(CUR_HP) != 0;
+        switch (x.type) {
+        case EffectType::Heal:  /* handleHPHealingItem / handleMPHealingItem / handleDoubleFloppy */
+            if (!alive) break;
+            if (x.hp) add_limit(CUR_HP, x.hp, (int16_t)psx_mod_read_half(BASE_HP));
+            if (x.mp) add_limit(CUR_MP, x.mp, (int16_t)psx_mod_read_half(BASE_MP));
+            if (battle && x.hp) text(x.hp, 1);
+            if (battle && x.mp) text(x.mp, 2);
+            g.call(ADD_HEALING_PARTICLE, {partner, std::max(x.hp, x.mp) >= 5000 ? 1 : 0});  /* HEAL_EFFECT_VARIANT */
+            break;
+        case EffectType::Cure: {  /* handleStatusItems 8 (Various) and handleMedicineHealing at 100% */
+            if (!alive) break;
+            if (x.status && battle) g.call(BTL_HEAL_STATUS, {1});
+            uint32_t c = psx_mod_read_word(PARA);
+            const uint32_t was = c;
+            if (x.injury && (c & 0x20)) c &= ~0x20u, psx_mod_write_half(INJURY_TIMER, 0);
+            if (x.sickness && (c & 0x40))
+                c &= ~0x40u, psx_mod_write_half(SICK_TIMER, 0), psx_mod_write_half(AREA_TIMER, 0);
+            if (c != was) psx_mod_write_word(PARA, c), g.call(ADD_HEALING_PARTICLE, {partner, 0});
+            break;
+        }
+        case EffectType::Revive: {  /* handleRestore 0xB (half) and 0xC (full) */
+            if (battle) g.call(BTL_REMOVE_DEATH_COUNTDOWN, {});
+            if (!alive) g.call(START_ANIMATION, {partner, 0x2C});
+            const int32_t amount = x.full ? 9999 : (int16_t)psx_mod_read_half(BASE_HP) / 2;
+            if (x.full && battle) g.call(BTL_HEAL_STATUS, {0});
+            add_limit(CUR_HP, amount, (int16_t)psx_mod_read_half(BASE_HP));
+            if (battle) text(amount, 1);
+            g.call(ADD_HEALING_PARTICLE, {partner, 1});
+            break;
+        }
+        case EffectType::Stat: {  /* handleChips: base stats only, the current HP and MP untouched */
+            if (battle) break;
+            const int32_t add[4] = {x.off, x.def, x.speed, x.brain};
+            for (uint32_t i = 0; i < 4; ++i)
+                if (add[i]) add_limit(BASE_OFF + 2 * i, add[i], 999);
+            if (x.hp_max) add_limit(BASE_HP, x.hp_max, 9999);
+            if (x.mp_max) add_limit(BASE_MP, x.mp_max, 9999);
+            break;
+        }
+        case EffectType::Food:    /* Task 3 */
+        case EffectType::Evolve:  /* Task 4 */
+            break;
+        case EffectType::SetVar: {
+            int32_t v = 0;
+            content_var_get(e.pack, x.var, &v);  /* unset: 0 */
+            if (x.has_add)
+                v = (int32_t)std::clamp<int64_t>((int64_t)v + x.value, INT32_MIN, INT32_MAX);
+            else
+                v = x.value;
+            std::string why;
+            if (!content_var_set(e.pack, x.var, v, &why)) {
+                plan_log("item " + e.key + ": effect " + std::to_string(n) + " (" + TYPES[(int)x.type] +
+                         ") not applied: " + why);
+                psx_mod_counter_add("content.item.effect_failed", 1);
+            }
+            break;
+        }
+        }
+    }
+}
 
 void content_items_fill() {
 #define STOCK_ROWS(T) copy(A + CONTENT_OFF_##T, CONTENT_SRC_##T, CONTENT_N_ITEM_STOCK * CONTENT_STRIDE_##T)

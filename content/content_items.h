@@ -7,7 +7,7 @@
  * game needs one (the give verb, a save's restore) and freed at the map-load sweep once nothing names it. The
  * places that name an item are the bag, the item in hand, dropped items, chests, and the shop and Item Keeper menus
  * (docs/GAME.md 17.6). Two overrides keep a pack item out of stock paths that would misuse it: handleDoubleFloppy, every
- * slot row's handler, claims every call with an id >= 128 and only logs it (Phase B gives items effects);
+ * slot row's handler, claims every call with an id >= 128 and runs its effects (content_effects_run);
  * itemKeeperFillItemList's wrap takes the move flag off every bag entry >= 128, so the Item Keeper cannot write one into
  * his 128 counters. */
 #pragma once
@@ -45,6 +45,13 @@ void content_items_map_loaded();
  * loading, or an icon past 64 in a frame is not drawn (a transparent cell), logged once; so is one with no packet block
  * or past 256 recorded prims in a frame (its tag length zeroed in setItemTexture). */
 void content_items_icons_activate();
+
+/* A pack item's effects (content_effects.h) on the partner, in file order, from handleDoubleFloppy's override (the
+ * emulation thread, guest calls through cpu). battle: GAME_STATE 1, where stat, food and evolve do nothing. A failed
+ * effect (a set_var refused) logs "item <key>: effect <n> (<type>) not applied: <why>", counts
+ * content.item.effect_failed and the rest still run. */
+struct CPUState;
+void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battle);
 
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */
 int content_items_bind(const std::string& key, std::string* why);
