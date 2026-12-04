@@ -1932,6 +1932,9 @@ int dw_content_bind_key(const std::string& key, std::string* why) {
     return bind_key(key, why);
 }
 
+/* The key the game's species v has now ("" for none, or with no filled arena): content_items.cpp's evolve `from`. */
+std::string dw_content_key_of(int32_t v) { return g_active && g_filled ? key_of(v) : ""; }
+
 bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level) {
     const uint32_t e = entry_index_of(key);
     if (!e) return false;

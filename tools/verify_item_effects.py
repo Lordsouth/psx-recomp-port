@@ -30,6 +30,15 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
   refuse   At discipline 0 a stock Small Recovery is refused in 14-20 of 20 tries (the stock roll); a pack tonic in
            none (each try's outcome printed). A full partner refuses the snack twice on one map: one `refused` line;
            after a map load a third refusal logs a second line.
+  evolve   Agumon fed evo_greymon becomes Greymon: when the scene starts EVOLUTION_TARGET is 5 and HAS_USED_EVOITEM 1,
+           one fewer. Koromon fed evo_greymon is refused (`from`), kept, and with ITEM_SCOLD_FLAG 2 before it the flag
+           reads 2 after (a pack refusal does not spend the "after a scold" grace). Koromon fed evo_tester becomes the
+           tester: its slot bound (the plan log's "bound" line names that value), and after a map load it is still the
+           partner, still bound. Agumon fed evo_tester is refused (the same level). A second session with a generated
+           pack of 75 Digimon, every slot pinned by `content slot bind`: Koromon fed evo_tester is refused, kept, an ERROR
+           names the item and the target, and nothing evolves.
+
+  --roster turns the Expanded Roster on (Run adds it).
 
   python tools/verify_item_effects.py heal --build <abs build> --seed C:/Users/boura/hdb-world --port 7890
 """
@@ -44,8 +53,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from dwgame import kept_state                                                   # noqa: E402
 from field_drive import PARTNER_ANIM, PARTNER_MAX_HP, PARTNER_STATS     # noqa: E402
-from verify_content import (ARENA, L, ROOT, TEST_PACK, Run, install_packs, slot_finish, var_get,  # noqa: E402
-                            var_set)
+from verify_content import (ARENA, FIRST_SLOT, KOROMON, AGUMON, GREYMON, L, N_SLOTS, ROOT, TEST_PACK, TESTER, Run,  # noqa: E402
+                            bind, install_packs, setup, slot_finish, slot_table, var_get, var_set)
+from verify_roster_training import fresh                                        # noqa: E402
 from verify_items import (COMBAT_DATA_PTR, TAMER_ITEM, bag_cursor_to, box_state, close_bag, give, goto_bag, i16,  # noqa: E402
                           press, use_slot0, win_with_drops)
 
@@ -715,8 +725,170 @@ def refuse(a):
     return finish(r, "refuse")
 
 
+# ---- evolve (Task 4) ----------------------------------------------------------------------------------------------
+
+def evo_ready(r, partner):
+    """`partner` (forced when it is not), nothing in the raise sim to interrupt, the sync bit 1 (force's rule), the
+    evolution-item flag 0 and no evolution pending, so the feed's own writes are the ones read."""
+    g = r.g
+    g.set("evo_timer", 0)
+    if g.partner_type != partner:
+        setup(g, partner)
+    fresh(g)
+    g.set("evo_timer", 0)
+    if g.script_sync_bit == 0:
+        g.set("script_sync_bit", 1)
+    g.set("has_used_evoitem", 0)
+    return r.check(g.partner_type == partner and g.evolution_target == -1 and g.has_used_evoitem == 0,
+                   "ready: partner %d (want %d), evolution target %d, flag %d" % (g.partner_type, partner,
+                                                                                g.evolution_target, g.has_used_evoitem))
+
+
+def evo_feed(r, slot):
+    """Bag `slot` fed in the field (refusable), with room for an evolution scene. -> (stack before, after, (EVOLUTION_TARGET,
+    HAS_USED_EVOITEM) at the first sample in partner state 13 or None), or None when the bag does not open. The
+    evolution runs to its end: use() waits for the tamer idle again."""
+    g, f = r.g, r.f
+    start = []
+
+    def watch():
+        if not start and g.partner_state == 13:
+            start.append((g.evolution_target, g.has_used_evoitem))
+    n0 = f.bag()[30 + slot]
+    if not goto_bag(f):
+        return None
+    use(r, slot, False, watch, frames=8000, refusable=True)
+    f.wait_for(lambda: g.tamer_state == 0 and g.partner_state == 1, 30)
+    return n0, f.bag()[30 + slot], start[0] if start else None
+
+
+def evo_refused(r, slot, label):
+    """A refused evolve: the head shake, the stack kept, no scene, nothing pending, the partner unchanged."""
+    g = r.g
+    p = g.partner_type
+    got = evo_feed(r, slot)
+    if not r.check(got, "%s: the bag opened" % label):
+        return False
+    n0, n1, start = got
+    return r.check(r.shook and n1 == n0 and start is None and g.partner_type == p and g.evolution_target == -1
+                   and g.has_used_evoitem == 0,
+                   "%s: refused (head shake %s, stack %d -> %d, scene %s, partner %d -> %d, target %d, flag %d)"
+                   % (label, r.shook, n0, n1, start, p, g.partner_type, g.evolution_target, g.has_used_evoitem))
+
+
+def log_text(r):
+    return open(r.log, encoding="utf-8", errors="replace").read()
+
+
+def pin_pack(a):
+    """A throwaway pack of 75 Digimon (the tester renamed), as verify_content's exhaust: enough to bind every Digimon
+    slot. -> (its folder, its keys)."""
+    src = os.path.join(a.build, "verify_content", "effects_xpin_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    os.makedirs(os.path.join(src, "digimon"))
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.xpin"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
+    keys = []
+    for i in range(N_SLOTS):
+        os.makedirs(os.path.join(src, "digimon", "p%02d" % i))
+        with open(os.path.join(src, "digimon", "p%02d" % i, "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(tester.replace('name = "Tester"', 'name = "Pin %02d"' % i))
+        keys.append("dw.xpin:digimon/p%02d" % i)
+    return src, keys
+
+
+def evolve(a):
+    rc = evolve_main(a)
+    return evolve_pinned(a) or rc
+
+
+def evolve_main(a):
+    r = session(a, "evolve", [("evo_greymon", 3), ("evo_tester", 3)])
+    g, f, check = r.g, r.f, r.check
+    try:
+        # 1: Agumon fed evo_greymon (from = [agumon]) becomes Greymon, the stock way
+        if evo_ready(r, AGUMON):
+            got = evo_feed(r, 0)
+            if check(got, "Agumon, evo_greymon: the bag opened"):
+                n0, n1, start = got
+                check(start == (GREYMON, 1), "Agumon, evo_greymon: at the scene's start EVOLUTION_TARGET, HAS_USED_EVOITEM "
+                      "are %s (want (%d, 1))" % (start, GREYMON))
+                check(g.partner_type == GREYMON and n1 == n0 - 1, "Agumon, evo_greymon: the partner is %d after it (want "
+                      "%d), stack %d -> %d" % (g.partner_type, GREYMON, n0, n1))
+                print("AFTER evo_greymon: evolution target %d, flag %d" % (g.evolution_target, g.has_used_evoitem),
+                      flush=True)
+
+        # 2: Koromon fed evo_greymon is refused (`from`); ITEM_SCOLD_FLAG 2 before it still reads 2 after
+        if evo_ready(r, KOROMON):
+            g.d.write_bytes(b"\x02", ITEM_SCOLD_FLAG)
+            evo_refused(r, 0, "Koromon, evo_greymon")
+            flag = g.d.read(ITEM_SCOLD_FLAG, 1)[0]
+            check(flag == 2, "the refusal kept the \"after a scold\" grace: ITEM_SCOLD_FLAG %d (want 2)" % flag)
+            g.d.write_bytes(b"\x00", ITEM_SCOLD_FLAG)
+            lines = refused_lines(r, key("evo_greymon"))
+            check(len(lines) == 1, "the refusal is logged (%s)" % lines)
+
+        # 3: Koromon fed evo_tester (no `from`: the tester is a Rookie, Koromon In-Training) becomes the tester
+        if evo_ready(r, KOROMON):
+            at = len(log_text(r))
+            got = evo_feed(r, 1)
+            if check(got, "Koromon, evo_tester: the bag opened"):
+                n0, n1, start = got
+                bound = re.findall(r"dw\.content: bound %s to (\d+)" % re.escape(TESTER), log_text(r)[at:])
+                v = int(bound[0]) if bound else None
+                check(v is not None and FIRST_SLOT <= v, "the tester's slot was bound, the plan log says %s" % bound)
+                check(start == (v, 1), "Koromon, evo_tester: at the scene's start EVOLUTION_TARGET, HAS_USED_EVOITEM are "
+                      "%s (want (%s, 1))" % (start, v))
+                check(g.partner_type == v and n1 == n0 - 1, "Koromon, evo_tester: the partner is %d after it (want %s), "
+                      "stack %d -> %d" % (g.partner_type, v, n0, n1))
+                g.warp(112 if g.current_screen != 112 else 106)       # a map load: the sweep
+                f.enter()
+                g.advance(30)
+                row = [x for x in slot_table(g) if x[0] == v]
+                check(g.partner_type == v and row and row[0][1] != 0 and row[0][2] >= 1,
+                      "after a map load the tester is still the partner (%d) and its slot still bound (%s)"
+                      % (g.partner_type, row))
+                check("freed Digimon value %s" % v not in log_text(r)[at:], "the sweep did not free it")
+
+        # 4: Agumon fed evo_tester is refused: the same level (Rookie), no `from`
+        if evo_ready(r, AGUMON):
+            evo_refused(r, 1, "Agumon, evo_tester")
+            lines = refused_lines(r, key("evo_tester"))
+            check(len(lines) == 1, "the refusal is logged (%s)" % lines)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return finish(r, "evolve")
+
+
+def evolve_pinned(a):
+    src, keys = pin_pack(a)
+    r = session(a, "evolve_pinned", [("evo_tester", 3)], packs={"dw.xpin": src})
+    g, check = r.g, r.check
+    try:
+        # 5: every Digimon slot pinned (no map load between the binds and the feed: the sweep would free them)
+        if evo_ready(r, KOROMON):
+            got = bind(r, keys)
+            check(all(isinstance(got[k], int) for k in keys), "%d pins bound" % len(keys))
+            check(all(e != 0 for _v, e, _r, _f in slot_table(g)), "every Digimon slot is bound")
+            at = len(log_text(r))
+            evo_refused(r, 0, "every slot pinned, Koromon, evo_tester")
+            log = log_text(r)[at:]
+            err = re.findall(r"dw\.content: (ERROR: item %s\b.*)" % re.escape(key("evo_tester")), log)
+            check(err and TESTER in err[0], "an ERROR names the item and the target: %s" % err)
+            check("ERROR: all %d Digimon slots are bound; %s is not bound" % (N_SLOTS, TESTER) in log,
+                  "the slot table's ERROR too")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+    return finish(r, "evolve_pinned")
+
+
 MODES = {"gate": gate, "heal": heal, "cure": cure, "revive": revive, "stat": stat, "set_var": set_var_mode,
-         "food": food, "refuse": refuse}
+         "food": food, "refuse": refuse, "evolve": evolve}
 
 
 def main():
@@ -725,6 +897,7 @@ def main():
     ap.add_argument("--port", type=int, default=7860)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
+    ap.add_argument("--roster", action="store_true", help="the Expanded Roster on (Run adds it to every mode)")
     a = ap.parse_args()
     with kept_state(a.build):
         return MODES[a.mode](a)

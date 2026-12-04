@@ -31,6 +31,12 @@
 /* partnerWillRefuseItem (src/main/partner_impl.c:1431), the field feed's accept test */
 #define FN_REFUSE_ITEM 0x800A72B0u
 
+/* dw_content.cpp: a Digimon key's byte value now (its stock id, or its bound slot; -1), a pack Digimon key bound (-1
+ * with why), and the key species v has now. */
+int dw_content_key_value(const std::string& key);
+int dw_content_bind_key(const std::string& key, std::string* why);
+std::string dw_content_key_of(int32_t v);
+
 namespace {
 constexpr uint32_t A = CONTENT_ARENA_BASE;
 constexpr uint32_t GATE = 0x1C;  /* Item.itemColor: 0 field, 1 battle, 2 both, 0xFF none (key item) */
@@ -56,10 +62,18 @@ constexpr uint32_t POOP = PARA + 0x18, TIRED = PARA + 0x22, DISCIPLINE = PARA + 
                    ENERGY = PARA + 0x3C, STARVATION = PARA + 0x40, WEIGHT = PARA + 0x42, LIFETIME = PARA + 0x48,
                    TRAIN_BOOST = PARA + 0x4C;
 constexpr uint32_t PARTNER_ANIMATION = 0x80134E2Cu;
+/* handleEvoItems' state (src/main/item.c:2190-2216): EVOLUTION_TARGET i16, HAS_USED_EVOITEM u8; ITEM_SCOLD_FLAG u8, 2
+ * after a scold: partnerWillRefuseItem then accepts the next item and clears it (partner_impl.c:1469-1472). The
+ * DIGIMON_DATA level byte (+0x1D) is read from the arena, where dw.core moves the game's reads (bound rows are written
+ * at bind). */
+constexpr uint32_t EVOLUTION_TARGET = 0x80134E50u, HAS_USED_EVOITEM = 0x80134E52u, ITEM_SCOLD_FLAG = 0x80134C59u;
+constexpr uint32_t DD_LEVEL = 0x1D;
 /* The guest functions the stock handlers call (decomp config/us/symbols*.txt); the BTL_ two live in the battle
  * overlay window, so only with GAME_STATE 1. */
 constexpr uint32_t ADD_HEALING_PARTICLE = 0x800C1560u, ADD_ENTITY_TEXT = 0x800DF868u, START_ANIMATION = 0x800C1A04u,
-                   SET_FOOD_TIMER = 0x800A4A08u, BTL_HEAL_STATUS = 0x8005ED08u, BTL_REMOVE_DEATH_COUNTDOWN = 0x80062874u;
+                   SET_FOOD_TIMER = 0x800A4A08u, BTL_HEAL_STATUS = 0x8005ED08u, BTL_REMOVE_DEATH_COUNTDOWN = 0x80062874u,
+                   REMOVE_TAMER_ITEM = 0x800C55FCu, CLOSE_INVENTORY_BOXES = 0x800DB238u, TAMER_SET_STATE = 0x800AA188u,
+                   PARTNER_SET_STATE = 0x800DF4D0u;
 
 void copy(uint32_t dst, uint32_t src, uint32_t n) {
     for (uint32_t i = 0; i < n; ++i) psx_mod_write_byte(dst + i, psx_mod_read_byte(src + i));
@@ -200,12 +214,15 @@ int ov_item_use(struct CPUState* cpu) {
  * and its handler never runs): the original first, so stock ids and the RNG draws are unchanged, then a pack item it
  * accepted (an id >= 128 passes every stock test) gets the pack rule, content_items_refuse. */
 int ov_item_refuse(struct CPUState* cpu) {
+    const uint8_t scold = psx_mod_read_byte(ITEM_SCOLD_FLAG);
     func_override_call_original(cpu);
     const uint32_t id = psx_mod_read_word(TAMER_ITEM + 8);
     if (cpu->gpr[2] != 0 || id < CONTENT_N_ITEM_STOCK || id > 254) return 1;
     std::string why;
     if (!content_items_refuse((uint8_t)id, &why)) return 1;
     cpu->gpr[2] = 1;
+    if (scold == 2) psx_mod_write_byte(ITEM_SCOLD_FLAG, 2);  /* the original spent the "after a scold" grace on an
+                                                                accept this refusal undoes: it is kept for the next */
     const std::string key = content_items_entry((uint8_t)id)->key;
     if (g_refuse_logged.insert(key).second) plan_log("refused " + key + ": " + why);
     return 1;
@@ -416,6 +433,39 @@ void hunger(Guest& g, int32_t partner) {
     psx_mod_write_byte(PARTNER_ANIMATION, 0xB);
     g.call(START_ANIMATION, {partner, 0xB});
 }
+
+/* An evolve target's byte value: its stock id or bound slot, else the pack Digimon bound now; -1 with *why. */
+int evolve_target(const std::string& into, std::string* why) {
+    const int v = dw_content_key_value(into);
+    return v >= 0 ? v : dw_content_bind_key(into, why);
+}
+
+uint8_t level_of(int32_t t) {
+    return psx_mod_read_byte(A + CONTENT_OFF_DIGIMON_DATA + (uint32_t)t * CONTENT_STRIDE_DIGIMON_DATA + DD_LEVEL);
+}
+
+/* The evolve rules (handleEvoItems' and partnerWillRefuseItem's, without the stock bug: GAME.md 12.2): "" accepts.
+ * `from` must hold the partner's key; with no `from` the target is one level up. The target is bound here (so the
+ * handler's bind, right after, cannot fail); one that cannot be bound is an ERROR naming the item and the target. */
+std::string evolve_refusal(const ContentEntry& e, const ItemEffect& x) {
+    const int32_t partner = (int32_t)psx_mod_read_word(PARTNER);
+    const std::string pkey = dw_content_key_of(partner);
+    if (!x.from.empty() && std::find(x.from.begin(), x.from.end(), pkey) == x.from.end())
+        return "evolve: the partner (" + (pkey.empty() ? std::to_string(partner) : pkey) + ") is not in its from list";
+    std::string why;
+    const int v = evolve_target(x.into, &why);
+    if (v < 0) {
+        if (!why.compare(0, 7, "ERROR: ")) why.erase(0, 7);
+        plan_log("ERROR: item " + e.key + ": its evolve target " + x.into + " cannot be bound: " + why +
+                 "; the feed is refused and the item kept");
+        return "evolve: its target " + x.into + " cannot be bound";
+    }
+    if (v == partner) return "evolve: the partner is " + x.into + " already";
+    if (x.from.empty() && level_of(v) != level_of(partner) + 1)
+        return "evolve: " + x.into + " is level " + std::to_string(level_of(v)) + ", the partner level " +
+               std::to_string(level_of(partner)) + " (no from list: one level up only)";
+    return "";
+}
 }  // namespace
 
 bool content_items_refuse(uint8_t v, std::string* why) {
@@ -427,9 +477,11 @@ bool content_items_refuse(uint8_t v, std::string* why) {
     } catch (const std::exception&) {
         return false;  /* the use override logs it */
     }
-    for (const ItemEffect& x : fx)
+    for (const ItemEffect& x : fx) {
         if (x.type == EffectType::Food && x.refuse_when_full && !(psx_mod_read_word(PARA) & 4))
             return *why = "the partner is full (refuse_when_full)", true;
+        if (x.type == EffectType::Evolve && !(*why = evolve_refusal(*e, x)).empty()) return true;
+    }
     return false;
 }
 
@@ -495,8 +547,24 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
             food(x);
             fed |= x.hunger;
             break;
-        case EffectType::Evolve:  /* Task 4 */
+        case EffectType::Evolve: {  /* handleEvoItems: the target the refusal bound, pending, then the scene */
+            if (battle) break;
+            std::string why;
+            const int v = evolve_target(x.into, &why);
+            if (v < 0) {
+                plan_log("ERROR: item " + e.key + ": its evolve target " + x.into + " cannot be bound: " + why);
+                psx_mod_counter_add("content.item.effect_failed", 1);
+                break;
+            }
+            content_slot_ref((uint8_t)v, 1);  /* the pending EVOLUTION_TARGET, until the next sweep counts it */
+            psx_mod_write_half(EVOLUTION_TARGET, (uint16_t)v);
+            psx_mod_write_byte(HAS_USED_EVOITEM, 1);
+            g.call(REMOVE_TAMER_ITEM, {});
+            g.call(CLOSE_INVENTORY_BOXES, {});
+            g.call(TAMER_SET_STATE, {6});
+            g.call(PARTNER_SET_STATE, {0xD});
             break;
+        }
         case EffectType::SetVar: {
             int32_t v = 0;
             content_var_get(e.pack, x.var, &v);  /* unset: 0 */

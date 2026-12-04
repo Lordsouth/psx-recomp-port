@@ -55,8 +55,11 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
 
 /* The pack rule of the partnerWillRefuseItem wrap (dw.content:item_refuse) for pack value v, which the stock test
  * accepted: true refuses it (the item stays in the bag), with *why for the "refused <key>: <why>" line the wrap logs
- * once a key a map. Refused: a food with refuse_when_full while the hungry bit (PARTNER_PARA.condition & 4) is clear.
- * An unbound value is never refused. */
+ * once a key a map. Refused: a food with refuse_when_full while the hungry bit (PARTNER_PARA.condition & 4) is clear;
+ * an evolve whose `from` lacks the partner's key, or with no `from` a target not one level above the partner (the
+ * DIGIMON_DATA level bytes), or a target that is the partner, or one that cannot be bound (an ERROR naming the item and
+ * the target). The evolve target is bound here, so the handler's bind right after gives the same value. An unbound
+ * value is never refused. */
 bool content_items_refuse(uint8_t v, std::string* why);
 
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */
