@@ -2914,9 +2914,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
 - **The slot table.** A `SlotTable` named "item" (`content_slots.h`) over values 128-254 (127 slots, 8-byte rows:
   entry index, refs, flags), entries the pack items in key order (so a key's entry index is stable for a session),
   `fill_item` writing a slot's rows (the name in 20 bytes at +0, `price` +0x14, `meritPrice` +0x18, the sort +0x1A with
-  food as misc, the gate +0x1C always 0xFF (since Phase B `use`'s), `droppable` +0x1D) and `scan_items` counting the
-  places that name an item. The
-  scan: the bag (`INVENTORY` `0x8013D474`, only `types[0..size)`), the item in hand (`TAMER_ITEM` `0x8013D4D0` +8), the 11
+  food as misc, the gate +0x1C (Phase A: always 0xFF; since Phase B: `use`'s), `droppable` +0x1D) and `scan_items`
+  counting the places that name an item. The scan: the bag (`INVENTORY` `0x8013D474`, only `types[0..size)`), the item in hand (`TAMER_ITEM` `0x8013D4D0` +8), the 11
   `DROPPED_ITEMS` (`0x8013D4E0`, type at +8), the 8 chests (`CHEST_ARRAY` `0x80150F00`, +50), and the (id, count) pairs of
   the shop and Item Keeper lists (`ITEM_MENU_LEFT`/`ITEM_MENU_RIGHT`, not strict: scratch the next shop reuses), plus
   `SHOP_ITEM_TYPE` (`0x80134F78`) only while one of those boxes exists (it is never cleared after a sale). The sweep runs
@@ -2929,7 +2928,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
 
   | Name | Function | Kind | Does |
   |---|---|---|---|
-  | `dw.content:item_use` | `handleDoubleFloppy` `0x800C4950` | declining, credit 0 | ids 0-127 decline (stock body); ids >= 128 are claimed and only logged once a key (since Phase B: the item's effects) |
+  | `dw.content:item_use` | `handleDoubleFloppy` `0x800C4950` | declining, credit 0 | ids 0-127 decline (stock body); ids >= 128 are claimed (Phase A: only logged once a key; since Phase B: logged once a key, and the item's effects run) |
   | `dw.content:item_keeper` | `itemKeeperFillItemList` `0x80107444` | call-original, `FO_CREDIT_SELF` | after the stock fill, clears the 0x80 move flag of every right-pane entry 128-254 |
   | `dw.content:item_icon` | `setItemTexture` `0x800E5DFC` | declining, credit 0 | ids 0-127 decline; 128-254 write the prim's UVs, CLUT and tpage for the borrowed cell and record the prim |
   | `dw.content:item_icon_ot` | `GsDrawOt` `0x80098808` | call-original, `FO_CREDIT_SELF` | splices the recorded prims, then runs the original |
@@ -2938,8 +2937,9 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   declining keeps running in the stock body), so it has the one `ALLOW` entry, `("function override
   dw.content:item_icon", "dw.core")` in `tools/check_mod_collisions.py`; `item_use` and `item_keeper` hold no core word
   (the census asserts it), so THE INVARIANT needs no entry. `item_use` is registered and guarded in every run
-  (`verify_items.py give`) but no mode makes the game call it with a pack id: the gate 0xFF stops every menu path first
-  (Phase B opens the gate: `verify_item_effects.py`).
+  (`verify_items.py give`). Phase A: no mode makes the game call it with a pack id, as the gate 0xFF stops every menu
+  path first; since Phase B: the gate is `use`'s, and `verify_item_effects.py` calls it through the bag and the battle
+  box.
   `item_keeper` runs always, with or without packs, so an id over 127 that reached the bag from any source cannot be
   deposited.
 - **The icon block** (GAME.md 17.2 is the survey and the ruling). At activation, once the arena is allocated,
