@@ -79,7 +79,9 @@ class Case:
                             pack or self.a.pack],
                            capture_output=True, text=True)
         check(p.returncode == 0, "%s: convert-saves exits 0 (%s)" % (os.path.basename(self.dir), p.stderr.strip()))
-        return p.stdout.splitlines()
+        out = p.stdout.splitlines()
+        self.toast = out.pop()[len("toast: "):] if out and out[-1].startswith("toast: ") else None
+        return out
 
     def card(self):
         return open(self.card_path, "rb").read()
@@ -195,6 +197,7 @@ def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
     _b, p = stock_save(c.card(), 0)
     e = next((e for e in c.record()["save"] if e["slot"] == 0), {})
     check(handed(out) and not any(" -> stock slot " in l for l in out), "format 1: the hand-back reported %s" % out)
+    check(c.toast == "Glimpup Gems handed back: see saves/dw15/conversion-report.txt", "format 1: toast (%s)" % c.toast)
     check(e.get("items") == ["%d %s 5" % (free_slot(p), item)] and dict(e, items=None) == dict(e0, items=None),
           "format 1: the entry gains the Gems at the first free slot, the rest as it was (%s)" % e.get("items"))
     mk = c.marker()
@@ -212,6 +215,7 @@ def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
     open(c.card_path, "wb").write(put_payload(card, b, p))
     out = c.run()
     check(any("Glimpup Gems not handed back" in l for l in out), "overwritten: reported %s" % out)
+    check(c.toast == "Glimpup Gems not handed back: see conversion-report.txt", "overwritten: toast (%s)" % c.toast)
     check(c.marks()[0].split()[5:7] == ["5", "-1"], "overwritten: handed -1 (%s)" % c.marks())
     check(not any("items" in e for e in c.record()["save"]), "overwritten: no items line")
     before = c.files()
@@ -226,6 +230,19 @@ def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
     out = c.run()
     check(c.marks() == marks and not any("not handed back" in l for l in out),
           "unformatted card: the marker is unchanged (%s) %s" % (c.marks(), out))
+
+    # An unreadable content record (and no backup): the Gems wait for the next start, and the toast says so.
+    c = legacy_case(a, tmp, "gem-record-unreadable", gt_src)
+    for f in os.listdir(os.path.join(c.dir, "cards")):
+        if f.startswith("card1.content.toml"):
+            os.remove(os.path.join(c.dir, "cards", f))
+    open(c.record_path, "w").write("this is not a record")
+    marks = c.marks()
+    out = c.run()
+    check(any("Glimpup Gems wait for the next start" in l for l in out) and c.marks() == marks,
+          "unreadable record: the Gems wait, the marker is unchanged (%s)" % out)
+    check(c.toast == "Glimpup Gems come at the next start: see conversion-report.txt",
+          "unreadable record: toast (%s)" % c.toast)
 
     # Agumon holding Gems: a stock partner and nothing raised, so Part 6 wrote no record entry; the pass makes one.
     ag = bytearray(gt_src)
@@ -371,6 +388,7 @@ def main():
         out = c.run()
         check(any("2 of 1.5's new techniques forgotten" in l for l in out), "gemtech: techniques reported")
         check(any("5 Glimpup Gems handed back as dw15:item/glimpup_gem" in l for l in out), "gemtech: Gems reported")
+        check(c.toast == "1.5 saves converted; Glimpup Gems handed back", "gemtech: toast (%s)" % c.toast)
         e, p = check_save(a, "gemtech", c.card(), 0, c.record(), "veemon")
         if p:
             i = list(p[0x40C:0x40C + 30]).index(127) if 127 in p[0x40C:0x40C + 30] else None
@@ -394,6 +412,7 @@ def main():
                   "gemtech: marker format 2, 5 Gems taken and 5 handed, the converted save's checksum and hash (%s)" % mk)
             fresh_card, kept = c.card(), c.files()
             check(c.run() == [] and c.files() == kept, "gemtech: a second run changes nothing")
+            check(c.toast == "none", "gemtech: a second run: no toast (%s)" % c.toast)
             gem_cases(a, tmp, gt_src, gt_mark, fresh_card)
 
         # s197: Sukamon's cure holds Renamon.

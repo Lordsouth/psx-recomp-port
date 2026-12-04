@@ -109,3 +109,8 @@ struct Dw15Target {
 std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15Target targets[2], const Dw15Ids& ids,
                                         const std::vector<std::vector<uint8_t>>& stock_moves, const std::string& pack,
                                         bool gem);
+
+/* The start-up toast (63 characters at most) for the lines dw15_saves_run returned: the conversion and the Gems'
+ * hand-back share it. nullptr when there are no lines. A line fails only by its wording (not converted, cannot be
+ * read, ...), not by being a detail line (indented) or a note, after its "card N: " prefix. */
+const char* dw15_start_toast(const std::vector<std::string>& lines);

@@ -2,6 +2,7 @@
 #include "dw15_saves.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -585,4 +586,33 @@ std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15T
         if (!rep.flush()) lines.push_back("the report " + (dir / "conversion-report.txt").u8string() + " could not be written");
     }
     return lines;
+}
+
+const char* dw15_start_toast(const std::vector<std::string>& lines) {
+    bool converted = false, gave = false, kept = false, waited = false, failed = false;
+    for (std::string l : lines) {
+        if (l.compare(0, 5, "card ") == 0) {
+            size_t i = 5;
+            while (i < l.size() && std::isdigit((unsigned char)l[i])) ++i;
+            if (i > 5 && l.compare(i, 2, ": ") == 0) l.erase(0, i + 2);
+        }
+        const auto has = [&](const char* w) { return l.find(w) != std::string::npos; };
+        converted |= has(" -> stock slot ") && !has("(already on the card)");
+        gave |= has("Glimpup Gems handed back");
+        kept |= has("Glimpup Gems not handed back");
+        waited |= has("Glimpup Gems wait");
+        /* the record-restored note ("the content record ... was put back") is a success; so is an indented detail */
+        failed |= !has("Glimpup Gems") && l.compare(0, 2, "  ") != 0 && l.compare(0, 19, "the content record ") != 0 &&
+                  (has("not converted") || has("nothing converted") || has("cannot be read") || has("could not be") ||
+                   has("not a memory card") || has("left as it is"));
+    }
+    if (lines.empty()) return nullptr;
+    return converted ? kept   ? "1.5 saves converted, Glimpup Gems not handed back: see report"
+                             : gave ? "1.5 saves converted; Glimpup Gems handed back"
+                                    : "1.5 saves converted: saves/dw15/conversion-report.txt"
+           : kept ? "Glimpup Gems not handed back: see conversion-report.txt"
+           : gave ? (failed ? "1.5 saves not converted, Glimpup Gems handed back: see report"
+                            : "Glimpup Gems handed back: see saves/dw15/conversion-report.txt")
+           : waited && !failed ? "Glimpup Gems come at the next start: see conversion-report.txt"
+                               : "1.5 saves not converted: see saves/dw15/conversion-report.txt";
 }

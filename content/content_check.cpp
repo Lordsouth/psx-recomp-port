@@ -458,8 +458,10 @@ static int convert_saves(int argc, char** argv) {
     }
     std::error_code ec;
     const bool gem = fs::exists(fs::u8path(pack) / "items" / "glimpup_gem" / "item.toml", ec);  /* the session's Gem */
-    for (const std::string& l : dw15_saves_run(argv[2], t, ids, st.digimon_moves, version, gem))
-        std::printf("%s\n", l.c_str());
+    const std::vector<std::string> lines = dw15_saves_run(argv[2], t, ids, st.digimon_moves, version, gem);
+    for (const std::string& l : lines) std::printf("%s\n", l.c_str());
+    const char* toast = dw15_start_toast(lines);
+    std::printf("toast: %s\n", toast ? toast : "none");
     return 0;
 }
 

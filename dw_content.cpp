@@ -1334,30 +1334,13 @@ void convert_dw15_saves() {
                                content_items_known(pk->id + ":item/glimpup_gem"));
     }
     std::string text;
-    bool converted = false, gave = false, kept = false, waited = false, failed = false;
     for (const std::string& l : lines) {
         plan_log("1.5 saves: " + l);
         text += l + "\n";
-        converted |= l.find(" -> stock slot ") != std::string::npos && l.find("(already on the card)") == std::string::npos;
-        gave |= l.find("Glimpup Gems handed back") != std::string::npos;
-        kept |= l.find("Glimpup Gems not handed back") != std::string::npos;
-        waited |= l.find("Glimpup Gems wait") != std::string::npos;
-        /* anything else that is not a conversion or a Gem line (and not its indented detail) is a failure */
-        failed |= l.find("Glimpup Gems") == std::string::npos && l.find(" -> stock slot ") == std::string::npos &&
-                  l.compare(0, 2, "  ") != 0;
     }
     /* One toast at a time (host_osd_push replaces the last): the conversion and the Gems' hand-back share it, 63
      * characters at most. A save left behind (no free slot, say) is said at every start until it converts. */
-    if (!lines.empty())
-        host_osd_push(converted ? kept   ? "1.5 saves converted, Glimpup Gems not handed back: see report"
-                                  : gave ? "1.5 saves converted; Glimpup Gems handed back"
-                                         : "1.5 saves converted: saves/dw15/conversion-report.txt"
-                      : kept ? "Glimpup Gems not handed back: see conversion-report.txt"
-                      : gave ? (failed ? "1.5 saves not converted, Glimpup Gems handed back: see report"
-                                       : "Glimpup Gems handed back: see saves/dw15/conversion-report.txt")
-                      : waited && !failed ? "Glimpup Gems come at the next start: see conversion-report.txt"
-                             : "1.5 saves not converted: see saves/dw15/conversion-report.txt",
-                      10000);
+    if (const char* toast = dw15_start_toast(lines)) host_osd_push(toast, 10000);
     std::lock_guard<std::mutex> lock(g_convert_mu);
     g_convert_text = text;
 }
