@@ -40,12 +40,13 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
            the level with no bind tried (no ERROR); Koromon fed evo_tester is refused, kept, an ERROR names the item and
            the target, and nothing evolves.
   override A throwaway pack dw.xstock overrides stock:item/sm_recovery (name "Tiny Tonic", description "Restores a
-           little HP.", price 60, use "field", an icon): ITEM_PARA[0] holds the name, price and gate 0 over the stock
-           row; ITEM_DESCS[0] points past the arena into the stock description block, reading the description; the
+           little HP.", price 60, use "field", an icon) and stock:item/auto_pilot (merit_price 7, sort "food",
+           droppable false): ITEM_PARA[0] holds the name, price and gate 0 over the stock row, ITEM_PARA[22] merit 7,
+           sort 2 and droppable 0 over its row; ITEM_DESCS[0] points past the arena into the stock description block, reading the description; the
            report lists the fields applied and the icon not applied; the bag draws the name (name_on_screen) and the
            description (its pixels change when the row is blanked); a field use heals the stock 500 once; a savestate
            taken then, its description row scribbled after the save, loads it back; the sell list pays 30; in battle
-           its Use is not taken. Relaunched without dw.xstock: ITEM_PARA[0] and ITEM_DESCS[0] are the disc's, the
+           its Use is not taken. Relaunched without dw.xstock: ITEM_PARA[0], [22] and ITEM_DESCS[0] are the disc's, the
            block is there and empty, the report names no override, and the battle Use is taken.
 
   --roster turns the Expanded Roster on (Run adds it).
@@ -952,18 +953,21 @@ def evolve_pinned(a):
 ITEM_PARA_SRC, ITEM_DESCS_SRC = 0x801269DC, 0x801279DC   # the executable's stock tables (the disc's bytes)
 TONIC = b"Tiny Tonic"
 TONIC_DESC = b"Restores a little HP."
+AUTO_PILOT = 22                           # stock: sort 5 (misc), merit 0, droppable 1
 
 
 def stock_pack(a):
     """A throwaway pack beside dw.test: `[override."stock:item/sm_recovery"]` with a name, a description, price 60,
-    use "field" (the stock gate is both) and an icon (not applied). -> its folder."""
+    use "field" (the stock gate is both) and an icon (not applied); and stock:item/auto_pilot's merit_price 7, sort
+    "food" (the real sort 2) and droppable false. -> its folder."""
     src = os.path.join(a.build, "verify_content", "effects_xstock_pack")
     shutil.rmtree(src, ignore_errors=True)
     os.makedirs(src)
     with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write('format = 1\nid = "dw.xstock"\nversion = "1.0.0"\ncontent_system = "1.0"\n\n'
                  '[override."stock:item/sm_recovery"]\nname = "Tiny Tonic"\ndescription = "Restores a little HP."\n'
-                 'price = 60\nuse = "field"\nicon = "icon.tim"\n')
+                 'price = 60\nuse = "field"\nicon = "icon.tim"\n\n'
+                 '[override."stock:item/auto_pilot"]\nmerit_price = 7\nsort = "food"\ndroppable = false\n')
     shutil.copy(os.path.join(TEST_PACK, "items", "gem", "icon.tim"), src)   # the loader checks the file is there
     return src
 
@@ -999,6 +1003,8 @@ def override(a):
     disc = Disc(DEFAULT_BIN)
     stock_row = disc.ex(ITEM_PARA_SRC + 32 * SM_RECOVERY, 32)
     stock_desc = struct.unpack("<I", disc.ex(ITEM_DESCS_SRC + 4 * SM_RECOVERY, 4))[0]
+    pilot_row = disc.ex(ITEM_PARA_SRC + 32 * AUTO_PILOT, 32)
+    pilot = ARENA + L["CONTENT_OFF_ITEM_PARA"] + 32 * AUTO_PILOT
     heal = struct.unpack("<h", disc.ex(HEALING_VALUES, 2))[0]
     src = stock_pack(a)
     r = session(a, "override", [], packs={"dw.xstock": src})
@@ -1012,6 +1018,12 @@ def override(a):
         row = g.d.read(para, 32)
         check(row == bytes(want), "ITEM_PARA[0]: name \"Tiny Tonic\", price 60, gate 0 (field), the rest stock (%s)"
               % row.hex())
+        want = bytearray(pilot_row)
+        want[0x18:0x1C] = struct.pack("<Hh", 7, 2)
+        want[0x1D] = 0
+        row = g.d.read(pilot, 32)
+        check(row == bytes(want), "ITEM_PARA[%d]: merit price 7, sort 2 (food), not droppable, the rest stock (%s)"
+              % (AUTO_PILOT, row.hex()))
         p = desc_ptr(g, SM_RECOVERY)
         text = g.d.read(p, 48) if 0x80000000 <= p < 0xA0000000 else b""
         arena_text = ARENA + L["CONTENT_OFF_ITEM_DESC_TEXT"]
@@ -1059,6 +1071,7 @@ def override(a):
                   "without the pack: ITEM_PARA[0] and ITEM_DESCS[0] are the disc's (%s, 0x%08X)"
                   % (g.d.read(para, 32).hex(), desc_ptr(g, SM_RECOVERY)))
             check(g.d.read(p, 48) == bytes(48), "the stock description block is there and empty")
+            check(g.d.read(pilot, 32) == pilot_row, "without the pack: ITEM_PARA[%d] is the disc's" % AUTO_PILOT)
             check("stock:item/sm_recovery" not in r.report(), "the report names no stock item override")
             f.enter()
             f.set_bag([(SM_RECOVERY, 5)])
