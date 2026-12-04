@@ -1332,18 +1332,28 @@ void convert_dw15_saves() {
                 return true;
             };
         }
-        lines = dw15_saves_run(dw15_dir.u8string(), t, ids, g_stock.digimon_moves, pk->id + " " + pk->version);
+        lines = dw15_saves_run(dw15_dir.u8string(), t, ids, g_stock.digimon_moves, pk->id + " " + pk->version,
+                               content_items_known(pk->id + ":item/glimpup_gem"));
     }
     std::string text;
-    bool converted = false;
+    bool converted = false, gave = false, kept = false;
     for (const std::string& l : lines) {
         plan_log("1.5 saves: " + l);
         text += l + "\n";
         converted |= l.find(" -> stock slot ") != std::string::npos && l.find("(already on the card)") == std::string::npos;
+        gave |= l.find("Glimpup Gems handed back") != std::string::npos;
+        kept |= l.find("Glimpup Gems not handed back") != std::string::npos;
     }
-    if (!lines.empty())  /* a save left behind (no free slot, say) is said at every start until it converts */
-        host_osd_push(converted ? "1.5 saves converted: saves/dw15/conversion-report.txt"
-                                : "1.5 saves not converted: see saves/dw15/conversion-report.txt", 10000);
+    /* One toast at a time (host_osd_push replaces the last): the conversion and the Gems' hand-back share it, 63
+     * characters at most. A save left behind (no free slot, say) is said at every start until it converts. */
+    if (!lines.empty())
+        host_osd_push(converted ? kept   ? "1.5 saves converted, Glimpup Gems not handed back: see report"
+                                  : gave ? "1.5 saves converted; Glimpup Gems handed back"
+                                         : "1.5 saves converted: saves/dw15/conversion-report.txt"
+                      : kept ? "Glimpup Gems not handed back: see conversion-report.txt"
+                      : gave ? "Glimpup Gems handed back: see saves/dw15/conversion-report.txt"
+                             : "1.5 saves not converted: see saves/dw15/conversion-report.txt",
+                      10000);
     std::lock_guard<std::mutex> lock(g_convert_mu);
     g_convert_text = text;
 }

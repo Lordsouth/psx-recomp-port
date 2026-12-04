@@ -4,7 +4,9 @@
 and cases patched from them: every rule's report line, both payload copies and their checksum, the record entry, the
 card's move slots valid for the stand-in, the bag after the Glimpup Gems, the roster bank and 'RS' hash, the marker,
 a second run converting nothing, a changed save converting again, a stock save untouched, a full card skipped, copy 0
-broken.
+broken; the Glimpup Gem item the pack holds and its hand-back (Part 7 Phase C): written at once by a fresh conversion,
+the one-time pass over a format-1 marker (a gemtech conversion of a pack with no Gem item), an overwritten save, an
+Agumon with Gems (no record entry before the pass), a full bag (format 2), and each run again changing nothing.
 
   python tools/test_dw15_saves.py --build <abs build-debug> [--dw15 <1.5 image>]
 """
@@ -71,9 +73,10 @@ class Case:
     record_path = property(lambda s: os.path.join(s.dir, "cards", "card1.content.toml"))
     marker_path = property(lambda s: os.path.join(s.dir, "dw15", "converted.toml"))
 
-    def run(self):
+    def run(self, pack=None):
         p = subprocess.run([os.path.join(self.a.build, "content_check.exe"), "convert-saves",
-                            os.path.join(self.dir, "dw15"), os.path.join(self.dir, "cards"), "--pack", self.a.pack],
+                            os.path.join(self.dir, "dw15"), os.path.join(self.dir, "cards"), "--pack",
+                            pack or self.a.pack],
                            capture_output=True, text=True)
         check(p.returncode == 0, "%s: convert-saves exits 0 (%s)" % (os.path.basename(self.dir), p.stderr.strip()))
         return p.stdout.splitlines()
@@ -86,6 +89,18 @@ class Case:
 
     def marks(self):
         return tomllib.load(open(self.marker_path, "rb"))["converted"]
+
+    def marker(self):
+        return tomllib.load(open(self.marker_path, "rb"))
+
+    def write_marks(self, fmt, lines):
+        open(self.marker_path, "w", encoding="utf-8", newline="\n").write(
+            "format = %d\nconverted = [\n%s]\n" % (fmt, "".join('  "%s",\n' % l for l in lines)))
+
+    def files(self):
+        """The card, record and marker bytes: what a run that changes nothing leaves as they were."""
+        return [open(p, "rb").read() if os.path.exists(p) else None
+                for p in (self.card_path, self.record_path, self.marker_path)]
 
 
 def stock_save(card, slot):
@@ -121,6 +136,133 @@ def check_save(a, name, card, slot, rec, partner_key=None):
     return e, p
 
 
+def conv(p):
+    """A converted save's "<checksum> <payload hash>" as marker format 2 keeps them."""
+    return "%08x %08x" % (struct.unpack_from("<I", p, 0x4FC)[0], payload_hash(p))
+
+
+def free_slot(p):
+    return next((i for i in range(min(p[0x466], 30)) if p[0x40C + i] == 0xFF), 0)
+
+
+GEM_ITEM = {"format": 1, "name": "Glimpup Gem", "description": "Digivolve to Veemon!", "price": 0, "merit_price": 0,
+            "use": "field", "droppable": True, "sort": "evolution", "icon": "icon.tim",
+            "effect": [{"type": "evolve", "into": "dw15:digimon/veemon", "from": ["stock:digimon/agumon"]}]}
+
+
+def gem_item(a):
+    """items/glimpup_gem: the constraint's fields, a 16x16 4-bit icon of the stock disc's ITEM.TIM cell 127 with its
+    ITEM_CLUT_DATA row, and content_check loads it."""
+    from verify_items import stock_icon
+    d = os.path.join(a.pack, "items", "glimpup_gem")
+    it = tomllib.load(open(os.path.join(d, "item.toml"), "rb")) if os.path.exists(os.path.join(d, "item.toml")) else {}
+    check(it == GEM_ITEM, "the pack's items/glimpup_gem/item.toml: %s" % it)
+    icon = open(os.path.join(d, "icon.tim"), "rb").read() if os.path.exists(os.path.join(d, "icon.tim")) else b""
+    ok = len(icon) == 192 and struct.unpack_from("<IIIHHHH", icon, 0) == (0x10, 8, 44, 0, 0, 16, 1) and \
+        struct.unpack_from("<HH", icon, 60) == (4, 16)
+    if check(ok, "the Gem's icon is a 16x16 4-bit TIM with one CLUT row (%d B)" % len(icon)):
+        clut, px = stock_icon(a.disc.read("ITEM.TIM"), a.disc.ex(0x80127BDC, 128), 127)
+        check(list(struct.unpack_from("<16H", icon, 20)) == list(clut) and
+              [icon[64 + i // 2] >> (4 * (i & 1)) & 15 for i in range(256)] == px,
+              "the Gem's icon is ITEM.TIM's cell 127 with CLUT row %d" % a.disc.ex(0x80127BDC + 127, 1)[0])
+    p = subprocess.run([os.path.join(a.build, "content_check.exe"), "check", os.path.dirname(a.pack), "--disc",
+                        DEFAULT_BIN], capture_output=True, text=True)
+    check(p.returncode == 0 and p.stdout.strip() == "" and "dw15:item/glimpup_gem" in p.stderr,
+          "content_check loads the pack with its Gem, no problem or warning (%s)" % p.stdout.strip()[:300])
+
+
+def legacy_case(a, tmp, name, src, fmt1=True):
+    """src converted with the pack lacking its Gem item (handed 0), the marker then as Part 6 wrote it (format 1)."""
+    c = Case(a, tmp, name, src)
+    c.run(a.legacy)
+    if fmt1:
+        c.write_marks(1, [" ".join(m.split()[:6]) for m in c.marks()])
+    return c
+
+
+def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
+    item = "dw15:item/glimpup_gem"
+    handed = lambda out: any("Glimpup Gems handed back" in l for l in out)
+
+    # gemtech with a format-1 marker: the pass confirms the card's save by converting the 1.5 save again.
+    c = legacy_case(a, tmp, "gem-format1", gt_src)
+    check(c.card() == fresh_card, "format 1: the converted save is the same with or without the Gem item")
+    e0 = next((e for e in c.record()["save"] if e["slot"] == 0), {})
+    check(e0 and "items" not in e0 and c.marks() == [gt_mark], "format 1: no items line, the marker %s" % c.marks())
+    card2 = "2 0 0001b810 ee1c2016 0 5"      # card 2's 1.5 card is not there: never resolved, kept as unknown
+    c.write_marks(1, c.marks() + [card2])
+    out = c.run()
+    _b, p = stock_save(c.card(), 0)
+    e = next((e for e in c.record()["save"] if e["slot"] == 0), {})
+    check(handed(out) and not any(" -> stock slot " in l for l in out), "format 1: the hand-back reported %s" % out)
+    check(e.get("items") == ["%d %s 5" % (free_slot(p), item)] and dict(e, items=None) == dict(e0, items=None),
+          "format 1: the entry gains the Gems at the first free slot, the rest as it was (%s)" % e.get("items"))
+    mk = c.marker()
+    check(mk["format"] == 2 and mk["converted"] == [gt_mark + " 5 " + conv(p), card2 + " 0 - -"],
+          "format 1: rewritten as format 2, handed 5; card 2's line carried, its converted save unknown (%s)" % mk)
+    before = c.files()
+    check(c.run() == [] and c.files() == before, "format 1: a second run changes nothing")
+
+    # The converted save overwritten on the card since: handed -1, said once, no items line.
+    c = legacy_case(a, tmp, "gem-overwritten", gt_src)
+    card = bytearray(c.card())
+    b, p = stock_save(card, 0)
+    p = bytearray(p)
+    struct.pack_into("<i", p, 0x1B4, 777)
+    open(c.card_path, "wb").write(put_payload(card, b, p))
+    out = c.run()
+    check(any("Glimpup Gems not handed back" in l for l in out), "overwritten: reported %s" % out)
+    check(c.marks()[0].split()[5:7] == ["5", "-1"], "overwritten: handed -1 (%s)" % c.marks())
+    check(not any("items" in e for e in c.record()["save"]), "overwritten: no items line")
+    before = c.files()
+    check(c.run() == [] and c.files() == before, "overwritten: never retried")
+
+    # Agumon holding Gems: a stock partner and nothing raised, so Part 6 wrote no record entry; the pass makes one.
+    ag = bytearray(gt_src)
+    _, blk, pl = saves(ag)[0]
+    pl = bytearray(pl)
+    struct.pack_into("<i", pl, 0x1B8, 3)
+    mv = a.disc.species(3)["moves"]
+    first = next(i for i, m in enumerate(mv) if m != 0xFF and not 0x3A <= m <= 0x70)
+    fin = max(i for i, m in enumerate(mv) if m != 0xFF and 0x3A <= m <= 0x70)
+    pl[0x27C:0x280] = bytes([0x2E + first, 0xFF, 0xFF, 0x2E + fin])
+    for t in range(724, 776):                  # Veemon raised, the roster bank
+        pl[0x385 + t // 8] &= ~(1 << t % 8) & 0xFF
+    put_payload(ag, blk, pl)
+    c = legacy_case(a, tmp, "gem-agumon", bytes(ag))
+    check(c.record()["save"] == [], "agumon: no record entry before the pass")
+    out = c.run()
+    _b, p = stock_save(c.card(), 0)
+    want = {"slot": 0, "checksum": struct.unpack_from("<I", p, 0x4FC)[0], "payload": "%08x" % payload_hash(p),
+            "packs": ["dw15 1.0.0"], "items": ["%d %s 5" % (free_slot(p), item)]}
+    got = c.record()["save"]
+    check(handed(out) and got == [want], "agumon: a new entry holds the Gems (%s)" % got)
+    check(c.marks()[0].split()[5:7] == ["5", "5"], "agumon: handed 5")
+    before = c.files()
+    check(c.run() == [] and c.files() == before, "agumon: a second run changes nothing")
+
+    # A full bag (made on the card, the format-2 mark's converted save set to it: a real conversion always leaves the
+    # Gems' slot free): the line is written all the same, kept at load until the bag has room.
+    c = legacy_case(a, tmp, "gem-full", bytes(ag), fmt1=False)
+    card = bytearray(c.card())
+    b, p = stock_save(card, 0)
+    p = bytearray(p)
+    for i in range(min(p[0x466], 30)):
+        if p[0x40C + i] == 0xFF:
+            p[0x40C + i], p[0x42A + i], p[0x448 + i] = 1, 1, i
+    open(c.card_path, "wb").write(put_payload(card, b, p))
+    _b, p = stock_save(c.card(), 0)
+    m = c.marks()[0].split()
+    check(len(m) == 9 and m[6] == "0", "full: the mark of a pack with no Gem item is format 2, handed 0 (%s)" % m)
+    c.write_marks(2, [" ".join(m[:7]) + " " + conv(p)])
+    out = c.run()
+    check(any("Glimpup Gems handed back" in l and "the bag has no free slot: they come back when it has one" in l
+              for l in out), "full: written, the report says they come back when the bag has room (%s)" % out)
+    got = c.record()["save"]
+    check(len(got) == 1 and got[0].get("items") == ["0 %s 5" % item] and c.marks()[0].split()[6] == "5",
+          "full: the items line (%s), handed 5" % got)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--build", required=True)
@@ -138,6 +280,12 @@ def main():
         check(len(ids) == 42 and ids[114][1:3] == ["veemon", "3"] and len(ids[114]) == 19,
               "ids.toml: 42 species, 114 is veemon, a Rookie, 16 move ids")
         check(all(a.disc.species(s)["level"] == lv for lv, s in STAND_IN.items()), "the stand-ins are of their levels")
+        gem_item(a)
+        # The same pack without its Gem item: the converter of Part 6 (a marker of format 1 is made from its run).
+        a.legacy = os.path.join(tmp, "legacy", "dw15")
+        os.makedirs(a.legacy)
+        for f in ("ids.toml", "pack.toml"):
+            shutil.copy(os.path.join(a.pack, f), a.legacy)
 
         # real-veemon: the partner, raised, idempotent.
         c = Case(a, tmp, "real-veemon", open(fixture("real-veemon"), "rb").read())
@@ -157,7 +305,8 @@ def main():
         src = open(fixture("real-veemon"), "rb").read()
         check(open(os.path.join(c.dir, "dw15", "card1.mcd"), "rb").read() == src, "real-veemon: the 1.5 card untouched")
         m = c.marks()
-        check(len(m) == 1 and m[0].split()[:2] == ["1", "0"] and m[0].split()[4:] == ["0", "0"], "the marker: %s" % m)
+        check(len(m) == 1 and m[0].split()[:2] == ["1", "0"] and m[0].split()[4:7] == ["0", "0", "0"],
+              "the marker: %s" % m)
         before = c.card()
         check(c.run() == [] and c.card() == before, "a second run converts nothing")
         report = open(os.path.join(c.dir, "dw15", "conversion-report.txt"), encoding="utf-8").read()
@@ -200,11 +349,12 @@ def main():
                 h = ((h ^ x) * 16777619) & 0xFFFFFFFF
             check(r and int(r[0].split()[-1], 16) == h and reg[0x1C] == 5, "182: the registration's hash")
 
-        # gemtech: the bag, the learned bits, the marker's Gem count.
-        c = Case(a, tmp, "gemtech", open(fixture("gemtech"), "rb").read())
+        # gemtech: the bag, the learned bits, the marker's Gem count; the Gems handed back at once.
+        gt_src = open(fixture("gemtech"), "rb").read()
+        c = Case(a, tmp, "gemtech", gt_src)
         out = c.run()
         check(any("2 of 1.5's new techniques forgotten" in l for l in out), "gemtech: techniques reported")
-        check(any("5 Glimpup Gems taken from the bag" in l for l in out), "gemtech: Gems reported")
+        check(any("5 Glimpup Gems handed back as dw15:item/glimpup_gem" in l for l in out), "gemtech: Gems reported")
         e, p = check_save(a, "gemtech", c.card(), 0, c.record(), "veemon")
         if p:
             i = list(p[0x40C:0x40C + 30]).index(127) if 127 in p[0x40C:0x40C + 30] else None
@@ -217,6 +367,18 @@ def main():
             check(learned >> 58 == 0 and learned & ((1 << 58) - 1) == int.from_bytes(src_p[0x1BC:0x1CC], "little") &
                   ((1 << 58) - 1), "gemtech: bits 58-113 cleared, the rest kept")
         check(c.marks()[0].split()[5] == "5", "gemtech: the marker keeps 5 Gems")
+        if p:
+            gt_p = saves(gt_src)[0][2]
+            gt_mark = "1 0 %08x %08x 0 5" % (struct.unpack_from("<I", gt_p, 0x4FC)[0], payload_hash(gt_p))
+            k = list(gt_p[0x40C:0x40C + 30]).index(127)
+            check(e is not None and e.get("items") == ["%d dw15:item/glimpup_gem 5" % k],
+                  "gemtech: the record entry holds the Gems at the slot they were taken from (%s)" % (e or {}).get("items"))
+            mk = c.marker()
+            check(mk["format"] == 2 and mk["converted"] == [gt_mark + " 5 %s" % conv(p)],
+                  "gemtech: marker format 2, 5 Gems taken and 5 handed, the converted save's checksum and hash (%s)" % mk)
+            fresh_card, kept = c.card(), c.files()
+            check(c.run() == [] and c.files() == kept, "gemtech: a second run changes nothing")
+            gem_cases(a, tmp, gt_src, gt_mark, fresh_card)
 
         # s197: Sukamon's cure holds Renamon.
         c = Case(a, tmp, "s197", open(fixture("s197"), "rb").read())

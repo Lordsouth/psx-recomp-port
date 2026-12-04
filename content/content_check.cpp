@@ -409,7 +409,7 @@ static int convert_dw15(int argc, char** argv) {
 }
 
 /* content_check convert-saves <dw15-dir> <cards-dir> --pack <dw15 pack folder> [--disc <bin>]: dw15_saves_run over
- * files, a missing stock card starting blank. */
+ * files, a missing stock card starting blank; the Gems handed back when the pack folder holds items/glimpup_gem. */
 static int convert_saves(int argc, char** argv) {
     const char *pack = nullptr, *disc = nullptr;
     for (int i = 4; i + 1 < argc; i += 2) {
@@ -456,7 +456,10 @@ static int convert_saves(int argc, char** argv) {
             return content_file_replace(card.u8string(), std::string(b.begin(), b.end()), why);
         };
     }
-    for (const std::string& l : dw15_saves_run(argv[2], t, ids, st.digimon_moves, version)) std::printf("%s\n", l.c_str());
+    std::error_code ec;
+    const bool gem = fs::exists(fs::u8path(pack) / "items" / "glimpup_gem" / "item.toml", ec);  /* the session's Gem */
+    for (const std::string& l : dw15_saves_run(argv[2], t, ids, st.digimon_moves, version, gem))
+        std::printf("%s\n", l.c_str());
     return 0;
 }
 

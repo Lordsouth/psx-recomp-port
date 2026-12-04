@@ -4,6 +4,7 @@
  * stock copies. A value the rules below do not fix is an error naming the species id, never a default. */
 #include "dw15_convert.h"
 
+#include "content_icons.h"
 #include "content_registry.h"
 #include "content_schema.h"
 #include "content_stock.h"
@@ -50,10 +51,13 @@ constexpr uint32_t SLEEP_STUB = 0x801F9F80, SLEEP_STUB_MAX = 64;    /* li t1, <t
 constexpr uint32_t EGG_OVERLAY_LBA = 170406, EGG_OVERLAY_SECTORS = 17;  /* 1.5's egg scene, loaded where DOOA loads */
 constexpr uint32_t GUIDE_SPECIES = 240;  /* 1.5's evolution guide, Renamon (model RNPC), in Jijimon's house */
 constexpr uint32_t EGG_MAX = 19, EGG_ROW = 8;  /* its box takes 1-19 eggs: {u16 baby, u8 shape, u8 texture, rgb, pad} */
+constexpr uint32_t ITEM_PARA = 0x801269DC, ITEM_ROW = 32, GEM = 127;  /* Item [128], the name first; stock's address */
 /* The stock image */
 constexpr uint32_t STOCK_MOVE_DATA = 0x8012623C;                    /* [move] */
 constexpr uint32_t STOCK_VBALL = 0x80127F40, STOCK_VLALL = 0x80127EFC;  /* u8 [type]; VLALL for 1-65, else 15 */
 constexpr uint32_t DEFAULT_VLALL = 15;
+constexpr uint32_t STOCK_ITEM_CLUT = 0x80127BDC;                       /* u8 [item]: its ITEM.TIM CLUT row */
+constexpr uint32_t AGUMON = 3;
 constexpr uint32_t VBALL_SECTORS = 7, VLALL_SECTORS = 15;               /* a chunk of each bank (1.5's strides too) */
 constexpr uint32_t OWN_VOICES = 24;                                     /* species whose pair is no stock one's */
 
@@ -589,6 +593,39 @@ struct Converter {
         return "";
     }
 
+    /* items/glimpup_gem: 1.5's item 127, the Glimpup Gem, as a pack item (the stock game's 127 is Metalbanana): its
+     * name from 1.5's ITEM_PARA row, asserted; its icon ITEM.TIM's cell 127 (u 240, v 112; the file is unchanged on 1.5)
+     * cut from the stock disc with stock's ITEM_CLUT_DATA row for 127. ITEM.TIM is a 4-bit TIM, CLUT 16 x 24 at byte
+     * 20, image 64 x 128 halfwords from byte 800. The description is the spec's, not 1.5's "Digivolve to Glimpup!". */
+    void glimpup_gem(Image& stock, std::map<std::string, std::vector<uint8_t>>* files) const {
+        const std::string name = in.dw15.cstr(ITEM_PARA + GEM * ITEM_ROW, ITEM_ROW);
+        if (name != "Glimpup Gem") throw Fail("1.5's item 127 is \"" + name + "\", not the Glimpup Gem");
+        const auto f = in.st.files.find("ITEM.TIM");
+        if (f == in.st.files.end()) throw Fail("the stock image has no ITEM.TIM");
+        const std::vector<uint8_t> t = stock.extent(f->second.first, f->second.second);
+        const auto u16 = [&](size_t o) { return o + 2 <= t.size() ? (uint32_t)(t[o] | t[o + 1] << 8) : 0u; };
+        const auto u32 = [&](size_t o) { return u16(o) | u16(o + 2) << 16; };
+        if (u32(0) != 0x10 || u32(4) != 8 || u32(8) != 12 + 32 * 24 || u16(16) != 16 || u16(18) != 24 ||
+            u32(788) != 12 + 128 * 128 || u16(796) != 64 || u16(798) != 128 || t.size() < 800 + 128 * 128)
+            throw Fail("the stock ITEM.TIM is not a 4-bit TIM with a 16 x 24 CLUT and a 64 x 128 image");
+        const uint32_t row = in.stock.u8(STOCK_ITEM_CLUT + GEM), u = GEM % 16 * 16, v = GEM / 16 * 16;
+        if (row >= 24) throw Fail("stock item 127's CLUT row " + std::to_string(row) + " is past ITEM.TIM's 24");
+        uint16_t clut[16];
+        uint8_t px[256];
+        for (uint32_t i = 0; i < 16; ++i) clut[i] = (uint16_t)u16(20 + row * 32 + 2 * i);
+        for (uint32_t i = 0; i < 256; ++i) {
+            const uint8_t b = t[800 + (v + i / 16) * 128 + (u + i % 16) / 2];
+            px[i] = i & 1 ? b >> 4 : b & 15;
+        }
+        (*files)["items/glimpup_gem/icon.tim"] = content_icon_tim(clut, px);
+        const std::string s = "# dw15:item/glimpup_gem: Digimon World 1.5's item 127. Written by dw15_convert.\n"
+                              "format = 1\nname = " + quote(name) + "\ndescription = \"Digivolve to Veemon!\"\nprice = 0\n"
+                              "merit_price = 0\nuse = \"field\"\ndroppable = true\nsort = \"evolution\"\n"
+                              "icon = \"icon.tim\"\n\n[[effect]]\ntype = \"evolve\"\ninto = " + ref(REWRITTEN) +
+                              "\nfrom = [" + ref(AGUMON) + "]\n";
+        (*files)["items/glimpup_gem/item.toml"] = std::vector<uint8_t>(s.begin(), s.end());
+    }
+
     void evolution(uint32_t t, uint8_t level, std::string& s) const {
         const Ram& r = in.dw15;
         const uint32_t path = EVO_PATHS + (t - 1) * PATH_ROW;
@@ -690,6 +727,7 @@ std::map<std::string, std::vector<uint8_t>> build(const Dw15Inputs& in, const st
         if (progress && !progress((float)i / (float)ids.size())) throw Fail("cancelled");
         c.convert(ids[i], &files);
     }
+    c.glimpup_gem(stock, &files);
     /* ids.toml, the 1.5 save converter's table (content/dw15_saves.h): per converted id its key, its level and its 16
      * DIGIMON_DATA move ids (255 none), the list a saved move slot (0x2E + index) points into. */
     std::string idt = "# Digimon World 1.5's species ids in this pack, for the 1.5 save converter (content/dw15_saves.h):\n"

@@ -12,6 +12,8 @@ starts the game with the 1.5 Digimon toggle on (and Save Anywhere):
 
   real-veemon (all four), onto-seed (182 onto the hdb seed card, which holds slot 1: the conversion goes to slot 2;
   all four), gemtech, s197, 68 (converts), 68-roster (converts with the Expanded Roster on: Gotsumon comes back).
+  gemtech also: the start toast says the Glimpup Gems were handed back, the bag holds the 5 as the pack item
+  dw15:item/glimpup_gem in the slot they were taken from, and one used on Agumon evolves it into Veemon.
 
   python tools/verify_dw15_saves.py --build <abs build-debug> [--case <name>] [--port 19840]
 """
@@ -27,7 +29,9 @@ sys.path.insert(0, HERE)
 from dw15_cards import fields, saves  # noqa: E402
 from dw15_verify_common import BOOT, TOGGLE_ON, next_port  # noqa: E402
 from field_drive import CURRENT_MENU, IS_SCRIPT_PAUSED  # noqa: E402
-from verify_content import Run, bind, save_log  # noqa: E402
+from verify_content import AGUMON, Run, bind, save_log  # noqa: E402
+from verify_item_effects import evo_feed, evo_ready  # noqa: E402
+from verify_items import osd_says  # noqa: E402
 from verify_roster_saves import SAVE_ANYWHERE  # noqa: E402
 from verify_roster_training import ROSTER_STATE  # noqa: E402
 
@@ -36,6 +40,7 @@ ROSTER_ON = ROSTER_STATE.split("\n", 1)[1]
 FIXTURES = "C:/Users/boura/dw15-fixtures"
 SEED = "C:/Users/boura/hdb-world"
 MONEY, INVENTORY = 0x80134EB8, 0x8013D474
+GEM, GEM_TOAST = "dw15:item/glimpup_gem", "1.5 saves converted; Glimpup Gems handed back"
 # case: (fixture, seed the stock card, partner key or None, partner type with no key, the full round trip)
 CASES = {
     "real-veemon": ("real-veemon", False, "dw15:digimon/veemon", None, True),
@@ -130,6 +135,9 @@ def run_case(a, name):
     try:
         lines = converted(r)
         print("CONVERTED\n  " + "\n  ".join(lines), flush=True)
+        gems = sum(n for t, n in src["items"] if t == 127)
+        if gems:
+            osd_says(r, GEM_TOAST, "start")
         if not r.check("card 1: 1.5 slot 1 -> stock slot %d" % (to + 1) in lines, "converts: into slot %d" % (to + 1)):
             return r.fails
         p = stock_slot(card, to)
@@ -144,8 +152,14 @@ def run_case(a, name):
             r.check(money == src["money"], "converts: money %d (the 1.5 save's %d)" % (money, src["money"]))
             inv = r.g.d.read(INVENTORY, 0x5B)
             bag = [(inv[i], inv[30 + i]) for i in range(30) if inv[i] != 0xFF and inv[30 + i]]
-            want = [x for x in src["items"] if x[0] != 127]
-            r.check(bag == want, "converts: the bag %s (the 1.5 bag less the Gems: %s)" % (bag, want))
+            gem = bind(r, [GEM])[GEM] if gems else None
+            want = [(gem if t == 127 else t, n) for t, n in src["items"]]
+            r.check(bag == want, "converts: the bag %s (the 1.5 bag, its Gems the pack item %s: %s)" % (bag, GEM, want))
+            if gems and r.check(isinstance(gem, int), "the Gem is bound (%s)" % gem) and evo_ready(r, AGUMON):
+                veemon = bind(r, ["dw15:digimon/veemon"])["dw15:digimon/veemon"]
+                got = evo_feed(r, list(inv[:30]).index(gem))
+                r.check(got and got[1] == got[0] - 1 and r.g.partner_type == veemon,
+                        "a Gem used on Agumon: Veemon (%s, bound %s), the stack %s" % (r.g.partner_type, veemon, got))
             if full:
                 lg0 = save_log(r)
                 save_field(r)

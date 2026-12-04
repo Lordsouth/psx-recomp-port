@@ -118,9 +118,16 @@ struct Converted {
     std::vector<std::string> lines;
 };
 
-/* One 1.5 payload as the stock game with the 1.5 Digimon pack would have saved it. */
+/* n Glimpup Gems as items lines at a bag slot, 99 a line (the record's count). */
+void add_gems(std::vector<std::string>* items, const std::string& pack_id, int slot, int n) {
+    for (; n > 0; n -= 99)
+        items->push_back(std::to_string(slot) + " " + pack_id + ":item/glimpup_gem " + std::to_string(std::min(n, 99)));
+}
+
+/* One 1.5 payload as the stock game with the 1.5 Digimon pack would have saved it; gem: the Gems as items lines. The
+ * payload's bytes are the same either way (the hand-back converts a save again to confirm it). */
 Converted convert_payload(const uint8_t* src, const Dw15Ids& ids, const std::vector<std::vector<uint8_t>>& stock,
-                          const std::string& pack) {
+                          const std::string& pack, bool gem) {
     Converted c;
     c.p.assign(src, src + PAYLOAD);
     uint8_t* p = c.p.data();
@@ -181,12 +188,17 @@ Converted convert_payload(const uint8_t* src, const Dw15Ids& ids, const std::vec
     for (uint32_t i = 0; i < 30 && i < p[P_SIZE]; ++i) {  /* removeItem (item.c:2616) */
         if (p[P_TYPES + i] != GEM) continue;
         c.gems += p[P_AMOUNTS + i];
+        if (gem) add_gems(&c.e.items, pack_id, (int)i, p[P_AMOUNTS + i]);
         p[P_AMOUNTS + i] = 0;
         p[P_TYPES + i] = p[P_NAMES + i] = 0xFF;
     }
-    if (c.gems)
+    if (c.gems && gem)
+        c.lines.push_back(std::to_string(c.gems) + " Glimpup Gems handed back as " + pack_id + ":item/glimpup_gem (item "
+                          "127 is another item in the stock game)");
+    else if (c.gems)
         c.lines.push_back(std::to_string(c.gems) + " Glimpup Gems taken from the bag (item 127 is another item in the "
-                          "stock game); they are kept in converted.toml, to come back when items load from files");
+                          "stock game); they are kept in converted.toml, to come back when the pack has its Glimpup "
+                          "Gem item");
     /* Raised: the snapshot first, since the roster bank moves onto bits it also clears (725-767). */
     std::vector<int> bank;
     for (int s = ROSTER_FIRST; s <= ROSTER_LAST; ++s)
@@ -228,6 +240,81 @@ std::string slurp(const fs::path& p, bool* ok) {
     *ok = in.good() || in.eof();
     return s;
 }
+
+/* The hand-back (dw15_saves.h) of card number `card_no`'s marks: card is the stock card as it now is, dw15_card the
+ * 1.5 card. Sets each mark's handed (and a format-1 mark's converted save); a record that cannot be read or written
+ * leaves the marks to be handed back as they were. */
+void hand_back(const std::string& head, int card_no, const std::vector<uint8_t>& dw15_card,
+               const std::vector<uint8_t>& card, const std::string& record_path, const Dw15Ids& ids,
+               const std::vector<std::vector<uint8_t>>& stock_moves, const std::string& pack,
+               std::vector<Dw15Mark>* marks, std::vector<std::string>* lines) {
+    std::vector<Dw15Mark*> todo;
+    for (Dw15Mark& m : *marks)
+        if (m.card == card_no && m.gems > m.handed && m.handed >= 0) todo.push_back(&m);
+    if (todo.empty()) return;
+    std::vector<RecordEntry> entries;
+    std::string err, note, why;
+    if (record_path.empty() || !content_record_load(record_path, &entries, &err, &note))
+        return lines->push_back(head + "Glimpup Gems wait for the next start: the content record " + record_path +
+                                " cannot be read (" + (record_path.empty() ? "no card file" : err) + ")");
+    if (!note.empty()) lines->push_back(head + note);
+    const std::vector<RecordEntry> read = entries;
+    const std::string pack_id = pack.substr(0, pack.find(' ')), key = pack_id + ":item/glimpup_gem";
+    std::vector<std::pair<Dw15Mark*, std::string>> given;
+    for (Dw15Mark* m : todo) {
+        const std::string at = head + "1.5 slot " + std::to_string(m->slot + 1) + " (stock slot " +
+                               std::to_string(m->to_slot + 1) + "): ";
+        const std::string no = at + "Glimpup Gems not handed back (" + std::to_string(m->gems - m->handed) + "): ";
+        for (int n = 1; n <= 15 && !m->conv; ++n) {  /* format 1: the 1.5 save converted again */
+            const uint8_t* src = slot_of_frame(dw15_card, n) == m->slot ? taken(dw15_card, n) : nullptr;
+            if (!src || u32(src + P_CHECKSUM) != m->checksum || content_payload_hash(src) != m->payload) continue;
+            const Converted c = convert_payload(src, ids, stock_moves, pack, false);
+            m->conv_checksum = c.e.checksum, m->conv_payload = c.e.payload, m->conv = true;
+        }
+        if (!m->conv) {
+            lines->push_back(no + "the 1.5 save they came from is no longer on the 1.5 card, so the converted save "
+                                  "cannot be confirmed");
+            m->handed = -1;
+            continue;
+        }
+        const uint8_t* q = nullptr;
+        for (int n = 1; n <= 15 && !q; ++n)
+            if (slot_of_frame(card, n) == m->to_slot) q = taken(card, n);
+        if (!q || u32(q + P_CHECKSUM) != m->conv_checksum || content_payload_hash(q) != m->conv_payload) {
+            lines->push_back(no + "the save in that slot is not the converted one any more (saved over or deleted), "
+                                  "and nothing is guessed");
+            m->handed = -1;
+            continue;
+        }
+        RecordEntry e;
+        bool from_bak = false;
+        std::string bak_err;
+        if (!content_record_lookup(record_path, entries, m->to_slot, m->conv_checksum, m->conv_payload, &e, &from_bak,
+                                   &bak_err)) {
+            if (!bak_err.empty()) {
+                lines->push_back(at + "Glimpup Gems wait for the next start: the record's backup cannot be searched (" +
+                                 bak_err + ")");
+                continue;
+            }
+            e = RecordEntry();  /* no keys (an Agumon with Gems): Part 6 wrote no entry */
+            e.slot = m->to_slot, e.checksum = m->conv_checksum, e.payload = m->conv_payload, e.packs = {pack};
+        }
+        int slot = -1;
+        for (int i = 0; i < std::min<int>(q[P_SIZE], 30) && slot < 0; ++i)
+            if (q[P_TYPES + i] == 0xFF) slot = i;
+        /* An entry holding the Gem already: an earlier start wrote it and not the marker. */
+        if (std::none_of(e.items.begin(), e.items.end(),
+                         [&](const std::string& l) { return l.find(" " + key + " ") != std::string::npos; }))
+            add_gems(&e.items, pack_id, slot < 0 ? 0 : slot, m->gems - m->handed);
+        entries = content_record_add(entries, e);
+        given.push_back({m, at + std::to_string(m->gems - m->handed) + " Glimpup Gems handed back as " + key +
+                                (slot < 0 ? "; the bag has no free slot: they come back when it has one" : "")});
+    }
+    if (!given.empty() && !content_record_save(record_path, entries, &why, &read))
+        return lines->push_back(head + "Glimpup Gems wait for the next start: the content record could not be "
+                                "written (" + why + ")");
+    for (const auto& [m, line] : given) m->handed = m->gems, lines->push_back(line);
+}
 }  // namespace
 
 int dw15_stand_in(int level) {
@@ -260,27 +347,37 @@ bool dw15_ids_parse(const std::string& text, Dw15Ids* out, std::string* err) try
 
 std::string dw15_marks_text(const std::vector<Dw15Mark>& marks) {
     std::string s = "# The Digimon World 1.5 saves already converted (content/dw15_saves.h): \"<card> <slot> <checksum> "
-                    "<payload hash> <stock slot> <Glimpup Gems taken>\".\n# Delete a line to convert that save again.\n"
-                    "format = 1\nconverted = [\n";
+                    "<payload hash> <stock slot> <Glimpup Gems taken> <handed back, -1 never> <converted checksum> "
+                    "<converted payload hash>\".\n# Delete a line to convert that save again.\nformat = 2\n"
+                    "converted = [\n";
     for (const Dw15Mark& m : marks)
         s += "  \"" + std::to_string(m.card) + " " + std::to_string(m.slot) + " " + hex8(m.checksum) + " " +
-             hex8(m.payload) + " " + std::to_string(m.to_slot) + " " + std::to_string(m.gems) + "\",\n";
+             hex8(m.payload) + " " + std::to_string(m.to_slot) + " " + std::to_string(m.gems) + " " +
+             std::to_string(m.handed) + " " + (m.conv ? hex8(m.conv_checksum) + " " + hex8(m.conv_payload) : "- -") +
+             "\",\n";
     return s + "]\n";
 }
 
 bool dw15_marks_parse(const std::string& text, std::vector<Dw15Mark>* out, std::string* err) try {
     ContentValue root;
     if (!content_parse_toml(text, &root, err, CONTENT_TOML_MAX_BYTES, CONTENT_TOML_FILE_ITEMS)) return false;
-    if (toml::find<int>(root, "format") != 1) return *err = "format is not 1", false;
+    const int format = toml::find<int>(root, "format");
+    if (format != 1 && format != 2) return *err = "format is not 1 or 2", false;
     std::vector<Dw15Mark> marks;
     for (const auto& v : toml::find<std::vector<std::string>>(root, "converted")) {
         std::istringstream in(v);
         Dw15Mark m;
-        std::string cs, ph;
+        std::string cs, ph, ccs = "-", cph = "-", extra;
         in >> m.card >> m.slot >> cs >> ph >> m.to_slot >> m.gems;
-        if (in.fail() || cs.size() != 8 || ph.size() != 8) return *err = "a bad line: \"" + v + "\"", false;
+        if (format == 2) in >> m.handed >> ccs >> cph;
+        m.conv = ccs != "-" || cph != "-";
+        if (in.fail() || (in >> extra) || cs.size() != 8 || ph.size() != 8 || m.handed < -1 || m.handed > m.gems ||
+            (m.conv && (ccs.size() != 8 || cph.size() != 8)))
+            return *err = "a bad line: \"" + v + "\"", false;
         m.checksum = (uint32_t)std::stoul(cs, nullptr, 16);
         m.payload = (uint32_t)std::stoul(ph, nullptr, 16);
+        if (m.conv)
+            m.conv_checksum = (uint32_t)std::stoul(ccs, nullptr, 16), m.conv_payload = (uint32_t)std::stoul(cph, nullptr, 16);
         marks.push_back(m);
     }
     *out = marks;
@@ -306,7 +403,7 @@ std::vector<uint8_t> dw15_blank_card() {
 
 Dw15Card dw15_saves_convert(const std::vector<uint8_t>& dw15_card, const std::vector<uint8_t>& stock_card,
                             const Dw15Ids& ids, const std::vector<std::vector<uint8_t>>& stock_moves,
-                            const std::vector<Dw15Mark>& done, const std::string& pack) {
+                            const std::vector<Dw15Mark>& done, const std::string& pack, bool gem) {
     Dw15Card out;
     out.card = stock_card;
     if (!formatted(dw15_card)) return out.report.push_back("the 1.5 card is not a memory card image: left as it is"), out;
@@ -337,7 +434,7 @@ Dw15Card dw15_saves_convert(const std::vector<uint8_t>& dw15_card, const std::ve
                 return m.slot == slot && m.checksum == sv.checksum && m.payload == sv.payload;
             }))
             continue;
-        Converted c = convert_payload(src, ids, stock_moves, pack);
+        Converted c = convert_payload(src, ids, stock_moves, pack, gem);
         sv.gems = c.gems;
         /* Already there (a start cut short after the card was written): the same save, by checksum and hash. */
         for (int n = 1; n <= 15 && sv.to_slot < 0; ++n) {
@@ -379,6 +476,8 @@ Dw15Card dw15_saves_convert(const std::vector<uint8_t>& dw15_card, const std::ve
         }
         c.e.slot = sv.to_slot;
         sv.entry = c.e;
+        /* Already there: its entry was written by a start that may not have had the Gem item; the hand-back looks. */
+        sv.handed = gem && !sv.already ? sv.gems : 0;
         out.report.push_back(head + " -> stock slot " + std::to_string(sv.to_slot + 1) +
                              (sv.already ? " (already on the card)" : ""));
         for (const std::string& l : c.lines) out.report.push_back("  " + l);
@@ -393,8 +492,8 @@ Dw15Card dw15_saves_convert(const std::vector<uint8_t>& dw15_card, const std::ve
 }
 
 std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15Target targets[2], const Dw15Ids& ids,
-                                        const std::vector<std::vector<uint8_t>>& stock_moves,
-                                        const std::string& pack) {
+                                        const std::vector<std::vector<uint8_t>>& stock_moves, const std::string& pack,
+                                        bool gem) {
     std::vector<std::string> lines;
     const fs::path dir = fs::u8path(dw15_dir), marker = dir / "converted.toml";
     std::error_code ec;
@@ -425,8 +524,8 @@ std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15T
                             "read") + ": nothing converted");
             continue;
         }
-        const Dw15Card r = dw15_saves_convert(std::vector<uint8_t>(bytes.begin(), bytes.end()), stock, ids,
-                                              stock_moves, done, pack);
+        const std::vector<uint8_t> dw15_card(bytes.begin(), bytes.end());
+        const Dw15Card r = dw15_saves_convert(dw15_card, stock, ids, stock_moves, done, pack, gem);
         for (const std::string& l : r.report) lines.push_back(head + l);
         if (r.changed) {
             const std::string& rp = targets[n].record_path;
@@ -458,10 +557,15 @@ std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15T
                 continue;
             }
         }
-        const size_t had = marks.size();
+        const std::string had = dw15_marks_text(marks);
         for (const Dw15Save& s : r.saves)
-            if (s.to_slot >= 0) marks.push_back({n + 1, s.slot, s.to_slot, s.gems, s.checksum, s.payload});
-        if (marks.size() > had && !content_file_replace(marker.u8string(), dw15_marks_text(marks), &why))
+            if (s.to_slot >= 0)
+                marks.push_back({n + 1, s.slot, s.to_slot, s.gems, s.handed, s.checksum, s.payload, s.entry.checksum,
+                                 s.entry.payload, true});
+        if (gem)
+            hand_back(head, n + 1, dw15_card, r.changed ? r.card : stock, targets[n].record_path, ids, stock_moves, pack,
+                      &marks, &lines);
+        if (dw15_marks_text(marks) != had && !content_file_replace(marker.u8string(), dw15_marks_text(marks), &why))
             lines.push_back(head + "the marker could not be written (" + why + "): these saves convert again at the "
                             "next start, into the slots they already hold");
     }
