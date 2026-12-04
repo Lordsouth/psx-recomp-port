@@ -30,7 +30,7 @@ player back on it; the glade ships as the first such folder and plays exactly as
 - **Keys.** `<pack>:map/<name>` for a folder `maps/<name>/`; `<name>` follows the existing name rule (lowercase
   `a-z0-9_`, CONTENT.md "Keys"). Stock: a file used by exactly one `MAP_ENTRIES` row is `stock:map/<FILE>` (upper case,
   as on the disc: `stock:map/MAYO03`); a file used by several rows is keyed once per row as `stock:map/<FILE>.<row>`
-  (`stock:map/GIAS06.75`) and the bare name is not a key. Empty rows have no key. Built from the disc's `MAP_ENTRIES`
+  (`stock:map/YAKA25.65`) and the bare name is not a key. Empty rows have no key. Built from the disc's `MAP_ENTRIES`
   (0x801292D4, 255 rows of 16 B, GAME.md 3.1) and, with no disc, from a committed list made by
   `tools/gen_stock_keys.py` (stock names are allowed in the repo).
 - **Stock map hashes.** From a disc only: each stock MAP file's FNV-1a (`content_fnv`) over its whole extent as
@@ -180,8 +180,8 @@ player back on it; the glade ships as the first such folder and plays exactly as
   `screen.tfs` or `script.txt`; a MAP or TFS over 0x78800 B; an unknown `map.toml` key; `[[exit]] to` naming an
   unknown key; an arrival named twice; an entrance on a key that is not a stock map; an entrance `slot` outside 0-9 or
   cells outside 0-99; two packs' entrances on the same host and slot (both named); overlapping cells on one host; an
-  entrance on GIAS09 slot 1 (a shipped package's spot); `stock-keys` lists `stock:map/MAYO03`, `stock:map/GIAS06.75`
-  and `stock:map/GIAS06.131` and not `stock:map/GIAS06`.
+  entrance on GIAS09 slot 1 (a shipped package's spot); `stock-keys` lists `stock:map/MAYO03`, `stock:map/YAKA25.65`
+  and `stock:map/YAKA25.232` and not `stock:map/YAKA25` (Task 2 found rows 75/131 are `GIAS06A`/`GIAS06B`).
 - [ ] **Run:** FAIL.
 - [ ] **Implement** to the Global Constraints' schema.
 - [ ] **Run:** PASS; the whole `test_content_check.py` stays green; `gen_content_core.py --check` current.

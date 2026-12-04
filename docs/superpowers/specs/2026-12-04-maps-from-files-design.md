@@ -132,10 +132,10 @@ packs/<pack>/maps/<name>/
 
 - Map keys join the existing key scheme. `stock:map/<file>` keys are generated from the disc with the other stock
   keys, and `content_check stock-keys` prints them.
-- **A stock map key names one row.** The disc does not map files to rows one to one: File City's outdoor screens are
-  37 rows over the same files (growth states), rows 75 and 131 are both GIAS06, and row 65 names row 232's file. A file
+- **A stock map key names one row.** The disc does not map files to rows one to one: rows 65 and 232 both name
+  `YAKA25`, and a few rows name no file or one not on the disc (rows 75 and 131 are `GIAS06A` and `GIAS06B`). A file
   used by exactly one row is keyed by its name (`stock:map/MAYO03`); a file used by several rows is keyed once per row
-  with the row number (`stock:map/GIAS06.75`, `stock:map/GIAS06.131`), and the bare file name is not a key. An exit
+  with the row number (`stock:map/YAKA25.65`, `stock:map/YAKA25.232`), and the bare file name is not a key. An exit
   goes to exactly the row it names. An entrance applies only while the game is loading the row it names, so a door in
   one growth state does not appear in the others; a modder wanting it in several lists each. The key set only ever
   grows. *(Designer's call, from the builder check.)*
