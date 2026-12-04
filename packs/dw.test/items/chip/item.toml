@@ -1,0 +1,15 @@
+# dw.test:item/chip -- raises offense and max HP, in the field. Synthetic icon, no game data.
+format = 1
+name = "Test Chip"
+description = "Offense +30, max HP +200."
+price = 100
+merit_price = 0
+use = "field"
+droppable = true
+sort = "misc"
+icon = "icon.tim"
+
+[[effect]]
+type = "stat"
+offense = 30
+hp_max = 200

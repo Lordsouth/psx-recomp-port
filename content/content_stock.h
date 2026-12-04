@@ -36,6 +36,10 @@ struct StockCatalog {
      * models[i]'s bytes, set by the side that read the disc (content_stock_from_disc; dw_content.cpp's activation).
      * Empty: no disc, so a stock model's table is unknown. */
     std::vector<int> digimon_bones;
+    /* From a disc only: each stock item's use gate by id, ITEM_PARA's itemColor byte (+0x1C): 0 field, 1 battle, 2
+     * both, anything else none (inventory.c getItemOptionColor). Empty: no disc, so a stock item's gate is unknown and
+     * an override of its `use` is refused (content_registry.cpp). */
+    std::vector<uint8_t> item_gates;
     std::function<bool(int model, std::vector<uint8_t>* out)> model_bytes;
 };
 

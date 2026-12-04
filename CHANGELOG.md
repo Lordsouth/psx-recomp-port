@@ -35,6 +35,19 @@ of the game that reads them was checked, the way the Digimon tables were. `docs/
 Save states made before this update are not offered, because the content system's core and its graphics memory
 changed; memory cards are not affected.
 
+**New: pack items can be used.** An item's `use` and `[[effect]]` now work: it can heal, cure (a battle status, an
+injury, a sickness), revive, raise stats, be eaten as food (energy, weight, happiness, discipline, tiredness and
+lifetime, with the game's own hunger rule once a meal), evolve the partner into a stock or pack Digimon, or set a pack
+variable. The partner may refuse one and keep it in the bag: a food marked `refuse_when_full` while it is not hungry,
+or an evolution it cannot make (the wrong Digimon or level). In battle only heals, cures, revives and variables apply.
+Packs can now override items too: a stock item's name, description, prices, where it is used (only ever narrower), sort
+and whether it can be dropped, or any field of a pack item. Pack items are never fishing bait, and get no discipline
+roll, sickness roll or favourite-food bonus. Known difference: a pack cure shows the healing sparkle when it cures only
+an injury, where a stock Bandage shows it only for a sickness. `docs/CONTENT.md` has the effect table. Development
+builds only: savestates made by a development build after the first items step and before this one are still listed,
+but fail to load ("Load failed slot N", refused cleanly, no crash). Released savestates were already not offered;
+memory cards are not affected.
+
 **New: Digimon World 1.5's Digimon in the original game.** Tick **"1.5 Digimon (built
 from your disc)"** in the launcher (Roster) and its 42 new Digimon join the original
 game as a content pack, beside the Expanded Roster and every other pack. The pack is

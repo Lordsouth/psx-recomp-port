@@ -2,6 +2,7 @@
 #include "content_registry.h"
 
 #include "content_chart.h"
+#include "content_effects.h"
 #include "content_icons.h"
 #include "content_text.h"
 
@@ -83,11 +84,31 @@ ContentProblem entry_problem(const ContentEntry& e, const std::string& field, co
     const size_t slash = e.folder.rfind('/', e.folder.rfind('/') - 1);
     return {e.folder.substr(0, slash), e.folder.substr(slash + 1) + "/" + e.type->file, field, message};
 }
+/* The keys an item's [[effect]] list names (an evolve's into and from), as (field, key) under where ("effect"): the
+ * loader resolves them as it does a field's keys. A table its own check refuses names none (it is refused already). */
+void effect_refs(const ContentValue& list, const std::string& where,
+                 std::vector<std::pair<std::string, std::string>>* out) {
+    if (!list.is_array()) return;
+    for (size_t i = 0; i < list.as_array().size(); ++i) {
+        const ContentValue& t = list.as_array()[i];
+        std::vector<std::string> bad;
+        content_effect_check(t, i, &bad);
+        if (!bad.empty() || t.as_table().at("type").as_string().str != "evolve") continue;
+        const std::string at = where + "[" + std::to_string(i) + "]";
+        out->push_back({at + ".into", t.as_table().at("into").as_string().str});
+        if (const ContentValue* from = get(t, "from"))
+            for (size_t k = 0; k < from->as_array().size(); ++k)
+                out->push_back({at + ".from[" + std::to_string(k) + "]", from->as_array()[k].as_string().str});
+    }
+}
 std::vector<std::pair<std::string, std::string>> entry_refs(const ContentEntry& e) {
     std::vector<std::pair<std::string, std::string>> refs;
     for (size_t i = 0; i < e.type->n; ++i)
-        if (const ContentValue* v = get(e.data, e.type->fields[i].name))
+        if (const ContentValue* v = get(e.data, e.type->fields[i].name)) {
             content_field_refs(e.type->fields[i], *v, e.type->fields[i].name, &refs);
+            if (!std::strcmp(e.type->type, "item") && !std::strcmp(e.type->fields[i].name, "effect"))
+                effect_refs(*v, "effect", &refs);
+        }
     return refs;
 }
 std::string kib(uintmax_t n) { return std::to_string(n / 1024) + " KiB"; }
@@ -516,31 +537,122 @@ void check_sleep_anim(const ContentFields& f, const StockCatalog* stock, const f
     if (!why.empty()) problems.push_back({pack, path, field, why + suffix});
 }
 
-/* An item.toml's checks beyond its fields (docs/CONTENT.md, "Items"), its fields already checked: the name and the
- * description must fit their boxes in pixels (content_text_width), the icon file must be a 16 x 16 4-bit TIM
- * (content_icon_problem), and what Phase A accepts without applying is warned: `use`, a food `sort` and `effect`. */
-void check_item(const ContentValue& data, const fs::path& dir, const std::string& pack, const std::string& path,
+/* An item's checks beyond each field alone (docs/CONTENT.md, "Items"), on its fields f: an item.toml's, or an item's
+ * merged with an [override]'s leaves. `here`: the fields this file or table sets (nullptr: all), and only those are
+ * checked alone: the name and the description fit their boxes in pixels (content_text_width), the icon file (relative
+ * to dir) is a 16 x 16 4-bit TIM (content_icon_problem), each [[effect]] passes content_effect_check. With `rules` (a
+ * pack item), the merged fields are then checked as one item: one evolve at most, and only with use = "field" (an
+ * evolution started in battle corrupts the fight, recon 5); then what loads but is likely a mistake is warned, when
+ * this table set it. Problems and warnings point at prefix + field. */
+void check_item(const ContentFields& f, const std::set<std::string>* here, bool rules, const fs::path& dir,
+                const std::string& pack, const std::string& path, const std::string& prefix,
                 std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
+    const auto set_here = [&](const char* k) { return !here || here->count(k) > 0; };
+    const auto text = [&](const char* k) {
+        const ContentValue* v = content_field(f, k);
+        return v && v->is_string() ? v->as_string().str : std::string();
+    };
+    const size_t before = problems.size();
     for (const auto& [field, cap] : {std::pair<const char*, int>{"name", 96}, {"description", 244}}) {
         uint8_t game[64];
         ContentError err;
-        if (content_text_to_game(get(data, field)->as_string().str.c_str(), game, sizeof game, &err) < 0) continue;
+        if (!set_here(field) || content_text_to_game(text(field).c_str(), game, sizeof game, &err) < 0) continue;
         const int px = content_text_width(game, sizeof game);
         if (px > cap)
-            problems.push_back({pack, path, field, std::to_string(px) + " px wide in the game's font; at most " +
-                                                       std::to_string(cap)});
+            problems.push_back({pack, path, prefix + field, std::to_string(px) + " px wide in the game's font; at most " +
+                                                                std::to_string(cap)});
     }
-    const std::string& icon = get(data, "icon")->as_string().str;
-    const std::vector<uint8_t> b = content_icon_file_head(dir / fs::u8path(icon));
-    const std::string why = content_icon_problem(b.data(), b.size());
-    if (!why.empty())
-        problems.push_back({pack, path, "icon", quoted(icon) + " is not an item icon (a 16 x 16 4-bit TIM with one "
-                                                               "16-colour CLUT row): " + why});
-    if (get(data, "use")->as_string().str != "none")
-        warnings.push_back({pack, path, "", "use: applied in Part 7 Phase B; until then it cannot be used"});
-    if (get(data, "sort")->as_string().str == "food")
-        warnings.push_back({pack, path, "sort", "sorted as misc until fishing handles pack bait, Part 7 Phase B"});
-    if (get(data, "effect")) warnings.push_back({pack, path, "", "effects: not applied yet (Part 7 Phase B)"});
+    if (set_here("icon") && !text("icon").empty()) {
+        const std::string icon = text("icon");
+        const std::vector<uint8_t> b = content_icon_file_head(dir / fs::u8path(icon));
+        const std::string why = content_icon_problem(b.data(), b.size());
+        if (!why.empty())
+            problems.push_back({pack, path, prefix + "icon", quoted(icon) + " is not an item icon (a 16 x 16 4-bit TIM "
+                                                                            "with one 16-colour CLUT row): " + why});
+    }
+    const ContentValue* effect = content_field(f, "effect");
+    const ContentValue::array_type none;
+    const auto& list = effect && effect->is_array() ? effect->as_array() : none;
+    if (set_here("effect"))
+        for (size_t i = 0; i < list.size(); ++i) {
+            std::vector<std::string> why;
+            content_effect_check(list[i], i, &why);
+            for (const std::string& s : why) {
+                const size_t colon = s.find(": ");
+                problems.push_back({pack, path, prefix + s.substr(0, colon), s.substr(colon + 2)});
+            }
+        }
+    if (!rules || problems.size() != before) return;
+    const std::string use = text("use");
+    const auto type = [&](size_t i) { return list[i].as_table().at("type").as_string().str; };
+    bool food = false;
+    for (size_t i = 0; i < list.size(); ++i) food |= type(i) == "food";
+    for (size_t i = 0, evolves = 0; i < list.size(); ++i) {
+        if (type(i) != "evolve") continue;
+        const std::string at = prefix + "effect[" + std::to_string(i) + "]";
+        if (use != "field")
+            problems.push_back({pack, path, at, "an evolve effect needs use = \"field\" (this item's use is \"" + use +
+                                                    "\")"});
+        if (++evolves > 1) problems.push_back({pack, path, at, "one evolve effect at most"});
+        /* food's hunger work (partnerHandleFoodFeed's) would run on a partner already set to evolve */
+        if (food) problems.push_back({pack, path, at, "evolve: an item cannot also have a food effect"});
+    }
+    if (problems.size() != before) return;
+    if (set_here("use") || set_here("effect")) {
+        if (use == "none" && !list.empty())
+            warnings.push_back({pack, path, prefix + "use", "\"none\" with effects: they are never used"});
+        if (use != "none" && list.empty())
+            warnings.push_back({pack, path, prefix + "use", "\"" + use + "\" with no effects: using it does nothing"});
+        for (size_t i = 0; i < list.size(); ++i) {
+            const std::string at = prefix + "effect[" + std::to_string(i) + "]";
+            if ((use == "battle" || use == "both") && (type(i) == "stat" || type(i) == "food"))
+                warnings.push_back({pack, path, at, "a " + type(i) + " effect does nothing in battle"});
+            const ContentValue* status = get(list[i], "status");
+            if (use == "field" && type(i) == "cure" && status && status->as_boolean())
+                warnings.push_back({pack, path, at + ".status", "only cured in battle, and this item is used only in "
+                                                                "the field"});
+        }
+    }
+    if (set_here("sort") && text("sort") == "food")
+        warnings.push_back({pack, path, prefix + "sort", "sorted as misc: a pack item cannot be fishing bait"});
+}
+
+/* An [override."stock:item/<name>"]'s rules beyond check_item (stock is the catalog, may be nullptr): `use` may only
+ * narrow the stock gate, read from the disc (StockCatalog::item_gates; a stock handler run where its gate never lets
+ * it corrupts the fight or reads an overlay that is not loaded: an evolution item in battle, Various in the field;
+ * recon 5, 10.2), and with no disc any value but "none" (which narrows every gate) is refused; when the table is
+ * accepted, an icon or [[effect]] is warned as not applied (a stock item keeps its icon and its handler). */
+void check_stock_item(const std::string& key, const std::vector<ContentLeaf>& leaves, const StockCatalog* stock,
+                      const std::string& pack, const std::string& where, std::vector<ContentProblem>& problems,
+                      std::vector<ContentProblem>& warnings) {
+    const size_t before = problems.size();
+    for (const ContentLeaf& l : leaves) {
+        if (l.field != "use") continue;
+        const std::string& use = l.value->as_string().str;
+        if (use == "none") continue;  /* narrows every gate: no disc needed */
+        int id = -1;
+        if (stock) {
+            const auto it = std::find(stock->items.begin(), stock->items.end(), key.substr(11));  /* "stock:item/" */
+            id = it == stock->items.end() ? -1 : (int)(it - stock->items.begin());
+        }
+        if (id < 0 || (size_t)id >= stock->item_gates.size()) {
+            problems.push_back({pack, "pack.toml", where + ".use", "its stock gate is read from the disc, and there is "
+                                                                   "none, so use cannot be checked"});
+            continue;
+        }
+        const int gate = stock->item_gates[id];
+        const std::string g = gate == 0 ? "field" : gate == 1 ? "battle" : gate == 2 ? "both" : "none";
+        if (gate != 2 && use != g && use != "none")
+            problems.push_back({pack, "pack.toml", where + ".use",
+                                "\"" + use + "\" widens the stock gate \"" + g + "\": a stock item's use may only "
+                                "narrow it (here " + (g == "none" ? "none" : g + " or none") + ")"});
+    }
+    if (problems.size() != before) return;
+    for (const ContentLeaf& l : leaves)
+        if (l.field == "icon" || l.field == "effect")
+            warnings.push_back({pack, "pack.toml", where + "." + l.field,
+                                std::string("not applied: a stock item keeps its own ") +
+                                    (l.field == "icon" ? "icon" : "handler")});
 }
 
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
@@ -573,9 +685,11 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
                                      fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), "", p.folder,
                                      dir + t.file, "sleep_anim", "", problems);
             }
-            if (problems.size() == before && !std::strcmp(t.type, "item"))
-                check_item(data, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), p.folder, dir + t.file, problems,
-                           warnings);
+            if (problems.size() == before && !std::strcmp(t.type, "item")) {
+                ContentEntry probe{"", &t, p.id, "", "", data, {}};
+                check_item(content_fields(probe), nullptr, true, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir),
+                           p.folder, dir + t.file, "", problems, warnings);
+            }
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
                                    p.folder + "/" + dir.substr(0, dir.size() - 1), p.base, std::move(data), {}});
@@ -843,8 +957,8 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                 continue;
             }
             const ContentType* t = content_type(type.c_str());
-            if (!t || !t->dir || type == "item") {
-                refuse(type + " content cannot be overridden yet" + (type == "item" ? " (Part 7 Phase B)" : ""));
+            if (!t || !t->dir) {
+                refuse(type + " content cannot be overridden yet");
                 continue;
             }
             if (!resolves(key, entries)) {
@@ -857,6 +971,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
             for (const ContentLeaf& l : leaves) {
                 std::vector<std::pair<std::string, std::string>> lrefs;
                 content_field_refs(*l.def, *l.value, where + "." + l.field, &lrefs);
+                if (!std::strcmp(t->type, "item") && l.field == "effect") effect_refs(*l.value, where + ".effect", &lrefs);
                 for (const auto& [field, ref] : lrefs)
                     if (!resolves(ref, entries))
                         problems.push_back({p->folder, "pack.toml", field, "unknown key " + quoted(ref)});
@@ -876,7 +991,21 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                                 report->warnings);
             }
             const auto it = entries.find(key);
-            if (problems.size() == before && it != entries.end() && it->second.pack != "stock")
+            if (problems.size() == before && !std::strcmp(t->type, "item")) {
+                /* a pack item: its own fields with what earlier packs set, then this table's (the fill reads the
+                 * merged fields, so the item rules hold on them); a stock item: this table alone */
+                const bool stock_item = !key.compare(0, 6, "stock:");
+                ContentFields merged;
+                if (!stock_item && it != entries.end()) merged = content_fields(it->second);
+                std::set<std::string> here;
+                for (const ContentLeaf& l : leaves) merged[l.field] = l.value, here.insert(l.field);
+                check_item(merged, &here, !stock_item, fs::u8path(dir_of[p->id]), p->folder, "pack.toml", where + ".",
+                           problems, report->warnings);
+                if (stock_item && problems.size() == before)
+                    check_stock_item(key, leaves, stock, p->folder, where, problems, report->warnings);
+            }
+            if (problems.size() == before && it != entries.end() && it->second.pack != "stock" &&
+                !std::strcmp(t->type, "digimon"))
                 check_merged(it->second, leaves, dir_of[p->id], p->folder, dir_of, where + ".", problems, report->warnings);
             if (problems.size() == before && !std::strcmp(t->type, "digimon")) {  /* a [finisher] on the merged fields */
                 ContentFields merged;

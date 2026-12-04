@@ -1,0 +1,15 @@
+# dw.test:item/salve -- cures an injury and sickness, in the field. Synthetic icon, no game data.
+format = 1
+name = "Test Salve"
+description = "Cures an injury and sickness."
+price = 100
+merit_price = 0
+use = "field"
+droppable = true
+sort = "cure"
+icon = "icon.tim"
+
+[[effect]]
+type = "cure"
+injury = true
+sickness = true

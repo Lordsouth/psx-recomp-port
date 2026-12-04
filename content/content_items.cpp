@@ -1,8 +1,11 @@
 /* The four item tables at 255 rows, and pack items in them (content_items.h). */
 #include "content_items.h"
+#include "content_effects.h"
 #include "content_icons.h"
+#include "content_saves.h"
 #include "content_slots.h"
 #include "content_text.h"
+#include "../dw_guest.h"
 
 #include "cpu_state.h"
 #include "func_override.h"
@@ -25,10 +28,30 @@
 #define FN_ITEM_KEEPER_FILL 0x80107444u
 #define FN_SET_ITEM_TEXTURE 0x800E5DFCu
 #define FN_GS_DRAW_OT 0x80098808u
+/* partnerWillRefuseItem (src/main/partner_impl.c:1431), the field feed's accept test */
+#define FN_REFUSE_ITEM 0x800A72B0u
+
+/* dw_content.cpp: a Digimon key's byte value now (its stock id, or its bound slot; -1), a pack Digimon key bound (-1
+ * with why), the key species v has now, and a pack Digimon's name and level from the registry (no bind). */
+int dw_content_key_value(const std::string& key);
+int dw_content_bind_key(const std::string& key, std::string* why);
+std::string dw_content_key_of(int32_t v);
+bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level);
 
 namespace {
 constexpr uint32_t A = CONTENT_ARENA_BASE;
 constexpr uint32_t GATE = 0x1C;  /* Item.itemColor: 0 field, 1 battle, 2 both, 0xFF none (key item) */
+
+/* `use` as the gate byte (getItemOptionColor, src/main/inventory.c:215-240). */
+uint8_t gate_of(const std::string& use) { return use == "field" ? 0 : use == "battle" ? 1 : use == "both" ? 2 : 0xFF; }
+
+/* `sort` as the stock sort index (heal 0 .. misc 5, food 2); -1 for none of them. */
+int sort_index(const std::string& sort) {
+    static const char* const SORTS[] = {"heal", "cure", "food", "disk", "evolution", "misc"};
+    for (int i = 0; i < 6; ++i)
+        if (sort == SORTS[i]) return i;
+    return -1;
+}
 
 /* The places that name an item (include/dw/item.h, map_object.h, script.h:194; docs/GAME.md 17.6). */
 constexpr uint32_t INVENTORY = 0x8013D474u;       /* types[30], amounts[30], names[30], size u8 at +0x5A */
@@ -37,6 +60,32 @@ constexpr uint32_t DROPPED_ITEMS = 0x8013D4E0u;   /* DroppedItem[11], 16 B: Worl
 constexpr uint32_t CHEST_ARRAY = 0x80150F00u;     /* Chest[8], 56 B: u8 item at +50 */
 constexpr uint32_t SHOP_ITEM_TYPE = 0x80134F78u;  /* u8: the shop row last chosen, never cleared */
 constexpr uint32_t ITEM_MENU_LEFT = 0x80134F68u, ITEM_MENU_RIGHT = 0x80134F6Cu;  /* ItemMenuBox*: buf +0, count u8 +8 */
+
+/* What effects touch (include/dw/entity.h, params.h): the partner's stats in PARTNER_ENTITY (base off, def, speed,
+ * brain at +0x38..+0x3E, base hp +0x48, mp +0x4A, current hp +0x4C, mp +0x4E) and PARTNER_PARA's condition (u32 +0:
+ * 0x20 injured, 0x40 sick) and timers. GAME_STATE (i8) 1 is a fight, the stock handlers' only battle test. */
+constexpr uint32_t GAME_STATE = 0x80134F0Au, ENTITY_TABLE = 0x8012F344u;
+constexpr uint32_t PARTNER = 0x801557A8u, BASE_OFF = PARTNER + 0x38, BASE_HP = PARTNER + 0x48, BASE_MP = PARTNER + 0x4A,
+                   CUR_HP = PARTNER + 0x4C, CUR_MP = PARTNER + 0x4E;
+constexpr uint32_t PARA = 0x80138460u, AREA_TIMER = PARA + 0x34, SICK_TIMER = PARA + 0x36, INJURY_TIMER = PARA + 0x38;
+/* PARTNER_PARA's food fields (i16) and the partner's RAISE_DATA row (28 B: energyCap u8 +8, energyThreshold u8 +9),
+ * read from the arena, where dw.core moves the game's reads. PARTNER_ANIMATION (i8) is written with startAnimation. */
+constexpr uint32_t POOP = PARA + 0x18, TIRED = PARA + 0x22, DISCIPLINE = PARA + 0x28, HAPPINESS = PARA + 0x2A,
+                   ENERGY = PARA + 0x3C, STARVATION = PARA + 0x40, WEIGHT = PARA + 0x42, LIFETIME = PARA + 0x48,
+                   TRAIN_BOOST = PARA + 0x4C;
+constexpr uint32_t PARTNER_ANIMATION = 0x80134E2Cu;
+/* handleEvoItems' state (src/main/item.c:2190-2216): EVOLUTION_TARGET i16, HAS_USED_EVOITEM u8; ITEM_SCOLD_FLAG u8, 2
+ * after a scold: partnerWillRefuseItem then accepts the next item and clears it (partner_impl.c:1469-1472). The
+ * DIGIMON_DATA level byte (+0x1D) is read from the arena, where dw.core moves the game's reads (bound rows are written
+ * at bind). */
+constexpr uint32_t EVOLUTION_TARGET = 0x80134E50u, HAS_USED_EVOITEM = 0x80134E52u, ITEM_SCOLD_FLAG = 0x80134C59u;
+constexpr uint32_t DD_LEVEL = 0x1D;
+/* The guest functions the stock handlers call (decomp config/us/symbols*.txt); the BTL_ two live in the battle
+ * overlay window, so only with GAME_STATE 1. */
+constexpr uint32_t ADD_HEALING_PARTICLE = 0x800C1560u, ADD_ENTITY_TEXT = 0x800DF868u, START_ANIMATION = 0x800C1A04u,
+                   SET_FOOD_TIMER = 0x800A4A08u, BTL_HEAL_STATUS = 0x8005ED08u, BTL_REMOVE_DEATH_COUNTDOWN = 0x80062874u,
+                   REMOVE_TAMER_ITEM = 0x800C55FCu, CLOSE_INVENTORY_BOXES = 0x800DB238u, TAMER_SET_STATE = 0x800AA188u,
+                   PARTNER_SET_STATE = 0x800DF4D0u;
 
 void copy(uint32_t dst, uint32_t src, uint32_t n) {
     for (uint32_t i = 0; i < n; ++i) psx_mod_write_byte(dst + i, psx_mod_read_byte(src + i));
@@ -57,6 +106,7 @@ std::vector<const ContentEntry*> g_entries;  /* pack items in key order: entry_i
 SlotTable g_items;
 bool g_ready;                                /* g_items holds this activation's entries */
 std::set<std::string> g_used_logged;         /* item_use's message, once a key (host side: a log, not game state) */
+std::set<std::string> g_refuse_logged;       /* item_refuse's message, once a key a map (host side, as above) */
 
 uint32_t entry_index_of(const std::string& key) {
     const auto it = std::lower_bound(g_entries.begin(), g_entries.end(), key,
@@ -64,16 +114,14 @@ uint32_t entry_index_of(const std::string& key) {
     return it != g_entries.end() && (*it)->key == key ? (uint32_t)(it - g_entries.begin()) + 1 : 0;
 }
 
-/* SlotTable::fill for items: every row of value v from entry e (content_items.h). The use gate is 0xFF whatever `use`
- * says (Phase A); food sorts as misc (5). */
+/* SlotTable::fill for items: every row of value v from entry e (content_items.h). The use gate from `use`: field 0,
+ * battle 1, both 2, none 0xFF (getItemOptionColor, src/main/inventory.c:215-240); food sorts as misc (5): fishing
+ * lists sort 2 as bait and draws its own sprite, so a pack item is never bait. */
 bool fill_item(uint32_t v, const ContentEntry& e, std::string* why) {
     try {
         const ContentFields f = content_fields(e);
-        static const char* const SORTS[] = {"heal", "cure", "food", "disk", "evolution", "misc"};
-        const std::string& sort = content_field(f, "sort")->as_string().str;
-        int16_t s = 5;
-        for (int16_t i = 0; i < 6; ++i)
-            if (sort == SORTS[i]) s = i == 2 ? 5 : i;
+        const int si = sort_index(content_field(f, "sort")->as_string().str);
+        const int16_t s = si < 0 || si == 2 ? 5 : (int16_t)si;
         uint8_t name[20] = {0}, desc[CONTENT_STRIDE_ITEM_DESC_TEXT] = {0};
         ContentError err;
         if (content_text_to_game(content_field(f, "name")->as_string().str.c_str(), name, sizeof name, &err) < 0 ||
@@ -86,7 +134,7 @@ bool fill_item(uint32_t v, const ContentEntry& e, std::string* why) {
         psx_mod_write_word(para + 0x14, (uint32_t)content_field(f, "price")->as_integer());
         psx_mod_write_half(para + 0x18, (uint16_t)content_field(f, "merit_price")->as_integer());
         psx_mod_write_half(para + 0x1A, (uint16_t)s);
-        psx_mod_write_byte(para + GATE, 0xFF);
+        psx_mod_write_byte(para + GATE, gate_of(content_field(f, "use")->as_string().str));
         psx_mod_write_byte(para + 0x1D, content_field(f, "droppable")->as_boolean() ? 1 : 0);
         for (uint32_t i = 0; i < sizeof desc; ++i) psx_mod_write_byte(text + i, desc[i]);
         psx_mod_write_word(A + CONTENT_OFF_ITEM_DESCS + v * 4, text);
@@ -157,14 +205,34 @@ int bag_put(uint32_t bag, uint8_t v, uint32_t n, int want, uint32_t* added) {
     return at;
 }
 
-/* handleDoubleFloppy(itemId) (src/main/item.c:2351), every slot row's handler: an id >= 128 is a pack item, which
- * has no effect until Part 7 Phase B; the call is claimed so Double Floppy's heal never runs for it. */
+/* handleDoubleFloppy(itemId) (src/main/item.c:2351), every slot row's handler: an id >= 128 is a pack item, whose
+ * effects run here (content_effects_run) and never a stock handler's body. An id below 128 declines: stock items, and
+ * handleStatusItems(9)'s own call of it. */
 int ov_item_use(struct CPUState* cpu) {
     const uint32_t id = cpu->gpr[4] & 0xFFFF;
     if (id < CONTENT_N_ITEM_STOCK) return 0;
     const ContentEntry* e = content_items_entry((uint8_t)id);
     const std::string key = e ? e->key : "unbound item value " + std::to_string(id);
-    if (g_used_logged.insert(key).second) plan_log("used " + key + ": effects come with Part 7 Phase B");
+    if (g_used_logged.insert(key).second) plan_log("used " + key);
+    if (e) content_effects_run(cpu, *e, (int8_t)psx_mod_read_byte(GAME_STATE) == 1);
+    return 1;
+}
+
+/* partnerWillRefuseItem() (src/main/partner_impl.c:1431-1495; 1 refuses: the head shake, the item stays in the bag
+ * and its handler never runs): the original first, so stock ids and the RNG draws are unchanged, then a pack item it
+ * accepted (an id >= 128 passes every stock test) gets the pack rule, content_items_refuse. */
+int ov_item_refuse(struct CPUState* cpu) {
+    const uint8_t scold = psx_mod_read_byte(ITEM_SCOLD_FLAG);
+    func_override_call_original(cpu);
+    const uint32_t id = psx_mod_read_word(TAMER_ITEM + 8);
+    if (cpu->gpr[2] != 0 || id < CONTENT_N_ITEM_STOCK || id > 254) return 1;
+    std::string why;
+    if (!content_items_refuse((uint8_t)id, &why)) return 1;
+    cpu->gpr[2] = 1;
+    if (scold == 2) psx_mod_write_byte(ITEM_SCOLD_FLAG, 2);  /* the original spent the "after a scold" grace on an
+                                                                accept this refusal undoes: it is kept for the next */
+    const std::string key = content_items_entry((uint8_t)id)->key;
+    if (g_refuse_logged.insert(key).second) plan_log("refused " + key + ": " + why);
     return 1;
 }
 
@@ -325,7 +393,277 @@ int ov_draw_ot(struct CPUState* cpu) {
     func_override_call_original(cpu);
     return 1;
 }
+
+/* addWithLimit (src/main/item.c:2917): *v += amount, capped on top only. */
+void add_limit(uint32_t at, int32_t amount, int32_t limit) {
+    const int32_t v = (int16_t)psx_mod_read_half(at) + amount;
+    psx_mod_write_half(at, (uint16_t)(v > limit ? limit : v));
+}
+
+int32_t half(uint32_t at) { return (int16_t)psx_mod_read_half(at); }
+void put(uint32_t at, int32_t v) { psx_mod_write_half(at, (uint16_t)v); }
+uint32_t raise_row() { return A + CONTENT_OFF_RAISE + psx_mod_read_word(PARTNER) * CONTENT_STRIDE_RAISE; }
+
+/* handleFood's epilogue (src/main/item.c:2905-2927) with a pack food's values: addEnergy (capped at energyCap),
+ * reduceTiredness (here a delta: + tires, floored at 0), addHappiness and addDiscipline (capped at 100, no floor),
+ * addWeight (1-99), decreasePoopLevel, setTrainingBoost(0, 0, 0) (a running boost cancelled) and the lifetime. No
+ * favourite-food bonus (a pack item is never one until Phase C) and no sickness roll. */
+void food(const ItemEffect& x) {
+    put(ENERGY, std::min<int32_t>(half(ENERGY) + x.energy, psx_mod_read_byte(raise_row() + 8)));
+    put(TIRED, std::max(half(TIRED) + x.tiredness, 0));
+    put(HAPPINESS, std::min(half(HAPPINESS) + x.happiness, 100));
+    put(DISCIPLINE, std::min(half(DISCIPLINE) + x.discipline, 100));
+    put(WEIGHT, std::clamp(half(WEIGHT) + x.weight, 1, 99));
+    put(POOP, half(POOP) - 1);
+    for (uint32_t i = 0; i < 3; ++i) put(TRAIN_BOOST + 2 * i, 0);
+    put(LIFETIME, half(LIFETIME) + x.lifetime);
+}
+
+/* partnerHandleFoodFeed (src/main/partner_impl.c:1615-1654), which returns early for an id >= 128 when the stock call
+ * after the handler makes it, so this is its only run. Hungry: at the energy threshold, happiness +5, discipline +1,
+ * the hungry bit cleared, setFoodTimer and starvation 0, and animation 0xB. Fed while full: happiness -3, discipline -2.
+ * No clamps (tickConditionBoundaries clamps). */
+void hunger(Guest& g, int32_t partner) {
+    const uint32_t type = psx_mod_read_word(PARTNER);
+    const bool sated = half(ENERGY) >= psx_mod_read_byte(raise_row() + 9);
+    const uint32_t c = psx_mod_read_word(PARA);
+    if (!(c & 4)) {
+        put(HAPPINESS, half(HAPPINESS) - 3);
+        put(DISCIPLINE, half(DISCIPLINE) - 2);
+        return;
+    }
+    if (!sated) return;
+    put(HAPPINESS, half(HAPPINESS) + 5);
+    put(DISCIPLINE, half(DISCIPLINE) + 1);
+    psx_mod_write_word(PARA, c & ~4u);
+    g.call(SET_FOOD_TIMER, {(int32_t)type});
+    put(STARVATION, 0);
+    psx_mod_write_byte(PARTNER_ANIMATION, 0xB);
+    g.call(START_ANIMATION, {partner, 0xB});
+}
+
+/* An evolve target's byte value: its stock id or bound slot, else the pack Digimon bound now; -1 with *why. */
+int evolve_target(const std::string& into, std::string* why) {
+    const int v = dw_content_key_value(into);
+    return v >= 0 ? v : dw_content_bind_key(into, why);
+}
+
+uint8_t level_of(int32_t t) {
+    return psx_mod_read_byte(A + CONTENT_OFF_DIGIMON_DATA + (uint32_t)t * CONTENT_STRIDE_DIGIMON_DATA + DD_LEVEL);
+}
+
+/* The slot table's why without its leading "ERROR: ", for a line that has its own. */
+std::string unprefixed(std::string why) {
+    if (!why.compare(0, 7, "ERROR: ")) why.erase(0, 7);
+    return why;
+}
+
+/* The evolve rules (handleEvoItems' and partnerWillRefuseItem's, without the stock bug: GAME.md 12.2): "" accepts.
+ * The target is not the partner; `from` holds the partner's key; with no `from` the target is one level up (the
+ * DIGIMON_DATA level byte, or for a pack target not bound yet its registry level, the byte its bind writes). Only an
+ * accepted target is bound, here, so the handler's bind right after cannot fail; one that cannot be bound is an ERROR
+ * naming the item and the target. */
+std::string evolve_refusal(const ContentEntry& e, const ItemEffect& x) {
+    const int32_t partner = (int32_t)psx_mod_read_word(PARTNER);
+    const int now = dw_content_key_value(x.into);  /* -1: a pack target not bound (never the partner, which is) */
+    if (now == partner) return "evolve: the partner is " + x.into + " already";
+    const std::string pkey = dw_content_key_of(partner);
+    if (!x.from.empty() && std::find(x.from.begin(), x.from.end(), pkey) == x.from.end())
+        return "evolve: the partner (" + (pkey.empty() ? std::to_string(partner) : pkey) + ") is not in its from list";
+    uint8_t name[21];
+    int level = now >= 0 ? level_of(now) : -1;
+    if (x.from.empty() && (now >= 0 || dw_content_pack_info(x.into, name, &level)) && level != level_of(partner) + 1)
+        return "evolve: " + x.into + " is level " + std::to_string(level) + ", the partner level " +
+               std::to_string(level_of(partner)) + " (no from list: one level up only)";
+    std::string why;
+    if (now < 0 && evolve_target(x.into, &why) < 0) {
+        plan_log("ERROR: item " + e.key + ": its evolve target " + x.into + " cannot be bound: " + unprefixed(why) +
+                 "; the feed is refused and the item kept");
+        return "evolve: its target " + x.into + " cannot be bound";
+    }
+    return "";
+}
 }  // namespace
+
+bool content_items_refuse(uint8_t v, std::string* why) {
+    const ContentEntry* e = content_items_entry(v);
+    if (!e) return false;  /* unbound: the use override claims it and does nothing */
+    std::vector<ItemEffect> fx;
+    try {
+        fx = content_item_effects(*e);
+    } catch (const std::exception&) {
+        return false;  /* the use override logs it */
+    }
+    for (const ItemEffect& x : fx) {
+        if (x.type == EffectType::Food && x.refuse_when_full && !(psx_mod_read_word(PARA) & 4))
+            return *why = "the partner is full (refuse_when_full)", true;
+        if (x.type == EffectType::Evolve && !(*why = evolve_refusal(*e, x)).empty()) return true;
+    }
+    return false;
+}
+
+/* The stock handlers' work (recon 1; src/main/item.c) on the partner, effect by effect in file order. In battle stat,
+ * food and evolve do nothing, and the floating numbers and BTL_ calls run only there. */
+void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battle) {
+    std::vector<ItemEffect> fx;
+    try {
+        fx = content_item_effects(e);
+    } catch (const std::exception& ex) {
+        return plan_log("ERROR: item " + e.key + ": its effects do not read: " + ex.what());
+    }
+    static const char* const TYPES[] = {"heal", "cure", "revive", "stat", "food", "evolve", "set_var"};
+    Guest g(cpu);
+    const int32_t partner = (int32_t)psx_mod_read_word(ENTITY_TABLE + 4);
+    const auto text = [&](int32_t value, int icon) { g.call(ADD_ENTITY_TEXT, {partner, 0, 0xB, value, icon}); };
+    bool fed = false;  /* a food effect with hunger: partnerHandleFoodFeed's work once, after them all, as the stock
+                          call follows the handler (two such effects get one hunger test, on their summed energy) */
+    bool evolved = false;  /* the loader refuses food with evolve; this backstop keeps the hunger work (an animation,
+                              setFoodTimer) off a partner already set to evolve */
+    for (size_t n = 0; n < fx.size(); ++n) {
+        const ItemEffect& x = fx[n];
+        const bool alive = psx_mod_read_half(CUR_HP) != 0;
+        switch (x.type) {
+        case EffectType::Heal:  /* handleHPHealingItem / handleMPHealingItem / handleDoubleFloppy */
+            if (!alive) break;
+            if (x.hp) add_limit(CUR_HP, x.hp, (int16_t)psx_mod_read_half(BASE_HP));
+            if (x.mp) add_limit(CUR_MP, x.mp, (int16_t)psx_mod_read_half(BASE_MP));
+            if (battle && x.hp) text(x.hp, 1);
+            if (battle && x.mp) text(x.mp, 2);
+            g.call(ADD_HEALING_PARTICLE, {partner, std::max(x.hp, x.mp) >= 5000 ? 1 : 0});  /* HEAL_EFFECT_VARIANT */
+            break;
+        case EffectType::Cure: {  /* handleStatusItems 8 (Various) and handleMedicineHealing at 100% */
+            if (!alive) break;
+            if (x.status && battle) g.call(BTL_HEAL_STATUS, {1});
+            uint32_t c = psx_mod_read_word(PARA);
+            const uint32_t was = c;
+            if (x.injury && (c & 0x20)) c &= ~0x20u, psx_mod_write_half(INJURY_TIMER, 0);
+            if (x.sickness && (c & 0x40))
+                c &= ~0x40u, psx_mod_write_half(SICK_TIMER, 0), psx_mod_write_half(AREA_TIMER, 0);
+            if (c != was) psx_mod_write_word(PARA, c), g.call(ADD_HEALING_PARTICLE, {partner, 0});
+            break;
+        }
+        case EffectType::Revive: {  /* handleRestore 0xB (half) and 0xC (full) */
+            if (battle) g.call(BTL_REMOVE_DEATH_COUNTDOWN, {});
+            if (!alive) g.call(START_ANIMATION, {partner, 0x2C});
+            const int32_t amount = x.full ? 9999 : (int16_t)psx_mod_read_half(BASE_HP) / 2;
+            if (x.full && battle) g.call(BTL_HEAL_STATUS, {0});
+            add_limit(CUR_HP, amount, (int16_t)psx_mod_read_half(BASE_HP));
+            if (battle) text(amount, 1);
+            g.call(ADD_HEALING_PARTICLE, {partner, 1});
+            break;
+        }
+        case EffectType::Stat: {  /* handleChips: base stats only, the current HP and MP untouched */
+            if (battle) break;
+            const int32_t add[4] = {x.off, x.def, x.speed, x.brain};
+            for (uint32_t i = 0; i < 4; ++i)
+                if (add[i]) add_limit(BASE_OFF + 2 * i, add[i], 999);
+            if (x.hp_max) add_limit(BASE_HP, x.hp_max, 9999);
+            if (x.mp_max) add_limit(BASE_MP, x.mp_max, 9999);
+            break;
+        }
+        case EffectType::Food:  /* handleFood's epilogue */
+            if (battle) break;
+            food(x);
+            fed |= x.hunger;
+            break;
+        case EffectType::Evolve: {  /* handleEvoItems: the target the refusal bound, pending, then the scene */
+            if (battle) break;
+            std::string why;
+            const int v = evolve_target(x.into, &why);
+            if (v < 0) {
+                plan_log("ERROR: item " + e.key + ": effect " + std::to_string(n) + " (" + TYPES[(int)x.type] +
+                         ") not applied: its target " + x.into + " cannot be bound: " + unprefixed(why));
+                psx_mod_counter_add("content.item.effect_failed", 1);
+                break;
+            }
+            content_slot_ref((uint8_t)v, 1);  /* the pending EVOLUTION_TARGET, until the next sweep counts it */
+            psx_mod_write_half(EVOLUTION_TARGET, (uint16_t)v);
+            psx_mod_write_byte(HAS_USED_EVOITEM, 1);
+            g.call(REMOVE_TAMER_ITEM, {});
+            g.call(CLOSE_INVENTORY_BOXES, {});
+            g.call(TAMER_SET_STATE, {6});
+            g.call(PARTNER_SET_STATE, {0xD});
+            evolved = true;
+            break;
+        }
+        case EffectType::SetVar: {
+            /* the pack's own variable: the overriding pack's when another pack's override set the effect list */
+            const auto ov = e.overrides.find("effect");
+            const std::string& var_pack = ov != e.overrides.end() ? ov->second.pack : e.pack;
+            int32_t v = 0;
+            content_var_get(var_pack, x.var, &v);  /* unset: 0 */
+            if (x.has_add)
+                v = (int32_t)std::clamp<int64_t>((int64_t)v + x.value, INT32_MIN, INT32_MAX);
+            else
+                v = x.value;
+            std::string why;
+            if (!content_var_set(var_pack, x.var, v, &why)) {
+                plan_log("item " + e.key + ": effect " + std::to_string(n) + " (" + TYPES[(int)x.type] +
+                         ") not applied: " + why);
+                psx_mod_counter_add("content.item.effect_failed", 1);
+            }
+            break;
+        }
+        }
+    }
+    if (fed && !evolved) hunger(g, partner);
+}
+
+/* The stock description block (content_items.h): row id holds stock item id's overridden description. 0: none. */
+uint32_t g_desc;
+
+/* Every [override."stock:item/<name>"] field the loader accepted, over the stock row just copied (fill_item's layout;
+ * sort is the real index, food 2). A description goes into g_desc's row id, and ITEM_DESCS[id] points at it. icon and
+ * effect are not applied (a stock item keeps its own icon and handler: dw_content.cpp's report says so). */
+void stock_overrides() {
+    if (g_desc) clear(g_desc, CONTENT_N_ITEM_STOCK * CONTENT_STRIDE_ITEM_DESC_TEXT);
+    if (!g_reg) return;
+    static const std::string pre = "stock:item/";
+    const auto& names = g_reg->stock.items;
+    for (const auto& [key, e] : g_reg->entries) {
+        if (e.pack != "stock" || e.overrides.empty() || key.compare(0, pre.size(), pre)) continue;
+        const auto it = std::find(names.begin(), names.end(), key.substr(pre.size()));
+        const uint32_t id = (uint32_t)(it - names.begin());
+        if (it == names.end() || id >= CONTENT_N_ITEM_STOCK) continue;  /* the report refuses it: no catalog row */
+        const uint32_t para = A + CONTENT_OFF_ITEM_PARA + id * CONTENT_STRIDE_ITEM_PARA;
+        for (const auto& [f, ov] : e.overrides) {
+            try {
+                const ContentValue& v = ov.value;
+                if (f == "name" || f == "description") {
+                    const bool name = f == "name";
+                    uint8_t b[CONTENT_STRIDE_ITEM_DESC_TEXT] = {0};
+                    ContentError err;
+                    if (content_text_to_game(v.as_string().str.c_str(), b, name ? 20 : sizeof b, &err) < 0) {
+                        plan_log("ERROR: " + key + " " + f + " not applied: " + err.message);
+                        continue;
+                    }
+                    if (name) {
+                        for (uint32_t i = 0; i < 20; ++i) psx_mod_write_byte(para + i, b[i]);
+                    } else if (g_desc) {
+                        const uint32_t text = g_desc + id * CONTENT_STRIDE_ITEM_DESC_TEXT;
+                        for (uint32_t i = 0; i < sizeof b; ++i) psx_mod_write_byte(text + i, b[i]);
+                        psx_mod_write_word(A + CONTENT_OFF_ITEM_DESCS + id * 4, text);
+                    } else {
+                        plan_log("ERROR: " + key + " description not applied: no stock description block");
+                    }
+                } else if (f == "price") {
+                    psx_mod_write_word(para + 0x14, (uint32_t)v.as_integer());
+                } else if (f == "merit_price") {
+                    psx_mod_write_half(para + 0x18, (uint16_t)v.as_integer());
+                } else if (f == "sort") {
+                    const int s = sort_index(v.as_string().str);
+                    if (s >= 0) psx_mod_write_half(para + 0x1A, (uint16_t)s);
+                } else if (f == "use") {
+                    psx_mod_write_byte(para + GATE, gate_of(v.as_string().str));
+                } else if (f == "droppable") {
+                    psx_mod_write_byte(para + 0x1D, v.as_boolean() ? 1 : 0);
+                }
+            } catch (const std::exception& ex) {
+                plan_log("ERROR: " + key + " " + f + " not applied: " + ex.what());
+            }
+        }
+    }
+}
 
 void content_items_fill() {
 #define STOCK_ROWS(T) copy(A + CONTENT_OFF_##T, CONTENT_SRC_##T, CONTENT_N_ITEM_STOCK * CONTENT_STRIDE_##T)
@@ -334,6 +672,7 @@ void content_items_fill() {
     STOCK_ROWS(ITEM_CLUT);
     STOCK_ROWS(ITEM_FUNCTIONS);
 #undef STOCK_ROWS
+    stock_overrides();
     clear(A + CONTENT_OFF_ITEM_SLOT_TABLE, CONTENT_ROWS_ITEM_SLOT_TABLE * CONTENT_STRIDE_ITEM_SLOT_TABLE);
     clear(A + CONTENT_OFF_ITEM_DESC_TEXT, CONTENT_ROWS_ITEM_DESC_TEXT * CONTENT_STRIDE_ITEM_DESC_TEXT);
     for (uint32_t v = CONTENT_N_ITEM_STOCK; v < CONTENT_ROWS_ITEM_PARA; ++v) {
@@ -358,6 +697,7 @@ void content_items_activate(const StockCatalog*, const ContentRegistry* reg) {
     g_entries.clear();
     g_items.entries.clear();
     g_used_logged.clear();
+    g_refuse_logged.clear();
     g_reg = reg;
     g_icons.clear();
     g_icon_logged.clear();
@@ -370,6 +710,7 @@ void content_items_activate(const StockCatalog*, const ContentRegistry* reg) {
 }
 
 void content_items_map_loaded() {
+    g_refuse_logged.clear();
     if (g_ready)
         for (const std::string& l : slot_sweep(g_items)) plan_log(l);
 }
@@ -435,6 +776,8 @@ bool content_items_restore(uint32_t payload, const std::string& line, std::strin
 }
 
 void content_items_icons_activate() {
+    g_desc = psx_mod_alloc_guest_memory(CONTENT_N_ITEM_STOCK * CONTENT_STRIDE_ITEM_DESC_TEXT, 16);
+    if (!g_desc) plan_log("no stock description block: an overridden stock item description is not applied");
     g_block = psx_mod_alloc_gpu_dma_memory(BLOCK, 32);
     if (!g_block) plan_log("no GPU packet block: pack item icons are not drawn");
     std::vector<uint8_t> tim(0x4400);
@@ -487,6 +830,9 @@ PSX_MOD_CONSTRUCTOR(content_items_register) {
     static const uint32_t g_keeper[] = {0x8F82948Cu, 0x3C018014u, 0x24440054u, 0x8F82943Cu};
     psx_mod_register_function_override("dw.content:item_use", CONTENT_ITEM_HANDLER, ov_item_use, g_use, 4, 0);
     psx_mod_register_function_override("dw.content:item_keeper", FN_ITEM_KEEPER_FILL, ov_item_keeper, g_keeper, 4,
+                                       FO_CREDIT_SELF);
+    static const uint32_t g_refuse[] = {0x27BDFFD8u, 0xAFBF0024u, 0x3C018014u, 0xAFB40020u};
+    psx_mod_register_function_override("dw.content:item_refuse", FN_REFUSE_ITEM, ov_item_refuse, g_refuse, 4,
                                        FO_CREDIT_SELF);
     static const uint32_t g_icon[] = {0x27BDFFD8u, 0xAFBF0020u, 0xAFB1001Cu, 0xAFB00018u};
     static const uint32_t g_draw_ot[] = {0x27BDFFE8u, 0xAFBF0010u, 0x8C840010u, 0x0C0252B3u};

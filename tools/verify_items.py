@@ -797,6 +797,7 @@ def parity(a):
 
 GEM = "dw.test:item/gem"
 GEM_DESC = b"A gem the tests give."
+GEM_ENTRY = sorted(os.listdir(os.path.join(TEST_PACK, "items"))).index("gem") + 1   # entries in key order, from 1
 ITEM_SLOTS = ARENA + L["CONTENT_OFF_ITEM_SLOT_TABLE"]    # content_slots.h rows: u32 entry, u16 refs, u8 flags
 ITEM_MENU_LEFT, ITEM_MENU_RIGHT = 0x80134F68, 0x80134F6C  # ItemMenuBox*: buf +0, itemCount u8 +8, topRow +9, cursor +10
 KEEPER_PANE = 0x80134F90                             # MAIN_D_80134F90: the Item Keeper's focus, 0 his pane, 1 the bag's
@@ -1023,7 +1024,7 @@ def give_mode(a):
         check(want == (1, 3, 2) and (slot, n) == want[:2] and (b[slot], b[30 + slot], b[60 + slot]) == (v, 3, want[2]),
               "bag slot %d holds (%d, %d), name cell %d, as giveItem's rule puts it (%s)" % (slot, b[slot], b[30 + slot],
                                                                                            b[60 + slot], want))
-        check(item_row(g, v)[0] == 1, "its item slot row is bound, entry 1 (%s)" % (item_row(g, v),))
+        check(item_row(g, v)[0] == GEM_ENTRY, "its item slot row is bound, entry %d (%s)" % (GEM_ENTRY, item_row(g, v)))
         para = g.d.read(ARENA + L["CONTENT_OFF_ITEM_PARA"] + 32 * v, 32)
         price, merit, sort, gate, drop = struct.unpack_from("<iHhBB", para, 0x14)
         check(para[:20] == b"Test Gem".ljust(20, b"\0") and price == 100 and merit == 0 and sort == 5 and gate == 0xFF
@@ -1063,7 +1064,7 @@ def release(a):
             got = drop_from_bag(f, slot)
             check(got == (0xFF, 0), "Drop empties bag slot %d (%s)" % (slot, got))
         close_bag(f)
-        check(item_row(g, v)[0] == 1, "out of the bag, value %d stays bound until a map load (%s)" % (v, item_row(g, v)))
+        check(item_row(g, v)[0] == GEM_ENTRY, "out of the bag, value %d stays bound until a map load (%s)" % (v, item_row(g, v)))
         other_row(g)
         check(item_row(g, v)[0] == 0, "the map load frees it (%s)" % (item_row(g, v),))
         check(freed_in_log(r, v, GEM), "the plan log says it was freed")
@@ -1071,7 +1072,7 @@ def release(a):
         v, slot, _n = give(r, GEM, 3)
         other_row(g)
         row = item_row(g, v)
-        check(row[0] == 1 and row[1] >= 1, "kept in the bag: still bound after a map load, refs %d (%s)" % (row[1], row))
+        check(row[0] == GEM_ENTRY and row[1] >= 1, "kept in the bag: still bound after a map load, refs %d (%s)" % (row[1], row))
 
         f.set_bag([])                           # only the field names it now
         poke_dropped(g, 0, v)
@@ -1082,7 +1083,7 @@ def release(a):
             kept = any(t == v for _k, t, _x, _z in dropped(g))
             print("MEASURE map change %d: DROPPED_ITEMS %s" % (i + 1, dropped(g)), flush=True)
             if kept:
-                check(item_row(g, v)[0] == 1, "the game kept the field entry over map change %d: still bound" % (i + 1))
+                check(item_row(g, v)[0] == GEM_ENTRY, "the game kept the field entry over map change %d: still bound" % (i + 1))
                 continue
             check(item_row(g, v)[0] == 0, "the game cleared the field entry by map change %d (changeMap's "
                   "clearDroppedItems runs before loadMap): that map load frees it (%s)" % (i + 1, item_row(g, v)))
@@ -1103,7 +1104,7 @@ def release(a):
         check(not dropped(g) and list(b[:30]).count(v) == 1, "picked up: the bag holds the gem, the field nothing (%s)"
               % dropped(g))
         other_row(g)
-        check(item_row(g, v)[0] == 1, "picked up before the map change: still bound (%s)" % (item_row(g, v),))
+        check(item_row(g, v)[0] == GEM_ENTRY, "picked up before the map change: still bound (%s)" % (item_row(g, v),))
     except Exception as e:
         check(False, "exception: %r" % (e,))
         r.shot("exception")
@@ -1242,7 +1243,7 @@ def sell(a):
         check(g.d.read(*SHOP_TRIGGERS) == trig, "triggers 0x180-0x27F unchanged")
         check(v not in b[:30], "the gem left the bag")
         print("MEASURE SHOP_ITEM_TYPE after the routine: %d" % g.d.read(SHOP_ITEM_TYPE, 1)[0], flush=True)
-        check(item_row(g, v)[0] == 1, "still bound until a map load (%s)" % (item_row(g, v),))
+        check(item_row(g, v)[0] == GEM_ENTRY, "still bound until a map load (%s)" % (item_row(g, v),))
         other_row(g)
         check(item_row(g, v)[0] == 0 and freed_in_log(r, v, GEM), "the next map load frees it (%s)" % (item_row(g, v),))
     except Exception as e:

@@ -2550,11 +2550,14 @@ field offsets), because no tool drives fishing. The bag's screenshot compare is 
 (the tamer's bag animation runs behind the list), so about 90% of the frame is compared at least (74,796 of 76,800 pixels
 in the run), not all of it.
 
-**Rows 128-254 as the fill leaves them** (an unbound slot): a zero `ITEM_PARA` row with the gate 0xFF; `ITEM_DESCS` pointing
-at the slot's own empty 48-byte text row (never 0, so reading it cannot fault); `ITEM_CLUT_DATA` 0; `ITEM_FUNCTIONS`
-`handleDoubleFloppy` (`0x800C4950`). A bound slot has the item's name, price, merit price, sort (food as misc), droppable
-and description; its gate stays 0xFF whatever `use` says (Phase A), its CLUT byte 0 and its handler the same
-`handleDoubleFloppy` [source, `content_items.cpp` `fill_item`; run 2026-12-03, `verify_items.py give`: the rows read live].
+**Rows 128-254 as the fill leaves them** (an unbound slot): a zero `ITEM_PARA` row with the gate 0xFF; `ITEM_DESCS`
+pointing at the slot's own empty 48-byte text row (never 0, so reading it cannot fault); `ITEM_CLUT_DATA` 0;
+`ITEM_FUNCTIONS` `handleDoubleFloppy` (`0x800C4950`). A bound slot has the item's name, price, merit price, sort (food
+as misc, 17.10), droppable and description, its CLUT byte 0 and its handler the same `handleDoubleFloppy` [source,
+`content_items.cpp` `fill_item`; run 2026-12-03, `verify_items.py give`: the rows read live]. Its gate was 0xFF whatever
+`use` said in Phase A; since Phase B it is `use`'s, field 0, battle 1, both 2, none 0xFF (17.7) [source, `fill_item`;
+run 2026-12-04, `verify_item_effects.py gate`: the gem (none) 0xFF, salve and chip (field) 0, antidote (battle) 1, tonic
+(both) 2].
 
 ### 17.4 Use: the dispatch and the refusal of an id over 127
 
@@ -2571,13 +2574,13 @@ and description; its gate stays 0xFF whatever `use` says (Phase A), its CLUT byt
 
 **What the port does with an id of 128 or more.** Every pack row's function is `handleDoubleFloppy` (`src/main/item.c:2351`,
 +1500 HP and MP), the one handler with no `dw.core` word inside it. The override `dw.content:item_use` on its first
-instruction declines every id below 128 (the stock body runs) and claims every call with an id of 128 or more: it does
-nothing but log `used <key>: effects come with Part 7 Phase B` once per key, so Double Floppy's heal can never run for a
-pack item. With the use gate 0xFF no menu reaches it in the first place, and nothing else calls the handler with such an id:
-the bag's Use is not offered (`itemColor` 0xFF is neither 0 nor 2), the battle item menu likewise [decomp; run
-2026-12-03, `verify_items.py give`: the override is registered and guarded, 0 guard misses]. The refusal itself is **not
-run**: no mode can make the game call it, because the gate stops every menu path before it. Phase B lifts the gate and
-fills the override in, with a declining override on `partnerWillRefuseItem` and `partnerHandleFoodFeed`, as the spec has it.
+instruction declines every id below 128 (the stock body runs) and claims every call with an id of 128 or more, so
+Double Floppy's heal can never run for a pack item. In Phase A it did nothing but log `used <key>: effects come with
+Part 7 Phase B` once per key, and with the use gate 0xFF no menu reached it, nor did anything else call the handler
+with such an id: the bag's Use is not offered (`itemColor` 0xFF is neither 0 nor 2), the battle item menu likewise
+[decomp; run 2026-12-03, `verify_items.py give`: the override is registered and guarded, 0 guard misses]. Phase B lifts
+the gate and runs the item's effects there (17.7), wraps `partnerWillRefuseItem` with a call-original override, and
+leaves `partnerHandleFoodFeed` alone, doing its work in the handler (17.8).
 
 ### 17.5 The 128-sized stock state a pack item must stay out of
 
@@ -2653,3 +2656,135 @@ in `cards[]` and `triggers[]`, and a deposit would add to it there (17.1). The c
 and those bytes are untouched [run 2026-12-03, `verify_items.py keeper`: a confirm on the pack stack left the bag,
 `smth[0x54..0xD3]`, `cards[]` and `triggers[]` byte-identical, its entry still unflagged after the refill a stock
 deposit made (the counter byte its flag reads was 0, not 99); the stock stack beside it deposited one].
+
+### 17.7 What the stock handlers do, and the use gate
+
+`ITEM_FUNCTIONS` (`src/main/item.c:1932-2062`) points ids 0-3 at `handleHPHealingItem`, 4-6 at `handleMPHealingItem`, 7
+at `handleDoubleFloppy`, 8-10, 13 and 14 at `handleStatusItems`, 11-12 at `handleRestore`, 15-21 at the buff disks,
+22-37 at `handleChips`, 38-70 and 121-122 at `handleFood`, 71-114 and 125-127 at `handleEvoItems`, and the rest at
+nothing. `addWithLimit(v, amount, limit)` adds and caps on top only (`:2929`). Each handler [decomp]:
+
+- **HP and MP** (`handleHPHealingItem` `:2377`, `handleMPHealingItem` `:2366`, `handleDoubleFloppy` `:2351`): nothing
+  when the current HP is 0; else the current HP or MP plus `HEALING_VALUES[idx]` (`0x8013435C`, {500, 1500, 5000,
+  9999}), capped at the base (max) HP or MP; a floating number in battle (`GAME_STATE` 1); then
+  `addHealingParticleEffect` with `HEAL_EFFECT_VARIANT[idx]` ({0, 0, 1, 1}). Double Floppy ignores its id and adds 1500
+  to both.
+- **Cures** (`handleStatusItems` `:2218`, `handleMedicineHealing` `:2937`): nothing at HP 0. Various (8) calls
+  `BTL_healStatusEffect(1)`; Omnipotent (9) cures in battle, then calls `handleDoubleFloppy(9)`. Bandage (13) and
+  Medicine (14) clear `injured` (condition 0x20) with its timer and `sick` (0x40) with the sickness and area timers,
+  Bandage the sickness at 20%, and draw the particle only when the sickness was cured.
+- **Restore** (`handleRestore` `:2315`, id 0xB half, 0xC full): in battle `BTL_removeDeathCountdown`; at HP 0
+  `startAnimation(partner, 0x2C)`, the get-up; base HP / 2, or 9999 with `BTL_healStatusEffect(0)` in battle, capped at
+  the base HP; the floating number in battle; particle variant 1. Any other id leaves the amount unset.
+- **Chips** (`handleChips` `:2248`): base stats only, off, def, speed and brain capped at 999, HP and MP at 9999; the
+  current HP and MP are untouched.
+- **Food** (`handleFood` `:2685-2927`): a switch of constants, no table, then 8.4's epilogue: favourite food x1.4 energy
+  and +2 happiness, energy capped at `RAISE_DATA[type].energyCap`, `reduceTiredness` (subtracts, floored at 0, no top
+  cap), happiness and discipline capped at 100 with no floor, weight kept in 1-99, `poopLevel` - 1, `setTrainingBoost`
+  always (a food without a boost cancels a running one), a sickness roll always, lifetime added unclamped.
+- **Evolution** (`handleEvoItems` `:2190-2216`): ids 0x7D-0x7F set `EVOLUTION_TARGET` (i16 `0x80134E50`) to 0x40, 0x3F
+  and 0x41; a lower id takes `EVOLUTION_ITEM_TARGET[id - 0x47]` and returns without a word unless that target's level -
+  1 is the partner's; then `HAS_USED_EVOITEM` (u8 `0x80134E52`) = 1, `removeTamerItem`, `closeInventoryBoxes`,
+  `tamerSetState(6)` and `partnerSetState(0xD)`.
+
+None is safe with an id of 128 or more: the HP and MP handlers read `HEALING_VALUES` and `HEAL_EFFECT_VARIANT` far past
+their 4 entries, Double Floppy heals 1500 whatever the id, `handleRestore` adds an unset amount, and `handleEvoItems`
+leaves `EVOLUTION_TARGET` as it was (-1 from boot, `src/main/partner_impl.c:420-432`) but still sets the flag and starts
+the sequence [decomp]. So `item_use` keeps declining every id below 128 (Omnipotent's own call included) and runs a pack
+item's effects in C, `content_effects_run` (`content/content_items.cpp`), each the stock rule with the item's numbers
+[source]:
+- `heal` is the HP and MP rule, its particle variant 1 when the larger amount is 5000 or more [run 2026-12-04,
+  `verify_item_effects.py heal`: one rise of 700 HP and of 300 MP in the field and in battle; from base - 100 it rose
+  100, capped at base HP and MP; thrown at a fallen partner, HP stayed 0 and the tonic was gone].
+- `cure` is Various's and Medicine's at 100%; `status` only in battle, since the field has no status, only the condition
+  bits [run 2026-12-04, `verify_item_effects.py cure`: condition 0x20 and 0x40 and their timers cleared in the field, a
+  poison cleared in battle]. Unlike Bandage it draws the particle whenever it clears either bit, an injury alone
+  included [source; not run].
+- `revive` is `handleRestore`'s [run 2026-12-04, `verify_item_effects.py revive`: thrown at a fallen partner, animation
+  0x2C, the countdown's object removed, HP to base HP, a poison cured, and the fight went on].
+- `stat` is the chips' rule [run 2026-12-04, `verify_item_effects.py stat`: offense +30 and base HP +200, current HP and
+  MP unchanged; offense 990 + 30 gave 999].
+- `food` is the epilogue without the favourite bonus and the sickness roll, its `tiredness` a delta that adds (+ tires);
+  the hunger work follows (17.8).
+- `evolve` is `handleEvoItems`' work with the target's value (17.8).
+- `set_var` has no stock counterpart. A failed effect logs, counts `content.item.effect_failed` and lets the next one
+  run [run 2026-12-04, `verify_item_effects.py set_var`: with the pack's 32 variables set, a set_var was refused, logged
+  and counted, and the heal after it still applied].
+
+**The use gate** (`ITEM_PARA` +0x1C, `itemColor`) [decomp, `src/main/inventory.c:209-240` `getItemOptionColor`,
+`:879-905` `selectOptionMenu`]: the field's Use is taken only for 0 or 2, the battle's only for 1 or 2, any other byte
+never; the bag draws the name in text colour `itemColor` + 5. The stock gates (`src/main/item.c:745-1920`): ids 0-7, 9
+and 12 both; 8, 10, 11 and 15-21 battle; 13, 14, 22-120, 122 and 125-127 field; 121 (Rain Plant, which runs `handleFood`
+in a fight too) both; 123-124 none. The port writes `use`'s gate in `fill_item` and reads the stock gates from the
+disc's `ITEM_PARA` (`content_stock_from_iso`) for a stock override's `use`, which may only narrow it: a stock handler
+run where its gate never lets it would start an evolution in a fight or call a battle-overlay function in the field
+[source; run 2026-12-04, `verify_item_effects.py gate`: in the field the antidote's Use was not taken and the chip's
+was; in battle the chip's was not and the antidote's was].
+
+### 17.8 The feed: refusal, the hunger work and evolution
+
+**`partnerWillRefuseItem`** (`0x800A72B0`, `src/main/partner_impl.c:1431-1495`) draws `randomLimit(10)` first whatever
+the id; refuses key items 0x73-0x7C (Rain Plant and Steak excepted) and the passive items 0x21-0x25; tests an evolution
+item's level (12.2: it refuses only the same level, +2 and -1); accepts the item right after a scold (`ITEM_SCOLD_FLAG`
+`0x80134C59` == 2, then cleared, `:1470`); rolls discipline for ids below 0x26; and refuses the favourite food at 20%
+when the partner is not hungry. Refused, the partner shakes its head, the item stays in the bag and the handler never
+runs (`src/main/partner.c:425-515`). An id of 128 or more falls in no range, so it is accepted unless it is the
+favourite food, which no pack item can be until Phase C [decomp; run 2026-12-04, `verify_item_effects.py refuse`: at
+discipline 0 a stock Small Recovery was refused 16 times in 20, the pack tonic never].
+
+The port's wrap `dw.content:item_refuse` calls the original first, so stock ids and the RNG draws are unchanged, and
+then may turn the accept of an id 128-254 into a refusal (`content_items_refuse`): a `food` with `refuse_when_full`
+while the hungry bit (`PARTNER_PARA.condition & 4`) is clear, or an `evolve` that cannot happen (below). The original
+spent the after-scold grace on that accept, so a pack refusal writes `ITEM_SCOLD_FLAG` 2 back [source; run 2026-12-04,
+`verify_item_effects.py refuse` and `food`: a full partner refused the snack, kept it with nothing changed, one log line
+for two refusals on a map and a second after a map load; `evolve`: the flag read 2 after a refused feed].
+
+**`partnerHandleFoodFeed`** (`0x800A7B94`, `src/main/partner_impl.c:1615-1654`) runs after the handler,
+`removeOneSelectedItem` and `removeTamerItem` (`src/main/partner.c:504-510`), and does 8.4's hunger work only for the
+food range, ids 0x26-0x46, 0x79 and 0x7A; every other id, a pack id included, returns at once [decomp]. Its animation
+test's favourite half compares `TAMER_ITEM`'s type after `removeTamerItem` has set it to 0xFF, so only the energy half
+fires [decomp, from the order]. The port does the work in its handler instead, which runs first and reads the condition
+and the energy live, so the result is the same and the stock call after it still returns early: once a use, after every
+effect, on their summed energy, when any `food` has `hunger = true`. Hungry with energy at
+`RAISE_DATA[type].energyThreshold` or more: happiness +5, discipline +1, the bit cleared, `setFoodTimer(type)` (a guest
+call), starvation 0 and animation 0xB; hungry below it, nothing; not hungry, happiness -3 and discipline -2 [source; run
+2026-12-04, `verify_item_effects.py food`: hungry at the threshold - 1, the snack cleared the bit, set the next hunger
+hour, gave happiness +5 +5 and animation 0xB; two food effects of energy 10 got the hunger work once; fed while full,
+the bun cost -3 and -2 once, as a stock Giant Meat did].
+
+**Evolution.** The caller eats any item it accepted, so a pack `evolve` that cannot happen must be refused in the wrap,
+not in the handler. Refused: a `from` list without the partner's key; with no `from`, a target whose `DIGIMON_DATA`
+level (+0x1D; a pack target not bound yet, its registry level) is not the partner's + 1, the stock rule without 12.2's
+bug; a target that is the partner; a pack target that cannot be bound (an ERROR). Only an accepted target is bound, in
+the wrap, so the handler's lookup right after finds the same value. The handler then refs that slot as the pending
+target and writes what `handleEvoItems` writes [source; run 2026-12-04, `verify_item_effects.py evolve`: Agumon fed
+evo_greymon, `EVOLUTION_TARGET` 5 and `HAS_USED_EVOITEM` 1 at the scene's start; Koromon refused by `from`, the item
+kept; Koromon into the tester, its slot bound and still bound after a map load; Agumon refused for the level and for a
+target that is the partner; with all 75 Digimon slots pinned, Koromon refused with an ERROR naming the item and the
+target]. A failed bind in the handler, and the hunger work skipped after an evolve, are backstops no run reaches: the
+loader refuses a `food` beside an `evolve` [source; not run].
+
+### 17.9 Battle: the throw, and base stats put back
+
+In a fight the item box's Use calls `startThrowingItem` (`0x800F0490`, `src/main/main.c:4237-4242`), which takes the
+item out of the bag at once, before `tickThrownItem` runs the handler (17.4); no refusal is on that path, and the target
+is always the partner, so an item thrown at a fallen partner is spent even when its handler does nothing. `BTL_setup`
+copies the six base stats to `INITIAL_COMBAT_STATS` (`src/btl/battle_setup.c:184-194`), and `resetStatsAfterCombat`
+(`0x800EDE58`, `src/main/battle_ui.c:488-496`) writes them back after the fight, a win's `STATS_GAINS` added to them
+first (`:565-572`): a base stat raised in a fight is lost [decomp]. So the port's `stat`, `food` and `evolve` do nothing
+with `GAME_STATE` 1 (an evolution's partner and tamer states would also break the fight), while `heal`, `cure`, `revive`
+and `set_var` apply; the battle-overlay calls (`BTL_healStatusEffect` `0x8005ED08`, `BTL_removeDeathCountdown`
+`0x80062874`) and the floating numbers are made only then, as the stock handlers make them [source; run 2026-12-04,
+`verify_item_effects.py stat`: the brace thrown raised HP 500 and no stat, and after the win the base stats were the
+pre-fight ones plus the win's gains; `food`: a thrown bun changed nothing but its count].
+
+### 17.10 Fishing's bait readers
+
+`hasFoodItem` (`0x800E4CFC`, `src/main/fish.c:32-43`) and `FISH_openBaitMenu` (`src/fish/fish.c:1318`, the test at
+`:1339`) take every bag item whose sort (`ITEM_PARA` +0x1A) is 2 as bait. A fish bites only bait of its kind
+(`src/fish/fish.c:2757`), stock ids all, and the bait is removed when taken (`:3216`). `FISH_drawBaitSprite`
+(`0x8007363C`, `:2244-2290`) builds its own POLY_FT4 from the id: page (320, 0), u = (id % 16) * 16, v = (id / 16) * 16,
+CLUT row `ITEM_CLUT_DATA[id]` (`:2278`). It never calls `setItemTexture`, so the icon splice (17.2) does not reach it,
+and for an id of 128 or more v is 128-240, below `ITEM.TIM`: UI art [decomp]. So a pack item is never bait: `fill_item`
+writes `sort = "food"` as misc (5). A stock item overridden to `sort = "food"` gets the real 2 and is drawn right
+[source; not run: no tool drives fishing].

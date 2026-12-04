@@ -12,8 +12,9 @@ N** (the spec's order of work). Part 1, the foundation, is built: the game reads
 Digimon is given a slot, drawn, evolved into and out of, fought with and saved (the test pack below shows it end to
 end). Part 2 is built too: the evolution chart's pages with every Digimon on them, hiding a Digimon from the chart and
 the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves on
-the Tech screen). Part 7 Phase A is built as well: a pack can add items that load, sit in the bag with their name, icon
-and description, sell and save (Items); they cannot be used, found or bought until Phases B and C. `content_check
+the Tech screen). Part 7 Phases A and B are built as well: a pack can add items that load, sit in the bag with their
+name, icon and description, sell, save and are used, with effects, and it can override items (Items); they cannot be
+found or bought until Phase C. `content_check
 check` runs the game's own pack loader, so today it checks:
 
 - which folders are packs, and each pack's budget;
@@ -22,6 +23,7 @@ check` runs the game's own pack loader, so today it checks:
 - dependencies and their versions, and the load order;
 - that every key resolves, to stock content (read from your disc: see Tools) or to a loaded pack's;
 - overrides, and two packs overriding the same field;
+- each item's `[[effect]]` tables, and the rules an item's effects and `use` must keep together (Items);
 - that the game's font can draw every name.
 
 Model files are checked against the partner buffer and texture files against the ALLTIM row (see Assets). Not checked
@@ -273,8 +275,8 @@ and every pack waiting on it: `p/pack.toml:depends: its dependencies loop: p, q`
 
 ## Overrides — built in Part 1
 
-A pack can change fields of any content it can name, stock included: a stock Digimon's stats, and later an item's price
-or a map's shop. In `pack.toml`:
+A pack can change fields of any content it can name, stock included: a stock Digimon's stats, an item's price, and later
+a map's shop. In `pack.toml`:
 
 ```toml
 [override."stock:digimon/agumon"]
@@ -294,9 +296,12 @@ radius = 90
   report lists any other field it was given as not applied yet: a stock Digimon keeps its own `model`, `texture` and
   `voice` (its loads take the stock path untouched), and `stats`, `lifespan`, `egg` and `starter` come with later
   parts. `chart.icon` and `chart.hidden` are read by the chart's layout (see `[chart]`). An override of a pack's own
-  Digimon applies when that Digimon is given a slot (Slots, below).
+  Digimon applies when that Digimon is given a slot (Slots, below). Overrides of stock items write `name`,
+  `description`, `price`, `merit_price`, `use` (which may only narrow the stock gate), `droppable` and `sort`, and the
+  mod report lists `icon` and `[[effect]]` as not applied; an override of a pack item applies when the item takes a
+  slot (Items, "Overrides of items").
 - One bad field refuses that whole `[override."<key>"]` table; the pack's other overrides and content still load.
-  So does a key that does not resolve, or one of a type that cannot be overridden yet (only `digimon` today).
+  So does a key that does not resolve, or one of a type that cannot be overridden yet (only `digimon` and `item` can be).
 - Two packs overriding the same field of the same content are both reported, every time, in one line that names them
   in load order: `two/pack.toml:override."stock:digimon/agumon".radius: set by one, two; two wins`. The later pack
   wins, and the mod report shows which one did. A conflict is not an error: `content_check` still exits 0.
@@ -780,8 +785,9 @@ number, only keys.
 ## Pack variables — built in Part 1; used by content from parts 7-8
 
 Every pack gets its own saved variables: whole numbers by name, kept in the save. No pack needs one of the game's few
-free trigger flags. Part 1 builds and saves them. Item effects (part 7) and map scripts (part 8) are the first content
-that can set and read them; until then only the port's debug command (`content var get|set|list`) and its tests do.
+free trigger flags. Part 1 builds and saves them. An item's `set_var` effect sets or adds to them (Part 7 Phase B,
+Items); map scripts (part 8) will read them. The port's debug command (`content var get|set|list`) and its tests reach
+them too.
 
 - **A variable** is a signed 32-bit whole number, named by its pack's id and a name of 1-24 characters from `a-z`,
   `0-9` and `_`. A pack sees only its own.
@@ -804,14 +810,17 @@ machine. Everything content can do is done by the port's own reviewed C code.
 Both players must run the same pack set. The pack folder's fingerprint (above) is part of what the two games compare.
 Netplay is not enabled in this build, so it has not been run with packs.
 
-## Items — built in Part 7 Phase A
+## Items — built in Part 7 Phases A and B
 
 A pack adds an item with a folder `items/<name>/` holding `item.toml` and its icon. The folder name is the key's last
 part (`my.pack:item/gem`; the rules are under Keys, and an item folder counts toward the pack's 256 content folders,
 shared with Digimon and moves). Phase A makes the item *exist*: it loads, takes a slot, shows in the bag with its name,
-icon and description, sells at the shop and is saved. It cannot be used, found or bought yet (below).
+icon and description, sells at the shop and is saved. Phase B makes it *do* something: `use` and `[[effect]]` apply,
+the partner can refuse it, and items can be overridden, stock ones included. It cannot be found or bought yet (Phase C,
+"Items and maps").
 
-`items/gem/item.toml` (the test pack's gem, `packs/dw.test/items/gem/`, is a real one):
+`items/gem/item.toml` (the test pack's gem, `packs/dw.test/items/gem/`, is a real one; it has no effects and is never
+used, so Phase A's tests keep an item that does nothing):
 
 ```toml
 # dw.test:item/gem -- the test pack's item. It holds no game data: its icon is a synthetic 16 x 16 TIM.
@@ -820,7 +829,7 @@ name = "Test Gem"                 # at most 19 bytes and 96 px
 description = "A gem the tests give."   # at most 47 bytes and 244 px
 price = 100
 merit_price = 0
-use = "field"
+use = "none"
 droppable = true
 sort = "misc"
 icon = "icon.tim"
@@ -833,26 +842,112 @@ icon = "icon.tim"
 | `description` | 1-47 bytes, at most 244 px wide | The line under the bag. |
 | `price` | 0-999999 | What the shop pays you for it, half of it (as for a stock item: `amount * (price >> 1)`). Buying comes with Phase C. |
 | `merit_price` | 0-65535 | Its price in merit points (the merit shop; Phase C). |
-| `use` | `field`, `battle`, `both` or `none` | Where it can be used. **Phase A: nothing uses it.** Any value but `none` loads with the warning `use: applied in Part 7 Phase B; until then it cannot be used`. |
+| `use` | `field`, `battle`, `both` or `none` | Where it can be used: the bag's Use in the field (the partner eats it), the item box in battle (it is thrown), both, or never. `none` with effects loads with the warning `"none" with effects: they are never used`, any other value with none `"<use>" with no effects: using it does nothing`. |
 | `droppable` | true or false | False: the shop will not buy it. |
-| `sort` | `heal`, `cure`, `food`, `disk`, `evolution` or `misc` | Its group when the bag sorts. **`food` sorts as `misc`**, with a warning, until fishing can take a pack item as bait (Phase B). |
+| `sort` | `heal`, `cure`, `food`, `disk`, `evolution` or `misc` | Its group when the bag sorts. **`food` sorts as `misc`**, with the warning `sorted as misc: a pack item cannot be fishing bait` (Fishing, below). |
 | `icon` | a `.tim` file in the folder | A 16 x 16 pixel, 4-bit TIM with one row of 16 colours. Anything else refuses the item and says why. |
-| `[[effect]]` | at most 16 tables, any fields | What using it will do. **Read and not applied yet**: loads with the warning `effects: not applied yet (Part 7 Phase B)`. |
+| `[[effect]]` | at most 16 tables | What using it does, in file order (Effects, below). |
 
 The name and the description are checked in pixels as well as bytes: the game's font is not fixed-width (`WWWWWWWW` is
 96 px, an `i` is 4), and a longer text would run out of its box. The message says `97 px wide in the game's font; at
 most 96`. Text is UTF-8, converted by the rules under Text.
 
 `sold_at` is reserved: the shops get keys in Phase C, and until then a file naming it is refused (`sold_at: unknown
-key`). An `[override]` of an item, stock or pack, is refused too (`item content cannot be overridden yet (Part 7
-Phase B)`).
+key`).
 
-**The use gate and effects.** Whatever `use` says, a pack item's use gate in the game's table is "none", so the bag and
-the battle menu never offer it, and Double Floppy's own handler, which every pack row points at, is claimed by the port
-for any id of 128 or more: it does nothing but log `used <key>: effects come with Part 7 Phase B`, once a key. No path
-eats a pack item or heals with Double Floppy's body. Phase B lifts both.
+**Effects** (effect vocabulary 1). Each `[[effect]]` table has a `type` and that type's fields; a field left out is 0,
+or false, unless the table gives another default. The game runs them in file order on the partner.
 
-**Where a pack item can be.** Anywhere the game keeps an item id: the bag, the hand, the field, chests. In Phase A only
+| `type` | Fields | Where it applies | What it does |
+|---|---|---|---|
+| `heal` | `hp` 0-9999, `mp` 0-9999; one above 0 | field and battle | Adds to the current HP and MP, capped at the partner's max HP and MP. A fallen partner (HP 0) is not healed. |
+| `cure` | `status`, `injury`, `sickness`: true or false; one true | `status` in battle only; `injury` and `sickness` anywhere | `status` cures a battle status (poison and the others); `injury` and `sickness` clear that condition and its timer. Nothing at HP 0. |
+| `revive` | `hp`: `"half"` or `"full"` (required) | field and battle | Raises a fallen partner (it gets up; in battle the death countdown stops) and adds half its max HP, or all of it, capped at the max. `"full"` in battle also cures a status. |
+| `stat` | `offense`, `defense`, `speed`, `brain` 0-999; `hp_max`, `mp_max` 0-9999; one above 0 | field only | Adds to the base stats, capped at 999 (max HP and MP at 9999). The current HP and MP stay as they are, as with a stock chip. |
+| `food` | `energy` 0-100, `weight` -99 to 99, `happiness`, `discipline` and `tiredness` -100 to 100, `lifetime` -999 to 999 (hours); `hunger` (default true), `refuse_when_full` (default false) | field only | Food and hunger, below. |
+| `evolve` | `into`: a Digimon key (required); `from`: a list of 1-64 Digimon keys | field only | Evolve, below. |
+| `set_var` | `name`: a pack variable (1-24 of `a-z`, `0-9` and `_`; Pack variables); exactly one of `value` or `add`, a 32-bit whole number | field and battle | Sets the pack's variable to `value`, or adds `add` to it: an unset variable counts as 0, and the sum stops at the 32-bit limits. |
+
+A problem in an `[[effect]]` refuses the item, with its file, `effect[<n>].<field>` and why: an unknown type (`unknown
+effect type 'x': this build knows effect vocabulary version 1`), a field its type does not have (`unknown key: a heal
+effect's fields are hp, mp`), a value out of range, a key that does not resolve, or a table that would do nothing (`a
+heal effect needs hp or mp above 0`). An item holds one `evolve` at most, only with `use = "field"`, and never beside a
+`food`. These load with a warning: a `stat` or `food` in an item usable in battle (`effect[<n>]: a stat effect does
+nothing in battle`), `status = true` in a field-only item (`only cured in battle, and this item is used only in the
+field`), and the two `use` warnings above. `content_check schema item` gives the vocabulary in `effect`'s description,
+and `content_check check` prints each pack item's effects as the game reads them (`effects: <key>: heal hp 700 mp 300`)
+with the mod report.
+
+**Using an item.** A pack item is used as a stock one is: the bag's Use in the field, the battle's item box. The log
+says `used <key>` once a key.
+- **In battle** `stat`, `food` and `evolve` do nothing: a stat raised in a fight is put back when it ends, and an
+  evolution would break the fight. `heal`, `cure`, `revive` and `set_var` apply. A thrown item leaves the bag when it is
+  thrown, so one thrown at a fallen partner is lost unless it revives, as a stock one is.
+- **An effect that fails** (a `set_var` past the pack's 32 variables) logs `item <key>: effect <n> (<type>) not
+  applied: <why>` and counts `content.item.effect_failed`; the effects after it still run.
+- **No stock extras.** A pack item gets no discipline roll (an undisciplined partner may refuse a stock heal or chip,
+  never a pack item for that), no sickness roll and no favourite-food bonus (a pack item cannot be a favourite food
+  until Phase C).
+- **A known difference:** `cure` shows the healing sparkle whenever it cures an injury or a sickness; a stock Bandage
+  shows it only when it cures a sickness.
+
+**Refusal.** In the field the partner may shake its head: the item stays in the bag and nothing happens. The game's own
+test runs first, unchanged, so stock items behave as before; then a pack item it accepted is refused when a `food` has
+`refuse_when_full = true` and the partner is not hungry, or when an `evolve` cannot happen (Evolve, below). The log
+says `refused <key>: <why>`, once a key until the next map. The item right after a scold is accepted by the stock
+rule; a pack refusal leaves that grace for the next item. Nothing refuses an item thrown in battle.
+
+**Food and hunger.** A `food` effect does what a stock food does, with its numbers, in this order: energy (capped at
+the Digimon's energy cap); tiredness, where a positive value tires and a negative one rests, floored at 0
+(`tiredness = -5` rests the partner 5, the other way round from the stock foods' own numbers); happiness and
+discipline (capped at 100); weight (kept within 1-99); one off the poop level; any running training boost cancelled;
+`lifetime` hours added. Then, if any `food` of the item has `hunger = true` (the default), the meal counts once, after
+all the effects, on their summed energy: a hungry partner whose energy reaches its threshold gets happiness +5 and
+discipline +1, is no longer hungry, its next meal time is set and it plays the animation a stock meal plays then; a
+hungry partner below the threshold stays hungry; a partner fed while not hungry loses 3 happiness and 2 discipline. With `hunger = false`
+on every food the item is a treat: no hunger test, no cost. `refuse_when_full = true` makes the partner refuse it
+while not hungry instead of eating it at that cost.
+
+**Evolve.** An `evolve` effect does what a stock evolution item does: the partner evolves into `into`, a stock Digimon
+or a pack one (which takes a slot then), with the stock item's rules for the gains (GAME.md 12.2, the Evolution Item
+Fix). The feed is refused and the item kept when:
+- `from` is given and does not hold the partner's key (with `from` there is no level rule);
+- `from` is left out and `into` is not exactly one level above the partner (the stock items' own test lets some wider
+  jumps through, and then nothing happens: a stock bug, GAME.md 12.2);
+- `into` is the partner already;
+- `into` is a pack Digimon and no Digimon slot can be bound: an ERROR names the item and the target.
+
+The target is bound only once the feed is accepted. The loader refuses an `evolve` in an item whose `use` is not
+`field`, a second one, and one beside a `food`.
+
+**Fishing.** Fishing offers every bag item of the `food` sort as bait, and draws the bait on the water by a rule that has
+no art for an id over 127 (GAME.md 17.10). So a pack item is never bait: `sort = "food"` sorts it as misc, and the
+warning says so. Its `food` effects work whatever its sort.
+
+**Overrides of items.** `[override."<item key>"]` in `pack.toml` takes an item's fields, each checked as the file's own
+(Overrides, above).
+- **A pack item's** override applies when the item takes a slot, every field included; an `[[effect]]` list replaces
+  the item's whole list. The item the override leaves is checked as one (one `evolve`, only with `use = "field"`, no
+  `food` beside it), and a table that breaks that is refused, with the reason. A `set_var` in an override's
+  `[[effect]]` sets the overriding pack's variable.
+- **A stock item's** override (`stock:item/<name>`) writes `name`, `description`, `price`, `merit_price`, `use`,
+  `droppable` and `sort` into the game's table, and the mod report lists `applied: <key>: <fields>`.
+  - `use` may only narrow the stock gate: a stock `both` item takes any value, a `field` item `field` or `none`, a
+    `battle` item `battle` or `none`, a `none` item only `none`. Anything else refuses the table, naming the stock gate
+    (`"both" widens the stock gate "field": a stock item's use may only narrow it (here field or none)`): a stock item
+    used where its own gate never lets it, an evolution item in battle or Various in the field, would break the fight
+    or run code that is not loaded.
+  - The stock gate is read from the disc, so with no disc `content_check` refuses a `use` override other than `none`
+    (`its stock gate is read from the disc, and there is none, so use cannot be checked`), and with it that whole table;
+    `use = "none"` narrows every gate, so it loads, and so does a stock item's table that does not set `use`. The game
+    always has the disc.
+  - `sort = "food"` on a stock item is the real food sort, so fishing offers it as bait (a fish still bites only its own
+    bait).
+  - `icon` and `[[effect]]` load with a warning, and the mod report lists them as not applied (`not applied: <key> icon
+    (a stock item keeps its own icon)`): a stock item keeps its own icon and handler.
+  - An overridden description is kept in a block of its own beside the content area, so it costs no room there.
+
+**Where a pack item can be.** Anywhere the game keeps an item id: the bag, the hand, the field, chests. Until Phase C only
 the test build's give verb (below) and a loaded save put one there, and the game's own paths are kept away from it:
 - **The Item Keeper** does not take it: its entry in the bag's pane has no "move" flag (his 128 counters have no room for
   it).
@@ -886,9 +981,8 @@ sandboxed.
 
 ## Items and maps — planned
 
-- **Items (part 7, Phases B and C):** Phase B gives items their effects (`use` and `[[effect]]` applied, a food sort that
-  fishing can take as bait) and allows overrides of items. Phase C puts them in the world: shop keys and `sold_at`,
-  the merit shop, drops by key, and a pack item named by `drop_item` and `favorite_food`.
+- **Items (part 7, Phase C):** Phase C puts items in the world: shop keys and `sold_at`, the merit shop, drops by key,
+  and a pack item named by `drop_item` and `favorite_food`.
 - **Maps (part 8):** `maps/<name>/` with the built map files and `map.toml` (entrances and exits, music, characters,
   chests and shops by key, save rule). The glade, the factory and the Black Market become map packs.
 
@@ -908,7 +1002,9 @@ sandboxed.
   above: the appendix below, word for word (Digimon, moves, items and models). `tools/gen_stock_keys.py` refreshes the
   committed list from a disc.
 - `tools/verify_items.py` runs items in the game (the bag, the shop, the Item Keeper, icons, saves); it needs a
-  debug build with `DW_TEST_HOOKS` (DEVELOPING.md) and is how the Items section was checked.
+  debug build with `DW_TEST_HOOKS` (DEVELOPING.md) and is how the Items section was checked. `tools/verify_item_effects.py`
+  does the same for using them (one mode per effect, the refusal, the use gate and stock overrides; its docstring lists
+  them).
 - **The mod report** in the game lists every pack, its contents, overrides and conflicts, and what was refused and why.
   It is readable from the launcher's log and the debug harness.
 - Hot reload while the game runs is not built. Nothing here rules it out: everything is rebuilt from files.
@@ -1037,10 +1133,15 @@ name = "Example Gem"                          # at most 19 bytes and 96 px in th
 description = "An item of the example pack."  # at most 47 bytes and 244 px
 price = 100                                   # at a shop; 0 to 999999
 merit_price = 0                               # in merit points; 0 to 65535
-use = "none"                                  # field, battle, both or none; used from Part 7 Phase B
+use = "both"                                  # where it is used: field, battle, both or none
 droppable = true                              # false: it cannot be thrown away
-sort = "misc"                                 # heal, cure, food, disk, evolution or misc
+sort = "heal"                                 # heal, cure, food, disk, evolution or misc
 icon = "icon.tim"                             # a 16 x 16 4-bit TIM with one 16-colour CLUT row
+
+# What using it does, in order: at most 16 effects (docs/CONTENT.md lists every type and field).
+[[effect]]
+type = "heal"
+hp = 500                                      # 0 to 9999
 ```
 
 ### A Digimon with a model of its own — built in Part 3
@@ -1227,6 +1328,23 @@ and on):
 | `fight` | The tester fights in a stock battle room: all seven moves and the finisher play, the enemy falls, and the player has control again. The battle banner shows the model lender's name (Agumon's): the banner draws katakana (Assets). |
 | `save_load`, `missing_pack`, `versus` | Saving and loading it, a save that needs a pack that is gone, and a Battle Mode registration of it (Saves). |
 | `roster_parity` | With the Expanded Roster on and the pack installed, every roster and stock Digimon keeps its rows, and the roster's own evolution check passes. |
+
+**Its items** (Part 7). Beside the gem (Items, above: no effects, never used), eleven items each hold what one
+`tools/verify_item_effects.py` mode uses, with a synthetic icon:
+
+| Item | `use` | Effects | Mode |
+|---|---|---|---|
+| `tonic` | both | heal 700 HP, 300 MP | `heal`, `gate` |
+| `antidote` | battle | cure `status` | `cure`, `gate` |
+| `salve` | field | cure `injury` and `sickness` | `cure`, `gate` |
+| `phoenix` | both | revive `"full"` | `revive` |
+| `chip` | field | stat: offense +30, max HP +200 | `stat`, `gate` |
+| `brace` | both | stat: defense +40, then heal 500 HP | `stat` |
+| `token` | both | set_var `tokens_used`, add 1 | `set_var` |
+| `snack` | field | food: energy 20, weight 2, happiness 5, discipline -1, tiredness -5, lifetime 1, `refuse_when_full` | `food`, `refuse` |
+| `bun` | field | food: energy 20 | `food` |
+| `evo_greymon` | field | evolve into Greymon, from Agumon | `evolve` |
+| `evo_tester` | field | evolve into the tester (no `from`: one level up) | `evolve` |
 
 ## Appendix: stock keys — built in Part 1
 

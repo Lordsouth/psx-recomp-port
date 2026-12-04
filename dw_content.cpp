@@ -661,13 +661,31 @@ uint32_t raised_index(const std::string& key) {
 }
 
 /* Every override of stock content, applied or refused whole; the lines go to the report. A pack Digimon's overrides
- * apply when its slot is bound. */
+ * apply when its slot is bound; a stock item's are written by content_items_fill (its icon and effect never). */
 std::vector<std::string> apply_overrides() {
     std::vector<std::string> lines;
     for (const auto& [key, e] : g_reg.entries) {
         if (e.overrides.empty()) continue;
         std::string who;
         for (const auto& [f, ov] : e.overrides) who += (who.empty() ? "" : ", ") + f + " (" + ov.pack + ")";
+        if (e.pack == "stock" && key.compare(0, 11, "stock:item/") == 0) {  /* content_items_fill writes them */
+            const auto& names = g_stock.items;
+            if (!g_have_stock || std::find(names.begin(), names.end(), key.substr(11)) == names.end()) {
+                lines.push_back("refused: " + key + ": no stock catalog from the disc to find its row: " + who);
+                continue;
+            }
+            std::string applied;
+            std::vector<std::string> kept;
+            for (const auto& [f, ov] : e.overrides)
+                if (f == "icon" || f == "effect")
+                    kept.push_back("not applied: " + key + " " + f + " (a stock item keeps its own " +
+                                   (f == "icon" ? "icon" : "handler") + ")");
+                else
+                    applied += (applied.empty() ? "" : ", ") + f + " (" + ov.pack + ")";
+            if (!applied.empty()) lines.push_back("applied: " + key + ": " + applied);
+            lines.insert(lines.end(), kept.begin(), kept.end());
+            continue;
+        }
         if (e.pack != "stock" || key.compare(0, STOCK_DIGIMON.size(), STOCK_DIGIMON) != 0) {
             lines.push_back("pack content: " + key + ": applied when its slot is bound: " + who);
             continue;
@@ -1931,6 +1949,9 @@ int dw_content_bind_key(const std::string& key, std::string* why) {
     if (!g_active || !g_filled) return *why = "the content system is not filled", -1;
     return bind_key(key, why);
 }
+
+/* The key the game's species v has now ("" for none, or with no filled arena): content_items.cpp's evolve `from`. */
+std::string dw_content_key_of(int32_t v) { return g_active && g_filled ? key_of(v) : ""; }
 
 bool dw_content_pack_info(const std::string& key, uint8_t name[21], int* level) {
     const uint32_t e = entry_index_of(key);

@@ -1,0 +1,15 @@
+# dw.test:item/token -- adds 1 to the pack variable tokens_used. Synthetic icon, no game data.
+format = 1
+name = "Test Token"
+description = "Counts its uses."
+price = 100
+merit_price = 0
+use = "both"
+droppable = true
+sort = "misc"
+icon = "icon.tim"
+
+[[effect]]
+type = "set_var"
+name = "tokens_used"
+add = 1

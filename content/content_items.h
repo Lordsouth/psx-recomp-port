@@ -6,10 +6,10 @@
  * Pack items take rotating slots (content_slots.h): a second SlotTable, "item", over values 128-254, bound when the
  * game needs one (the give verb, a save's restore) and freed at the map-load sweep once nothing names it. The
  * places that name an item are the bag, the item in hand, dropped items, chests, and the shop and Item Keeper menus
- * (docs/GAME.md 17.6). Two overrides keep a pack item out of stock paths that would misuse it: handleDoubleFloppy, every
- * slot row's handler, claims every call with an id >= 128 and only logs it (Phase B gives items effects);
+ * (docs/GAME.md 17.6). Overrides keep a pack item out of stock paths that would misuse it: handleDoubleFloppy, every
+ * slot row's handler, claims every call with an id >= 128 and runs its effects (content_effects_run);
  * itemKeeperFillItemList's wrap takes the move flag off every bag entry >= 128, so the Item Keeper cannot write one into
- * his 128 counters. */
+ * his 128 counters; partnerWillRefuseItem's wrap adds the pack refusal rule (content_items_refuse). */
 #pragma once
 #include "content_registry.h"
 #include "content_stock.h"
@@ -22,7 +22,9 @@
 #define CONTENT_ITEM_HANDLER 0x800C4950u
 
 /* fill()'s part (dw_content.cpp; its zero loop stops at REGISTRY_HASH, so these blocks are cleared only here): rows
- * 0-127 copied from the stock tables in guest RAM; every row 128-254 an empty item that no menu offers to use (a zero
+ * 0-127 copied from the stock tables in guest RAM, then each stock item override written over them (name, description,
+ * price, merit_price, use, droppable, sort; a description into the stock description block's row, which ITEM_DESCS
+ * then points at; the block cleared first); every row 128-254 an empty item that no menu offers to use (a zero
  * ITEM_PARA row with gate 0xFF), its description its own empty ITEM_DESC_TEXT row (never 0), CLUT 0 and the handler;
  * the text rows and ITEM_SLOT_TABLE cleared, and the item slot table reset (nothing bound) when it is active. */
 void content_items_fill();
@@ -34,8 +36,10 @@ void content_items_activate(const StockCatalog* stock, const ContentRegistry* re
 /* At every map load (dw_content.cpp's ov_map_loaded): the item table's sweep, its lines to the plan log. */
 void content_items_map_loaded();
 
-/* At activation (dw_content.cpp, once the arena is allocated): the GPU packet block pack item icons draw through
- * (psx_mod_alloc_gpu_dma_memory, every session, so savestates of sessions with and without packs have one layout) and
+/* At activation (dw_content.cpp, once the arena is allocated): the stock description block (128 rows of 48 B, row =
+ * stock id, psx_mod_alloc_guest_memory right after the arena), the GPU packet block pack item icons draw through
+ * (psx_mod_alloc_gpu_dma_memory), both every session, so savestates of sessions with and without packs have one
+ * layout, and
  * ITEM.TIM's words of the borrowed cell and CLUT row (psx_mod_read_disc_file), which each icon's restore uploads.
  *
  * Pack item icons (docs/GAME.md 17.2): VRAM has no free cell, so each draw borrows Giga Hand's (item 125) cell and
@@ -45,6 +49,22 @@ void content_items_map_loaded();
  * loading, or an icon past 64 in a frame is not drawn (a transparent cell), logged once; so is one with no packet block
  * or past 256 recorded prims in a frame (its tag length zeroed in setItemTexture). */
 void content_items_icons_activate();
+
+/* A pack item's effects (content_effects.h) on the partner, in file order, from handleDoubleFloppy's override (the
+ * emulation thread, guest calls through cpu). battle: GAME_STATE 1, where stat, food and evolve do nothing. A failed
+ * effect (a set_var refused) logs "item <key>: effect <n> (<type>) not applied: <why>", counts
+ * content.item.effect_failed and the rest still run. */
+struct CPUState;
+void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battle);
+
+/* The pack rule of the partnerWillRefuseItem wrap (dw.content:item_refuse) for pack value v, which the stock test
+ * accepted: true refuses it (the item stays in the bag), with *why for the "refused <key>: <why>" line the wrap logs
+ * once a key a map. Refused: a food with refuse_when_full while the hungry bit (PARTNER_PARA.condition & 4) is clear;
+ * an evolve whose `from` lacks the partner's key, or with no `from` a target not one level above the partner (the
+ * DIGIMON_DATA level bytes; an unbound pack target's registry level), or a target that is the partner, or one that
+ * cannot be bound (an ERROR naming the item and the target). Only an accepted evolve target is bound, here, so the
+ * handler's bind right after gives the same value. An unbound value is never refused. */
+bool content_items_refuse(uint8_t v, std::string* why);
 
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */
 int content_items_bind(const std::string& key, std::string* why);
