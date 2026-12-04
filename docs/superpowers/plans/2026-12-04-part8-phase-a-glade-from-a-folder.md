@@ -66,10 +66,10 @@ player back on it; the glade ships as the first such folder and plays exactly as
   then the flag; byte-for-byte `newmap_engine.haul_tail`'s output with the glade's own FULL/STACK/PURSE lines, which
   the compiler takes as the fixed v1 texts); `warp <map key> <arrival>`; `end`. Errors name the file, line and
   reason; a script whose compiled size exceeds 0x4000 B is refused.
-- **Entrance guard:** applied only when (a) the row `loadMap` is loading (`TARGET_MAP` at the read) is the
+- **Entrance guard:** applied only when (a) the row `loadMap` is loading (`CURRENT_SCREEN_ID` 0x80134FFE at the read; `TARGET_MAP` reads 0 after CONTINUE, Task 1) is the
   entrance's host row, (b) the bytes just read hash to the host file's stock hash, (c) the host's warp slot is empty in
   those bytes (targetMap -1, as GAME.md 3.1 describes a free slot). Door cells may hold any value and become warp cell
-  `0x70 + slot`. A failed guard logs `entrance <key> -> <host>: not applied: <why>` once per map load, counts
+  `110 + slot` (0x72 for slot 4, Task 1). A failed guard logs `entrance <key> -> <host>: not applied: <why>` once per map load, counts
   `content.map.entrance_refused`, and the host loads as read. Conflicts refused at load (both named): two folders on
   the same host row and slot, or overlapping cells on the same host row; a folder on a host spot a shipped package
   patches (the factory's GIAS09 slot 1 and the market's GCAN07 slot 2 and ROOM07 slot 1 in Phase A).
@@ -149,7 +149,7 @@ player back on it; the glade ships as the first such folder and plays exactly as
 - [ ] **Implement** the wrap: `ov_read_file` keeps serving slot models first; otherwise, when any entrance names a
   host row, it calls `func_override_call_original(cpu)` and then `content_maps_patch_host`. The warp slot fields are
   the 10-entry columns GAME.md 3.1 gives (x, y, z, rotation, targetMap, targetExit, as `gen_newmap._warps`); door
-  cells become `0x70 + slot`. If `SKIP_MAP_FILE_READ` loads keep the old buffer, prove it and say so in GAME.md; if
+  cells become `110 + slot` (0x72 for slot 4, Task 1). If `SKIP_MAP_FILE_READ` loads keep the old buffer, prove it and say so in GAME.md; if
   some path rebuilds the host without a read, find a second point and prove it; if no point works, stop and report
   BLOCKED with the evidence (the spec requires this before anything builds on it).
 - [ ] **Run them:** PASS. Also `verify_content.py hooks` and `verify_items.py parity` (the `readFile` change must not
