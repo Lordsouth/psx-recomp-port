@@ -69,6 +69,7 @@
   carry        kept lines carried and put back: a full bag keeps them (logged); one whose key the bag holds merges
                (capped at 99, the rest kept); one whose slot is taken goes to the first empty slot; kept lines
                survive savestates loaded after a save, after a Continue, and in a fresh launch.
+  kept_toast   a line kept for want of room (full bag) shows the on-screen toast; a load that keeps nothing shows none.
   cap          past 128 lines an entry, the save drops the oldest carried lines (the end of them), with an ERROR.
   side_file    save_strip's card, no packs: a save to a card whose record does not read puts the kept gem line in its
                side file (resolved from the other card's record); unresolvable, the ERROR says so and to keep the record.
@@ -2740,11 +2741,80 @@ def side_file(a):
     return slot_finish(r, "side_file")
 
 
+def enter_watching(r):
+    """f.enter() with the host OSD toast's width read after every input burst: the load's toast stays up 10 s, and the
+    Continue's remaining steps can take longer. The widths seen, in order."""
+    g, seen, route = r.g, [], r.g.route
+
+    def watch(*x, **k):
+        out = route(*x, **k)
+        try:
+            seen.append(g.d.cmd("host_osd_shot", path=os.path.join(r.out, "osd_watch.png")).get("width"))
+        except CmdError:
+            pass
+        return out
+    g.route = watch
+    try:
+        r.f.enter()
+    finally:
+        g.route = route
+    return seen
+
+
+def kept_toast(a):
+    """The on-screen line for pack items kept for room. The gem x3 saved with room in the bag; Continued with the pack
+    back, nothing is kept and no toast of that width is up. Relaunched with no packs the bag is filled with stock
+    stacks and saved (the line is carried); relaunched with the pack and Continued, the bag is full: the log keeps the
+    line (items_kept counted) and the toast "Pack items kept: bag full, they come back next load" is up."""
+    msg = "Pack items kept: bag full, they come back next load"
+    r = slot_run(a, "items_kept_toast", SAVE_ANYWHERE)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "kept_toast")
+        f.enter()
+        f.set_bag(ICON_BAG)
+        check(give(r, GEM, 3)[1:] == (2, 3), "the gem x3 in slot 2")
+        save_anywhere(r)
+
+        r = relaunch(r, a, "items_kept_toast_room", SAVE_ANYWHERE, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the new session filled the arena")
+        seen = enter_watching(r)                               # the Continue's load is done
+        check((4 + 8 * len(msg)) * 2 not in seen, "room in the bag: no kept toast (toast widths seen %s)"
+              % sorted(set(seen)))
+        check("1 items (0 in part; 0 lines kept)" in save_log(r), "the gem went back, nothing kept")
+
+        r = repack(r, a, "items_kept_toast_none", SAVE_ANYWHERE, {}, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the session with no packs filled the arena")
+        f.enter()
+        f.set_bag([(i, 1) for i in range(f.bag()[90])])
+        save_anywhere(r)
+
+        r = repack(r, a, "items_kept_toast_full", SAVE_ANYWHERE, {"dw.test": TEST_PACK}, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the session with the pack filled the arena")
+        seen = enter_watching(r)                               # the load pushes the toast (it stays up 10 s)
+        want = (4 + 8 * len(msg)) * 2
+        check(want in seen, "the player is told on screen: a toast as wide as \"%s\" was up during the load (%s)"
+              % (msg, sorted(set(seen))))
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        check("0 items (0 in part; 1 lines kept)" in lg and "the bag has no free slot" in lg and GEM in lg,
+              "the log still lists the line kept: the bag has no free slot")
+        check(r.counters().get("content.save.items_kept", 0) >= 1, "content.save.items_kept counted it")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "kept_toast")
+
+
 MODES = {"vram_survey": vram_survey, "stock_probe": stock_probe, "parity": parity, "give": give_mode,
          "release": release, "exhaust": exhaust, "keeper": keeper, "sell": sell, "shop_keys": shop_keys, "buy": buy,
          "merit": merit, "drop": drop, "icon": icon_mode,
          "icon_battle": icon_battle, "icon_savestate": icon_savestate, "save_strip": save_strip,
-         "stock_load": stock_load, "missing_pack": items_missing_pack, "carry": carry, "cap": cap,
+         "stock_load": stock_load, "missing_pack": items_missing_pack, "carry": carry, "kept_toast": kept_toast, "cap": cap,
          "side_file": side_file}
 
 

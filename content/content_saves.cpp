@@ -811,6 +811,7 @@ void content_load_restore(uint32_t p) {
      * cannot go in never blocks the load: it is kept, and the next save carries it (Kept). */
     uint32_t items = 0, in_part = 0;
     KeptPairs items_kept;
+    bool for_room = false;
     for (size_t i = 0; i < e->items.size(); ++i) {
         const std::string& l = e->items[i];
         std::string why, left;
@@ -823,7 +824,11 @@ void content_load_restore(uint32_t p) {
         say("WARNING: item " + l + " is not put back whole: " + (gone.empty() ? why : gone) + "; \"" + left +
             "\" is kept for the next save");
         items_kept.emplace_back((uint32_t)i, item_count(left));
+        for_room |= gone.empty();
     }
+    /* Told on screen when a line waits for room. No partner-refusal toast can have fired in this load: a refusal never
+     * gets here, and the record-mismatch toast returned above. */
+    if (for_room) host_osd_push("Pack items kept: bag full, they come back next load", 10000);
     if (!items_kept.empty()) psx_mod_counter_add("content.save.items_kept", (uint32_t)items_kept.size());
     stamp_set(card_now(), *e);
     kept_set(items_kept);
