@@ -51,6 +51,14 @@
   merit        Row 141's merit shop: 14 stock rows, then the salve, flag 1; one bought (MERIT -30, bag +1); a stack of
                it at 99 with a free slot: flag 0 and refused, a stock row's stays 1 (the stock quirk).
 
+  Drops (Part 7 Phase C Task 3), packs/dw.test (the tester drops the tonic):
+  drop         Three sessions. A session override of Rockmon (row 166's wild Digimon): drop_item the tonic,
+               drop_chance 100: the arena row names the tonic's bound value after the fill and after two map loads
+               (pinned); a battle won: the end box names it, it lies on the field, picked up it heals 700. The tester:
+               its row names the tonic's value, both bound while it is the partner, both freed at one map load once
+               let go; every item slot pinned, it binds with dropItem 0xFF and an ERROR. Guaranteed Item Drops on and
+               the override without drop_chance: the row's chance 100, the drop still happens.
+
   Saves (Part 7 Task 7):
   save_strip   [--roster] the gem x3 in bag slot 2 and stock stacks, Save Anywhere: no bag type of 128-254 on the card,
                the record entry items ["2 dw.test:item/gem 3"], format 5, the live bag still holds it; relaunched and
@@ -89,7 +97,8 @@ from dwgame import kept_state                                                   
 from field_drive import (INVENTORY, IS_SCRIPT_PAUSED, MENU_CURSOR, MONEY, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
                          TAMER, TRI_STATE, BATTLE, NPC_MODELS, UP, RIGHT)
 from mips_reloc import scan_image                                               # noqa: E402
-from verify_content import (ARENA, DD_STRIDE, EXE_TEXT, L, OVL_WINDOW, PKG, ROOT, TEST_PACK, Run, bind,  # noqa: E402
+from verify_content import (AGUMON, ARENA, DD_STRIDE, EXE_TEXT, FIRST_SLOT, L, OVL_WINDOW, PKG, ROOT, TESTER,  # noqa: E402
+                            TEST_PACK, Run, bind, bound_item, fresh, setup, slot_table,
                             MEMORY_CARD_ID, install_packs, newest_entry, read_record, relaunch, repack, save_anywhere,
                             save_log, tomllib_load,
                             slot_finish, slot_run, tim_image)
@@ -348,15 +357,18 @@ def goto_keeper(f):
     return f.check(routine_until(f, lambda: list_open(g, 5), choose=lambda: pick(g, 0)), "the Item Keeper's panes are open")
 
 
-def win_with_drops(r, slots, watch=None):
+def win_with_drops(r, slots, watch=None, keep_pack=False):
     """In battle: every enemy's arena DIGIMON_DATA dropChance (+0x22) 100 and, where it has none, dropItem (+0x21)
     0 (Small Recovery), then each on 1 HP, a partner topped up, confirm per tick until the field is back. watch(), if
-    given, runs every tick while the battle lasts."""
+    given, runs every tick while the battle lasts. keep_pack: a row whose dropItem is >= 0x80 (a pack item's value) is
+    left as the session wrote it, its dropChance too."""
     g, f = r.g, r.f
     for s in slots:
         t = f.npc(s)["type"]
         row = ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + t * DD_STRIDE
         if g.d.read(row + 0x21, 1)[0] >= 0x80:
+            if keep_pack:
+                continue
             g.d.write_bytes(b"\x00", row + 0x21)
         g.d.write_bytes(bytes([100]), row + 0x22)
     end = time.time() + 240
@@ -1527,6 +1539,183 @@ def merit(a):
     return slot_finish(r, "merit")
 
 
+# ---- pack items as Digimon drops (Part 7 Phase C Task 3) ---------------------------------------------------------
+
+DROP_SPECIES, DROP_KEY = 108, "stock:digimon/rockmon"   # row 166's wild Digimon that Run.battle() walks into
+GUARANTEED_DROPS = ('\n[[package]]\nid = "dw.vanilla.trainer"\nversion = "1.0.0"\n\n[[feature]]\n'
+                    'package_id = "dw.vanilla.trainer"\nid = "guaranteed-drops"\nenabled = true\n')   # verify_newmap DROPS
+
+
+def drop_pack(src, chance):
+    """A throwaway pack dw.xdrop in folder src (made afresh): DROP_KEY drops the tonic (drop_chance `chance`, None
+    leaves the row's) and names it as its favourite food."""
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(src)
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.xdrop"\nversion = "1.0.0"\ncontent_system = "1.0"\n[[depends]]\nid = "dw.test"\n'
+                 '[override."%s"]\ndrop_item = "%s"\nraise.favorite_food = "%s"\n%s'
+                 % (DROP_KEY, TONIC, TONIC, "" if chance is None else "drop_chance = %d\n" % chance))
+
+
+def dd_row(g, t):
+    return g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + t * DD_STRIDE, DD_STRIDE)
+
+
+def drop_fight(r, v):
+    """The bag emptied, a row-166 battle won with keep_pack: the end box names the tonic, DROPPED_ITEMS holds v. ->
+    the (x, z) of v's first field entry, or None."""
+    g, f, check = r.g, r.f, r.check
+    f.set_bag([])
+    if not check(r.battle(), "a battle runs"):
+        return None
+    slots = f.enemies()
+    kinds = [f.npc(s)["type"] for s in slots]
+    print("MEASURE the battle's enemies: types %s" % kinds, flush=True)
+    check(DROP_SPECIES in kinds, "the battle has a %s (type %d) in it (%s)" % (DROP_KEY, DROP_SPECIES, kinds))
+    seen = []
+
+    def watch():
+        t = g.d.read(BTL_END_BOX_TEXT, 0x400).split(b"\0")[0]
+        if t and (not seen or seen[-1] != t):
+            seen.append(t)
+    if not win_with_drops(r, slots, watch, keep_pack=True):
+        return None
+    g.advance(60)
+    lines = [t for t in seen if b"Test Tonic" in t]
+    check(lines, "the end box names it: %r" % (lines[-1] if lines else seen[-3:],))
+    items = dropped(g)
+    at = [(x, z) for _k, t, x, z in items if t == v]
+    check(at, "DROPPED_ITEMS holds value %d (%s)" % (v, items))
+    return at[0] if at else None
+
+
+def drop(a):
+    """Pack items as Digimon drops. A session override of DROP_KEY: drop_item the tonic, drop_chance 100 (and the
+    tonic as its favourite food, not applied): after the fill the arena row's dropItem is the tonic's bound value, still
+    after two map loads (pinned); a row-166 battle won: the end box names it, DROPPED_ITEMS holds it, walked onto it the
+    bag gains one, used it heals 700. The tester (drop_item the tonic, no override): bound, its row names the tonic's
+    value; held as the partner across a map load, both stay bound; let go, the map load that frees the tester frees the
+    tonic. Every item slot pinned, the tester binds with dropItem 0xFF and an ERROR naming both. Guaranteed Item Drops
+    on and the override without drop_chance: the row's chance is 100 and the drop still happens."""
+    src = os.path.join(out_dir(a), "drop_pack")
+    pins_src = os.path.join(out_dir(a), "drop_pins")
+    fails = []
+    try:
+        # 1. the stock override, drop_chance 100
+        drop_pack(src, 100)
+        r = slot_run(a, "items_drop", packs={"dw.test": TEST_PACK, "dw.xdrop": src})
+        g, f, check = r.g, r.f, r.check
+        try:
+            if check(r.wait_filled(), "dw.content filled the arena"):
+                rep = r.report()
+                v = bound_item(g, TONIC_ENTRY)
+                row = dd_row(g, DROP_SPECIES)
+                check(v is not None and row[0x21] == v and row[0x22] == 100, "after the fill %s's dropItem is the "
+                      "tonic's bound value %s, its dropChance 100 (%d, %d)" % (DROP_KEY, v, row[0x21], row[0x22]))
+                check("not applied yet: %s drop_item" % DROP_KEY not in rep, "the report has no not-applied line for "
+                      "drop_item")
+                want = "not applied yet: %s raise.favorite_food (a pack item cannot be a favourite food)" % DROP_KEY
+                check(want in rep, "the report says: %s" % want)
+                f.enter()
+                for i in range(2):
+                    other_row(g)
+                    check(dd_row(g, DROP_SPECIES)[0x21] == v and item_row(g, v)[0] == TONIC_ENTRY,
+                          "map change %d: the row still names %s and it is still bound (%s)" % (i + 1, v, item_row(g, v)))
+                at = drop_fight(r, v)
+                if at:
+                    lying = lambda: sum(1 for _k, t, _x, _z in dropped(g) if t == v)
+                    n0 = lying()                # both of row 166's Rockmon drop it: one may lie within reach of the other
+                    move(g, TAMER, *at)         # checkItemPickup: the tamer's tile within 1 of the item's
+                    check(f.wait_for(lambda: g.d.read(TAMER_STATE, 1)[0] == 7 and
+                                     g.d.read(TAMER_SUB_STATE, 1)[0] == 2, 15), "the pickup box is up")
+                    wait_idle(r)
+                    b, got = f.bag(), n0 - lying()
+                    check(got >= 1 and (b[0], b[30]) == (v, got), "walked onto it: the bag holds a tonic for each of "
+                          "the %d entries picked up (%d, %d)" % (got, b[0], b[30]))
+                    if goto_bag(f):
+                        rises, left = use_slot0(f, False)
+                        check(rises == [700] and left == got - 1, "used in the field: one rise of 700 HP (%s), %d left "
+                              "(%d)" % (rises, got - 1, left))
+                        close_bag(f)
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+            r.shot("exception")
+        slot_finish(r, "drop (the stock override)")
+        fails += r.fails
+
+        # 2. the pack Digimon: the tester names the tonic; then every item slot pinned
+        pins = gem_pack(pins_src, "dw.xpins", 127)
+        r = slot_run(a, "items_drop_tester", packs={"dw.test": TEST_PACK, "dw.xpins": pins_src})
+        g, f, check = r.g, r.f, r.check
+        try:
+            if check(r.wait_filled(), "dw.content filled the arena"):
+                f.enter()
+                if g.partner_type != AGUMON:    # the tester borrows AGUM.MMD: the resident model must be that one
+                    setup(g, AGUMON)
+                fresh(g)
+                check(bound_item(g, TONIC_ENTRY) is None, "the tonic is not bound before the tester")
+                t = bind(r, [TESTER])[TESTER]
+                v = bound_item(g, TONIC_ENTRY)
+                check(isinstance(t, int) and v is not None and dd_row(g, t)[0x21] == v,
+                      "the tester binds to %s and its dropItem is the tonic's bound value %s" % (t, v))
+                bound = [ln for ln in log_from(r).splitlines() if "bound %s to %s" % (TESTER, t) in ln]
+                check(bound and "drop_item" not in bound[-1], "its bound line has no not-applied drop_item (%s)"
+                      % bound[-1:])
+                g.d.write_bytes(struct.pack("<i", t), PARTNER_TYPE)   # held: the partner is the tester
+                g.advance(30)
+                other_row(g)
+                check(slot_table(g)[t - FIRST_SLOT][1] == 1 and item_row(g, v)[0] == TONIC_ENTRY,
+                      "a map load with the tester as partner: both stay bound (%s)" % (item_row(g, v),))
+                g.d.write_bytes(struct.pack("<i", AGUMON), PARTNER_TYPE)
+                g.advance(30)
+                other_row(g)
+                log = log_from(r)
+                check(slot_table(g)[t - FIRST_SLOT][1] == 0 and item_row(g, v)[0] == 0 and
+                      "freed Digimon value %d (%s)" % (t, TESTER) in log and freed_in_log(r, v, TONIC),
+                      "let go (no tonic in the bag), the map load that frees the tester frees the tonic (%s)"
+                      % (item_row(g, v),))
+                got = bind(r, pins)
+                check(all(isinstance(got.get(k), int) for k in pins), "127 pins bound: every item slot (%d bound)"
+                      % sum(isinstance(x, int) for x in got.values()))
+                at = len(log_from(r))
+                t = bind(r, [TESTER])[TESTER]
+                err = "ERROR: %s: drop_item %s not bound, it drops nothing" % (TESTER, TONIC)
+                check(isinstance(t, int) and dd_row(g, t)[0x21] == 0xFF and err in log_from(r, at),
+                      "every item slot pinned: the tester still binds (%s), dropItem 0xFF, and the log says %s"
+                      % (t, err))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+            r.shot("exception")
+        slot_finish(r, "drop (the pack Digimon)")
+        fails += r.fails
+
+        # 3. Guaranteed Item Drops on, the override without drop_chance
+        drop_pack(src, None)
+        r = slot_run(a, "items_drop_guaranteed", GUARANTEED_DROPS, packs={"dw.test": TEST_PACK, "dw.xdrop": src})
+        g, f, check = r.g, r.f, r.check
+        try:
+            if check(r.wait_filled(), "dw.content filled the arena"):
+                from dw_tables import DEFAULT_BIN, Disc
+                stock = Disc(DEFAULT_BIN).ex(L["CONTENT_SRC_DIGIMON_DATA"] + DROP_SPECIES * DD_STRIDE + 0x22, 1)[0]
+                v = bound_item(g, TONIC_ENTRY)
+                row = dd_row(g, DROP_SPECIES)
+                check(stock < 100 and v is not None and row[0x21] == v and row[0x22] == 100,
+                      "Guaranteed Item Drops: the row's dropChance is 100 (stock %d), its dropItem the tonic %s (%d)"
+                      % (stock, v, row[0x21]))
+                f.enter()
+                drop_fight(r, v)
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+            r.shot("exception")
+        slot_finish(r, "drop (Guaranteed Item Drops)")
+        fails += r.fails
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+        shutil.rmtree(pins_src, ignore_errors=True)
+    print("RESULT drop: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
+    return 1 if fails else 0
+
+
 # ---- pack item icons (Part 7 Task 6) -----------------------------------------------------------------------------
 
 BORROWED = 125                       # Giga Hand: the stock cell and CLUT row a pack icon borrows (GAME.md 17.2)
@@ -2553,7 +2742,7 @@ def side_file(a):
 
 MODES = {"vram_survey": vram_survey, "stock_probe": stock_probe, "parity": parity, "give": give_mode,
          "release": release, "exhaust": exhaust, "keeper": keeper, "sell": sell, "shop_keys": shop_keys, "buy": buy,
-         "merit": merit, "icon": icon_mode,
+         "merit": merit, "drop": drop, "icon": icon_mode,
          "icon_battle": icon_battle, "icon_savestate": icon_savestate, "save_strip": save_strip,
          "stock_load": stock_load, "missing_pack": items_missing_pack, "carry": carry, "cap": cap,
          "side_file": side_file}

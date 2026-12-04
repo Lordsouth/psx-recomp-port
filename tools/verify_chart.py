@@ -44,6 +44,7 @@ from dwgame import Game  # noqa: E402
 from field_drive import Field  # noqa: E402
 from extract_disc_file import parse_record, read_extent, sector, walk  # noqa: E402
 from verify_evoguide import named  # noqa: E402
+from verify_content import tester_copy  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRI, MENU_STATE, PLAYER_MENU = 0x80134D30, 0x80134D34, 0x80134D37
@@ -399,7 +400,7 @@ def write_chart_pack(build):
         raise SystemExit("the chart mode needs an empty packs folder: %s holds %s" % (root, os.listdir(root)))
     shutil.copytree(os.path.join(ROOT, "packs", "dw.test"), os.path.join(root, "dw.test"))
     pack = os.path.join(root, "dw.charttest")
-    tester = open(os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml")).read()
+    tester = tester_copy()
     wide = tester.replace('name = "Tester"', 'name = "Wide"').replace(
         'into = ["stock:digimon/greymon"]', "into = [%s]" % ", ".join('"stock:digimon/%s"' % n for n in WIDE_INTO)).replace(
         "hidden = false", 'hidden = false\nicon = "stock:texture/gabumon"')                      # a stock icon on page 2

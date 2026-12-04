@@ -1252,7 +1252,7 @@ radius = 90
 height = 240
 weight = 20
 lifespan = 360
-drop_item = 0
+drop_item = "dw.test:item/tonic"  # a pack item: it pins the tonic only while the tester is bound
 drop_chance = 25
 
 # Agumon's move list in Agumon's order: an equipped move plays the model's animation 0x2E + its slot in this list,

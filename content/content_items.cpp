@@ -165,15 +165,22 @@ void scan_menu(uint32_t ptr, void (*add)(uint32_t, const char*, bool)) {
     for (uint32_t i = 0; i < n; ++i) add(psx_mod_read_byte(buf + 2 * i), "a shop or Item Keeper list", false);
 }
 
-/* SlotTable::scan for items (the reference rule, content_slots.h). The bag, the hand, the field and the chests hold
- * only item ids (strict); the menus are scratch the next shop reuses (not strict). SHOP_ITEM_TYPE is never cleared
- * after a sale, so it names an item only while a menu box exists: every reader runs inside the shop routine. */
+/* SlotTable::scan for items (the reference rule, content_slots.h). The bag, the hand, the field, the chests and the
+ * Digimon rows' dropItem hold only item ids (strict); the menus are scratch the next shop reuses (not strict).
+ * SHOP_ITEM_TYPE is never cleared after a sale, so it names an item only while a menu box exists: every reader runs
+ * inside the shop routine. The dropItem bytes: every stock row (no stock row holds 128-254, so only an override puts
+ * a pack value there, pinned for the session) and each bound Digimon slot's row (a freed slot's row keeps stale bytes;
+ * the Digimon sweep runs first, so a slot freed at a map load frees its drop in the same load). */
 void scan_items(void (*add)(uint32_t, const char*, bool)) {
     const uint32_t size = std::min<uint32_t>(psx_mod_read_byte(INVENTORY + 0x5A), 30);
     for (uint32_t i = 0; i < size; ++i) add(psx_mod_read_byte(INVENTORY + i), "the bag", true);
     add(psx_mod_read_byte(TAMER_ITEM + 8), "the item in hand", true);
     for (uint32_t i = 0; i < 11; ++i) add(psx_mod_read_byte(DROPPED_ITEMS + 16 * i + 8), "an item on the field", true);
     for (uint32_t i = 0; i < 8; ++i) add(psx_mod_read_byte(CHEST_ARRAY + 56 * i + 50), "a chest", true);
+    for (uint32_t v = 0; v < CONTENT_N_ROWS; ++v)
+        if (v < CONTENT_N_STOCK || content_slot_entry((uint8_t)v))
+            add(psx_mod_read_byte(A + CONTENT_OFF_DIGIMON_DATA + v * CONTENT_STRIDE_DIGIMON_DATA + 0x21),
+                "a Digimon's drop", true);
     if (ram(psx_mod_read_word(ITEM_MENU_LEFT)) || ram(psx_mod_read_word(ITEM_MENU_RIGHT)))
         add(psx_mod_read_byte(SHOP_ITEM_TYPE), "the shop's chosen item", false);
     scan_menu(ITEM_MENU_LEFT, add);
@@ -414,7 +421,7 @@ uint32_t raise_row() { return A + CONTENT_OFF_RAISE + psx_mod_read_word(PARTNER)
 /* handleFood's epilogue (src/main/item.c:2905-2927) with a pack food's values: addEnergy (capped at energyCap),
  * reduceTiredness (here a delta: + tires, floored at 0), addHappiness and addDiscipline (capped at 100, no floor),
  * addWeight (1-99), decreasePoopLevel, setTrainingBoost(0, 0, 0) (a running boost cancelled) and the lifetime. No
- * favourite-food bonus (a pack item is never one until Phase C) and no sickness roll. */
+ * favourite-food bonus (a pack item cannot be a favourite food) and no sickness roll. */
 void food(const ItemEffect& x) {
     put(ENERGY, std::min<int32_t>(half(ENERGY) + x.energy, psx_mod_read_byte(raise_row() + 8)));
     put(TIRED, std::max(half(TIRED) + x.tiredness, 0));

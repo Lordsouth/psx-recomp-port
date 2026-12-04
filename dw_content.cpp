@@ -275,8 +275,8 @@ int move_id(const ContentValue& v) {
     return it == m.end() ? -1 : (int)(it - m.begin());
 }
 
-/* An item as written: a stock id, a stock:item/<name> key as its id, a pack item key -2 (its slot is Part 7 Phase C's
- * to fill), else -1. The loader checked the key exists. */
+/* An item as written: a stock id, a stock:item/<name> key as its id, a pack item key -2 (plan_entry binds it), else
+ * -1. The loader checked the key exists. */
 int item_id(const ContentValue& v) {
     if (v.is_integer()) return (int)v.as_integer();
     if (!v.is_string()) return -1;
@@ -297,9 +297,10 @@ struct Write {
  * whole entry. The merged row is checked here: the loader checked each field alone (docs/INTERNALS.md 3.6, Task 3).
  * Evolution fields are skipped (the callers apply them), and so are chart fields (the chart layout reads them,
  * content_chart.h). move_slots: the moves its model has animations for (content_lender_move_slots, -1 unknown); moves
- * past them are dropped (the finisher kept last) and named in *dropped. */
-bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::vector<std::string>* later,
-                std::string* why, int move_slots = -1, std::string* dropped = nullptr) {
+ * past them are dropped (the finisher kept last) and named in *dropped. A pack item drop_item is bound here; one that
+ * cannot be is written 0xFF with an ERROR naming `who` (the Digimon's key) and the item, and the rest still applies. */
+bool plan_entry(const Fields& fields, uint32_t id, const std::string& who, std::vector<Write>* w,
+                std::vector<std::string>* later, std::string* why, int move_slots = -1, std::string* dropped = nullptr) {
     const uint32_t row = A + CONTENT_OFF_DIGIMON_DATA + id * DD_ROW;
     const ContentValue* moves = nullptr;
     const ContentValue* finisher = nullptr;
@@ -318,11 +319,22 @@ bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::v
             }
         if (done) continue;
         if (field == "drop_item" || field == "raise.favorite_food") {
-            const int item = item_id(v);
+            int item = item_id(v);
             if (item == -1) return *why = field + ": " + toml::format(v) + " is not an item", false;
-            if (item == -2) later->push_back(field + " (a pack item: Part 7 Phase C)");
+            if (item == -2 && field == "drop_item") {
+                /* Bound now: the row pins the slot (content_items.cpp's scan), a stock row for the session, a pack
+                 * Digimon's while its own slot is bound. The battle path re-reads this byte (recon 4.1). */
+                std::string bwhy;
+                if ((item = content_items_bind(v.as_string().str, &bwhy)) < 0) {
+                    if (bwhy.compare(0, 7, "ERROR: ") == 0) bwhy.erase(0, 7);
+                    plan_log("ERROR: " + who + ": drop_item " + v.as_string().str + " not bound, it drops nothing: " +
+                             bwhy);
+                }
+            } else if (item == -2) {  /* its x1.4/+2 bonus is stock handleFood's, which a pack food never runs */
+                later->push_back(field + " (a pack item cannot be a favourite food)");
+            }
             const uint32_t at = field == "drop_item" ? row + 33 : A + CONTENT_OFF_RAISE + id * 28 + 17;
-            w->push_back({at, {(uint8_t)(item == -2 ? 0xFF : item)}});
+            w->push_back({at, {(uint8_t)(item < 0 ? 0xFF : item)}});
             continue;
         }
         if (field == "name") {
@@ -525,7 +537,7 @@ bool fill_slot(uint32_t v, const ContentEntry& e, std::string* why) {
         if (!finisher_at_rest(rest, all, &stand_in, why)) return false;
         const int slots = all.count("moves") || all.count("finisher")
                               ? content_lender_move_slots(-1, &e, field(all, "model")) : -1;
-        if (!plan_entry(rest, v, &w, &later, why, slots, &dropped)) return false;
+        if (!plan_entry(rest, v, e.key, &w, &later, why, slots, &dropped)) return false;
         apply(w);
         if (slots < 0 && (all.count("moves") || all.count("finisher"))) {  /* moves stay as listed */
             psx_mod_counter_add("content.moves_unknown", 1);
@@ -707,7 +719,7 @@ std::vector<std::string> apply_overrides() {
                         ? content_lender_move_slots(id, &e, nullptr) : -1;  /* it keeps its own model */
             const Fields all = f;
             if (!finisher_at_rest(f, all, &stand_in, &why, key) ||
-                !plan_entry(f, (uint32_t)id, &w, &later, &why, slots, &dropped)) {
+                !plan_entry(f, (uint32_t)id, key, &w, &later, &why, slots, &dropped)) {
                 lines.push_back("refused: " + key + ": " + why + "; nothing of it applied: " + who);
                 psx_mod_counter_add("content.override_refused", 1);
                 continue;

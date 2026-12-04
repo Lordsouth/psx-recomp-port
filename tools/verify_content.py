@@ -794,6 +794,16 @@ def chooser_parity(a):
 # ---- rotating slots (docs/INTERNALS.md 3.6, "Rotating slots") ---------------------------------------------------------
 TEST_PACK = os.path.join(ROOT, "packs", "dw.test")
 TESTER = "dw.test:digimon/tester"
+TONIC_ENTRY = sorted(os.listdir(os.path.join(TEST_PACK, "items"))).index("tonic") + 1   # the tester's drop_item
+
+
+def tester_copy():
+    """The tester's digimon.toml for a generated Digimon: its drop_item (the tonic, a dw.test key, which a pack without
+    dw.test's items cannot name) back to 0, so every generated pack is what it was before the tester dropped the tonic."""
+    text = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    text, n = re.subn(r'(?m)^drop_item = "dw\.test:item/tonic".*$', "drop_item = 0", text)
+    assert n == 1
+    return text
 SLOTS = L["CONTENT_OFF_SLOT_TABLE"] + ARENA
 FIRST_SLOT, N_SLOTS = L["CONTENT_N_STOCK"], L["CONTENT_N_SLOTS"]
 PARTNER_TYPE, EVO_TARGET = 0x801557A8, 0x80134E50
@@ -868,9 +878,17 @@ def slot_log(r):
 Run.slot_log = slot_log
 
 
-def expected_tester(disc, v):
+def bound_item(g, entry):
+    """The item value whose item slot row (content_slots.h, values 128-254) holds entry index `entry`, or None."""
+    b = g.d.read(ARENA + L["CONTENT_OFF_ITEM_SLOT_TABLE"], L["CONTENT_N_ITEM_SLOTS"] * 8)
+    return next((128 + i for i in range(L["CONTENT_N_ITEM_SLOTS"]) if struct.unpack_from("<I", b, 8 * i)[0] == entry),
+                None)
+
+
+def expected_tester(disc, v, drop=None):
     """The tester's rows at value v, encoded here from its digimon.toml and the disc (independent of the plugin):
-    docs/CONTENT.md's field table, include/dw/params.h, partner.h and evl.h."""
+    docs/CONTENT.md's field table, include/dw/params.h, partner.h and evl.h. drop: the value its drop_item key (the
+    tonic) is bound to, which the caller reads from the item slot table (bound_item)."""
     import tomllib
     t = tomllib.load(open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), "rb"))
     levels = ["fresh", "in_training", "rookie", "champion", "ultimate"]
@@ -881,7 +899,8 @@ def expected_tester(disc, v):
     sp = [specials.index(s) for s in t["special"]] + [0xFF] * (3 - len(t["special"]))
     moves = t["moves"] + [t["finisher"]]
     dd = (t["name"].encode().ljust(20, b"\0") + struct.pack("<ihhBB3BBB", bones, t["radius"], t["height"],
-          ["data", "vaccine", "virus"].index(t["type"]) + 1, level, *sp, t["drop_item"], t["drop_chance"])
+          ["data", "vaccine", "virus"].index(t["type"]) + 1, level, *sp,
+          t["drop_item"] if isinstance(t["drop_item"], int) else drop, t["drop_chance"])
           + bytes(moves + [0xFF] * (16 - len(moves))) + b"\0")
     ra = t["raise"]
     raise_ = (bytes([h & 0xFF for h in ra["hunger_hours"]] + [0xFF] * (8 - len(ra["hunger_hours"])))
@@ -972,7 +991,9 @@ def slots_bind(a):
         if isinstance(v, int):
             row = slot_table(g)[v - FIRST_SLOT]
             check(row[1:] == (1, 0, 0), "its slot row: entry 1, refs 0, flags 0 (%s)" % (row[1:],))
-            want, have = expected_tester(disc, v), slot_rows(g, v)
+            tonic = bound_item(g, TONIC_ENTRY)
+            check(tonic is not None, "its drop_item, the tonic, is bound with it (value %s)" % tonic)
+            want, have = expected_tester(disc, v, tonic), slot_rows(g, v)
             for t in want:
                 check(have[t] == want[t], "%s row of %d equals the encoding of digimon.toml%s"
                       % (t, v, "" if have[t] == want[t] else " (have %s, want %s)" % (have[t].hex(), want[t].hex())))
@@ -1001,6 +1022,8 @@ def slots_free(a):
         fresh(g)
         v = bind(r, [TESTER])[TESTER]
         check(v == FIRST_SLOT, "the tester is bound to %s" % v)
+        tonic = bound_item(g, TONIC_ENTRY)     # its drop_item, bound with it (verify_items.py drop)
+        check(tonic is not None, "its drop_item, the tonic, is bound with it (value %s)" % tonic)
         c0 = r.counters()
         g.d.write_bytes(struct.pack("<i", v), PARTNER_TYPE)      # the partner becomes the tester
         g.advance(30)
@@ -1018,12 +1041,14 @@ def slots_free(a):
         d = {k: c1.get(k, 0) - c0.get(k, 0) for k in c1 if k.startswith("content.") and c1[k] != c0.get(k, 0)}
         print("MEASURE counters over the two map loads: %s" % json.dumps(d, sort_keys=True), flush=True)
         check(row[1] == 0 and row[2] == 0, "the next map load frees it (entry %d, refs %d)" % row[1:3])
-        check(d.get("content.slot.freed", 0) == 1, "one value freed (content.slot.freed %d)" % d.get("content.slot.freed", 0))
+        check(d.get("content.slot.freed", 0) == 2, "two values freed, the tester's and its drop's (content.slot.freed %d)"
+              % d.get("content.slot.freed", 0))
         sweeps = sum(n for k, n in d.items() if k.startswith("content.hook.mapload."))
         check(sweeps >= 2, "the sweep ran at each map load (%d calls: %s)" % (sweeps, {k.rsplit(".", 1)[1]: n for k, n
               in d.items() if k.startswith("content.hook.mapload.")}))
         log = open(r.log, encoding="utf-8", errors="replace").read()
         check("freed Digimon value %d (%s)" % (v, TESTER) in log, "the plan log says it was freed")
+        check("freed item value %s (dw.test:item/tonic)" % tonic in log, "and that its drop, the tonic, was freed")
         again = bind(r, [TESTER])[TESTER]
         check(again == v, "the freed value is bound again first (%s)" % again)
         # Which backend makes the sweep's call: native overlay code off (patched pages interpreted), then on (after a
@@ -1079,7 +1104,7 @@ def exhaust(a):
     overwritten."""
     src = os.path.join(a.build, "verify_content", "exhaust_pack")
     shutil.rmtree(src, ignore_errors=True)
-    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    tester = tester_copy()
     os.makedirs(os.path.join(src, "digimon"))
     with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write('format = 1\nid = "dw.exhaust"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
@@ -1392,7 +1417,7 @@ def model_file(a):
     os.makedirs(os.path.join(src, "digimon", "filemodel"))
     with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write('format = 1\nid = "dw.modelfile"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
-    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    tester = tester_copy()
     with open(os.path.join(src, "digimon", "filemodel", "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(tester.replace('model = "stock:model/agum"', 'model = "model.mmd"')
                  .replace('name = "Tester"', 'name = "Filemodel"'))
@@ -1522,7 +1547,7 @@ def texture(a):
     os.makedirs(os.path.join(src, "digimon", "filetex"))
     with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write('format = 1\nid = "dw.texfile"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
-    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    tester = tester_copy()
     with open(os.path.join(src, "digimon", "filetex", "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(tester.replace('texture = "stock:texture/agumon"', 'texture = "texture.tim"')
                  .replace('name = "Tester"', 'name = "Filetex"'))
@@ -2158,7 +2183,7 @@ def moves_drop(a):
         'format = 1\nid = "dw.drop"\nversion = "1.0.0"\ncontent_system = "1.0"\n\n[override."stock:digimon/agumon"]\n'
         'model = "stock:model/mame"\nmoves = [%s]\n' % ", ".join(str(m) for m in agumon7 + [1]))  # MAME.MMD holds
     # 14, but a stock Digimon keeps its own model, so Agumon's 8 still bound the list
-    text = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    text = tester_copy()
     text = re.sub(r"(?m)^moves = .*$", "moves = [%s]" % ", ".join(str(m) for m in agumon7 + [1, 6, 7]), text)
     open(os.path.join(src, "digimon", "ten", "digimon.toml"), "w", encoding="utf-8").write(text)
     os.makedirs(os.path.join(src, "digimon", "junk"))     # a model file whose animation table cannot be read
@@ -2739,7 +2764,7 @@ def raised_missing_pack(a):
     shutil.rmtree(lacks, ignore_errors=True)
     os.makedirs(os.path.join(lacks, "digimon", "other"))
     shutil.copy2(os.path.join(TEST_PACK, "pack.toml"), lacks)
-    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    tester = tester_copy()
     with open(os.path.join(lacks, "digimon", "other", "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(tester.replace('name = "Tester"', 'name = "Other"'))
     r = slot_run(a, "raised_missing_pack", SAVE_ANYWHERE)
@@ -2829,7 +2854,7 @@ def raised_cross(a):
     os.makedirs(os.path.join(two, "digimon", "other"))
     with open(os.path.join(two, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write('format = 1\nid = "dw.two"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
-    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    tester = tester_copy()
     with open(os.path.join(two, "digimon", "other", "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(tester.replace('name = "Tester"', 'name = "Other"'))
     other = "dw.two:digimon/other"
@@ -2943,7 +2968,7 @@ def bad_folder(a):
     shutil.rmtree(src, ignore_errors=True)
     shutil.copytree(TEST_PACK, src)
     os.makedirs(os.path.join(src, "digimon", "broken"))
-    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    tester = tester_copy()
     broken = re.sub(r"(?m)^moves = \[(\d+), ", r'moves = [\1, "stock:move/nope", ', tester)
     assert broken != tester
     with open(os.path.join(src, "digimon", "broken", "digimon.toml"), "w", encoding="utf-8", newline="\n") as fh:
@@ -3361,7 +3386,7 @@ def roster_parity(a):
         v = bind(r, [TESTER])[TESTER]
         check(v == FIRST_SLOT, "the tester binds to %s with the roster on" % v)
         check(species_rows(g) == want, "binding it changes no row 0-179")
-        want_t = expected_tester(Disc(DEFAULT_BIN), v)["DIGIMON_DATA"]
+        want_t = expected_tester(Disc(DEFAULT_BIN), v, bound_item(g, TONIC_ENTRY))["DIGIMON_DATA"]
         check(slot_rows(g, v)["DIGIMON_DATA"] == want_t, "its DIGIMON_DATA row equals the encoding of digimon.toml")
     except Exception as e:
         check(False, "exception: %r" % (e,))

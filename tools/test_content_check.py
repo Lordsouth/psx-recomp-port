@@ -2872,6 +2872,41 @@ class Items(unittest.TestCase):
         code, out, err = self.packs({"x": (pack_toml("x"), items)})
         self.assertEqual((code, out), (0, []), err)
 
+    # ---- Phase C: drops by key ----
+
+    def test_drop_item_key(self):
+        # a pack item key as drop_item on a stock override and on a pack Digimon (raise.favorite_food too) loads with
+        # no problem or warning; the fill's "not applied yet" lines are run-time ones (verify_items.py drop)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"x": (pack_toml("x"), {"t": self.item()})}, sub="items", file="item.toml")
+            with open(os.path.join(tmp, "x", "items", "t", "icon.tim"), "wb") as f:
+                f.write(icon_tim())
+            write_packs(tmp, {"d": (pack_toml("d", '[override."stock:digimon/agumon"]\ndrop_item = "x:item/t"\n'
+                                                   'raise.favorite_food = "x:item/t"\n'),
+                                    {"a": digimon(drop_item='"x:item/t"', favorite_food='"x:item/t"')})})
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("  override stock:digimon/agumon drop_item\n", err)
+        self.assertIn("  override stock:digimon/agumon raise.favorite_food\n", err)
+        self.assertNotIn("not applied", err)
+
+    def test_drop_pin_warning(self):
+        # more than 32 distinct pack items as stock Digimon overrides' drop_item: warned at the 33rd key's override, in
+        # key order; 32 (or 33 overrides naming 32 items) none
+        _, out, _ = run(CHECK, "stock-keys")
+        stock = sorted(set(re.findall(r"`(stock:digimon/[a-z0-9_]+)`", chr(10).join(out))))[:33]
+        items = {"i%02d" % i: self.item() for i in range(33)}
+        over = lambda n, same=False: "".join('[override."%s"]\ndrop_item = "x:item/i%02d"\n' % (k, 0 if same and i == 32
+                                                                                                else i)
+                                             for i, k in enumerate(stock[:n]))
+        code, out, err = self.packs({"x": (pack_toml("x", over(33)), items)})
+        self.assertEqual((code, out), (0, ['warning: x/pack.toml:override."%s".drop_item: more than 32 pack items '
+                                           "pinned by stock overrides: each pinned item holds one of 127 item slots "
+                                           "all session" % stock[32]]), err)
+        for text in (over(32), over(33, same=True)):
+            code, out, err = self.packs({"x": (pack_toml("x", text), items)})
+            self.assertEqual((code, out), (0, []), err)
+
     def test_items_count_toward_folder_budget(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_packs(tmp, {"many": (pack_toml("many"), {"d%d" % i: "format = 1\n" for i in range(200)})})

@@ -1107,6 +1107,21 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                     e, "sold_at", "more than 100 pack items on " + k.as_string().str +
                                       ": a shop lists at most 128 rows; the fullest stock shop has 19"));
     }
+    /* More than 32 distinct pack items pinned by stock Digimon overrides' drop_item (each holds an item slot all
+     * session, dw_content.cpp's plan_entry): said at the 33rd distinct key's override, in key order */
+    std::set<std::string> pinned;
+    for (const auto& [key, e] : entries) {
+        if (e.pack != "stock" || std::strcmp(e.type->type, "digimon")) continue;
+        const auto o = e.overrides.find("drop_item");
+        if (o == e.overrides.end() || !o->second.value.is_string()) continue;
+        const std::string& k = o->second.value.as_string().str;
+        if (k.compare(0, 6, "stock:") && pinned.insert(k).second && pinned.size() == 33)
+            report->warnings.push_back({folder_of[o->second.pack], "pack.toml",
+                                        "override.\"" + (key.size() > 48 ? key.substr(0, 45) + "..." : key) +
+                                            "\".drop_item",
+                                        "more than 32 pack items pinned by stock overrides: each pinned item holds one "
+                                        "of 127 item slots all session"});
+    }
 
     for (const auto& [key, e] : entries)
         if (e.pack != "stock") reports[e.pack].contents.push_back(key);

@@ -4,10 +4,12 @@
  * but for content_items_activate (the main thread, at activation).
  *
  * Pack items take rotating slots (content_slots.h): a second SlotTable, "item", over values 128-254, bound when the
- * game needs one (the give verb, a save's restore) and freed at the map-load sweep once nothing names it. The
- * places that name an item are the bag, the item in hand, dropped items, chests, and the shop and Item Keeper menus
- * (docs/GAME.md 17.6). Overrides keep a pack item out of stock paths that would misuse it: handleDoubleFloppy, every
- * slot row's handler, claims every call with an id >= 128 and runs its effects (content_effects_run);
+ * game needs one (the give verb, a save's restore, a Digimon's drop_item at its fill) and freed at the map-load sweep
+ * once nothing names it. The places that name an item are the bag, the item in hand, dropped items, chests, the shop
+ * and Item Keeper menus (docs/GAME.md 17.6) and the dropItem of every stock Digimon row and of each bound Digimon
+ * slot's row (so a stock override's pack drop pins its value for the session). Overrides keep a pack item out of stock
+ * paths that would misuse it: handleDoubleFloppy, every slot row's handler, claims every call with an id >= 128 and
+ * runs its effects (content_effects_run);
  * itemKeeperFillItemList's wrap takes the move flag off every bag entry >= 128, so the Item Keeper cannot write one into
  * his 128 counters; partnerWillRefuseItem's wrap adds the pack refusal rule (content_items_refuse). */
 #pragma once
