@@ -1128,6 +1128,40 @@ Unknown keys are refused as everywhere. `name` is the only required field. `cont
 The test pack commits only `map.toml` and `script.txt`; its tests copy a built pair in, and the game data never goes in
 the repository.
 
+## Map scripts — built in Part 8 Phase A
+
+`maps/<name>/script.txt` is compiled when the pack loads, and a script that does not compile refuses the folder, with
+the line (`content_check check` prints it; `content_check script <folder>` prints the compiled bytes as hex, then a
+`warp <key>` line per map key it names). One statement a line; `#` starts a comment. The compiled script may be at most
+0x4000 bytes.
+
+| Statement | Does |
+|---|---|
+| `section arrival` | opens the section that runs when the screen loads |
+| `section talk <5-12>` | opens the section the talking Digimon of that script number runs (its `scriptId`) |
+| `say "<line>" ["<line>" ...]` | one text box of 1 to 3 lines, each at most 28 characters of `A-Z a-z 0-9` space `. , ! ? ' -` |
+| `battle` | starts the fight with the talking Digimon |
+| `reward flag <trigger> items <key> <n>[, <key> <n>...] money <bits>` | a one-time haul: it gives every item (1 to 99 each) and the bits, then sets the stock trigger; nothing is given if the bag, an item stack or the purse cannot take it all, and the box says which. The boxes name each item as the game does. Nothing may follow it but `end` |
+| `warp <map key> <arrival>` | goes to that screen (a stock key or a pack screen's) at that arrival number |
+| `end` | closes the section |
+
+Every section ends with `end`; a section may appear once. Errors name the file, line and reason: an unknown item or
+map key, a line over 28 characters, a fourth line, a character with no glyph, a talk section outside 5 to 12, a section
+with no `end`.
+
+The Hidden Glade's script, which compiles to the bytes the game shipped it with:
+
+```
+section arrival
+end
+
+section talk 5
+say "So you found my glade." "Show me your strength!"
+battle
+reward flag 630 items stock:item/off__chip 5, stock:item/def__chip 5, stock:item/brain_chip 5, stock:item/quick_chip 5, stock:item/hp_chip 5, stock:item/mp_chip 5, stock:item/sup_recovery 5, stock:item/sup_restore 5 money 60000
+end
+```
+
 ## Items and maps — planned
 
 - **Maps (later in part 8):** characters, chests and shops by key in `map.toml`, pack flags, and the screens the glade,

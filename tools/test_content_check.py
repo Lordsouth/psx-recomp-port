@@ -3132,6 +3132,87 @@ class Maps(unittest.TestCase):
             self.assertFalse(re.search(pattern, bad), bad)
 
 
+class MapScript(unittest.TestCase):
+    """The map script compiler (docs/CONTENT.md, "Map scripts"): `content_check script <folder>` prints the bytes of
+    <folder>/script.txt as hex, or the error with its line."""
+    GLADE = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "assets", "glade.dg")
+    HAUL = ("off__chip", "def__chip", "brain_chip", "quick_chip", "hp_chip", "mp_chip", "sup_recovery", "sup_restore")
+    GLADE_SCRIPT = ('# the Hidden Glade\nsection arrival\nend\n\nsection talk 5\n'
+                    'say "So you found my glade." "Show me your strength!"\nbattle\n'
+                    'reward flag 630 items ' + ", ".join("stock:item/%s 5" % k for k in HAUL) + ' money 60000\nend\n')
+
+    def compile(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write(text)
+            return run(CHECK, "script", tmp)
+
+    def bytes_of(self, text):
+        code, out, err = self.compile(text)
+        self.assertEqual(code, 0, out)
+        return bytes.fromhex(out[0])
+
+    def fails(self, text, expect):
+        code, out, _ = self.compile(text)
+        self.assertEqual((code, out), (1, ["script.txt:" + expect]), text)
+
+    @unittest.skipUnless(os.path.isfile(GLADE), "the shipped glade.dg is not at %s" % GLADE)
+    def test_glade_script_is_byte_equal_to_the_shipped_one(self):
+        self.assertEqual(self.bytes_of(self.GLADE_SCRIPT).rstrip(b"\x00"), raw(self.GLADE).rstrip(b"\x00"))
+
+    def test_warp_compiles_to_4b_and_lists_the_key(self):
+        code, out, _ = self.compile("section arrival\nwarp stock:map/MAYO03 0\nend\n")
+        self.assertEqual((code, out), (0, ["08 00 fe 00 08 00 ff ff 4b 02 00 ff fe 00", "warp stock:map/MAYO03"]))
+
+    def test_errors_name_the_line(self):
+        item = lambda key: ('section talk 5\nreward flag 630 items %s 5 money 100\nend\n' % key)
+        for what, text, expect in (
+                ("unknown item", item("stock:item/nothing"), "2: unknown item key stock:item/nothing"),
+                ("29 characters", 'section arrival\nsay "%s"\nend\n' % ("a" * 29),
+                 "2: a line is at most 28 characters (this one has 29)"),
+                ("4 lines", 'section arrival\nsay "a" "b" "c" "d"\nend\n',
+                 "2: a box is 1 to 3 lines (this one has 4)"),
+                ("character", 'section arrival\nsay "a_b"\nend\n',
+                 "2: the character '_' has no glyph (use A-Z a-z 0-9 space . , ! ? ' -)"),
+                ("talk 13", "section talk 13\nend\n", "1: talk 13: a talk section is 5 to 12"),
+                ("talk 4", "section talk 4\nend\n", "1: talk 4: a talk section is 5 to 12"),
+                ("no end", "section arrival\nsay \"a\"\n", "1: section 254 has no end"),
+                ("no end before next", "section arrival\nsection talk 5\nend\n",
+                 "2: section 254 (line 1) has no end before this section"),
+                ("outside", "say \"a\"\n", "1: `say` is outside a section (open one with `section`)"),
+                ("same section twice", "section talk 5\nend\nsection talk 5\nend\n",
+                 "3: this section is also at line 1"),
+                ("unknown map", "section arrival\nwarp stock:map/NOPE 0\nend\n", "2: unknown map key stock:map/NOPE"),
+                ("after reward", item("stock:item/hp_chip") .replace("end\n", 'say "a"\nend\n'),
+                 "3: `say` can never run: every path of a reward ends the script"),
+                ("unknown statement", "section arrival\njump 3\nend\n", "2: unknown statement `jump`")):
+            with self.subTest(what):
+                self.fails(text, expect)
+
+    def test_script_size_limit(self):
+        box = 'say "%s" "%s" "%s"\n' % (("a" * 28,) * 3)
+        text = lambda n: "section arrival\n" + box * n + "end\n"
+        small = len(self.bytes_of(text(1))) - len(self.bytes_of(text(0)))
+        fits = (0x4000 - len(self.bytes_of(text(0)))) // small
+        self.assertLessEqual(len(self.bytes_of(text(fits))), 0x4000)
+        code, out, _ = self.compile(text(fits + 1))
+        self.assertEqual(code, 1)
+        self.assertRegex(out[0], r"^script\.txt: the script compiles to \d+ bytes: the game reads at most 16384 \(0x4000\)$")
+
+    def test_a_bad_script_refuses_the_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(os.path.join(ROOT, "packs", "dw.test"), os.path.join(tmp, "dw.test"))
+            with open(os.path.join(tmp, "dw.test", "maps", "screen", "script.txt"), "w", newline="\n") as f:
+                f.write('section talk 5\nsay "%s"\nend\n' % ("a" * 29))
+            code, out, _ = run(CHECK, "check", tmp)
+            self.assertEqual(code, 1)
+            self.assertIn("dw.test/maps/screen/script.txt: line 2: a line is at most 28 characters (this one has 29)", out)
+
+    def test_the_committed_test_screen_script_compiles(self):
+        code, out, _ = run(CHECK, "script", os.path.join(ROOT, "packs", "dw.test", "maps", "screen"))
+        self.assertEqual(code, 0, out)
+
+
 class VoiceField(unittest.TestCase):
     """A Digimon's own voice (docs/CONTENT.md, "[voice]"): battle and field chunks within the game's limits."""
 

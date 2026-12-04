@@ -4,6 +4,8 @@
  *                                        --pack <folder> (repeatable): one more pack, a folder beside <packs-dir>
  *   content_check schema <type>          JSON Schema for a content type
  *   content_check new <dir> <pack-id>    a template pack with one complete Digimon and one item
+ *   content_check script <folder>        <folder>/script.txt compiled as a map script (content_mapscript.h): the
+ *                                        bytes as hex, or the error and exit 1
  *   content_check stock-keys             every stock key: docs/CONTENT.md's appendix
  *   content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>
  *                                        the Digimon World 1.5 Digimon as pack dw15 in <out-dir> (dw15_convert.h):
@@ -40,6 +42,7 @@
 #include "content_chart.h"
 #include "content_effects.h"
 #include "content_icons.h"
+#include "content_mapscript.h"
 #include "content_record.h"
 #include "content_registry.h"
 #include "content_text.h"
@@ -634,6 +637,22 @@ int main(int argc, char** argv) {
     if (argc >= 4 && std::string(argv[argc - 2]) == "--disc") {
         disc = argv[argc - 1];
         argc -= 2;
+    }
+    if (argc == 3 && std::string(argv[1]) == "script") {
+        StockCatalog stock;
+        std::string source;
+        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        std::ifstream in(fs::u8path(argv[2]) / "script.txt", std::ios::binary);
+        if (!in) return std::printf("script.txt: cannot be read\n"), 1;
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        MapScriptOut out;
+        std::string err;
+        if (!content_mapscript_compile(text, "script.txt", content_mapscript_offline(&stock), &out, &err))
+            return std::printf("%s\n", err.c_str()), 1;
+        for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
+        std::printf("\n");
+        for (const std::string& k : out.map_keys) std::printf("warp %s\n", k.c_str());
+        return 0;
     }
     if (argc == 2 && std::string(argv[1]) == "stock-keys") return stock_keys(disc, argv[0]);
     if (argc < 3) return usage();

@@ -67,6 +67,7 @@ void content_stock_build(const char* const* digimon, size_t n_digimon, const cha
     out->digimon = key_names(digimon, n_digimon);
     out->moves = key_names(moves, n_moves);
     out->items = key_names(items, n_items);
+    out->item_names.assign(items, items + n_items);
     out->models = key_names(models, n_models);
     for (const std::string& n : out->digimon)
         for (const char* type : {"digimon", "texture", "voice"}) out->keys.insert("stock:" + std::string(type) + "/" + n);

@@ -21,6 +21,7 @@ struct StockCatalog {
      * maps: the key names in row order; map_rows: key name -> row. */
     std::vector<std::string> maps;
     std::map<std::string, int> map_rows;
+    std::vector<std::string> item_names;  /* the items' names as the game prints them ("Off. Chip"), by id */
     std::set<std::string> keys;        /* every stock key */
     /* From a disc only (empty from the committed names), for content_check's move-count check (docs/CONTENT.md,
      * "Moves and a borrowed model"): each models[i]'s file extent (lba, bytes), and each Digimon's model as an index
