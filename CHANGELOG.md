@@ -48,6 +48,20 @@ builds only: savestates made by a development build after the first items step a
 but fail to load ("Load failed slot N", refused cleanly, no crash). Released savestates were already not offered;
 memory cards are not affected.
 
+**New: pack items can be bought, won and handed back.** A pack item can now be found in the world. Its `sold_at` puts it
+on the buy list of the market manager, Betamon, the item shop or one of the four secret shops, after the shop's own
+items, at its `price`; its `merit_price` puts it in the merit shop, after the stock items; and a Digimon's `drop_item`
+can name it, so a won fight drops it (on a stock Digimon through an override, which holds the item for the whole
+session). Rows follow the game's own rules: greyed when you cannot pay, when the bag has no room, or when you hold 99.
+If every item slot is in use the shop still opens with its stock items. The merit shop's existing quirk at a stack of 99
+is unchanged for stock items. A favourite food is still a stock item only. The Glimpup Gem of Digimon World 1.5 is now a
+real item of the 1.5 Digimon pack (it digivolves Agumon to Veemon): a 1.5 save's Gems come back in the converted save,
+and a save converted by an earlier development build gets them once at the next start, unless it was saved over since
+(then they are not handed back, and the report says so). A bag with no room keeps them for the next load. A pack item
+the bag had no room for at load now shows "Pack items kept: bag full, they come back next load". `docs/CONTENT.md` has
+the rules. Development builds only: a build older than this one cannot read the new conversion marker
+(`saves/dw15/converted.toml`, format 2) and converts nothing; memory cards are not affected.
+
 **New: Digimon World 1.5's Digimon in the original game.** Tick **"1.5 Digimon (built
 from your disc)"** in the launcher (Roster) and its 42 new Digimon join the original
 game as a content pack, beside the Expanded Roster and every other pack. The pack is
