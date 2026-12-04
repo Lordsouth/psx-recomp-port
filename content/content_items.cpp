@@ -30,6 +30,9 @@
 #define FN_GS_DRAW_OT 0x80098808u
 /* partnerWillRefuseItem (src/main/partner_impl.c:1431), the field feed's accept test */
 #define FN_REFUSE_ITEM 0x800A72B0u
+/* shopFillBuyItemList (src/main/script_common.c:695) and shopFillMeritItemList (src/shop/script_menu.c:1479) */
+#define FN_SHOP_BUY_FILL 0x800FA834u
+#define FN_SHOP_MERIT_FILL 0x801072C4u
 
 /* dw_content.cpp: a Digimon key's byte value now (its stock id, or its bound slot; -1), a pack Digimon key bound (-1
  * with why), the key species v has now, and a pack Digimon's name and level from the registry (no bind). */
@@ -60,6 +63,10 @@ constexpr uint32_t DROPPED_ITEMS = 0x8013D4E0u;   /* DroppedItem[11], 16 B: Worl
 constexpr uint32_t CHEST_ARRAY = 0x80150F00u;     /* Chest[8], 56 B: u8 item at +50 */
 constexpr uint32_t SHOP_ITEM_TYPE = 0x80134F78u;  /* u8: the shop row last chosen, never cleared */
 constexpr uint32_t ITEM_MENU_LEFT = 0x80134F68u, ITEM_MENU_RIGHT = 0x80134F6Cu;  /* ItemMenuBox*: buf +0, count u8 +8 */
+/* The shop lists' budgets (MONEY i32, MERIT i16), the map row (CURRENT_SCREEN_ID u16) and ScriptState* (pstats after
+ * smth[212], cards[33], triggers[100]: include/dw/script.h:158-164). */
+constexpr uint32_t MONEY = 0x80134EB8u, MERIT = 0x80134FC4u, SCREEN_ROW = 0x80134FFEu, SCRIPT_STATE_PTR = 0x80134FB8u;
+constexpr uint32_t PSTATS = 212 + 33 + 100;
 
 /* What effects touch (include/dw/entity.h, params.h): the partner's stats in PARTNER_ENTITY (base off, def, speed,
  * brain at +0x38..+0x3E, base hp +0x48, mp +0x4A, current hp +0x4C, mp +0x4E) and PARTNER_PARA's condition (u32 +0:
@@ -483,7 +490,105 @@ std::string evolve_refusal(const ContentEntry& e, const ItemEffect& x) {
     }
     return "";
 }
+
+/* The stock buy list's flag rule (shopFillBuyItemList, src/main/script_common.c:719-757) for value v at `price`
+ * against `budget`: 0 when it costs more; with a free bag slot 1 unless a stack of it holds 99; with none, 1 when a
+ * stack of it holds under 99 (giveItem keeps one stack a type). The stock merit list skips the 99 test with a free slot
+ * (src/shop/script_menu.c:1508-1527), so a 99 stack takes merit for nothing: its pack rows take this rule instead. */
+uint8_t list_flag(uint8_t v, int32_t price, int32_t budget) {
+    if (price > budget) return 0;
+    const uint32_t size = std::min<uint32_t>(psx_mod_read_byte(INVENTORY + 0x5A), 30);
+    bool space = false, stack = false;
+    for (uint32_t i = 0; i < size; ++i) {
+        const uint8_t t = psx_mod_read_byte(INVENTORY + i);
+        space |= t == 0xFF;
+        if (t != v) continue;
+        if (psx_mod_read_byte(INVENTORY + 30 + i) == 99) return 0;
+        stack = true;
+    }
+    return space || stack ? 1 : 0;
+}
+
+/* A shop list's pack rows, after the stock rows the original wrote into the box at `ptr` (ITEM_MENU_LEFT's buy list,
+ * ITEM_MENU_RIGHT's merit list: 128 pairs each, openShop and openMeritShop allocate 0x100 B): every pack item in key
+ * order that the list takes (its sold_at names `shop`; shop "" is the merit list: merit_price > 0), bound now and
+ * appended as (value, flag) while the list holds under 128 rows. A bind that fails skips its row with a line; the
+ * 129th row ends the list with one. -> some row has flag 1. */
+bool pack_rows(uint32_t ptr, const std::string& shop) {
+    const bool merit = shop.empty();
+    const uint32_t box = psx_mod_read_word(ptr);
+    const uint32_t buf = ram(box) ? psx_mod_read_word(box) : 0;
+    if (!ram(buf)) return false;
+    const std::string where = merit ? "merit shop" : "shop " + shop;
+    const int32_t budget = merit ? (int16_t)psx_mod_read_half(MERIT) : (int32_t)psx_mod_read_word(MONEY);
+    uint32_t n = psx_mod_read_byte(box + 8);
+    bool any = false;
+    for (const ContentEntry* e : g_entries) {
+        try {
+            const ContentFields f = content_fields(*e);
+            const ContentValue* at = content_field(f, merit ? "merit_price" : "sold_at");
+            if (!at || (merit ? at->as_integer() <= 0
+                              : !at->is_array() ||
+                                    std::none_of(at->as_array().begin(), at->as_array().end(),
+                                                 [&](const ContentValue& k) { return k.as_string().str == shop; })))
+                continue;
+        } catch (const std::exception& ex) {
+            plan_log(where + ": " + e->key + " not listed: " + ex.what());
+            continue;
+        }
+        if (n >= 128) {
+            plan_log(where + ": the list holds 128 rows: " + e->key + " and the pack items after it are not listed");
+            break;
+        }
+        std::string why;
+        const int v = content_items_bind(e->key, &why);
+        if (v < 0) {
+            plan_log(where + ": " + e->key + " not listed: " + unprefixed(why));
+            continue;
+        }
+        const uint32_t para = A + CONTENT_OFF_ITEM_PARA + (uint32_t)v * CONTENT_STRIDE_ITEM_PARA;
+        const int32_t price = merit ? psx_mod_read_half(para + 0x18) : (int32_t)psx_mod_read_word(para + 0x14);
+        const uint8_t flag = list_flag((uint8_t)v, price, budget);
+        psx_mod_write_byte(buf + 2 * n, (uint8_t)v);
+        psx_mod_write_byte(buf + 2 * n + 1, flag);
+        psx_mod_write_byte(box + 8, (uint8_t)++n);
+        any |= flag != 0;
+    }
+    return any;
+}
+
+/* shopFillBuyItemList() (src/main/script_common.c:695-762; openShop's Buy, and again after every purchase): the
+ * original first (the stock rows, from the open shop's triggers 0x180-0x1FF), then the open shop's pack rows
+ * (content_shop_key; no key, no rows), their flags ORed into its "can buy anything". */
+int ov_shop_buy(struct CPUState* cpu) {
+    func_override_call_original(cpu);
+    if (!g_ready || g_entries.empty()) return 1;
+    const uint32_t st = psx_mod_read_word(SCRIPT_STATE_PTR);
+    const std::string shop =
+        content_shop_key(psx_mod_read_half(SCREEN_ROW), ram(st) ? psx_mod_read_byte(st + PSTATS + 24) : -1);
+    if (!shop.empty() && pack_rows(ITEM_MENU_LEFT, shop)) cpu->gpr[2] = 1;
+    return 1;
+}
+
+/* shopFillMeritItemList() (src/shop/script_menu.c:1479-1530; openMeritShop state 5): the original first (every stock
+ * row with a merit price), then every pack item with one, their flags ORed into its result likewise. */
+int ov_shop_merit(struct CPUState* cpu) {
+    func_override_call_original(cpu);
+    if (g_ready && !g_entries.empty() && pack_rows(ITEM_MENU_RIGHT, "")) cpu->gpr[2] = 1;
+    return 1;
+}
 }  // namespace
+
+std::string content_shop_key(uint16_t row, int pstat24) {
+    const std::vector<std::string>& s = content_stock_shops();  /* the table's order: market_manager, betamon,
+                                                                    item_shop, then the four secret stalls */
+    const int i = row == 131                 ? 0
+                  : row >= 180 && row <= 203 ? 1
+                  : row == 216               ? 2
+                  : row == 217 && pstat24 >= 0 && pstat24 < 4 ? 3 + pstat24
+                                                              : -1;
+    return i < 0 ? "" : "stock:shop/" + s[(size_t)i];
+}
 
 bool content_items_refuse(uint8_t v, std::string* why) {
     const ContentEntry* e = content_items_entry(v);
@@ -833,6 +938,11 @@ PSX_MOD_CONSTRUCTOR(content_items_register) {
                                        FO_CREDIT_SELF);
     static const uint32_t g_refuse[] = {0x27BDFFD8u, 0xAFBF0024u, 0x3C018014u, 0xAFB40020u};
     psx_mod_register_function_override("dw.content:item_refuse", FN_REFUSE_ITEM, ov_item_refuse, g_refuse, 4,
+                                       FO_CREDIT_SELF);
+    static const uint32_t g_buy[] = {0x27BDFFD0u, 0xAFBF002Cu, 0xAFB60028u, 0xAFB50024u};
+    static const uint32_t g_merit[] = {0x8F859440u, 0x3C018014u, 0x9026D4CEu, 0x8CA40000u};
+    psx_mod_register_function_override("dw.content:shop_buy", FN_SHOP_BUY_FILL, ov_shop_buy, g_buy, 4, FO_CREDIT_SELF);
+    psx_mod_register_function_override("dw.content:shop_merit", FN_SHOP_MERIT_FILL, ov_shop_merit, g_merit, 4,
                                        FO_CREDIT_SELF);
     static const uint32_t g_icon[] = {0x27BDFFD8u, 0xAFBF0020u, 0xAFB1001Cu, 0xAFB00018u};
     static const uint32_t g_draw_ot[] = {0x27BDFFE8u, 0xAFBF0010u, 0x8C840010u, 0x0C0252B3u};

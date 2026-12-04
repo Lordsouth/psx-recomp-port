@@ -1590,7 +1590,7 @@ std::string var_command(std::istringstream& in) {
 }
 
 /* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>], slot ..., var ...,
- * save log [from], save flags [set]; in test builds also move test add, select test, item give and item icon. Replies are cut to
+ * save log [from], save flags [set]; in test builds also move test add, select test, item give, item icon and shop key. Replies are cut to
  * the harness's 1 KiB, so long texts page by byte offset. */
 int content_command(const char* args, char* reply, int cap) {
     try {
@@ -1720,6 +1720,14 @@ int content_command(const char* args, char* reply, int cap) {
             } else {
                 out = content_save_flags(false);
             }
+#ifdef DW_TEST_HOOKS
+        } else if (verb == "shop" && arg == "key") {  /* the open shop's key now (content_shop_key), or none */
+            const uint32_t st = psx_mod_read_word(SCRIPT_STATE_PTR);
+            const std::string k = content_shop_key(psx_mod_read_half(0x80134FFEu),  /* CURRENT_SCREEN_ID */
+                                                   st >= 0x80000000u && st < 0x80200000u
+                                                       ? psx_mod_read_byte(st + PSTATS + 24) : -1);
+            out = (k.empty() ? "none" : k) + "\n";
+#endif
         } else {
             out = "usage: report [from] | keys [from] | get <key> | raised <species | key | guest [species]> | "
                   "evo [+<states> | run | @<from>] | chart [detail <key>] | moves [oracle | result] | "
@@ -1727,7 +1735,7 @@ int content_command(const char* args, char* reply, int cap) {
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
                   "save converted"
 #ifdef DW_TEST_HOOKS
-                  " | item give <key> <count 1-99> | item icon <key|stock> (test builds)"
+                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key (test builds)"
 #endif
                   "\n";
         }

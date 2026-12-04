@@ -66,6 +66,19 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
  * handler's bind right after gives the same value. An unbound value is never refused. */
 bool content_items_refuse(uint8_t v, std::string* why);
 
+/* The stock shops (docs/CONTENT.md's shop keys; recon acquire-recon.md 1.5): the key of the shop a buy list opens on
+ * map row `row` (CURRENT_SCREEN_ID) with pstat 24 = pstat24 (ROOM07's stall; -1 unknown), or "" for none: row 131
+ * stock:shop/market_manager, rows 180-203 betamon, 216 item_shop, 217 the stall by pstat 24 0-3 (secret_numemon,
+ * secret_mojyamon, secret_mamemon, secret_devimon). Any other row (the developer menu's shop on 204 and 218) has none.
+ * Test builds print it for the live row and pstat 24 with `content shop key` ("none" for "").
+ *
+ * Two call-original wraps list pack items: dw.content:shop_buy on shopFillBuyItemList appends, after the stock rows,
+ * every pack item whose sold_at names the open shop's key, and dw.content:shop_merit on shopFillMeritItemList every pack
+ * item with a merit_price; in key order, each bound as it is listed, flagged by the stock rule (a merit row 0 also when
+ * a stack of it holds 99), at most 128 rows. A bind that fails skips its row with "shop <key>: <item> not listed:
+ * <why>" ("merit shop: ..."); an unbought listed value is freed at the next sweep, a bought stack is a bag reference. */
+std::string content_shop_key(uint16_t row, int pstat24);
+
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */
 int content_items_bind(const std::string& key, std::string* why);
 /* The pack item value v holds now, or nullptr. */

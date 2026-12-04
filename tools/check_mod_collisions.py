@@ -103,6 +103,13 @@ ALLOW = {
     # The same wrap: the roster's branch over the level tests of items 0x7D-0x7F (0x800A7378) runs in the original's
     # body on every call; the wrap reads only its result.
     ("function override dw.content:item_refuse", "dw.vanilla.roster"): None,
+    # shopFillBuyItemList: dw.content's shop_buy wrap (content_items.cpp ov_shop_buy) calls the original
+    # (func_override_call_original) on every call and only then appends pack rows, so dw.core's ITEM_PARA retarget
+    # inside it (0x800FA8F8/0x800FA8FC) always runs, in its stock body.
+    ("function override dw.content:shop_buy", "dw.core"): None,
+    # shopFillMeritItemList: dw.content's shop_merit wrap (ov_shop_merit) likewise; dw.core's ITEM_PARA retarget inside
+    # it is at 0x8010732C/0x80107330.
+    ("function override dw.content:shop_merit", "dw.core"): None,
 }
 
 

@@ -8,6 +8,7 @@ use = "both"
 droppable = true
 sort = "heal"
 icon = "icon.tim"
+sold_at = ["stock:shop/market_manager"]
 
 [[effect]]
 type = "heal"
