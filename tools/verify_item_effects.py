@@ -562,27 +562,33 @@ def refused_lines(r, k):
     return re.findall(r"dw\.content: refused %s: (.*)" % re.escape(k), log)
 
 
+# PARTNER_PARA fields the game itself only lowers while the partner stands in the field (energy and lifetime by the
+# hour; weight seen 7 -> 6 mid-refusal after a map load): a refusal check asks only that they never rose, which every
+# food that raises one would break (the snack: energy +20, lifetime +1, weight +2).
+TIME_LOWERED = ("energy", "life", "weight")
+UNCHANGED = ("happy", "disc", "tired", "boost")   # boost: its flag and value (its timer counts down on its own)
+
+
 def refused(r, frames, label):
-    """A refusal: the head shake, the stack kept, and no field changed on any frame (energy and lifetime, which time
-    only lowers, never rose; the boost's flag and value kept, its timer counting down on its own; poopLevel, which
-    time lowers every 200 frames, is left out)."""
+    """A refusal: the head shake, the stack kept, the hungry bit kept, UNCHANGED's fields equal on every frame and
+    TIME_LOWERED's never above the first frame's (poopLevel, which time lowers every 200 frames as a food would, is
+    left out)."""
     check = r.check
     s0 = frames[0][1]
-    moved = {}                                # field -> (first value, the first different one, its sample)
+    moved, rose = {}, {}                      # field -> (first value, the first different / higher one, its sample)
     for i, (_, p, _, _) in enumerate(frames):
-        for k in ("happy", "disc", "weight", "tired", "boost"):
+        for k in UNCHANGED:
             a, b = (s0[k][:2], p[k][:2]) if k == "boost" else (s0[k], p[k])
             if a != b and k not in moved:
                 moved[k] = (a, b, i)
-    same = not moved
-    rose = any(p["energy"] > s0["energy"] or p["life"] > s0["life"] for _, p, _, _ in frames)
+        for k in TIME_LOWERED:
+            if p[k] > s0[k] and k not in rose:
+                rose[k] = (s0[k], p[k], i)
     hunger = {p["cond"] & 4 for _, p, _, _ in frames}
-    return check(r.shook and frames[-1][0] == frames[0][0] and same and not rose and hunger == {s0["cond"] & 4},
-                 "%s: refused (head shake %s, stack %d -> %d, happiness/discipline/weight/tiredness/boost unchanged "
-                 "%s%s, energy or lifetime rose %s, hungry bit %s)"
-                 % (label, r.shook, frames[0][0], frames[-1][0], same,
-                    "" if same else " (moved {field: (first, then, at sample i of %d)}: %s)" % (len(frames), moved),
-                    rose, sorted(hunger)))
+    return check(r.shook and frames[-1][0] == frames[0][0] and not moved and not rose and hunger == {s0["cond"] & 4},
+                 "%s: refused (head shake %s, stack %d -> %d, moved %s, rose %s (as {field: (first, then, sample i of "
+                 "%d)}), hungry bit %s)" % (label, r.shook, frames[0][0], frames[-1][0], moved, rose, len(frames),
+                                            sorted(hunger)))
 
 
 def bun_pack(a):
