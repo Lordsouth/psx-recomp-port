@@ -620,8 +620,8 @@ void check_item(const ContentFields& f, const std::set<std::string>* here, bool 
 /* An [override."stock:item/<name>"]'s rules beyond check_item (stock is the catalog, may be nullptr): `use` may only
  * narrow the stock gate, read from the disc (StockCatalog::item_gates; a stock handler run where its gate never lets
  * it corrupts the fight or reads an overlay that is not loaded: an evolution item in battle, Various in the field;
- * recon 5, 10.2), and with no disc it is refused; when the table is accepted, an icon or [[effect]] is warned as not
- * applied (a stock item keeps its icon and its handler). */
+ * recon 5, 10.2), and with no disc any value but "none" (which narrows every gate) is refused; when the table is
+ * accepted, an icon or [[effect]] is warned as not applied (a stock item keeps its icon and its handler). */
 void check_stock_item(const std::string& key, const std::vector<ContentLeaf>& leaves, const StockCatalog* stock,
                       const std::string& pack, const std::string& where, std::vector<ContentProblem>& problems,
                       std::vector<ContentProblem>& warnings) {
@@ -629,6 +629,7 @@ void check_stock_item(const std::string& key, const std::vector<ContentLeaf>& le
     for (const ContentLeaf& l : leaves) {
         if (l.field != "use") continue;
         const std::string& use = l.value->as_string().str;
+        if (use == "none") continue;  /* narrows every gate: no disc needed */
         int id = -1;
         if (stock) {
             const auto it = std::find(stock->items.begin(), stock->items.end(), key.substr(11));  /* "stock:item/" */

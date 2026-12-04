@@ -2729,8 +2729,12 @@ class Items(unittest.TestCase):
         code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/sm_recovery"]\n'
                                                           'effect = [{ type = "heal" }]\n'), {})})
         self.assertEqual((code, out), (1, [O % "sm_recovery" + "effect[0]: a heal effect needs hp or mp above 0"]))
-        if not os.path.isfile(DISC):
-            return   # the gates are read from the disc: test_stock_use_without_disc covers the rest
+
+    @unittest.skipUnless(os.path.isfile(DISC), "no stock disc at %s to read the item gates from" % DISC)
+    def test_stock_item_override_gates(self):
+        """A stock item's use may only narrow its stock gate (Review Focus 6): an evolution item to both, Various to
+        field, refuse the whole table, naming the gate."""
+        O = 'x/pack.toml:override."stock:item/%s".'
         for name, use, gate, may in (("grey_claws", "both", "field", "field or none"),
                                      ("various", "field", "battle", "battle or none"),
                                      ("meat", "battle", "field", "field or none"),
@@ -2766,13 +2770,16 @@ class Items(unittest.TestCase):
         self.assertEqual(sorted(l for l in out if " set by " not in l), sorted(want))
 
     def test_stock_use_without_disc(self):
-        """No disc, no gates: a stock item's use override is refused, its other fields still load."""
+        """No disc, no gates: a stock item's use override is refused, its other fields still load; use = "none"
+        narrows every gate, so it loads."""
         code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/sm_recovery"]\nuse = "field"\n'
-                                                          '[override."stock:item/meat"]\nprice = 3\n'), {})},
+                                                          '[override."stock:item/meat"]\nprice = 3\n'
+                                                          '[override."stock:item/various"]\nuse = "none"\n'), {})},
                                     disc=False)
         self.assertEqual((code, out), (1, ['x/pack.toml:override."stock:item/sm_recovery".use: its stock gate is read '
                                            "from the disc, and there is none, so use cannot be checked"]))
         self.assertIn("  override stock:item/meat price\n", err)
+        self.assertIn("  override stock:item/various use\n", err)
 
     def test_pack_item_override(self):
         base = self.item(use='"both"') + '[[effect]]\ntype = "heal"\nhp = 100\n[[effect]]\ntype = "cure"\ninjury = true\n'
