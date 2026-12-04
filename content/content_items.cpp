@@ -580,14 +580,17 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
             break;
         }
         case EffectType::SetVar: {
+            /* the pack's own variable: the overriding pack's when another pack's override set the effect list */
+            const auto ov = e.overrides.find("effect");
+            const std::string& var_pack = ov != e.overrides.end() ? ov->second.pack : e.pack;
             int32_t v = 0;
-            content_var_get(e.pack, x.var, &v);  /* unset: 0 */
+            content_var_get(var_pack, x.var, &v);  /* unset: 0 */
             if (x.has_add)
                 v = (int32_t)std::clamp<int64_t>((int64_t)v + x.value, INT32_MIN, INT32_MAX);
             else
                 v = x.value;
             std::string why;
-            if (!content_var_set(e.pack, x.var, v, &why)) {
+            if (!content_var_set(var_pack, x.var, v, &why)) {
                 plan_log("item " + e.key + ": effect " + std::to_string(n) + " (" + TYPES[(int)x.type] +
                          ") not applied: " + why);
                 psx_mod_counter_add("content.item.effect_failed", 1);

@@ -18,8 +18,10 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
            pre-fight ones plus the win's STATS_GAINS (the stat effect does nothing in battle).
   set_var  A throwaway pack dw.xvar beside dw.test, its elixir a set_var then a heal of 300: with 32 variables of
            dw.xvar set, the set_var is refused (logged, content.item.effect_failed +1) and the heal still applies (HP
-           +300), the elixir used. Then a token used in the field and one thrown in battle make
-           `content var get dw.test tokens_used` 2.
+           +300), the elixir used. A second throwaway pack dw.xover (loaded after dw.test) overrides the salve's effects
+           with a set_var of over_used: a salve used in the field makes `content var get dw.xover over_used` 1 and
+           leaves dw.test's over_used unset (an override's set_var sets the overriding pack's variable). Then a token
+           used in the field and one thrown in battle make `content var get dw.test tokens_used` 2.
   food     A throwaway pack dw.xbun overrides the bun to use "both". Hungry, energy at the threshold - 1: the snack
            clears the hungry bit and runs setFoodTimer, happiness +5 +5, discipline -1 +1, weight +2, tiredness -5,
            lifetime +1, poopLevel -1, the training boost cancelled, animation 0xB. Full: the snack (refuse_when_full)
@@ -452,8 +454,21 @@ def var_pack(a):
     return src
 
 
+def over_pack(a):
+    """A throwaway pack loaded after dw.test, overrides only: `[override."dw.test:item/salve"] effect = [set_var
+    over_used add 1]`. -> its folder."""
+    src = os.path.join(a.build, "verify_content", "effects_xover_pack")
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(src)
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.xover"\nversion = "1.0.0"\ncontent_system = "1.0"\nload_after = ["dw.test"]\n\n'
+                 '[override."dw.test:item/salve"]\neffect = [{ type = "set_var", name = "over_used", add = 1 }]\n')
+    return src
+
+
 def set_var_mode(a):
-    r = session(a, "set_var", [("token", 3), (ELIXIR, 3)], packs={"dw.xvar": var_pack(a)})
+    r = session(a, "set_var", [("token", 3), (ELIXIR, 3), ("salve", 3)],
+                packs={"dw.xvar": var_pack(a), "dw.xover": over_pack(a)})
     g, f, check = r.g, r.f, r.check
     try:
         got = [var_set(r, "dw.xvar", "v%02d" % i, i) for i in range(32)]
@@ -474,6 +489,12 @@ def set_var_mode(a):
             check(not isinstance(var_get(r, "dw.xvar", "elixirs_used"), int) and f.bag()[31] == 2,
                   "elixirs_used is not set (%r) and the elixir was used (2 left: %d)"
                   % (var_get(r, "dw.xvar", "elixirs_used"), f.bag()[31]))
+        if goto_bag(f):
+            use(r, 2, False)
+            mine, owner = var_get(r, "dw.xover", "over_used"), var_get(r, "dw.test", "over_used")
+            check(mine == 1 and not isinstance(owner, int) and f.bag()[32] == 2,
+                  "dw.xover's override of the salve: dw.xover over_used %r (want 1), dw.test over_used %r (want unset), "
+                  "2 left (%d)" % (mine, owner, f.bag()[32]))
         if goto_bag(f):
             use(r, 0, False)
             check(var_get(r, "dw.test", "tokens_used") == 1, "field: tokens_used %r" % var_get(r, "dw.test", "tokens_used"))

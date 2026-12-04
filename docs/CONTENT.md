@@ -928,7 +928,8 @@ warning says so. Its `food` effects work whatever its sort.
 (Overrides, above).
 - **A pack item's** override applies when the item takes a slot, every field included; an `[[effect]]` list replaces
   the item's whole list. The item the override leaves is checked as one (one `evolve`, only with `use = "field"`, no
-  `food` beside it), and a table that breaks that is refused, with the reason.
+  `food` beside it), and a table that breaks that is refused, with the reason. A `set_var` in an override's
+  `[[effect]]` sets the overriding pack's variable.
 - **A stock item's** override (`stock:item/<name>`) writes `name`, `description`, `price`, `merit_price`, `use`,
   `droppable` and `sort` into the game's table, and the mod report lists `applied: <key>: <fields>`.
   - `use` may only narrow the stock gate: a stock `both` item takes any value, a `field` item `field` or `none`, a
