@@ -1140,7 +1140,9 @@ the repository.
   market's 250-251) is not free: with both on, two rows are left. The row is given when something leads to the screen:
   the host of its `[[entrance]]` loading (before the door is written), or a screen being served whose `[[exit]]` or
   script `warp` names it. It is kept while the game holds it (the screen loaded or loading, the screen before, a warp
-  target, a live warp slot) and freed at the first map load after that; a poop pile left on a freed row goes with it.
+  target, a live warp slot, a screen the loaded screen's script warps to) and freed at the first map load after that; a
+  poop pile left on a freed row goes with it. Both files are read when the row is given (a folder whose `screen.map` or
+  `screen.tfs` can no longer be read is not bound, and says why) and kept for the session.
   No free row is a loud error, `ERROR: map rows exhausted: <key> not bound` (`content.map.rows_exhausted`): the door or
   exit leading there does nothing.
 - **What a row holds.** Its map-table row (the file name `PK<row>`, the TIM counts read from `screen.map`, the sound bank
@@ -1151,7 +1153,9 @@ the repository.
 - **Serving.** The game reads `\MAP\MAP<n>\PK<row>.MAP` and `.TFS`, and gets `screen.map` and `screen.tfs`. Each warp
   slot an `[[exit]]` names leads to its target's row (a pack target bound then); arrival n is where warp slot n's spawn
   puts the player. A slot no exit names, or whose pack target has no row, has no target and its cells are wall. After a
-  battle the game reads the TFS again and gets the folder's again; the 21:9 edges are drawn from the same bytes.
+  battle the game reads the TFS again and gets the folder's again; the 21:9 edges are drawn from the same bytes. A
+  bound screen whose file still cannot be served is a loud error, `ERROR: row <n> (<key>): its .MAP cannot be served`
+  (`content.map.serve_failed`), and the stock village (MAYO03) loads in its place, with no map Digimon.
 - **Checked at load.** A script's pack keys (the items of a `reward`, the screens of a `warp`) must be loaded pack
   content: a key no pack loads, or one naming a refused folder, refuses the screen with `script.txt: unknown key
   '<key>'`, and a door to a refused screen is not added.

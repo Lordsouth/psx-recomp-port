@@ -249,6 +249,9 @@ int ov_read_file(struct CPUState* cpu) {
             return 1;
         }
     } catch (...) {
+        psx_mod_counter_add("content.map.serve_failed", 1);
+        std::printf("dw.content: ERROR: readFile %s: an exception while serving it%c", guest_str(path, 48).c_str(), 10);
+        std::fflush(stdout);
     }
     bool host = false;
     try {

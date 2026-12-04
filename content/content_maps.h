@@ -79,7 +79,11 @@ bool content_maps_stock_hash(int row, uint32_t* out);
  * targetMap -1 and its 110 + slot cells become wall (0x80): a warp cell reads targetMap with no check
  * (src/main/tamer.c:694-698), so -1 there would change map to row 255. getScript(script id) is answered by compiling
  * script.txt with the values bound now (items bound in the item table), every call: values rotate, so an active id is
- * never trusted. Emulation thread, but for dw_content_map_tfs. */
+ * never trusted. A bind reads and checks both files and keeps them for the session, so a bound row's bytes are in
+ * memory whenever asked for. If serving still fails (an exception), the disc's PK<row> path, which does not exist, is
+ * never read: the row becomes the stock MAYO03 for that load (its MAP_ENTRIES row copied, so the TFS comes from the
+ * disc too; the section stops after its music, no cast) with an ERROR line and content.map.serve_failed. Emulation
+ * thread, but for dw_content_map_tfs. */
 struct ContentRegistry;
 struct ContentEntry;
 struct StockCatalog;
@@ -100,5 +104,7 @@ const ContentEntry* content_map_entry(int row);     /* likewise its entry, or nu
 int content_map_bind(const std::string& key, std::string* why);  /* binds (or finds) a pack screen's row; -1 with *why */
 std::string content_map_rows_text();                /* `content map rows`: "row <n> <key|free|reserved> refs <r>" */
 
-/* dw_ws_sliver.c's TFS source: a bound pack row's screen.tfs (1, *size its bytes) or 0. Any thread. */
+/* dw_ws_sliver.c's TFS source: a bound pack row's screen.tfs (1, *size its bytes), 0 for any other row, -1 for a
+ * bound row whose file cannot be copied (ERROR line, content.map.sliver_tfs_failed; the sliver then draws no edges and
+ * reads nothing from the disc). Any thread. */
 extern "C" int dw_content_map_tfs(int32_t row, uint8_t* buf, uint32_t cap, uint32_t* size);

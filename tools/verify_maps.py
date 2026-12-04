@@ -27,6 +27,9 @@ Pack screens on rotating rows (content/content_maps.h); each mode installs its p
                   fails with the ERROR line and content.map.rows_exhausted, the second screen's exit is inert.
   bad_script      dw.test's screen with a script naming an unknown item: the report refuses it and says why, the pack
                   loads without it, the MAYO03 door is not applied.
+  script_warp     screen a's talk says a line and warps to screen b, which no exit names: b's row survives a's
+                  map-load sweep, a's script is served, the line shows and the warp reaches b.
+  vanished        dw.test's screen.tfs deleted after the launch: the bind fails, the door is not added, the log says why.
 
   py -3.12 tools/verify_maps.py entrance_probe --build <abs build-debug> --seed C:/Users/boura/hdb-world --port 7890
 """
@@ -44,7 +47,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from dwgame import kept_state                                        # noqa: E402
 from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
-                         GENERAL_BUFFER, HOUR)
+                         GENERAL_BUFFER, HOUR, CAMERA)
 from verify_content import Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_ASSETS   # noqa: E402
 import newmap_engine as E                                            # noqa: E402
 
@@ -328,8 +331,38 @@ POOL = list(range(239, 247)) + [250, 251, 252]
 MAPHEAD, SECTIONS, MAP_ENTRIES = 0x801B1D30, 0x6680, 0x801292D4      # content_maps.h, docs/GAME.md 4.1
 TEXT_LINES = (0x801BE174, 0x540)                                      # TEXTBOX_LINES_BUFFER
 SCREEN_KEY, TALK = "dw.test:map/screen", "Hello from a file."
-SPEC = os.path.join(ROOT, "build-debug", "newmap", "spec.json")       # the glade's geometry (tools/gen_newmap.py)
+CENTRE_NCC = 0.5      # the 4:3 view's middle against the backdrop under the live camera; figures stand in it
 TALK_SCRIPT = 'section arrival\nend\n\nsection talk 5\nsay "%s"\nbattle\nend\n' % TALK
+
+
+def glade_spec(a):
+    """The glade's geometry, written by tools/gen_newmap.py into the build: spawn, meadow, boss, backdrop image."""
+    return json.load(open(os.path.join(a.build, "newmap", "spec.json")))
+
+
+def centre_backdrop(r, spec, tag):
+    """verify_newmap.py fight's measure: screenshot `tag`, the 4:3 view's middle (rows 90-200, columns 40-280, clear of
+    the clock and the bars) against the backdrop image under the live camera, best NCC over +-3 px. (NCC, brightness)."""
+    import numpy as np
+    from PIL import Image
+    path = r.shot(tag)
+    cx, cy = struct.unpack("<2h", r.g.d.read(CAMERA, 4))
+    img = Image.open(path).convert("L")
+    img = np.asarray(img.resize((round(img.width * 240 / img.height), 240), Image.BOX), float)
+    sx = (img.shape[1] - 320) // 2                          # the 4:3 view sits in the middle of a 21:9 shot
+    win = img[90:200, sx + 40:sx + 280]
+    ref = np.asarray(Image.open(spec["backdrop"]).convert("L"), float)
+    best = -1.0
+    for dy in range(-3, 4):
+        for dx in range(-3, 4):
+            b = ref[cy + 90 + dy:cy + 200 + dy, cx + 40 + dx:cx + 280 + dx]
+            if b.shape != win.shape:
+                continue
+            aa, bb = win - win.mean(), b - b.mean()
+            best = max(best, float((aa * bb).sum() / (np.sqrt((aa * aa).sum() * (bb * bb).sum()) or 1)))
+    print("MEASURE %s: camera (%d,%d), centre backdrop NCC %.3f, brightness %.0f" % (tag, cx, cy, best, win.mean()),
+          flush=True)
+    return best, float(win.mean())
 
 
 def pack_copy(tmp, script=None):
@@ -400,7 +433,7 @@ def maphead_writes(g, v):
 
 
 def serve(a):
-    spec = json.load(open(SPEC))
+    spec = glade_spec(a)
     boss, meadow, spawn = spec["boss"]["at"], [tuple(t) for t in spec["meadow"]], spec["spawn"]
     tmp = tempfile.mkdtemp()
     cleanup = install_packs(a, {"dw.test": pack_copy(tmp, TALK_SCRIPT)})
@@ -441,6 +474,7 @@ def serve(a):
             check(g.d.read(MAP_ENTRIES + 16 * v, 6) == b"PK%d\0" % v, "MAP_ENTRIES row %d names PK%d" % (v, v))
             g.advance(60)
             f.slivers("wide_arrival", spec["backdrop"], "on arrival")
+            before = centre_backdrop(r, spec, "centre_before")
             vec = f.calibrate()
             g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
             f.open_talk(vec, boss, meadow[1])
@@ -461,6 +495,11 @@ def serve(a):
             check(counter(r, "content.serve.map_tfs") > n_tfs, "the TFS was served again after the battle (%d -> %d)"
                   % (n_tfs, counter(r, "content.serve.map_tfs")))
             tfs_resident(r, "after the battle")
+            after = centre_backdrop(r, spec, "centre_after")
+            check(before[0] >= CENTRE_NCC and after[0] >= CENTRE_NCC and before[1] > 20
+                  and 0.5 <= after[1] / before[1] <= 2.0,
+                  "the centre backdrop matches the backdrop before and after the battle: NCC %.3f -> %.3f, brightness "
+                  "%.0f -> %.0f" % (before[0], after[0], before[1], after[1]))
             f.slivers("wide_after_battle", spec["backdrop"], "after the battle")
             section_ok(r, v, "after the battle")
             for leg in (meadow[1], (spawn[0], spawn[2])):
@@ -516,7 +555,7 @@ def walk_south(r, v, vec, spawn, strip_z, seconds=6):
 
 
 def rows_exhausted(a):
-    spec = json.load(open(SPEC))
+    spec = glade_spec(a)
     spawn, strip_z = spec["spawn"], spec["strip_z"]
     tmp = tempfile.mkdtemp()
     cleanup = install_packs(a, {"x": chain_pack(tmp)})
@@ -571,6 +610,104 @@ def rows_exhausted(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def warp_pack(tmp):
+    """Pack x: screen a (the door on MAYO03 slot 4, its exit back to MAYO03) whose talk says a line and then warps to
+    screen b, which no exit names; b's exit leads back to MAYO03."""
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    door = good[good.index("# A door added"):good.index("# A card")]
+    dest = os.path.join(tmp, "x")
+    os.makedirs(dest)
+    with open(os.path.join(dest, "pack.toml"), "w", newline="\n") as fh:
+        fh.write('format = 1\nid = "x"\nname = "Warp"\nversion = "1.0.0"\nauthor = "test"\ncontent_system = "1.0"\n'
+                 'load_after = []\n')
+    for name, text, script in (
+            ("a", good, 'section arrival\nend\n\nsection talk 5\nsay "%s"\nwarp x:map/b start\nend\n' % TALK),
+            ("b", good.replace(door, ""), "section arrival\nend\n")):
+        d = os.path.join(dest, "maps", name)
+        os.makedirs(d)
+        with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
+            fh.write(script)
+    return dest
+
+
+def script_warp(a):
+    spec = glade_spec(a)
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"x": warp_pack(tmp)})
+    try:
+        r = Run(a, "maps_script_warp", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "script_warp")
+            f.enter()
+            g.warp(HOST, SLOT)
+            va = row_of(map_rows(r), "x:map/a")
+            if not check(va in POOL and walk_in(r, "into a", target=va), "walked into screen a (row %s)" % va):
+                return finish(r, "script_warp")
+            g.advance(20)
+            rows = map_rows(r)
+            vb = row_of(rows, "x:map/b")
+            check(vb in POOL and rows[vb][1] >= 1, "a's script warp holds b on row %s past a's map-load sweep (%s)"
+                  % (vb, rows.get(vb)))
+            check(counter(r, "content.map.script_failed") == 0 and counter(r, "content.serve.map_script") >= 1,
+                  "a's script was compiled and served (script_failed %d)" % counter(r, "content.map.script_failed"))
+            vec = f.calibrate()
+            g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+            f.open_talk(vec, spec["boss"]["at"], tuple(spec["meadow"][1]))
+            g.advance(30)
+            at = g.d.read(*TEXT_LINES).find(E.dialog_text([TALK]))
+            check(at >= 0, "a's talk line is in the text box (at byte %d)" % at)
+            end = time.time() + 40
+            while time.time() < end and not (f.screen() == vb and g.tamer_state == 0):
+                g.route("4:cross,20:none")
+            check(f.screen() == vb, "the talk's warp took the tamer to b (row %d, b on %s)" % (f.screen(), vb))
+            r.shot("on_b")
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "script_warp")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def vanished(a):
+    """dw.test's screen with its screen.tfs deleted from the installed folder after the launch, before anything bound
+    it: the MAYO03 load cannot bind it (both files are read at the bind), so the door is not added and nothing asks the
+    disc for PK<row>."""
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": pack_copy(tmp)})
+    try:
+        r = Run(a, "maps_vanished", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "vanished")
+            gone = os.path.join(a.build, "mods", "packs", "dw.test", "maps", "screen", "screen.tfs")
+            os.remove(gone)
+            check(not os.path.exists(gone), "the installed screen.tfs is deleted after the launch")
+            f.enter()
+            g.warp(HOST, SLOT)
+            check(counter(r, "content.map.entrance_applied") == 0, "the door was not applied")
+            f6 = slot_fields(g)
+            check(f6[4] == -1 and f6[5] == -1 and cells(g) == STOCK_CELLS, "MAYO03 slot %d is empty and its cells stock "
+                  "(%s)" % (SLOT, f6))
+            check(row_of(map_rows(r), SCREEN_KEY) is None, "no row holds the screen")
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            line = re.search(r".*not applied: .*screen\.tfs cannot be read.*", log)
+            check(line is not None and counter(r, "content.map.entrance_refused") >= 1,
+                  "the refusal is counted and the log says why (%s)" % (line.group(0) if line else None))
+            check(counter(r, "content.map.serve_failed") == 0, "nothing was served in its place (no PK read)")
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "vanished")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def bad_script(a):
     tmp = tempfile.mkdtemp()
     script = 'section arrival\nend\n\nsection talk 5\nreward flag 630 items dw.test:item/nothing 1 money 100\nend\n'
@@ -604,7 +741,8 @@ def bad_script(a):
 
 
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
-         "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script}
+         "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
+         "vanished": vanished}
 
 
 def main():

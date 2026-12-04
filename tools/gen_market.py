@@ -922,6 +922,8 @@ def main():
     placed = mh_sections(SECTION_BASE)
     sections = b"".join(s for _, s in placed)
     assert SECTION_BASE + len(sections) <= TABLE_END and TABLE_END - 1 <= 0xFFFF, "the sections must fit before entry 512"
+    assert SECTION_BASE + len(sections) <= 0x6680, "the sections must end before dw.content's pack screen sections " \
+        "(MAPHEAD 0x6680, content/content_maps.cpp SECTIONS)"
     entries = struct.unpack_from("<512I", dg)
     assert not [k for k in range(FIRST_UNREAD_ID, 512) if 0 < entries[k] <= len(dg)], "a table entry >= 227 is a real offset"
     tail = dg[SECTION_BASE - TABLE_AT:][:len(sections)]

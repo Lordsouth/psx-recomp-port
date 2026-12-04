@@ -217,7 +217,8 @@ static int dw_tfs_read_served(const char* name, uint8_t* buf, uint32_t cap, uint
 }
 
 /* The third source: a pack screen on a rotating row (content/content_maps.h)
- * is its folder's screen.tfs, the bytes dw.content's readFile serves. */
+ * is its folder's screen.tfs, the bytes dw.content's readFile serves: 1
+ * copied, 0 not a bound pack row, -1 a bound one that cannot be (said loudly). */
 int dw_content_map_tfs(int32_t row, uint8_t* buf, uint32_t cap, uint32_t* size);
 
 /* buildMapPath (map.c:4101): \MAP\MAP<id/15+1>\<filename><ext>. The name is
@@ -231,8 +232,11 @@ static int dw_tfs_read(int32_t map, uint8_t* buf, uint32_t cap, uint32_t* size) 
     *size = 0;
     if (map < 0 || map >= DW_MAP_ENTRY_COUNT)
         return 0;
-    if (dw_content_map_tfs(map, buf, cap, size) && *size >= 8)
+    i = dw_content_map_tfs(map, buf, cap, size);
+    if (i > 0 && *size >= 8)
         return 1;
+    if (i < 0)                            /* a bound pack row: never its disc path */
+        return 0;
     for (i = 0; i < DW_MAP_NAME_MAX; i++) {
         name[i] = (char)psx_mod_read_byte(DW_MAP_ENTRIES +
                                           (uint32_t)map * DW_MAP_ENTRY_BYTES +
@@ -254,13 +258,13 @@ static void dw_bank_rotate(int32_t map, int served);
 
 static void dw_tfs_load(int32_t map) {
     uint32_t size;
-    int served;
+    int served, got;
 
     dw_tfs_invalidate();
     dw_tfs_tried = 1;
-    served = map >= 0 && map < DW_MAP_ENTRY_COUNT &&
-             dw_content_map_tfs(map, dw_tfs, sizeof dw_tfs, &size) && size >= 8;
-    if (!served && !dw_tfs_read(map, dw_tfs, sizeof dw_tfs, &size))
+    got = map >= 0 && map < DW_MAP_ENTRY_COUNT ? dw_content_map_tfs(map, dw_tfs, sizeof dw_tfs, &size) : 0;
+    served = got > 0 && size >= 8;
+    if (got < 0 || (!served && !dw_tfs_read(map, dw_tfs, sizeof dw_tfs, &size)))
         return;
     dw_tfs_size = size;
     dw_tfs_map = map;

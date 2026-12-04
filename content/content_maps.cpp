@@ -251,6 +251,11 @@ bool fill_row(uint32_t v, const ContentEntry& e, std::string* why) {
     if (!file_bytes(content_map_files(e).map_path, &b)) return *why = e.key + ": screen.map cannot be read", false;
     if (!(bad = content_map_shape(b.data(), b.size(), &shape)).empty())
         return *why = e.key + ": screen.map is not a built MAP: " + bad, false;
+    /* Both files are read now and kept (file_bytes): a bound row's are in memory whenever the game asks for them. */
+    std::vector<uint8_t> t;
+    if (!file_bytes(content_map_files(e).tfs_path, &t)) return *why = e.key + ": screen.tfs cannot be read", false;
+    if (!(bad = content_tfs_problem(t.data(), t.size(), shape.tiles)).empty())
+        return *why = e.key + ": screen.tfs is not its MAP's built TFS: " + bad, false;
     if (psx_mod_read_half(MAPHEAD + 2 + 4 * v) != v)
         return *why = "MAPHEAD's section table has no entry for row " + std::to_string(v) + " where the stock one is", false;
     const ContentValue& d = e.data;
@@ -271,7 +276,7 @@ bool fill_row(uint32_t v, const ContentEntry& e, std::string* why) {
     const uint32_t at = SECTIONS + SECTION_MAX * pool_index(v);
     for (size_t i = 0; i < s.size(); ++i) psx_mod_write_byte(MAPHEAD + at + (uint32_t)i, s[i]);
     psx_mod_write_half(MAPHEAD + 4 + 4 * v, (uint16_t)at);
-    const uint32_t row = 0x801292D4u + 16 * v;  /* MAP_ENTRIES (GAME.md 3.1) */
+    const uint32_t row = MAP_ENTRIES + 16 * v;  /* GAME.md 3.1 */
     const std::string name = "PK" + std::to_string(v);
     for (uint32_t i = 0; i < 10; ++i) psx_mod_write_byte(row + i, i < name.size() ? (uint8_t)name[i] : 0);
     const ContentValue* tod = get(d, "time_of_day");
@@ -298,6 +303,14 @@ void scan_rows(void (*add)(uint32_t, const char*, bool)) {
     for (uint32_t k = 0; k < 10; ++k) {
         const int16_t t = (int16_t)psx_mod_read_half(MAP_WARPS + 0x50 + 2 * k);
         if (t >= 0) hold((uint32_t)t, "a warp of the screen loading (MAP_WARPS)");
+    }
+    /* The pack screens the loading screen's script warps to: bound when its MAP was served, compiled by getScript
+     * after this sweep (src/main/script_interp.c:2701) and at every talk while it stays. */
+    const ContentEntry* here = slot_entry(g_pool, psx_mod_read_half(CURRENT_SCREEN_ID));
+    const uint32_t i = here ? entry_index(here->key) : 0;
+    for (const std::string& k : i ? g_warp_keys[i - 1] : std::vector<std::string>{}) {
+        const int r = slot_of(g_pool, entry_index(k));
+        if (r >= 0) hold((uint32_t)r, "a warp of the loading screen's script");
     }
 }
 
@@ -366,19 +379,13 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
     return 1;
 } catch (...) {
     if (row_of_script((uint16_t)cpu->gpr[4]) < 0) return 0;
+    psx_mod_counter_add("content.map.script_failed", 1);
+    loud("ERROR: script " + std::to_string((uint16_t)cpu->gpr[4]) + ": an exception while compiling it; an empty "
+         "script is served");
     serve_script_bytes(cpu, (uint16_t)cpu->gpr[4], nullptr);
     return 1;
 }
 
-std::string guest_path(uint32_t at) {
-    std::string s;
-    for (uint32_t i = 0; i < 48; ++i) {
-        const char c = (char)psx_mod_read_byte(at + i);
-        if (!c) break;
-        s += c;
-    }
-    return s;
-}
 }  // namespace
 
 void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg, std::vector<std::string>* log) {
@@ -449,8 +456,8 @@ std::string content_maps_fill() {
     std::string reserved;
     uint32_t free = 0;
     for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) {
-        const uint32_t row = 0x801292D4u + 16 * v;
-        bool zero = true, ours = guest_path(row) == "PK" + std::to_string(v);
+        const uint32_t row = MAP_ENTRIES + 16 * v;
+        bool zero = true, ours = guest_str(row, 10) == "PK" + std::to_string(v);
         for (uint32_t i = 0; i < 16; ++i) zero = zero && !psx_mod_read_byte(row + i);
         if (ours)
             for (uint32_t i = 0; i < 16; ++i) psx_mod_write_byte(row + i, 0);
@@ -471,7 +478,7 @@ std::vector<std::string> content_maps_map_loaded() {
     std::vector<std::string> lines = slot_sweep(g_pool);
     for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) {
         if (!before[v - FIRST] || psx_mod_read_word(slot_row_at(v))) continue;
-        for (uint32_t i = 0; i < 16; ++i) psx_mod_write_byte(0x801292D4u + 16 * v + i, 0);  /* freed: the row is empty */
+        for (uint32_t i = 0; i < 16; ++i) psx_mod_write_byte(MAP_ENTRIES + 16 * v + i, 0);  /* freed: the row is empty */
         for (uint32_t i = 0; i < 100; ++i)
             if (psx_mod_read_byte(WORLD_POOP + 4 * i) == v) psx_mod_write_word(WORLD_POOP + 4 * i, POOP_FREE);
     }
@@ -524,9 +531,33 @@ std::string content_map_rows_text() {
     return out;
 }
 
-bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out) try {
+namespace {
+/* A bound row whose files cannot be served (content_maps.h, SERVING): never the disc's PK<row> path, which does not
+ * exist and which loadMap cannot fail. The row becomes the stock MAYO03 for this load: its MAP_ENTRIES row is copied
+ * (file name, TIM counts, flags: readMapTFS then reads MAYO03.TFS from the disc), the row's section stops after its
+ * music (no cast placed: its records are not this file's), and MAYO03's disc file is served. */
+bool serve_bound(const ContentEntry& entry, const std::string& ext, std::vector<uint8_t>* out, std::string* why);
+bool serve_failed(int row, const std::string& ext, const std::string& why, std::vector<uint8_t>* out) {
+    psx_mod_counter_add("content.map.serve_failed", 1);
+    loud("ERROR: row " + std::to_string(row) + " (" + content_map_key(row) + "): its " + ext + " cannot be served: " +
+         why + "; the stock MAYO03 loads in its place");
+    for (uint32_t i = 0; i < 16; ++i)
+        psx_mod_write_byte(MAP_ENTRIES + 16 * (uint32_t)row + i, psx_mod_read_byte(MAP_ENTRIES + 16 * 2 + i));
+    const uint32_t sec = MAPHEAD + SECTIONS + SECTION_MAX * pool_index((uint32_t)row);
+    psx_mod_write_byte(sec + 12, 0xFE);  /* after FB, the pstat and SET_BGM (fill_row) */
+    psx_mod_write_byte(sec + 13, 0x00);
+    const std::string path = "\\MAP\\MAP1\\MAYO03" + ext;
+    uint32_t size = 0;
+    out->clear();
+    if (!psx_mod_read_disc_file(path.c_str(), nullptr, 0, &size) || !size) return false;
+    out->resize(size);
+    return psx_mod_read_disc_file(path.c_str(), out->data(), size, &size);
+}
+}  // namespace
+
+bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out) {
     if (!g_filled) return false;
-    const std::string p = guest_path(path_ptr);
+    const std::string p = guest_str(path_ptr, 48);
     /* \MAP\MAP<row/15+1>\PK<row>.MAP or .TFS (buildMapPath, src/main/map.c:4101) */
     const size_t pk = p.rfind("\\PK");
     if (pk == std::string::npos || p.size() < pk + 8 || p.compare(0, 8, "\\MAP\\MAP")) return false;
@@ -534,11 +565,32 @@ bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out) try {
     const int row = std::atoi(p.c_str() + pk + 3);
     const ContentEntry* e = content_map_entry(row);
     if (!e || p != "\\MAP\\MAP" + std::to_string(row / 15 + 1) + "\\PK" + std::to_string(row) + ext) return false;
+    if (ext != ".MAP" && ext != ".TFS") return false;
+    std::string why;
+    try {
+        if (serve_bound(*e, ext, out, &why)) return true;
+    } catch (const std::exception& x) {
+        why = std::string("an exception: ") + x.what();
+    } catch (...) {
+        why = "an exception";
+    }
+    try {
+        if (serve_failed(row, ext, why, out)) return true;
+        loud("ERROR: row " + std::to_string(row) + ": MAYO03" + ext + " could not be read from the disc either");
+    } catch (...) {
+    }
+    return false;
+}
+
+namespace {
+bool serve_bound(const ContentEntry& entry, const std::string& ext, std::vector<uint8_t>* out, std::string* why) {
+    const ContentEntry* e = &entry;
     const MapFiles f = content_map_files(*e);
-    if (ext == ".TFS") return file_bytes(f.tfs_path, out);
-    if (ext != ".MAP" || !file_bytes(f.map_path, out)) return false;
+    if (ext == ".TFS")
+        return file_bytes(f.tfs_path, out) || (*why = f.tfs_path + " cannot be read", false);
+    if (!file_bytes(f.map_path, out)) return *why = f.map_path + " cannot be read", false;
     MapShape shape;
-    if (!content_map_shape(out->data(), out->size(), &shape).empty()) return false;
+    if (!(*why = content_map_shape(out->data(), out->size(), &shape)).empty()) return *why = "not a built MAP: " + *why, false;
     uint8_t* b = out->data();
     const auto put = [&](uint32_t field, uint32_t slot, int v) {  /* MapWarps field k of slot n (GAME.md 3.7) */
         b[shape.entities + field * 0x14 + slot * 2] = (uint8_t)v;
@@ -570,19 +622,27 @@ bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out) try {
             if (b[shape.collision + c] == 110 + slot) b[shape.collision + c] = 0x80;
     }
     return true;
-} catch (...) {
-    return false;
 }
+}  // namespace
 
 extern "C" int dw_content_map_tfs(int32_t row, uint8_t* buf, uint32_t cap, uint32_t* size) try {
     const ContentEntry* e = content_map_entry(row);
+    if (!e) return 0;
     std::vector<uint8_t> b;
-    if (!e || !file_bytes(content_map_files(*e).tfs_path, &b) || b.size() > cap) return 0;
+    const char* bad = !file_bytes(content_map_files(*e).tfs_path, &b) ? "cannot be read"
+                      : b.size() > cap                                ? "is larger than the 21:9 edges' copy"
+                                                                      : nullptr;
+    if (bad) {
+        psx_mod_counter_add("content.map.sliver_tfs_failed", 1);
+        loud("ERROR: row " + std::to_string(row) + " (" + e->key + "): its screen.tfs " + bad + "; no 21:9 edges");
+        return -1;
+    }
     std::copy(b.begin(), b.end(), buf);
     *size = (uint32_t)b.size();
     return 1;
 } catch (...) {
-    return 0;
+    psx_mod_counter_add("content.map.sliver_tfs_failed", 1);
+    return -1;
 }
 
 PSX_MOD_CONSTRUCTOR(content_maps_register) {
