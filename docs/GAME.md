@@ -227,6 +227,24 @@ Continue is the same path with exit 9 (`src/main/map.c:3937`), then saved positi
 (`src/main/main.c:3463-3466,3802-3803`). No script op reads `CURRENT_EXIT`, so an arrival section cannot branch on it.
 New game runs section 0xCC with exit 9 (`src/main/main.c:3455`).
 
+**The MAP read, and where a door can be added at run time.** `loadMap` has one caller, op `FB`, which passes
+`CURRENT_SCREEN_ID` (0x80134FFE, u16; `src/main/script_interp.c:2844-2853`), so at the read that is the row being
+loaded. `TARGET_MAP` is not: only a warp cell writes it (`src/main/tamer.c:695`), so a script warp or CONTINUE loads a
+row it does not name [code]; after CONTINUE onto MAYO03 it read 0 [run 2026-12-04: `tools/verify_maps.py
+entrance_skip`, port 7898]. The MAP is the only file read before `loadMapEntities` places the warps and the tamer, so a
+wrap on `readFile` that lets the original read and then writes a warp slot and its cells into `GENERAL_BUFFER` is in
+time for both: arriving by that slot the tamer stands at its new spawn, and its cells warp. A blocking `readFile` runs
+inside an override's `func_override_call_original` without trouble [run 2026-12-04: `tools/verify_maps.py
+entrance_probe`, port 7892, MAYO03 slot 4 written at run time]. `SKIP_MAP_FILE_READ` (0x80134DA0), the only way
+`loadMap` skips the read, is never set nonzero: the decomp has no writer but its two clears
+(`src/main/map.c:3943,4097`), and the two lists naming it at `src/main/map.c:2850,2901` are `map_sbss_order`, a
+static array that only orders `.sbss` [code]. A write trace over it saw the clear at the end of every map load and
+no other value, across warps, a Goburimon beaten on MAYO03 (trigger 246 set, so its MAPHEAD section places them),
+Save Anywhere and CONTINUE [run 2026-12-04: `verify_maps.py entrance_skip`, port 7898]. So every map load reads its
+MAP. A battle overwrites `GENERAL_BUFFER` (2.4) but re-reads only the TFS; the warps and collision it does not rebuild
+live in `MAP_WARPS` and `MAP_COLLISION_DATA`, which keep the written door [same run]. The buffer's MAP bytes do not
+survive the battle and nothing needs them.
+
 **The first partner.** `newGameScene` runs `newGameStateMachine` every frame (`src/main/main.c:3727-3770`,
 `src/shop/script_menu.c:1144-1260`). Its two selections are `showNewGameSelection` (`showMapheadSelection` with 2
 options: `SCRIPT_TEXTBOX_MODE` 2, `SCRIPT_NEXT_STATE_2` 4 for the first and 8 for the second); the answer is the next

@@ -29,6 +29,7 @@
 #include "content/content_finisher.h"
 #include "content/content_icons.h"
 #include "content/content_items.h"
+#include "content/content_maps.h"
 #include "content/content_registry.h"
 #include "content/content_saves.h"
 #include "content/content_slots.h"
@@ -1136,6 +1137,48 @@ std::mutex g_slot_mu;
 std::vector<std::string> g_slot_queue;
 std::string g_slot_log;
 
+#ifdef DW_TEST_HOOKS
+/* `content map entrance <host row> <slot> <row,col;row,col...> <target row> <target exit> [<back x> <back z>
+ * <facing>] [hash=<hex>]` (test builds): one more entrance (content_maps.h) with stock rows on both sides, guarded by
+ * the host file's stock hash read from the disc now, or by the hash given. Emulation thread (the disc read). */
+std::vector<MapEntrance> g_test_entrances;
+
+std::string map_entrance_test(const std::string& args) try {
+    std::istringstream in(args);
+    MapEntrance e{};
+    std::string cells, tok;
+    int bx = 0, bz = 0, facing = 0;
+    if (!(in >> e.host_row >> e.slot >> cells >> e.target_row >> e.target_exit)) return " refused: usage";
+    bool hashed = false;
+    std::vector<std::string> rest;
+    while (in >> tok) rest.push_back(tok);
+    if (!rest.empty() && !rest.back().compare(0, 5, "hash=")) {
+        e.host_hash = (uint32_t)std::stoul(rest.back().substr(5), nullptr, 16);
+        hashed = true;
+        rest.pop_back();
+    }
+    if (rest.size() == 3) bx = std::stoi(rest[0]), bz = std::stoi(rest[1]), facing = std::stoi(rest[2]);
+    else if (!rest.empty()) return " refused: usage";
+    for (size_t at = 0; at < cells.size();) {
+        const size_t semi = std::min(cells.find(';', at), cells.size()), comma = cells.find(',', at);
+        if (comma == std::string::npos || comma > semi) return " refused: cells are row,col;row,col...";
+        e.cells.emplace_back(std::stoi(cells.substr(at, comma - at)),
+                             std::stoi(cells.substr(comma + 1, semi - comma - 1)));
+        at = semi + 1;
+    }
+    e.back_x = (int16_t)bx, e.back_y = 0, e.back_z = (int16_t)bz, e.back_facing = (int16_t)facing;
+    e.key = "test:entrance/" + std::to_string(e.host_row) + "." + std::to_string(e.slot);
+    if (!hashed && !content_maps_stock_hash(e.host_row, &e.host_hash)) return " refused: the host's MAP cannot be read";
+    g_test_entrances.push_back(e);
+    content_maps_set_entrances(g_test_entrances);
+    char b[32];
+    std::snprintf(b, sizeof b, " ok hash %08x", e.host_hash);
+    return b;
+} catch (...) {
+    return " refused: usage";
+}
+#endif
+
 void slot_queue_run() {
     std::vector<std::string> q;
     {
@@ -1202,6 +1245,10 @@ void slot_queue_run() {
         }
         if (!key.compare(0, 10, "item icon ")) {  /* "item icon <key|stock>" (test builds) */
             out += key + content_items_icon_test(key.substr(10)) + "\n";
+            continue;
+        }
+        if (!key.compare(0, 13, "map entrance ")) {  /* the `content map entrance` verb (test builds) */
+            out += key + map_entrance_test(key.substr(13)) + "\n";
             continue;
         }
 #endif
@@ -1599,8 +1646,8 @@ std::string var_command(std::istringstream& in) {
 }
 
 /* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>], slot ..., var ...,
- * save log [from], save flags [set]; in test builds also move test add, select test, item give, item icon and shop key. Replies are cut to
- * the harness's 1 KiB, so long texts page by byte offset. */
+ * save log [from], save flags [set]; in test builds also move test add, select test, item give, item icon, map
+ * entrance and shop key. Replies are cut to the harness's 1 KiB, so long texts page by byte offset. */
 int content_command(const char* args, char* reply, int cap) {
     try {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -1656,6 +1703,20 @@ int content_command(const char* args, char* reply, int cap) {
             }
             std::lock_guard<std::mutex> slot_lock(g_slot_mu);
             g_slot_queue.push_back(icon ? "item icon " + key : "item give " + key + " " + n);
+            std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
+            return 0;
+        }
+        if (verb == "map") {  /* `map entrance ...` (test builds only): queued like a bind, logged likewise */
+            std::string what, rest;
+            in >> what;
+            std::getline(in >> std::ws, rest);
+            if (what != "entrance" || rest.empty()) {
+                std::snprintf(reply, (size_t)cap, "usage: map entrance <host row> <slot> <row,col;...> <target row> "
+                              "<target exit> [<back x> <back z> <facing>] [hash=<hex>]\n");
+                return 0;
+            }
+            std::lock_guard<std::mutex> slot_lock(g_slot_mu);
+            g_slot_queue.push_back("map entrance " + rest);
             std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
             return 0;
         }
@@ -1741,7 +1802,7 @@ int content_command(const char* args, char* reply, int cap) {
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
                   "save converted"
 #ifdef DW_TEST_HOOKS
-                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key (test builds)"
+                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map entrance ... (test builds)"
 #endif
                   "\n";
         }

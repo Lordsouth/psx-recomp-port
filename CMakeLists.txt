@@ -51,6 +51,7 @@ set(_dw_codegen_setup
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_chart.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_moves.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_assets.cpp"
+                          "${CMAKE_CURRENT_SOURCE_DIR}/content/content_maps.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_chart.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_finisher.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_voice.cpp"
