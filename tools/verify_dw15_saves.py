@@ -67,28 +67,41 @@ def converted(r, timeout=60):
     raise RuntimeError("the conversion never ran: %r" % got)
 
 
+LOAD_CURSOR = 0x801316B8 + 7 * 16  # MENU_HIGHLIGHTS[7], the load screen's cursor: slot = pos (+0) + scroll (+3)
+MEMORY_CARD_SLOT = 0x8013503C  # the slot the load screen's X picked (main_menu.c case 0x17)
+
+
 def continue_slot(r, slot, enter=True):
-    """Title -> CONTINUE -> the load screen (menu 0x17) -> Down `slot` times -> X, as Field.enter. enter=False: until
-    the load screen has been left once (a refusal returns to it); -> whether the world was entered."""
+    """Title -> CONTINUE -> the load screen (menu 0x17) -> Down until its cursor is on `slot` -> X, as Field.enter.
+    enter=False: until the save log says the slot was refused; -> whether the world was entered."""
     g, f = r.g, r.f
     free = lambda: (g.partner_type and g.tamer_state == 0 and f.gstate() == 0 and f.screen() != 238
                     and f.i32(IS_SCRIPT_PAUSED) == 1)
+    on = lambda: (lambda b: struct.unpack("<b", b[0:1])[0] + struct.unpack("<b", b[3:4])[0])(g.d.read(LOAD_CURSOR, 4))
     for _ in range(12):
         g.route("6:start,150:none")
     g.advance(120)
     g.route("6:down,90:none")
-    moved, picked = False, False
+    picked = False
     for i in range(600):
-        if f.i32(CURRENT_MENU) == 0x17:
-            if picked and not enter:
-                return False
-            if not moved:
-                g.advance(30)
-                for _ in range(slot):
-                    g.route("6:down,20:none")
-                moved = True
+        menu = f.i32(CURRENT_MENU)
+        if not picked and menu == 0x16:  # the slots are being read: an X now would land on the load screen unseen
+            g.advance(5)
+            continue
+        if menu == 0x18 and f.i32(MEMORY_CARD_SLOT) != slot:  # the confirm prompt for the wrong slot: never load it
+            raise RuntimeError("the load screen picked slot %d, not %d" % (f.i32(MEMORY_CARD_SLOT), slot))
+        if not picked and menu == 0x17:
+            g.advance(30)
+            for _ in range(8):  # a Down pressed while the screen settles is dropped: until the cursor is on the slot
+                if on() == slot:
+                    break
+                g.route("6:down,20:none")
+            if on() != slot:
+                raise RuntimeError("the load screen's cursor never reached slot %d (%d)" % (slot, on()))
             picked = True
-        g.route("6:cross,30:none")
+        if picked and not enter and "refused slot %d" % slot in save_log(r):
+            return False
+        g.route("6:cross,30:none" if picked else "2:cross,30:none")  # a short press: never held into the next screen
         if free() and i % 5 == 0:
             g.advance(120)
             if free():
