@@ -4,10 +4,12 @@
  * but for content_items_activate (the main thread, at activation).
  *
  * Pack items take rotating slots (content_slots.h): a second SlotTable, "item", over values 128-254, bound when the
- * game needs one (the give verb, a save's restore) and freed at the map-load sweep once nothing names it. The
- * places that name an item are the bag, the item in hand, dropped items, chests, and the shop and Item Keeper menus
- * (docs/GAME.md 17.6). Overrides keep a pack item out of stock paths that would misuse it: handleDoubleFloppy, every
- * slot row's handler, claims every call with an id >= 128 and runs its effects (content_effects_run);
+ * game needs one (the give verb, a save's restore, a Digimon's drop_item at its fill) and freed at the map-load sweep
+ * once nothing names it. The places that name an item are the bag, the item in hand, dropped items, chests, the shop
+ * and Item Keeper menus (docs/GAME.md 17.6) and the dropItem of every stock Digimon row and of each bound Digimon
+ * slot's row (so a stock override's pack drop pins its value for the session). Overrides keep a pack item out of stock
+ * paths that would misuse it: handleDoubleFloppy, every slot row's handler, claims every call with an id >= 128 and
+ * runs its effects (content_effects_run);
  * itemKeeperFillItemList's wrap takes the move flag off every bag entry >= 128, so the Item Keeper cannot write one into
  * his 128 counters; partnerWillRefuseItem's wrap adds the pack refusal rule (content_items_refuse). */
 #pragma once
@@ -65,6 +67,25 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
  * cannot be bound (an ERROR naming the item and the target). Only an accepted evolve target is bound, here, so the
  * handler's bind right after gives the same value. An unbound value is never refused. */
 bool content_items_refuse(uint8_t v, std::string* why);
+
+/* The stock shops (docs/CONTENT.md's shop keys; recon acquire-recon.md 1.5): the key of the shop a buy list opens on
+ * map row `row` (CURRENT_SCREEN_ID) with pstat 24 = pstat24 (ROOM07's stall; -1 unknown), or "" for none: row 131
+ * stock:shop/market_manager, rows 180-203 betamon, 216 item_shop, 217 the stall by pstat 24 0-3 (secret_numemon,
+ * secret_mojyamon, secret_mamemon, secret_devimon). Any other row (the developer menu's shop on 204 and 218) has none.
+ * Test builds print it for the live row and pstat 24 with `content shop key` ("none" for "").
+ *
+ * Two call-original wraps list pack items: dw.content:shop_buy on shopFillBuyItemList appends, after the stock rows,
+ * every pack item whose sold_at names the open shop's key, and dw.content:shop_merit on shopFillMeritItemList every pack
+ * item with a merit_price; in key order, each bound as it is listed, flagged by the stock rule (a merit row 0 also when
+ * a stack of it holds 99), at most 128 rows. A bind that fails skips its row with "shop <key>: <item> not listed:
+ * <why>" ("merit shop: ..."); an unbought listed value is freed at the next sweep, a bought stack is a bag reference. */
+std::string content_shop_key(uint16_t row, int pstat24);
+/* The open shop's key read from the live game (CURRENT_SCREEN_ID and pstat 24 of the ScriptState): what the shop wraps
+ * use, and the test builds' `content shop key` verb. */
+std::string content_shop_key_now();
+
+/* ScriptState* (0x80134FB8) and where its pstats start (smth[212], cards[33], triggers[100]: include/dw/script.h:158-164). */
+constexpr uint32_t SCRIPT_STATE_PTR = 0x80134FB8u, PSTATS = 212 + 33 + 100;
 
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */
 int content_items_bind(const std::string& key, std::string* why);

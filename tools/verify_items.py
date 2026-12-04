@@ -40,6 +40,25 @@
   sell         Sold at the shop: listed at 50, the purse gains 50, triggers 0x180-0x27F unchanged, freed at the next
                map load.
 
+  Shops (Part 7 Phase C Task 2), packs/dw.test (tonic sold_at the Market Manager, salve merit 30):
+  shop_keys    `content shop key` (test builds) on rows 131, 180, 203, 216, 204 and 217 with pstat 24 0-3: each row's
+               shop key from the fixed table, none on 204.
+  buy          The Market Manager's buy list: 7 stock rows, then the tonic, flag 1; 2 bought (bag +2, purse less 2 unit
+               prices, triggers 0x180-0x27F unchanged), one used in the field heals 700, the bought stack bound after a
+               map load; a stack of it at 99, and a full bag: flag 0, the amount box refused; every slot pinned (a
+               generated pack of 127): 7 rows, the skip line, a stock row still sells; an unbought listed value freed
+               at the next map load.
+  merit        Row 141's merit shop: 14 stock rows, then the salve, flag 1; one bought (MERIT -30, bag +1); a stack of
+               it at 99 with a free slot: flag 0 and refused, a stock row's stays 1 (the stock quirk).
+
+  Drops (Part 7 Phase C Task 3), packs/dw.test (the tester drops the tonic):
+  drop         Three sessions. A session override of Rockmon (row 166's wild Digimon): drop_item the tonic,
+               drop_chance 100: the arena row names the tonic's bound value after the fill and after two map loads
+               (pinned); a battle won: the end box names it, it lies on the field, picked up it heals 700. The tester:
+               its row names the tonic's value, both bound while it is the partner, both freed at one map load once
+               let go; every item slot pinned, it binds with dropItem 0xFF and an ERROR. Guaranteed Item Drops on and
+               the override without drop_chance: the row's chance 100, the drop still happens.
+
   Saves (Part 7 Task 7):
   save_strip   [--roster] the gem x3 in bag slot 2 and stock stacks, Save Anywhere: no bag type of 128-254 on the card,
                the record entry items ["2 dw.test:item/gem 3"], format 5, the live bag still holds it; relaunched and
@@ -50,6 +69,7 @@
   carry        kept lines carried and put back: a full bag keeps them (logged); one whose key the bag holds merges
                (capped at 99, the rest kept); one whose slot is taken goes to the first empty slot; kept lines
                survive savestates loaded after a save, after a Continue, and in a fresh launch.
+  kept_toast   a line kept for want of room (full bag) shows the on-screen toast; a load that keeps nothing shows none.
   cap          past 128 lines an entry, the save drops the oldest carried lines (the end of them), with an ERROR.
   side_file    save_strip's card, no packs: a save to a card whose record does not read puts the kept gem line in its
                side file (resolved from the other card's record); unresolvable, the ERROR says so and to keep the record.
@@ -78,7 +98,8 @@ from dwgame import kept_state                                                   
 from field_drive import (INVENTORY, IS_SCRIPT_PAUSED, MENU_CURSOR, MONEY, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
                          TAMER, TRI_STATE, BATTLE, NPC_MODELS, UP, RIGHT)
 from mips_reloc import scan_image                                               # noqa: E402
-from verify_content import (ARENA, DD_STRIDE, EXE_TEXT, L, OVL_WINDOW, PKG, ROOT, TEST_PACK, Run, bind,  # noqa: E402
+from verify_content import (AGUMON, ARENA, DD_STRIDE, EXE_TEXT, FIRST_SLOT, L, OVL_WINDOW, PKG, ROOT, TESTER,  # noqa: E402
+                            TEST_PACK, Run, bind, bound_item, fresh, setup, slot_table,
                             MEMORY_CARD_ID, install_packs, newest_entry, read_record, relaunch, repack, save_anywhere,
                             save_log, tomllib_load,
                             slot_finish, slot_run, tim_image)
@@ -337,15 +358,18 @@ def goto_keeper(f):
     return f.check(routine_until(f, lambda: list_open(g, 5), choose=lambda: pick(g, 0)), "the Item Keeper's panes are open")
 
 
-def win_with_drops(r, slots, watch=None):
+def win_with_drops(r, slots, watch=None, keep_pack=False):
     """In battle: every enemy's arena DIGIMON_DATA dropChance (+0x22) 100 and, where it has none, dropItem (+0x21)
     0 (Small Recovery), then each on 1 HP, a partner topped up, confirm per tick until the field is back. watch(), if
-    given, runs every tick while the battle lasts."""
+    given, runs every tick while the battle lasts. keep_pack: a row whose dropItem is >= 0x80 (a pack item's value) is
+    left as the session wrote it, its dropChance too."""
     g, f = r.g, r.f
     for s in slots:
         t = f.npc(s)["type"]
         row = ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + t * DD_STRIDE
         if g.d.read(row + 0x21, 1)[0] >= 0x80:
+            if keep_pack:
+                continue
             g.d.write_bytes(b"\x00", row + 0x21)
         g.d.write_bytes(bytes([100]), row + 0x22)
     end = time.time() + 240
@@ -1111,24 +1135,31 @@ def release(a):
     return slot_finish(r, "release")
 
 
-def exhaust(a):
-    """A throwaway pack of 128 items (the gem's file and icon), generated here: 127 bind, to 128-254 in key order; the
-    128th is refused loudly and no row changes."""
-    src = os.path.join(out_dir(a), "exhaust_pack")
+def gem_pack(src, pack, n):
+    """A throwaway pack `pack` of n items in folder src (made afresh), each the gem's file and icon renamed "Gem <i>".
+    -> its keys, in key order."""
     shutil.rmtree(src, ignore_errors=True)
     gem_dir = os.path.join(TEST_PACK, "items", "gem")
     toml = open(os.path.join(gem_dir, "item.toml"), encoding="utf-8").read()
     os.makedirs(os.path.join(src, "items"))
     with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write('format = 1\nid = "dw.xitems"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
+        fh.write('format = 1\nid = "%s"\nversion = "1.0.0"\ncontent_system = "1.0"\n' % pack)
     keys = []
-    for i in range(128):
+    for i in range(n):
         d = os.path.join(src, "items", "g%03d" % i)
         os.makedirs(d)
         with open(os.path.join(d, "item.toml"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(toml.replace('name = "Test Gem"', 'name = "Gem %03d"' % i))
         shutil.copy(os.path.join(gem_dir, "icon.tim"), d)
-        keys.append("dw.xitems:item/g%03d" % i)
+        keys.append("%s:item/g%03d" % (pack, i))
+    return keys
+
+
+def exhaust(a):
+    """A throwaway pack of 128 items (the gem's file and icon), generated here: 127 bind, to 128-254 in key order; the
+    128th is refused loudly and no row changes."""
+    src = os.path.join(out_dir(a), "exhaust_pack")
+    keys = gem_pack(src, "dw.xitems", 128)
     r = slot_run(a, "items_exhaust", packs={"dw.xitems": src})
     g, check = r.g, r.check
     lo = ARENA + L["CONTENT_OFF_ITEM_PARA"]
@@ -1250,6 +1281,440 @@ def sell(a):
         check(False, "exception: %r" % (e,))
         r.shot("exception")
     return slot_finish(r, "sell")
+
+
+# ---- pack items in the stock shops and the merit shop (Part 7 Phase C Task 2) ---------------------------------
+
+TONIC, SALVE = "dw.test:item/tonic", "dw.test:item/salve"      # tonic: sold_at the Market Manager; salve: merit 30
+TEST_ITEMS = sorted(os.listdir(os.path.join(TEST_PACK, "items")))
+TONIC_ENTRY, SALVE_ENTRY = TEST_ITEMS.index("tonic") + 1, TEST_ITEMS.index("salve") + 1   # dw.test's keys sort first
+MARKET_STOCK = [1, 5, 15, 16, 17, 22, 39]          # the Market Manager's regular items (DG 126 sec 0x52 @0614, recon 1.3)
+MERIT_STOCK = [3, 12, 23, 24, 25, 26, 27, 28, 84, 91, 93, 94, 96, 117]   # every ITEM_PARA row with meritValue != 0
+MERIT = 0x80134FC4                                 # int16 (include/dw/script.h:248)
+PARTNER_TYPE, BABY_IDS = 0x801557A8, (1, 2, 15, 16, 29, 30, 43, 44)   # isPartnerBaby: 90% buy prices (sc:1439-1455)
+MERIT_ROW, MERIT_CELL = 141, (50, 44)              # GKYO02: cells of value 0x51 at columns 47-52, rows 42-46
+PSTAT = 212 + 33 + 100                             # pstats after smth[212], cards[33], triggers[100] (script.h:158-164)
+SHOP_LINE = "shop stock:shop/market_manager: %s not listed: " % TONIC
+
+
+def set_trigger(g, n, on):
+    b = g.d.read(TRIGGER_BASE + n // 8, 1)[0]
+    g.d.write_bytes(bytes([b | 1 << n % 8 if on else b & ~(1 << n % 8)]), TRIGGER_BASE + n // 8)
+
+
+def set_pstat(g, n, v):
+    st = struct.unpack("<I", g.d.read(SCRIPT_STATE_PTR, 4))[0]
+    g.d.write_bytes(bytes([v]), st + PSTAT + n)
+
+
+def merit_now(g):
+    return struct.unpack("<h", g.d.read(MERIT, 2))[0]
+
+
+def unit_price(g, v):
+    """What the buy amount box takes for one of item value v: its arena ITEM_PARA price, x90/100 with a baby partner."""
+    price = struct.unpack("<i", g.d.read(ARENA + L["CONTENT_OFF_ITEM_PARA"] + 32 * v + 0x14, 4))[0]
+    baby = struct.unpack("<I", g.d.read(PARTNER_TYPE, 4))[0] & 0xFF in BABY_IDS
+    return price * 90 // 100 if baby else price
+
+
+def wrap_ran(r, oid, addr):
+    """The shop wrap is registered at addr, guarded by its stock words, no guard miss, and the stock fill ran through it."""
+    o = {o["id"]: o for o in r.g.d.cmd("func_override")["overrides"]}.get(oid)
+    return r.check(o and int(o["addr"], 16) == addr & 0x1FFFFFFF and o["guarded"] and o["guard_misses"] == 0
+                   and o.get("calls", 0) > 0, "%s is registered at 0x%08X, guarded, no guard miss, called (%s)"
+                   % (oid, addr, o))
+
+
+def log_from(r, at=0):
+    return open(r.log, encoding="utf-8", errors="replace").read()[at:]
+
+
+def refused_press(r, which, row, still, label):
+    """A flag-0 row: confirm on it opens nothing (no amount box, no choice) and still() is unchanged."""
+    g, f = r.g, r.f
+    before = still()
+    if not r.check(pane_to(g, which, row), "%s: the cursor on row %d" % (label, row)):
+        return False
+    press(g, "cross", 30)
+    g.advance(30)
+    return r.check(box_state(g, 3) != 1 and g.d.read(SCRIPT_TEXTBOX_MODE, 1)[0] != 2 and still() == before,
+                   "%s: confirm on it opens no amount box or choice and changes nothing" % label)
+
+
+def shop_keys(a):
+    """`content shop key` (test builds) names the global-constraints table's key on each shop row: the six keys only
+    the table names are proven without story setup; ROOM07's stall by pstat 24 poked in turn; row 204 none."""
+    r = slot_run(a, "items_shop_keys")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "shop_keys")
+        f.enter()
+        cases = [(131, None, "stock:shop/market_manager"), (180, None, "stock:shop/betamon"),
+                 (203, None, "stock:shop/betamon"), (216, None, "stock:shop/item_shop"), (204, None, "none"),
+                 (217, 0, "stock:shop/secret_numemon"), (217, 1, "stock:shop/secret_mojyamon"),
+                 (217, 2, "stock:shop/secret_mamemon"), (217, 3, "stock:shop/secret_devimon")]
+        for row, p24, want in cases:
+            if f.screen() != row:
+                g.warp(row)
+            if p24 is not None:
+                set_pstat(g, 24, p24)
+            got = r.cmd("shop key").strip()
+            check(f.screen() == row and got == want, "row %d%s: %s (%s)" % (
+                row, "" if p24 is None else ", pstat 24 = %d" % p24, got, want))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "shop_keys")
+
+
+def buy(a):
+    """The Market Manager's buy list with the tonic sold there (sold_at): the 7 stock rows, then the tonic's bound value,
+    flag 1; 2 bought: the bag +2, the purse less 2 unit prices, triggers 0x180-0x27F unchanged, a field use heals 700,
+    the bought stack bound after a map load. A stack of it at 99: flag 0, the amount box refused. Every item slot pinned
+    (`content slot bind`): 7 rows, the skip line, a stock row still sells. A full bag: flag 0, refused, and the listed
+    value, never bought, freed at the next map load."""
+    src = os.path.join(out_dir(a), "buy_pins")
+    pins = gem_pack(src, "dw.xpins", 127)
+    r = slot_run(a, "items_buy", packs={"dw.test": TEST_PACK, "dw.xpins": src})
+    g, f, check = r.g, r.f, r.check
+    money = lambda: f.i32(MONEY)
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "buy")
+        f.enter()
+        f.set_bag([])
+        g.d.write_bytes(struct.pack("<i", 10000), MONEY)
+        trig, m0, v = g.d.read(*SHOP_TRIGGERS), money(), None
+        if goto_shop(f):
+            g.advance(20)
+            rows = pane(g, ITEM_MENU_LEFT) or []
+            v = rows[7][0] if len(rows) == 8 else None
+            check([t for t, _ in rows[:7]] == MARKET_STOCK and v is not None and 128 <= v <= 254 and rows[7][1] == 1
+                  and item_row(g, v)[0] == TONIC_ENTRY, "the buy list: the 7 stock rows, then the tonic's bound value, "
+                  "flag 1 (%s; slot row %s)" % (rows, item_row(g, v) if v else None))
+            r.shot("shop_buy")
+            if v and pane_to(g, ITEM_MENU_LEFT, 7):
+                press(g, "cross", 30)           # createItemMenuAmountBox (UI box 3), amount 1
+                if check(f.wait_for(lambda: box_state(g, 3) == 1, 10), "the amount box is up"):
+                    press(g, "up", 20)          # amount 2
+                    press(g, "cross", 30)       # MONEY -= 2 * unit, giveItem(v, 2)
+                    f.wait_for(lambda: money() != m0, 10)
+        leave_routine(f)
+        wrap_ran(r, "dw.content:shop_buy", 0x800FA834)
+        if v is None:
+            return slot_finish(r, "buy")
+        b = f.bag()
+        unit = unit_price(g, v)
+        check((b[0], b[30]) == (v, 2), "the bag holds 2 of it (%d, %d)" % (b[0], b[30]))
+        check(m0 - money() == 2 * unit, "the purse lost %d (2 x %d)" % (m0 - money(), unit))
+        check(g.d.read(*SHOP_TRIGGERS) == trig, "triggers 0x180-0x27F unchanged after the routine")
+        if goto_bag(f):
+            rises, left = use_slot0(f, False)
+            check(rises == [700] and left == 1, "a bought tonic used in the field: one rise of 700 HP (%s), 1 left (%d)"
+                  % (rises, left))
+            close_bag(f)
+        other_row(g)
+        check(item_row(g, v)[0] == TONIC_ENTRY, "the bought stack keeps it bound across a map load (%s)" % (item_row(g, v),))
+
+        g.d.write_bytes(bytes([99]), INVENTORY + 30)          # the stack at 99, free slots beside it
+        if goto_shop(f):
+            g.advance(20)
+            rows = pane(g, ITEM_MENU_LEFT) or []
+            check(rows[7:] == [(v, 0)], "a stack of it at 99: its row's flag is 0 (%s)" % rows[7:])
+            refused_press(r, ITEM_MENU_LEFT, 7, lambda: (bytes(f.bag()), money()), "the 99 stack")
+        leave_routine(f)
+
+        f.set_bag([])                                         # out of the bag, a map load: free
+        other_row(g)
+        check(item_row(g, v)[0] == 0, "out of the bag, the next map load frees it (%s)" % (item_row(g, v),))
+        g.warp(SHOP_ROW)                                      # the last map load before the pins (a sweep frees them)
+        got = bind(r, pins)
+        check(all(isinstance(got.get(k), int) for k in pins), "127 pins bound: every item slot (%d bound)"
+              % sum(isinstance(x, int) for x in got.values()))
+        at = len(log_from(r))
+        m1 = money()
+        if goto_shop(f):
+            g.advance(20)
+            rows = pane(g, ITEM_MENU_LEFT) or []
+            check([t for t, _ in rows] == MARKET_STOCK, "every slot bound: the 7 stock rows only (%s)" % rows)
+            lines = [ln for ln in log_from(r, at).splitlines() if SHOP_LINE in ln]
+            check(lines, "and the skip line: %s" % (lines[:1],))
+            r.shot("shop_pinned")
+            if pane_to(g, ITEM_MENU_LEFT, 0):
+                press(g, "cross", 30)
+                if check(f.wait_for(lambda: box_state(g, 3) == 1, 10), "a stock row still opens the amount box"):
+                    press(g, "cross", 30)
+                    f.wait_for(lambda: money() != m1, 10)
+        leave_routine(f)
+        b = f.bag()
+        check((b[0], b[30]) == (MARKET_STOCK[0], 1) and m1 - money() == unit_price(g, MARKET_STOCK[0]),
+              "and sells: the bag holds 1 of item %d (%d, %d), the purse lost %d" % (MARKET_STOCK[0], b[0], b[30],
+                                                                                    m1 - money()))
+        other_row(g)
+        bound = sum(1 for x in range(128, 255) if item_row(g, x)[0])
+        check(bound == 0, "the next map load frees the pins (%d still bound)" % bound)
+
+        f.set_bag([(i, 1) for i in range(f.bag()[90])])       # every slot taken, no tonic stack
+        if goto_shop(f):
+            g.advance(20)
+            rows = pane(g, ITEM_MENU_LEFT) or []
+            v = rows[7][0] if len(rows) == 8 else None
+            check(v is not None and rows[7][1] == 0 and item_row(g, v)[0] == TONIC_ENTRY,
+                  "a full bag: the tonic is listed with flag 0 (%s)" % rows[7:])
+            if v:
+                refused_press(r, ITEM_MENU_LEFT, 7, lambda: (bytes(f.bag()), money()), "the full bag")
+        leave_routine(f)
+        if v:
+            check(item_row(g, v)[0] == TONIC_ENTRY, "left without buying: still bound until a map load")
+            other_row(g)
+            check(item_row(g, v)[0] == 0 and freed_in_log(r, v, TONIC), "the next map load frees the listed value %d "
+                  "(%s)" % (v, item_row(g, v)))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+    return slot_finish(r, "buy")
+
+
+def goto_merit(f):
+    """Row 141 GKYO02: the merit counter (cells of value 0x51, script 135 section 0x51), trigger 122 set and 116 clear
+    (else the section talks of the costume or turns him away), routine 1 (openMeritShop): its text, then its choice's
+    row 1, the items: returns with the list open (ITEM_MENU_TYPE 7, mode 3)."""
+    g = f.g
+    set_trigger(g, 122, True)
+    set_trigger(g, 116, False)
+    g.d.write_bytes(bytes([0xFF]), ITEM_MENU_TYPE)
+    if not at_counter(f, MERIT_ROW, MERIT_CELL):
+        return False
+    return f.check(routine_until(f, lambda: list_open(g, 7), choose=lambda: pick(g, 1)), "the merit shop's item list is open")
+
+
+def merit(a):
+    """The merit shop's item list with the salve at merit 30: the 14 stock rows, then the salve's bound value, flag 1;
+    one bought: MERIT -30, the bag +1. A stack of it at 99 with a free slot: flag 0 and refused, where a stock row in the
+    same case keeps the stock flag 1."""
+    r = slot_run(a, "items_merit")
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "merit")
+        f.enter()
+        f.set_bag([])
+        g.d.write_bytes(struct.pack("<h", 500), MERIT)
+        v = None
+        if goto_merit(f):
+            g.advance(20)
+            rows = pane(g, ITEM_MENU_RIGHT) or []
+            v = rows[14][0] if len(rows) == 15 else None
+            check([t for t, _ in rows[:14]] == MERIT_STOCK and v is not None and 128 <= v <= 254 and rows[14][1] == 1
+                  and item_row(g, v)[0] == SALVE_ENTRY, "the merit list: the 14 stock rows, then the salve's bound "
+                  "value, flag 1 (%s; slot row %s)" % (rows, item_row(g, v) if v else None))
+            r.shot("merit_list")
+            if v and pane_to(g, ITEM_MENU_RIGHT, 14):
+                press(g, "cross", 30)           # readSelectedItemMerit -> state 0xB, the yes/no choice
+                if check(f.wait_for(lambda: g.d.read(SCRIPT_TEXTBOX_MODE, 1)[0] == 2, 10), "the buy choice is up"):
+                    pick(g, 0)                  # state 0xC: MERIT -= 30, giveItem(v, 1)
+                    f.wait_for(lambda: merit_now(g) != 500, 10)
+        leave_routine(f)
+        wrap_ran(r, "dw.content:shop_merit", 0x801072C4)
+        if v is None:
+            return slot_finish(r, "merit")
+        b = f.bag()
+        check(merit_now(g) == 470 and (b[0], b[30]) == (v, 1), "one bought: MERIT 500 -> %d, the bag (%d, %d)"
+              % (merit_now(g), b[0], b[30]))
+        f.set_bag([(v, 99), (MERIT_STOCK[0], 99)])
+        g.d.write_bytes(struct.pack("<h", 9999), MERIT)
+        if goto_merit(f):
+            g.advance(20)
+            rows = pane(g, ITEM_MENU_RIGHT) or []
+            check(rows[14:] == [(v, 0)] and rows[:1] == [(MERIT_STOCK[0], 1)], "stacks of it and of item %d at 99, a "
+                  "free slot: its flag is 0, the stock row's stays 1 (%s, %s)" % (MERIT_STOCK[0], rows[:1], rows[14:]))
+            refused_press(r, ITEM_MENU_RIGHT, 14, lambda: (bytes(f.bag()), merit_now(g)), "the 99 stack")
+        leave_routine(f)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "merit")
+
+
+# ---- pack items as Digimon drops (Part 7 Phase C Task 3) ---------------------------------------------------------
+
+DROP_SPECIES, DROP_KEY = 108, "stock:digimon/rockmon"   # row 166's wild Digimon that Run.battle() walks into
+GUARANTEED_DROPS = ('\n[[package]]\nid = "dw.vanilla.trainer"\nversion = "1.0.0"\n\n[[feature]]\n'
+                    'package_id = "dw.vanilla.trainer"\nid = "guaranteed-drops"\nenabled = true\n')   # verify_newmap DROPS
+
+
+def drop_pack(src, chance):
+    """A throwaway pack dw.xdrop in folder src (made afresh): DROP_KEY drops the tonic (drop_chance `chance`, None
+    leaves the row's) and names it as its favourite food."""
+    shutil.rmtree(src, ignore_errors=True)
+    os.makedirs(src)
+    with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.xdrop"\nversion = "1.0.0"\ncontent_system = "1.0"\n[[depends]]\nid = "dw.test"\n'
+                 '[override."%s"]\ndrop_item = "%s"\nraise.favorite_food = "%s"\n%s'
+                 % (DROP_KEY, TONIC, TONIC, "" if chance is None else "drop_chance = %d\n" % chance))
+
+
+def dd_row(g, t):
+    return g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + t * DD_STRIDE, DD_STRIDE)
+
+
+def drop_fight(r, v):
+    """The bag emptied, a row-166 battle won with keep_pack: the end box names the tonic, DROPPED_ITEMS holds v. ->
+    the (x, z) of v's first field entry, or None."""
+    g, f, check = r.g, r.f, r.check
+    f.set_bag([])
+    if not check(r.battle(), "a battle runs"):
+        return None
+    slots = f.enemies()
+    kinds = [f.npc(s)["type"] for s in slots]
+    print("MEASURE the battle's enemies: types %s" % kinds, flush=True)
+    check(DROP_SPECIES in kinds, "the battle has a %s (type %d) in it (%s)" % (DROP_KEY, DROP_SPECIES, kinds))
+    seen = []
+
+    def watch():
+        t = g.d.read(BTL_END_BOX_TEXT, 0x400).split(b"\0")[0]
+        if t and (not seen or seen[-1] != t):
+            seen.append(t)
+    if not win_with_drops(r, slots, watch, keep_pack=True):
+        return None
+    g.advance(60)
+    lines = [t for t in seen if b"Test Tonic" in t]
+    check(lines, "the end box names it: %r" % (lines[-1] if lines else seen[-3:],))
+    items = dropped(g)
+    at = [(x, z) for _k, t, x, z in items if t == v]
+    check(at, "DROPPED_ITEMS holds value %d (%s)" % (v, items))
+    return at[0] if at else None
+
+
+def drop(a):
+    """Pack items as Digimon drops. A session override of DROP_KEY: drop_item the tonic, drop_chance 100 (and the
+    tonic as its favourite food, not applied): after the fill the arena row's dropItem is the tonic's bound value, still
+    after two map loads (pinned); a row-166 battle won: the end box names it, DROPPED_ITEMS holds it, walked onto it the
+    bag gains one, used it heals 700. The tester (drop_item the tonic, no override): bound, its row names the tonic's
+    value; held as the partner across a map load, both stay bound; let go, the map load that frees the tester frees the
+    tonic. Every item slot pinned, the tester binds with dropItem 0xFF and an ERROR naming both. Guaranteed Item Drops
+    on and the override without drop_chance: the row's chance is 100 and the drop still happens."""
+    src = os.path.join(out_dir(a), "drop_pack")
+    pins_src = os.path.join(out_dir(a), "drop_pins")
+    fails = []
+    try:
+        # 1. the stock override, drop_chance 100
+        drop_pack(src, 100)
+        r = slot_run(a, "items_drop", packs={"dw.test": TEST_PACK, "dw.xdrop": src})
+        g, f, check = r.g, r.f, r.check
+        try:
+            if check(r.wait_filled(), "dw.content filled the arena"):
+                rep = r.report()
+                v = bound_item(g, TONIC_ENTRY)
+                row = dd_row(g, DROP_SPECIES)
+                check(v is not None and row[0x21] == v and row[0x22] == 100, "after the fill %s's dropItem is the "
+                      "tonic's bound value %s, its dropChance 100 (%d, %d)" % (DROP_KEY, v, row[0x21], row[0x22]))
+                check("not applied yet: %s drop_item" % DROP_KEY not in rep, "the report has no not-applied line for "
+                      "drop_item")
+                want = "not applied yet: %s raise.favorite_food (a pack item cannot be a favourite food)" % DROP_KEY
+                check(want in rep, "the report says: %s" % want)
+                f.enter()
+                for i in range(2):
+                    other_row(g)
+                    check(dd_row(g, DROP_SPECIES)[0x21] == v and item_row(g, v)[0] == TONIC_ENTRY,
+                          "map change %d: the row still names %s and it is still bound (%s)" % (i + 1, v, item_row(g, v)))
+                at = drop_fight(r, v)
+                if at:
+                    lying = lambda: sum(1 for _k, t, _x, _z in dropped(g) if t == v)
+                    n0 = lying()                # both of row 166's Rockmon drop it: one may lie within reach of the other
+                    move(g, TAMER, *at)         # checkItemPickup: the tamer's tile within 1 of the item's
+                    check(f.wait_for(lambda: g.d.read(TAMER_STATE, 1)[0] == 7 and
+                                     g.d.read(TAMER_SUB_STATE, 1)[0] == 2, 15), "the pickup box is up")
+                    wait_idle(r)
+                    b, got = f.bag(), n0 - lying()
+                    check(got >= 1 and (b[0], b[30]) == (v, got), "walked onto it: the bag holds a tonic for each of "
+                          "the %d entries picked up (%d, %d)" % (got, b[0], b[30]))
+                    if goto_bag(f):
+                        rises, left = use_slot0(f, False)
+                        check(rises == [700] and left == got - 1, "used in the field: one rise of 700 HP (%s), %d left "
+                              "(%d)" % (rises, got - 1, left))
+                        close_bag(f)
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+            r.shot("exception")
+        slot_finish(r, "drop (the stock override)")
+        fails += r.fails
+
+        # 2. the pack Digimon: the tester names the tonic; then every item slot pinned
+        pins = gem_pack(pins_src, "dw.xpins", 127)
+        r = slot_run(a, "items_drop_tester", packs={"dw.test": TEST_PACK, "dw.xpins": pins_src})
+        g, f, check = r.g, r.f, r.check
+        try:
+            if check(r.wait_filled(), "dw.content filled the arena"):
+                f.enter()
+                if g.partner_type != AGUMON:    # the tester borrows AGUM.MMD: the resident model must be that one
+                    setup(g, AGUMON)
+                fresh(g)
+                check(bound_item(g, TONIC_ENTRY) is None, "the tonic is not bound before the tester")
+                t = bind(r, [TESTER])[TESTER]
+                v = bound_item(g, TONIC_ENTRY)
+                check(isinstance(t, int) and v is not None and dd_row(g, t)[0x21] == v,
+                      "the tester binds to %s and its dropItem is the tonic's bound value %s" % (t, v))
+                bound = [ln for ln in log_from(r).splitlines() if "bound %s to %s" % (TESTER, t) in ln]
+                check(bound and "drop_item" not in bound[-1], "its bound line has no not-applied drop_item (%s)"
+                      % bound[-1:])
+                g.d.write_bytes(struct.pack("<i", t), PARTNER_TYPE)   # held: the partner is the tester
+                g.advance(30)
+                other_row(g)
+                check(slot_table(g)[t - FIRST_SLOT][1] == 1 and item_row(g, v)[0] == TONIC_ENTRY,
+                      "a map load with the tester as partner: both stay bound (%s)" % (item_row(g, v),))
+                g.d.write_bytes(struct.pack("<i", AGUMON), PARTNER_TYPE)
+                g.advance(30)
+                other_row(g)
+                log = log_from(r)
+                check(slot_table(g)[t - FIRST_SLOT][1] == 0 and item_row(g, v)[0] == 0 and
+                      "freed Digimon value %d (%s)" % (t, TESTER) in log and freed_in_log(r, v, TONIC),
+                      "let go (no tonic in the bag), the map load that frees the tester frees the tonic (%s)"
+                      % (item_row(g, v),))
+                got = bind(r, pins)
+                check(all(isinstance(got.get(k), int) for k in pins), "127 pins bound: every item slot (%d bound)"
+                      % sum(isinstance(x, int) for x in got.values()))
+                at = len(log_from(r))
+                t = bind(r, [TESTER])[TESTER]
+                err = "ERROR: %s: drop_item %s not bound, it drops nothing" % (TESTER, TONIC)
+                check(isinstance(t, int) and dd_row(g, t)[0x21] == 0xFF and err in log_from(r, at),
+                      "every item slot pinned: the tester still binds (%s), dropItem 0xFF, and the log says %s"
+                      % (t, err))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+            r.shot("exception")
+        slot_finish(r, "drop (the pack Digimon)")
+        fails += r.fails
+
+        # 3. Guaranteed Item Drops on, the override without drop_chance
+        drop_pack(src, None)
+        r = slot_run(a, "items_drop_guaranteed", GUARANTEED_DROPS, packs={"dw.test": TEST_PACK, "dw.xdrop": src})
+        g, f, check = r.g, r.f, r.check
+        try:
+            if check(r.wait_filled(), "dw.content filled the arena"):
+                from dw_tables import DEFAULT_BIN, Disc
+                stock = Disc(DEFAULT_BIN).ex(L["CONTENT_SRC_DIGIMON_DATA"] + DROP_SPECIES * DD_STRIDE + 0x22, 1)[0]
+                v = bound_item(g, TONIC_ENTRY)
+                row = dd_row(g, DROP_SPECIES)
+                check(stock < 100 and v is not None and row[0x21] == v and row[0x22] == 100,
+                      "Guaranteed Item Drops: the row's dropChance is 100 (stock %d), its dropItem the tonic %s (%d)"
+                      % (stock, v, row[0x21]))
+                f.enter()
+                drop_fight(r, v)
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+            r.shot("exception")
+        slot_finish(r, "drop (Guaranteed Item Drops)")
+        fails += r.fails
+    finally:
+        shutil.rmtree(src, ignore_errors=True)
+        shutil.rmtree(pins_src, ignore_errors=True)
+    print("RESULT drop: %s" % ("FAIL %s" % fails if fails else "PASS"), flush=True)
+    return 1 if fails else 0
 
 
 # ---- pack item icons (Part 7 Task 6) -----------------------------------------------------------------------------
@@ -2276,10 +2741,80 @@ def side_file(a):
     return slot_finish(r, "side_file")
 
 
+def enter_watching(r):
+    """f.enter() with the host OSD toast's width read after every input burst: the load's toast stays up 10 s, and the
+    Continue's remaining steps can take longer. The widths seen, in order."""
+    g, seen, route = r.g, [], r.g.route
+
+    def watch(*x, **k):
+        out = route(*x, **k)
+        try:
+            seen.append(g.d.cmd("host_osd_shot", path=os.path.join(r.out, "osd_watch.png")).get("width"))
+        except CmdError:
+            pass
+        return out
+    g.route = watch
+    try:
+        r.f.enter()
+    finally:
+        g.route = route
+    return seen
+
+
+def kept_toast(a):
+    """The on-screen line for pack items kept for room. The gem x3 saved with room in the bag; Continued with the pack
+    back, nothing is kept and no toast of that width is up. Relaunched with no packs the bag is filled with stock
+    stacks and saved (the line is carried); relaunched with the pack and Continued, the bag is full: the log keeps the
+    line (items_kept counted) and the toast "Pack items kept for now: they come back next load" is up."""
+    msg = "Pack items kept for now: they come back next load"
+    r = slot_run(a, "items_kept_toast", SAVE_ANYWHERE)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return slot_finish(r, "kept_toast")
+        f.enter()
+        f.set_bag(ICON_BAG)
+        check(give(r, GEM, 3)[1:] == (2, 3), "the gem x3 in slot 2")
+        save_anywhere(r)
+
+        r = relaunch(r, a, "items_kept_toast_room", SAVE_ANYWHERE, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the new session filled the arena")
+        seen = enter_watching(r)                               # the Continue's load is done
+        check((4 + 8 * len(msg)) * 2 not in seen, "room in the bag: no kept toast (toast widths seen %s)"
+              % sorted(set(seen)))
+        check("1 items (0 in part; 0 lines kept)" in save_log(r), "the gem went back, nothing kept")
+
+        r = repack(r, a, "items_kept_toast_none", SAVE_ANYWHERE, {}, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the session with no packs filled the arena")
+        f.enter()
+        f.set_bag([(i, 1) for i in range(f.bag()[90])])
+        save_anywhere(r)
+
+        r = repack(r, a, "items_kept_toast_full", SAVE_ANYWHERE, {"dw.test": TEST_PACK}, 1)
+        g, f, check = r.g, r.f, r.check
+        check(r.wait_filled(), "the session with the pack filled the arena")
+        seen = enter_watching(r)                               # the load pushes the toast (it stays up 10 s)
+        want = (4 + 8 * len(msg)) * 2
+        check(want in seen, "the player is told on screen: a toast as wide as \"%s\" was up during the load (%s)"
+              % (msg, sorted(set(seen))))
+        lg = save_log(r)
+        print("SAVE LOG\n" + lg, flush=True)
+        check("0 items (0 in part; 1 lines kept)" in lg and "the bag has no free slot" in lg and GEM in lg,
+              "the log still lists the line kept: the bag has no free slot")
+        check(r.counters().get("content.save.items_kept", 0) >= 1, "content.save.items_kept counted it")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return slot_finish(r, "kept_toast")
+
+
 MODES = {"vram_survey": vram_survey, "stock_probe": stock_probe, "parity": parity, "give": give_mode,
-         "release": release, "exhaust": exhaust, "keeper": keeper, "sell": sell, "icon": icon_mode,
+         "release": release, "exhaust": exhaust, "keeper": keeper, "sell": sell, "shop_keys": shop_keys, "buy": buy,
+         "merit": merit, "drop": drop, "icon": icon_mode,
          "icon_battle": icon_battle, "icon_savestate": icon_savestate, "save_strip": save_strip,
-         "stock_load": stock_load, "missing_pack": items_missing_pack, "carry": carry, "cap": cap,
+         "stock_load": stock_load, "missing_pack": items_missing_pack, "carry": carry, "kept_toast": kept_toast, "cap": cap,
          "side_file": side_file}
 
 

@@ -55,7 +55,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from field_drive import NAMING_CURRENT_LETTER, PARTNER_LIVES                                                        # noqa: E402
-from verify_content import ARENA, L, ROOT, Run, install_packs                                                         # noqa: E402
+from verify_content import ARENA, L, ROOT, Run, install_packs, tester_copy                                           # noqa: E402
 
 PARTNER = 0x801557A8
 PARA = 0x80138460                                    # PartnerPara (remainingLifetime +0x48)
@@ -71,7 +71,6 @@ EGG_STATE = ARENA + L["CONTENT_OFF_EGG_STATE"]
 ACTIVE_INSTRUCTION = 0x80134FE8                      # the script op running (u8; SCRIPT_OP_SET_SELECTION 0x10)
 SEL_CURRENT = 0x801BE948 + 0xA                       # DIALOGUE_SELECTION.current (include/dw/script.h:175-182)
 SEQ_EGG_SLOT = 0x80087868 + 0xE                      # DOOA_REINCARNATION_SEQ.eggSlot (include/dw/dooa.h)
-TESTER_TOML = os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml")
 EGG1, EGG2 = "dw.eg:digimon/egg1", "dw.eg:digimon/egg2"
 QOL_LONGER = ('\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n[[feature]]\npackage_id = "dw.vanilla.qol"\n'
               'id = "longer-life"\nenabled = true\nvalues = { hours = 720 }\n')
@@ -79,7 +78,7 @@ QOL_LONGER = ('\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n[[feat
 
 def make_pack(tmp, texture=None):
     root = os.path.join(tmp, "dw.eg")
-    t = open(TESTER_TOML, encoding="utf-8").read()
+    t = tester_copy()
     egg1 = "[egg]\nshape = 2\n" + ('texture = "egg_texture.tim"\n' if texture else "")
     for name, egg, stats, life in (("egg1", egg1, (50, 60, 7, 8, 9, 10), 400),
                                    ("egg2", "egg = true\n", None, None)):

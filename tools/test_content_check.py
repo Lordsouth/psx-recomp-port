@@ -804,7 +804,7 @@ class StockKeys(unittest.TestCase):
                      "| 48 | `stock:move/dynamite_kick_48` |"):
             self.assertIn(line, out)
         keys = re.findall(r"`(stock:[a-z]+/[a-z0-9_]+)`", "\n".join(out))
-        self.assertEqual(len(keys), 180 + 122 + 128 + 178)
+        self.assertEqual(len(keys), 180 + 122 + 128 + 7 + 178)
         self.assertEqual(len(keys), len(set(keys)))
         self.assertIn("stock:model/agum", keys)
 
@@ -819,6 +819,18 @@ class StockKeys(unittest.TestCase):
         self.assertEqual(len({k for _, k in committed}), 128)
         if os.path.isfile(DISC):
             self.assertEqual(rows(run(CHECK, "stock-keys", "--disc", DISC)[1]), committed)
+
+    def test_shop_keys(self):
+        code, out, err = run(CHECK, "stock-keys")
+        self.assertEqual(code, 0, err)
+        text = chr(10).join(out)
+        self.assertIn("### Shops", text)
+        shops = re.findall(r"`(stock:shop/[a-z_]+)`", text.split("### Shops")[1].split("###")[0])
+        self.assertEqual(shops, ["stock:shop/" + n for n in ("market_manager", "betamon", "item_shop", "secret_numemon",
+                                                             "secret_mojyamon", "secret_mamemon", "secret_devimon")])
+        with tempfile.TemporaryDirectory() as tmp:   # the same without a disc
+            self.assertEqual(run(no_disc_copy(tmp), "stock-keys")[1], out)
+        self.assertIn(text + chr(10), read(os.path.join(ROOT, "docs", "CONTENT.md")))
 
     def test_appendix_is_generated(self):
         code, out, _ = run(CHECK, "stock-keys")
@@ -2811,9 +2823,88 @@ class Items(unittest.TestCase):
         self.assertEqual((code, out), (1, ['y/pack.toml:override."x:item/a".effect[0].into: unknown key '
                                            "'x:digimon/no'"]))
 
-    def test_item_sold_at_refused(self):
-        code, out, err = self.check(self.item(sold_at='"stock:shop/x"'))
-        self.assertEqual((code, out), (1, [self.W + "sold_at: unknown key"]))
+    SHOPS = ("market_manager", "betamon", "item_shop", "secret_numemon", "secret_mojyamon", "secret_mamemon",
+             "secret_devimon")
+
+    def test_item_sold_at(self):
+        keys = ["stock:shop/" + n for n in self.SHOPS]
+        for key in keys:
+            self.assertEqual(self.check(self.item(sold_at='["%s"]' % key))[:2], (0, []), key)
+        self.assertEqual(self.check(self.item(sold_at=str(keys).replace("'", '"')))[:2], (0, []))
+        self.assertEqual(self.check(self.item(sold_at="[]"))[:2],
+                         (1, [self.W + "sold_at: at least 1 entry"]))
+        self.assertEqual(self.check(self.item(sold_at=str(keys + keys[:1]).replace("'", '"')))[:2],
+                         (1, [self.W + "sold_at: at most 7 entries (has 8)"]))
+        self.assertEqual(self.check(self.item(sold_at='["stock:shop/x"]'))[:2],
+                         (1, [self.W + "sold_at[0]: unknown shop key 'stock:shop/x'"]))
+        self.assertEqual(self.check(self.item(sold_at='["stock:shop/betamon", "x:shop/betamon"]'))[:2],
+                         (1, [self.W + "sold_at[1]: unknown shop key 'x:shop/betamon'"]))
+
+    def test_stock_item_sold_at_refused(self):
+        code, out, err = self.packs({"x": (pack_toml("x", '[override."stock:item/sm_recovery"]\n'
+                                                          'sold_at = ["stock:shop/betamon"]\n'), {})})
+        self.assertEqual((code, out), (1, ['x/pack.toml:override."stock:item/sm_recovery".sold_at: pack items '
+                                           "only"]))
+
+    def test_shop_warnings(self):
+        for what, edits, expect in (
+                ("price 0 sold", dict(price="0", sold_at='["stock:shop/betamon"]'), "price: free in the shop"),
+                ("price 10000 sold", dict(price="10000", sold_at='["stock:shop/betamon"]'),
+                 "price: the shop prints 4 digits"),
+                ("merit_price 10000", dict(merit_price="10000"), "merit_price: the shop prints 4 digits"),
+                ("merit_price 10000 sold", dict(merit_price="10000", sold_at='["stock:shop/betamon"]'),
+                 "merit_price: the shop prints 4 digits"),
+                ("price 9999 sold", dict(price="9999", sold_at='["stock:shop/betamon"]'), None),
+                ("price 0 unsold", dict(price="0"), None),
+                ("price 10000 unsold", dict(price="10000"), None)):
+            code, out, err = self.check(self.item(**edits))
+            self.assertEqual((code, out), (0, ["warning: " + self.W + expect] if expect else []), what)
+        # 101 pack items on one key: the warning is reported against the 101st in key order
+        items = {"i%03d" % i: self.item(sold_at='["stock:shop/item_shop", "stock:shop/betamon"]') for i in range(101)}
+        code, out, err = self.packs({"x": (pack_toml("x"), items)})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(l for l in out if "more than 100" in l),
+                         ["warning: x/items/i100/item.toml:sold_at: more than 100 pack items on stock:shop/betamon: a "
+                          "shop lists at most 128 rows; the fullest stock shop has 19",
+                          "warning: x/items/i100/item.toml:sold_at: more than 100 pack items on stock:shop/item_shop: "
+                          "a shop lists at most 128 rows; the fullest stock shop has 19"])
+        del items["i100"]
+        code, out, err = self.packs({"x": (pack_toml("x"), items)})
+        self.assertEqual((code, out), (0, []), err)
+
+    # ---- Phase C: drops by key ----
+
+    def test_drop_item_key(self):
+        # a pack item key as drop_item on a stock override and on a pack Digimon (raise.favorite_food too) loads with
+        # no problem or warning; the fill's "not applied yet" lines are run-time ones (verify_items.py drop)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"x": (pack_toml("x"), {"t": self.item()})}, sub="items", file="item.toml")
+            with open(os.path.join(tmp, "x", "items", "t", "icon.tim"), "wb") as f:
+                f.write(icon_tim())
+            write_packs(tmp, {"d": (pack_toml("d", '[override."stock:digimon/agumon"]\ndrop_item = "x:item/t"\n'
+                                                   'raise.favorite_food = "x:item/t"\n'),
+                                    {"a": digimon(drop_item='"x:item/t"', favorite_food='"x:item/t"')})})
+            code, out, err = run(CHECK, "check", tmp)
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("  override stock:digimon/agumon drop_item\n", err)
+        self.assertIn("  override stock:digimon/agumon raise.favorite_food\n", err)
+
+    def test_drop_pin_warning(self):
+        # more than 32 distinct pack items as stock Digimon overrides' drop_item: warned at the 33rd key's override, in
+        # key order; 32 (or 33 overrides naming 32 items) none
+        _, out, _ = run(CHECK, "stock-keys")
+        stock = sorted(set(re.findall(r"`(stock:digimon/[a-z0-9_]+)`", chr(10).join(out))))[:33]
+        items = {"i%02d" % i: self.item() for i in range(33)}
+        over = lambda n, same=False: "".join('[override."%s"]\ndrop_item = "x:item/i%02d"\n' % (k, 0 if same and i == 32
+                                                                                                else i)
+                                             for i, k in enumerate(stock[:n]))
+        code, out, err = self.packs({"x": (pack_toml("x", over(33)), items)})
+        self.assertEqual((code, out), (0, ['warning: x/pack.toml:override."%s".drop_item: more than 32 pack items '
+                                           "pinned by stock overrides: each pinned item holds one of 127 item slots "
+                                           "all session" % stock[32]]), err)
+        for text in (over(32), over(33, same=True)):
+            code, out, err = self.packs({"x": (pack_toml("x", text), items)})
+            self.assertEqual((code, out), (0, []), err)
 
     def test_items_count_toward_folder_budget(self):
         with tempfile.TemporaryDirectory() as tmp:

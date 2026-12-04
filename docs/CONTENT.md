@@ -12,9 +12,9 @@ N** (the spec's order of work). Part 1, the foundation, is built: the game reads
 Digimon is given a slot, drawn, evolved into and out of, fought with and saved (the test pack below shows it end to
 end). Part 2 is built too: the evolution chart's pages with every Digimon on them, hiding a Digimon from the chart and
 the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves on
-the Tech screen). Part 7 Phases A and B are built as well: a pack can add items that load, sit in the bag with their
-name, icon and description, sell, save and are used, with effects, and it can override items (Items); they cannot be
-found or bought until Phase C. `content_check
+the Tech screen). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
+name, icon and description, sell, save and are used, with effects; they are bought at the stock shops and the merit
+shop and dropped by Digimon, and a pack can override items (Items). `content_check
 check` runs the game's own pack loader, so today it checks:
 
 - which folders are packs, and each pack's budget;
@@ -160,10 +160,10 @@ game loads it beside `mods/packs/` and every other mod. Nothing from either game
   the same partner (as its `dw15:` Digimon), stats, items, story and raised Digimon. It happens once per save; your
   1.5 cards are never changed, and each stock card is backed up the first time (`card<n>.mcd.bak`). What changed or could not
   come along is listed, by card, slot and field, in `saves/dw15/conversion-report.txt`: 1.5's new techniques are
-  forgotten (the stock game has no such moves), Glimpup Gems are taken from the bag (item 127 is another item in the
-  stock game; they are kept in `saves/dw15/converted.toml`, to come back when items load from files), and 1.5 never
+  forgotten (the stock game has no such moves), Glimpup Gems come back as a pack item (item 127 is another item in the
+  stock game; see "The Glimpup Gem" under Items), and 1.5 never
   saved which of its other new Digimon you raised. A converted save needs the toggle to load, like any save made
-  with a pack. The pack's `ids.toml` (`converter_version` 8) is what the conversion reads.
+  with a pack. The pack's `ids.toml` (`converter_version` 9) is what the conversion reads.
 
 ## Keys — built in Part 1
 
@@ -327,7 +327,7 @@ and names the part of the work that reads it.
 | `height` | yes | 1-32767 | `DigimonPara.height` (`params.h:24`). |
 | `weight` | yes | 1-99 | `RaiseData.defaultWeight` (`include/dw/partner.h:18`): the weight it is given on evolving. The game keeps weight in 1-99 (GAME.md §8.2). |
 | `lifespan` | no | 1-32767 hours | Not a stock table: `PartnerPara.remainingLifetime` (`params.h:70`) when it starts a new game as a starter (and, with Part 4's eggs, when it hatches). Omitted: what the game gives, 360, or more with a longer-life mod. |
-| `drop_item` | no | item key or stock item 0-127 | `DigimonPara.dropItem` (`params.h:28`). |
+| `drop_item` | no | item key or stock item 0-127 | `DigimonPara.dropItem` (`params.h:28`). A pack item key binds when the row is filled (Items: Drops). |
 | `drop_chance` | no | 0-100 % | `DigimonPara.dropChance` (`params.h:29`). Default 0. |
 | `stats` | no | `hp`, `mp` 1-9999; `off`, `def`, `speed`, `brains` 1-999 | Not a stock table: its base stats when it starts a new game as a starter (written once the intro is over: the intro script sets the stock starting stats for any partner, GAME.md §3.2), and, with Part 4's eggs, when it hatches. Omitted: what the game gives. The caps are the game's (`EVL_clampBaseStats`, `src/evl/evl.c:1534-1554`). |
 | `moves` | yes | 1-16 move keys or stock moves 0-121 | `DigimonPara.moves[16]` (`params.h:30`). Stock moves are `MOVE_DATA`'s 122 rows (`src/main/item.c:124`). |
@@ -416,7 +416,7 @@ So with no packs, the roster off and none of 62-65 raised, the chart is the stoc
 | `energy_cap`, `energy_threshold`, `energy_usage` | 0-255 | `energyCap`, `energyThreshold`, `energyUsage` (`partner.h:8-10`). |
 | `poop_timer` | 0-32767 | `poopTimer` (`partner.h:11`). |
 | `poop_size` | 0-255 | `poopSize` (`partner.h:13`). |
-| `favorite_food` | item key or stock item 0-127 | `favoriteFood` (`partner.h:14`). |
+| `favorite_food` | stock item 0-127 | `favoriteFood` (`partner.h:14`). A pack item key loads but is not applied. |
 | `sleep_cycle` | 0-7 | `sleepCycle` (`partner.h:15`), one of the 8 `SLEEP_PATTERN` rows (`src/main/partner_impl.c:184`). |
 | `favored_region` | 0-255 | `favoredRegion` (`partner.h:16`), compared with each map's regions (`src/main/map.c:4188`). |
 | `training_type` | 0-4 | `trainingType` (`partner.h:17`). It picks which stats train well (`src/trn/trn_reward.c:603`); 4 trains every stat a little worse. |
@@ -653,7 +653,7 @@ field = "voice_field.vhb"
   `name` in `digimon.toml` stays the default language. One language is required and the others are optional. A future
   font pack extends what can be drawn, and the check follows the active font.
 
-## Slots — built in Part 1 (Digimon) and Part 7 Phase A (items); planned (maps part 8)
+## Slots — built in Part 1 (Digimon) and Part 7 Phases A and C (items); planned (maps part 8)
 
 The game numbers Digimon, items and maps with one byte. A modded Digimon is given a free number (a *slot*) only while
 the game needs it: as the partner, on a map, in a battle, or named by a script or menu. Today the free values are
@@ -663,12 +663,13 @@ number, only keys.
 
 *Built in Part 7 Phase A (items):* a pack item takes a value of its own table, 128-254 (0xFF means none), 127 at once.
 - **When a slot is given.** When the game needs the number: `content item give` in a test build, and a save that puts
-  a pack item back in the bag. (Shop lists and drops come with Phase C.)
+  a pack item back in the bag, and, since Phase C, a shop list that sells it, the merit shop's list and a Digimon
+  row whose `drop_item` names it (Items: Shops, Drops).
 - **What it holds.** The item's row in the four item tables: `ITEM_PARA` (name, price, merit price, sort, use gate,
   droppable), its description text, its icon cell and its use handler. Every value 128-254 has a row even when nothing
   is bound; an unbound one is an empty item that no menu offers to use.
 - **When it is given back.** At the next map load after nothing names it any more. Named means: in the bag (its
-  `size` slots), in the tamer's hand, lying on the field, in a chest, or in an open shop or Item Keeper list. Dropping
+  `size` slots), in the tamer's hand, lying on the field, in a chest, as a Digimon row's `drop_item`, or in an open shop or Item Keeper list. Dropping
   it from the bag, selling it or losing it frees it at the next map load. It is never freed in the middle of a scene.
 - **All 127 taken.** The 128th item is refused with an ERROR line (`content.slot.exhausted`); no row is overwritten.
 
@@ -753,9 +754,11 @@ number, only keys.
   into the bag: onto the stack of that item if the bag has one (99 at most), else into the same slot if it is free,
   else into the first free one. A line that cannot go in does not stop the load: a pack that is not installed, a full bag, or the
   part of a stack past 99 stays in the record, the log says so, and the next save carries it, so it comes back with
-  the pack or when there is room. If a save would pass 128 lines, the oldest carried lines are dropped, with an ERROR
-  line (`content.save.items_over_limit`). A pack item that no pack binds at the moment of the save is lost with an
-  ERROR line (`content.save.item_unbound`); that does not happen in normal play. If the record cannot be read, the
+  the pack or when there is room. A line kept for want of room (a full bag, a stack at 99) also shows "Pack items kept
+  for now: they come back next load" on screen for 10 seconds ("Record restored from backup; some pack items kept" when
+  the record was restored from its backup in the same load); a line kept for a missing pack shows nothing.
+  If a save would pass 128 lines, the oldest carried lines are dropped, with an ERROR line
+  (`content.save.items_over_limit`). A pack item that no pack binds at the moment of the save is lost with an ERROR line (`content.save.item_unbound`); that does not happen in normal play. If the record cannot be read, the
   save's side file (above) takes the item lines the game was holding for it, read from the record's backup or from
   the other card's record; when neither can be read the log says how many lines are not in it and to keep the old
   record, and `content.save.items_lost` counts them.
@@ -810,14 +813,15 @@ machine. Everything content can do is done by the port's own reviewed C code.
 Both players must run the same pack set. The pack folder's fingerprint (above) is part of what the two games compare.
 Netplay is not enabled in this build, so it has not been run with packs.
 
-## Items — built in Part 7 Phases A and B
+## Items — built in Part 7 Phases A, B and C
 
 A pack adds an item with a folder `items/<name>/` holding `item.toml` and its icon. The folder name is the key's last
 part (`my.pack:item/gem`; the rules are under Keys, and an item folder counts toward the pack's 256 content folders,
 shared with Digimon and moves). Phase A makes the item *exist*: it loads, takes a slot, shows in the bag with its name,
 icon and description, sells at the shop and is saved. Phase B makes it *do* something: `use` and `[[effect]]` apply,
-the partner can refuse it, and items can be overridden, stock ones included. It cannot be found or bought yet (Phase C,
-"Items and maps").
+the partner can refuse it, and items can be overridden, stock ones included. Phase C makes it *reachable*: it is sold at
+the stock shops and the merit shop (Shops, below), dropped by Digimon (Drops) and, for 1.5's Glimpup Gem, handed back to
+a converted save (The Glimpup Gem).
 
 `items/gem/item.toml` (the test pack's gem, `packs/dw.test/items/gem/`, is a real one; it has no effects and is never
 used, so Phase A's tests keep an item that does nothing):
@@ -840,8 +844,8 @@ icon = "icon.tim"
 | `format` | `1` | The file's format. |
 | `name` | 1-19 bytes in the game's encoding, at most 96 px wide | Drawn in the bag, the lists and the boxes. |
 | `description` | 1-47 bytes, at most 244 px wide | The line under the bag. |
-| `price` | 0-999999 | What the shop pays you for it, half of it (as for a stock item: `amount * (price >> 1)`). Buying comes with Phase C. |
-| `merit_price` | 0-65535 | Its price in merit points (the merit shop; Phase C). |
+| `price` | 0-999999 | What the shop pays you for it, half of it (as for a stock item: `amount * (price >> 1)`), and what a shop that lists it (`sold_at`) charges. |
+| `merit_price` | 0-65535 | Its price in merit points: above 0 lists it in the merit shop (Shops, below). |
 | `use` | `field`, `battle`, `both` or `none` | Where it can be used: the bag's Use in the field (the partner eats it), the item box in battle (it is thrown), both, or never. `none` with effects loads with the warning `"none" with effects: they are never used`, any other value with none `"<use>" with no effects: using it does nothing`. |
 | `droppable` | true or false | False: the shop will not buy it. |
 | `sort` | `heal`, `cure`, `food`, `disk`, `evolution` or `misc` | Its group when the bag sorts. **`food` sorts as `misc`**, with the warning `sorted as misc: a pack item cannot be fishing bait` (Fishing, below). |
@@ -852,8 +856,74 @@ The name and the description are checked in pixels as well as bytes: the game's 
 96 px, an `i` is 4), and a longer text would run out of its box. The message says `97 px wide in the game's font; at
 most 96`. Text is UTF-8, converted by the rules under Text.
 
-`sold_at` is reserved: the shops get keys in Phase C, and until then a file naming it is refused (`sold_at: unknown
-key`).
+`sold_at` (optional) lists the shops that sell the item: 1 to 7 of the shop keys in the appendix, which match these
+shops:
+
+| Shop key | Matches |
+|---|---|
+| `stock:shop/market_manager` | the market manager's buy list |
+| `stock:shop/betamon` | Betamon's shops |
+| `stock:shop/item_shop` | the item shop |
+| `stock:shop/secret_numemon`, `secret_mojyamon`, `secret_mamemon`, `secret_devimon` | the four secret shops |
+
+It is for pack items only: an `[override]` of a stock item that names it is refused (`sold_at: pack items only`), and a
+key that is not one of the seven is refused (`sold_at[0]: unknown shop key 'stock:shop/x'`). Pack rows follow the stock
+rows in a shop's list. A sold item loads with a warning when its `price` is 0 (`free in the shop`) or above 9999, and any
+item when its `merit_price` is above 9999 (`the shop prints 4 digits`), and when more than 100 pack items name one shop
+key (`a shop lists at most 128 rows; the fullest stock shop has 19`).
+
+**Shops.** The game builds a shop's buy list as it always did; the port then appends the pack rows, so they follow the
+stock rows. A row is a pack item whose `sold_at` names the open shop, in pack item key order.
+- **Which shop is open.** The map row says (row 131 the market manager, rows 180-203 Betamon's, row 216 the item shop),
+  and on row 217 the keeper does, by the story value 24 (0 Numemon, 1 Mojyamon, 2 Mamemon, 3 Devimon). Any other row,
+  the developer menu's shop (rows 204 and 218) included, gets no pack rows. The recycle shop is not a buy list.
+- **The price column and the greyed rows follow the stock rule.** A row is grey, and the amount box refuses it, when its
+  `price` is more than your bits, when a stack of it already holds 99, or when the bag has no free slot and no stack of
+  it to grow. Buying takes `amount * price` and gives the item as a stock one is given; it writes no trigger (a stock
+  buy writes none either).
+- **A row that cannot be bound is skipped** with one line in the log (`shop stock:shop/market_manager: <item> not
+  listed: <why>`, as when all 127 item slots are bound), and the list still opens with its stock rows. A listed item
+  holds a slot while the list is open and the bought stack holds it as any bag item does; an item you did not buy is
+  freed at the next map load.
+- **At most 128 rows** a list: past that the list stops, with one logged line naming the first item left out. The
+  fullest stock shop lists 19, so 109 pack rows fit.
+- **Selling** is as in Phase A: half the price, `droppable` permitting.
+
+**The merit shop** (the counter on map row 141) lists the stock rows, then every pack item with a `merit_price` above 0
+in key order. A row is grey when its `merit_price` is more than your merit points, when no slot is free and no stack of
+it can grow, or when a stack of it already holds 99. That last test is the pack rows' own: the stock merit shop lets a
+stock row at a 99 stack be bought and take the merit points for nothing (GAME.md 17.11), and that stays as it is. One
+item is bought at a time.
+
+**Drops.** `drop_item` takes a pack item key on a stock Digimon's override and on a pack Digimon, with `drop_chance` as
+before.
+- The item is bound when the Digimon's row is filled, so the end box ("Rockmon dropped Test Tonic"), the dropped item on
+  the field and its pickup (one per entry) all name it. A stock override pins the item for the whole session. A pack
+  Digimon's drop is held while its slot is, and freed with it at the next map load.
+- Each pinned item holds one of the 127 item slots. A pack with stock overrides naming more than 32 distinct pack items
+  loads with the warning `more than 32 pack items pinned by stock overrides`.
+- If the item cannot be bound (every item slot is pinned), the log has `ERROR: <digimon>: drop_item <item> not bound, it
+  drops nothing: <why>`; the Digimon still loads, with nothing to drop.
+- With Guaranteed Item Drops on, a stock Digimon's `dropChance` is 100, and an override of `drop_item` alone keeps it, so
+  the item drops at every win; an override that sets `drop_chance` wins over the mod.
+- The favourite food is not a drop: `raise.favorite_food` takes a stock item only, below.
+
+**The Glimpup Gem.** The 1.5 Digimon pack carries `dw15:item/glimpup_gem` (converter version 9), 1.5's item 127: name
+"Glimpup Gem" (the converter checks it against 1.5's own item table), description "Digivolve to Veemon!", price 0, merit
+price 0, `use = "field"`, droppable, sort `evolution`, and an `evolve` into `dw15:digimon/veemon` from
+`stock:digimon/agumon`. Its icon is cut from your own disc's `ITEM.TIM` (cell 127) when the pack is built; nothing from
+the disc is stored in the repository. The Gems of a 1.5 save come back with the conversion:
+- **A new conversion** writes the Gems into the converted save's record entry, at the bag slot they were taken from, 99
+  to a line.
+- **A save converted before this version** gets them at the next start, once, if the stock card's save is still the
+  converted one (the 1.5 card must still hold the 1.5 save). Saved over or deleted since: they are not handed back, the
+  report says so once, and it is never retried (nothing is guessed). Rerunning adds nothing.
+- **A full bag** does not refuse them: the line is written, and at load it stays in the record's kept lines, carried by
+  every later save and tried again at each load, with the "Pack items kept" line on screen (Saves).
+- The report (`saves/dw15/conversion-report.txt`) says "Glimpup Gems handed back" or "Glimpup Gems not handed back", and
+  one line on screen says it with the conversion. `saves/dw15/converted.toml` is `format = 2` (a count of Gems handed, or
+  -1 for not handable); the port reads format 1 too. A development build older than Phase C refuses format 2 and
+  converts nothing.
 
 **Effects** (effect vocabulary 1). Each `[[effect]]` table has a `type` and that type's fields; a field left out is 0,
 or false, unless the table gives another default. The game runs them in file order on the partner.
@@ -886,8 +956,7 @@ says `used <key>` once a key.
 - **An effect that fails** (a `set_var` past the pack's 32 variables) logs `item <key>: effect <n> (<type>) not
   applied: <why>` and counts `content.item.effect_failed`; the effects after it still run.
 - **No stock extras.** A pack item gets no discipline roll (an undisciplined partner may refuse a stock heal or chip,
-  never a pack item for that), no sickness roll and no favourite-food bonus (a pack item cannot be a favourite food
-  until Phase C).
+  never a pack item for that), no sickness roll and no favourite-food bonus (a pack item cannot be a favourite food).
 - **A known difference:** `cure` shows the healing sparkle whenever it cures an injury or a sickness; a stock Bandage
   shows it only when it cures a sickness.
 
@@ -947,23 +1016,26 @@ warning says so. Its `food` effects work whatever its sort.
     (a stock item keeps its own icon)`): a stock item keeps its own icon and handler.
   - An overridden description is kept in a block of its own beside the content area, so it costs no room there.
 
-**Where a pack item can be.** Anywhere the game keeps an item id: the bag, the hand, the field, chests. Until Phase C only
-the test build's give verb (below) and a loaded save put one there, and the game's own paths are kept away from it:
+**Where a pack item can be.** Anywhere the game keeps an item id: the bag, the hand, the field, chests. A shop list, a
+battle drop, a loaded save and the test build's give verb put one there, and the game's own paths are kept away from it:
 - **The Item Keeper** does not take it: its entry in the bag's pane has no "move" flag (his 128 counters have no room for
   it).
-- **The shops** cannot reach it but the sell list: Mojyamon's list, the shop triggers and the buy list never name a pack
-  item. Selling pays `price / 2` and writes no trigger.
+- **The shops** list it as Shops and The merit shop say. Mojyamon's trade list (fixed, stock items only) and the shop
+  triggers never name a pack item. Selling pays `price / 2` and writes no trigger, and neither does buying.
 - **Recycling.** The recycle shop destroys an item lost on defeat, as for a stock one.
 
 **Keys.** `drop_item` and `raise.favorite_food` of a Digimon accept an item key. A `stock:item/<name>` key is its id
-(`stock:item/sm_recovery` is 0). A pack item key loads and is written as "none" until Phase C, and the loader says so
-(`drop_item (a pack item: Part 7 Phase C)`).
+(`stock:item/sm_recovery` is 0). `drop_item` takes a pack item key too (Drops, above). `raise.favorite_food` takes stock
+items only: a pack key loads, is written as "none", and the mod report says `not applied yet: <digimon>
+raise.favorite_food (a pack item cannot be a favourite food)`. The stock favourite-food bonus (x1.4 energy, +2 happiness)
+is in the stock food routine, which a pack food never runs.
 
 **Test builds** (`DW_TEST_HOOKS`; DEVELOPING.md): `content item give <key> <count 1-99>` binds the item and puts it in the
 bag by the game's own rule (an existing stack grows to 99; else the first free slot below the bag's size), and answers
 ` -> <value> in bag slot <slot>, <amount>` or ` refused: <why>`, through `content slot log`. `content item icon
 <key|stock>` loads the icon into the cell the port draws icons through (below), for the test that compares it with a
-stock item's drawing. Neither exists in a release.
+stock item's drawing. `content shop key` prints the shop key of the current map row (and pstat 24 on row 217), or
+`none`. None of the three exists in a release.
 
 **Icons.** There is no free video memory for 127 icons, so a pack icon is drawn by borrowing, for the one primitive
 that draws it, the cell and colour row of a stock icon (Giga Hand's), and putting the stock pixels back right after.
@@ -981,8 +1053,6 @@ sandboxed.
 
 ## Items and maps — planned
 
-- **Items (part 7, Phase C):** Phase C puts items in the world: shop keys and `sold_at`, the merit shop, drops by key,
-  and a pack item named by `drop_item` and `favorite_food`.
 - **Maps (part 8):** `maps/<name>/` with the built map files and `map.toml` (entrances and exits, music, characters,
   chests and shops by key, save rule). The glade, the factory and the Black Market become map packs.
 
@@ -1081,7 +1151,7 @@ energy_threshold = 15
 energy_usage = 5
 poop_timer = 24
 poop_size = 6
-favorite_food = 0             # a stock item id or an item key
+favorite_food = 0             # a stock item id (a pack item cannot be a favourite food)
 sleep_cycle = 2               # 0 to 7
 favored_region = 1
 training_type = 0             # 0 to 4
@@ -1239,7 +1309,7 @@ radius = 90
 height = 240
 weight = 20
 lifespan = 360
-drop_item = 0
+drop_item = "dw.test:item/tonic"  # a pack item: it pins the tonic only while the tester is bound
 drop_chance = 25
 
 # Agumon's move list in Agumon's order: an equipped move plays the model's animation 0x2E + its slot in this list,
@@ -1797,6 +1867,18 @@ the voice the game gives it.
 | 125 | `stock:item/giga_hand` |
 | 126 | `stock:item/noble_mane` |
 | 127 | `stock:item/metalbanana` |
+
+### Shops
+
+| Key |
+|---|
+| `stock:shop/market_manager` |
+| `stock:shop/betamon` |
+| `stock:shop/item_shop` |
+| `stock:shop/secret_numemon` |
+| `stock:shop/secret_mojyamon` |
+| `stock:shop/secret_mamemon` |
+| `stock:shop/secret_devimon` |
 
 ### Models
 

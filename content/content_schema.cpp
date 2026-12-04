@@ -343,6 +343,7 @@ constexpr ContentField ITEM[] = {
     E("sort", true, SORT, "the pack's sort group; food sorts as misc, as a pack item cannot be fishing bait"),
     A("icon", true, nullptr, ".tim", "port-defined: its icon, a 16 x 16 4-bit TIM with one 16-colour CLUT row "
                                      "(content_icon_problem)"),
+    L(R("sold_at", false, "shop", 0, -1, "port-defined: the shops that list it, 1-7 stock:shop keys (content_stock.h)"), 1, 7),
     L({"effect", K::Table, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr, 0,
        "port-defined: what using it does, effect vocabulary 1, run in order; each table's type is one of: "
        "heal: hp 0-9999, mp 0-9999 (one above 0), field and battle; "

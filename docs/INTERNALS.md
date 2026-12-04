@@ -2496,6 +2496,14 @@ packs", the Digimon table's `skeleton` and `effect_type`). No new function overr
   halfwords) and read only when an egg has a texture past 3. Tests: `Dw15Convert` `test_egg_looks_written`.
 - **The guide (Part 5 Phase A, `converter_version = 7`).** 1.5's 240, Renamon (`renamon_240`, model RNPC), gets
   `guide = true`. Tests: `Dw15Convert` `test_guide_written`.
+- **The Glimpup Gem (Part 7 Phase C, `converter_version = 9`).** `Converter::glimpup_gem` writes `items/glimpup_gem/item.toml`
+  and `icon.tim`: the name is read from 1.5's `ITEM_PARA[127]` (`0x801269DC`, 32 B rows, relocated 1.5 RAM) and the
+  conversion fails unless it reads "Glimpup Gem"; the fields are fixed (description "Digivolve to Veemon!", prices 0,
+  `use = "field"`, droppable, `sort = "evolution"`, an `evolve` into `dw15:digimon/veemon` from `stock:digimon/agumon`);
+  the icon is cell 127 (u 240, v 112) of the stock disc's `ITEM.TIM`, read through the stock files, its header checked, its
+  CLUT row read from `ITEM_CLUT_DATA[127]` and the 16 x 16 cut written by `content_icon_tim`. Nothing from the disc is
+  committed. Tests: `Dw15Convert.test_converts_42_and_checks_clean` (still zero output lines with the item) and the
+  `gem_item()` check in `tools/test_dw15_saves.py`.
 - **Starters (Part 4 Phase A, `converter_version = 4`).** Each species in 1.5's starter table (0x801F9F60, `{u16
   species, u8 move, u8 anim}`) gets `[starter] move = <stock move key>` in place of `starter = true`; the anim must be
   0x2E + the move's slot in its list, else an error. Tests: `Dw15Convert` `test_starters_written`,
@@ -2819,7 +2827,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   payload hash), so a 1.5 save played again since converts again into a new slot; a start cut short after the card
   write finds its own output on the card (same checksum and hash) and only marks it. A save with neither payload copy
   whole, or no free slot, is reported every start and never marked. An unreadable marker or record converts nothing.
-- **Its inputs.** `ids.toml` in the generated pack (1.5 converter v8): per converted 1.5 id its key, level and 16
+- **Its inputs.** `ids.toml` in the generated pack (1.5 converter v9): per converted 1.5 id its key, level and 16
   move ids, so no 1.5 image is needed once 1.5 retires. The stock species' move lists come from the disc catalog
   (`StockCatalog.digimon_moves`); without a disc nothing converts. Stand-ins are fixed by level (`dw15_stand_in`),
   not the live save layer's most-moves-shared pick: a load only requires the card to hold the record's stand-in.
@@ -2831,7 +2839,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   reads a card. Each live card is read and written whole (`memcard_export_raw`, `memcard_import_raw` +
   `memcard_flush`); the record path is the save layer's (`content_saves_record_path`). The lines go to the plan log
   ("1.5 saves: ...") and `content save converted`; an OSD line says when something converted.
-- **Rulings.** No Gem refund: 1.5 prices item 127 at 0 bits (GAME.md 9.6); the count stays in the marker for Part 7.
+- **Rulings.** No Gem refund: 1.5 prices item 127 at 0 bits (GAME.md 9.6); the count stays in the marker, and Part 7
+  Phase C hands the Gems back as an item (see "Part 7 Phase C" below).
   The dormant state migration of 1.5's feature `dw15` came with Phase B (in Phase A the package still existed, so its selection
   ran 1.5 and `dw.content` was inert): see "Part 6 Phase B: retiring 1.5" below.
 - **Tests.** `tools/test_dw15_saves.py` (offline, `content_check convert-saves`): every rule's report line, both
@@ -2922,8 +2931,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `SHOP_ITEM_TYPE` (`0x80134F78`) only while one of those boxes exists (it is never cleared after a sale). The sweep runs
   at every map load (`ov_map_loaded` calls `content_items_map_loaded`); binding is done by `content item give`, the
   save's restore (`content_items_restore`) and `content slot bind <key>`. Exhaustion is `slot_bind`'s ERROR and
-  `content.slot.exhausted`. Not scanned yet: bound Digimon rows' `drop_item` and `favorite_food` (a pack item key there
-  is written as none; Phase C) and pstats a script holds an item in.
+  `content.slot.exhausted`. Phase C also scans the 255-row `DIGIMON_DATA` `dropItem` (+0x21) bytes. Not scanned: `favorite_food` (a pack
+  item key there stays "not applied") and pstats a script holds an item in (no path puts a pack id there).
 - **The overrides** (all in `content_items.cpp`'s constructor, each guarded by the function's first four words;
   `check_hooked` reads each address from a `#define`):
 
@@ -3016,10 +3025,9 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   only: `changeMap` clears dropped items before any sweep sees them); a `.bak` that resolves but cannot restore a line; one
   battle flake in `parity` (a 9999 heal in a scribbled battle failed once and passed on rerun, judged a battle-flow flake in
   older test code, not this diff).
-- **Phase C entry.** Once pack items can be battle drops or food, the slot scan (`scan_items`) must also read the Digimon
-  rows' `drop_item` and `favorite_food` and the pstats a script holds an item in, or a bound value is freed under them.
-  A line kept for want of room is only in the log (and comes back at the next load): give it an on-screen line. A shop
-  that lists pack items must grow its list buffer or check its length first. A savestate of another pack set leaves the
+- **Phase C entry (done in Phase C).** The slot scan now reads the Digimon rows' `drop_item`, the kept-items line has its
+  toast and a pack shop's list is capped at 128 rows. Moot: `favorite_food` and script pstats (no Phase C path puts a pack
+  id there). Still true: a savestate of another pack set leaves the
   values its guest memory still names reserved (`content_items_fill`, so they are stripped at the next save instead of
   turning into another item); they stay reserved until the next fill, one slot fewer each until a relaunch.
 
@@ -3083,7 +3091,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   (the sort as its real index, so food is 2). A description goes into a 128 x 48 B block that
   `content_items_icons_activate` allocates with `psx_mod_alloc_guest_memory` right after the arena, in every session,
   packs or not, and `ITEM_DESCS[id]` points at its row; the block is cleared at every fill. It is not in the arena,
-  which keeps its 1856 B for Phase C and Part 8. The mod report (`apply_overrides`) lists `applied: <key>: <fields>` and
+  which keeps its 1856 B for Part 8 (Phase C used no arena bytes). The mod report (`apply_overrides`) lists `applied: <key>: <fields>` and
   `not applied: <key> icon|effect (...)`; with no stock catalog the table is `refused`.
 - **Pack item overrides** are merged by `content_fields`, as a Digimon's are, and apply when the item is bound. The
   loader checks the merged item (`check_item` on the entry's fields with the table's over them), so the one-evolve,
@@ -3103,6 +3111,94 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
 - **Not proven in a run.** Fishing (no tool drives it); `cure`'s particle on an injury alone, which a stock Bandage
   would not draw (source only, a known difference); the handler's failed-bind line and the hunger backstop after an
   evolve (no run reaches either: the wrap binds first, and the loader refuses food beside evolve).
+
+#### Part 7 Phase C: players get items
+
+- **What.** A pack item is sold at the stock shops (`sold_at`), in the merit shop (`merit_price`), dropped by Digimon
+  (`drop_item` by key) and, as 1.5's Glimpup Gem, handed back to a converted save (CONTENT.md "Items"; GAME.md
+  17.11-17.13; plan `docs/superpowers/plans/2026-12-04-part7-phase-c-players-get-them.md`). `raise.favorite_food` with a
+  pack key stays "not applied yet": its x1.4/+2 bonus is in `handleFood`, which a pack food never runs. No new arena block
+  (1856 B still free after `ITEMS_KEPT`, `CONTENT_ARENA_SIZE` 0x28000) and no manifest change (the hooks are
+  found by `gen_content_core.py` and need no entry).
+- **The two wraps** (`content/content_items.cpp`, registered in its constructor beside `item_keeper` and `item_refuse`;
+  `gen_content_core.py` finds them there). Both are call-original and `FO_CREDIT_SELF`, and each has an `ALLOW` entry for
+  `dw.core` in `tools/check_mod_collisions.py`, because dw.core retargets `ITEM_PARA` words inside the function:
+  - `dw.content:shop_buy` on `shopFillBuyItemList` `0x800FA834`, guard `0x27BDFFD0 0xAFBF002C 0xAFB60028 0xAFB50024`;
+    dw.core words at `0x800FA8F8`/`0x800FA8FC`.
+  - `dw.content:shop_merit` on `shopFillMeritItemList` `0x801072C4`, guard `0x8F859440 0x3C018014 0x9026D4CE
+    0x8CA40000`; dw.core words at `0x8010732C`/`0x80107330`.
+  Each runs the original, then `pack_rows` appends: buy rows to `ITEM_MENU_LEFT`, merit rows to `ITEM_MENU_RIGHT`, in pack
+  item key order, each item bound with `content_items_bind` and its price read from the bound arena row. `list_flag` is
+  the stock buy rule (0 over the budget; with a free slot 1 unless a stack holds 99; without one 1 when a stack holds
+  under 99), used for merit rows too, which is the stock merit rule plus 0 at a 99 stack (stock merit rows are not
+  touched). A failed bind skips the row with `shop <key>: <item> not listed: <why>` (`merit shop: ...` for the merit
+  list). The list stops at 128 rows with one line. The flags are ORed into the return value. With no pack items, or
+  `dw.content` inert, the wrap returns right after the original. A listed value is a non-strict reference through the list
+  buffer until `destroyItemMenuBox`; a bought stack is a strict bag reference; sweeps run at map loads only, so an unbought
+  value is freed at the next one.
+- **Which shop.** `content_shop_key(row, pstat24)` maps the row (`CURRENT_SCREEN_ID`) and story value 24
+  (`*SCRIPT_STATE_PTR + 345 + 24`) to a key of `content_stock_shops()`, the fixed table of seven; any other row gives "".
+  `content_check stock-keys` prints it. The test build's `content shop key` verb prints the key.
+- **Drops.** `plan_entry` takes the Digimon's key and binds a pack `drop_item` there, writing the value at +0x21 of the
+  arena row; a failed bind writes 0xFF and logs `ERROR: <digimon>: drop_item <item> not bound, it drops nothing: <why>`.
+  `scan_items` reads +0x21 of rows 0-179 and of every bound Digimon slot 180-254 (`content_slot_entry` non-null; a freed
+  slot keeps a stale row and is skipped); the Digimon sweep runs first, so a pack Digimon's drop is freed in the same map
+  load. It reads every stock row because the vanilla executable has no dropItem in 128-254 (GAME.md 17.12). Binding at the
+  fill needs no battle hook: dw.core already retargets the end box's re-read. `content_registry.cpp` warns at the 33rd
+  distinct pack item pinned by stock overrides, and at the 101st `sold_at` item on one shop key.
+- **Marker format 2** (`content/dw15_saves.cpp`). A mark is `"<card> <slot> <checksum> <payload> <stock slot> <gems taken>
+  <gems handed> <conv checksum> <conv payload>"`; `gems handed` is 0..gems, or -1 for "could not be handed back, never
+  retried", and the conv fields are `-` when unknown. The parser reads formats 1 (handed 0, conv unknown) and 2, and
+  refuses extra tokens; the writer writes 2, and rewrites the marker when its text changed, not only when it grew. No
+  release contains Part 6, so only development builds wrote format 1; a build older than Phase C refuses format 2 and
+  converts nothing.
+- **The hand-back.** With the Gem item known (in the game `content_items_known("<pack>:item/glimpup_gem")`; offline
+  `content_check convert-saves` finds the pack's `items/glimpup_gem/item.toml`), `convert_payload` writes
+  `"<slot it emptied> dw15:item/glimpup_gem <n>"` (99 to a line) into the new entry, the payload bytes being the same with
+  or without the item, and the mark gets handed = taken. `hand_back()` handles the marks with `gems > handed >= 0` of a
+  card, in `dw15_saves_run` after that card's conversion and writes and before the marker write, only when the 1.5 card
+  file is present:
+  - a format-1 mark is confirmed first: the 1.5 card's frame for its slot must still hold the 1.5 save (checksum and
+    hash), which is then converted again (Gem off) to get the converted checksum and hash; if not, handed -1;
+  - the stock card's save in `to_slot` must equal the converted checksum and hash, else handed -1 ("saved over or
+    deleted, and nothing is guessed");
+  - `content_record_lookup` finds the entry (record or `.bak`), or a new one is made (an Agumon holding its Gems has none:
+    `empty()` is true for it); the lines go at the first 0xFF bag slot below the size, else slot 0 with "the bag has no
+    free slot: they come back when it has one", and an entry that already holds a `glimpup_gem` line gets no second one;
+    then `content_record_add` and one `content_record_save`; handed = taken. The record is written before the marker, so a
+    crash between them is caught by the existing-line check;
+  - an unreadable or unwritable record or `.bak` is transient: the line says "Glimpup Gems wait for the next start" and
+    the marks stay as they were.
+  `convert_dw15_saves` (`dw_content.cpp`) returns before the pass when no 1.5 card file is left (recon 6.5 step 8): a
+  format-1 mark could not be confirmed without it anyway, and every new conversion hands the Gems back at once.
+- **The toasts** (`host_osd_push`, one at a time, at most 63 characters). At start the conversion and the hand-back share
+  one: "1.5 saves converted; Glimpup Gems handed back" (45), "1.5 saves converted, Glimpup Gems not handed back: see
+  report" (61), the old "1.5 saves converted: saves/dw15/conversion-report.txt", "Glimpup Gems handed back: see
+  saves/dw15/conversion-report.txt" (58) or "Glimpup Gems not handed back: see conversion-report.txt" (55) when nothing
+  converted, "1.5 saves not converted, Glimpup Gems handed back: see report" (61) when a conversion failed but Gems
+  were handed back, "Glimpup Gems come at the next start: see conversion-report.txt" (62) when the only lines are
+  transient "wait" ones, and the old "1.5 saves not converted: ..." otherwise. So a hand-back toast hides "not
+  converted" in a start that did both; the report keeps both lines. At load `content_load_restore` pushes "Pack items
+  kept for now: they come back next load" (49, 10 s) after its items loop when at least one line was kept for room (not
+  for a missing pack), or "Record restored from backup; some pack items kept" (49) when the "Content record restored
+  from its backup" toast fired earlier in the same load (`Record::restored`), so neither notice is lost; a partner
+  refusal never reaches the restore and the record-mismatch toast returns before the loop, so the three do not stack.
+  The hand-back pass returns (marks untouched) unless the conversion's own preconditions hold: both cards formatted
+  and the stock move lists known.
+- **Tests.** Offline: `test_content_check.py` (shop keys and `sold_at` rules, warnings, `StockKeys.test_shop_keys`, drop
+  keys and the pin warning, the worked example); `test_dw15_saves.py` (145 checks: the Gem item against the constraint
+  dict and the disc icon, a fresh conversion's lines and marker, the legacy pack's format-1 case, the hand-back run twice,
+  an overwritten save, an Agumon with Gems, a full bag). In the game (`verify_items.py`, a `DW_TEST_HOOKS` build, `--build`
+  and `--seed` absolute): `shop_keys` (9 rows), `buy` (35 checks: list, buy, bound across a map load, 99 stack, full bag,
+  all 127 slots bound, freed on the next load), `merit`, `drop` (a stock override through a battle's end box and pickup;
+  a pack Digimon's drop across map loads; Guaranteed Item Drops), `kept_toast`; `verify_dw15_saves.py --case gemtech`
+  (the toast and the Gem fed to Agumon). The test pack gained `sold_at` on the tonic, `merit_price` 30 on the salve and the
+  tonic as the tester's `drop_item`; every tool that writes a renamed copy of the tester goes through
+  `verify_content.tester_copy()` (drop back to 0), since a key to a pack's item does not resolve in another pack.
+- **Not proven in a run.** The 128-row cap (it needs more than 121 `sold_at` items); the bind-failure ERROR on a stock
+  override's drop (only the pack Digimon's path is run; the code is shared); `hand_back` on a live card (offline only; the
+  game run covers a fresh conversion); the other `verify_dw15_saves.py` cases after the Gem change; a baby partner's 10%
+  discount on a pack row.
 
 ---
 
@@ -4740,7 +4836,7 @@ running, measured the same evening); the debug server's `turbo` adds nothing the
 | `verify_roster_evolution.py` | does the game's own chooser pick a roster species from requirements, and does its model actually stream? |
 | `verify_roster_triggers.py` | do the roster's raised flags land clear of the game's story flags? Reads the bits either side of an evolution. Enters with `Field.enter` (`--cards` a copy of the `hdb-rewind` card; `enter_game` ended in Jijimon's opening questions) |
 | `verify_content.py` | the content system (§3.6): `parity`, `chooser_parity`, `hooks`, `overrides`, `perf`; slots, models, saves, Versus and pack variables; the end-to-end test pack modes (`load`, `bad_folder`, `evolve_in`, `evolve_out`, `fight`, `roster_parity`). `--roster` adds the Expanded Roster to any mode; the docstring lists every mode |
-| `verify_items.py` | items in the game (§3.6 Part 7 Phase A): the relocation's parity, the bag, shops, Item Keeper, icons and saves, plus the VRAM survey and the stock-game probe behind GAME.md 17.1-17.2; `--roster` for `save_strip` |
+| `verify_items.py` | items in the game (§3.6 Part 7 Phases A and C): the relocation's parity, the bag, shops, Item Keeper, icons and saves, plus the VRAM survey and the stock-game probe behind GAME.md 17.1-17.2; Phase C's `shop_keys`, `buy`, `merit`, `drop` and `kept_toast` (GAME.md 17.11-17.12); `--roster` for `save_strip` |
 | `verify_item_effects.py` | using items (§3.6 Part 7 Phase B): the use gate, each effect, food and hunger, the refusal, evolve and stock item overrides, behind GAME.md 17.7-17.9; `--roster` for any mode; the docstring lists every mode |
 | `content_check` | offline: `check` loads a packs folder with the game's own loader; `new`, `schema`, `stock-keys` (CONTENT.md "Tools"); `tools/test_content_check.py` is its test |
 | `verify_roster_training.py` | is the relocated training table what a gym actually reads? |

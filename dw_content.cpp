@@ -275,8 +275,8 @@ int move_id(const ContentValue& v) {
     return it == m.end() ? -1 : (int)(it - m.begin());
 }
 
-/* An item as written: a stock id, a stock:item/<name> key as its id, a pack item key -2 (its slot is Part 7 Phase C's
- * to fill), else -1. The loader checked the key exists. */
+/* An item as written: a stock id, a stock:item/<name> key as its id, a pack item key -2 (plan_entry binds it), else
+ * -1. The loader checked the key exists. */
 int item_id(const ContentValue& v) {
     if (v.is_integer()) return (int)v.as_integer();
     if (!v.is_string()) return -1;
@@ -297,9 +297,10 @@ struct Write {
  * whole entry. The merged row is checked here: the loader checked each field alone (docs/INTERNALS.md 3.6, Task 3).
  * Evolution fields are skipped (the callers apply them), and so are chart fields (the chart layout reads them,
  * content_chart.h). move_slots: the moves its model has animations for (content_lender_move_slots, -1 unknown); moves
- * past them are dropped (the finisher kept last) and named in *dropped. */
-bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::vector<std::string>* later,
-                std::string* why, int move_slots = -1, std::string* dropped = nullptr) {
+ * past them are dropped (the finisher kept last) and named in *dropped. A pack item drop_item is bound here; one that
+ * cannot be is written 0xFF with an ERROR naming `who` (the Digimon's key) and the item, and the rest still applies. */
+bool plan_entry(const Fields& fields, uint32_t id, const std::string& who, std::vector<Write>* w,
+                std::vector<std::string>* later, std::string* why, int move_slots = -1, std::string* dropped = nullptr) {
     const uint32_t row = A + CONTENT_OFF_DIGIMON_DATA + id * DD_ROW;
     const ContentValue* moves = nullptr;
     const ContentValue* finisher = nullptr;
@@ -318,11 +319,22 @@ bool plan_entry(const Fields& fields, uint32_t id, std::vector<Write>* w, std::v
             }
         if (done) continue;
         if (field == "drop_item" || field == "raise.favorite_food") {
-            const int item = item_id(v);
+            int item = item_id(v);
             if (item == -1) return *why = field + ": " + toml::format(v) + " is not an item", false;
-            if (item == -2) later->push_back(field + " (a pack item: Part 7 Phase C)");
+            if (item == -2 && field == "drop_item") {
+                /* Bound now: the row pins the slot (content_items.cpp's scan), a stock row for the session, a pack
+                 * Digimon's while its own slot is bound. The battle path re-reads this byte (recon 4.1). */
+                std::string bwhy;
+                if ((item = content_items_bind(v.as_string().str, &bwhy)) < 0) {
+                    if (bwhy.compare(0, 7, "ERROR: ") == 0) bwhy.erase(0, 7);
+                    plan_log("ERROR: " + who + ": drop_item " + v.as_string().str + " not bound, it drops nothing: " +
+                             bwhy);
+                }
+            } else if (item == -2) {  /* its x1.4/+2 bonus is stock handleFood's, which a pack food never runs */
+                later->push_back(field + " (a pack item cannot be a favourite food)");
+            }
             const uint32_t at = field == "drop_item" ? row + 33 : A + CONTENT_OFF_RAISE + id * 28 + 17;
-            w->push_back({at, {(uint8_t)(item == -2 ? 0xFF : item)}});
+            w->push_back({at, {(uint8_t)(item < 0 ? 0xFF : item)}});
             continue;
         }
         if (field == "name") {
@@ -525,7 +537,7 @@ bool fill_slot(uint32_t v, const ContentEntry& e, std::string* why) {
         if (!finisher_at_rest(rest, all, &stand_in, why)) return false;
         const int slots = all.count("moves") || all.count("finisher")
                               ? content_lender_move_slots(-1, &e, field(all, "model")) : -1;
-        if (!plan_entry(rest, v, &w, &later, why, slots, &dropped)) return false;
+        if (!plan_entry(rest, v, e.key, &w, &later, why, slots, &dropped)) return false;
         apply(w);
         if (slots < 0 && (all.count("moves") || all.count("finisher"))) {  /* moves stay as listed */
             psx_mod_counter_add("content.moves_unknown", 1);
@@ -577,8 +589,6 @@ constexpr uint32_t EVOLUTION_TARGET = 0x80134E50u;   /* int16, -1 none */
 constexpr uint32_t MAP_DIGIMON_TABLE = 0x8013CB50u;  /* MapDigimonEntity[8], 0xC4 B, int16 typeId at +0 (-1 none) */
 constexpr uint32_t ENTITY_TABLE = 0x8012F344u;       /* Entity*[10]: [0] partner, [1] Tamer, [2..9] map NPCs */
 constexpr uint32_t LOADED_MODELS = 0x801BE7ECu;      /* LOADED_DIGIMON_MODELS int32[8] (script LOAD_DIGIMON), -1 */
-constexpr uint32_t SCRIPT_STATE_PTR = 0x80134FB8u;   /* ScriptState*: smth[212], cards[33], triggers[100], pstats */
-constexpr uint32_t PSTATS = 212 + 33 + 100;          /* include/dw/script.h:158-164 */
 
 void scan_refs(void (*add)(uint32_t, const char*, bool)) {
     add(psx_mod_read_word(PARTNER_TYPE), "the partner", true);
@@ -707,7 +717,7 @@ std::vector<std::string> apply_overrides() {
                         ? content_lender_move_slots(id, &e, nullptr) : -1;  /* it keeps its own model */
             const Fields all = f;
             if (!finisher_at_rest(f, all, &stand_in, &why, key) ||
-                !plan_entry(f, (uint32_t)id, &w, &later, &why, slots, &dropped)) {
+                !plan_entry(f, (uint32_t)id, key, &w, &later, &why, slots, &dropped)) {
                 lines.push_back("refused: " + key + ": " + why + "; nothing of it applied: " + who);
                 psx_mod_counter_add("content.override_refused", 1);
                 continue;
@@ -1320,18 +1330,17 @@ void convert_dw15_saves() {
                 return true;
             };
         }
-        lines = dw15_saves_run(dw15_dir.u8string(), t, ids, g_stock.digimon_moves, pk->id + " " + pk->version);
+        lines = dw15_saves_run(dw15_dir.u8string(), t, ids, g_stock.digimon_moves, pk->id + " " + pk->version,
+                               content_items_known(pk->id + ":item/glimpup_gem"));
     }
     std::string text;
-    bool converted = false;
     for (const std::string& l : lines) {
         plan_log("1.5 saves: " + l);
         text += l + "\n";
-        converted |= l.find(" -> stock slot ") != std::string::npos && l.find("(already on the card)") == std::string::npos;
     }
-    if (!lines.empty())  /* a save left behind (no free slot, say) is said at every start until it converts */
-        host_osd_push(converted ? "1.5 saves converted: saves/dw15/conversion-report.txt"
-                                : "1.5 saves not converted: see saves/dw15/conversion-report.txt", 10000);
+    /* One toast at a time (host_osd_push replaces the last): the conversion and the Gems' hand-back share it, 63
+     * characters at most. A save left behind (no free slot, say) is said at every start until it converts. */
+    if (const char* toast = dw15_start_toast(lines)) host_osd_push(toast, 10000);
     std::lock_guard<std::mutex> lock(g_convert_mu);
     g_convert_text = text;
 }
@@ -1590,7 +1599,7 @@ std::string var_command(std::istringstream& in) {
 }
 
 /* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>], slot ..., var ...,
- * save log [from], save flags [set]; in test builds also move test add, select test, item give and item icon. Replies are cut to
+ * save log [from], save flags [set]; in test builds also move test add, select test, item give, item icon and shop key. Replies are cut to
  * the harness's 1 KiB, so long texts page by byte offset. */
 int content_command(const char* args, char* reply, int cap) {
     try {
@@ -1720,6 +1729,11 @@ int content_command(const char* args, char* reply, int cap) {
             } else {
                 out = content_save_flags(false);
             }
+#ifdef DW_TEST_HOOKS
+        } else if (verb == "shop" && arg == "key") {  /* the open shop's key now (content_shop_key), or none */
+            const std::string k = content_shop_key_now();
+            out = (k.empty() ? "none" : k) + "\n";
+#endif
         } else {
             out = "usage: report [from] | keys [from] | get <key> | raised <species | key | guest [species]> | "
                   "evo [+<states> | run | @<from>] | chart [detail <key>] | moves [oracle | result] | "
@@ -1727,7 +1741,7 @@ int content_command(const char* args, char* reply, int cap) {
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
                   "save converted"
 #ifdef DW_TEST_HOOKS
-                  " | item give <key> <count 1-99> | item icon <key|stock> (test builds)"
+                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key (test builds)"
 #endif
                   "\n";
         }

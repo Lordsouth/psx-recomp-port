@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from dw15_verify_common import next_port, wait_evo_target                                                   # noqa: E402
 from verify_content import (FIRST_SLOT, KOROMON, N_SLOTS, TEST_PACK, bind, force, scene_to,  # noqa: E402
-                            slot_finish, slot_run, slot_table)
+                            slot_finish, slot_run, slot_table, tester_copy)
 from verify_roster_training import fresh as calm_partner                                     # noqa: E402
 
 FRESH_PACK = "dw.freshtest"
@@ -31,7 +31,7 @@ AHEAD_ROWS = {"ahead": ("Aheadone", "in_training", 'from = ["%s", "%s"]' % (FRES
 
 def fresh_pack(d, pack_id, rows):
     """A synthetic pack, from the test pack's tester (stock model, texture and voice keys; no game data)."""
-    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    tester = tester_copy()
     head, tail = tester[:tester.index("[evolution]")], tester[tester.index("[gains]"):]
     os.makedirs(d)
     with open(os.path.join(d, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:

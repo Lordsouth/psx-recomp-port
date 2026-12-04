@@ -1587,7 +1587,7 @@ With the port's Expanded Roster on (or roster-15 on 1.5), every field the stock 
 - **Raised flags** [disassembly]: 1.5's `setDigimonRaised` sets trigger 0x200 + s below 63 and 0x262 + s for 63-179 (Veemon: 724), nothing for 180 and up; its `hasDigimonRaised` reads a constant bit table for 112-383 (0x801F9BD0). So a 1.5 card proves raised only for stock species and Veemon. roster-15 keeps its roster species' flags at 0x296 + s (s 63-113: triggers 725-775), which plain 1.5 never sets.
 - **Item 127** is named "Glimpup Gem" on 1.5 (it evolves the partner into Veemon) and is Metalbanana on stock. Its `ITEM_PARA` row (0x801269DC + 127 × 32 on both) has price 0 and merit 0 on 1.5 [M: the 1.5 image's executable, 2026-12-02].
 - **Learned moves:** 1.5 keeps learned bits for its move ids 122-177 in bits 58-113 of the partner's learned-move words (+1BC..+1CB); the stock game counts all 64 bits of the first two words.
-- **The port's conversion** (`content/dw15_saves.h`, `docs/INTERNALS.md` 3.6 "Part 6 Phase A"): each 1.5 save becomes a stock save in a free slot of the stock card of the same number, as the content system's save layer (9.5) would have written it with the 1.5 Digimon pack: a stand-in of the same level (Botamon, Koromon, Agumon, Greymon, MetalGreymon) wherever a 1.5 species sits, its move slots translated by move id into the stand-in's list, the keys and true slots in the content record; bits 58-113 cleared; every Glimpup Gem stack emptied as `removeItem` leaves it (`src/main/item.c:2616`: type and name 0xFF, amount 0, the size byte unchanged); 724 cleared and Veemon a raised key, as is the partner; roster-15's 725-775 moved to the stock roster's bank (0x2CD + s - 63); a roster-15 `RS` block's hash (9.4) recomputed over the converted bytes, so the stock roster still brings its partner back. Offline on the real 1.5 cards and patched cases [run 2026-12-02, `tools/test_dw15_saves.py`, 96 checks]; in the game each converted save Continued from the slot it went to (slot 2 beside a stock save too) as its pack Digimon with the 1.5 save's money and bag less the Gems and Veemon raised, saved again with its key recorded, Continued again, and without the toggle was refused for the missing pack dw15 [run 2026-12-02, `tools/verify_dw15_saves.py`, ports 19840-19856].
+- **The port's conversion** (`content/dw15_saves.h`, `docs/INTERNALS.md` 3.6 "Part 6 Phase A"): each 1.5 save becomes a stock save in a free slot of the stock card of the same number, as the content system's save layer (9.5) would have written it with the 1.5 Digimon pack: a stand-in of the same level (Botamon, Koromon, Agumon, Greymon, MetalGreymon) wherever a 1.5 species sits, its move slots translated by move id into the stand-in's list, the keys and true slots in the content record; bits 58-113 cleared; every Glimpup Gem stack emptied as `removeItem` leaves it (`src/main/item.c:2616`: type and name 0xFF, amount 0, the size byte unchanged) and handed back as a pack item in the content record (17.13; `docs/CONTENT.md` "The Glimpup Gem"); 724 cleared and Veemon a raised key, as is the partner; roster-15's 725-775 moved to the stock roster's bank (0x2CD + s - 63); a roster-15 `RS` block's hash (9.4) recomputed over the converted bytes, so the stock roster still brings its partner back. Offline on the real 1.5 cards and patched cases [run 2026-12-02, `tools/test_dw15_saves.py`, 96 checks]; in the game each converted save Continued from the slot it went to (slot 2 beside a stock save too) as its pack Digimon with the 1.5 save's money and bag less the Gems and Veemon raised, saved again with its key recorded, Continued again, and without the toggle was refused for the missing pack dw15 [run 2026-12-02, `tools/verify_dw15_saves.py`, ports 19840-19856].
 
 ## 10. Engine
 
@@ -2594,17 +2594,20 @@ keeps a pack item out of each [decomp unless tagged]:
   `:2096`, `:2129`, `:2156`, `:2195`, `:2218`) [run 2026-12-03, `verify_items.py keeper`: see 17.6].
 - **The shop's stock triggers**, 0x180 + id, set by the shop NPC's script (`src/main/script_common.c:719-722`, `:1639-1644`).
   An id of 128 or more would read triggers 0x200 and up, the raised flags (9.6) [computed]. Stock loops stop at 128, and
-  no buy list names a pack item in Phase A, so none is asked; the sale writes no trigger [run 2026-12-03, `verify_items.py sell`:
-  triggers 0x180-0x27F unchanged].
+  a pack row in a buy list asks none: a buy writes no trigger (17.11), nor does the sale [run 2026-12-03,
+  `verify_items.py sell`: triggers 0x180-0x27F unchanged; run 2026-12-04, `verify_items.py buy`: the same after buying
+  two pack items].
 - **The shop's list buffer** is 0x100 bytes, 128 (id, flag) pairs (`openShop`, `src/main/script_common.c:1629-1631`).
-  Phase C has to check or grow it before `sold_at` appends pack items [decomp; not run, nothing lists a pack item yet].
+  The port does not grow it: its wrap on `shopFillBuyItemList` stops at 128 rows with one logged line. The fullest stock
+  shop lists 19, so 109 pack rows fit (17.11) [decomp; the stop is not run: it needs more than 121 `sold_at` items].
 - **Mojyamon's trade.** His lists are fixed (`MOJYAMON_ITEMS_GIVE` and `GET`, 12 each, `src/shop/script_menu.c:230-240`), and
   the builder that draws them packs `item | 0x80` and masks `item &= 0x7F` (`calculateItemListStrings`,
   `src/main/script_common.c:1585-1593`): an id of 128 or more cannot appear in that list, so a pack item is never offered
   in a trade [decomp; not run]. The other list builders (`calculateItemMenuStrings`, `:2563-2600`) keep the full id byte and put
   the flag in the count byte, so the buy, sell, merit, Keeper and recycle lists can hold 128-254 [decomp].
 - **The merit shop** lists every id below 0x80 whose `meritPrice` is not 0 (`src/shop/script_menu.c:1474-1530`), so a pack
-  item is not in it; `merit_price` takes effect in Phase C [decomp].
+  item is not in it by itself; Phase C's wrap appends the pack items with a `merit_price` (17.11) [decomp; run
+  2026-12-04, `verify_items.py merit`].
 - **The recycle shop** keeps its stock by `RECYCLABLE_ITEMS` index (78 entries, `0x8012FE78`; `smth[6..83]`), and
   `getRecycleId` returns 0xFF for an id it does not know (`src/main/script_common.c:1327-1397`). An item lost on defeat (30% of
   the filled slots) goes to the shop only if it is recyclable, else it is destroyed: a pack item lost on defeat is destroyed
@@ -2629,7 +2632,9 @@ rule, `content/content_slots.h`; the scan is `content/content_items.cpp`) [decom
 - `SHOP_ITEM_TYPE` (`0x80134F78`), the row last chosen in a list. Nothing clears it after a sale, so it still names a
   sold item when the shop is gone; every reader runs while a list exists (the amount box, its name and icon, the sale,
   `src/main/script_common.c:965`, `:1033`, `:1519`), so it counts only while a list box exists [run 2026-12-03,
-  `verify_items.py sell`: it still read the sold gem's value after the shop routine ended].
+  `verify_items.py sell`: it still read the sold gem's value after the shop routine ended];
+- the Digimon rows' `drop_item`, `DIGIMON_DATA[type].dropItem` (+0x21, 17.12): a bound row's pinned drop byte, and any
+  stock row's, count as naming that item [run 2026-12-04, `verify_items.py drop`].
 
 **giveItem's rule** (`src/main/item.c:2562-2614`) [decomp]. If a bag slot below `size` holds the type, its amount grows
 to at most 99, and nothing is added when it already holds 99 (returns 0). Otherwise the first slot below `size` whose
@@ -2729,7 +2734,7 @@ item's level (12.2: it refuses only the same level, +2 and -1); accepts the item
 `0x80134C59` == 2, then cleared, `:1470`); rolls discipline for ids below 0x26; and refuses the favourite food at 20%
 when the partner is not hungry. Refused, the partner shakes its head, the item stays in the bag and the handler never
 runs (`src/main/partner.c:425-515`). An id of 128 or more falls in no range, so it is accepted unless it is the
-favourite food, which no pack item can be until Phase C [decomp; run 2026-12-04, `verify_item_effects.py refuse`: at
+favourite food, which no pack item can be (17.12) [decomp; run 2026-12-04, `verify_item_effects.py refuse`: at
 discipline 0 a stock Small Recovery was refused 16 times in 20, the pack tonic never].
 
 The port's wrap `dw.content:item_refuse` calls the original first, so stock ids and the RNG draws are unchanged, and
@@ -2788,3 +2793,99 @@ CLUT row `ITEM_CLUT_DATA[id]` (`:2278`). It never calls `setItemTexture`, so the
 and for an id of 128 or more v is 128-240, below `ITEM.TIM`: UI art [decomp]. So a pack item is never bait: `fill_item`
 writes `sort = "food"` as misc (5). A stock item overridden to `sort = "food"` gets the real 2 and is drawn right
 [source; not run: no tool drives fishing].
+
+### 17.11 The shops: which one is open, the buy list, the merit shop
+
+**How a shop opens** [decomp]. Script op `CALL_ROUTINE 8` runs `openShop` (`0x800FC508`) when trigger 3 is clear and
+`openRecycleShop` (`0x8010B648`) when it is set. `openShop` allocates `ITEM_MENU_LEFT` with a 0x100 B buffer (128
+(id, flag) pairs); its Buy state calls `shopFillBuyItemList` (`0x800FA834`), whose only caller it is, and the list is
+filled again after every purchase. The recycle shop never calls it.
+
+**The stock set is per shop, and the game never says which shop it is.** Every stock shop script does `SET_TRIGGER
+0x180 + id` for its list, `UNSET_TRIGGER 3`, `SET_PSTAT 254 <npc>`, `CALL_ROUTINE 8`, then unsets the same triggers
+[disc]. So the triggers at `shopFillBuyItemList` time are exactly the open shop's stock, and nothing else tells the shop
+apart: the port keys a shop by the map row (`CURRENT_SCREEN_ID`, `0x80134FFE`) and, on row 217, by story value 24
+(`*SCRIPT_STATE_PTR + 345 + 24`). `CALL_ROUTINE 8` is in DG 126, 163, 176, 177 and 209 only (every DG.SCN script and
+MAPHEAD section decoded; a raw scan for the opcode found no other) [disc]. The port's own maps have none.
+
+| Shop key | Row | Stock (item ids) | Keeper / story value |
+|---|---|---|---|
+| `market_manager` | 131 | 1 5 15 16 17 22 39 (7) | fixed (DG 126 section 0x52) |
+| `betamon` | 180-203 | 0 1 4 8 22 38 with triggers 204 and 249 set, else 0 4 38 | Betamon (DG 163) |
+| `item_shop` | 216 | by level (story value 26): 1: 0 1 4 8 15 16 17 22 32 38; 2-3: + 2 5; 4: + 7 6 11; 5: + 9 3 10 12; plus the keeper's own (9, 3, 12, 10 by story value 25); 11 to 19 rows | DG 176 |
+| `secret_*` | 217 | story value 24: 0 Numemon 35 36; 1 Mojyamon 34 37; 2 Mamemon 18 19 20 21; 3 Devimon 29 30 31 | DG 177 |
+
+[disc; run 2026-12-04, `verify_items.py shop_keys`: the port's key for each row, 131, 180, 203, 216, 217 with story value
+24 = 0-3, each warped to directly, and `none` on row 204]. The developer menu's "Shop" (DG 209, reached from rows 204 and
+218) lists 62 ids and is not one of them. The market manager's own list on the test seed is 1 5 15 16 17 22 39, item 1
+costing 500 bits [run 2026-12-04, `buy`]. The fullest real shop lists 19 (item shop, level 5).
+
+**The buy list's rule** (`shopFillBuyItemList`) [decomp]: for each id 0-127 whose trigger is set, a row (id, flag); the
+flag is 0 when `ITEM_PARA[id].value` is above the bits, else with a free bag slot 0 when a stack of it holds 99 and 1
+otherwise, without one 1 when a stack of it holds under 99. The amount box refuses a flag of 0. A purchase takes
+`amount * unit` (x90/100 for a baby partner, stock babies only), calls `giveItem`, writes no trigger; only the recycle
+shop (type 2) writes one. The port's wrap `dw.content:shop_buy` (`FO_CREDIT_SELF`, call-original) runs the original, then
+appends each pack item whose `sold_at` names the open shop's key, in key order, with that flag rule over the arena
+`ITEM_PARA` price and the bag, and ORs the flags into the return value [run 2026-12-04, `verify_items.py buy`: the
+market manager's list was the 7 stock rows then the tonic, flag 1; 2 bought took 200 bits and gave (128, 2); one field
+use healed 700; the stack stayed bound across a map load; with a stack at 99 the row's flag was 0 and a confirm opened
+nothing; with a full bag it was listed with flag 0 and refused; leaving unbought left the value bound until the next map
+load freed it; with all 127 item slots bound the list held the 7 stock rows and a stock row still sold, the log naming
+the skipped item].
+
+**The merit shop** [decomp unless tagged]. DG 135 section 0x51 on row 141 calls `CALL_ROUTINE 1` (`openMeritShop`,
+`0x8010BC10`) when trigger 122 is set; the section's other branches run when trigger 116 is set (the costume talk) or
+neither. `openMeritShop` allocates the item buffer at 0x100 B (128 pairs) and `shopFillMeritItemList` (`0x801072C4`)
+lists each id below 0x80 with a merit price: flag 0 when it is above `MERIT` (`0x80134FC4`), else 1 with a free slot,
+else 1 when a stack of it is under 99. It is bought one at a time, `MERIT -= price; giveItem(id, 1)`. The counter is the
+cell of value 0x51 at (50, 44) of GKYO02's collision grid; a confirm there with trigger 122 set and 116 clear runs the
+section, which also takes the Amazing Rod (117) from the bag if it holds one and sets trigger 46 [run 2026-12-04,
+`verify_items.py merit`; disc, DG 135]. The stock list on the test seed with 500 merit points was 3, 12, 23-28, 84, 91,
+93, 94, 96, 117 (14 rows; rows 23-28 flag 0) [run].
+- **The stock quirk:** with a free slot the row is never checked against a 99 stack, so it can be bought: the merit
+  points go and `giveItem` adds nothing at 99 [decomp; run 2026-12-04, `merit`: a stock row at a 99 stack kept flag 1].
+  The port does not change it for stock rows. A pack merit row is 0 at a 99 stack.
+- `dw.content:shop_merit` (`FO_CREDIT_SELF`, call-original) appends every pack item with `merit_price` above 0 after the
+  stock rows [run 2026-12-04, `merit`: one bought took 30 merit points (500 to 470) and gave (128, 1); stacks of it
+  and of stock item 3 at 99 with a free slot and 9999 points gave flag 0 for the pack row and 1 for the stock row].
+
+### 17.12 Drops
+
+**The game's rule** [decomp]. `battleStatsGainsAndDrops` (`0x800ECEE8`), per enemy, rolls `DIGIMON_DATA[type].dropChance
+> randomLimit(100)` and then stores `dropItem` (+0x21) in `droppedItems[i]`, else 0xFF. The end box
+(`handleBattleEndBox`) then names each item through `BTL_appendItemDroppedText` (`0x8006291C`), which **reads
+`ITEM_NAME(DIGIMON_DATA[e->type].dropItem)` again** instead of the rolled byte, so the row must still hold the real
+value then; `spawnDroppedItems` puts the rolled value into the first free `DROPPED_ITEMS` entry (11; none free loses the
+drop), and the pickup gives 1. Nothing else reads `dropItem` or `dropChance`. dw.core already retargets the end box's
+`DIGIMON_DATA` and item-name reads to the arena [port code].
+
+**What the port does.** A pack item key as `drop_item` is bound when the Digimon's row is filled, and its value written
+to +0x21, so nothing runs on the battle path. A stock override pins the item for the session; a pack Digimon's drop is
+held while its slot is bound. The slot scan reads +0x21 of arena rows 0-179 and of each bound Digimon slot 180-254. That
+is safe because no stock row holds 128-254 there: the vanilla `SLUS_010.32` has none (the largest is 70, 0xFF in none),
+and the Expanded Roster's slot 114 is a copy of stock row 115 [disc]. A failed bind writes 0xFF, logs an ERROR and loads
+the Digimon.
+- Rockmon's stock row is dropItem 57 (Power Ice), dropChance 1; Guaranteed Item Drops writes 100, and a stock override of
+  `drop_item` alone keeps it. The first battle of row 166 (MGEN01) is two Rockmon (type 108), both of which fight [run
+  2026-12-04, `verify_items.py drop`, three battles].
+- With the override: the row held the tonic's value after the fill and after two map loads, the end box read "Rockmon
+  dropped Test Tonic" once per enemy, `DROPPED_ITEMS` held the value, the pickup gave one tonic per entry and a field use
+  healed 700 [run].
+- A pack Digimon (`dw.test:digimon/tester`) bound with the tonic as its drop held it across a map load as partner and
+  freed it with its own slot at the next load; with every item slot pinned it still bound, with 0xFF and the ERROR [run].
+- **Favourite food.** The refusal odds and the feed animation compare the favourite food by value, so a pinned pack value
+  would be recognised there, but the x1.4 energy and +2 happiness live in `handleFood`, which pack food never runs
+  (17.7). The port writes 0xFF for a pack key and says so (`not applied yet: <digimon> raise.favorite_food (a pack item
+  cannot be a favourite food)`) [decomp; run 2026-12-04, `drop`: the line in the report].
+
+### 17.13 Item 127 on 1.5: the Glimpup Gem
+
+1.5's item 127 reads "Glimpup Gem" in its `ITEM_PARA` (`0x801269DC + 127 * 32`, in 1.5's relocated RAM) and Metalbanana
+on the stock game; the conversion asserts the name [converter run]. Its icon is cell 127 of the stock disc's `ITEM.TIM`
+(u 240, v 112) with CLUT row `ITEM_CLUT_DATA[127]`, which is 4 on the stock game; the header read as 4-bit, CLUT 16 x
+24, image 64 x 128 halfwords, pixels at byte 800 [converter run]. The converted Gem is bound at load like any pack item,
+and fed to Agumon it sets `EVOLUTION_TARGET` to Veemon's bound value and `HAS_USED_EVOITEM` to 1, Veemon follows and the
+stack drops by one [run 2026-12-04, `verify_dw15_saves.py --case gemtech`: bag 33 x 99 and 5 Gems, converted bag the
+same with the Gems bound to 128, stack 5 to 4]. An entry holding only items lines never refuses a load (the refusal
+tests the partner's key only), so a converted Agumon-with-Gems save loads with the 1.5 toggle off and its Gems wait
+[port code].

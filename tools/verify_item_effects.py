@@ -67,7 +67,7 @@ sys.path.insert(0, HERE)
 from dwgame import kept_state                                                   # noqa: E402
 from field_drive import PARTNER_ANIM, PARTNER_MAX_HP, PARTNER_STATS     # noqa: E402
 from verify_content import (ARENA, FIRST_SLOT, KOROMON, AGUMON, GREYMON, L, N_SLOTS, ROOT, TEST_PACK, TESTER, Run,  # noqa: E402
-                            bind, install_packs, relaunch, setup, slot_finish, slot_table, var_get, var_set)
+                            bind, install_packs, relaunch, setup, slot_finish, slot_table, tester_copy, var_get, var_set)
 from verify_roster_training import fresh                                        # noqa: E402
 from verify_items import (COMBAT_DATA_PTR, HEALING_VALUES, TAMER_ITEM, bag_cursor_to, bag_view, box_state,  # noqa: E402
                           close_bag, give, goto_bag, goto_shop, i16, leave_routine, name_on_screen, outside_figures,
@@ -831,7 +831,7 @@ def pin_pack(a):
     slot. -> (its folder, its keys)."""
     src = os.path.join(a.build, "verify_content", "effects_xpin_pack")
     shutil.rmtree(src, ignore_errors=True)
-    tester = open(os.path.join(TEST_PACK, "digimon", "tester", "digimon.toml"), encoding="utf-8").read()
+    tester = tester_copy()
     os.makedirs(os.path.join(src, "digimon"))
     with open(os.path.join(src, "pack.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write('format = 1\nid = "dw.xpin"\nversion = "1.0.0"\ncontent_system = "1.0"\n')

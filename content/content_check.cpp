@@ -128,7 +128,7 @@ energy_threshold = 15
 energy_usage = 5
 poop_timer = 24
 poop_size = 6
-favorite_food = 0             # a stock item id or an item key
+favorite_food = 0             # a stock item id (a pack item cannot be a favourite food)
 sleep_cycle = 2               # 0 to 7
 favored_region = 1
 training_type = 0             # 0 to 4
@@ -317,6 +317,8 @@ static int stock_keys(const char* disc, const char* argv0) {
     key_table("move", st.moves);
     std::printf("\n### Items\n\n");
     key_table("item", st.items);
+    std::printf("\n### Shops\n\n| Key |\n|---|\n");
+    for (const std::string& n : st.shops) std::printf("| `stock:shop/%s` |\n", n.c_str());
     std::printf("\n### Models\n\n");
     for (size_t i = 0; i < st.models.size(); ++i)
         std::printf("`stock:model/%s`%s", st.models[i].c_str(),
@@ -407,7 +409,7 @@ static int convert_dw15(int argc, char** argv) {
 }
 
 /* content_check convert-saves <dw15-dir> <cards-dir> --pack <dw15 pack folder> [--disc <bin>]: dw15_saves_run over
- * files, a missing stock card starting blank. */
+ * files, a missing stock card starting blank; the Gems handed back when the pack folder holds items/glimpup_gem. */
 static int convert_saves(int argc, char** argv) {
     const char *pack = nullptr, *disc = nullptr;
     for (int i = 4; i + 1 < argc; i += 2) {
@@ -454,7 +456,12 @@ static int convert_saves(int argc, char** argv) {
             return content_file_replace(card.u8string(), std::string(b.begin(), b.end()), why);
         };
     }
-    for (const std::string& l : dw15_saves_run(argv[2], t, ids, st.digimon_moves, version)) std::printf("%s\n", l.c_str());
+    std::error_code ec;
+    const bool gem = fs::exists(fs::u8path(pack) / "items" / "glimpup_gem" / "item.toml", ec);  /* the session's Gem */
+    const std::vector<std::string> lines = dw15_saves_run(argv[2], t, ids, st.digimon_moves, version, gem);
+    for (const std::string& l : lines) std::printf("%s\n", l.c_str());
+    const char* toast = dw15_start_toast(lines);
+    std::printf("toast: %s\n", toast ? toast : "none");
     return 0;
 }
 

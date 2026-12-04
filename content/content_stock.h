@@ -14,6 +14,7 @@ struct StockCatalog {
     std::vector<std::string> moves;    /* key names by id: stock:move/<name> */
     std::vector<std::string> items;    /* key names by id: stock:item/<name> */
     std::vector<std::string> models;   /* stock:model/<name>, the MMD base names, sorted */
+    std::vector<std::string> shops;    /* stock:shop/<name>: port-defined, the same from a disc or the committed names */
     std::set<std::string> keys;        /* every stock key */
     /* From a disc only (empty from the committed names), for content_check's move-count check (docs/CONTENT.md,
      * "Moves and a borrowed model"): each models[i]'s file extent (lba, bytes), and each Digimon's model as an index
@@ -62,6 +63,9 @@ int content_anim_ends(const uint8_t* tbl, size_t n, uint32_t id, int bones);
  * them (initializeDigimonObject, src/main/model.c:2800). -1 if unreadable: not such a file, or the objects pass its
  * end. */
 int content_mmd_object_count(const uint8_t* mmd, size_t size);
+
+/* The shops' key names (stock:shop/<name>), port-defined and fixed, in the appendix's order. */
+const std::vector<std::string>& content_stock_shops();
 
 /* The one naming rule, which every filler uses, so the host and the game agree. A name is lowercased with every
  * character outside a-z and 0-9 turned into '_'. A name already taken by a lower id, or an empty one, gets "_<id>".

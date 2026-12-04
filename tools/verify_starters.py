@@ -44,7 +44,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from verify_content import ARENA, L, ROOT, Run, install_packs, save_anywhere                                               # noqa: E402
+from verify_content import ARENA, L, ROOT, Run, install_packs, save_anywhere, tester_copy                                              # noqa: E402
 
 PARTNER_ENTITY = 0x801557A8
 MOVES = PARTNER_ENTITY + 0x44                    # DigimonEntity stats.base.moves[4] (as verify_content's P_MOVES)
@@ -68,7 +68,6 @@ def learned(g, move):
 
 
 STARTER_STATE = ARENA + L["CONTENT_OFF_STARTER_STATE"]
-TESTER_TOML = os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml")
 FIRST, PLAIN = "dw.st:digimon/first", "dw.st:digimon/plain"
 QOL_LONGER = ('\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n[[feature]]\npackage_id = "dw.vanilla.qol"\n'
               'id = "longer-life"\nenabled = true\nvalues = { hours = 720 }\n')
@@ -77,7 +76,7 @@ QOL_LONGER = ('\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n[[feat
 def make_pack(tmp):
     """dw.st: first and plain, from the tester's file (stock keys only)."""
     root = os.path.join(tmp, "dw.st")
-    t = open(TESTER_TOML, encoding="utf-8").read()
+    t = tester_copy()
     for name, starter, stats, life in (("first", "[starter]\nmove = 4\n", (111, 222, 33, 44, 55, 66), 500),
                                        ("plain", "starter = true\n", None, None)):
         d = os.path.join(root, "digimon", name)
@@ -341,7 +340,7 @@ def chooser(a):
 
 def make_many(tmp, n=9):
     root = os.path.join(tmp, "dw.st")
-    t = open(TESTER_TOML, encoding="utf-8").read()
+    t = tester_copy()
     for i in range(1, n + 1):
         d = os.path.join(root, "digimon", "s%d" % i)
         os.makedirs(d)
