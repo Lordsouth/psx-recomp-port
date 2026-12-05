@@ -1197,7 +1197,7 @@ the repository.
 - **What a row holds.** Its map-table row (the file name `PK<row>`, the TIM counts read from `screen.map`, the sound bank
   `bank`, no day and night light when `time_of_day = false`, map Digimon read, the area card `loading_name`) and its
   load section in the game's map header table (`[music]`: `variant` as pstat 0xF5, the `font` the screen plays, and
-  each map-Digimon record of `screen.map` placed). Its script is `script.txt`, compiled with the values bound at that
+  each map-Digimon record of `screen.map` placed as Characters and fights, below, says). Its script is `script.txt`, compiled with the values bound at that
   moment each time the game asks for it. A statement naming a key that has no value at that moment (a `warp` to a
   screen that got no row, a `reward` whose pack item cannot be bound) compiles to nothing: the warp does nothing, the
   reward gives nothing and leaves its flag unset (so a later win pays it in full), a line says so each time the script
@@ -1225,7 +1225,50 @@ the repository.
   longer has`, `which the content pack my.pack refused at load` when its folder is there but did not load, or `which
   cannot be given a row (...)`).
 - **Test builds.** `content map rows` prints each pool row (`row <n> <key|free|reserved> refs <r>`); `content map bind
-  <key>` gives a screen a row now (its result in `content slot log`).
+  <key>` gives a screen a row now (its result in `content slot log`); `content map unbind-character <key> <name>` stops
+  that character being placed for the session (a bound screen's load section is written again at once), to see the
+  no-slot path.
+
+### Characters and fights — built in Part 8 Phase B
+
+Each map-Digimon record of `screen.map` (0-8 of them, in file order) stands on the screen. A record keeps the Digimon
+the built file gives it, unless a **`[[character]]`** names it, and then it is that character's Digimon, by key:
+
+```toml
+[[character]]                  # at most 8
+name = "guard"                 # a-z, 0-9, _, once per screen: what `fight` names
+record = 0                     # the record of screen.map (0-7), once per screen: its place, path and talk script id
+digimon = "stock:digimon/guardromon"   # a Digimon key, stock or pack
+autotalk = 0                   # 0-255, default 0: 0 talks on confirm, 1 as soon as the player touches it, others never
+when = "not flag guard_beaten" # optional: placed only while this holds
+```
+
+- **`when`** is `flag <name>`, `trigger <n>` (0-799), or either after `not `. The test is made each time the screen
+  loads, so a flag a talk sets shows on the next visit. A `flag` here is one of the pack's flags (Pack flags and
+  variables, below) and counts toward its 32 names like a script's.
+- **What stays the record's.** Its position, facing, path, stats, moves and talk script id (the `section talk <n>` it
+  runs) are the built file's; a character changes only who stands there.
+- **When its Digimon gets a slot.** A pack Digimon is given its slot when the screen's row is given, and keeps it while
+  the row is held, on screen or not. If it can get none, that character is not placed, loudly: `ERROR: map <key>:
+  character <name> (<digimon>) not placed: no slot` (`content.map.character_unbound`); the rest of the screen plays.
+- **Limits, checked when the folder loads.** At most **4 species** on one screen (the records that keep their built
+  Digimon count too; they share the game's model slots, docs/GAME.md 5.5): `the cast has 5 species: at most 4 share a
+  screen`. The load section holds at most **64 bytes**: 8 records placed always fit, and a record with a `when` takes
+  12 bytes more than one without (3 with a `when` and none without fit, 5 do not); past it the folder is refused with
+  the size (`the screen's MAPHEAD section would be 104 bytes: at most 64`). The
+  models must fit the game's heap: their files plus their bones per record placed, at most **152,000 B** by the formula
+  of docs/GAME.md 3.11 (`the cast's model heap estimate is 170868 B: at most 152000`); with no disc to read the models
+  from, `content_check` cannot add them up and warns instead. A Digimon borrowing a large model is heavy: the test pack's
+  Rookie (Agumon's model) fits beside Koromon on the factory's second screen, not beside its Guardromon. A name used
+  twice, a record used twice, a record the file does not have, or an unknown key is refused with its field.
+
+`fight <character> [<character> [<character>]]` in a script (the table above) starts a fight against up to three of
+the screen's characters, as the factory's guards do: it compiles to the game's predefined fight (pstat 0xFA set, the
+records' script ids in 0xFB-0xFD). An unknown name or a name given twice refuses the folder with its line. The game
+reads pstat 0xFA as "the next fight is predefined" until something clears it, so a section with a `fight` clears it at
+its `end` and before its `reward`; a flee leaves the section unfinished, and when the player is then back on a stock
+screen with no script running, the port clears it (`content.map.stale_fa_cleared`), so the next random fight is not
+the old one.
 
 ## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B
 
@@ -1240,6 +1283,7 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `section talk <5-12>` | opens the section the talking Digimon of that script number runs (its `scriptId`) |
 | `say "<line>" ["<line>" ...]` | one text box of 1 to 3 lines, each at most 28 characters of `A-Z a-z 0-9` space `. , ! ? ' -` |
 | `battle` | starts the fight with the talking Digimon |
+| `fight <character> [<character> [<character>]]` | starts a fight against up to three of the screen's `[[character]]`s, by name (Characters and fights, above) |
 | `reward flag <trigger> items <key> <n>[, <key> <n>...] money <bits>` | a one-time haul: it gives every item (1 to 99 each) and the bits, then sets the stock trigger; nothing is given if the bag, an item stack or the purse cannot take it all, and the box says which. The boxes name each item as the game does. Nothing may follow it but `end` |
 | `warp <map key> <arrival>` | goes to that screen. For a stock key the arrival is the stock exit number (0-255); for a pack screen it is the `name` of one of that screen's `[[arrival]]` tables (any pack's), which an unknown name refuses |
 | `set flag <name>`, `clear flag <name>` | sets or clears one of the pack's flags (below) |
@@ -1302,8 +1346,8 @@ end
 
 ## Items and maps — planned
 
-- **Maps (later in part 8):** characters, chests and shops by key in `map.toml`, and the screens the factory and the
-  Black Market become.
+- **Maps (later in part 8):** chests and shops by key in `map.toml`, and the screens the factory and the Black Market
+  become.
 
 ## Tools — built in Part 1
 

@@ -20,6 +20,10 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
+
+int dw_content_key_value(const std::string& key);                  /* dw_content.cpp */
+int dw_content_bind_key(const std::string& key, std::string* why);  /* dw_content.cpp */
 
 namespace {
 
@@ -243,7 +247,34 @@ std::pair<int, int> exit_target(const ContentValue& x, bool bind) {
     return {row, t ? arrival_of(*t, arrival) : -1};
 }
 
-/* SlotTable::fill: MAP_ENTRIES[v] and v's MAPHEAD section (content_maps.h). */
+/* e's pack, 1-based in load order, as the call table names it (0: none). */
+int pack_of(const ContentEntry& e) {
+    for (size_t i = 0; i < g_reg->packs.size(); ++i)
+        if (g_reg->packs[i].id == e.pack) return (int)i + 1;
+    return 0;
+}
+
+/* The (screen key, character name) pairs `content map unbind-character` forces unplaced (test builds; else empty). */
+std::set<std::pair<std::string, std::string>> g_unplaced;
+
+/* Each record's placed type as row v's MAPHEAD section says (its SET_DIGIMONs, those inside an IF too), -1 for a
+ * record it never places: guest memory, so a savestate's binding serves its own cast. */
+std::vector<int> section_types(uint32_t v, size_t records) {
+    std::vector<int> out(records, -1);
+    const uint32_t sec = MAPHEAD + SECTIONS + SECTION_MAX * pool_index(v);
+    for (uint32_t o = 0; o < SECTION_MAX;) {
+        const uint8_t op = psx_mod_read_byte(sec + o);
+        const uint32_t len = op == 0xFB ? 6 : op == 0x1E || op == 0x47 ? 4 : op == 0x5D || op == 0x46 ? 2 : op == 0x19 ? 12 : 0;
+        if (!len) break;  /* FE 00, or a byte fill_row never writes */
+        const uint8_t slot = psx_mod_read_byte(sec + o + 2);
+        if (op == 0x47 && slot < records) out[slot] = psx_mod_read_byte(sec + o + 1);
+        o += len;
+    }
+    return out;
+}
+
+/* SlotTable::fill: MAP_ENTRIES[v] and v's MAPHEAD section (content_maps.h). A character's Digimon binds here (a stock
+ * key is its stock id); one that cannot is not placed, loudly, and the rest of the screen still binds. */
 bool fill_row(uint32_t v, const ContentEntry& e, std::string* why) {
     std::vector<uint8_t> b;
     MapShape shape;
@@ -262,18 +293,23 @@ bool fill_row(uint32_t v, const ContentEntry& e, std::string* why) {
     const ContentValue* music = get(d, "music");
     const ContentValue none{ContentValue::table_type{}};
     const ContentValue& m = music ? *music : none;
-    const uint32_t sid = script_id(v);
-    std::vector<uint8_t> s = {0xFB, 0x00, (uint8_t)sid, (uint8_t)(sid >> 8), (uint8_t)v, 0x00,  /* FB 00 script row */
-                              0x1E, 0x00, 0xF5, (uint8_t)num(m, "variant", 0),                  /* pstat 0xF5 */
-                              0x5D, (uint8_t)num(m, "font", 0)};                                /* SET_BGM font */
-    std::vector<int16_t> loaded;
-    for (int16_t t : shape.record_types)  /* LOAD_DIGIMON once per species (they share a model slot) */
-        if (std::find(loaded.begin(), loaded.end(), t) == loaded.end()) loaded.push_back(t), s.push_back(0x46), s.push_back((uint8_t)t);
-    for (size_t i = 0; i < shape.record_types.size(); ++i)  /* SET_DIGIMON type slot autotalk 0 (GAME.md 3.8) */
-        s.insert(s.end(), {0x47, (uint8_t)shape.record_types[i], (uint8_t)i, 0x00});
-    s.insert(s.end(), {0xFE, 0x00});
-    if (s.size() > SECTION_MAX) return *why = e.key + ": its MAPHEAD section is over 64 bytes", false;
+    const int pack = pack_of(e);
+    const auto value = [&](const MapCharacter& c) {
+        std::string w;
+        int t = g_unplaced.count({e.key, c.name}) ? -1 : dw_content_key_value(c.digimon);
+        if (t < 0 && !g_unplaced.count({e.key, c.name})) t = dw_content_bind_key(c.digimon, &w);
+        if (t < 0) {
+            psx_mod_counter_add("content.map.character_unbound", 1);
+            loud("ERROR: map " + e.key + ": character " + c.name + " (" + c.digimon + ") not placed: no slot");
+        }
+        return t;
+    };
+    const auto flag = [&](const std::string& n) { return content_call_find(g_reg->calls, pack, {CallKind::Flag, n}); };
+    const std::vector<MapPlace> recs = content_map_places(e, shape, value, flag, &bad);
     const uint32_t at = SECTIONS + SECTION_MAX * pool_index(v);
+    std::vector<uint8_t> s;
+    if (bad.empty()) bad = content_map_section(v, script_id(v), at, (int)num(m, "variant", 0), (int)num(m, "font", 0), recs, &s);
+    if (!bad.empty()) return *why = e.key + ": " + bad, false;
     for (size_t i = 0; i < s.size(); ++i) psx_mod_write_byte(MAPHEAD + at + (uint32_t)i, s[i]);
     psx_mod_write_half(MAPHEAD + 4 + 4 * v, (uint16_t)at);
     const uint32_t row = MAP_ENTRIES + 16 * v;  /* GAME.md 3.1 */
@@ -363,9 +399,8 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
             const ContentEntry* t = r >= 0 ? content_map_entry(r) : nullptr;
             return t ? arrival_of(*t, name) : -1;
         };
-        int pack = 0;  /* 1-based in load order, as the call table names it */
-        for (size_t i = 0; i < g_reg->packs.size(); ++i)
-            if (g_reg->packs[i].id == e->pack) pack = (int)i + 1;
+        const int pack = pack_of(*e);
+        keys.character = [&](const std::string& n) { return content_map_character_sid(*e, n); };
         keys.call = [&](const CallUse& u) { return content_call_find(g_reg->calls, pack, u); };
         keys.item_name = [&](int v) {  /* as the game prints it: the arena's ITEM_PARA row, name first */
             std::string n;
@@ -414,6 +449,7 @@ void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg
     }
     g_pool = SlotTable{"map row", A + CONTENT_OFF_MAP_SLOT_TABLE, FIRST, COUNT, {}, fill_row, scan_rows};
     g_warp_keys.clear();
+    g_unplaced.clear();
     std::vector<MapEntrance> doors;
     if (!reg) return content_maps_set_entrances({});
     std::map<std::string, std::vector<std::string>> arrivals;
@@ -500,6 +536,29 @@ std::vector<std::string> content_maps_map_loaded() {
     }
     return lines;
 }
+
+void content_maps_species(void (*add)(uint32_t, const char*, bool)) {
+    if (!g_filled) return;
+    for (uint32_t v = FIRST; v < FIRST + COUNT; ++v)
+        if (pool_row(v) && psx_mod_read_word(slot_row_at(v)) && !(psx_mod_read_byte(slot_row_at(v) + 6) & CONTENT_SLOT_RESERVED))
+            for (int t : section_types(v, 8))
+                if (t >= 0) add((uint32_t)t, "a character of a bound pack screen", true);
+}
+
+#ifdef DW_TEST_HOOKS
+std::string content_map_unbind_character_test(const std::string& key, const std::string& name) {
+    const uint32_t i = entry_index(key);
+    if (!i) return " refused: " + key + " is not a loaded pack screen";
+    const std::vector<MapCharacter> cast = content_map_characters(*g_pool.entries[i - 1]);
+    if (std::none_of(cast.begin(), cast.end(), [&](const MapCharacter& c) { return c.name == name; }))
+        return " refused: " + key + " has no character " + name;
+    g_unplaced.insert({key, name});
+    const int v = content_map_row(key);  /* a bound row's section is written again now; else at its bind */
+    std::string why;
+    if (v >= 0 && !fill_row((uint32_t)v, *g_pool.entries[i - 1], &why)) return " refused: " + why;
+    return v >= 0 ? " -> row " + std::to_string(v) + " refilled" : " -> at its bind";
+}
+#endif
 
 int content_map_row(const std::string& key) {
     if (!g_filled) return -1;
@@ -630,6 +689,11 @@ bool serve_bound(const ContentEntry& entry, const std::string& ext, std::vector<
     MapShape shape;
     if (!(*why = content_map_shape(out->data(), out->size(), &shape)).empty()) return *why = "not a built MAP: " + *why, false;
     uint8_t* b = out->data();
+    /* each record's type as the row's section places it (bound at the row's bind, never here: SET_DIGIMON needs the
+     * record's type to match, GAME.md 3.2), -1 for a record it does not place */
+    const std::vector<int> types = section_types((uint32_t)content_map_row(e->key), shape.record_at.size());
+    for (size_t i = 0; i < types.size(); ++i)
+        b[shape.record_at[i]] = (uint8_t)types[i], b[shape.record_at[i] + 1] = (uint8_t)(types[i] >> 8);
     const auto put = [&](uint32_t field, uint32_t slot, int v) {  /* MapWarps field k of slot n (GAME.md 3.7) */
         b[shape.entities + field * 0x14 + slot * 2] = (uint8_t)v;
         b[shape.entities + field * 0x14 + slot * 2 + 1] = (uint8_t)(v >> 8);

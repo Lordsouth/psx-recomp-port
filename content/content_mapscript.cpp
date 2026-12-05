@@ -190,9 +190,10 @@ bool whole(const std::string& s, int32_t* v) {
 }
 
 struct Stmt {
-    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF } kind;
+    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF, FIGHT } kind;
     int line;
     std::vector<Bytes> rows;                    /* SAY */
+    std::vector<int> team;                      /* FIGHT: the characters' talk script ids */
     unsigned trigger = 0;                       /* REWARD */
     std::vector<std::pair<int, int>> items;
     int bits = 0;
@@ -277,6 +278,16 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
         } else if (k == "battle") {
             if (t.size() != 1) return fail("`battle` takes nothing");
             st.kind = Stmt::BATTLE;
+        } else if (k == "fight") {
+            st.kind = Stmt::FIGHT;
+            if (t.size() < 2 || t.size() > 4) return fail("expected `fight <character> [<character> [<character>]]`");
+            for (size_t i = 1; i < t.size(); ++i) {
+                const int sid = t[i].quoted || !keys.character ? -1 : keys.character(t[i].s);
+                if (sid < 0 || sid > 0xFE) return fail("unknown character " + t[i].s + " (a [[character]] name)");
+                for (size_t j = 1; j < i; ++j)
+                    if (t[j].s == t[i].s) return fail(t[i].s + " is named twice in one fight");
+                st.team.push_back(sid);
+            }
         } else if (k == "say") {
             st.kind = Stmt::SAY;
             if (t.size() < 2) return fail("`say` needs a quoted line");
@@ -430,18 +441,34 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     std::vector<std::pair<size_t, int>> fix;  /* (where in bodies, label) */
     for (const Section& s : sections) {
         starts.push_back(table + bodies.size());
+        /* After a predefined fight a win comes back here with pstat 0xFA still 1 (docs/GAME.md 6.1): in a section
+         * with a `fight`, `end` and `reward` clear it first, as the factory's talks do. */
+        const bool fa = std::any_of(s.body.begin(), s.body.end(), [](const Stmt& x) { return x.kind == Stmt::FIGHT; });
+        const Bytes clear_fa = {0x1E, 0x00, 0xFA, 0x00};
         for (const Stmt& st : s.body) {
             if (st.skip) continue;
             switch (st.kind) {
                 case Stmt::SAY: cat(bodies, say(s.id == ARRIVAL ? ARRIVAL_OWNER : s.id, st.rows)); break;
                 case Stmt::BATTLE: for (uint8_t v : {0x27, 0x00, 0x67, 0x00, 0x01, 0x00, 0x66, 0x00}) bodies.push_back(v); break;
+                case Stmt::FIGHT:  /* FADEOUT_HUD, a frame, 0xFA 1, the team in 0xFB-0xFD (0xFF none), START_BATTLE */
+                    for (uint8_t v : {0x27, 0x00, 0x67, 0x00, 0x01, 0x00, 0x1E, 0x00, 0xFA, 0x01}) bodies.push_back(v);
+                    for (size_t k = 0; k < 3; ++k)
+                        for (uint8_t v : {0x1E, 0x00, (int)(0xFB + k), k < st.team.size() ? st.team[k] : 0xFF})
+                            bodies.push_back(v);
+                    bodies.push_back(0x66), bodies.push_back(0);
+                    break;
                 case Stmt::WARP:
                     for (uint8_t v : {(uint8_t)0x4B, (uint8_t)st.row, (uint8_t)st.exit, (uint8_t)0xFF}) bodies.push_back(v);
                     break;
-                case Stmt::REWARD: cat(bodies, haul_tail(table + bodies.size(), st.trigger, st.items, st.bits, st.pages)); break;
+                case Stmt::REWARD:  /* the clear first: haul_tail's jumps are offsets from where it starts */
+                    if (fa) cat(bodies, clear_fa);
+                    cat(bodies, haul_tail(table + bodies.size(), st.trigger, st.items, st.bits, st.pages));
+                    break;
                 case Stmt::END:  /* every path of a reward emitted has ended already */
-                    if (&st == &s.body[0] || (&st - 1)->kind != Stmt::REWARD || (&st - 1)->skip)
+                    if (&st == &s.body[0] || (&st - 1)->kind != Stmt::REWARD || (&st - 1)->skip) {
+                        if (fa) cat(bodies, clear_fa);
                         bodies.push_back(0xFE), bodies.push_back(0);
+                    }
                     break;
                 case Stmt::TRIGGER: bodies.push_back((uint8_t)st.op), bodies.push_back(0), put16(bodies, st.id); break;
                 case Stmt::IF:
@@ -536,5 +563,6 @@ MapKeyResolver content_mapscript_offline(const StockCatalog* stock,
         return stock && id >= 0 && (size_t)id < stock->item_names.size() ? stock->item_names[id] : std::string("Pack item");
     };
     r.call = [](const CallUse&) { return -1; };
+    r.character = [](const std::string&) { return -1; };
     return r;
 }

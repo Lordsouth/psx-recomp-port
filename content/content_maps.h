@@ -61,7 +61,8 @@ bool content_maps_stock_hash(int row, uint32_t* out);
  *   - MAP_ENTRIES[row]: file "PK<row>" (never a disc name: its reads are answered here), n8 and n4 from the built
  *     MAP's TIMs, flags = [music] bank | 0x40 unless time_of_day | 0x80 (records are read), loading_name;
  *   - its MAPHEAD section, `FB 00 <script id> <row>`, `1E 00 F5 <variant>`, `5D <font>`, one `46 <type>` per species and
- *     `47 <type> <slot> 00` per map-Digimon record of the built file (they stand as the old glade's did), `FE 00`, at
+ *     `47 <type> <slot> <autotalk>` per record placed always, then each conditional record's IF (content_map_section,
+ *     content_registry.h), `FE 00`, at
  *     MAPHEAD offset 0x6680 + 64 x the row's pool index (table entries 310-485: past the Black Market's sections at
  *     entries 256-304, never read by getScript, docs/GAME.md 4.1), and row's entry in MAPHEAD's section table
  *     repointed there. Script id 241 + (row - 239) for rows 239-246, 249 + (row - 250) for 250-252.
@@ -95,8 +96,20 @@ struct StockCatalog;
 void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg, std::vector<std::string>* log);
 /* At the arena fill: the pool's rows cleared and the reserved ones marked. Returns the report line. */
 std::string content_maps_fill();
-/* At every map load: the sweep. One line per freed row and per broken reference. */
+/* At every map load: the sweep. One line per freed row and per broken reference. Run before the Digimon sweep, so a
+ * freed row's characters are released by that same load. */
 std::vector<std::string> content_maps_map_loaded();
+/* CHARACTERS (docs/CONTENT.md, "Characters and fights"). A [[character]]'s Digimon binds when its row binds (a stock key
+ * is its stock id); one with no slot is not placed (ERROR "map <key>: character <name> (<digimon>) not placed: no
+ * slot", content.map.character_unbound), the rest of the screen binds. The section's SET_DIGIMON types are the cast:
+ * serving the MAP writes each record's typeId from them (-1 for a record not placed), and content_maps_species adds
+ * them to the Digimon sweep's references (strict) while the row stays bound. */
+void content_maps_species(void (*add)(uint32_t, const char*, bool));
+#ifdef DW_TEST_HOOKS
+/* `content map unbind-character <key> <name>`: that character is never placed this session; a bound row's section is
+ * written again now. " -> ..." or " refused: <why>". Emulation thread. */
+std::string content_map_unbind_character_test(const std::string& key, const std::string& name);
+#endif
 /* A bound pack screen's MAP (written as above) or TFS for this readFile path; false for any other path. */
 bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out);
 

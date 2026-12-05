@@ -602,6 +602,7 @@ void scan_refs(void (*add)(uint32_t, const char*, bool)) {
         if (p >= 0x80000000u && p < 0x80200000u) add(psx_mod_read_word(p), "an entity on the map or in battle", true);
     }
     for (uint32_t i = 0; i < 8; ++i) add(psx_mod_read_word(LOADED_MODELS + i * 4), "a script-loaded model", true);
+    content_maps_species(add);  /* the cast of every bound pack screen, on screen or not */
     if (psx_mod_read_byte(A + CONTENT_OFF_EGG_STATE + 2) == 1)  /* a picked pack egg, until it hatches (content_egg) */
         add(psx_mod_read_byte(A + CONTENT_OFF_EGG_STATE + 3), "a picked egg", true);
     /* The pstats that keep a species byte: 4 the tournament entry (script_interp.c:1811), 5 Sukamon's backup, which
@@ -1134,10 +1135,10 @@ int ov_map_loaded(struct CPUState*) {
     if (!g_active || !g_filled) return 0;
     house_guide_place();
     content_assets_map_loaded();
+    for (const std::string& l : content_maps_map_loaded()) plan_log(l);  /* first: a freed row's cast is let go below */
     if (g_slots_ready)
         for (const std::string& l : slot_sweep(g_slots)) plan_log(l);
     content_items_map_loaded();
-    for (const std::string& l : content_maps_map_loaded()) plan_log(l);
     return 0;
 }
 
@@ -1259,6 +1260,13 @@ void slot_queue_run() {
         }
         if (!key.compare(0, 13, "map entrance ")) {  /* the `content map entrance` verb (test builds) */
             out += key + map_entrance_test(key.substr(13)) + "\n";
+            continue;
+        }
+        if (!key.compare(0, 21, "map unbind-character ")) {  /* "map unbind-character <key> <name>" (test builds) */
+            std::istringstream in(key.substr(21));
+            std::string k, name;
+            in >> k >> name;
+            out += key + content_map_unbind_character_test(k, name) + "\n";
             continue;
         }
         if (!key.compare(0, 9, "map bind ")) {  /* the `content map bind` verb (test builds) */
@@ -1419,6 +1427,16 @@ void content_vblank() {
         return;
     }
     slot_queue_run();
+    /* A flee from a pack screen's `fight` leaves pstat 0xFA set (only the script's own end clears it, docs/CONTENT.md
+     * "Characters and fights"): back on a stock screen with no script running it is stale, so the next random fight is
+     * not made predefined. dw_market.c clears its own host row's likewise. */
+    constexpr uint32_t PSTAT_PREDEFINED = 0x801BE031u + 0xFA, IS_SCRIPT_PAUSED = 0x80134FF4u, GAME_STATE = 0x80134F0Au;
+    if (psx_mod_read_byte(PSTAT_PREDEFINED) == 1 && psx_mod_read_word(IS_SCRIPT_PAUSED) == 1 &&
+        !psx_mod_read_byte(GAME_STATE) &&  /* on the field: never while a battle loads or runs */
+        !content_map_entry(psx_mod_read_byte(0x80134DA8u)) && content_map_entry(psx_mod_read_byte(0x80134DA9u))) {
+        psx_mod_write_byte(PSTAT_PREDEFINED, 0);  /* CURRENT_SCREEN stock, PREVIOUS_SCREEN a bound pack row */
+        psx_mod_counter_add("content.map.stale_fa_cleared", 1);
+    }
     content_starter_vblank();
     content_egg_vblank();
     /* cheats.txt's "Shrink your own collision box" writes the old copy's DIGIMON_DATA[0].radius, which nothing reads
@@ -1738,8 +1756,9 @@ int content_command(const char* args, char* reply, int cap) {
                 std::snprintf(reply, (size_t)cap, "%s", content_map_rows_text().c_str());
                 return 0;
             }
-            if ((what != "entrance" && what != "bind") || rest.empty()) {
-                std::snprintf(reply, (size_t)cap, "usage: map rows | map bind <key> | map entrance <host row> <slot> "
+            if ((what != "entrance" && what != "bind" && what != "unbind-character") || rest.empty()) {
+                std::snprintf(reply, (size_t)cap, "usage: map rows | map bind <key> | map unbind-character <key> <name> | "
+                              "map entrance <host row> <slot> "
                               "<row,col;...> <target row> <target exit> [<back x> <back z> <facing>] [hash=<hex>]\n");
                 return 0;
             }
@@ -1830,7 +1849,7 @@ int content_command(const char* args, char* reply, int cap) {
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
                   "save converted"
 #ifdef DW_TEST_HOOKS
-                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map rows | map bind <key> | map entrance ... (test builds)"
+                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map rows | map bind <key> | map unbind-character <key> <name> | map entrance ... (test builds)"
 #endif
                   "\n";
         }

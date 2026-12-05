@@ -57,6 +57,9 @@ struct MapKeyResolver {
     /* a flag or variable use: its call id (CALL_BAND up), or -1 when the table has none (content_mapscript_offline's
      * answers -1: a resolver that compiles flag scripts binds its pack's table) */
     std::function<int(const CallUse&)> call;
+    /* a [[character]] of the screen by name: its record's talk script id (0-255), or -1 (offline: -1, so a `fight`
+     * compiles only where the screen's map.toml is known) */
+    std::function<int(const std::string&)> character;
 };
 
 /* True with *out filled; else false with *err "<file>:<line>: <reason>" ("line <n>: <reason>" for an empty file name,

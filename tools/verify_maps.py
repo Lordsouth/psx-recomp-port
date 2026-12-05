@@ -52,6 +52,19 @@ Pack flags and variables (Part 8 Phase B; the factory and market off as well):
                   a third talk's `clear flag` clears it by unsetTrigger; it reads 0 after NEW GAME and on a card with no
                   record (each set at the title first).
 
+Characters and fights by key (Part 8 Phase B; the factory and market off as well), screen dw.test:map/cast on AFAC2's
+art (copied from the factory package at test time), its door on MAYO03 slot 4: guard_a (record 0, stock Koromon),
+tester (record 2, dw.test's Digimon, autotalk 1), tester_b and tester_c (records 1 and 3, the same key), giro (record
+4, stock Koromon, `when = "flag cast_open"`). Two species: the tester's borrowed Agumon model beside AFAC2's Guardromon
+or Giromon is over the 152,000 B heap estimate (the load refuses it), Koromon beside it is not.
+  cast            walking in: the served MAP's record 2 holds the tester's bound slot before the section's
+                  SET_DIGIMON places it (a write trace: MAP_DIGIMON_TABLE[2] first, then ENTITY_TABLE[4]); records
+                  0-3 stand (Koromon, then the tester's slot), record 4 does not; the slot table holds the tester.
+                  Talk 5 (guard_a) sets the flag and fights: pstat 0xFA is 1 in the battle, a flee lands on MAYO03,
+                  where the stale 0xFA is cleared (content.map.stale_fa_cleared) and the tester's slot is still held.
+                  Walking in again record 4 stands. `content map unbind-character` the tester, walking in a third
+                  time: the ERROR line, content.map.character_unbound, record 2 empty, the rest placed.
+
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
                   exit 0 at the glade's resume spot): CONTINUE lands there, the MAYO03 load binds the glade and applies
@@ -1220,10 +1233,174 @@ def flags(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+CAST_KEY, TESTER = "dw.test:map/cast", "dw.test:digimon/tester"
+AFAC = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "assets")
+GUARD_A = (-2000, 0, -2700)                    # AFAC2 record 0 (a Guardromon in the art, script id 5)
+KOROMON = 2
+MAP_DIGIMON_TABLE, ENTITY_TABLE = 0x8013CB50, 0x8012F344
+CAST_TALK = "Halt, intruder."
+CAST_TOML = """
+[[character]]
+name = "guard_a"
+record = 0
+digimon = "stock:digimon/koromon"
+
+[[character]]
+name = "tester"
+record = 2
+digimon = "%s"
+autotalk = 1
+
+[[character]]
+name = "tester_b"
+record = 1
+digimon = "%s"
+
+[[character]]
+name = "tester_c"
+record = 3
+digimon = "%s"
+
+[[character]]
+name = "giro"
+record = 4
+digimon = "stock:digimon/koromon"
+when = "flag cast_open"
+""" % (TESTER, TESTER, TESTER)
+CAST_SCRIPT = ('section arrival\nend\n\nsection talk 5\nsay "%s"\nset flag cast_open\nfight guard_a\nend\n'
+               % CAST_TALK + "".join("\nsection talk %d\nend\n" % n for n in (6, 7, 8, 9)))
+
+
+def cast_pack(tmp):
+    """packs/dw.test without its screens, plus maps/cast: dw.test's screen's map.toml with the arrival at AFAC2's warp
+    slot 0 spawn, the cast above, CAST_SCRIPT and AFAC2's built pair."""
+    dest = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen", "flags"] if os.path.basename(d) == "maps" else [])
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    d = os.path.join(dest, "maps", "cast")
+    os.makedirs(d)
+    with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(good.replace('name = "Test screen"', 'name = "Cast screen"').replace("x = -100\n", "x = 0\n", 1)
+                 + CAST_TOML)
+    with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
+        fh.write(CAST_SCRIPT)
+    for src, built in (("afac2.map", "screen.map"), ("afac2.tfs", "screen.tfs")):
+        shutil.copyfile(os.path.join(AFAC, src), os.path.join(d, built))
+    return dest
+
+
+def cast_npcs(f):
+    """{record: type} for the placed map NPCs (ENTITY_TABLE[record + 2] set)."""
+    return {s: n["type"] for s, n in ((s, f.npc(s)) for s in range(8)) if n}
+
+
+def slot_log_line(r, pattern, timeout=30):
+    end = time.time() + timeout
+    while time.time() < end:
+        m = re.findall(pattern, r.slot_log(), re.M)
+        if m:
+            return m[-1]
+        time.sleep(0.1)
+    return None
+
+
+def cast(a):
+    from verify_content import slot_table
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": cast_pack(tmp)})
+    try:
+        r = Run(a, "maps_cast", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "cast")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), CAST_KEY)
+            if not check(v in POOL, "the MAYO03 load bound %s to pool row %s" % (CAST_KEY, v)):
+                return finish(r, "cast")
+            sec = g.d.read(MAPHEAD + SECTIONS + 64 * pool_index(v), 64)
+            tester = next((sec[i + 1] for i in range(12, 60) if sec[i] == 0x47 and sec[i + 2] == 2), None)
+            print("MEASURE row %d section: %s" % (v, sec.hex(" ")), flush=True)
+            check(tester is not None and tester >= 180 and bytes([0x47, tester, 2, 1]) in sec,
+                  "the bind bound the tester (slot %s) and its section places it on record 2 with autotalk 1" % tester)
+            g.d.cmd("wtrace_disarm_all")
+            g.d.cmd("wtrace_reset")
+            rec2, ent4 = MAP_DIGIMON_TABLE + 2 * 0xC4, ENTITY_TABLE + 4 * 4
+            g.d.cmd("wtrace_arm", lo="0x%08X" % rec2, hi="0x%08X" % (rec2 + 2))
+            g.d.cmd("wtrace_arm", lo="0x%08X" % ent4, hi="0x%08X" % (ent4 + 4))
+            if not walk_in(r, "walking in", target=v):
+                return finish(r, "cast")
+            g.advance(20)
+            es = g.d.cmd("wtrace_dump", count=4096)["entries"]
+            for e in es:
+                print("TRACE seq %s frame %s addr %s old %s new %s ra %s" % (e["seq"], e["frame"], e["addr"], e["old"],
+                      e["new"], e["ra"]), flush=True)
+            typed = [int(e["seq"]) for e in es if int(e["addr"], 16) | 0x80000000 == rec2
+                     and int(e["new"], 16) & 0xFFFF == tester]
+            placed = [int(e["seq"]) for e in es if int(e["addr"], 16) | 0x80000000 == ent4 and int(e["new"], 16)]
+            check(typed and placed and typed[0] < placed[0], "the served MAP gave record 2 the tester's slot (seq %s) "
+                  "before SET_DIGIMON placed it (seq %s)" % (typed[:1], placed[:1]))
+            npcs = cast_npcs(f)
+            check(npcs == {0: KOROMON, 1: tester, 2: tester, 3: tester}, "on arrival records 0-3 stand as Koromon "
+                  "and the tester's slot, record 4 does not (%s)" % npcs)
+            held = {val: (ix, refs) for val, ix, refs, _ in slot_table(g)}
+            check(held.get(tester, (0, 0))[0] and held[tester][1] >= 1, "the slot table holds the tester: slot %d "
+                  "entry %s refs %s" % (tester, *held.get(tester, (0, 0))))
+            vec = f.calibrate()
+            f.open_talk(vec, GUARD_A, (GUARD_A[0], GUARD_A[2] - 700))
+            end = time.time() + 30
+            while time.time() < end and f.gstate() not in BATTLE:
+                g.route("4:cross,20:none")
+            if not check(f.gstate() in BATTLE, "talk 5's `fight guard_a` started a battle"):
+                return finish(r, "cast")
+            check(f.pstat(0xFA) == 1, "pstat 0xFA is 1 in the battle (predefined)")
+            f.wait_for(lambda: f.gstate() == 1, 60)
+            f.flee(HOST, (BACK[0], BACK[1]))
+            g.advance(30)
+            check(f.pstat(0xFA) == 0 and counter(r, "content.map.stale_fa_cleared") >= 1,
+                  "back on MAYO03 the stale 0xFA is cleared (%d, content.map.stale_fa_cleared %d)"
+                  % (f.pstat(0xFA), counter(r, "content.map.stale_fa_cleared")))
+            check(flag(r, "cast_open") == 1, "talk 5 set the flag cast_open")
+            held = {val: (ix, refs) for val, ix, refs, _ in slot_table(g)}
+            check(map_rows(r).get(v, ("",))[0] == CAST_KEY and held.get(tester, (0, 0))[0] and held[tester][1] >= 1,
+                  "on MAYO03 the row is still bound and the tester's slot still held (entry %s refs %s)"
+                  % held.get(tester, (0, 0)))
+            if not walk_in(r, "walking in again", target=v):
+                return finish(r, "cast")
+            g.advance(20)
+            npcs = cast_npcs(f)
+            check(npcs == {0: KOROMON, 1: tester, 2: tester, 3: tester, 4: KOROMON}, "with the flag set record 4 stands "
+                  "too (%s)" % npcs)
+            g.warp(HOST, SLOT)
+            got = r.cmd("map unbind-character %s tester" % CAST_KEY)
+            check(got.startswith("queued"), "the unbind verb is queued (%s)" % got.strip())
+            line = slot_log_line(r, r"^map unbind-character .*$")
+            check(line is not None and "refilled" in line, "the bound row's section was written again: %s" % line)
+            if not walk_in(r, "walking in a third time", target=v):
+                return finish(r, "cast")
+            g.advance(20)
+            npcs = cast_npcs(f)
+            check(npcs == {0: KOROMON, 1: tester, 3: tester, 4: KOROMON}, "the character tester is not placed, the rest "
+                  "are (%s)" % npcs)
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            want = "ERROR: map %s: character tester (%s) not placed: no slot" % (CAST_KEY, TESTER)
+            check(want in log and counter(r, "content.map.character_unbound") >= 1,
+                  "the log has %r and content.map.character_unbound is %d" % (want, counter(r,
+                  "content.map.character_unbound")))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "cast")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
-         "flags": flags}
+         "flags": flags, "cast": cast}
 
 
 def main():

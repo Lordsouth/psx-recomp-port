@@ -3584,6 +3584,130 @@ class MapScriptFlags(unittest.TestCase):
         self.assertNotIn("  d:map/a\n", err)
 
 
+class MapCast(unittest.TestCase):
+    """Characters by key on a pack screen (docs/CONTENT.md, "Characters and fights"): `[[character]]` in map.toml, the
+    row's MAPHEAD section `content_check map-section <packs> <key>` prints (the screen bound to row 239, MAPHEAD offset
+    0x6680, a pack Digimon as ff), the load-time cast limits, and `fight`. The built files are the factory's AFAC2
+    (records 0-3 Guardromon, script ids 5-8; record 4 Giromon, 9), read from the source tree, never copied under packs/."""
+    AFAC = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "assets")
+    GUARDROMON, GIROMON = 92, 41
+
+    @staticmethod
+    def char(name, record, digimon, **extra):
+        t = '\n[[character]]\nname = "%s"\nrecord = %d\ndigimon = "%s"\n' % (name, record, digimon)
+        return t + "".join("%s = %s\n" % (k, json.dumps(v)) for k, v in extra.items())
+
+    CAST = (char.__func__("guard_a", 0, "stock:digimon/guardromon")
+            + char.__func__("guard_b", 1, "stock:digimon/guardromon", autotalk=2)
+            + char.__func__("giro", 4, "stock:digimon/giromon", when="not trigger 627"))
+
+    def packs(self, tmp, cast, script="section arrival\nend\n"):
+        """Pack x with map c: the dw.test screen's map.toml plus `cast`, AFAC2's built pair, `script`."""
+        root = os.path.join(tmp, "packs")
+        d = os.path.join(root, "x", "maps", "c")
+        os.makedirs(d)
+        with open(os.path.join(root, "x", "pack.toml"), "w", newline="\n") as f:
+            f.write(pack_toml("x"))
+        for n, b in {"map.toml": (Maps.GOOD + cast).encode(), "script.txt": script.encode(),
+                     "screen.map": raw(os.path.join(self.AFAC, "afac2.map")),
+                     "screen.tfs": raw(os.path.join(self.AFAC, "afac2.tfs"))}.items():
+            with open(os.path.join(d, n), "wb") as f:
+                f.write(b)
+        return root
+
+    def section(self, cast):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(CHECK, "map-section", self.packs(tmp, cast), "x:map/c")
+        self.assertEqual(code, 0, out + [err])
+        return bytes.fromhex(out[0])
+
+    def refused(self, cast):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(CHECK, "check", self.packs(tmp, cast))
+        self.assertEqual(code, 1, out)
+        return out
+
+    def test_section_bytes(self):
+        """Factory row 241's shape: the base LOAD_DIGIMON per species and SET_DIGIMON per record (record 1 with autotalk
+        2), then the IF on trigger 627 clear that jumps past Giromon's LOAD and SET to the section's END, at its
+        absolute MAPHEAD offset (docs/GAME.md 4.5)."""
+        G, R = self.GUARDROMON, self.GIROMON
+        head = bytes([0xFB, 0, 241, 0, 239, 0, 0x1E, 0, 0xF5, 0, 0x5D, 0])
+        base = bytes([0x46, G, 0x47, G, 0, 0, 0x47, G, 1, 2, 0x47, G, 2, 0, 0x47, G, 3, 0])
+        inner = bytes([0x46, R, 0x47, R, 4, 0])
+        end = 0x6680 + len(head) + len(base) + 12 + len(inner)
+        expect = lambda cond, t: (head + base + b"\x19\x00" + bytes([cond, 0]) + struct.pack("<H", t) + b"\x18\x00"
+                                  + struct.pack("<H", end) + b"\x19\x00" + inner + b"\xfe\x00")
+        self.assertEqual(self.section(self.CAST), expect(1, 627))
+        # a pack flag: the call table holds it (the script names none, so it is the first id), tested set
+        self.assertEqual(self.section(self.CAST.replace("not trigger 627", "flag open")), expect(0, 0x8000))
+        # no [[character]]: every record as built, autotalk 0 (the Phase A section)
+        self.assertEqual(self.section(""), head + bytes([0x46, G, 0x46, R]) +
+                         b"".join(bytes([0x47, t, i, 0]) for i, t in enumerate([G] * 4 + [R])) + b"\xfe\x00")
+
+    def test_limits(self):
+        species = ["agumon", "guardromon", "giromon", "tankmon", "megadramon"]
+        five = "".join(self.char("c%d" % i, i, "stock:digimon/" + s) for i, s in enumerate(species))
+        out = self.refused(five)
+        self.assertEqual(out, ["x/maps/c/map.toml:character: the cast has 5 species: at most 4 share a screen "
+                               "(docs/GAME.md 5.5)"])
+        nine = "".join(self.char("c%d" % i, i % 5, "stock:digimon/guardromon") for i in range(9))
+        self.assertEqual(self.refused(nine), ["x/maps/c/map.toml:character: at most 8 entries (has 9)"])
+        for what, cast, expect in (
+                ("no such record", self.char("a", 5, "stock:digimon/guardromon"),
+                 "character[0].record: screen.map has no record 5 (it has 5, 0-4)"),
+                ("record twice", self.char("a", 1, "stock:digimon/guardromon") + self.char("b", 1, "stock:digimon/agumon"),
+                 "character[1].record: record 1 is also character[0]'s"),
+                ("name twice", self.char("a", 1, "stock:digimon/guardromon") + self.char("a", 2, "stock:digimon/agumon"),
+                 "character[1].name: 'a' is also character[0]'s name"),
+                ("bad when", self.char("a", 1, "stock:digimon/guardromon", when="trigger 800"),
+                 "character[0].when: 'trigger 800' does not match ^(not )?(flag [a-z0-9_]{1,24}|trigger "
+                 "([0-9]|[1-9][0-9]|[1-7][0-9][0-9]))$")):
+            with self.subTest(what):
+                self.assertEqual(self.refused(cast), ["x/maps/c/map.toml:" + expect])
+        if os.path.isfile(DISC):  # the model sizes and bone counts come from the disc
+            big = "".join(self.char("c%d" % i, i, "stock:digimon/" + s) for i, s in
+                          enumerate(["machinedramon", "megadramon", "skullgreymon", "giromon", "giromon"]))
+            out = self.refused(big)
+            self.assertEqual(len(out), 1, out)
+            m = re.fullmatch(r"x/maps/c/map\.toml:character: the cast's model heap estimate is (\d+) B: at most "
+                             r"152000 \(docs/GAME\.md 3\.11\)", out[0])
+            self.assertTrue(m and int(m.group(1)) > 152000, out)
+
+    def test_unknown_key(self):
+        self.assertEqual(self.refused(self.char("a", 0, "x:digimon/nobody")),
+                         ["x/maps/c/map.toml:character[0].digimon: unknown key 'x:digimon/nobody'"])
+
+    def test_fight_bytes(self):
+        """`fight` names characters by name: their records' script ids in 0xFB-0xFD, 0xFF padded, between the box's
+        close and START_BATTLE; `end` in that section clears 0xFA first. The factory's shipped AFAC2 talk 5 (the first
+        Guardromon pair, script ids 5 and 6) ends with the same bytes."""
+        script = 'section arrival\nend\n\nsection talk 5\nsay "Intruder."\nfight guard_a guard_b\nend\n'
+        fight = bytes.fromhex("2700 6700 0100 1e00 fa01 1e00 fb05 1e00 fc06 1e00 fdff 6600")
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, self.CAST, script)
+            folder = os.path.join(packs, "x", "maps", "c")
+            code, out, err = run(CHECK, "script", folder, "--packs", packs)
+            self.assertEqual(code, 0, out + [err])
+            self.assertTrue(bytes.fromhex(out[0]).endswith(fight + bytes.fromhex("1e00 fa00 fe00")), out[0])
+            for bad, expect in (("fight guard_a nobody", "unknown character nobody (a [[character]] name)"),
+                                ("fight guard_a guard_a", "guard_a is named twice in one fight"),
+                                ("fight", "expected `fight <character> [<character> [<character>]]`")):
+                with open(os.path.join(folder, "script.txt"), "w", newline="\n") as f:
+                    f.write(script.replace("fight guard_a guard_b", bad))
+                code, out, _ = run(CHECK, "check", packs)   # the load refuses the folder, naming the line
+                self.assertEqual((code, out), (1, ["x/maps/c/script.txt: line 6: " + expect]), bad)
+        dg = raw(os.path.join(self.AFAC, "afac2.dg"))
+        table = dict(struct.unpack_from("<HH", dg, 2 + 4 * i) for i in range((struct.unpack_from("<H", dg)[0] - 4) // 4))
+        talk = dg[table[5]:min(o for o in list(table.values()) + [len(dg)] if o > table[5])]
+        self.assertTrue(talk.endswith(fight + bytes.fromhex("1e00 fa00 fe00")), talk.hex(" "))
+
+    def test_section_too_long(self):
+        five = "".join(self.char("c%d" % i, i, "stock:digimon/guardromon", when="flag a") for i in range(5))
+        self.assertEqual(self.refused(five), ["x/maps/c/map.toml:character: the screen's MAPHEAD section would be 104 "
+                                              "bytes: at most 64"])
+
+
 class VoiceField(unittest.TestCase):
     """A Digimon's own voice (docs/CONTENT.md, "[voice]"): battle and field chunks within the game's limits."""
 

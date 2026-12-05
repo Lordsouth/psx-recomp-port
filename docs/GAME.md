@@ -249,6 +249,17 @@ MAP. A battle overwrites `GENERAL_BUFFER` (2.4) but re-reads only the TFS; the w
 live in `MAP_WARPS` and `MAP_COLLISION_DATA`, which keep the written door [same run]. The buffer's MAP bytes do not
 survive the battle and nothing needs them.
 
+**A served MAP's records come before its section places them.** So the port can make a record any Digimon by
+writing the record's typeId into the MAP it serves, and `SET_DIGIMON` (which places a record only when its type
+matches the record's, 3.8) then finds it. On a pack row, a write trace over `MAP_DIGIMON_TABLE[0].typeId` and
+`ENTITY_TABLE[2]` saw, on walking in: the typeId cleared to 0xFFFF, then set to the served file's 0x3C by
+`loadMapEntities` (ra 0x800A9BD8), both at frame 4592; then `ENTITY_TABLE[2]` set by the interpreter's `SET_DIGIMON`
+(ra 0x80103628) at frame 4618 [run 2026-12-05: a throwaway probe on dw.test's screen with the glade's built pair,
+port 8501]. The same order holds with a pack Digimon: record 2 of AFAC2's file, served as the bound slot 0xB4
+(0x800A9BD8, frame 4820), then placed (0x80103628, frame 4832) [run 2026-12-05: `tools/verify_maps.py cast`, port
+8502]. So a pack screen's cast is bound when its row is bound, its section's `SET_DIGIMON` types are written into
+the served records, and nothing is bound at serve time (`content/content_maps.h`, CHARACTERS).
+
 **The first partner.** `newGameScene` runs `newGameStateMachine` every frame (`src/main/main.c:3727-3770`,
 `src/shop/script_menu.c:1144-1260`). Its two selections are `showNewGameSelection` (`showMapheadSelection` with 2
 options: `SCRIPT_TEXTBOX_MODE` 2, `SCRIPT_NEXT_STATE_2` 4 for the first and 8 for the second); the answer is the next
@@ -940,7 +951,7 @@ freezes the result box only with Battle End Freeze Fix off, see 12.1 [run]; `fig
 
 Press-to-fight with fleeing is new: all 9 stock autotalk 0 records whose section reaches `66` set trigger 1 first (rows 1, 2, 27, 40, 86, 95, 139, 220; stock decode). `1E 00 FA 01` with
 fighters in 0xFB..0xFD makes a predefined battle: no join rolls, music track 0 (`src/main/btl.c:232-261,360-377`). Stock writes 0xFA back
-to 0 after it, and every loss route reaches script 212, which clears it. A flee is the hole: the fled section never resumes and the flee's map change runs no section that clears it (`src/main/script_interp.c:1929-1941`), so a fleeable predefined fight leaves 0xFA at 1 and the next fight anywhere would run predefined with stale fighters [inferred]. The factory's fights are fleeable and predefined, so every factory screen's arrival section (DG 0xFE) is `1E 00 FA 00 FE 00`, AFAC1 included, since a flee lands on the screen before. After flees from AFAC2's pair and both guardians, 0xFA read 0 where they landed [run 2026-11-13]. A flee from the Black Market's BMHD1 lands on stock GCAN07 (row 42), whose arrival leaves 0xFA alone: there it read 1 after a goon pair's fled fight [run 2026-11-21: `verify_market.py fights`, the clear disabled, port 7503], so `dw_market.c` clears it on row 42 while no script runs (`docs/INTERNALS.md` 3.5) [run 2026-11-21: with the clear, `fights` read 0 there, port 7504].
+to 0 after it, and every loss route reaches script 212, which clears it. A flee is the hole: the fled section never resumes and the flee's map change runs no section that clears it (`src/main/script_interp.c:1929-1941`), so a fleeable predefined fight leaves 0xFA at 1 and the next fight anywhere would run predefined with stale fighters [inferred]. The factory's fights are fleeable and predefined, so every factory screen's arrival section (DG 0xFE) is `1E 00 FA 00 FE 00`, AFAC1 included, since a flee lands on the screen before. After flees from AFAC2's pair and both guardians, 0xFA read 0 where they landed [run 2026-11-13]. A flee from the Black Market's BMHD1 lands on stock GCAN07 (row 42), whose arrival leaves 0xFA alone: there it read 1 after a goon pair's fled fight [run 2026-11-21: `verify_market.py fights`, the clear disabled, port 7503], so `dw_market.c` clears it on row 42 while no script runs (`docs/INTERNALS.md` 3.5) [run 2026-11-21: with the clear, `fights` read 0 there, port 7504]. A pack screen's `fight` (docs/CONTENT.md, "Characters and fights") clears it at its section's end; for a flee, dw.content clears it whenever the current screen is stock, the screen before is a bound pack row, no script runs and it reads 1 (`content.map.stale_fa_cleared`): 0xFA read 1 in a fled `fight` on a pack row and 0 on MAYO03, where the flee landed, the counter at 1 [run 2026-12-05: `tools/verify_maps.py cast`, port 8502].
 
 A fight of a group: each member's talk section is the same, `1B id`, one line, `27 00 67 00 01 00`, `1E 00 FA 01`, `1E 00 FB/FC/FD` the group's script ids (0xFF padded), `66 00`, then the win path `1E 00 FA 00 FE 00` (`talk_section` in `tools/gen_factory.py`). The battle's enemy list (`COMBAT_DATA.player.entityIds`, 0x8013DCAC) held exactly the group, never a worker on screen [run 2026-11-13]. Only its first `ENEMY_COUNT` (i16 0x80134D6C) entries after the partner's are this battle's: the rest are stale from the last battle, so a reader must stop there (`Field.enemies` in `tools/field_drive.py`) [run 2026-11-13].
 
