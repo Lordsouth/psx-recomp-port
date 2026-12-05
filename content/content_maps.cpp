@@ -157,7 +157,8 @@ constexpr uint32_t A = CONTENT_ARENA_BASE;
 constexpr uint32_t FIRST = CONTENT_MAP_FIRST, COUNT = CONTENT_N_MAP_SLOTS;  /* values 239-252 */
 constexpr uint32_t MAPHEAD = 0x801B1D30u;     /* MAPHEAD_SCRIPT_BUFFER (docs/GAME.md 4.1) */
 constexpr uint32_t SECTIONS = 0x6680u;        /* MAPHEAD offset of pool index 0's section: table entry 310 */
-constexpr uint32_t SECTION_MAX = 64u;         /* 11 x 64 B end at 0x6940, before entry 512 (0x69A8) */
+constexpr uint32_t SECTION_MAX = CONTENT_MAP_SECTION_MAX;  /* the registry's limit: one place to change it */
+static_assert(SECTIONS + 11 * SECTION_MAX <= 0x69A8u, "the 11 pool sections end before MAPHEAD table entry 512");
 constexpr uint32_t CURRENT_SCREEN = 0x80134DA8u, PREVIOUS_SCREEN = 0x80134DA9u, TARGET_MAP = 0x80134DE0u;
 constexpr uint32_t MAP_WARPS = 0x80138730u;   /* live: six i16[10], targetMap at +0x50 (GAME.md 3.7) */
 constexpr uint32_t WORLD_POOP = 0x80138504u;  /* 100 x {u8 map, x, y; i8 size} (GAME.md 8.5) */
@@ -165,6 +166,7 @@ constexpr uint32_t POOP_FREE = 0x00FFFFFFu;   /* the save default: map, x, y 0xF
 constexpr uint32_t GET_SCRIPT = 0x80106218u;  /* getScript(u16 id) (src/main/script_interp.c:647-668) */
 constexpr uint32_t ACTIVE_MAP_SCRIPT = 0x80134FC2u, MAP_SCRIPT_PTR = 0x80134FB4u;
 constexpr uint32_t SCRIPT_MAX = 0x4000u;
+constexpr uint32_t ENTITY_TABLE = 0x8012F344u, NPC_ENTITIES = 0x80155828u;  /* [2..9] map NPCs; 0x68 B, scriptId +0x65 */
 
 const StockCatalog* g_stock;
 const ContentRegistry* g_reg;
@@ -400,7 +402,17 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
             return t ? arrival_of(*t, name) : -1;
         };
         const int pack = pack_of(*e);
-        keys.character = [&](const std::string& n) { return content_map_character_sid(*e, n); };
+        /* a character not standing now (no slot, its `when` false at the load, or gone) answers MAP_KEY_UNBOUND, as
+         * scriptIdToEntityId finds fighters only among the Digimon placed (src/main/script_value.c:143-146); for a row
+         * not on view (none is asked for so far) the record's script id stands */
+        keys.character = [&](const std::string& n) {
+            const int sid = content_map_character_sid(*e, n);
+            if (sid < 0 || psx_mod_read_half(CURRENT_SCREEN_ID) != (uint32_t)row) return sid;
+            for (uint32_t i = 0; i < 8; ++i)
+                if (psx_mod_read_word(ENTITY_TABLE + 8 + 4 * i) && psx_mod_read_byte(NPC_ENTITIES + 0x68 * i + 0x65) == sid)
+                    return sid;
+            return MAP_KEY_UNBOUND;
+        };
         keys.call = [&](const CallUse& u) { return content_call_find(g_reg->calls, pack, u); };
         keys.item_name = [&](int v) {  /* as the game prints it: the arena's ITEM_PARA row, name first */
             std::string n;
@@ -458,16 +470,26 @@ void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg
             g_pool.entries.push_back(&e);
             arrivals[key] = content_map_arrivals(e);
         }
-    const MapKeyResolver offline = content_mapscript_offline(stock, &arrivals);
+    MapKeyResolver offline = content_mapscript_offline(stock, &arrivals);
     for (const ContentEntry* e : g_pool.entries) {
         std::vector<uint8_t> src;
         MapScriptOut out;
         std::string err;
         std::vector<std::string> warps;
-        if (file_bytes(content_map_files(*e).script_path, &src) &&
-            content_mapscript_compile(std::string(src.begin(), src.end()), "", offline, &out, &err))
+        /* as getScript compiles it, but for the values bound (placeholders here): its characters and its pack's flags */
+        offline.character = [&](const std::string& n) { return content_map_character_sid(*e, n); };
+        const int pack = pack_of(*e);
+        offline.call = [&](const CallUse& u) { return content_call_find(reg->calls, pack, u); };
+        if (!file_bytes(content_map_files(*e).script_path, &src))
+            err = "script.txt cannot be read";
+        else if (content_mapscript_compile(std::string(src.begin(), src.end()), "", offline, &out, &err))
             for (const std::string& k : out.map_keys)
                 if (k.compare(0, 6, "stock:")) warps.push_back(k);
+        if (!err.empty()) {  /* the load compiled it: a fault here is the port's, said loudly */
+            log->push_back("map " + e->key + ": its script does not compile at activation (" + err + "): the screens "
+                           "it warps to are not bound ahead of it");
+            psx_mod_counter_add("content.map.activation_script_failed", 1);
+        }
         g_warp_keys.push_back(warps);
         const auto& ents = list(e->data, "entrance");
         for (size_t i = 0; i < ents.size(); ++i) {

@@ -63,7 +63,10 @@ or Giromon is over the 152,000 B heap estimate (the load refuses it), Koromon be
                   Talk 5 (guard_a) sets the flag and fights: pstat 0xFA is 1 in the battle, a flee lands on MAYO03,
                   where the stale 0xFA is cleared (content.map.stale_fa_cleared) and the tester's slot is still held.
                   Walking in again record 4 stands. `content map unbind-character` the tester, walking in a third
-                  time: the ERROR line, content.map.character_unbound, record 2 empty, the rest placed.
+                  time: the ERROR line, content.map.character_unbound, record 2 empty, the rest placed, and talk 8's
+                  `fight tester` skipped with its WARN line. Talk 5 also warps to dw.test:map/cast2 (no door): on
+                  arrival its row is bound and held. Last, cast2, then the cast screen from it, the fight again and a
+                  flee onto cast2: the stale 0xFA is cleared on a pack screen too.
 
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
@@ -86,7 +89,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from dwgame import kept_state                                        # noqa: E402
 from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
-                         GENERAL_BUFFER, HOUR, CAMERA)
+                         GENERAL_BUFFER, HOUR, CAMERA, HOVERED_COMMAND, CURRENT_COMMAND, PREVIOUS_SCREEN)
 from verify_content import (Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_MAP, save_log,  # noqa: E402
                             newest_entry, var_set, var_get, RECORD)
 import newmap_engine as E                                            # noqa: E402
@@ -1267,8 +1270,10 @@ record = 4
 digimon = "stock:digimon/koromon"
 when = "flag cast_open"
 """ % (TESTER, TESTER, TESTER)
-CAST_SCRIPT = ('section arrival\nend\n\nsection talk 5\nsay "%s"\nset flag cast_open\nfight guard_a\nend\n'
-               % CAST_TALK + "".join("\nsection talk %d\nend\n" % n for n in (6, 7, 8, 9)))
+CAST2_KEY = "dw.test:map/cast2"
+CAST_SCRIPT = ('section arrival\nend\n\nsection talk 5\nsay "%s"\nset flag cast_open\nfight guard_a\n'
+               'warp %s start\nend\n' % (CAST_TALK, CAST2_KEY)
+               + "".join("\nsection talk %d\nend\n" % n for n in (6, 7, 9)) + "\nsection talk 8\nfight tester\nend\n")
 
 
 def cast_pack(tmp):
@@ -1286,7 +1291,30 @@ def cast_pack(tmp):
         fh.write(CAST_SCRIPT)
     for src, built in (("afac2.map", "screen.map"), ("afac2.tfs", "screen.tfs")):
         shutil.copyfile(os.path.join(AFAC, src), os.path.join(d, built))
+    d = os.path.join(dest, "maps", "cast2")  # no door: only cast's warp leads here (install_packs adds the glade's pair)
+    os.makedirs(d)
+    with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(good[:good.index("# A door added")].replace('name = "Test screen"', 'name = "Cast hall"')
+                 + good[good.index("# A card"):])
+    with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
+        fh.write("section arrival\nend\n")
     return dest
+
+
+def flee_to(r, row):
+    """f.flee, landing on `row` wherever the game puts the tamer there."""
+    g, f = r.g, r.f
+    f.partner(999, 9999)
+    end = time.time() + 30
+    while time.time() < end and g.d.read(HOVERED_COMMAND, 1)[0] != 1:
+        g.route("6:left,12:none")
+    end = time.time() + 30
+    while time.time() < end and g.d.read(CURRENT_COMMAND, 1)[0] != 1:
+        g.route("6:cross,12:none")
+    ok = f.wait_for(lambda: f.screen() == row and f.gstate() == 0 and g.tamer_state == 0
+                    and f.i32(IS_SCRIPT_PAUSED) == 1, 120)
+    g.advance(120)
+    return r.check(ok, "fled to row %d (now row %d, game %d, tamer %d)" % (row, f.screen(), f.gstate(), g.tamer_state))
 
 
 def cast_npcs(f):
@@ -1348,6 +1376,10 @@ def cast(a):
             held = {val: (ix, refs) for val, ix, refs, _ in slot_table(g)}
             check(held.get(tester, (0, 0))[0] and held[tester][1] >= 1, "the slot table holds the tester: slot %d "
                   "entry %s refs %s" % (tester, *held.get(tester, (0, 0))))
+            rows = map_rows(r)
+            v2 = row_of(rows, CAST2_KEY)
+            check(v2 in POOL and rows[v2][1] >= 1, "the script with a `fight` still binds the screen its `warp` names "
+                  "at its serve, and holds it (%s on row %s, %s)" % (CAST2_KEY, v2, rows.get(v2)))
             vec = f.calibrate()
             f.open_talk(vec, GUARD_A, (GUARD_A[0], GUARD_A[2] - 700))
             end = time.time() + 30
@@ -1373,6 +1405,9 @@ def cast(a):
             npcs = cast_npcs(f)
             check(npcs == {0: KOROMON, 1: tester, 2: tester, 3: tester, 4: KOROMON}, "with the flag set record 4 stands "
                   "too (%s)" % npcs)
+            skip = re.compile(r"WARN: script \d+: %s's script\.txt:\d+: fight tester: none of them stands now" % CAST_KEY)
+            check(not skip.search(open(r.log, encoding="utf-8", errors="replace").read()),
+                  "while the tester stands, talk 8's `fight tester` is served whole (no skip line)")
             g.warp(HOST, SLOT)
             got = r.cmd("map unbind-character %s tester" % CAST_KEY)
             check(got.startswith("queued"), "the unbind verb is queued (%s)" % got.strip())
@@ -1389,6 +1424,30 @@ def cast(a):
             check(want in log and counter(r, "content.map.character_unbound") >= 1,
                   "the log has %r and content.map.character_unbound is %d" % (want, counter(r,
                   "content.map.character_unbound")))
+            m = skip.search(log)
+            check(m is not None and counter(r, "content.map.script_skipped") >= 1, "with the tester not standing, talk "
+                  "8's `fight tester` compiles to nothing: %s (content.map.script_skipped %d)"
+                  % (m.group(0) if m else None, counter(r, "content.map.script_skipped")))
+            # a flee from a pack screen onto a pack screen: cast2, then cast from it, fight, flee back to cast2
+            v2 = row_of(map_rows(r), CAST2_KEY)
+            g.warp(v2, 0)
+            g.warp(v, 0)
+            here = (f.screen(), g.d.read(PREVIOUS_SCREEN, 1)[0])
+            if not check(here == (v, v2), "on the cast screen from cast2 (row %d, the screen before %d)" % here):
+                return finish(r, "cast")
+            n0 = counter(r, "content.map.stale_fa_cleared")
+            f.open_talk(vec, GUARD_A, (GUARD_A[0], GUARD_A[2] - 700))
+            end = time.time() + 30
+            while time.time() < end and f.gstate() not in BATTLE:
+                g.route("4:cross,20:none")
+            if not check(f.gstate() in BATTLE and f.pstat(0xFA) == 1, "the second `fight guard_a` is predefined"):
+                return finish(r, "cast")
+            f.wait_for(lambda: f.gstate() == 1, 60)
+            if flee_to(r, v2):
+                g.advance(30)
+                check(f.pstat(0xFA) == 0 and counter(r, "content.map.stale_fa_cleared") > n0,
+                      "fled onto the pack screen cast2, the stale 0xFA is cleared there too (%d, stale_fa_cleared %d "
+                      "-> %d)" % (f.pstat(0xFA), n0, counter(r, "content.map.stale_fa_cleared")))
         except Exception as e:
             check(False, "exception: %r" % (e,))
         return finish(r, "cast")

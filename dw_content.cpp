@@ -1427,14 +1427,14 @@ void content_vblank() {
         return;
     }
     slot_queue_run();
-    /* A flee from a pack screen's `fight` leaves pstat 0xFA set (only the script's own end clears it, docs/CONTENT.md
-     * "Characters and fights"): back on a stock screen with no script running it is stale, so the next random fight is
-     * not made predefined. dw_market.c clears its own host row's likewise. */
+    /* A flee from a pack screen's `fight` leaves pstat 0xFA set (its section never reaches the clear at its end,
+     * docs/CONTENT.md "Characters and fights"): on the field with no script running it is stale wherever the flee
+     * landed, stock screen or pack, so the next fight is not made predefined. Every predefined fight sets it inside a
+     * running script and is in battle before the script ends; dw_market.c's own clear on its host row stays. */
     constexpr uint32_t PSTAT_PREDEFINED = 0x801BE031u + 0xFA, IS_SCRIPT_PAUSED = 0x80134FF4u, GAME_STATE = 0x80134F0Au;
     if (psx_mod_read_byte(PSTAT_PREDEFINED) == 1 && psx_mod_read_word(IS_SCRIPT_PAUSED) == 1 &&
-        !psx_mod_read_byte(GAME_STATE) &&  /* on the field: never while a battle loads or runs */
-        !content_map_entry(psx_mod_read_byte(0x80134DA8u)) && content_map_entry(psx_mod_read_byte(0x80134DA9u))) {
-        psx_mod_write_byte(PSTAT_PREDEFINED, 0);  /* CURRENT_SCREEN stock, PREVIOUS_SCREEN a bound pack row */
+        !psx_mod_read_byte(GAME_STATE)) {  /* on the field: never while a battle loads or runs */
+        psx_mod_write_byte(PSTAT_PREDEFINED, 0);
         psx_mod_counter_add("content.map.stale_fa_cleared", 1);
     }
     content_starter_vblank();

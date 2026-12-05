@@ -895,8 +895,12 @@ void refuse_casts(std::vector<ContentEntry>& found, const StockCatalog* st, std:
             const auto value = [&](const MapCharacter& c) {  /* one number per key: only the sizes matter here */
                 return (int)(std::find(species.begin(), species.end(), c.digimon) - species.begin()) + 1000;
             };
-            const std::vector<MapPlace> recs =
-                content_map_places(e, shape, value, [](const std::string&) { return CALL_BAND; }, &why);
+            std::vector<std::string> flags;  /* one id per flag name: the IFs group by condition, so sizes depend on it */
+            const auto flag_id = [&](const std::string& n) {
+                if (std::find(flags.begin(), flags.end(), n) == flags.end()) flags.push_back(n);
+                return CALL_BAND + (int)(std::find(flags.begin(), flags.end(), n) - flags.begin());
+            };
+            const std::vector<MapPlace> recs = content_map_places(e, shape, value, flag_id, &why);
             if (species.size() > 4)
                 bad("character", "the cast has " + std::to_string(species.size()) +
                                      " species: at most 4 share a screen (docs/GAME.md 5.5)");
@@ -1763,14 +1767,24 @@ std::string content_map_section(unsigned row, unsigned sid, unsigned at, int var
     for (size_t i = 0; i < recs.size(); ++i)  /* SET_DIGIMON type slot autotalk (GAME.md 3.8) */
         if (recs[i].type >= 0 && recs[i].cond < 0)
             s.insert(s.end(), {0x47, (uint8_t)recs[i].type, (uint8_t)i, (uint8_t)recs[i].autotalk});
-    for (size_t i = 0; i < recs.size(); ++i) {  /* as factory rows 241/242: the IF jumps to an absolute offset */
-        const MapPlace& p = recs[i];
-        if (p.type < 0 || p.cond < 0) continue;
+    /* Then the records with a `when`, in record order: each run of consecutive records on one condition under one
+     * IF, as factory rows 241/242 (the IF jumps to an absolute offset); the species only that run places load inside. */
+    std::vector<size_t> cond;
+    for (size_t i = 0; i < recs.size(); ++i)
+        if (recs[i].type >= 0 && recs[i].cond >= 0) cond.push_back(i);
+    for (size_t k = 0; k < cond.size();) {
+        const MapPlace& head = recs[cond[k]];
         std::vector<uint8_t> inner;
-        if (std::find(loaded.begin(), loaded.end(), p.type) == loaded.end()) inner = {0x46, (uint8_t)p.type};
-        inner.insert(inner.end(), {0x47, (uint8_t)p.type, (uint8_t)i, (uint8_t)p.autotalk});
+        std::vector<int> here = loaded;
+        for (const size_t first = k; k < cond.size() && cond[k] == cond[first] + (k - first) &&
+                                     recs[cond[k]].cond == head.cond && recs[cond[k]].id == head.id; ++k) {
+            const MapPlace& p = recs[cond[k]];
+            if (std::find(here.begin(), here.end(), p.type) == here.end())
+                here.push_back(p.type), inner.insert(inner.end(), {0x46, (uint8_t)p.type});
+            inner.insert(inner.end(), {0x47, (uint8_t)p.type, (uint8_t)cond[k], (uint8_t)p.autotalk});
+        }
         const size_t skip = at + s.size() + 12 + inner.size();
-        s.insert(s.end(), {0x19, 0x00, (uint8_t)p.cond, 0x00, (uint8_t)p.id, (uint8_t)(p.id >> 8), 0x18, 0x00,
+        s.insert(s.end(), {0x19, 0x00, (uint8_t)head.cond, 0x00, (uint8_t)head.id, (uint8_t)(head.id >> 8), 0x18, 0x00,
                            (uint8_t)skip, (uint8_t)(skip >> 8), 0x19, 0x00});
         s.insert(s.end(), inner.begin(), inner.end());
     }

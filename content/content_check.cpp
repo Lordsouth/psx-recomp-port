@@ -645,7 +645,8 @@ int main(int argc, char** argv) {
     }
 #ifdef CONTENT_TEST_TYPES
     /* script-unbound <folder> <key>...: `script` with each named key answering MAP_KEY_UNBOUND, as the game's resolver
-     * does for a known key with no value now; the statements compiled to nothing follow as "skip <why>" lines. */
+     * does for a known key with no value now; the statements compiled to nothing follow as "skip <why>" lines. A
+     * `<name>=<script id>` argument is a [[character]] standing, a bare `<name>` one not standing (MAP_KEY_UNBOUND). */
     if (argc >= 4 && std::string(argv[1]) == "script-unbound") {
         StockCatalog stock;
         std::string source;
@@ -661,6 +662,12 @@ int main(int argc, char** argv) {
         keys.map_row = [&](const std::string& k) { return is(k) ? MAP_KEY_UNBOUND : offline.map_row(k); };
         keys.arrival = [&](const std::string& k, const std::string& n) { return is(k) ? -1 : offline.arrival(k, n); };
         keys.item_name = [&](int v) { return v < 0 ? std::string("_") : offline.item_name(v); };  /* no glyph: refused */
+        keys.character = [&](const std::string& n) {
+            for (const std::string& a : unbound)
+                if (a == n && a.find(':') == std::string::npos) return MAP_KEY_UNBOUND;
+                else if (!a.compare(0, n.size() + 1, n + "=")) return std::atoi(a.c_str() + n.size() + 1);
+            return -1;
+        };
         MapScriptOut out;
         std::string err;
         if (!content_mapscript_compile(text, "script.txt", keys, &out, &err)) return std::printf("%s\n", err.c_str()), 1;

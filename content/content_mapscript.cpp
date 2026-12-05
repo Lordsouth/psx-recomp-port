@@ -281,13 +281,20 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
         } else if (k == "fight") {
             st.kind = Stmt::FIGHT;
             if (t.size() < 2 || t.size() > 4) return fail("expected `fight <character> [<character> [<character>]]`");
+            std::string names;
             for (size_t i = 1; i < t.size(); ++i) {
                 const int sid = t[i].quoted || !keys.character ? -1 : keys.character(t[i].s);
-                if (sid < 0 || sid > 0xFE) return fail("unknown character " + t[i].s + " (a [[character]] name)");
+                if (sid != MAP_KEY_UNBOUND && (sid < 0 || sid > 0xFE))
+                    return fail("unknown character " + t[i].s + " (a [[character]] name)");
                 for (size_t j = 1; j < i; ++j)
                     if (t[j].s == t[i].s) return fail(t[i].s + " is named twice in one fight");
-                st.team.push_back(sid);
+                names += (i > 1 ? ", " : "") + t[i].s;
+                if (sid != MAP_KEY_UNBOUND) st.team.push_back(sid);  /* one not standing now is left out */
             }
+            st.skip = st.team.empty();
+            if (st.skip)
+                out->skipped.push_back(at_line(file, n) + "fight " + names + ": none of them stands now, so this "
+                                                          "fight does nothing");
         } else if (k == "say") {
             st.kind = Stmt::SAY;
             if (t.size() < 2) return fail("`say` needs a quoted line");
@@ -442,8 +449,9 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     for (const Section& s : sections) {
         starts.push_back(table + bodies.size());
         /* After a predefined fight a win comes back here with pstat 0xFA still 1 (docs/GAME.md 6.1): in a section
-         * with a `fight`, `end` and `reward` clear it first, as the factory's talks do. */
-        const bool fa = std::any_of(s.body.begin(), s.body.end(), [](const Stmt& x) { return x.kind == Stmt::FIGHT; });
+         * with a `fight`, `end`, `reward` and `warp` clear it first, as the factory's talks do. */
+        const bool fa = std::any_of(s.body.begin(), s.body.end(),
+                                    [](const Stmt& x) { return x.kind == Stmt::FIGHT && !x.skip; });
         const Bytes clear_fa = {0x1E, 0x00, 0xFA, 0x00};
         for (const Stmt& st : s.body) {
             if (st.skip) continue;
@@ -457,7 +465,8 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                             bodies.push_back(v);
                     bodies.push_back(0x66), bodies.push_back(0);
                     break;
-                case Stmt::WARP:
+                case Stmt::WARP:  /* WARP_TO leaves the section: the clear `end` makes is never reached */
+                    if (fa) cat(bodies, clear_fa);
                     for (uint8_t v : {(uint8_t)0x4B, (uint8_t)st.row, (uint8_t)st.exit, (uint8_t)0xFF}) bodies.push_back(v);
                     break;
                 case Stmt::REWARD:  /* the clear first: haul_tail's jumps are offsets from where it starts */

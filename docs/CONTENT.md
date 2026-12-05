@@ -1245,7 +1245,8 @@ when = "not flag guard_beaten" # optional: placed only while this holds
 
 - **`when`** is `flag <name>`, `trigger <n>` (0-799), or either after `not `. The test is made each time the screen
   loads, so a flag a talk sets shows on the next visit. A `flag` here is one of the pack's flags (Pack flags and
-  variables, below) and counts toward its 32 names like a script's.
+  variables, below) and counts toward its 32 names like a script's. Characters on consecutive records with the same
+  `when` share one test (one IF in the load section, as the factory's guards do).
 - **What stays the record's.** Its position, facing, path, stats, moves and talk script id (the `section talk <n>` it
   runs) are the built file's; a character changes only who stands there.
 - **When its Digimon gets a slot.** A pack Digimon is given its slot when the screen's row is given, and keeps it while
@@ -1253,10 +1254,11 @@ when = "not flag guard_beaten" # optional: placed only while this holds
   character <name> (<digimon>) not placed: no slot` (`content.map.character_unbound`); the rest of the screen plays.
 - **Limits, checked when the folder loads.** At most **4 species** on one screen (the records that keep their built
   Digimon count too; they share the game's model slots, docs/GAME.md 5.5): `the cast has 5 species: at most 4 share a
-  screen`. The load section holds at most **64 bytes**: 14 fixed, 2 per species placed always, 4 per record placed
-  always, and 16 per record with a `when` (18 when no record placed always has its species). 8 records placed always
-  fit (at most 54 bytes); 2 records with a `when` and none without fit (50), 3 do not (68). Past it the folder is
-  refused with the size (`the screen's MAPHEAD section would be 104 bytes: at most 64`). The
+  screen`. The load section holds at most **64 bytes**: 14 fixed, 2 per species placed always and 4 per record placed
+  always; then each run of consecutive records on one `when` takes 12 for its test, 4 per record and 2 per species no
+  record placed always has. 8 records placed always fit (at most 54 bytes), and so do 5 records on one `when` (at most
+  54); 5 records whose `when`s alternate do not (104). Past it the folder is refused with the size (`the screen's
+  MAPHEAD section would be 104 bytes: at most 64`). The
   models must fit the game's heap: their files plus their bones per record placed, at most **152,000 B** by the formula
   of docs/GAME.md 3.11 (`the cast's model heap estimate is 170868 B: at most 152000`); with no disc to read the models
   from, `content_check` cannot add them up and warns instead. A Digimon borrowing a large model is heavy: the test pack's
@@ -1265,14 +1267,15 @@ when = "not flag guard_beaten" # optional: placed only while this holds
 
 `fight <character> [<character> [<character>]]` in a script (the table above) starts a fight against up to three of
 the screen's characters, as the factory's guards do: it compiles to the game's predefined fight (pstat 0xFA set, the
-records' script ids in 0xFB-0xFD). An unknown name or a name given twice refuses the folder with its line. A named
-character that is not standing (its `when` false, or no slot) is left out of the fight (the game finds fighters among
-the Digimon placed, `src/main/script_value.c:143-146`); a fight none of whose characters stand is not tested, so put
-it behind the same `if` as their `when`. The game
-reads pstat 0xFA as "the next fight is predefined" until something clears it, so a section with a `fight` clears it at
-its `end` and before its `reward`; a flee leaves the section unfinished, and when the player is then back on a stock
-screen with no script running, the port clears it (`content.map.stale_fa_cleared`), so the next random fight is not
-the old one.
+records' script ids in 0xFB-0xFD). An unknown name or a name given twice refuses the folder with its line. The script
+is compiled each time the game asks for it, with who is standing then: a character not standing (no slot, its `when`
+false when the screen loaded, or gone) is left out and the others move up, and a fight none of whose characters
+stands compiles to nothing, with a line each time it is served (`WARN: script <id>: <key>'s script.txt:<line>: fight
+<names>: none of them stands now, so this fight does nothing`, `content.map.script_skipped`), like a skipped `warp`.
+The game reads pstat 0xFA as "the next fight is predefined" until something clears it, so a section with a `fight`
+clears it before its `end`, its `reward` and every `warp` (a warp leaves the section). A flee leaves the section
+unfinished: on the field with no script running, wherever the flee landed, stock screen or pack, the port clears it
+(`content.map.stale_fa_cleared`), so the next fight is not the old one.
 
 ## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B
 

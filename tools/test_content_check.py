@@ -3703,9 +3703,50 @@ class MapCast(unittest.TestCase):
         self.assertTrue(talk.endswith(fight + bytes.fromhex("1e00 fa00 fe00")), talk.hex(" "))
 
     def test_section_too_long(self):
-        five = "".join(self.char("c%d" % i, i, "stock:digimon/guardromon", when="flag a") for i in range(5))
+        """Five records, each on a condition other than its neighbour's: five IFs, each loading Guardromon inside."""
+        five = "".join(self.char("c%d" % i, i, "stock:digimon/guardromon", when="flag " + "ab"[i % 2]) for i in range(5))
         self.assertEqual(self.refused(five), ["x/maps/c/map.toml:character: the screen's MAPHEAD section would be 104 "
                                               "bytes: at most 64"])
+
+    def test_section_groups_one_condition(self):
+        """Consecutive records on one `when` share one IF, and a species only they place (Giromon here) loads once
+        inside it; records on one `when` with another record between them get an IF each."""
+        G, R = self.GUARDROMON, self.GIROMON
+        head = bytes([0xFB, 0, 241, 0, 239, 0, 0x1E, 0, 0xF5, 0, 0x5D, 0])
+        def guarded(pre, inner, t=0x8000):
+            end = 0x6680 + len(head) + len(pre) + 12 + len(inner)
+            return pre + bytes([0x19, 0, 0, 0]) + struct.pack("<H", t) + bytes([0x18, 0]) + struct.pack("<H", end) + bytes([0x19, 0]) + inner
+        giro = lambda name, rec: self.char(name, rec, "stock:digimon/giromon", when="flag a")
+        base = bytes([0x46, G, 0x47, G, 0, 0, 0x47, G, 1, 0, 0x47, G, 2, 0])
+        self.assertEqual(self.section(giro("a", 3) + giro("b", 4)),
+                         head + guarded(base, bytes([0x46, R, 0x47, R, 3, 0, 0x47, R, 4, 0])) + bytes([0xFE, 0]))
+        base = bytes([0x46, G, 0x47, G, 0, 0, 0x47, G, 1, 0, 0x47, G, 3, 0])
+        first = guarded(base, bytes([0x46, R, 0x47, R, 2, 0]))
+        self.assertEqual(self.section(giro("a", 2) + giro("b", 4)),
+                         head + guarded(first, bytes([0x46, R, 0x47, R, 4, 0])) + bytes([0xFE, 0]))
+
+    def test_fight_with_characters_not_standing(self):
+        """At serve time a character not standing (content_check_test's script-unbound: a bare name) is left out of its
+        fight, the rest moving up; a fight none of whose characters stands compiles to nothing, with a skip line. In a
+        section with a fight, a `warp` clears 0xFA first (WARP_TO leaves the section before its `end`)."""
+        if not os.path.isfile(CHECK_TEST):
+            raise AssertionError("%s is not built" % CHECK_TEST)
+        script = ("section arrival\nend\nsection talk 5\nfight a b c\nwarp x:map/a start\nend\n"
+                  "section talk 6\nfight b\nend\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write(script)
+            code, out, err = run(CHECK_TEST, "script-unbound", tmp, "a=5", "b", "c=7")
+            self.assertEqual((code, out), (0, [
+                # table: arrival at 0x10, talk 5 at 0x12, talk 6 at 0x38
+                "10 00 fe 00 10 00 05 00 12 00 06 00 38 00 ff ff"
+                " fe 00"                                                                       # arrival: END
+                " 27 00 67 00 01 00 1e 00 fa 01 1e 00 fb 05 1e 00 fc 07 1e 00 fd ff 66 00"     # a and c, b left out
+                " 1e 00 fa 00 4b ef 00 ff"                                                     # the clear, the warp
+                " 1e 00 fa 00 fe 00"                                                           # the clear, END
+                " fe 00",                                                                      # talk 6: END alone
+                "warp x:map/a",
+                "skip script.txt:8: fight b: none of them stands now, so this fight does nothing"]), err)
 
 
 class VoiceField(unittest.TestCase):

@@ -146,8 +146,8 @@ std::vector<MapPlace> content_map_places(const ContentEntry& e, const MapShape& 
                                          const std::function<int(const std::string&)>& flag_id, std::string* why);
 /* The section of a pack screen on `row` with script `sid`, at MAPHEAD offset `at` (content_maps.h, BINDING A ROW):
  * FB 00 sid row, 1E 00 F5 variant, 5D font, then a LOAD_DIGIMON per species and a SET_DIGIMON per record placed
- * always, then each conditional record's IF (its species loaded inside unless loaded already), FE 00. "" with *out,
- * else why: over CONTENT_MAP_SECTION_MAX bytes. */
+ * always, then one IF per run of consecutive records on one condition (the species only it places loaded inside),
+ * FE 00. "" with *out, else why: over CONTENT_MAP_SECTION_MAX bytes. */
 #define CONTENT_MAP_SECTION_MAX 64u
 std::string content_map_section(unsigned row, unsigned sid, unsigned at, int variant, int font,
                                 const std::vector<MapPlace>& recs, std::vector<uint8_t>* out);
