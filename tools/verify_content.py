@@ -161,7 +161,7 @@ def fnv_keys(keys):
 def content_check_keys(build):
     out = subprocess.run([os.path.join(build, "content_check.exe"), "stock-keys"], capture_output=True, text=True).stdout
     keys = set()
-    for k in set(re.findall(r"stock:[a-z]+/[a-z0-9_]+", out)):
+    for k in set(re.findall(r"stock:[a-z]+/[A-Za-z0-9_.]+", out)):
         keys.add(k)
         if k.startswith("stock:digimon/"):
             keys.update(k.replace("digimon/", t + "/") for t in ("texture", "voice"))
