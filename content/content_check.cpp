@@ -25,6 +25,8 @@
  *                                 records it (content_record_add, then content_record_save)
  *                               record-find <path> <slot> <checksum> <payload hex>  the game's lookup of a save's
  *                                 entry (content_record_lookup): "record", "backup" or "missing"
+ *                               script-unbound <folder> <key>...  `script` with each named key answering
+ *                                 MAP_KEY_UNBOUND (its arrival -1), then a "skip <why>" line per statement skipped
  *                               chart-layout <packs-dir> [--roster] [--raised <key>,...] [--disc-art <id>,...]
  *                                 [--disc <bin>]  content_chart_layout: "page column row key icon" per box, then
  *                                 the load's and the chart's warnings (--disc-art: the species the disc art
@@ -656,6 +658,7 @@ int main(int argc, char** argv) {
         keys.item = [&](const std::string& k) { return is(k) ? MAP_KEY_UNBOUND : offline.item(k); };
         keys.map_row = [&](const std::string& k) { return is(k) ? MAP_KEY_UNBOUND : offline.map_row(k); };
         keys.arrival = [&](const std::string& k, const std::string& n) { return is(k) ? -1 : offline.arrival(k, n); };
+        keys.item_name = [&](int v) { return v < 0 ? std::string("_") : offline.item_name(v); };  /* no glyph: refused */
         MapScriptOut out;
         std::string err;
         if (!content_mapscript_compile(text, "script.txt", keys, &out, &err)) return std::printf("%s\n", err.c_str()), 1;

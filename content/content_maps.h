@@ -80,7 +80,8 @@ bool content_maps_stock_hash(int row, uint32_t* out);
  * targetMap -1 and its 110 + slot cells become wall (0x80): a warp cell reads targetMap with no check
  * (src/main/tamer.c:694-698), so -1 there would change map to row 255. getScript(script id) is answered by compiling
  * script.txt with the values bound now (items bound in the item table), every call: values rotate, so an active id is
- * never trusted. A bind reads and checks both files and keeps them for the session, so a bound row's bytes are in
+ * never trusted. A statement naming a pack key with no value now (MAP_KEY_UNBOUND, content_mapscript.h) compiles to
+ * nothing, with a WARN line and content.map.script_skipped. A bind reads and checks both files and keeps them for the session, so a bound row's bytes are in
  * memory whenever asked for. If serving still fails (an exception), the disc's PK<row> path, which does not exist, is
  * never read: the row becomes the stock MAYO03 for that load (its MAP_ENTRIES row copied, so the TFS comes from the
  * disc too; the section stops after its music, no cast) with an ERROR line and content.map.serve_failed. Emulation

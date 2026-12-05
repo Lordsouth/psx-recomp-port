@@ -1716,7 +1716,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `loadMap` has no error path): if its folder file cannot be served the row is turned into stock MAYO03 for that load
   (its `MAP_ENTRIES` row copied from row 2, its load section cut after the music, `\MAP\MAP1\MAYO03.MAP`/`.TFS` read
   from the disc), with an ERROR line and `content.map.serve_failed`; a script that throws is served empty with
-  `content.map.script_failed`, and a 21:9 edge read of a bound row that fails draws no edges
+  `content.map.script_failed` (a `warp` or `reward` naming a pack key with no value then only skips that statement,
+  with a WARN line and `content.map.script_skipped`), and a 21:9 edge read of a bound row that fails draws no edges
   (`content.map.sliver_tfs_failed`):
   - a model path `CHDAT\MMD<v/30>\<name>.MMD` is a slot's only when its folder digit is 6-8 (types 180-254; stock gives
     0-5) and `<name>` is the name row of a bound value in that range;
