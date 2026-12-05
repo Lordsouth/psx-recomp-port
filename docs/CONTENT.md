@@ -12,7 +12,8 @@ N** (the spec's order of work). Part 1, the foundation, is built: the game reads
 Digimon is given a slot, drawn, evolved into and out of, fought with and saved (the test pack below shows it end to
 end). Part 2 is built too: the evolution chart's pages with every Digimon on them, hiding a Digimon from the chart and
 the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves on
-the Tech screen). Part 8 Phase A has begun: a `maps/<name>/` folder is defined and checked (Maps), and nothing serves it yet. Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
+the Tech screen). Part 8 Phase A has begun: a `maps/<name>/` folder is defined, checked and played (Maps), and the Hidden Glade is
+the first one the port ships (the pack `dw.glade`). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
 name, icon and description, sell, save and are used, with effects; they are bought at the stock shops and the merit
 shop and dropped by Digimon, and a pack can override items (Items). `content_check
 check` runs the game's own pack loader, so today it checks:
@@ -192,7 +193,8 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
   folder's own key is then gone, so a folder naming it is refused too. Loops are fine: two Digimon may name each other.
   A stock item (ids 0-127) is named like a move, by its name in `ITEM_PARA`: `stock:item/sm_recovery`.
 - The port's own packs use ids that begin with `dw.`: `dw.roster` when the Expanded Roster becomes a pack, and
-  `dw.glade`, `dw.factory` and `dw.market` when part 8 converts them.
+  `dw.glade` (the Hidden Glade, a map folder since Part 8), and `dw.factory` and `dw.market` when part 8 converts
+  them.
 
 ## How the folder is read — built in Part 1
 
@@ -1067,6 +1069,48 @@ maps/<name>/screen.tfs     the built TFS file (art)
 maps/<name>/script.txt     the screen's script
 ```
 
+**The example folder** is the Hidden Glade, `dw.glade:map/glade`: in the source tree at
+`mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/` (`pack.toml` and `maps/glade/` with the four files), written by
+`tools/gen_newmap.py`. The game loads it as one more pack while the `dw.newmaps` package's `glade` feature is ticked
+(the package carries the folder as a `[[resource]]`; a player's own screens go in `mods/packs/` instead). Its
+`map.toml` has one arrival, one exit back to MAYO03, one entrance on MAYO03's slot 4 and a `[save]`:
+
+```toml
+format = 1
+name = "Hidden Glade"
+loading_name = 0
+time_of_day = true
+
+[music]
+font = 1
+bank = 0
+variant = 0
+
+[[arrival]]
+name = "start"
+x = -100
+y = 0
+z = -3500
+facing = 2048
+
+[[exit]]
+slot = 0
+to = "stock:map/MAYO03"
+arrival = "4"
+
+[[entrance]]
+host = "stock:map/MAYO03"
+slot = 4
+cells = [[22, 62], [22, 63], [22, 64], [22, 65], [22, 66], [22, 67], [23, 62], [23, 63], [23, 64], [23, 65], [23, 66], [23, 67]]
+back = { x = 1350, y = 0, z = 2350, facing = 0 }
+to = "start"
+
+[save]
+host = "stock:map/MAYO03"
+exit = 0
+spawn = { x = 1350, y = 0, z = 2350, facing = 0 }
+```
+
 - **Files.** All four must be there. `screen.map` and `screen.tfs` are at most **0x78800 bytes** (493,568), what the
   game reads a MAP or TFS into. A folder missing a file, or over the limit, is refused whole: `my.pack/maps/a/screen.map:
   missing: a map folder needs a screen.map`. The built files are checked as the game reads them, so a placeholder is
@@ -1198,7 +1242,7 @@ Every section ends with `end`; a section may appear once. Errors name the file, 
 map key or arrival name, an item named twice in one reward, a line over 28 characters, a fourth line, a character with no glyph, a talk section outside 5 to 12, a section
 with no `end`.
 
-The Hidden Glade's script, which compiles to the bytes the game shipped it with:
+The Hidden Glade's `script.txt`, which compiles to the bytes the glade shipped with before it was a folder:
 
 ```
 section arrival

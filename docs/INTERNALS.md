@@ -189,14 +189,17 @@ Kuwagamon → Off/MP/Brain).
 ### 3.1 New maps on free rows (M0 spike, verified in game)
 
 `MAP_ENTRIES` (`0x801292D4`, 255 × 16: `filename[10]`, n8bpp, n4bpp, flags,
-doorsId, toiletId, loadingName) has 11 empty rows: 239–246 and 250–252. A
+doorsId, toiletId, loadingName) has 11 rows that are empty on the stock disc: 239–246 and 250–252. A
 screen id is a u8, so these 11 are all the empty rows the stock engine offers
-without a hook layer. Rows 50 and 61 name files not on the disc and row 65 names
+without a hook layer. The factory and the Black Market patch 240–246, 250 and 251; every row still empty when
+`dw.content` activates is its pool for pack screens (§3.6, `content/content_maps.h`), which is where the Hidden Glade
+plays now (§3.2). `docs/GAME.md` 3.1 has the current table. Rows 50 and 61 name files not on the disc and row 65 names
 row 232's file. No warp reaches those three, so they may be reusable, though two
-`TELEPORT` ops were not traced. `gen_newmap_spike.py` fills row 239 with the unused Mt. Infinity floor
-MGEN17. `verify_newmap.py --map spike` then walks in through a stock exit, wins
-a battle, saves on 239, walks out, relaunches, and continues onto 239. Both
-runs pass. §3.2 puts an authored map on the same row.
+`TELEPORT` ops were not traced. The M0 spike filled row 239 with the unused Mt. Infinity floor
+MGEN17, walked in through a stock exit, won
+a battle, saved on 239, walked out, relaunched, and continued onto 239. Both
+runs passed. Its generator (`gen_newmap_spike.py`) and `verify_newmap.py --map spike` were retired in Part 8; the
+findings below stand.
 
 What a new row needs, each verified in that run:
 
@@ -246,14 +249,13 @@ What a new row needs, each verified in that run:
   the MAPHEAD section. A save made on a new row cannot load once the mod is
   off, so a shipped map must keep the row out of the cards' screen bytes (§3.2).
 
-The generated manifest copies stock bytes (MGEN17's warps, MGEN11's record).
-It is written into `build/mods/installed/` and never committed. An authored
-map ships its own MAP/TFS, MAPHEAD section and DG script, and needs none of those
-bytes.
+The spike's manifest copied stock bytes (MGEN17's warps, MGEN11's record) and was
+never committed. An authored map ships its own MAP/TFS, MAPHEAD section and DG script,
+and needs none of those bytes.
 
 ### 3.2 An authored map (M1, verified in game)
 
-`gen_newmap.py` builds the "Hidden Glade" from a seeded scene described in
+`gen_newmap.py` builds the "Hidden Glade", the map folder `dw.glade`, from a seeded scene described in
 code: a wobbly clearing walled in by foliage masses, trees at its back edge, a
 bush island, rocks, a stump, a fallen log, a three-lobed pond and a dirt path,
 all in world units. The scene drives every output, so they cannot drift apart:
@@ -373,31 +375,29 @@ bytes. The file must stay within
 when there is only 1 CLUT. Avoid -1 grid slots: `updateTileRow` checks the
 wrong row and can blank real tiles.
 
-**Delivery** needs no runtime change. Two file-backed `disc_user` `[[overlay]]`s
-lay our MAP and TFS across MGEN17's 247 adjacent sectors (MAP, then TFS, then
-zero padding), and a third lays the boss's script at MMM.DAT sector 1015 (script id 231, served by `getScript`). Two guarded `main_exe` patches move the files'
-`FILE_OFFSET_TABLE` entries (`0x8011FE1C`, 12 bytes each: sector, size, name
-pointer; `lookupFileTable` resolves names there) to match. Overlays need
-`disc_sha256` on the `[[target]]`. Past the end of the disc a `disc_user`
-overlay reads as zeros. The disc does hold free space: `MMM.DAT` (LBA 148668) is
-13,500 all-zero sectors that nothing reads. That route has since run in game for the
-factory's maps and scripts and for the glade's boss script [run 2026-11-14: `verify_newmap.py reward --map glade`,
-`verify_factory.py walk`, `docs/GAME.md` 2.3], but the glade's own map stays on MGEN17's own sectors: a 30-tile
-TFS leaves 2 KB, and the 24-tile backdrop leaves room for 2 texture pages.
-The row, the MAPHEAD section and the entrance are small guarded patches. The DG
-script is a file because a patch must repeat the stock bytes it replaces, and those
-are live script bytecode; `disc_sha256` and the generator's asserts guard it.
+**Delivery** is a map folder (`docs/CONTENT.md`, "Maps"; §3.6). `gen_newmap.py` writes the pack `dw.glade` into
+`mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/`: `pack.toml` and `maps/glade/` with `map.toml` (the arrival, the
+exit back, the entrance, the `[save]`, the music: font 1, bank 0, pstat 0xF5 = 0), `screen.map`, `screen.tfs` and
+`script.txt`. The package keeps its id and its feature `glade` (players' `state.toml` files name them) and carries the
+folder as a `[[resource]]` (`format = "directory"`, `default = "glade-pack"`, package-relative, `identity =
+"contents"` so the plan's fingerprint covers its bytes, `hidden`, `required`); it has no overlay, patch or plugin.
+`dw_content.cpp` asks `psx_mod_resource_path("dw.newmaps", "glade", "pack")` at activation and loads the folder as one
+more pack beside the 1.5 toggle's generated one, so it is read where the build stages it
+(`<exe>/mods/bundled/dw.newmaps/1.0.0/glade-pack`), with no copy into `mods/generated`. With the feature off the plan
+has no such resource and the glade does not exist.
+From there the glade is any pack screen: the MAYO03 load binds it to a free pool row and applies its entrance, the
+row's `MAP_ENTRIES` entry names `PK<row>` and its MAPHEAD section is written in RAM (`fb 00 <script id> <row>`, the
+music, `46 3c 47 3c 00 00` for the boss, `fe 00`), `readFile` is answered from the folder's files and `getScript` from
+`script.txt`, compiled at the load (`content/content_maps.h`). `screen.map` and `screen.tfs` keep the zero padding of
+MGEN17's 247 sectors, which the overlays laid them across before, so they are byte for byte the files the old package
+shipped (the same sha256 in `verify_setup_package.py`). The TFS must still stay within 241 sectors.
 
-**On 1.5** the glade ran its edition `glade-15` (§4.4, retired), written by
-`tools/gen_newmap_dw15.py` below a marker in the manifest; `gen_newmap.py` keeps that
-block when it rewrites the part above. 1.5 leaves row 239, MGEN17's sectors
-and MAYO03's warp slot 4 free but moves two things: its stub copies the file
-table to `0x801F1000` (MGEN17's entries at `0x801F268C`), and 1.5's own new MAPHEAD
-sections fill the tail to `0x60DE`, so the glade's section goes at `0x60DE`. The
-other writes are the glade's own, their guards checked against 1.5. The edition sits
-in `dw.newmaps` and reaches `dw15` through a `[[requirement]]`, which the runtime
-accepts for writes on delta sectors. Checked in game (2026-11-11): `run1 --dw15`
-passed every check, the save on a 1.5 card included.
+The disc-patch delivery it replaced (Part 3 to Part 8 Phase A) laid the MAP and TFS over MGEN17's sectors with two
+`disc_user` overlays, the script at MMM.DAT sector 1015 (id 231, served by `dw_newmaps.c`'s `getScript` filter), and
+patched the row, the two `FILE_OFFSET_TABLE` entries, the ISO directory records (the 21:9 sliver reads the TFS through
+them), the MAPHEAD section (at `0x6070`) and MAYO03's slot 4 and cells. The factory's MAPHEAD sections still start
+where that section ended (`0x6084`, `gen_factory.py MH_AT`), and sector 1015 stays unused, so their manifests did not
+change. Its 1.5 edition `glade-15` was retired with Digimon World 1.5 in Part 6 Phase B (§4.4).
 
 **The secret fight.** The MAP's entity block has one record, H-Kabuterimon, which
 the game places nowhere, at the end of the dirt path: HP 8800, MP 16000, Off 820,
@@ -409,12 +409,12 @@ the player without walking, and autotalk 0 means only a confirm press next to it
 starts the fight, so no one walks into it by accident. Its hit radius is wide: the
 tamer stops about 400 units from its centre.
 
-The boss's script is script id 231, served from MMM.DAT sector 1015 by the `getScript`
-hook (the factory's mechanism; it began in DG slot 118, but on 1.5 that needed a
-`[[patch]]` whose 336 B guard repeated 1.5's own scripts, 124 B of it even before the reward, so it moved). Slot 118 and
-row 122 (TUNN07_2) stay stock. `boss_script()` keeps a bare END as the arrival section and adds section 5:
-pause, the boss's two lines, close the box, wait a frame, `START_BATTLE`. Fleeing
-stays allowed, which no stock press-to-fight battle does, but it shares the code
+The boss's script is the folder's `script.txt`: a bare `section arrival` and `section talk 5` (the record's DG
+section), which says the boss's two lines, starts the battle and pays the haul (below). The compiler
+(`content/content_mapscript.cpp`) turns it into exactly `boss_script()`'s bytes: pause, the two lines, close the box,
+wait a frame, `START_BATTLE`, then `haul_tail` (`tools/test_content_check.py` compares the two, with the item names
+the compiler uses). It is served as the bound row's script id (241-251), so no DG.SCN byte and no MMM.DAT sector is
+used. Fleeing stays allowed, which no stock press-to-fight battle does, but it shares the code
 path of any other fled battle.
 
 The fight itself sets no triggers. A loss writes what any stock loss writes:
@@ -431,7 +431,7 @@ clears `isOnMap` until the map next loads. The outcomes:
 Every outcome also moves the clock 20 minutes and runs down food and the poop timer.
 `docs/GAME.md` 7.14 has the full table.
 
-`verify_newmap.py --map glade` proves the game loaded our files, from memory:
+`verify_newmap.py` proves the game loaded our files, from memory:
 - our TFS is resident in `GENERAL_BUFFER`
 - our collision grid is in `MAP_COLLISION_DATA`
 - our camera is in `GS_VIEWPOINT`
@@ -445,8 +445,10 @@ Every outcome also moves the clock 20 minutes and runs down food and the poop ti
 It also enters through the new exit, walks the meadow (targets the generator
 picks from the fitted grid, in `spec.json`), pushes into the pond (the tamer stays
 ashore), saves on the map, and walks out. Run 2 continues from that save, which
-lands just outside the entrance, walks back in and out, and saves next door. The
-`off` mode then loads both cards with the mod off, on the stock game. Screenshots
+puts the tamer back on the glade where he saved (the record's map line), walks out, back in and out, and saves next
+door. The `off` mode then loads both cards with the mod off, on the stock game. Every mode reads the glade's row from
+`content map rows` once the host has loaded, and refuses to run with anything in `mods/packs` (the test pack's
+screen holds the same MAYO03 slot). `verify_maps.py old_card` loads a card saved in the glade by the old package. Screenshots
 taken against our own backdrop under the live camera match best at offset (0,0) or
 within 1 px. It tests the bundled package, so rebuild after regenerating: it stops
 if the build's copy differs from `mods/preloaded/packages`.
@@ -462,8 +464,9 @@ It does not judge the difficulty.
 
 **The entrance** adds an exit and takes none away. On MAYO03 (row 2, Native
 Forest), floor reaches a notch in the north edge under a lit lane between the
-bushes. MapWarps slot 4 (free in stock) gets the return spawn and targets row 239,
-and collision rows 22-23, columns 62-67 become warp 4 (`0x72`). Row 22 is stock
+bushes. MapWarps slot 4 (free in stock) gets the return spawn and targets the glade's row,
+and collision rows 22-23, columns 62-67 become warp 4 (`0x72`): the folder's `[[entrance]]`, which `dw.content`
+applies as MAYO03's MAP is read, only to the stock file and only on a free slot (§3.6). Row 22 is stock
 wall and must change too: the wall test runs a radius (100) ahead of the tamer, so
 his centre never stands in a row touching a wall, and row 23 alone would not fire.
 That is why stock warp strips are two rows deep. MAYO03 is the only row using its
@@ -471,45 +474,22 @@ file, so no story variant needs the same edit. The `_2` map files are a trap:
 MAYO01_2 and MAYO02_2 (rows 110/111) are variants of each other, the screen between
 MAYO01 and MAYO00, picked by trigger 106.
 
-**Saves.** `dw_newmaps.c` keeps row 239 out of every card's screen bytes, so with
-the mod off, every card still loads. A poop pile dropped on the glade would also save
-its map in the card's pile table (`partner_impl.c:1283`, `main_menu.c:5108`), so the
-hook writes a free slot there instead: the pile stays in play and is gone after
-Continue. Every save of a game in play goes through `writeSavegame`
-and is then summed by `createSavegameChecksum` (`0x80112D34`, a function entry
-hook filtered by return address, because the load paths sum too, and so does
-new-file creation, which writes the default payload without `writeSavegame`). The
-hook runs between the two and rewrites only the save buffer, so play goes on where
-it is:
-- A save made on 239 names the host, a stock exit and the spawn just outside the
-  entrance, read from slot 1 of the map's own warp table (no cell is 111, so it
-  never fires as a warp). The position, partner position and waypoint tiles move
-  with it, because Continue takes the position from the save, not from the exit.
-- `previousScreen` is the second way to brick a card: fleeing a battle goes there,
-  so walking out of the glade and saving next door would store 239. It gets the
-  current screen instead.
-- Exit 4 on the host becomes stock exit 0: slot 4's spawn is empty on the stock map.
+**Saves.** No card ever names the glade's row, so with the mod off every card still loads. A save made on it
+names the folder's `[save]`: MAYO03, stock exit 0 and the spot just outside the entrance (1350, 0, 2350), with the
+partner 200 on and the waypoint tiles moved (Continue takes the position from the save, not from the exit). These are
+the values the old `dw_newmaps.c` hook wrote from slot 1 of the glade's warp table, so cards from before and after
+agree, and the record beside the card names the glade and where the tamer stood (record format 6), which puts him back
+there on Continue while the feature is on. A pile dropped on the row is freed on the card, a `previousScreen` on it
+becomes the current screen, and host exit 4 becomes stock exit 0 (`content/content_saves.cpp`, the remap
+`dw_newmaps.c` did for its fixed rows). A separate card folder was the simpler choice and the wrong one: it would hide
+a player's existing run behind an optional side area. `save_compatibility = "isolated"` is still set: a state taken on
+the glade holds its bound row in RAM and must not load without the plan that has the folder. A state made with the old
+package (overlays and patches) is refused like any state whose plan changed.
 
-A separate card folder (`dw_dw15.c`) was the simpler choice and the wrong one: it
-would hide a player's existing run behind an optional side area.
-`save_compatibility = "isolated"` is still set, for savestates: a state taken on
-239 holds the patched row and file table in RAM, and must not load without the plan
-that serves the overlays.
-
-**The directory records move too.** The game finds the MAP and TFS through
-`FILE_OFFSET_TABLE`, but `dw_ws_sliver.c` reads the TFS through the ISO directory
-(`psx_mod_read_disc_file`). With only the table patched it read our MAP as a TFS,
-its bank failed, and 21:9 showed black at the map's edges. So both records are
-patched, as `mod_runtime.cpp` documents for relocating a file. New rows beyond 239
-would hit a second trap there: it builds `\MAP\MAP<id/15+1>\`, and MGEN17 only
-happens to live in MAP16.
-
-**It ships** in `mods/preloaded/packages/dw.newmaps/1.0.0/`, with `glade.map`,
-`glade.tfs` and `glade.dg` on `verify_setup_package.py`'s allowlist. It is the first package with
-a `disc_sha256` on its `[[target]]`, so on any other image ticking it refuses the
-plan. A stale `build*/mods/installed/dw.newmaps` silently shadows the bundled copy
-on a dev machine: delete it. None of the release gates reads `[[overlay]]`, so an
-overlap with one only surfaces when the runtime resolves the plan.
+**It ships** in `mods/preloaded/packages/dw.newmaps/1.0.0/`: the manifest and `glade-pack/`, whose five files are on
+`verify_setup_package.py`'s allowlist (`.gitattributes` keeps them byte-exact on every checkout). It keeps the
+`disc_sha256` on its `[[target]]`: the entrance's guard needs the stock MAYO03 anyway, and `gen_house.py`,
+`gen_factory.py` and `gen_market.py` read the disc hash from it.
 
 Still to do:
 - NPCs and items. Anything the DG script sets persists on shared cards and must
@@ -523,11 +503,9 @@ it is asserted against), `BITS` the money. `boss_script` ends in `haul_tail` (`t
 sibling of `reward_tail`, which the factory keeps: the factory's one-per-item rollback ladder is not reused because
 eight copies of the full box would not fit a sector. `haul_tail` checks every stack for the 99 cap first (one OR-ed IF) and that the purse can take the bits whole (`ADD_MONEY` would clamp at 999,999 and lose the excess), gives
 item by item, falls into one chain of `REMOVE_ITEM`s on a failed give, and adds the bits only after the last give. The
-flag is trigger 630 (`REWARD_TRIGGER`; GAME.md 4.8, 6.2, 7.17). Item names are read from the disc's `ITEM_PARA` at
-generation; `gen_newmap_dw15.py`'s `glade_checks` asserts the paid boxes built from the 1.5 image's names are the ones in
-`glade.dg`, so `glade-15` used the same script (an overlay on MMM.DAT, as the factory's; no guard on 1.5's DG.SCN is
-needed). If 1.5 ever renamed one of the ids, the check would fail and the script would need a 1.5 variant, as the
-factory's `afac4_15.dg`. `verify_newmap.py reward` and `off --card reward` prove it; `Field.sample_box` reads which box
+flag is trigger 630 (`REWARD_TRIGGER`; GAME.md 4.8, 6.2, 7.17). `script.txt` names the items by stock key, from the
+names in the disc's `ITEM_PARA` at generation, and the compiler writes the paid boxes from the names the game holds at
+the load. `verify_newmap.py reward` and `off --card reward` prove it; `Field.sample_box` reads which box
 is up from the script pointer, so the test knows which box and in what order.
 - foreground sprites for the rocks, stump and log (their collision comes from
   the painting, so a sprite would need the painted footprint)
@@ -545,7 +523,8 @@ New maps beyond the stock file table need no table rows and no overlay patches.
   that misses, `dw_ws_sliver.c` looks the name up in the same table and reads the TFS by sector (through a bounce buffer
   when the destination is smaller than the whole sectors).
 - **Scripts by id.** `dw_newmaps.c` also filters `getScript` (0x80106218, `src/main/script_interp.c:647`) for plans that
-  include `dw.newmaps.factory` or the glade (`dw.newmaps`, id 231). For an id listed in `dw_newmaps_scripts.inc` (`{id, lba, size}`, whole sectors) and not
+  include `dw.newmaps.factory` or `dw.newmaps.market` (the glade's id 231 was served here until it became a map
+  folder, 3.2). For an id listed in `dw_newmaps_scripts.inc` (`{id, lba, size}`, whole sectors) and not
   already `ACTIVE_MAP_SCRIPT`, it reads the sectors with `psx_mod_read_disc_sectors`, copies them into the buffer
   `MAP_SCRIPT_PTR` names, sets `ACTIVE_MAP_SCRIPT` and returns the buffer; a cached id and any other id run the stock
   body. A failed read fails closed: the stock body would read DG.SCN's table past its end, so the hook writes an empty
@@ -616,7 +595,8 @@ place (below; retired in Part 6 Phase B, 4.4).
   arrival walking back, two rows in front of the doorway, and cell 112 leads on to the next screen's exit 0. AFAC4 has no
   slot 2. Arrivals stay two cells off their strips.
 - **Disc layout.** MMM.DAT from sector 0: AFAC1.MAP, AFAC1.TFS, ... AFAC4.TFS, then the DG scripts, one sector each at
-  sectors 1011-1014, served as ids 227-230 by the `getScript` hook (3.3); the glade's script is id 231 at sector 1015.
+  sectors 1011-1014, served as ids 227-230 by the `getScript` hook (3.3); sector 1015 (the glade's script before it became a map
+  folder, 3.2) stays unused.
   Each script is a section table: the arrival section 0xFE (`1E 00 FA 00 FE 00`, see the fights below), one talk section
   per fighter, and on AFAC4 the boss's. The MAPHEAD sections (bind the script, pstat 0xF5 = 0, `5D 16` as FACT01, the
   screen's LOAD_DIGIMON and SET_DIGIMON ops, end; 150 B in all, of the 180 B budget) follow the glade's section at 0x6084,
@@ -4815,8 +4795,8 @@ different executables.
 | `dw15_image.py` | the developer's own 1.5 disc and executable as the `Disc`/`Exe` views the converter's verifiers and the content generators compare against (never committed; reads `../dw15-release`) |
 | `gen_cheats_mod.py` | `dw.vanilla.cheats` and `dw_cheats_data.inc` from `cheats.txt` (`--check`) |
 | `gen_vice_mod.py` | a local-only package that must never be redistributed |
-| `gen_newmap_spike.py` | the local-only `dw.newmaps.spike` dev package (§3.1) in `build/mods/installed/`; never commit its output |
-| `gen_newmap.py` | the authored glade (§3.2): renders the guide, checks `art/newmaps/glade.png` against the scene, fits collision to it, and writes the shipped `dw.newmaps` package (MAP, TFS, manifest) into `mods/preloaded/packages/`, plus previews and a collision overlay in `build/newmap/` (`--preview` renders only) |
+| `gen_newmap.py` | the authored glade (§3.2): renders the guide, checks `art/newmaps/glade.png` against the scene, fits collision to it, and writes the shipped `dw.newmaps` package (its manifest and the map folder `glade-pack/`: `map.toml`,
+`screen.map`, `screen.tfs`, `script.txt`) into `mods/preloaded/packages/`, plus previews and a collision overlay in `build/newmap/` (`--preview` renders only) |
 | `paint_newmap.py` | paints the glade's guide into `art/newmaps/glade.png` with local ComfyUI models (§3.2); `--sweep-foliage` writes candidates to `build/newmap/paint/` |
 
 ### 7.1b Verification tools
@@ -4853,7 +4833,7 @@ running, measured the same evening); the debug server's `turbo` adds nothing the
 | `verify_model.py` | are a model file's bytes resident in guest RAM? |
 | `scan_trigger_ids.py` | which trigger ids do the disc scripts use? Run before widening any guard that writes one |
 | `extract_disc_file.py` | pull a file off the disc image by its ISO path, so a probe comes from the same disc as the build |
-| `verify_newmap.py` | does a map on row 239 work like a real map? `--map spike` or `glade`; `run1` walks in, runs the map's checks, saves and walks out; `run2` relaunches and continues (the glade: just outside it, then walks in and out and saves next door); `off --map glade --card glade\|host` loads those cards with the mod off; `fight --map glade [--wide] [--brains N] [--no-end-fix] [--drops]` wins, flees and loses the secret fight, and `--brains` crosses a stock end-box threshold, which freezes only with `--no-end-fix` (`GAME.md` 12.1); `measure --map glade --stats ... [--heal N]` plays a real fight, with nothing poked but `--heal`'s stand-in for recovery items, and only prints; `--dw15` runs a mode on Digimon World 1.5, through `glade-15` (§3.1, §3.2, `GAME.md` 7.18) |
+| `verify_newmap.py` | does the Hidden Glade (the map folder `dw.glade`, on whichever pool row it is bound to) work like a real map? `run1` walks in, runs the map's checks, saves and walks out; `run2` relaunches and continues (back on the glade, by the record), then walks out, in and out and saves next door; `off --card glade\|host` loads those cards with the mod off; `fight [--wide] [--brains N] [--no-end-fix] [--drops]` wins, flees and loses the secret fight, and `--brains` crosses a stock end-box threshold, which freezes only with `--no-end-fix` (`GAME.md` 12.1); `reward` the one-time haul; `measure --stats ... [--heal N]` plays a real fight, with nothing poked but `--heal`'s stand-in for recovery items, and only prints (§3.2, `GAME.md` 7.18). `--map glade` is still accepted |
 | `verify_warp_award.py` | a medal's award box open when `Game.warp` runs: earns medal 7 (`--trigger stats`) or 13 (`money`) just before the warp, wins a wild fight on DGHA01 by a real kill, and checks no UI box world object outlives its box and control comes back; `--raw` forces the warp the old way, the control (§9) |
 | `verify_bugfixes.py` | the four stock bug fixes in `dw.vanilla.qol`: `evoitem`, `sleep`, `techwipe [--set word\|pairs\|late]` and `jukebox` each set the bug up and let the game's code run it; `--off` unticks that fix, the control where the stock bug must show; `--dw15` runs on Digimon World 1.5, `--roster` ticks Expanded Roster too; every run first reads each `main_exe` fix's word back from guest memory, and `evoitem` reads the EVL one while the overlay is resident (`GAME.md` 12.2) |
 | `dis_script.py` | disassembles a DG script or a MAPHEAD section from your disc; prints only (`GAME.md` 4) |
