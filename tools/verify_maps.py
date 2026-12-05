@@ -1304,15 +1304,17 @@ def cast_pack(tmp):
 def flee_to(r, row):
     """f.flee, landing on `row` wherever the game puts the tamer there."""
     g, f = r.g, r.f
-    f.partner(999, 9999)
-    end = time.time() + 30
-    while time.time() < end and g.d.read(HOVERED_COMMAND, 1)[0] != 1:
-        g.route("6:left,12:none")
-    end = time.time() + 30
-    while time.time() < end and g.d.read(CURRENT_COMMAND, 1)[0] != 1:
-        g.route("6:cross,12:none")
-    ok = f.wait_for(lambda: f.screen() == row and f.gstate() == 0 and g.tamer_state == 0
-                    and f.i32(IS_SCRIPT_PAUSED) == 1, 120)
+    f.partner(998, 9999)   # Brains 999 would earn medal 7: the tamer then waits on its announcement
+    arrived = lambda: (f.screen() == row and f.gstate() == 0 and g.tamer_state == 0 and f.i32(IS_SCRIPT_PAUSED) == 1)
+    end = time.time() + 120
+    while time.time() < end and not arrived():  # the command bytes keep the last battle's values: act while in battle
+        if f.gstate() == 1:
+            g.route("6:left,12:none" if g.d.read(HOVERED_COMMAND, 1)[0] != 1 else "6:cross,12:none")
+        elif g.tamer_state == 20 and f.gstate() == 0:   # an announcement (a medal, a level) waits for a button
+            g.route("4:cross,20:none")
+        else:
+            g.advance(5)
+    ok = arrived()
     g.advance(120)
     return r.check(ok, "fled to row %d (now row %d, game %d, tamer %d)" % (row, f.screen(), f.gstate(), g.tamer_state))
 
