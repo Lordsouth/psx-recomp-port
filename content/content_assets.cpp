@@ -300,7 +300,13 @@ int ov_file_size(struct CPUState* cpu) try {
 int ov_read_async(struct CPUState* cpu) try {
     const int v = slot_model_path(cpu->gpr[4]);
     std::vector<uint8_t> b;
-    if (v < 0 && !cpu->gpr[7] && map_file(cpu->gpr[4], &b)) {  /* a pack screen's file, as a model's below */
+    if (v < 0 && map_file(cpu->gpr[4], &b)) {  /* a pack screen's file, as a model's below */
+        if (cpu->gpr[7]) {
+            psx_mod_counter_add("content.serve.async_callback", 1);
+            log_line("ERROR: a pack screen's file was asked for with a completion callback, which only the CD queue "
+                     "can run; the request is left to the queue and will not complete");
+            return 0;
+        }
         write_guest(cpu->gpr[5], b);
         if (cpu->gpr[6]) psx_mod_write_byte(cpu->gpr[6], 0);
         cpu->gpr[2] = 0;

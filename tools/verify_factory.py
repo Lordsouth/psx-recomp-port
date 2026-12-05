@@ -136,6 +136,11 @@ def _run(a):
         if not os.path.exists(os.path.join(card_dir, "card1.mcd")):
             print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
             return 2
+    packs = os.path.join(a.build, "mods", "packs")
+    if a.with_glade and os.path.isdir(packs) and os.listdir(packs):
+        print("this needs an empty packs folder (dw.test's screen holds the glade's MAYO03 slot): %s holds %s"
+              % (packs, os.listdir(packs)), file=sys.stderr)
+        return 2
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write(("format_version = 2\n" if a.mode == "off"
                   else STATE + (SAVES if a.mode == "saves" else "") + (WIDE if a.wide else "")

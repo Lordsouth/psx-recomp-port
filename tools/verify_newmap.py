@@ -555,7 +555,8 @@ def _run(a):
                 p, m = pos(TAMER), record_map()
                 check((px, py, pz) == tuple(host["spawn"]) and screen() == row,
                       "a save made on row %d names the entrance on the card, and play stays on row %d" % (row, row))
-                check(m is not None and m[0] == KEY and abs(m[1] - p[0]) <= 50 and abs(m[2] - p[2]) <= 50,
+                check(m is not None and p is not None and m[0] == KEY and abs(m[1] - p[0]) <= 50
+                      and abs(m[2] - p[2]) <= 50,
                       "the record's entry names the glade and where the tamer stands %s (%s)" % (p, m))
 
         # a pile dropped here, in the table's last slot
