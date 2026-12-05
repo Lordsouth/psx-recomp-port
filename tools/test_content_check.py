@@ -3980,6 +3980,47 @@ class FactoryFolder(unittest.TestCase):
                     self.assertEqual(bytes.fromhex(out[0]), bytes(want))
 
 
+class Services(unittest.TestCase):
+    """Port services (docs/CONTENT.md, "Services"): `service market_evolution` stores the talk's section number (its
+    owner) in pstat 45 and jumps to script 252, which dw.content serves as the market's evolution talk with that section
+    number and speaker. `content_check service-script <owner>` prints the served bytes as hex."""
+    OWNER_PSTAT = 45    # the lowest free, unsaved pstat past 80-85 and 90-98 (docs/GAME.md 4.7)
+    compile = MapScript.compile
+    bytes_of = MapScript.bytes_of
+    fails = MapScript.fails
+
+    def test_service_stores_the_owner_and_jumps_to_252(self):
+        b = self.bytes_of("section talk 7\nservice market_evolution\nend\n")
+        table = struct.pack("<HHHH", 8, 7, 8, 0xFFFF)
+        self.assertEqual(b, table + bytes([0x1E, 0, self.OWNER_PSTAT, 7]) + bytes([0x17, 0, 252, 0, 7, 0]))
+
+    def test_unknown_service_is_refused(self):
+        self.fails("section talk 7\nservice nope\nend\n", "2: unknown service nope (the one service is market_evolution)")
+        self.fails("section talk 7\nservice\nend\n", "2: expected `service <name>`")
+
+    def test_service_needs_a_talk_and_ends_the_path(self):
+        self.fails("section arrival\nservice market_evolution\nend\n",
+                   "2: `service` needs a talk section: the arrival has no one to speak")
+        self.fails('section talk 7\nservice market_evolution\nsay "Hi."\nend\n',
+                   "3: `say` can never run: a `service` leaves the script")
+
+    def test_served_script_is_the_generators(self):
+        """For owners 7 and 9: gen_market.service_script, the generator's service talk with every speaker byte and the
+        section number set to the owner."""
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_market as M
+        for owner in (7, 9):
+            code, out, err = run(CHECK, "service-script", str(owner))
+            self.assertEqual(code, 0, out + [err])
+            want = M.service_script(owner)
+            self.assertEqual(struct.unpack_from("<HHHH", want), (8, owner, 8, 0xFFFF))
+            self.assertEqual(bytes.fromhex(out[0]), want)
+        a, b = M.service_script(7), M.service_script(9)
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        self.assertTrue(len(diff) > 10 and all(a[i] == 7 and b[i] == 9 for i in diff))
+        self.assertTrue(all(i == 2 or a[i - 1] == 0x1B for i in diff), "only the section number and 1B speakers differ")
+
+
 class VoiceField(unittest.TestCase):
     """A Digimon's own voice (docs/CONTENT.md, "[voice]"): battle and field chunks within the game's limits."""
 

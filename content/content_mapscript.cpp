@@ -3,6 +3,7 @@
 #include "content_mapscript.h"
 
 #include "content_schema.h"
+#include "content_services.h"
 #include "content_stock.h"
 
 #include <algorithm>
@@ -244,7 +245,7 @@ bool whole(const std::string& s, int32_t* v) {
 }
 
 struct Stmt {
-    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF, FIGHT } kind;
+    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF, FIGHT, SERVICE } kind;
     int line;
     std::vector<Bytes> rows;                    /* SAY */
     std::vector<int> team;                      /* FIGHT: the characters' talk script ids */
@@ -326,9 +327,10 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
         if (sections.empty() || sections.back().closed) return fail("`" + k + "` is outside a section (open one with `section`)");
         Section& sec = sections.back();
         Stmt st{Stmt::END, n};
-        const bool after_reward = !sec.body.empty() && sec.body.back().kind == Stmt::REWARD;
-        if (after_reward && k != "end" && k != "else" && k != "endif")
-            return fail("`" + k + "` can never run: every path of a reward ends the script");
+        const Stmt::Kind last = sec.body.empty() ? Stmt::END : sec.body.back().kind;
+        if ((last == Stmt::REWARD || last == Stmt::SERVICE) && k != "end" && k != "else" && k != "endif")
+            return fail("`" + k + "` can never run: " +
+                        (last == Stmt::REWARD ? "every path of a reward ends the script" : "a `service` leaves the script"));
         if (k == "end") {
             if (t.size() != 1) return fail("`end` takes nothing");
             if (!blocks.empty()) return *f = {"this `if` has no `endif`", blocks.back().line}, false;
@@ -462,6 +464,11 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                 }
                 st.pages.push_back(page);
             }
+        } else if (k == "service") {
+            st.kind = Stmt::SERVICE;
+            if (t.size() != 2 || t[1].quoted) return fail("expected `service <name>`");
+            if (!content_service_known(t[1].s)) return fail("unknown service " + t[1].s + " (the one service is market_evolution)");
+            if (sec.id == ARRIVAL) return fail("`service` needs a talk section: the arrival has no one to speak");
         } else if (k == "set" || k == "clear" || k == "add") {
             st.kind = Stmt::TRIGGER;
             st.op = k == "clear" ? 0x1D : 0x1C;
@@ -576,8 +583,15 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                                              : reward_tail(table + bodies.size(), st.trigger, st.items, st.pages, st.own, owner));
                     }
                     break;
-                case Stmt::END:  /* every path of a reward emitted has ended already */
-                    if (&st == &s.body[0] || (&st - 1)->kind != Stmt::REWARD || (&st - 1)->skip) {
+                case Stmt::SERVICE:  /* the owner for the served script, then JUMP_TO_FILE: the section's end never runs */
+                    if (fa) cat(bodies, clear_fa);
+                    for (int v : {0x1E, 0x00, SERVICE_OWNER_PSTAT, s.id, 0x17, 0x00, SERVICE_SCRIPT_ID & 0xFF,
+                                  SERVICE_SCRIPT_ID >> 8, s.id, 0x00})
+                        bodies.push_back((uint8_t)v);
+                    break;
+                case Stmt::END:  /* every path of a reward or a service emitted has ended already */
+                    if (&st == &s.body[0] || ((&st - 1)->kind != Stmt::REWARD && (&st - 1)->kind != Stmt::SERVICE) ||
+                        (&st - 1)->skip) {
                         if (fa) cat(bodies, clear_fa);
                         bodies.push_back(0xFE), bodies.push_back(0);
                     }

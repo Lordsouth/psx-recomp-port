@@ -6,7 +6,7 @@
            (the free heap logged). BMHD2's first pair: confirm starts a fight of exactly the pair with Run offered; won
            (bits paid, both run off), back after walking out and in; fled (BMHD1's spawn 2, pstat 0xFA 0:
            flee_clears_predefined); lost (row 205 or 218). BMHD1's first pair, entered from the host: fled onto the host,
-           GCAN07, whose arrival leaves 0xFA alone: 0xFA reads 0 there all the same (dw_market.c clears it).
+           GCAN07, whose arrival leaves 0xFA alone: 0xFA reads 0 there all the same (dw.content clears it).
     boss   the row sections in the DG table's tail (the buffers 0x61A8 apart, the sections at 0x65A8, row 250's
            pointer; what proof mode checked). Into BMHD4 from BMHD3: its files and models, the heap. Confirm by
            MetalEtemon starts a fight with him alone, Run offered, battle music font 0x21 track 0; fled (BMHD3's spawn 2,
@@ -17,8 +17,8 @@
     measure  a real fight against MetalEtemon (docs/GAME.md 7.18): the partner evolved and set to --stats, nothing poked
            but --heal. Prints MEASURE lines and judges nothing.
 
-    The service (Tasks 2 and 6; dw_market.c answers his talk), in the back room (row 251), MetalEtemon recruited
-    (trigger 631 set). A purchase: the purse and bag hold the stage's price (PRICES) and a little more; his talk names
+    The service (Tasks 2 and 6; dw.content's content/content_services.cpp answers his talk), in the back room (row
+    251), MetalEtemon recruited (trigger 631 set). A purchase: the purse and bag hold the stage's price (PRICES) and a little more; his talk names
     the price (rows read back from the text buffer), Deal opens the picker (pstats 95.. against the setup's list from
     gen_market.py, the names and More read back against DIGIMON_DATA), a name, then Do it.
     market     each case from the same start (a savestate taken on arrival), --case picks one:
@@ -54,7 +54,7 @@
                           an evolution started as natural evolution starts it gets its gains too. evo-item-fix is unticked
                           (stock and --roster).
     largest_targets       the largest-MMD species of each level 2..5 the setup sells (build/tables/species.csv),
-                          each started as natural evolution starts one (dw_market.c drops a pick the partner may not
+                          each started as natural evolution starts one (the responder drops a pick the partner may not
                           buy): each scene completes and every model stays loaded; logs the heap.
     --roster also ticks the Expanded Roster. --with-factory ticks the Abandoned Factory too.
 
@@ -110,8 +110,9 @@ TABLE_GAP = 0x61A8                                               # MAPHEAD's buf
 SPIKE = ("market", "spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets")
 ROUTE = ("walk", "saves", "off", "fights", "boss", "measure", "item_ultimates")
 CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "pending_paid", "sukamon_backup")
-GAMETIME_RUNNING = 0x80134E20               # i8 IS_GAMETIME_RUNNING: 0 holds dw_market.c's hook (stopGameTime)
+GAMETIME_RUNNING = 0x80134E20               # i8 IS_GAMETIME_RUNNING: 0 holds the responder's evolve (stopGameTime)
 SEQ_FONT, SEQ_TRACK, PREDEFINED = 0x80134D96, 0x80134D98, 0x80134E84   # CURRENT_SEQ_FONT, _TRACK (i16); IS_PREDEFINED_BATTLE
+GCAN07_EXIT0 = (434, 2306)                                         # GCAN07's spawn for exit 0 (x, z) [run 2026-12-05, port 8610]
 MAP_SCRIPT_BUFFER = 0x801B9ED8              # the screen's DG script, 0x4000 B (docs/GAME.md 4.1)
 TEXT_LINES = (0x801BE174, 0x540)            # TEXTBOX_LINES_BUFFER: the boxes' rows, 64 B each
 GAINS = {"stock": 0x8012B2D0, "roster": ARENA + OFF_EVO_GAINS}     # EVOLUTION_STATS_GAINS, 14 B
@@ -297,7 +298,7 @@ class Spike:
         ok = self.until(lambda: self.rows([self.name(t) for t in self.page()] + [wide(lines["more"])]) is not None)
         page = self.page()
         self.check(ok and page and all(self.name(t) for t in page), "the picker shows %s then More (pstats 95-97 %s), "
-                   "screenshot %s" % ([self.name(t).decode("ascii", "replace") for t in page],
+                   "screenshot %s" % ([self.name(t).decode("ascii", "backslashreplace") for t in page],
                                       [self.pstat(self.spec["name_pstat"] + i) for i in range(3)],
                                       self.shot("page_%s" % "_".join(map(str, page)))))
         return page
@@ -329,7 +330,7 @@ class Spike:
         lines = self.spec["lines"]
         ok = self.until(self.box(lines["do_it"]))
         self.check(ok and self.pstat(self.spec["pick_pstat"]) == target and self.said(self.name(target)),
-                   "the confirm box names %s (pstat 98 %d)" % (self.name(target).decode("ascii", "replace"), self.pstat(self.spec["pick_pstat"])))
+                   "the confirm box names %s (pstat 98 %d)" % (self.name(target).decode("ascii", "backslashreplace"), self.pstat(self.spec["pick_pstat"])))
         self.choose(k, wait)
 
     def over(self):
@@ -404,8 +405,10 @@ class Spike:
             check(ended is not None and started - ended <= 10, "it starts %s frames after the script ended (at most 10)"
                   % (None if ended is None else started - ended))
         done = lambda: self.cur() == target and g.partner_state == 1 and g.tamer_state == 0
-        end = time.time() + 120
-        while time.time() < end and not done():
+        # game frames, not seconds: the scene is about 1,600 frames, and a slow host (CONTINUE ~130 s) runs it at a
+        # third of the speed, past a 120 s wall budget
+        end, wall = g.d.frame() + 3600, time.time() + 600
+        while g.d.frame() < end and time.time() < wall and not done():
             if evl is not None:
                 b = struct.unpack("<2I", g.d.read(EVL_SITE - 4, 8))
                 if b[0] == EVL_BRANCH:
@@ -425,7 +428,8 @@ class Spike:
               and bool(n) and n["on_map"] == 1 and n["type"] == self.boss["species"] and None not in models.values(),
               "control is back on row %d (screen %d) with every model loaded: MetalEtemon %s, models %s"
               % (self.spec["row"], f.screen(), n, models))
-        f.loaded_files(self.spec, self.assets, self.spec["name"].lower())
+        if self.assets:                                 # the market's own files (None: a pack screen, verify_maps service)
+            f.loaded_files(self.spec, self.assets, self.spec["name"].lower())
         self.heap("after the evolution to %d" % target)
 
     def gains_arrived(self, target, before):
@@ -712,7 +716,7 @@ class Spike:
         mmd = {int(r["id"]): int(r["mmd_bytes"]) for r in rows}
         for level in (2, 3, 4, 5):
             t = max(self.lst(level), key=lambda s: mmd[115 if s == 114 else s])   # 114 is 115's record (roster)
-            print("LARGEST level %d: %d (%s, %d B of MMD)" % (level, t, self.name(t).decode("ascii", "replace"), mmd[115 if t == 114 else t]),
+            print("LARGEST level %d: %d (%s, %d B of MMD)" % (level, t, self.name(t).decode("ascii", "backslashreplace"), mmd[115 if t == 114 else t]),
                   flush=True)
             self.force(t)
 
@@ -1008,6 +1012,26 @@ class Route:
         self.check((h(SEQ_FONT), h(SEQ_TRACK)) == (0x21, 0) and g.d.read(PREDEFINED, 1)[0] == 1,
                    "the boss fight is predefined and plays battle font 0x21 track 0 (stock's scripted-fight track)")
         self.back_at(3, "MetalEtemon")
+        # into BMHD4 straight from the host, so his fled fight lands on stock GCAN07, whose arrival leaves 0xFA alone:
+        # dw.content's generic stale-0xFA clear (no script running, on the field) clears it there
+        stale = lambda: next((c.get("count", 0) for c in g.d.cmd("mod_counters").get("counters", [])
+                              if c.get("name") == "content.map.stale_fa_cleared"), 0)
+        g.warp(self.host["row"], self.host["exit"])
+        self.settled_on(self.host["row"])
+        g.warp(sc["row"], 0)
+        self.settled_on(sc["row"])
+        self.check(g.d.read(PREVIOUS_SCREEN, 1)[0] == self.host["row"], "on BMHD4 straight from %s (the screen before "
+                   "%d)" % (self.host["file"], g.d.read(PREVIOUS_SCREEN, 1)[0]))
+        n0 = stale()
+        self.talk(3, r)
+        # the flee lands on GCAN07's spawn for the exit the warp in used (0), not on the hideout's return spawn
+        self.f.flee(self.host["row"], GCAN07_EXIT0)
+        self.check(self.f.pstat(0xFA) == 0, "flee_clears_predefined: MetalEtemon, onto %s, pstat 0xFA reads %d"
+                   % (self.host["file"], self.f.pstat(0xFA)))
+        self.settled_on(self.host["row"])
+        self.check(stale() > n0, "the generic clear did it: content.map.stale_fa_cleared %d -> %d" % (n0, stale()))
+        g.warp(scs[2]["row"], 2)
+        self.settled_on(scs[2]["row"])
         self.leave(scs[2]["strip_fwd"], sc["row"], "BMHD3, back to BMHD4")
         self.settled_on(sc["row"])
         self.check(bool(haul["items"]), "spec.json names the haul: %s" % haul)

@@ -221,9 +221,8 @@ HOOK_OWNER = {
     # rebuilding the cup lists of scripts 213/102 in the buffer (dw_roster.c, roster_cups.py)
     0x80106218: ("dw.newmaps.market/market",
                  "dw.vanilla.roster/roster", "dw.house/house"),  # dw_newmaps.c, dw_roster.c, dw_house.cpp  getScript (filter)
-    0x800A8F38: ("dw.newmaps.market/market",  # dw_market.c  tickConditions (entry):
-                 "dw.core/core"),                    # starts a bought evolution; dw_content.cpp:
-                                                     # verify_content.py chooser_parity's harness
+    0x800A8F38: "dw.core/core",  # dw_content.cpp tickConditions (entry): verify_content.py chooser_parity's harness,
+                                 # and content_services.cpp starts the market service's bought evolution
     # Smooth 60 FPS (dw_smooth60.c): entry hooks and filters only
     0x80091CA8: "dw.smooth60/smooth60",  # VSync (pass point)
     0x800A315C: "dw.smooth60/smooth60",  # renderObjects (pre-render snapshot)

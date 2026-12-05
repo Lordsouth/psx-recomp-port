@@ -23,8 +23,9 @@ the getScript hook serves 227 and up, so entries 256-511 (DG.SCN bytes 0x400-0x7
 read. The sections are one guarded DG.SCN patch at file offset 0x400, plus a MAPHEAD row pointer per row.
 
 Files and scripts go in MMM.DAT from sector 1016 (1015 held the glade's script before the glade became a map folder), served by dw_newmaps.c's two hooks from
-dw_market_files.inc and dw_market_scripts.inc, which this script writes, as it writes dw_market.inc, the species
-ids dw_market.c sells by (partner_lists). No game data goes into the package.
+dw_market_files.inc and dw_market_scripts.inc, which this script writes, as it writes content/content_services.inc:
+the service talk dw.content serves as script 252 (service_script), the species ids its responder sells by
+(partner_lists) and the hand-over's pstats (content/content_services.cpp). No game data goes into the package.
 
     py -3.12 tools/gen_market.py [--bin disc.bin] [--build build-debug] [--check] [--print-lists]
 
@@ -92,14 +93,15 @@ CONTACT_MARGIN = 100                  # a host record's reach: its radius + the 
 BGM = ((45, 1, 8, 6), (217, 0, 28, 12))     # (row, pstat 0xF5, font, sound bank): hideout, back room
 LOADING = (24, 49)                    # the arrival card: GCAN07's and ROOM07's loadingName (asserted)
 
-# The service's hand-over to dw_market.c (plan, Global Constraints): unsaved pstats.
+# The service's hand-over to dw.content's responder (content/content_services.cpp, which reads these from
+# content_services.inc): unsaved pstats.
 REQ_PSTAT, RESULT_PSTAT, STAGE_PSTAT, NAME_PSTAT, PICK_PSTAT = 92, 93, 94, 95, 98   # request (1 open, 2 next page, 3
                                       # evolve, 4 check the pick); open's or the check's result (0 can buy); the stage;
                                       # the page's ids; the pick
 ITEM_PSTAT = 80                       # 80..85: the stage's price items, for the 09 name code (unsaved, free: GAME.md 4.7)
 PAGE = 3                              # names per box: 4 entries at most under no speaker (docs/GAME.md 4.5), less "More";
                                       # Triangle cancels (trigger 49 clear), and the yes/no and confirm boxes have a No.
-                                      # dw_market.c's MARKET_PAGE agrees (asserted)
+                                      # content_services.inc carries it to the responder (SERVICE_PAGE)
 N_SPECIES = 0xB4                      # every id stock's loadMMD takes (species below 0xB4)
 PICK_TOP = 241                        # a pick's switch covers ids below this: up to 240, 1.5's highest species below
                                       # 0xFF, the pages' end mark (a pick is a byte pstat). main asserts every list fits
@@ -127,7 +129,7 @@ PAID_LINES = ("No refunds. Ever.", "Hold still. This tickles.")
 BROKE_LINES = ("Bits short. No credit.", "Come back loaded.")
 SHORT_LINES = ("Youre short on", "No items no deal.")  # the item's name (09 pp) on the row between
 NEVER_LINES = ("Your loss. Beat it.",)
-BUSY_LINES = ("Patience. Already on it.",)            # a paid request still waits for dw_market.c's hook
+BUSY_LINES = ("Patience. Already on it.",)            # a paid request still waits for the responder's evolve
 
 # The prices (plan Task 6 sells them): stage -> (bits, ((item, amount), ...)). Item ids in ITEM_PARA, asserted by name
 # on the disc in main (ITEM_NAMES; 23-28 are the six stat chips, gen_factory.REWARD_NAMES): small and medium HP
@@ -141,14 +143,14 @@ PRICES = {1: (2000, ()), 2: (10000, ((SMALL_HP, 3),)), 3: (50000, ((MEDIUM_HP, 5
 # Goons, Goburimon (80) and Fugamon (89), stand in pairs and fight on confirm, fleeable and predefined as the factory's
 # regulars (gen_factory.talk_section: pstat 0xFA = 1, the pair's script ids in 0xFB..0xFD, 0xFA cleared in every
 # arrival), and they are back on every visit. A flee from BMHD1 lands on the host, GCAN07, whose arrival leaves 0xFA
-# set: dw_market.c clears it there (HOST_ROW; main asserts GCAN07's script never writes 0xFA). Row 250 is Task 1's rung
+# set: dw.content's stale-0xFA clear clears it there (main asserts GCAN07's script never writes 0xFA). Row 250 is Task 1's rung
 # (docs/GAME.md 3.11): MetalEtemon and a Fugamon pair, run in game with 38,296 B of heap free (PROOF_HEAP); every
 # other screen keeps to the factory's HEAP_BUDGET. MetalEtemon's fight is predefined too, with him alone, so the pair
 # cannot roll to join (src/main/btl.c:262-339), and it plays battle track 0, stock's scripted-fight track: all 36 DG
 # scripts that write pstat 0xFA = 1 get it, the boss fights among them (TUNN02's Ogremon gang, script 26; WaruMonzaemon
 # on OMOC08, 145; CHKA01's last fights, 63) but also small ones (GCAN05's Agumon, MAYO00's Dokunemon). An open fight
 # would give his type 0x41 track 1, the ordinary one: ENEMY_MUSIC_MAPPING covers types 0x43..0x6F only (:360-377).
-# Another track would need an entry hook on playMusic or loadBattleData, as dw_market.c hooks tickConditions: not built.
+# Another track would need an entry hook on playMusic or loadBattleData, as the service hooks tickConditions: not built.
 # How hard, from tools/fight_sim.py --market against the average Ultimate with 3 x 5000 heals (2000 fights; the glade
 # boss 80.8 %): a goon 100 %, MetalEtemon 50.3 %.
 RECRUIT_TRIGGER = 631                 # MetalEtemon beaten and his haul paid: recruited (docs/GAME.md 4.8)
@@ -637,7 +639,7 @@ def choice(rows, to, cancel):
 
 
 def request(n, loop):
-    """Pstat 92 = n to dw_market.c, then a frame's wait while it is not 0 (it answers at VBlank)."""
+    """Pstat 92 = n to the responder, then a frame's wait while it is not 0 (it answers at VBlank)."""
     return [bytes([0x1E, 0, REQ_PSTAT, n]), L(loop), b"\x67\x00\x01\x00",
             b"\x19\x00" + bytes([0x09, 0, REQ_PSTAT, 0]) + b"\x10\x00", R(loop), b"\x19\x00"]
 
@@ -651,17 +653,17 @@ def price_rows(bits, items):
 
 def service_talk(at, owner):
     """MetalEtemon's talk in the back room (plan Task 6), for a section at offset `at`. His line, then request 1 to
-    dw_market.c, and a switch on its result: an Ultimate, a Sukamon and an empty next level each get a refusal and end.
+    the responder, and a switch on its result: an Ultimate, a Sukamon and an empty next level each get a refusal and end.
     Else a switch on the stage names its price (PRICES: rows of 3 a page, the items through 09 codes), then Deal or No
     way. Deal opens the picker under no speaker: the page's names (07 from pstats 95..97) and More, 3, 2 or 1 names as
     pstats 96 and 97 hold 0xFF, so an empty entry is never shown; More asks request 2 and shows the next page. A name
     copies its pstat into 98 through a switch per slot (one shared setter per species id; 0xFF and up go to the end).
     A box naming the pick (07 98), then Do it or Walk away. Do it checks the purse (money < bits) and each item (count <
     amount) in turn, and the first failure names what is missing and ends with nothing taken; else it takes the bits
-    (2B) and each item (29), sets 92 = 3 and ends: dw_market.c starts the evolution once the script is over. Before it
-    pays, request 4 has dw_market.c check the pick is still one the partner may buy, so a pick its hook would drop is
+    (2B) and each item (29), sets 92 = 3 and ends: the responder starts the evolution once the script is over. Before
+    it pays, request 4 has the responder check the pick is still one the partner may buy, so a pick it would drop is
     refused unpaid. No way, Walk away and Triangle at any box end with nothing taken. A talk that finds a paid request
-    still pending (92 = 3: the hook waits for its guards) says so and ends, so it never overwrites it."""
+    still pending (92 = 3: the responder waits for its guards) says so and ends, so it never overwrites it."""
     end = [b"\xfe\x00"]
     say = lambda lines: [E.say(owner, list(lines))]
     p = if_eq(REQ_PSTAT, 3, "busy") + say([LINE]) + request(1, "open") + switch(RESULT_PSTAT, ["offer", "ult", "suka", "none"])
@@ -698,6 +700,46 @@ def service_talk(at, owner):
         p += [L("short%d" % k)] + say([SHORT_LINES[0], bytes([9, ITEM_PSTAT + k]), SHORT_LINES[1]]) + end
     p += [L("never")] + say(NEVER_LINES) + end
     return asm(at, p)[0]
+
+
+SERVICE_ID = 252                      # the script id dw.content serves it as (content/content_services.h)
+SERVICE_AT = 8                        # its body's offset: u16 first-body offset, one {section, offset} pair, 0xFFFF
+
+
+def service_script(owner):
+    """The script dw.content serves as SERVICE_ID for a `service market_evolution` in talk section `owner`
+    (docs/CONTENT.md, "Services"): one section numbered `owner`, service_talk spoken by `owner`."""
+    return struct.pack("<4H", SERVICE_AT, owner, SERVICE_AT, 0xFFFF) + service_talk(SERVICE_AT, owner)
+
+
+def services_inc(deny, roster_detect, roster_word):
+    """content/content_services.inc: service_script for owner 0 and the offsets of its speaker bytes (where two
+    owners' scripts differ, past the section number at 2), the hand-over's pstats and what the responder sells by."""
+    a, b = service_script(0x5A), service_script(0xA5)
+    owner_at = [i for i in range(len(a)) if a[i] != b[i] and i != 2]
+    assert all(a[i - 1] == 0x1B and (a[i], b[i]) == (0x5A, 0xA5) for i in owner_at), "only 1B speakers follow the owner"
+    assert struct.unpack_from("<H", a, 2)[0] == 0x5A and len(a) <= 0x4000
+    body = service_script(0)
+    rows = ",\n".join("    " + ", ".join("0x%02x" % v for v in body[k:k + 16]) for k in range(0, len(body), 16))
+    return ("/* The Black Market's evolution service (content/content_services.cpp). Generated by tools/gen_market.py "
+            "from the player's disc:\n * species ids and this port's own script only. */\n"
+            "#define SERVICE_PAGE %d           /* names per picker box */\n"
+            "#define SERVICE_P_REQ %d          /* request: 1 open, 2 next page, 3 evolve, 4 check the pick; 0 once answered */\n"
+            "#define SERVICE_P_RESULT %d       /* open: 0 can buy, 1 an Ultimate, 2 a Sukamon, 3 nothing; check: 0 the pick "
+            "may be bought */\n"
+            "#define SERVICE_P_STAGE %d        /* the partner's level, 1..4 */\n"
+            "#define SERVICE_P_PAGE %d         /* the page's species, SERVICE_PAGE of them, 0xFF an empty entry */\n"
+            "#define SERVICE_P_PICK %d         /* the chosen species */\n"
+            "#define SERVICE_STOCK_BOUND %d    /* the partner tables' bound with the roster off */\n"
+            "#define SERVICE_ROSTER_DETECT %su       /* dw_roster.c's gate (dw_roster_data.inc ROSTER_DETECT_VADDR) ... */\n"
+            "#define SERVICE_ROSTER_DETECT_WORD %su  /* ... holds this while the roster is on */\n"
+            "static const uint8_t k_service_allow[] = {%s};  /* past the bound, roster off: ran as partners */\n"
+            "static const uint8_t k_service_deny[] = {%s};  /* no gains row, missing anims or a move off every EFE list */\n"
+            "/* service_script(0): the section number (u16 at 2) and each speaker byte are the owner's */\n"
+            "static const uint16_t k_service_owner_at[] = {%s};\n"
+            "static const uint8_t k_service_script[] = {\n%s};\n"
+            % (PAGE, REQ_PSTAT, RESULT_PSTAT, STAGE_PSTAT, NAME_PSTAT, PICK_PSTAT, STOCK_BOUND, roster_detect, roster_word,
+               ", ".join(map(str, ALLOW)), ", ".join(map(str, deny)), ", ".join(map(str, owner_at)), rows))
 
 
 def boss_talk(rec, at):
@@ -804,7 +846,7 @@ def can_run(disc, rec=lambda t: t, top=N_SPECIES):
 
 
 def partner_lists(disc):
-    """What dw_market.c sells, from the disc: (deny, {"stock": {level: [ids]}, "roster": {...}}). The deny list holds
+    """What the service sells, from the disc: (deny, {"stock": {level: [ids]}, "roster": {...}}). The deny list holds
     every species of a level 1-5 the game cannot run as a partner in any setup, the roster generator's partner checks:
     can_run, or no gains row (stock's 66 rows, the roster's species and 114). The roster's view is its own: 114 is
     115's record. A list is the species of that level in id order, below the setup's bound (STOCK_BOUND plus ALLOW
@@ -884,14 +926,10 @@ def main():
         for ext in ("MAP", "TFS", "DG"):
             assert "%s.%s" % (n, ext) not in table and "%s.%s" % (n, ext) not in files, "%s.%s is on the disc" % (n, ext)
     lay = layout()
-    c_src = open(os.path.join(ROOT, "dw_market.c"), encoding="utf-8").read()
-    page = re.search(r"#define MARKET_PAGE (\d+)", c_src)
-    assert page and int(page.group(1)) == PAGE, "dw_market.c's MARKET_PAGE must equal PAGE (%d)" % PAGE
-    inc = open(os.path.join(ROOT, "dw_roster_data.inc")).read()
-    detect = re.search(r"#define ROSTER_DETECT_VADDR (0x[0-9A-F]+)u", inc)
-    word = re.search(r"#define ROSTER_DETECT_WORD (0x[0-9A-F]+)u", inc)
-    assert detect and word and "#define ROSTER_DETECT     %su" % detect.group(1) in c_src \
-        and "#define ROSTER_DETECT_WORD %su" % word.group(1) in c_src, "dw_market.c's ROSTER_DETECT is dw_roster's gate"
+    roster_inc = open(os.path.join(ROOT, "dw_roster_data.inc")).read()   # its gate goes to content_services.inc
+    detect = re.search(r"#define ROSTER_DETECT_VADDR (0x[0-9A-F]+)u", roster_inc)
+    word = re.search(r"#define ROSTER_DETECT_WORD (0x[0-9A-F]+)u", roster_inc)
+    assert detect and word, "dw_roster_data.inc names its gate (ROSTER_DETECT_VADDR, ROSTER_DETECT_WORD)"
     assert files["MMM.DAT"] == (F.MMM_LBA, F.MMM_SECTORS * 2048)
     for s in range(FIRST_SECTOR, lay[-1][1] + sectors(lay[-1][2])):
         assert not any(sector(f, F.MMM_LBA + s)), "MMM.DAT sector %d is not zero" % s
@@ -954,12 +992,10 @@ def main():
     for item, name in ITEM_NAMES:
         assert names.index(name) == item, "%s is item %d, not %d" % (name, names.index(name), item)
     assert names[23:29] == [n for _, n in F.REWARD_NAMES[1:]], "items 23-28 are not the six stat chips: %s" % names[23:29]
-    # a flee from BMHD1 lands on GCAN07, whose arrival leaves pstat 0xFA set: dw_market.c clears it there, which is safe
-    # only while GCAN07's own script never writes 0xFA
+    # a flee from BMHD1 lands on GCAN07, whose arrival leaves pstat 0xFA set: dw.content's stale-0xFA clear clears it
+    # there once no script runs, which stays right while GCAN07's own script never writes 0xFA
     host_script = struct.unpack_from("<H", mh, struct.unpack_from("<H", mh, ptr[HOST["row"]] + 2)[0] + 2)[0]
     assert b"\x1e\x00\xfa" not in dg[entries[host_script]:entries[host_script + 1]], "GCAN07's script writes pstat 0xFA"
-    c_row = re.search(r"#define HOST_ROW (\d+)", open(os.path.join(ROOT, "dw_market.c"), encoding="utf-8").read())
-    assert c_row and int(c_row.group(1)) == HOST["row"], "dw_market.c's HOST_ROW must be %d" % HOST["row"]
     # the saves: each package row range in dw_newmaps.c's k_maps, naming its host
     src = open(os.path.join(ROOT, "dw_newmaps.c"), encoding="utf-8").read()
     for first, last, who in ((ROWS[0], ROWS[2], HOST), (ROWS[PROOF], ROWS[PROOF], HOST), (ROWS[ROOM], ROWS[ROOM], TOWN)):
@@ -1065,13 +1101,9 @@ def main():
     inc = "".join('{"%s", %d, %d},\n' % (name, F.MMM_LBA + s, len(blob)) for name, s, blob in lay if not name.endswith(".DG"))
     scripts_inc = "".join("{%d, %d, %d},\n" % (SCRIPTS[NAMES.index(name[:-3])], F.MMM_LBA + s, sectors(blob) * 2048)
                           for name, s, blob in lay if name.endswith(".DG"))
-    market_inc = ("/* What MetalEtemon sells (dw_market.c). Generated by tools/gen_market.py from the player's disc: species ids"
-                  " only. */\n#define MARKET_STOCK_BOUND %d  /* the partner tables' bound with the roster off */\n"
-                  "static const uint8_t k_market_allow[] = {%s};  /* past it, roster off: ran as partners */\n"
-                  "static const uint8_t k_market_deny_stock[] = {%s};  /* no gains row, missing anims or a move off "
-                  "every EFE list */\n" % (STOCK_BOUND, ", ".join(map(str, ALLOW)), ", ".join(map(str, deny))))
     paths = {os.path.join(pkg, "manifest.toml"): manifest, os.path.join(ROOT, "dw_market_files.inc"): inc,
-             os.path.join(ROOT, "dw_market_scripts.inc"): scripts_inc, os.path.join(ROOT, "dw_market.inc"): market_inc}
+             os.path.join(ROOT, "dw_market_scripts.inc"): scripts_inc,
+             os.path.join(ROOT, "content", "content_services.inc"): services_inc(deny, detect.group(1), word.group(1))}
     old = {p: open(p, encoding="utf-8").read().replace("\r\n", "\n") if os.path.exists(p) else "" for p in paths}
     if a.check:
         bad = [n for n, blob in assets.items() if not os.path.exists(os.path.join(pkg, "assets", n))
@@ -1130,7 +1162,8 @@ def main():
             len(np.unique(b["idx"])), len(b["rects"]), b["n8"], len(b["map"]), len(b["tfs"])))
     with open(os.path.join(out_dir, "spec.json"), "w") as fh:
         json.dump(spec, fh, indent=1)
-    print("wrote %s, dw_market_files.inc, dw_market_scripts.inc and %s" % (pkg, os.path.join(out_dir, "spec.json")))
+    print("wrote %s, dw_market_files.inc, dw_market_scripts.inc, content/content_services.inc and %s"
+          % (pkg, os.path.join(out_dir, "spec.json")))
     return 0
 
 

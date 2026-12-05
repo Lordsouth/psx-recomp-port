@@ -9,6 +9,8 @@
  *                                        bytes as hex, or the error and exit 1. Its flag and variable ids come from
  *                                        the packs' call table (its own pack's, when <folder> is a map folder there),
  *                                        its other uses after them as one more pack's
+ *   content_check service-script <owner>  the script dw.content serves for a `service market_evolution` in talk
+ *                                        section <owner> (content_services.h), as hex
  *   content_check stock-keys            every stock key: docs/CONTENT.md's appendix
  *   content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>
  *                                        the Digimon World 1.5 Digimon as pack dw15 in <out-dir> (dw15_convert.h):
@@ -48,6 +50,7 @@
 #include "content_effects.h"
 #include "content_icons.h"
 #include "content_mapscript.h"
+#include "content_services.h"
 #include "content_record.h"
 #include "content_registry.h"
 #include "content_text.h"
@@ -757,6 +760,8 @@ int main(int argc, char** argv) {
         if (!why.empty()) return std::printf("%s\n", why.c_str()), 1;
         return std::printf("%s\n", hex_of(sec).c_str()), 0;
     }
+    if (argc == 3 && std::string(argv[1]) == "service-script")
+        return std::printf("%s\n", hex_of(content_service_script(std::atoi(argv[2]))).c_str()), 0;
     if (argc == 2 && std::string(argv[1]) == "stock-keys") return stock_keys(disc, argv[0]);
     if (argc < 3) return usage();
     const std::string cmd = argv[1];

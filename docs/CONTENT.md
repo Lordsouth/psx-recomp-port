@@ -1295,6 +1295,7 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `fight <character> [<character> [<character>]]` | starts a fight against up to three of the screen's `[[character]]`s, by name (Characters and fights, above) |
 | `text paid\|full\|stack\|purse "<line>" ["<line>" ["<line>"]]` | the lines of the next `reward`'s boxes in this section (1 to 3 lines each, the `say` rules): `paid` is the box after a payout (repeat it for more boxes), `full` the bag-is-full box, `stack` and `purse` the too-much-of-one-item and purse-too-full boxes. `full`, `stack` and `purse` once each; a `full` line may hold `{free}`, which prints how many free bag slots the reward needs. Without `text`, the box lines are the defaults below. A `text` with no `reward` after it in its section is refused |
 | `reward flag <trigger> items <key> <n>[, <key> <n>...] [money <bits>] [speaker]` | a one-time reward: it gives every item (1 to 99 each) and, with `money`, the bits, then sets the stock trigger; nothing is given if the bag cannot take it all (with `money`, also an item stack or the purse), and a box says which. Without `money` only the bag is checked and `text stack`, `text purse` and `{free}` are refused. Default boxes: a line per item (`Got <name> x<n>!`, then `Got <bits> bits!`), three to a box; with `money` the refusals are the glade's fixed texts, without it `Your bag is full.` / `Make room and come back.`. The boxes are the narrator's, or with `speaker` the section's talking Digimon's (not in the arrival). Nothing may follow it but `end` |
+| `service <name>` | hands the talk to a service the port ships (Services, below); only in a talk section, and nothing may follow it but `end` |
 | `warp <map key> <arrival>` | goes to that screen. For a stock key the arrival is the stock exit number (0-255); for a pack screen it is the `name` of one of that screen's `[[arrival]]` tables (any pack's), which an unknown name refuses |
 | `set flag <name>`, `clear flag <name>` | sets or clears one of the pack's flags (below) |
 | `set trigger <n>`, `clear trigger <n>` | sets or clears the game's own trigger `n` (0-799, docs/GAME.md 4.8) |
@@ -1355,6 +1356,28 @@ battle
 reward flag 630 items stock:item/off__chip 5, stock:item/def__chip 5, stock:item/brain_chip 5, stock:item/quick_chip 5, stock:item/hp_chip 5, stock:item/mp_chip 5, stock:item/sup_recovery 5, stock:item/sup_restore 5 money 60000
 end
 ```
+
+### Services — built in Part 8 Phase B
+
+A service is a talk the port ships, which any pack screen's talking Digimon can run by name: `service <name>` in a
+`talk` section hands the rest of the talk to it, spoken by that Digimon. It is always there, whatever features are on,
+and it works the same in every pack. There is one:
+
+| Name | Does |
+|---|---|
+| `market_evolution` | the Black Market's evolution sale. The seller offers the partner's next level at a price set by its present one (a Fresh partner 2,000 bits; In-Training 10,000 bits and 3 small recoveries; Rookie 50,000 bits, 5 medium recoveries and 3 MP floppies; Champion 250,000 bits and one each of stock items 23-28), then lists every species of the next level the running setup can raise, but for a few the generator keeps off the list (three a page and More); a pick is confirmed, paid, and the partner evolves once the talk is over, as natural evolution does (full gains, the Tamer level, +96 hours of life). An Ultimate, a Sukamon and a partner with nothing at the next level are refused; a talk with too little money or a missing item takes nothing. |
+
+```
+section talk 7
+service market_evolution
+end
+```
+
+`content_check` refuses an unknown name (`unknown service nope (the one service is market_evolution)`), a `service` in
+the arrival (no one is speaking), and any statement after it (`a service leaves the script`). The script it runs is
+the port's (`content_check service-script <talk>` prints it as hex); its text comes from the player's disc through the
+game's own name codes, so a pack ships none of it. Under the hood the statement stores the talk section's number in
+pstat 45 and jumps to script 252, which dw.content serves (docs/INTERNALS.md 3.5).
 
 ## Items and maps — planned
 

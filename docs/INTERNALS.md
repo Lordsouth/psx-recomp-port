@@ -829,7 +829,8 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
   - `proof` mode is retired into `boss`, which checks the table tail first; the box_size path (pstat 99) is gone.
   [run 2026-11-21: market `fights` (7504) and `boss` (7505; with the chips added, 7516) PASS; in the boss fight battle font 0x21, track 0,
   `IS_PREDEFINED_BATTLE` 1, enemies exactly his slot; a flee from BMHD4 left 0xFA 0 on BMHD3.]
-- **The service hand-over** (`dw_market.c`, plugin `dw.newmaps.market`, Tasks 2 and 6). The script and the plugin talk through
+- **The service hand-over** (`content/content_services.cpp` since Part 8 Phase B; before it `dw_market.c`, plugin
+  `dw.newmaps.market`, Tasks 2 and 6). The script and the responder talk through
   unsaved pstats (the plan's table: 92 request, 93 result, 94 stage, 95.. the page, 98 the pick), so a reset clears a
   half-done request and nothing needs savestate care: even the page cursor is found again from pstat 95.
   - Requests 1 (open), 2 (next page) and 4 (check the pick) are answered at VBlank; the script polls with `67 00 01 00`
@@ -837,7 +838,8 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     `next_level_list(level + 1)` for the partner now, else 1 and the script refuses ("Nothing for ya. Scram.") unpaid.
     The talk also starts with an IF on 92 == 3: a paid request still waiting for the hook (one of its guards holds it,
     game time stopped, say) gets "Patience. Already on it." and the end, so request 1 never overwrites it. The hook's
-    own re-check stays and counts a dropped pick as `market.paid_pick_dropped` (`mod_counters`).
+    own re-check stays and counts a dropped pick as `market.paid_pick_dropped` (`mod_counters`; since Phase B
+    `content.service.paid_pick_dropped`).
   - Request 3 (evolve) is answered by an entry hook on `tickConditions` (0x800A8F38, in `game.toml`'s
     `mod_function_entry_funcs`, so `generated/` had to be regenerated). It acts only once the script is over
     (`IS_SCRIPT_PAUSED` 1), with partner state 1 and tamer state 0, and does what natural evolution does: clears
@@ -847,12 +849,39 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     partner state 13 and leave the target alone. Since Task 6 it also keeps `tickConditions`' own guards (`GAME_STATE`
     0, `IS_GAMETIME_RUNNING`, `FADE_PROTECTION` not 1; `partner_impl.c:2072-2074`), clears 92 first and evolves only if
     the pick is in `next_level_list(level + 1)` for the partner it sees then, so a stale or poked pick is dropped.
+  - *Part 8 Phase B moved it into dw.content* (Task 5), so a pack screen reaches it by name and it never waits on a
+    feature that is off. A script's `service market_evolution` (`content_mapscript.cpp`) compiles to `1E 00 2D <talk>`
+    (pstat 45, `SERVICE_OWNER_PSTAT`, the owner) and `17 00 FC 00 <talk> 00`, `JUMP_TO_FILE` 252 at the talk's own
+    section number; `JUMP_TO_FILE` calls `getScript` itself (`script_interp.c`), so dw.content's filter
+    (`map_get_script`, `content_maps.cpp`) serves 252 first, before any row lookup: `content_service_script(owner)`, the
+    generator's one-section script (`gen_market.service_script`: section `owner` at offset 8, `service_talk` with every
+    `1B` speaker byte `owner`; the generator finds those bytes by diffing two owners, so the picker's `1B FF` stays),
+    counted as `content.serve.service` and logged `script 252: service market_evolution served for talk section N`.
+    The responder is the same code: requests 1, 2 and 4 from `content_vblank` whenever pstat 92 holds one, request 3
+    from dw.content's own `tickConditions` entry hook (`evo_tick`, before the evolution items' work) behind the same
+    guards; its counter is now `content.service.paid_pick_dropped`. The bound and deny list are in
+    `content/content_services.inc` (`SERVICE_STOCK_BOUND`, `k_service_allow`, `k_service_deny`, `SERVICE_PAGE`, the
+    roster gate, the script bytes and owner offsets), which `gen_market.py` writes in place of `dw_market.inc`.
+    `dw_market.c`'s clear of a stale 0xFA on GCAN07 (row 42) is gone: dw.content's generic clear does it (GAME.md 6.1).
+    The market package keeps its manifest: its `[[plugin]]` entry lists no hooks, and `DW_FILE_PLUGINS` in
+    `dw_newmaps.c` still keys the market's files, scripts and checksum entry on the plugin id `dw.newmaps.market` until
+    the market becomes a folder (Task 6). `content_check` builds `content_services.cpp` with `CONTENT_OFFLINE`, which
+    leaves out the responder, so `content_check service-script <talk>` prints the served bytes offline.
+    Tests: `test_content_check.py` `Services` (the compiled bytes, the refusals, the served script equal to the
+    generator's but for the owner bytes); `verify_maps.py service` (a dw.test screen with the factory and the market
+    off: talk 7's `service market_evolution` is served as 252, every box is talk 7's, the responder answers, the
+    purchase is exact and the partner evolves); `verify_market.py boss` now also flees MetalEtemon's fight entered
+    straight from GCAN07 and reads 0xFA 0 there with `content.map.stale_fa_cleared` bumped. `Spike.evolved` waits 3,600
+    game frames rather than 120 s: on a slow host (CONTINUE about 130 s) the 1,600-frame scene ran past the wall budget.
+    [run 2026-12-05: `verify_maps.py service` without the responder wired (8601: served as 252, owner 7, the open
+    unanswered, RED), with it 8608 PASS; `verify_market.py market` 8605, `spike` 8609, `boss` 8614; `verify_factory.py
+    walk` 8611; `verify_maps.py serve` 8612 and `cast` 8613; all PASS.]
   - 1.5 changes only two words of `tickConditions`, the lui/addiu of `&DIGIMON_DATA[0].level` (0x800A9150), so it runs
     interpreted there and the entry hook still fires; `tamerSetState` and `partnerSetState` are identical. The plugin
     reads `DIGIMON_DATA` from that same lui/addiu (0x8012CEB4 stock, 0x801F4300 on 1.5).
   - `next_level_list(level, out, max)`: the species with `DIGIMON_DATA` level == level, in id order, below the running
-    setup's bound and not in the deny list (`dw_market.inc`, generated: ids only). The bound is `MARKET_STOCK_BOUND` 63
-    plus `k_market_allow` (64, 65) with the roster off, and every id below 0xB4 once its relocation is live, detected as
+    setup's bound and not in the deny list (`content_services.inc` since Phase B, `dw_market.inc` before; generated: ids only). The bound is
+    `SERVICE_STOCK_BOUND` (was `MARKET_STOCK_BOUND`) 63 plus `k_service_allow` (64, 65) with the roster off, and every id below 0xB4 once its relocation is live, detected as
     `dw_roster.c` does (the word at `ROSTER_DETECT_VADDR` 0x8011D364, `MMD_NAMES[114]`, which only the roster rewrites,
     holds `ROSTER_DETECT_WORD` 0x80133EDC; the generator asserts both; until Task 9's Ruling V it was the versus select
     site's lui). Why 63 and not Task 2's 61: a partner's type indexes `EVO_PATHS_DATA` (62 rows, [type - 1], read
@@ -897,8 +926,8 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     the roster's ids without roster-15, 115-179 but Veemon, and the Angewomon copies 217-219. The generator asserts no
     roster species is denied with roster-15, every natural target of a species sold is sold and below 0xFF, and every
     id sold is below `PICK_TOP` 241, which the talk's setter switch covers (BMBR1.DG 6,838 B, four sectors).
-  - The script (`gen_market.service_talk`, a small label assembler `asm`) shows `PAGE` names (3; `MARKET_PAGE` in the
-    plugin, asserted equal) and "More" under owner 0xFF: a box holds 4 entries without a speaker (GAME.md 4.5). A short
+  - The script (`gen_market.service_talk`, a small label assembler `asm`) shows `PAGE` names (3; `SERVICE_PAGE` in
+    `content_services.inc`, written from it; `MARKET_PAGE` in the plugin before) and "More" under owner 0xFF: a box holds 4 entries without a speaker (GAME.md 4.5). A short
     page takes a 2- or 1-name box, chosen by IFs on pstats 96 and 97 == 0xFF, so `07` never names an empty entry. A pick
     copies its pstat into 98 through a `18` switch per slot sharing one setter per id below `PICK_TOP` (241; higher ids, 0xFF among them, go to the end). Triangle
     cancels any box (its cancel code jumps to his "Your loss" and the end); the yes/no and confirm boxes also have a No,

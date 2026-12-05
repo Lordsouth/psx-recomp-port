@@ -33,6 +33,7 @@
 #include "content/content_maps.h"
 #include "content/content_registry.h"
 #include "content/content_saves.h"
+#include "content/content_services.h"
 #include "content/content_slots.h"
 #include "content/content_starter.h"
 #include "content/content_egg.h"
@@ -1434,13 +1435,14 @@ void content_vblank() {
     /* A flee from a pack screen's `fight` leaves pstat 0xFA set (its section never reaches the clear at its end,
      * docs/CONTENT.md "Characters and fights"): on the field with no script running it is stale wherever the flee
      * landed, stock screen or pack, so the next fight is not made predefined. Every predefined fight sets it inside a
-     * running script and is in battle before the script ends; dw_market.c's own clear on its host row stays. */
+     * running script and is in battle before the script ends. */
     constexpr uint32_t PSTAT_PREDEFINED = 0x801BE031u + 0xFA, IS_SCRIPT_PAUSED = 0x80134FF4u, GAME_STATE = 0x80134F0Au;
     if (psx_mod_read_byte(PSTAT_PREDEFINED) == 1 && psx_mod_read_word(IS_SCRIPT_PAUSED) == 1 &&
         !psx_mod_read_byte(GAME_STATE)) {  /* on the field: never while a battle loads or runs */
         psx_mod_write_byte(PSTAT_PREDEFINED, 0);
         psx_mod_counter_add("content.map.stale_fa_cleared", 1);
     }
+    content_service_vblank();  /* the market's evolution service: requests 1, 2 and 4 (content_services.h) */
     content_starter_vblank();
     content_egg_vblank();
     /* cheats.txt's "Shrink your own collision box" writes the old copy's DIGIMON_DATA[0].radius, which nothing reads
@@ -1571,6 +1573,7 @@ void unlay_stock_rows(Laid* l) {
 void evo_tick(struct CPUState* cpu, uint32_t) {
     if (!g_active || !g_filled) return;
     DW_HOOK_COUNT("content.hook.tickConditions");  /* which backend runs tickConditions (verify_content.py) */
+    content_service_tick(cpu);  /* the market's evolution service: request 3, behind tickConditions' guards */
     dw_moves_tick(cpu);  /* `content moves oracle`, when queued */
     std::vector<uint8_t> q;
     {

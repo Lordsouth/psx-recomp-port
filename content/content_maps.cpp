@@ -5,6 +5,7 @@
 #include "content_mapscript.h"
 #include "content_record.h"  /* content_fnv */
 #include "content_registry.h"
+#include "content_services.h"
 #include "content_slots.h"
 
 #include "cpu_state.h"
@@ -369,13 +370,23 @@ void serve_script_bytes(struct CPUState* cpu, uint16_t id, const std::vector<uin
     cpu->gpr[2] = dst;
 }
 
-/* getScript (a filter hook): ids 241-251 are the pool rows' (content_maps.h), always answered here. A bound row's
+/* getScript (a filter hook): SERVICE_SCRIPT_ID is the service talk (content_services.h), served afresh for the owner a
+ * `service` left in SERVICE_OWNER_PSTAT, even while the id is active (the owner may differ from the last talk's).
+ * Ids 241-251 are the pool rows' (content_maps.h), always answered here. A bound row's
  * script is compiled now; an unbound row's, or one that fails, is an empty section table (getScriptSection returns 0
  * for every section), said loudly: the stock body would read DG.SCN's table past its end. A key the session knows
  * with no value now (a pack screen with no row, a pack item that cannot bind) answers MAP_KEY_UNBOUND: only its
  * statement compiles to nothing, a WARN line each serve (content.map.script_skipped), and the rest is served. */
 int map_get_script(struct CPUState* cpu, uint32_t) try {
     const uint16_t id = (uint16_t)cpu->gpr[4];
+    if (id == SERVICE_SCRIPT_ID) {
+        const int owner = psx_mod_read_byte(0x801BE031u + SERVICE_OWNER_PSTAT);  /* PSTATS (docs/GAME.md 4.7) */
+        const std::vector<uint8_t> b = content_service_script(owner);
+        serve_script_bytes(cpu, id, &b);
+        psx_mod_counter_add("content.serve.service", 1);
+        loud("script " + std::to_string(id) + ": service market_evolution served for talk section " + std::to_string(owner));
+        return 1;
+    }
     const int row = row_of_script(id);
     if (row < 0) return 0;
     const ContentEntry* e = g_filled ? content_map_entry(row) : nullptr;
@@ -441,7 +452,7 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
     serve_script_bytes(cpu, id, nullptr);
     return 1;
 } catch (...) {
-    if (row_of_script((uint16_t)cpu->gpr[4]) < 0) return 0;
+    if ((uint16_t)cpu->gpr[4] != SERVICE_SCRIPT_ID && row_of_script((uint16_t)cpu->gpr[4]) < 0) return 0;
     psx_mod_counter_add("content.map.script_failed", 1);
     loud("ERROR: script " + std::to_string((uint16_t)cpu->gpr[4]) + ": an exception while compiling it; an empty "
          "script is served");

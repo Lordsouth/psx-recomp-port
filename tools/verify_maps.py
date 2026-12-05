@@ -68,6 +68,15 @@ or Giromon is over the 152,000 B heap estimate (the load refuses it), Koromon be
                   arrival its row is bound and held. Last, cast2, then the cast screen from it, the fight again and a
                   flee onto cast2: the stale 0xFA is cleared on a pack screen too.
 
+The market's evolution service (Part 8 Phase B; the factory and market off as well), screen dw.test:map/service on
+AFAC2's art, its door on MAYO03 slot 4: seller (record 2, talk 7, stock Koromon) and four stock Tokomon on records 0, 1,
+3 and 4. Talk 7 is `service market_evolution`; the others end.
+  service         talking to the seller serves script 252 (its log line, content.serve.service): the first box is
+                  spoken by talk 7 (CURRENT_DIALOGUE_OWNER 7). With the price of the partner's stage in the purse and
+                  bag (tools/gen_market.py's spec.json), Deal shows the first page of what the partner may buy, the
+                  first entry and Do it take exactly the price, and the partner evolves into it, control back on the
+                  screen (verify_market.py's Spike drives the boxes).
+
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
                   exit 0 at the glade's resume spot): CONTINUE lands there, the MAYO03 load binds the glade and applies
@@ -1464,10 +1473,106 @@ def cast(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+SERVICE_KEY, DIALOG_OWNER = "dw.test:map/service", 0x80134FE6     # CURRENT_DIALOGUE_OWNER (verify_house.py)
+SERVICE_TOML = ('\n[[character]]\nname = "seller"\nrecord = 2\ndigimon = "stock:digimon/koromon"\n'
+                + "".join('\n[[character]]\nname = "idle_%d"\nrecord = %d\ndigimon = "stock:digimon/tokomon"\n' % (n, n)
+                          for n in (0, 1, 3, 4)))
+SERVICE_SCRIPT = ("section arrival\nend\n" + "".join("\nsection talk %d\nend\n" % n for n in (5, 6, 8, 9))
+                  + "\nsection talk 7\nservice market_evolution\nend\n")
+
+
+def service_pack(tmp):
+    """packs/dw.test without its screens, plus maps/service: dw.test's screen's map.toml (its door on MAYO03 slot 4)
+    with the arrival at AFAC2's warp slot 0 spawn, SERVICE_TOML, SERVICE_SCRIPT and AFAC2's built pair."""
+    dest = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen", "flags"] if os.path.basename(d) == "maps" else [])
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    d = os.path.join(dest, "maps", "service")
+    os.makedirs(d)
+    with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(good.replace('name = "Test screen"', 'name = "Service screen"').replace("x = -100\n", "x = 0\n", 1)
+                 + SERVICE_TOML)
+    with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
+        fh.write(SERVICE_SCRIPT)
+    for built in ("screen.map", "screen.tfs"):
+        shutil.copyfile(os.path.join(AFAC, built), os.path.join(d, built))
+    return dest
+
+
+def service(a):
+    import verify_market as M
+    from field_drive import ACTIVE_INSTRUCTION, MONEY
+    spec_path = os.path.join(a.build, "newmap", "market", "spec.json")
+    if not os.path.exists(spec_path):
+        raise SystemExit("run tools/gen_market.py first: it writes %s (the prices and lists)" % spec_path)
+    spec = json.load(open(spec_path))
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": service_pack(tmp)})
+    try:
+        r = Run(a, "maps_service", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "service")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), SERVICE_KEY)
+            if not check(v in POOL, "the MAYO03 load bound %s to pool row %s" % (SERVICE_KEY, v)):
+                return finish(r, "service")
+            if not walk_in(r, "walking in", target=v):
+                return finish(r, "service")
+            g.advance(20)
+            n = f.npc(2)
+            if not check(bool(n) and n["script"] == 7 and n["type"] == KOROMON and n["on_map"] == 1,
+                         "record 2 stands as the seller: talk 7, Koromon (%s)" % n):
+                return finish(r, "service")
+            a.roster = False
+            seller = dict(at=[n["pos"][0], n["pos"][2]], slot=2, species=KOROMON)
+            s = M.Spike(a, g, f, check, r.shot, dict(spec, row=v, name="service", cast=[seller]), lambda when: None,
+                        f.calibrate(), None)
+            cur = s.cur()
+            level = s.level(cur)
+            if not check(1 <= level <= 4 and cur != 0x27, "the partner (%d) can buy: level %d" % (cur, level)):
+                return finish(r, "service")
+            s.stock_up(level)
+            s.talk()
+            served = f.wait_for(lambda: s.u8(ACTIVE_INSTRUCTION) == 0x1A, 20)
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            line = "script 252: service market_evolution served for talk section 7"
+            check(served and line in log and counter(r, "content.serve.service") >= 1,
+                  "talk 7 jumped to script 252, served by the getScript filter: a box shows, the log has %r, "
+                  "content.serve.service %d" % (line, counter(r, "content.serve.service")))
+            check(g.d.read(DIALOG_OWNER, 1)[0] == 7, "the first box is spoken by talk 7 (CURRENT_DIALOGUE_OWNER %d), "
+                  "screenshot %s" % (g.d.read(DIALOG_OWNER, 1)[0], r.shot("first_box")))
+            ok = s.until(s.box(spec["lines"]["deal"]))
+            check(ok and s.pstat(93) == 0 and s.pstat(94) == level and s.said(spec["lines"]["head"]),
+                  "the responder answered the open (result %d, stage %d, want %d) and the price is named"
+                  % (s.pstat(93), s.pstat(94), level))
+            check(g.d.read(DIALOG_OWNER, 1)[0] == 7, "the Deal box is talk 7's too (%d)" % g.d.read(DIALOG_OWNER, 1)[0])
+            s.choose(0)
+            page = s.at_page()
+            check(page == s.lst(level + 1)[:spec["page"]], "the first page is what a level %d partner may buy: %s (want %s)"
+                  % (level, page, s.lst(level + 1)[:spec["page"]]))
+            target = s.pick_at(0, 0)
+            s.confirm(target, 0, wait=False)
+            s.evolved(target)
+            price, items = spec["prices"][str(level)]
+            check(f.i32(MONEY) == 0 and s.counts() == {**{t: 1 for t, _ in items}, M.FILLER: 1},
+                  "the purchase took exactly the price, %d bits and %s (purse %d, bag %s)" % (price, items, f.i32(MONEY),
+                                                                                           s.counts()))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "service")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
-         "flags": flags, "cast": cast}
+         "flags": flags, "cast": cast, "service": service}
 
 
 def main():
