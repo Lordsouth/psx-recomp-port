@@ -1253,9 +1253,10 @@ when = "not flag guard_beaten" # optional: placed only while this holds
   character <name> (<digimon>) not placed: no slot` (`content.map.character_unbound`); the rest of the screen plays.
 - **Limits, checked when the folder loads.** At most **4 species** on one screen (the records that keep their built
   Digimon count too; they share the game's model slots, docs/GAME.md 5.5): `the cast has 5 species: at most 4 share a
-  screen`. The load section holds at most **64 bytes**: 8 records placed always fit, and a record with a `when` takes
-  12 bytes more than one without (3 with a `when` and none without fit, 5 do not); past it the folder is refused with
-  the size (`the screen's MAPHEAD section would be 104 bytes: at most 64`). The
+  screen`. The load section holds at most **64 bytes**: 14 fixed, 2 per species placed always, 4 per record placed
+  always, and 16 per record with a `when` (18 when no record placed always has its species). 8 records placed always
+  fit (at most 54 bytes); 2 records with a `when` and none without fit (50), 3 do not (68). Past it the folder is
+  refused with the size (`the screen's MAPHEAD section would be 104 bytes: at most 64`). The
   models must fit the game's heap: their files plus their bones per record placed, at most **152,000 B** by the formula
   of docs/GAME.md 3.11 (`the cast's model heap estimate is 170868 B: at most 152000`); with no disc to read the models
   from, `content_check` cannot add them up and warns instead. A Digimon borrowing a large model is heavy: the test pack's
@@ -1264,7 +1265,10 @@ when = "not flag guard_beaten" # optional: placed only while this holds
 
 `fight <character> [<character> [<character>]]` in a script (the table above) starts a fight against up to three of
 the screen's characters, as the factory's guards do: it compiles to the game's predefined fight (pstat 0xFA set, the
-records' script ids in 0xFB-0xFD). An unknown name or a name given twice refuses the folder with its line. The game
+records' script ids in 0xFB-0xFD). An unknown name or a name given twice refuses the folder with its line. A named
+character that is not standing (its `when` false, or no slot) is left out of the fight (the game finds fighters among
+the Digimon placed, `src/main/script_value.c:143-146`); a fight none of whose characters stand is not tested, so put
+it behind the same `if` as their `when`. The game
 reads pstat 0xFA as "the next fight is predefined" until something clears it, so a section with a `fight` clears it at
 its `end` and before its `reward`; a flee leaves the section unfinished, and when the player is then back on a stock
 screen with no script running, the port clears it (`content.map.stale_fa_cleared`), so the next random fight is not
