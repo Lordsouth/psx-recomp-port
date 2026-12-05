@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Maps from files in the running game (docs/superpowers/specs/2026-12-04-maps-from-files-design.md).
 
-The old `glade` launcher feature is off in every mode (it patches MAYO03 slot 4 itself). Entrances come from the test
+The `glade` launcher feature is off in every mode but old_card (its folder holds MAYO03 slot 4, as dw.test's screen does). Entrances come from the test
 verb `content map entrance <host row> <slot> <row,col;...> <target row> <target exit> [<back x> <back z> <facing>]
 [hash=<hex>]` (test builds), which adds one with the host's stock hash unless a hash is given.
 
@@ -42,6 +42,11 @@ east:
   save_missing    the same card with dw.test's maps folder removed (the pack stays), then with the whole pack removed:
                   each CONTINUE puts the tamer on MAYO03 at the [save] spawn, the log line naming the reason exactly.
 
+The glade from its folder (the `glade` feature on, nothing in mods/packs):
+  old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
+                  exit 0 at the glade's resume spot): CONTINUE lands there, the MAYO03 load binds the glade and applies
+                  its door, and walking north through it reaches the glade's arrival.
+
   py -3.12 tools/verify_maps.py entrance_probe --build <abs build-debug> --seed C:/Users/boura/hdb-world --port 7890
 """
 import argparse
@@ -59,7 +64,7 @@ sys.path.insert(0, HERE)
 from dwgame import kept_state                                        # noqa: E402
 from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
                          GENERAL_BUFFER, HOUR, CAMERA)
-from verify_content import (Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_ASSETS, save_log,  # noqa: E402
+from verify_content import (Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_MAP, save_log,  # noqa: E402
                             newest_entry)
 import newmap_engine as E                                            # noqa: E402
 
@@ -418,7 +423,7 @@ def section_ok(r, v, label):
 
 def tfs_resident(r, label):
     """GENERAL_BUFFER holds the served TFS (the glade's): its palettes and every tile."""
-    tfs = open(os.path.join(GLADE_ASSETS, "glade.tfs"), "rb").read()
+    tfs = open(os.path.join(GLADE_MAP, "screen.tfs"), "rb").read()
     used = 8 + 512 * struct.unpack_from("<i", tfs, 4)[0] + 16388 * 24
     ram = b"".join(r.g.d.read(GENERAL_BUFFER + o, min(0x4000, used - o)) for o in range(0, used, 0x4000))
     return r.check(ram == tfs[:used], "%s: the served TFS is resident in GENERAL_BUFFER (%d bytes)" % (label, used))
@@ -934,9 +939,82 @@ def save_missing(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ---- the glade from its folder (Task 6) -----------------------------------------------------------------------------
+GLADE_STATE = PKG("dw.newmaps", "glade")
+GLADE_KEY = "dw.glade:map/glade"
+OLD_RESUME = (1350, 0, 2350, 0)          # the old dw_newmaps.c's glade resume (its warp slot 1): MAYO03 exit 0, here
+
+
+def old_glade_card(seed, cards):
+    """The seed's card with slot 0 rewritten as the old dw.newmaps package wrote a save made in the glade
+    (dw_newmaps.c move_save_to_host before this change): MAYO03 exit 0, the tamer at the resume spot, the partner 200
+    on along its facing (0: +z), the waypoint tiles of that spot; previous screen MAYO03 exit 0 (it came in from MAYO03,
+    whose entrance exit 4 a card never names). Both payload copies, the checksum recomputed. No record beside it."""
+    from verify_roster_training import seed_cards
+    from dw15_cards import BLOCK, PAYLOAD, checksum, saves
+    if not seed_cards(seed, cards):
+        raise SystemExit("No memory card to seed from at %s" % seed)
+    path = os.path.join(cards, "card1.mcd")
+    card = bytearray(open(path, "rb").read())
+    block = next(b for s, b, _ in saves(bytes(card)) if s == 0)
+    p = bytearray(card[block * BLOCK + PAYLOAD[0]:block * BLOCK + PAYLOAD[0] + 0xF00])
+    x, y, z, _ = OLD_RESUME
+    tx, ty = x // 100 + 50, 50 - z // 100 - 1                                   # getModelTile, x and z > 0
+    p[0x49A:0x49E] = bytes([HOST, HOST, 0, 0])                                   # screen, previous, exit, previous exit
+    struct.pack_into("<3i", p, 0x04, x, y, z)
+    struct.pack_into("<3i", p, 0x14, x, y, z + 200)
+    p[0x4DA:0x4E1] = bytes([tx, ty, 0, 0, tx, ty, 0])
+    struct.pack_into("<I", p, 0x4FC, checksum(p))
+    for at in PAYLOAD:
+        card[block * BLOCK + at:block * BLOCK + at + 0xF00] = p
+    open(path, "wb").write(card)
+    return tx, ty
+
+
+def old_card(a):
+    """A card the old package saved in the glade loads with the glade from its folder: CONTINUE stands the tamer on
+    MAYO03 at the old resume spot, the MAYO03 load binds the glade to a pool row and applies its door (slot 4 at the
+    back position, to that row's arrival 0; the 12 cells), and walking north through it reaches the glade at its
+    arrival. Nothing in mods/packs: dw.test's screen holds the same slot."""
+    cards = os.path.join(a.build, "verify_content", "maps_old_card_cards")
+    tiles = old_glade_card(a.seed, cards)
+    print("MEASURE the old card: MAYO03 exit 0 at %s, tiles %s" % (OLD_RESUME[:3], tiles), flush=True)
+    packs = os.path.join(a.build, "mods", "packs")
+    if os.path.isdir(packs) and os.listdir(packs):
+        raise SystemExit("this mode needs an empty packs folder: %s holds %s" % (packs, os.listdir(packs)))
+    r = Run(a, "maps_old_card", GLADE_STATE, cards=cards)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return finish(r, "old_card")
+        check(re.search(r"(?m)^\s+%s$" % re.escape(GLADE_KEY), r.report()) is not None,
+              "the glade feature loads its folder: %s is in the report" % GLADE_KEY)
+        f.enter()
+        q = f.pos(TAMER)
+        check(f.screen() == HOST and q is not None and abs(q[0] - OLD_RESUME[0]) <= 100
+              and abs(q[2] - OLD_RESUME[2]) <= 100,
+              "CONTINUE put the tamer on MAYO03 at the old resume spot %s (%s, row %d)" % (OLD_RESUME[:3], q, f.screen()))
+        v = row_of(map_rows(r), GLADE_KEY)
+        if not check(v in POOL, "the MAYO03 load bound the glade to pool row %s" % v):
+            return finish(r, "old_card")
+        check(counter(r, "content.map.entrance_applied") >= 1, "the glade's door was applied")
+        door_in_place(r, "on MAYO03", target=v, target_exit=0)
+        r.shot("old_card_host")
+        if walk_in(r, "through the glade's door", target=v):
+            g.advance(20)
+            p, sp = f.pos(TAMER), glade_spec(a)["spawn"]
+            check(p is not None and (p[0], p[2]) == (sp[0], sp[2]), "arrived at the glade's arrival %s (%s)"
+                  % ((sp[0], sp[2]), p))
+            r.shot("old_card_glade")
+            check(f.gstate() == 0, "the field plays (game state %d)" % f.gstate())
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "old_card")
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
-         "vanished": vanished, "save_here": save_here, "save_missing": save_missing}
+         "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card}
 
 
 def main():

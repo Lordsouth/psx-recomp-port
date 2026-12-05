@@ -54,8 +54,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE, FEATURE = "dw.newmaps.factory", "factory"
 ROWS = (240, 241, 242, 243)
 NAMES = ("AFAC1", "AFAC2", "AFAC3", "AFAC4")
-SCRIPTS = (227, 228, 229, 230)        # ids getScript serves from MMM.DAT (dw_newmaps_scripts.inc); 231 is the glade's
-from gen_newmap import SCRIPT as GLADE_SCRIPT, SCRIPT_SECTOR as GLADE_SECTOR  # noqa: E402
+SCRIPTS = (227, 228, 229, 230)        # ids getScript serves from MMM.DAT (dw_newmaps_scripts.inc)
+MMM_END = 1015                        # the factory's MMM.DAT sectors end before it (the glade's script was there; the
+                                      # market starts at 1016, gen_market.py)
+MH_AT = 0x6084                        # MAPHEAD: the factory's sections start where the glade's patched section ended
+                                      # (0x6070 + 20 B) when the glade was a disc patch; kept, so the manifest is unchanged
 MMM_LBA, MMM_SECTORS = 148668, 13500  # docs/GAME.md 2.3
 MAP_ENTRIES = 0x801292D4
 FILE_OFFSET_TABLE = 0x8011FE1C
@@ -816,7 +819,7 @@ def main():
         assert name not in table and name not in files, "%s is already a file name on the disc" % name
     assert files["MMM.DAT"] == (MMM_LBA, MMM_SECTORS * 2048)
     used = lay[-1][1] + sectors(lay[-1][2])
-    assert used <= GLADE_SECTOR, "the factory's MMM.DAT sectors run into the glade's script at sector %d" % GLADE_SECTOR
+    assert used <= MMM_END, "the factory's MMM.DAT sectors run past sector %d" % MMM_END
     for s in range(used):
         assert not any(sector(f, MMM_LBA + s)), "MMM.DAT sector %d is not zero" % s
     # rows
@@ -829,14 +832,11 @@ def main():
     dgs = lay[8:]
     for k in range(4):
         assert dgs[k][0] == NAMES[k] + ".DG" and len(dgs[k][2]) <= 0x4000
-    # MAPHEAD: the factory's sections start where the glade's ends (its manifest), rounded up to even
-    gdir = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0")
-    gm = tomllib.load(open(os.path.join(gdir, "manifest.toml"), "rb"))
+    # MAPHEAD: the factory's sections from MH_AT
+    gm = tomllib.load(open(os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "manifest.toml"),
+                           "rb"))
     mh, mh_base = rd("MAPHEAD.SCN"), files["MAPHEAD.SCN"][0] * 2048
-    gsec = next(p for p in gm["patch"] if p["feature"] == "glade" and p["target"] == "disc_user"
-                and p["replace"].startswith("fb 00"))
-    mh_at = gsec["offset"] - mh_base + len(bytes.fromhex(gsec["replace"]))
-    mh_at += mh_at & 1
+    mh_at = MH_AT
     placed = mh_sections(mh_at)
     sections = b"".join(b for _, b in placed)
     assert len(sections) <= MH_BUDGET and mh_at + len(sections) <= MH_BUFFER, "the sections must fit the MAPHEAD tail"
@@ -949,9 +949,6 @@ def main():
     inc = "".join('{"%s", %d, %d},\n' % (name, MMM_LBA + s, len(blob)) for name, s, blob in lay if not name.endswith(".DG"))
     scripts_inc = "".join("{%d, %d, %d},\n" % (sid, MMM_LBA + s, sectors(blob) * 2048)
                           for sid, (_, s, blob) in zip(SCRIPTS, dgs))
-    # the glade's boss script, id 231 (gen_newmap.py wrote it; the table is one list for both maps)
-    scripts_inc += "{%d, %d, %d},\n" % (GLADE_SCRIPT, MMM_LBA + GLADE_SECTOR, sectors(
-        open(os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "assets", "glade.dg"), "rb").read()) * 2048)
     inc_path, man_path = os.path.join(ROOT, "dw_newmaps_files.inc"), os.path.join(pkg, "manifest.toml")
     scripts_path = os.path.join(ROOT, "dw_newmaps_scripts.inc")
     old = open(man_path, encoding="utf-8").read().replace("\r\n", "\n") if os.path.exists(man_path) else ""

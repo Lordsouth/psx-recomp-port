@@ -3234,11 +3234,8 @@ class Maps(unittest.TestCase):
 class MapScript(unittest.TestCase):
     """The map script compiler (docs/CONTENT.md, "Map scripts"): `content_check script <folder>` prints the bytes of
     <folder>/script.txt as hex, or the error with its line."""
-    GLADE = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "assets", "glade.dg")
-    HAUL = ("off__chip", "def__chip", "brain_chip", "quick_chip", "hp_chip", "mp_chip", "sup_recovery", "sup_restore")
-    GLADE_SCRIPT = ('# the Hidden Glade\nsection arrival\nend\n\nsection talk 5\n'
-                    'say "So you found my glade." "Show me your strength!"\nbattle\n'
-                    'reward flag 630 items ' + ", ".join("stock:item/%s 5" % k for k in HAUL) + ' money 60000\nend\n')
+    # the Hidden Glade's folder (docs/CONTENT.md, "Maps"), written by tools/gen_newmap.py
+    GLADE = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "glade-pack", "maps", "glade")
 
     def compile(self, text):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3255,9 +3252,20 @@ class MapScript(unittest.TestCase):
         code, out, _ = self.compile(text)
         self.assertEqual((code, out), (1, ["script.txt:" + expect]), text)
 
-    @unittest.skipUnless(os.path.isfile(GLADE), "the shipped glade.dg is not at %s" % GLADE)
-    def test_glade_script_is_byte_equal_to_the_shipped_one(self):
-        self.assertEqual(self.bytes_of(self.GLADE_SCRIPT).rstrip(b"\x00"), raw(self.GLADE).rstrip(b"\x00"))
+    def test_glade_script_is_the_generators_boss_script(self):
+        """The shipped glade folder's script.txt compiles byte for byte to gen_newmap.boss_script (what the old package
+        served as glade.dg), its paid boxes naming the items as the compiler does (content_stock_names.inc). Never
+        skipped: a missing folder fails."""
+        self.assertTrue(os.path.isfile(os.path.join(self.GLADE, "script.txt")), "no glade script.txt in %s" % self.GLADE)
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_newmap as G
+        table = read(os.path.join(ROOT, "content", "content_stock_names.inc")).split("STOCK_ITEMS[128] = {")[1]
+        items = re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M)
+        self.assertEqual(len(items), 128)
+        code, out, _ = run(CHECK, "script", self.GLADE)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(bytes.fromhex(out[0]).rstrip(b"\x00"),
+                         G.boss_script([items[i] for i, _, _ in G.HAUL]).rstrip(b"\x00"))
 
     def test_warp_compiles_to_4b_and_lists_the_key(self):
         code, out, _ = self.compile("section arrival\nwarp stock:map/MAYO03 0\nend\n")

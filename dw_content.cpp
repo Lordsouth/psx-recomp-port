@@ -986,12 +986,15 @@ void content_activate() {
         char path[1024] = {0};
         psx_mod_current_resource_path("packs", path, sizeof path);
         ContentReport rep;
-        /* The generated pack folders, each hashed after the packs: the 1.5 Digimon toggle's (content/dw15_prepare.cpp
-         * fills it at Play), when that feature is in the committed plan. */
+        /* The pack folders launcher toggles carry, each hashed after the packs, when their feature is in the committed
+         * plan: the 1.5 Digimon toggle's (content/dw15_prepare.cpp fills it at Play) and the Hidden Glade's, the map
+         * folder dw.glade inside the dw.newmaps package (tools/gen_newmap.py). */
         std::vector<std::string> extras;
         char generated[1024] = {0};
         if (psx_mod_resource_path("dw.dw15digimon", "dw15-digimon", "generated", generated, sizeof generated))
             extras.push_back(generated);
+        char glade[1024] = {0};
+        if (psx_mod_resource_path("dw.newmaps", "glade", "pack", glade, sizeof glade)) extras.push_back(glade);
         content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep, extras);
         rep.stock_source = source;  /* after the load, which starts the report afresh */
         std::string edges;
@@ -1845,8 +1848,8 @@ int content_command(const char* args, char* reply, int cap) {
  *   - roster on: dw_roster_saves.c's hook calls content_save_remap, then hashes the payload; save_entry stands aside.
  *     The map fields are outside the roster's covered() ranges, so its hash holds whatever touches them after it;
  *   - roster off: save_entry runs content_save_remap;
- *   - dw_newmaps.c's hooks (the glade, the factory, the market) run only with their features on and act only on their
- *     fixed rows (239, 240-246, 250, 251) and those rows' hosts. A row a package patches is reserved, never a pool row
+ *   - dw_newmaps.c's hooks (the factory, the market; the glade is a map folder now, its saves this remap's) run only
+ *     with their features on and act only on their fixed rows (240-246, 250, 251) and those rows' hosts. A row a package patches is reserved, never a pool row
  *     (content_maps_fill), so the two remaps never move the same screen byte. On a shared host the only bytes both
  *     may write are its exits: an entrance on the exact slot a package adds (GIAS09 slot 1, GCAN07 slot 2, ROOM07
  *     slot 1: content_registry.cpp's shipped spots) is refused, other slots of those hosts are not, and each remap
