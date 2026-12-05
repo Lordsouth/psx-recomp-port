@@ -19,11 +19,19 @@ names Native Forest by the entrance, as before, and loads with the glade on or o
 on puts you back in the glade where you stood while it is ticked. Glade save states from before this change (save
 states made with Hidden Glade ticked) are refused, because the glade's mod settings changed.
 
+**Changed: the Abandoned Factory is now a map folder.** The factory is the second map built that way (`dw.factory`,
+inside its package), loaded while **Abandoned Factory** is ticked, instead of files and patches on the disc. It plays
+the same: the same gate on Gear Savanna, the same four screens, guardians, boss and one-time reward. Memory cards are
+not affected: a card saved in the factory still names the gate on Gear Savanna and loads with the factory on or off,
+and a guardian you beat stays beaten; a card saved in the factory from now on puts you back in the factory where you
+stood while it is ticked. Factory save states from before this change (save states made with Abandoned
+Factory ticked) are refused, because the factory's mod settings changed.
+
 **New: content packs can add maps (the first step).** A pack's `maps/<name>/` folder (a built `screen.map` and
 `screen.tfs`, a `map.toml` and a `script.txt`) now makes a screen the game plays: a door added to a stock screen leads
 there, its exits lead on, and a small script language gives it a line of talk, a fight, a one-time reward and warps. A
-pack screen borrows one of the map table's empty rows while the game needs it (with the Abandoned Factory and the Black
-Market on, two are free); a screen past that is a loud error, and the door or warp leading there does nothing while the
+pack screen borrows one of the map table's empty rows while the game needs it (with the Black Market on, six are free,
+and the Abandoned Factory's screens borrow from them too); a screen past that is a loud error, and the door or warp leading there does nothing while the
 rest of the screen plays. A memory card never names a pack screen, so it loads with the pack or without it; the content
 record beside the card keeps where you stood on one (record format 6, a new `map` line). An older port refuses a whole
 record that holds a map line. `docs/CONTENT.md` has the folder format ("Maps").

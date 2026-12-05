@@ -1,7 +1,7 @@
-/* dw.newmaps.factory, dw.newmaps.market -- no memory card ever names a new map.
+/* dw.newmaps.market -- no memory card ever names a new map.
  *
- * (The Hidden Glade, once a row here too, is a map folder now: dw.content binds and saves it, content/content_maps.h
- * and content/content_saves.h.)
+ * (The Hidden Glade and the Abandoned Factory, once rows here too, are map folders now: dw.content binds and saves
+ * them, content/content_maps.h and content/content_saves.h.)
  *
  * A save is a screen, an exit and a position. With this mod off, the new rows are empty
  * and a card naming one does not load, and a save made next door can name it too:
@@ -41,7 +41,6 @@
  * stock exit a card names instead (a new exit has no spawn on the stock map). The generators assert their own row against this table. */
 typedef struct { const char* plugin; uint8_t first_row, last_row, host_row, host_exit, stock_exit; } DwMap;
 static const DwMap k_maps[] = {
-    {"dw.newmaps.factory", 240, 243, 78, 1, 0},
     {"dw.newmaps.market",  244, 246, 42, 2, 0},     /* the hideout, behind GCAN07's rock fall */
     {"dw.newmaps.market",  250, 250, 42, 2, 0},     /* its boss chamber */
     {"dw.newmaps.market",  251, 251, 217, 1, 0},    /* the back room, through ROOM07's door */
@@ -55,7 +54,7 @@ static const DwMap k_maps[] = {
 #define POOP_FREE   0x00FFFFFFu     /* what an eaten pile and the save default hold */
 
 /* Slot 1 of the new map's own warp table says where a save resumes. No collision
- * cell is 111, so it never fires as a warp. gen_factory.py and gen_market.py write it. */
+ * cell is 111, so it never fires as a warp. gen_market.py writes it. */
 static int32_t resume(uint32_t table) { return (int16_t)psx_mod_read_half(DW_MAP_WARPS + table * 20 + 2); }
 
 static int8_t tile_x(int32_t x) { return (int8_t)(x / 100 + 50 - (x < 0)); }   /* getModelTile */
@@ -110,8 +109,7 @@ static void remap(const DwMap* m, struct CPUState* cpu) {
         psx_mod_write_byte(PREV_EXIT, m->stock_exit);
 }
 
-/* A hook takes no argument and a plugin id holds one hook per address, so each map has its own entry. */
-static void dw_newmaps_factory_pre_checksum(struct CPUState* cpu, uint32_t address) { (void)address; remap(&k_maps[0], cpu); }
+/* A hook takes no argument and a plugin id holds one hook per address, so each map package has its own callback. */
 static void dw_newmaps_market_pre_checksum(struct CPUState* cpu, uint32_t address) {
     (void)address;
     for (size_t i = 0; i < sizeof k_maps / sizeof k_maps[0]; i++)   /* the market's entries; remap acts on its own rows */
@@ -129,7 +127,7 @@ static void dw_newmaps_market_pre_checksum(struct CPUState* cpu, uint32_t addres
  * Only one feature may claim a plugin id, so each map package that serves files has its own
  * id; list it in DW_FILE_PLUGINS. */
 #define DW_LOOKUP_FILE_TABLE 0x800A31F8u
-static const char* const DW_FILE_PLUGINS[] = { "dw.newmaps.factory", "dw.newmaps.market" };
+static const char* const DW_FILE_PLUGINS[] = { "dw.newmaps.market" };
 
 static int dw_newmaps_lookup(struct CPUState* cpu, uint32_t address) {
     char buf[65];
@@ -188,8 +186,6 @@ static int dw_newmaps_get_script(struct CPUState* cpu, uint32_t address) {
 PSX_MOD_CONSTRUCTOR(dw_newmaps_register) {
     for (uint32_t i = 0; i < sizeof DW_FILE_PLUGINS / sizeof *DW_FILE_PLUGINS; i++)
         psx_mod_register_function_filter_plugin(DW_FILE_PLUGINS[i], DW_LOOKUP_FILE_TABLE, dw_newmaps_lookup);
-    psx_mod_register_function_filter_plugin("dw.newmaps.factory", DW_GET_SCRIPT, dw_newmaps_get_script);
     psx_mod_register_function_filter_plugin("dw.newmaps.market", DW_GET_SCRIPT, dw_newmaps_get_script);
-    psx_mod_register_function_entry_plugin(k_maps[0].plugin, DW_CHECKSUM, dw_newmaps_factory_pre_checksum);
-    psx_mod_register_function_entry_plugin(k_maps[1].plugin, DW_CHECKSUM, dw_newmaps_market_pre_checksum);
+    psx_mod_register_function_entry_plugin("dw.newmaps.market", DW_CHECKSUM, dw_newmaps_market_pre_checksum);
 }

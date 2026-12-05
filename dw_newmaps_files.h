@@ -1,5 +1,6 @@
 /* dw.newmaps: new map files live in the unused MMM.DAT area under names the game's own
- * file table does not hold. dw_newmaps_files.inc lists them; tools/gen_factory.py writes it. */
+ * file table does not hold. dw_market_files.inc lists them (tools/gen_market.py); dw_newmaps_files.inc, which
+ * tools/gen_factory.py writes, is empty since the factory is the map folder dw.factory. */
 #ifndef DW_NEWMAPS_FILES_H
 #define DW_NEWMAPS_FILES_H
 #include <stdint.h>

@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Does the Abandoned Factory (tools/gen_factory.py) play as four connected screens?
+"""Does the Abandoned Factory, the folder dw.factory (tools/gen_factory.py, docs/CONTENT.md "Maps") the `factory`
+feature loads as a pack, play as four connected screens?
+
+Each screen plays on whichever pool row dw.content binds it to (content/content_maps.h): the GIAS09 load binds AFAC1
+(its door), a served screen binds the screens its exits name, and a direct warp binds its target first (`content map
+bind`). Every mode reads a screen's row from `content map rows` when it needs it, never a fixed one.
 
     walk   fresh sandbox card: warp to the Gear Savanna host and walk east through the new gate. On each of
-           AFAC1..AFAC4: the row is CURRENT_SCREEN, the game runs on that screen's served MAP and TFS (the
-           files at the LBA and of the size its dw_newmaps_files.inc rows give), the tamer arrived at spawn 0; walk
+           AFAC1..AFAC4: its pool row is CURRENT_SCREEN (bound by the screen before's exit), the game runs on the
+           folder's screen.map and screen.tfs (memory and VRAM), the tamer arrived at spawn 0; walk
            to the screen's three floor spots, then take the forward strip (on the production floors through the
            gap). From AFAC4 walk back through every screen to the host, landing at each previous screen's spawn 2
            and at the host's return spawn.
@@ -11,13 +16,18 @@
            guardians' triggers first, so the way through the gaps is open.
     saves  fresh sandbox card, Save Anywhere on: walk in and save on AFAC1, save on AFAC2..AFAC4, then walk out to the
            host and save there. Every card names the host, the stock exit and the gate's return spawn, and no card
-           names a row 240-243. The card saved inside is kept as factory-inside.
-    off    the factory OFF, on the stock game: Continue from factory-inside loads the host and the player walks.
+           names a pool row. The card saved inside is kept as factory-inside.
+    off    the factory OFF, on the stock game: Continue from factory-inside loads the host (no pool row holds a
+           factory screen) and the player walks.
+    old_card  a card saved inside the factory by the old DLL package (made from the seed by its rule, dw_newmaps.c
+           move_save_to_host: GIAS09 exit 0 at the gate's spawn) with AFAC2's guardian beaten (trigger 627): CONTINUE
+           lands there with 627 set, the GIAS09 load binds AFAC1 and its door takes the tamer in, and on AFAC2 the
+           guardian is absent while its four regulars stand.
     fights fresh sandbox card, HP poked as verify_newmap.py fight does. models_loaded: on AFAC1..AFAC3 every record
            is on the map with its model loaded. no_worker_fights: every fight's enemies are exactly its group, never a
            worker. AFAC2's first regular pair: standing by it starts nothing, confirm starts a 2-enemy fight you can
-           run from; won (bits paid, both leave), back after walking out and in; fled (AFAC1's spawn 2); lost (row
-           205 or 218). Each guardian: holding toward the forward strip for 10 s never reaches it; fled (the screen
+           run from; won (bits paid, both leave), back after walking out and in; fled (AFAC1's spawn 2, pstat 0xFA
+           0: AFAC1's script has no fight, so the port's stale-0xFA clear does it); lost (row 205 or 218). Each guardian: holding toward the forward strip for 10 s never reaches it; fled (the screen
            before's spawn 2, pstat 0xFA 0: flee_clears_predefined); lost; won (its trigger set, it runs off), then
            through the gap to the next screen and back: it stays away and the gap is open. AFAC3's second pair: won.
     boss   fresh sandbox card, HP poked. Machinedramon on AFAC4: standing by it starts nothing, confirm opens its
@@ -35,6 +45,7 @@
     py -3.12 -I tools/verify_factory.py walk --seed <card dir> [--port N] [--wide]
     py -3.12 -I tools/verify_factory.py saves --seed <card dir> [--port N]
     py -3.12 -I tools/verify_factory.py off [--port N]
+    py -3.12 -I tools/verify_factory.py old_card --seed <card dir> [--port N]
     py -3.12 -I tools/verify_factory.py fights --seed <card dir> [--port N] [--wide]
     py -3.12 -I tools/verify_factory.py boss --seed <card dir> [--port N] [--wide]
     py -3.12 -I tools/verify_factory.py measure --tier guardian|boss --seed <card dir> [--stats ...] [--heal N]
@@ -45,19 +56,18 @@ guest-memory reads (and at 21:9 the screenshot's edges against our own backdrop)
 import argparse
 import json
 import os
-import re
 import shutil
 import sys
 import time
-import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
 from dwgame import kept_state  # noqa: E402
 from field_drive import Field, TAMER, RIGHT, LEFT, IS_SCRIPT_PAUSED, PREVIOUS_SCREEN, PARTNER_LIVES, BATTLE  # noqa: E402
-from gen_factory import REWARD_NAMES, paid_lines  # noqa: E402
+from gen_factory import FOLDER, HOST, PACK_ID, REWARD_NAMES, paid_lines  # noqa: E402
 from newmap_engine import dialog_text, tile_of  # noqa: E402
 from verify_evoguide import named  # noqa: E402
+from verify_maps import old_dll_card  # noqa: E402
 
 PACKAGE, FEATURE = "dw.newmaps.factory", "factory"
 STATE = ('format_version = 2\n\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n'
@@ -70,6 +80,7 @@ WIDE = ('\n[[package]]\nid = "psx.enhancement.widescreen"\nversion = "1.0.0"\n\n
 GLADE = ('\n[[package]]\nid = "dw.newmaps"\nversion = "1.0.0"\n\n'
          '[[feature]]\npackage_id = "dw.newmaps"\nid = "glade"\nenabled = true\n')
 MAP_SCRIPT_BUFFER = 0x801B9ED8       # the screen's DG script, 0x4000 B (docs/GAME.md 4.1)
+POOL = list(range(239, 247)) + [250, 251, 252]    # the rows a pack screen binds (content/content_maps.h)
 
 
 class Stop(Exception):
@@ -79,7 +90,7 @@ class Stop(Exception):
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("walk", "saves", "off", "fights", "boss", "measure"))
+    ap.add_argument("mode", choices=("walk", "saves", "off", "old_card", "fights", "boss", "measure"))
     ap.add_argument("--wide", action="store_true", help="at 21:9, with each screen's edges checked")
     ap.add_argument("--with-glade", action="store_true", help="the Hidden Glade ticked too")
     ap.add_argument("--tier", choices=("guardian", "boss"), default="boss", help="measure: which fight")
@@ -103,6 +114,7 @@ def _run(a):
     host, screens = spec["host"], spec["screens"]
     src = os.path.join(root, "mods", "preloaded", "packages", PACKAGE, "1.0.0")
     pkg = os.path.join(a.build, "mods", "bundled", PACKAGE, "1.0.0")
+    maps = lambda i: os.path.join(src, FOLDER, "maps", screens[i]["name"].lower())     # screen i's folder
     fails = []
     tags = "".join(" --" + t.replace("_", "-") for t in ("wide", "with_glade") if getattr(a, t))
 
@@ -116,18 +128,21 @@ def _run(a):
     staged = os.path.exists(os.path.join(pkg, "manifest.toml"))
     check(staged, "the factory package is staged in %s" % pkg)
     if staged:                                         # the exe serves the staged copy: test what was generated
-        for name in ["manifest.toml"] + [os.path.join("assets", n) for n in os.listdir(os.path.join(src, "assets"))]:
+        names = ["manifest.toml"] + [os.path.relpath(os.path.join(d, n), src) for d, _, ns in
+                                     os.walk(os.path.join(src, FOLDER)) for n in ns]
+        for name in names:
             if not os.path.exists(os.path.join(pkg, name)) or \
                     open(os.path.join(src, name), "rb").read() != open(os.path.join(pkg, name), "rb").read():
                 print("%s in %s is stale: rebuild to stage what gen_factory.py wrote" % (name, pkg), file=sys.stderr)
                 return 2
-    inc = {(n, ext): (int(lba), int(size)) for n, ext, lba, size in
-           re.findall(r'\{"(\w+)\.(MAP|TFS)", (\d+), (\d+)\}', open(os.path.join(root, "dw_newmaps_files.inc")).read())}
-    overlays = {o["file"]: o["offset"] for o in tomllib.load(open(os.path.join(src, "manifest.toml"), "rb"))["overlay"]} \
-        if os.path.exists(os.path.join(src, "manifest.toml")) else {}
     shutil.rmtree(cards, ignore_errors=True)
+    guard = next(r for r in screens[1]["cast"] if r["role"] == "guardian")
     if a.mode == "off":                                # a copy of the card the last inside save left
         shutil.copytree(os.path.join(out, "cards_factory-inside"), cards)
+    elif a.mode == "old_card":                         # the old package's save inside, AFAC2's guardian beaten
+        tiles = old_dll_card(a.seed, cards, host["row"], HOST["spawn"], triggers=(guard["trigger"],))
+        print("MEASURE the old card: map %d exit 0 at %s, tiles %s, trigger %d set"
+              % (host["row"], HOST["spawn"][:3], tiles, guard["trigger"]), flush=True)
     else:
         os.makedirs(card_dir)
         for name in ("card1.mcd", "card2.mcd"):
@@ -154,20 +169,44 @@ def _run(a):
     screen, pos, near, go, wait_for = f.screen, f.pos, f.near, f.go, f.wait_for
     vec = {}
 
+    def rows():
+        """`content map rows`: {row: key, or "free" / "reserved"}."""
+        reply = named(g, "mod_cmd", name="content", args="map rows")["reply"]
+        return {int(w[1]): w[2] for w in (l.split() for l in reply.splitlines()) if len(w) >= 3 and w[0] == "row"}
+
+    def bound(i):
+        """The row screen i (None: the host) is on now, None when it has none. Never cached: a row the game no longer
+        holds is freed at the next map load."""
+        if i is None:
+            return host["row"]
+        return next((v for v, k in rows().items() if k == screens[i]["key"]), None)
+
+    def row(i):
+        """Screen i's pool row for a direct warp, bound now (`content map bind`) if it has none."""
+        if bound(i) is None:
+            named(g, "mod_cmd", name="content", args="map bind " + screens[i]["key"])
+            wait_for(lambda: bound(i) is not None, 30)
+        v = bound(i)
+        check(v in POOL and g.map_record(v)["file"] == "PK%d" % v, "%s is bound to pool row %s" % (screens[i]["key"], v))
+        return v
+
+    def report():
+        rep, at = "", 0
+        while True:                                     # the content report, page by page
+            part = named(g, "mod_cmd", name="content", args="report %d" % at)["reply"]
+            if not part:
+                return rep
+            rep, at = rep + part, at + len(part)
+
     def arrived(row, at, what):
         ok = wait_for(lambda: screen() == row and g.tamer_state == 0, 120)   # 21:9 runs at about a third of speed here
         g.advance(20)
         p = pos(TAMER)
-        check(ok and p is not None and (p[0], p[2]) == (at[0], at[2]), "%s: on map %d at %s (now %s)" % (what, row, at, p))
+        check(ok and p is not None and (p[0], p[2]) == (at[0], at[2]), "%s: on map %s at %s (now %s)" % (what, row, at, p))
 
-    def files(sc):
-        """The game runs on this screen's served files: the .inc rows match the package, and memory holds them."""
-        for ext in ("MAP", "TFS"):
-            name = "assets/%s.%s" % (sc["name"].lower(), ext.lower())
-            lba, size = inc.get((sc["name"], ext), (None, None))
-            check(lba is not None and overlays.get(name) == lba * 2048 and os.path.getsize(os.path.join(src, name)) == size,
-                  "%s.%s is served from LBA %s, %s bytes, as the package lays it out" % (sc["name"], ext, lba, size))
-        f.loaded_files(sc, os.path.join(src, "assets"), sc["name"].lower())   # the staged copy is checked equal
+    def files(i):
+        """The game runs on screen i's folder files (screen.map, screen.tfs; the staged copy is checked equal)."""
+        f.loaded_files(screens[i], maps(i), "screen")
 
     def align(x):
         """The gap passes the tamer's centre in its middle column only (docs/GAME.md 3.9): line up on it by taps."""
@@ -182,24 +221,31 @@ def _run(a):
             time.sleep(0.1)
         check(col() == tile_of(x, 0)[0], "lined up on the gap's middle column, x %d (at %s)" % (x, pos(TAMER)))
 
-    def leave(target, row_to, what):
+    def leave(target, to, what):
+        """Walk onto the strip at `target`, to screen `to` (None: the host). The screen it leaves bound `to` already: a
+        served screen binds the screens its exits name."""
+        row_to = bound(to)
+        check(row_to is not None, "%s: %s is bound to row %s before the walk"
+              % (what, "the host" if to is None else screens[to]["key"], row_to))
         ok = go(tuple(target), lambda: screen() == row_to or g.tamer_state == 5, vec=vec)
-        check(ok and wait_for(lambda: screen() == row_to and g.tamer_state == 0, 120), "%s: walked onto map %d" % (what, row_to))
+        check(ok and wait_for(lambda: screen() == row_to and g.tamer_state == 0, 120),
+              "%s: walked onto map %s" % (what, row_to))
 
     def walk_in():
-        """From the host's spawn, straight east through the gate onto AFAC1."""
+        """From the host's spawn, straight east through the gate onto AFAC1, which the host's load bound (its door)."""
+        v = bound(0)
+        check(v in POOL, "the %s load bound %s to pool row %s" % (host["file"], screens[0]["key"], v))
         f.pad(RIGHT)                                   # straight east: the walker's calibration would take the gate
-        ok = wait_for(lambda: screen() == screens[0]["row"] or g.tamer_state == 5, 10)
+        ok = wait_for(lambda: screen() == v or g.tamer_state == 5, 10)
         f.pad(0)
         check(ok, "walked east through the new gate on %s" % host["file"])
 
     def save(what):
         """Save Anywhere here; the card must name the host, the stock exit and the return spawn, and no factory row."""
         def judge(s0, main_state, at):
-            names_factory = any(240 <= s0[i] <= 243 for i in (0x49A, 0x49B)) or \
-                any(240 <= s0[i] <= 243 for i in range(0x24, 0x24 + 0x190, 4))
-            check(main_state == 1 and s0[0x49A] == host["row"] and s0[0x49C] == host["save_exit"] and not names_factory,
-                  "%s: card names map %d exit %d (before: map %d exit %d), no factory row"
+            names_pool = any(s0[i] in POOL for i in (0x49A, 0x49B)) or any(s0[i] in POOL for i in range(0x24, 0x24 + 0x190, 4))
+            check(main_state == 1 and s0[0x49A] == host["row"] and s0[0x49C] == host["save_exit"] and not names_pool,
+                  "%s: card names map %d exit %d (before: map %d exit %d), no pool row"
                   % (what, s0[0x49A], s0[0x49C], s0[0x49B], s0[0x49D]))
             check(tuple(at) == tuple(host["spawn"][:3]), "%s: card position %s is the gate's return spawn" % (what, tuple(at)))
         f.save_here(card_dir, out, judge)
@@ -208,7 +254,7 @@ def _run(a):
         ok = wait_for(lambda: screen() == row and g.tamer_state == 0, 120)
         wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
         g.advance(120)                                 # the field menu takes input once the arrival has settled
-        check(ok, "on map %d, in control" % row)
+        check(ok, "on map %s, in control" % row)
 
     def saves():
         g.warp(host["row"], host["exit"])
@@ -216,25 +262,28 @@ def _run(a):
         walk_in()
         for i, sc in enumerate(screens):
             if i:
-                g.warp(sc["row"], 0)                   # the walk test covers the way through
-            settled_on(sc["row"])
+                g.warp(row(i), 0)                      # the walk test covers the way through
+            settled_on(bound(i))
             save("saved inside %s" % sc["name"])
-            check(screen() == sc["row"], "%s: play stays on map %d after the save" % (sc["name"], sc["row"]))
+            check(screen() == bound(i), "%s: play stays on map %s after the save" % (sc["name"], bound(i)))
         f.keep_card("factory-inside", cards, out)
-        g.warp(screens[0]["row"], 0)                   # out through AFAC1's strip: the live previous screen is a factory row
-        settled_on(screens[0]["row"])
+        g.warp(row(0), 0)                              # out through AFAC1's strip: the live previous screen is a factory row
+        settled_on(bound(0))
         vec.update(f.calibrate())
-        leave(screens[0]["strip_back"], host["row"], "%s, the strip back" % screens[0]["name"])
+        leave(screens[0]["strip_back"], None, "%s, the strip back" % screens[0]["name"])
         settled_on(host["row"])
         live = g.d.read(PREVIOUS_SCREEN, 1)[0]
-        check(live == screens[0]["row"], "next door, the live game names the factory: previous screen %d" % live)
+        check(live in POOL and live == bound(0), "next door, the live game names the factory: previous screen %d" % live)
         save("saved out at the host")
 
     def off():
         saved = json.load(open(os.path.join(out, "saved_pos_factory-inside.json")))
         p = pos(TAMER)
         shot("off")
-        check(g.map_record(screens[0]["row"])["file"] == "", "the factory is off: row %d is empty" % screens[0]["row"])
+        listed = rows()
+        held = [k for k in listed.values() if k.startswith(PACK_ID + ":")]
+        check(sorted(listed) == POOL and not held, "the factory is off: `content map rows` lists the pool %s and no row "
+              "holds a factory screen (%s)" % (sorted(listed), held))
         check(screen() == host["row"], "Continue lands on the stock map %d" % host["row"])
         check(p is not None and abs(p[0] - saved[0]) < 60 and abs(p[2] - saved[2]) < 60,
               "at the saved position %s (now %s)" % (saved, p))
@@ -243,8 +292,10 @@ def _run(a):
         check(screen() == host["row"] and f.gstate() == 0 and q is not None and q[0] != p[0],
               "the player walks, on the stock map (now %s)" % (q,))
         f0 = g.d.frame()
-        time.sleep(2)
-        check(g.d.frame() > f0 + 60, "game running")
+        time.sleep(5)                                  # a liveness check: a slow host runs well under 60 fps
+        f1 = g.d.frame()
+        check(f1 > f0 + 60, "game running (%d frames in 5 s, game state %d, tamer state %d)"
+              % (f1 - f0, f.gstate(), g.tamer_state))
 
     def members(i, role, group=0):
         return [r for r in screens[i]["cast"] if r["role"] == role and r["group"] == group]
@@ -261,11 +312,11 @@ def _run(a):
 
     def come_in(i):
         """Onto screen i from the screen before's forward strip, so a flee goes back to that screen's spawn 2."""
-        g.warp(screens[i - 1]["row"], 2)
-        settled_on(screens[i - 1]["row"])
-        leave(screens[i - 1]["strip_fwd"], screens[i]["row"], "%s, the forward strip" % screens[i - 1]["name"])
-        arrived(screens[i]["row"], screens[i]["spawn"][0], "%s, walking in" % screens[i]["name"])
-        settled_on(screens[i]["row"])
+        g.warp(row(i - 1), 2)
+        settled_on(bound(i - 1))
+        leave(screens[i - 1]["strip_fwd"], i, "%s, the forward strip" % screens[i - 1]["name"])
+        arrived(bound(i), screens[i]["spawn"][0], "%s, walking in" % screens[i]["name"])
+        settled_on(bound(i))
 
     def through_gap(i):
         sc = screens[i]
@@ -289,9 +340,9 @@ def _run(a):
     def back_at(i, what):
         """A flee from screen i lands on the screen before's spawn 2, with the predefined fight cleared."""
         sc = screens[i - 1]
-        f.flee(sc["row"], (sc["spawn"][2][0], sc["spawn"][2][2]))
+        f.flee(bound(i - 1), (sc["spawn"][2][0], sc["spawn"][2][2]))
         check(f.pstat(0xFA) == 0, "flee_clears_predefined: %s, pstat 0xFA reads %d on %s" % (what, f.pstat(0xFA), sc["name"]))
-        settled_on(sc["row"])
+        settled_on(bound(i - 1))
 
     def worker_confirm(i):
         """Up to a worker and press confirm: its line shows, or nothing happens (autotalk 2); the game neither hangs
@@ -306,16 +357,16 @@ def _run(a):
             if f.gstate() != 0 or f.i32(IS_SCRIPT_PAUSED) == 1:
                 break
             g.route("4:cross,20:none")
-        check(f.gstate() == 0 and f.i32(IS_SCRIPT_PAUSED) == 1 and screen() == screens[i]["row"],
+        check(f.gstate() == 0 and f.i32(IS_SCRIPT_PAUSED) == 1 and screen() == bound(i),
               "worker_confirm: confirm at the %d (slot %d): no fight, play is back in control" % (w["species"], w["slot"]))
         p = pos(TAMER)
-        f.walk(max(vec, key=lambda d: vec[d][1]), 1)
+        f.walk(min(vec, key=lambda d: vec[d][1]), 1)  # south, away: the worker stands 300 north and may walk at us
         q = pos(TAMER)
         check(p is not None and q is not None and (p[0], p[2]) != (q[0], q[2]), "worker_confirm: the tamer walks on (%s to %s)" % (p, q))
 
     def lose(i):
         f.g.d.write_bytes(bytes([3]), PARTNER_LIVES)       # a loss costs a life; the last one would end in death
-        f.lose(screens[i]["row"])
+        f.lose(bound(i))
 
     def guardian(i):
         sc, r = screens[i], members(i, "guardian")[0]
@@ -327,29 +378,29 @@ def _run(a):
         time.sleep(10)
         f.pad(0)
         p = pos(TAMER)
-        check(screen() == sc["row"] and p[2] < r["at"][1], "%s: held toward the forward strip for 10 s, stopped by the "
+        check(screen() == bound(i) and p[2] < r["at"][1], "%s: held toward the forward strip for 10 s, stopped by the "
               "guardian at %s (at %s)" % (sc["name"], r["at"], p))
         talk(i, r)
         back_at(i, "the %s guardian" % sc["name"])
-        leave(screens[i - 1]["strip_fwd"], sc["row"], "%s, back to %s" % (screens[i - 1]["name"], sc["name"]))
-        settled_on(sc["row"])
+        leave(screens[i - 1]["strip_fwd"], i, "%s, back to %s" % (screens[i - 1]["name"], sc["name"]))
+        settled_on(bound(i))
         talk(i, r)
         lose(i)
         come_in(i)
         check(not f.trigger(r["trigger"]), "%s: trigger %d still clear before the win" % (sc["name"], r["trigger"]))
         talk(i, r)
-        f.win_group([r["slot"]], r["bits"], sc["row"])
+        f.win_group([r["slot"]], r["bits"], bound(i))
         check(f.trigger(r["trigger"]), "%s: the win set trigger %d" % (sc["name"], r["trigger"]))
         through_gap(i)
-        leave(sc["strip_fwd"], screens[i + 1]["row"], "%s, the forward strip" % sc["name"])
-        arrived(screens[i + 1]["row"], screens[i + 1]["spawn"][0], "%s, walking in" % screens[i + 1]["name"])
+        leave(sc["strip_fwd"], i + 1, "%s, the forward strip" % sc["name"])
+        arrived(bound(i + 1), screens[i + 1]["spawn"][0], "%s, walking in" % screens[i + 1]["name"])
         if i + 1 < 3:
-            settled_on(screens[i + 1]["row"])
+            settled_on(bound(i + 1))
             models_loaded(i + 1)
-        settled_on(screens[i + 1]["row"])
-        leave(screens[i + 1]["strip_back"], sc["row"], "%s, the strip back" % screens[i + 1]["name"])
-        arrived(sc["row"], sc["spawn"][2], "%s, walking back" % sc["name"])
-        settled_on(sc["row"])
+        settled_on(bound(i + 1))
+        leave(screens[i + 1]["strip_back"], i, "%s, the strip back" % screens[i + 1]["name"])
+        arrived(bound(i), sc["spawn"][2], "%s, walking back" % sc["name"])
+        settled_on(bound(i))
         check(f.npc(r["slot"]) is None and f.model(r["species"]) is None,
               "%s: the beaten guardian stays away (slot %d %s, model k %s)"
               % (sc["name"], r["slot"], f.npc(r["slot"]), f.model(r["species"])))
@@ -363,13 +414,13 @@ def _run(a):
         g.route("6:cross,20:none")
         f0 = g.d.frame()
         time.sleep(2)
-        check(there and f.gstate() not in BATTLE and f.i32(IS_SCRIPT_PAUSED) == 1 and screen() == sc["row"] and g.d.frame() > f0 + 60
+        check(there and f.gstate() not in BATTLE and f.i32(IS_SCRIPT_PAUSED) == 1 and screen() == bound(i) and g.d.frame() > f0 + 60
               and f.npc(r["slot"]) is None, "%s: confirm where the beaten guardian stood (%s, at %s) starts nothing, "
               "play is in control" % (sc["name"], r["at"], p))
 
     def fights():
-        g.warp(screens[0]["row"], 0)
-        settled_on(screens[0]["row"])
+        g.warp(row(0), 0)
+        settled_on(bound(0))
         models_loaded(0)
         vec.update(f.calibrate())
         # AFAC2's first regular pair
@@ -377,36 +428,36 @@ def _run(a):
         models_loaded(1)
         pair = members(1, "regular", 1)
         talk(1, pair[0])
-        f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), screens[1]["row"])
-        leave(screens[1]["strip_back"], screens[0]["row"], "AFAC2, the strip back")
-        arrived(screens[0]["row"], screens[0]["spawn"][2], "AFAC1, walking back")
-        settled_on(screens[0]["row"])
-        leave(screens[0]["strip_fwd"], screens[1]["row"], "AFAC1, the forward strip")
-        settled_on(screens[1]["row"])
+        f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), bound(1))
+        leave(screens[1]["strip_back"], 0, "AFAC2, the strip back")
+        arrived(bound(0), screens[0]["spawn"][2], "AFAC1, walking back")
+        settled_on(bound(0))
+        leave(screens[0]["strip_fwd"], 1, "AFAC1, the forward strip")
+        settled_on(bound(1))
         for m in pair:
             n = f.npc(m["slot"])
             check(bool(n) and n["on_map"] == 1 and n["hp"] == m["hp"], "AFAC2: the pair is back after walking out and "
                   "in (slot %d: %s)" % (m["slot"], n))
         talk(1, pair[0])
         back_at(1, "AFAC2's pair")
-        leave(screens[0]["strip_fwd"], screens[1]["row"], "AFAC1, back to AFAC2")
-        settled_on(screens[1]["row"])
+        leave(screens[0]["strip_fwd"], 1, "AFAC1, back to AFAC2")
+        settled_on(bound(1))
         talk(1, pair[0])
         lose(1)
         guardian(1)
         # AFAC3: a two-enemy fight on the second floor too, then its guardian
         through_gap(1)
-        leave(screens[1]["strip_fwd"], screens[2]["row"], "AFAC2, the forward strip")
-        settled_on(screens[2]["row"])
+        leave(screens[1]["strip_fwd"], 2, "AFAC2, the forward strip")
+        settled_on(bound(2))
         pair = members(2, "regular", 2)
         talk(2, pair[0])
-        f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), screens[2]["row"])
+        f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), bound(2))
         guardian(2)
 
     def boss():
         sc, r, reward = screens[3], members(3, "boss")[0], spec["reward"]
-        g.warp(screens[0]["row"], 0)
-        settled_on(screens[0]["row"])
+        g.warp(row(0), 0)
+        settled_on(bound(0))
         vec.update(f.calibrate())
         come_in(3)
         models_loaded(3)
@@ -415,8 +466,8 @@ def _run(a):
               % (size, r["trigger"]))
         talk(3, r)                                     # standing starts nothing; confirm: its dialogue, it alone
         back_at(3, "the boss")                         # Run is offered
-        leave(screens[2]["strip_fwd"], sc["row"], "AFAC3, back to AFAC4")
-        settled_on(sc["row"])
+        leave(screens[2]["strip_fwd"], 3, "AFAC3, back to AFAC4")
+        settled_on(bound(3))
         talk(3, r)
         lose(3)
         fillers = [(t, 1) for t in range(128) if t not in reward][:size - 1]
@@ -429,7 +480,7 @@ def _run(a):
                 f.set_bag(bag)
             before = f.bag()
             talk(3, r)
-            f.win_group([r["slot"]], r["bits"], sc["row"])
+            f.win_group([r["slot"]], r["bits"], bound(3))
             return before, f.bag()
 
         before, after = win(fillers)                   # one free slot
@@ -453,31 +504,47 @@ def _run(a):
         r = members(i, a.tier)[0]
 
         def enter():
-            g.warp(screens[i]["row"], 0)
-            settled_on(screens[i]["row"])
+            g.warp(row(i), 0)
+            settled_on(bound(i))
             vec.update(f.calibrate())
             talk(i, r)
         f.measure(a.stats, a.heal, r["record"], r["slot"], (host["row"], host["exit"]), enter)
 
+    def old_card():
+        p = pos(TAMER)
+        check(screen() == host["row"] and p is not None and abs(p[0] - host["spawn"][0]) <= 100
+              and abs(p[2] - host["spawn"][2]) <= 100, "CONTINUE put the tamer on map %d at the gate's spawn %s (%s, map %d)"
+              % (host["row"], host["spawn"], p, screen()))
+        check(f.trigger(guard["trigger"]), "the card's trigger %d carried over" % guard["trigger"])
+        walk_in()
+        arrived(bound(0), screens[0]["spawn"][0], "%s, walking in" % screens[0]["name"])
+        check(bound(1) in POOL, "%s's exit bound %s to row %s" % (screens[0]["name"], screens[1]["key"], bound(1)))
+        g.warp(row(1), 0)
+        settled_on(bound(1))
+        shot("afac2")
+        check(f.npc(guard["slot"]) is None and f.model(guard["species"]) is None,
+              "%s: the guardian beaten under the old package is absent (slot %d %s, model k %s)"
+              % (screens[1]["name"], guard["slot"], f.npc(guard["slot"]), f.model(guard["species"])))
+        for r in members(1, "regular", 1) + members(1, "regular", 2):
+            n = f.npc(r["slot"])
+            check(bool(n) and n["on_map"] == 1 and n["type"] == r["species"], "%s: regular slot %d stands (%s)"
+                  % (screens[1]["name"], r["slot"], n))
+
     try:
         f.enter()
         g.settle(timeout_frames=1800)
-        if a.mode in ("saves", "off", "fights", "boss", "measure"):
+        if a.mode in ("saves", "off", "old_card", "fights", "boss", "measure"):
             try:
-                {"saves": saves, "off": off, "fights": fights, "boss": boss, "measure": measure}[a.mode]()
+                {"saves": saves, "off": off, "old_card": old_card, "fights": fights, "boss": boss,
+                 "measure": measure}[a.mode]()
             except Stop:
                 pass
             print("RESULT factory %s%s: %s" % (a.mode, tags, "FAIL %s" % fails if fails else "PASS"))
             return 1 if fails else 0
-        for sc in screens:
-            check(g.map_record(sc["row"])["file"] == sc["name"], "row %d holds %s (is %s enabled?)" % (sc["row"], sc["name"], PACKAGE))
+        rep = report()
+        check(all("  %s\n" % sc["key"] in rep for sc in screens),
+              "the content report lists the factory's four screens (is %s enabled?)" % PACKAGE)
         if a.with_glade:
-            rep, at = "", 0
-            while True:                                 # the content report, page by page
-                part = named(g, "mod_cmd", name="content", args="report %d" % at)["reply"]
-                if not part:
-                    break
-                rep, at = rep + part, at + len(part)
             check("  dw.glade:map/glade\n" in rep, "the content report lists the glade's map folder (is glade enabled?)")
         for r in (r for sc in screens for r in sc["cast"] if r["trigger"]):
             f.set_trigger(r["trigger"])                # the guardians beaten: the route through the gaps is open
@@ -485,8 +552,8 @@ def _run(a):
         arrived(host["row"], host["spawn"], "the gate's spawn on %s" % host["file"])
         walk_in()
         for i, sc in enumerate(screens):
-            arrived(sc["row"], sc["spawn"][0], "%s, walking in" % sc["name"])
-            files(sc)
+            arrived(bound(i), sc["spawn"][0], "%s, walking in" % sc["name"])
+            files(i)
             if a.wide:
                 g.advance(60)
                 f.slivers("wide_" + sc["name"], sc["backdrop"], sc["name"])
@@ -495,7 +562,7 @@ def _run(a):
             if not vec:                                # one camera for all four screens
                 vec.update(f.calibrate())
             for t in sc["walk"]:
-                check(go(tuple(t), lambda: near(*t), limit=60, vec=vec) and screen() == sc["row"],
+                check(go(tuple(t), lambda: near(*t), limit=60, vec=vec) and screen() == bound(i),
                       "%s: walked to %s (at %s)" % (sc["name"], t, pos(TAMER)))
             if i == 0 and not a.wide:
                 worker_confirm(0)
@@ -506,7 +573,7 @@ def _run(a):
                 align(sc["via"][0][0])
                 check(go(tuple(sc["via"][1]), lambda: near(*sc["via"][1]), limit=30, vec=vec),
                       "%s: through the gap to %s (at %s)" % (sc["name"], sc["via"][1], pos(TAMER)))
-            leave(sc["strip_fwd"], screens[i + 1]["row"], "%s, the forward strip" % sc["name"])
+            leave(sc["strip_fwd"], i + 1, "%s, the forward strip" % sc["name"])
         for i in range(3, -1, -1):                     # and all the way back
             sc = screens[i]
             for v in sc["via"][::-1]:
@@ -514,12 +581,11 @@ def _run(a):
             if sc["via"]:
                 check(near(*sc["via"][0]), "%s: back through the gap (at %s)" % (sc["name"], pos(TAMER)))
             go((sc["spawn"][0][0], sc["spawn"][0][2]), lambda: near(sc["spawn"][0][0], sc["spawn"][0][2]), limit=60, vec=vec)
-            row_to = screens[i - 1]["row"] if i else host["row"]
-            leave(sc["strip_back"], row_to, "%s, the strip back" % sc["name"])
+            leave(sc["strip_back"], i - 1 if i else None, "%s, the strip back" % sc["name"])
             if i:
-                arrived(row_to, screens[i - 1]["spawn"][2], "%s, walking back" % screens[i - 1]["name"])
+                arrived(bound(i - 1), screens[i - 1]["spawn"][2], "%s, walking back" % screens[i - 1]["name"])
             else:
-                arrived(row_to, host["spawn"], "out at the gate on %s" % host["file"])
+                arrived(host["row"], host["spawn"], "out at the gate on %s" % host["file"])
         shot("out")
     finally:
         g.shutdown()

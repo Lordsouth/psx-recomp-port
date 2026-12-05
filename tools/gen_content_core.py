@@ -209,19 +209,17 @@ HOOK_OWNER = {
     0x800FF7F8: ROSTER,  # dw_roster_flags.c setDigimonRaised
     0x800FF824: ROSTER,  # dw_roster_flags.c hasDigimonRaised
     0x800E2544: "dw.vanilla.evolution/native-evolution",  # dw_evolution.c
-    # createSavegameChecksum: an entry hook per map package, for the save remap (dw_newmaps.c k_maps), and the
-    # roster's (dw_roster_saves.c: a roster partner is saved as its stock stand-in)
-    0x80112D34: ("dw.newmaps.factory/factory", "dw.newmaps.market/market",
-                 ROSTER),  # createSavegameChecksum (entry)
+    # createSavegameChecksum: the market's entry hook, for its save remap (dw_newmaps.c k_maps), and the roster's
+    # (dw_roster_saves.c: a roster partner is saved as its stock stand-in)
+    0x80112D34: ("dw.newmaps.market/market", ROSTER),  # createSavegameChecksum (entry)
     0x80112D84: ROSTER,  # dw_roster_saves.c loadSavegame: the true roster partner back from the card
     0x800EB980: ROSTER,  # dw_roster_saves.c MemCardSync (exit): roster registrations back after the write
     0x8011341C: ROSTER,  # dw_roster_saves.c countRegisteredDigimon: roster registrations back in Versus
-    # lookupFileTable: a filter hook serving the new map names in dw_newmaps_files.inc (gen_factory.py) and
-    # dw_market_files.inc (gen_market.py)
-    0x800A31F8: ("dw.newmaps.factory/factory", "dw.newmaps.market/market"),  # dw_newmaps.c  lookupFileTable (filter)
-    # getScript: a filter hook serving the factory's and the market's script ids (dw_newmaps_scripts.inc, dw_market_scripts.inc),
-    # and the roster's filter rebuilding the cup lists of scripts 213/102 in the buffer (dw_roster.c, roster_cups.py)
-    0x80106218: ("dw.newmaps.factory/factory", "dw.newmaps.market/market",
+    # lookupFileTable: a filter hook serving the market's map names in dw_market_files.inc (gen_market.py)
+    0x800A31F8: "dw.newmaps.market/market",  # dw_newmaps.c  lookupFileTable (filter)
+    # getScript: a filter hook serving the market's script ids (dw_market_scripts.inc), and the roster's filter
+    # rebuilding the cup lists of scripts 213/102 in the buffer (dw_roster.c, roster_cups.py)
+    0x80106218: ("dw.newmaps.market/market",
                  "dw.vanilla.roster/roster", "dw.house/house"),  # dw_newmaps.c, dw_roster.c, dw_house.cpp  getScript (filter)
     0x800A8F38: ("dw.newmaps.market/market",  # dw_market.c  tickConditions (entry):
                  "dw.core/core"),                    # starts a bought evolution; dw_content.cpp:

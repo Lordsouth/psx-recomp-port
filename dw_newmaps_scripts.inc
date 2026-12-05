@@ -1,4 +1,1 @@
-{227, 149679, 2048},
-{228, 149680, 2048},
-{229, 149681, 2048},
-{230, 149682, 2048},
+/* none: the factory is the map folder dw.factory (tools/gen_factory.py) */

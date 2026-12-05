@@ -994,11 +994,13 @@ GLADE_KEY = "dw.glade:map/glade"
 OLD_RESUME = (1350, 0, 2350, 0)          # the old dw_newmaps.c's glade resume (its warp slot 1): MAYO03 exit 0, here
 
 
-def old_glade_card(seed, cards):
-    """The seed's card with slot 0 rewritten as the old dw.newmaps package wrote a save made in the glade
-    (dw_newmaps.c move_save_to_host before this change): MAYO03 exit 0, the tamer at the resume spot, the partner 200
-    on along its facing (0: +z), the waypoint tiles of that spot; previous screen MAYO03 exit 0 (it came in from MAYO03,
-    whose entrance exit 4 a card never names). Both payload copies, the checksum recomputed. No record beside it."""
+def old_dll_card(seed, cards, host, at, triggers=()):
+    """The seed's card with slot 0 rewritten as an old map DLL package wrote a save made on its screens (dw_newmaps.c
+    move_save_to_host before the map became a folder): `host` exit 0, the tamer at `at` (x, y, z, facing: the screen's
+    resume slot), the partner 200 on along that facing, the waypoint tiles of that spot; previous screen `host` exit 0
+    (its remap turned a previous screen on the map, or the host's new exit, into those). `triggers` set (the map's
+    progress, which the card's trigger area carries). Both payload copies, the checksum recomputed. No record beside it.
+    Returns the tiles."""
     from verify_roster_training import seed_cards
     from dw15_cards import BLOCK, PAYLOAD, checksum, saves
     if not seed_cards(seed, cards):
@@ -1007,15 +1009,18 @@ def old_glade_card(seed, cards):
     card = bytearray(open(path, "rb").read())
     block = next(b for s, b, _ in saves(bytes(card)) if s == 0)
     p = bytearray(card[block * BLOCK + PAYLOAD[0]:block * BLOCK + PAYLOAD[0] + 0xF00])
-    x, y, z, _ = OLD_RESUME
-    tx, ty = x // 100 + 50, 50 - z // 100 - 1                                   # getModelTile, x and z > 0
-    p[0x49A:0x49E] = bytes([HOST, HOST, 0, 0])                                   # screen, previous, exit, previous exit
+    x, y, z, rot = at
+    px, pz = (x, z + 200) if rot <= 0x200 or rot > 0xE00 else (x + 200, z) if rot <= 0x600 else         (x, z - 200) if rot <= 0xA00 else (x - 200, z)                         # tamer.c loadMapEntities
+    tx, ty = int(x / 100) + 50 - (x < 0), 50 - int(z / 100) - (z > 0)           # getModelTile (C truncation)
+    p[0x49A:0x49E] = bytes([host, host, 0, 0])                                   # screen, previous, exit, previous exit
     struct.pack_into("<3i", p, 0x04, x, y, z)
-    struct.pack_into("<3i", p, 0x14, x, y, z + 200)
+    struct.pack_into("<3i", p, 0x14, px, y, pz)
     p[0x4DA:0x4E1] = bytes([tx, ty, 0, 0, tx, ty, 0])
+    for t in triggers:
+        p[0x385 + t // 8] |= 1 << (t % 8)
     struct.pack_into("<I", p, 0x4FC, checksum(p))
-    for at in PAYLOAD:
-        card[block * BLOCK + at:block * BLOCK + at + 0xF00] = p
+    for o in PAYLOAD:
+        card[block * BLOCK + o:block * BLOCK + o + 0xF00] = p
     open(path, "wb").write(card)
     return tx, ty
 
@@ -1026,7 +1031,7 @@ def old_card(a):
     back position, to that row's arrival 0; the 12 cells), and walking north through it reaches the glade at its
     arrival. Nothing in mods/packs: dw.test's screen holds the same slot."""
     cards = os.path.join(a.build, "verify_content", "maps_old_card_cards")
-    tiles = old_glade_card(a.seed, cards)
+    tiles = old_dll_card(a.seed, cards, HOST, OLD_RESUME)
     print("MEASURE the old card: MAYO03 exit 0 at %s, tiles %s" % (OLD_RESUME[:3], tiles), flush=True)
     packs = os.path.join(a.build, "mods", "packs")
     if os.path.isdir(packs) and os.listdir(packs):
@@ -1237,7 +1242,7 @@ def flags(a):
 
 
 CAST_KEY, TESTER = "dw.test:map/cast", "dw.test:digimon/tester"
-AFAC = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "assets")
+AFAC = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "factory-pack", "maps", "afac2")
 GUARD_A = (-2000, 0, -2700)                    # AFAC2 record 0 (a Guardromon in the art, script id 5)
 KOROMON = 2
 MAP_DIGIMON_TABLE, ENTITY_TABLE = 0x8013CB50, 0x8012F344
@@ -1289,8 +1294,8 @@ def cast_pack(tmp):
                  + CAST_TOML)
     with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
         fh.write(CAST_SCRIPT)
-    for src, built in (("afac2.map", "screen.map"), ("afac2.tfs", "screen.tfs")):
-        shutil.copyfile(os.path.join(AFAC, src), os.path.join(d, built))
+    for built in ("screen.map", "screen.tfs"):
+        shutil.copyfile(os.path.join(AFAC, built), os.path.join(d, built))
     d = os.path.join(dest, "maps", "cast2")  # no door: only cast's warp leads here (install_packs adds the glade's pair)
     os.makedirs(d)
     with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:

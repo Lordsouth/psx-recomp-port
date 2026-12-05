@@ -758,9 +758,10 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
 }
 
 /* Entrance spots a shipped package patches into its host (docs/GAME.md 3.1): a pack's entrance there would find the
- * slot taken. ponytail: this table grows when a package's patches change; a host's slot cannot be read here. */
+ * slot taken. ponytail: this table changes when a package's patches change; a host's slot cannot be read here. The
+ * factory's GIAS09 slot 1 left it when the factory became the folder dw.factory, whose door is a folder's entrance. */
 const struct { const char* host; int slot; const char* package; } SHIPPED_SPOTS[] = {
-    {"stock:map/GIAS09", 1, "the factory"}, {"stock:map/GCAN07", 2, "the market"}, {"stock:map/ROOM07", 1, "the market"}};
+    {"stock:map/GCAN07", 2, "the market"}, {"stock:map/ROOM07", 1, "the market"}};
 
 /* Conflicts between folders' entrances (both named): the same host and slot, cells on the same host, a shipped
  * package's spot. Refuses every folder holding one, whole, before keys are checked (its referrers then fall with it).

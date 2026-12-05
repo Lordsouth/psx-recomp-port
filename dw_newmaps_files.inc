@@ -1,8 +1,1 @@
-{"AFAC1.MAP", 148668, 131586},
-{"AFAC1.TFS", 148733, 393832},
-{"AFAC2.MAP", 148926, 121072},
-{"AFAC2.TFS", 148986, 393832},
-{"AFAC3.MAP", 149179, 162068},
-{"AFAC3.TFS", 149259, 393832},
-{"AFAC4.MAP", 149452, 68852},
-{"AFAC4.TFS", 149486, 393832},
+/* none: the factory is the map folder dw.factory (tools/gen_factory.py) */

@@ -206,9 +206,9 @@ def check_canaries(present):
 
 # The only non-manifest files allowed under mods/preloaded/packages, by exact path and
 # SHA-256: the Digimon World 1.5 author's own BPS (in the 1.5 Digimon toggle's package), the SIL OFL texts its
-# Chinese glyphs (Ark Pixel, Cubic 11) require alongside them, and the Hidden Glade's MAP
-# and TFS, this port's own map and art (tools/gen_newmap.py writes them and
-# copies no byte of the game: refresh these hashes when it regenerates them).
+# Chinese glyphs (Ark Pixel, Cubic 11) require alongside them, and the new maps' folders and
+# files, this port's own maps and art (tools/gen_newmap.py, gen_factory.py and gen_market.py write
+# them and copy no byte of the game: refresh these hashes when they regenerate them).
 # Anything else there is a payload nobody reviewed for redistribution, so it
 # fails the gate.
 MOD_PAYLOADS = {
@@ -229,29 +229,40 @@ MOD_PAYLOADS = {
         "858369ce8d5e3def667db4306889673d0e40a48a1b31a7af1c0b51a302519b74",
     "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/maps/glade/screen.tfs":
         "11a3c9fbf3743f9452f9808266dbe524477924b120ec23f4008bf15288a130d8",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac1.dg":
-        "d44ac74bff958a97676622a75a540fcb7a4038c73f86cba18db129389410f6b6",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac1.map":
+    # the Abandoned Factory's folder, the pack dw.factory (tools/gen_factory.py)
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/pack.toml":
+        "cc04295fada01efd394d6f288cb014d039ac67bb4db8e5a5a13036cfc6c14b74",
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac1/map.toml":
+        "a495409be07a42f8dd4378d07bdeb58f8d8905e24bab2b325e5847a5734b17c9",
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac1/script.txt":
+        "49fc567cf143d818ab2668b5aa2a93d41fe8ec2d12f39f25fe8be8de668c4542",
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac1/screen.map":
         "80e4e7f4f2ffdad08bcbd8e03a1a5ee9af796ed1e2a567f419a90d20761bd554",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac1.tfs":
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac1/screen.tfs":
         "c3f31e9e5fb5b9f250d1f6940d16ab55bbec9fbd7463a07b62d5740dd5db1108",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac2.dg":
-        "0974540f274f910dcd4fe4ce48a546b25c89a71fbc29efe348abafbf1ca2db94",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac2.map":
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/map.toml":
+        "f4dd0dfa85e42f6f7729e993de66edd6d4ba2e322c4f01f28d9dac3cf984cb09",
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/script.txt":
+        "7d3a108574970d227abf1f0be3ee3a7103664dbb8b2d003e2761c71c482d92b0",
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/screen.map":
         "3010baf33aba0fa912ab39f66714ed37cd80191f602a7fb540fd2fc960eec678",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac2.tfs":
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/screen.tfs":
         "c2529de48bc70bd90061dcd7307e33b7db8d156bcdc8f76cd8aacaafc05091e5",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac3.dg":
-        "0d484d61b726f18a591011400ca87e08787eebfc36ba1cc4cb964c4d39a6ed38",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac3.map":
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/map.toml":
+        "ad6fb84fe7c09d77e63b825d9fd1cde2e7ca275277267f249e56cab8244117a1",
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/script.txt":
+        "7dce5fa5929e6eeb0b5d77606499493b45bac248e8e84178f0789e9c462215a1",
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/screen.map":
         "c95e8624cac0eee2efef33219c7dc28d3fc3b314b8051105b97c090e46f9608a",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac3.tfs":
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/screen.tfs":
         "99cf632a77194cfda53c8a8046e6bee36c88a5fbe3cede09532dbf437ca5a4d8",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac4.dg":
-        "a54111a978138819fbf4af793c3c491d18ecd45a8477f0ea3239364249f3d49b",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac4.map":
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/map.toml":
+        "1963e64d4514cd62bc1699c11874fedb2114da2b1255459049cbf96255d5b52e",
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/script.txt":
+        "2c4f1524bb0fbcc8e4181b5fa481aece9d2f5ae026de78bd709a23e12b7b0811",
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/screen.map":
         "b342cf7fa735e6f826131f4b2c5e6b4c17b57b26fb21828c0638ec6c049b6b45",
-    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac4.tfs":
+    "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/screen.tfs":
         "d5cb786079d4524e408b97a28d15c90507137681be24c276e06e6452bd93a64e",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmbr1.dg":
         "8737560915df7368440d47096e949241c9d3378520dbc741c8e566bbbacda1a6",

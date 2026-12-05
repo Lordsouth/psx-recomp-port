@@ -3186,14 +3186,16 @@ class Maps(unittest.TestCase):
         self.assertEqual(out[-1], "z/maps/c/map.toml:exit[0].to: unknown key 'y:map/b'")
 
     def test_shipped_package_spots_are_refused(self):
-        for host, slot in (("GIAS09", 1), ("GCAN07", 2), ("ROOM07", 1)):
+        for host, slot in (("GCAN07", 2), ("ROOM07", 1)):
             text = self.GOOD.replace(self.DOOR, 'host = "stock:map/%s"\nslot = %d\n' % (host, slot))
             code, out, _ = self.one(text)
             self.assertEqual(code, 1, host)
             self.assertEqual(len(out), 1, out)
             self.assertTrue(out[0].startswith(self.W + "entrance[0]: slot %d of stock:map/%s is where the " % (slot, host)), out)
             self.assertTrue(out[0].endswith(" package adds its door"), out)
-        for host, slot in (("GIAS09", 2), ("GCAN07", 1), ("ROOM07", 2)):  # the same hosts, other slots
+        # the same hosts, other slots; and GIAS09 slot 1, the factory's door, since the factory is a folder (another
+        # folder there clashes with dw.factory only when both load, as any two folders on one slot do)
+        for host, slot in (("GIAS09", 1), ("GIAS09", 2), ("GCAN07", 1), ("ROOM07", 2)):
             text = self.GOOD.replace(self.DOOR, 'host = "stock:map/%s"\nslot = %d\n' % (host, slot))
             self.assertEqual(self.one(text)[:2], (0, []), host)
 
@@ -3588,8 +3590,9 @@ class MapCast(unittest.TestCase):
     """Characters by key on a pack screen (docs/CONTENT.md, "Characters and fights"): `[[character]]` in map.toml, the
     row's MAPHEAD section `content_check map-section <packs> <key>` prints (the screen bound to row 239, MAPHEAD offset
     0x6680, a pack Digimon as ff), the load-time cast limits, and `fight`. The built files are the factory's AFAC2
-    (records 0-3 Guardromon, script ids 5-8; record 4 Giromon, 9), read from the source tree, never copied under packs/."""
-    AFAC = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "assets")
+    (records 0-3 Guardromon, script ids 5-8; record 4 Giromon, 9), read from its folder in the source tree, never copied
+    under packs/."""
+    AFAC = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "factory-pack", "maps", "afac2")
     GUARDROMON, GIROMON = 92, 41
 
     @staticmethod
@@ -3609,8 +3612,8 @@ class MapCast(unittest.TestCase):
         with open(os.path.join(root, "x", "pack.toml"), "w", newline="\n") as f:
             f.write(pack_toml("x"))
         for n, b in {"map.toml": (Maps.GOOD + cast).encode(), "script.txt": script.encode(),
-                     "screen.map": raw(os.path.join(self.AFAC, "afac2.map")),
-                     "screen.tfs": raw(os.path.join(self.AFAC, "afac2.tfs"))}.items():
+                     "screen.map": raw(os.path.join(self.AFAC, "screen.map")),
+                     "screen.tfs": raw(os.path.join(self.AFAC, "screen.tfs"))}.items():
             with open(os.path.join(d, n), "wb") as f:
                 f.write(b)
         return root
@@ -3697,7 +3700,9 @@ class MapCast(unittest.TestCase):
                     f.write(script.replace("fight guard_a guard_b", bad))
                 code, out, _ = run(CHECK, "check", packs)   # the load refuses the folder, naming the line
                 self.assertEqual((code, out), (1, ["x/maps/c/script.txt: line 6: " + expect]), bad)
-        dg = raw(os.path.join(self.AFAC, "afac2.dg"))
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_factory
+        dg = gen_factory.dg_script(1)        # the DLL package's afac2.dg (FactoryFolder pins its hash)
         table = dict(struct.unpack_from("<HH", dg, 2 + 4 * i) for i in range((struct.unpack_from("<H", dg)[0] - 4) // 4))
         talk = dg[table[5]:min(o for o in list(table.values()) + [len(dg)] if o > table[5])]
         self.assertTrue(talk.endswith(fight + bytes.fromhex("1e00 fa00 fe00")), talk.hex(" "))
@@ -3879,6 +3884,99 @@ class MapRewards(unittest.TestCase):
         got = self.bytes_of("section talk 7\ntext paid \"a\"\nreward flag 1 items %s 1 speaker\nend\n" % self.key(0))
         self.assertIn(bytes([0x1B, 7, 0x1A, 0]), got)
         self.assertNotIn(bytes([0x1B, 0xFF, 0x1A, 0]), got)
+
+
+class FactoryFolder(unittest.TestCase):
+    """The Abandoned Factory as the map folder dw.factory (docs/CONTENT.md, "Maps"), in the dw.newmaps.factory package's
+    factory-pack/, written by tools/gen_factory.py. The references are the generator's own functions that built the DLL
+    package's bytes, held to that package by the hashes it shipped: each script.txt compiles to its dg_script, and each
+    row section content_check map-section prints is its MAPHEAD section, rebased to where the pool puts it. Never
+    skipped: a missing folder fails."""
+    PACK = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "factory-pack")
+    KEYS = ["dw.factory:map/afac%d" % n for n in (1, 2, 3, 4)]
+    # The DLL package's assets/afac<n>.dg (verify_setup_package.py MOD_PAYLOADS until the folder) and its MAPHEAD patch,
+    # the four row sections back to back from 0x6084.
+    SHIPPED_DG = ("d44ac74bff958a97676622a75a540fcb7a4038c73f86cba18db129389410f6b6",
+                  "0974540f274f910dcd4fe4ce48a546b25c89a71fbc29efe348abafbf1ca2db94",
+                  "0d484d61b726f18a591011400ca87e08787eebfc36ba1cc4cb964c4d39a6ed38",
+                  "a54111a978138819fbf4af793c3c491d18ecd45a8477f0ea3239364249f3d49b")
+    SHIPPED_SECTIONS = "c819ee095ff0c4d8cfc8fbe7982994b663fe74a81df91d2f5a9ea09f0afcc8be"
+    # The allowed script differences, by offset in the shipped .dg: the arrival section's `1E 00 FA 00` before its
+    # `FE 00`, on the screens with no `fight`. The compiler clears pstat 0xFA in the arrival of a script with a fight
+    # only; AFAC1 (workers, who never fight) and AFAC4 (the boss's plain, not predefined `battle`) have none, so their
+    # arrival is the bare END and everything after it sits 4 bytes earlier (the table's offsets, AFAC4's reward jumps).
+    # Nothing rests on it: the port clears a stale 0xFA on any screen once no script runs (content.map.stale_fa_cleared),
+    # and verify_factory.py fights reads it clear after each flee onto AFAC1.
+    NO_ARRIVAL_CLEAR = {0: 20, 3: 12}
+
+    @staticmethod
+    def gen():
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_factory
+        return gen_factory
+
+    def packs(self, tmp):
+        """tmp/packs holding the folder as dw.factory."""
+        self.assertTrue(os.path.isfile(os.path.join(self.PACK, "pack.toml")), "no factory folder at %s" % self.PACK)
+        shutil.copytree(self.PACK, os.path.join(tmp, "packs", "dw.factory"))
+        return os.path.join(tmp, "packs")
+
+    def test_the_generator_builds_what_the_dll_package_shipped(self):
+        F = self.gen()
+        for i in range(4):
+            self.assertEqual(hashlib.sha256(F.dg_script(i)).hexdigest(), self.SHIPPED_DG[i], F.NAMES[i])
+        self.assertEqual(hashlib.sha256(b"".join(b for _, b in F.mh_sections(F.MH_AT))).hexdigest(), self.SHIPPED_SECTIONS)
+
+    def test_the_folder_loads_beside_the_glade(self):
+        """The folder loads clean, alone and with the glade's (no entrance clash, every cast within its limits)."""
+        glade = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "glade-pack")
+        self.assertTrue(os.path.isfile(os.path.join(self.PACK, "pack.toml")), "no factory folder at %s" % self.PACK)
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "packs"))
+            for extra in ([self.PACK], [self.PACK, glade]):
+                args = [a for p in extra for a in ("--pack", p)]
+                code, out, err = run(CHECK, "check", os.path.join(tmp, "packs"), *args)
+                self.assertEqual((code, out), (0, []), err)
+
+    def test_scripts_compile_to_the_shipped_scripts(self):
+        F = self.gen()
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp)
+            for i, key in enumerate(self.KEYS):
+                with self.subTest(key):
+                    code, out, err = run(CHECK, "script", os.path.join(packs, "dw.factory", "maps", F.NAMES[i].lower()),
+                                         "--packs", packs)
+                    self.assertEqual(code, 0, out + [err])
+                    shipped, want = F.dg_script(i), F.dg_script(i)
+                    if i in self.NO_ARRIVAL_CLEAR:
+                        at = self.NO_ARRIVAL_CLEAR[i]
+                        self.assertEqual(shipped[at:at + 6], bytes.fromhex("1e00 fa00 fe00"))
+                        want = F.dg_script(i, arrival=b"\xfe\x00")
+                        self.assertEqual((len(want), want[at:at + 2]), (len(shipped) - 4, b"\xfe\x00"))
+                    self.assertEqual(bytes.fromhex(out[0]), want)
+
+    def test_row_sections_are_the_shipped_sections(self):
+        """content_check map-section binds the screen to row 239, script 241, MAPHEAD offset 0x6680: the shipped section
+        with its FB operands (script id, row) and its IF's absolute jump target moved there, and nothing else."""
+        F = self.gen()
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp)
+            for i, ((at, shipped), key) in enumerate(zip(F.mh_sections(F.MH_AT), self.KEYS)):
+                with self.subTest(key):
+                    code, out, err = run(CHECK, "map-section", packs, key)
+                    self.assertEqual(code, 0, out + [err])
+                    want = bytearray(shipped)
+                    self.assertEqual(struct.unpack_from("<HH", want, 2), (F.SCRIPTS[i], F.ROWS[i]))
+                    struct.pack_into("<HH", want, 2, 241, 239)
+                    o, ifs = 0, 0
+                    while want[o] != 0xFE:                         # the ops a row section holds (docs/GAME.md 4.3, 4.5)
+                        if want[o] == 0x19:                        # 19 00 c 00 id 18 00 <target> 19 00
+                            target = struct.unpack_from("<H", want, o + 8)[0]
+                            struct.pack_into("<H", want, o + 8, target - at + 0x6680)
+                            ifs += 1
+                        o += {0xFB: 6, 0x1E: 4, 0x5D: 2, 0x46: 2, 0x47: 4, 0x19: 12}[want[o]]
+                    self.assertEqual(ifs, 1 if i in (1, 2) else 0)
+                    self.assertEqual(bytes.fromhex(out[0]), bytes(want))
 
 
 class VoiceField(unittest.TestCase):

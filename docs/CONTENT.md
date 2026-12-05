@@ -13,7 +13,7 @@ Digimon is given a slot, drawn, evolved into and out of, fought with and saved (
 end). Part 2 is built too: the evolution chart's pages with every Digimon on them, hiding a Digimon from the chart and
 the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves on
 the Tech screen). Part 8 Phase A has begun: a `maps/<name>/` folder is defined, checked and played (Maps), and the Hidden Glade is
-the first one the port ships (the pack `dw.glade`). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
+the first one the port ships (the pack `dw.glade`); the Abandoned Factory (`dw.factory`) is the second (Phase B). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
 name, icon and description, sell, save and are used, with effects; they are bought at the stock shops and the merit
 shop and dropped by Digimon, and a pack can override items (Items). `content_check
 check` runs the game's own pack loader, so today it checks:
@@ -193,8 +193,8 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
   folder's own key is then gone, so a folder naming it is refused too. Loops are fine: two Digimon may name each other.
   A stock item (ids 0-127) is named like a move, by its name in `ITEM_PARA`: `stock:item/sm_recovery`.
 - The port's own packs use ids that begin with `dw.`: `dw.roster` when the Expanded Roster becomes a pack, and
-  `dw.glade` (the Hidden Glade, a map folder since Part 8), and `dw.factory` and `dw.market` when part 8 converts
-  them.
+  `dw.glade` (the Hidden Glade, a map folder since Part 8), `dw.factory` (the Abandoned Factory, a map folder since
+  Part 8 Phase B, keys `dw.factory:map/afac1`..`afac4`), and `dw.market` when part 8 converts it.
 
 ## How the folder is read — built in Part 1
 
@@ -1131,8 +1131,10 @@ spawn = { x = 1350, y = 0, z = 2350, facing = 0 }
   slot), `back` where the player stands in the host on the way back, and `to` this screen's arrival the door leads to.
   The port adds it while the host loads, only if the host file is the stock file and the slot is empty. Refused when
   the folder loads (every folder holding one is named): two entrances on the same host and slot, two entrances sharing a
-  door cell on one host, and the slots the port's own packages already use: **GIAS09 slot 1** (the factory), **GCAN07
-  slot 2** and **ROOM07 slot 1** (the market). That list grows when those packages change.
+  door cell on one host, and the slots the port's own packages already use: **GCAN07 slot 2** and **ROOM07 slot 1**
+  (the market). GIAS09 slot 1 left the list when the factory became a folder: its door is `dw.factory:map/afac1`'s
+  `[[entrance]]`, so with the factory on a second pack entrance there is refused as two entrances on the same host and
+  slot.
 - **Exits** are the warps in the built file: `slot` (0-9), `to` (a map key, stock or pack) and `arrival`: an arrival name
   of a pack screen (this one's or another's: an unknown name is refused, `exit[0].arrival: 'east' is not an arrival of
   x:map/b`), or the exit number (0-9) of a stock screen.
@@ -1184,8 +1186,8 @@ the repository.
 ### How a screen plays
 
 - **Rows.** A pack screen plays on one of the map table's empty rows, **239-246 and 250-252**, while the game needs it,
-  like a Digimon's slot. Rows 247-249 are never used, and a row a package of the port fills (the factory's 240-246, the
-  market's 250-251) is not free: with both on, two rows are left. The row is given when something leads to the screen:
+  like a Digimon's slot. Rows 247-249 are never used, and a row a package of the port fills (the market's 244-246, 250
+  and 251) is not free: with it on, six rows are left, which the factory's screens borrow from too. The row is given when something leads to the screen:
   the host of its `[[entrance]]` loading (before the door is written), or a screen being served whose `[[exit]]` or
   script `warp` names it. It is kept while the game holds it (the screen loaded or loading, the screen before, a warp
   target, a live warp slot, a screen the loaded screen's script warps to) and freed at the first map load after that; a
@@ -1356,8 +1358,7 @@ end
 
 ## Items and maps — planned
 
-- **Maps (later in part 8):** chests and shops by key in `map.toml`, and the screens the factory and the Black Market
-  become.
+- **Maps (later in part 8):** chests and shops by key in `map.toml`, and the screens the Black Market becomes.
 
 ## Tools — built in Part 1
 

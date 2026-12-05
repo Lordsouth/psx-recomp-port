@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Abandoned Factory: four authored screens on free map rows 240-243, files and scripts from MMM.DAT.
+"""Build the Abandoned Factory: four authored screens, the map folder dw.factory (docs/CONTENT.md, "Maps").
 
 An abandoned factory whose machines still run, walked in a line: AFAC1 the entry hall, AFAC2 and AFAC3 two
 production floors, AFAC4 the boss chamber. Each screen is a scene of boxes, cylinders and ellipsoids turned into
@@ -10,25 +10,25 @@ sprites so characters can walk behind them. Without that file a screen falls bac
 data goes into the package.
 
 Every screen keeps the glade's elevated camera: you enter at the bottom (-z) and the way on is at the top (+z).
-Warp slots are the same on each screen: slot 0 is the arrival walking forward and cell 110 leads back (to the
-previous screen's exit 2; on AFAC1 to the host's new exit); slot 1 says where a save resumes, the host gate's
-spawn (no cell is 111, so it never fires); slot 2 is the arrival walking back and cell 112 leads on to the next
-screen's exit 0. AFAC4 has no slot 2.
+Warp slots are the same on each screen: slot 0 is the arrival walking forward (`forward`) and cell 110 leads back (to
+the previous screen's `back`; on AFAC1 to the host's exit 1); slot 1 is the host gate's spawn (`resume`, no cell is
+111, so it never fires); slot 2 is the arrival walking back (`back`) and cell 112 leads on to the next screen's
+`forward`. AFAC4 has no slot 2.
 
-The files go in the unused MMM.DAT area (docs/GAME.md 2.3) under names the game's file table does not have:
-dw_newmaps.c serves the names in dw_newmaps_files.inc, which this script owns and writes. Their DG scripts sit
-after the map files in MMM.DAT, and dw_newmaps.c's getScript hook serves their ids (SCRIPTS) from there by
-dw_newmaps_scripts.inc, also written here: DG.SCN's table is never written. The remaining writes are guarded
-patches: the four MAP_ENTRIES rows, the MAPHEAD sections (after the glade's) and their pointers, and the entrance:
-a new exit on a Gear Savanna screen (HOST).
+The folder (FOLDER, the pack dw.factory) holds maps/afac1..afac4, each map.toml (arrivals, exits, AFAC1's entrance: a
+new exit on a Gear Savanna screen, HOST; the [save] a card names; the cast as [[character]], stock keys), screen.map,
+screen.tfs and script.txt. The package dw.newmaps.factory carries it as a [[resource]] folder its `factory` feature
+turns on, and dw.content loads it as one more pack (dw_content.cpp), binding each screen to a pool row as it is needed.
+It was a DLL package of disc patches until Part 8: dg_script and section still build the scripts and MAPHEAD sections it
+shipped, and test_content_check.py proves the folder reproduces them.
 
     py -3.12 tools/gen_factory.py [--bin disc.bin] [--build build-debug] [--preview] [--check]
 
-Writes the package mods/preloaded/packages/dw.newmaps.factory/1.0.0/ (commit it, then update the MOD_PAYLOADS
-hashes in verify_setup_package.py), dw_newmaps_files.inc, dw_newmaps_scripts.inc, and build/newmap/factory/: the painter's inputs
-(guide_<n>.png, labels_<n>.png), per-screen previews and spec.json, which verify_factory.py reads. --preview
-renders the previews only (no disc); --check builds in memory and compares the manifest, the assets and
-both .inc files with what is committed.
+Writes the package mods/preloaded/packages/dw.newmaps.factory/1.0.0/ (manifest.toml and factory-pack/; commit them,
+then update the MOD_PAYLOADS hashes in verify_setup_package.py), dw_newmaps_files.inc and dw_newmaps_scripts.inc (no
+factory rows since the folder), and build/newmap/factory/: the painter's inputs (guide_<n>.png, labels_<n>.png),
+per-screen previews and spec.json, which verify_factory.py reads. --preview renders the previews only (no disc);
+--check builds in memory and compares the manifest, the folder and both .inc files with what is committed.
 """
 import argparse
 import functools
@@ -36,6 +36,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 import tomllib
@@ -52,20 +53,19 @@ from newmap_engine import MAX_FILE, Screen, cell_centre, deep_floor, sectors, ti
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE, FEATURE = "dw.newmaps.factory", "factory"
-ROWS = (240, 241, 242, 243)
+PACK_ID = "dw.factory"                # the folder's pack: keys dw.factory:map/afac1..afac4
+FOLDER = "factory-pack"               # in the package, its [[resource]] `pack`
+ROWS = (240, 241, 242, 243)           # the DLL package's rows (its sections' FB operand); the folder takes pool rows
 NAMES = ("AFAC1", "AFAC2", "AFAC3", "AFAC4")
-SCRIPTS = (227, 228, 229, 230)        # ids getScript serves from MMM.DAT (dw_newmaps_scripts.inc)
-MMM_END = 1015                        # the factory's MMM.DAT sectors end before it (the glade's script was there; the
-                                      # market starts at 1016, gen_market.py)
-MH_AT = 0x6084                        # MAPHEAD: the factory's sections start where the glade's patched section ended
-                                      # (0x6070 + 20 B) when the glade was a disc patch; kept, so the manifest is unchanged
-MMM_LBA, MMM_SECTORS = 148668, 13500  # docs/GAME.md 2.3
+SCRIPTS = (227, 228, 229, 230)        # the DLL package's script ids (its sections' FB operand)
+MH_AT = 0x6084                        # MAPHEAD: where the DLL package's sections started (mh_sections)
+MMM_LBA, MMM_SECTORS = 148668, 13500  # docs/GAME.md 2.3 (gen_market.py's files)
 MAP_ENTRIES = 0x801292D4
 FILE_OFFSET_TABLE = 0x8011FE1C
-FLAGS = 0xC8                          # sound bank 8, no time of day (so one CLUT), map-Digimon records
+BANK = 8                              # the sound bank; no time of day (so one CLUT)
 LOADING_ROW, LOADING_NAME = 69, 30    # the arrival card says Gear Savanna: row 69's loadingName (asserted)
 BGM_ROW, BGM, BGM_PSTAT = 152, 0x16, 0    # FACT01's music: its 5D operand and pstat 0xF5 (asserted)
-MH_BUFFER, MH_BUDGET = 0x61A8, 180    # MAPHEAD_SCRIPT_BUFFER; the factory's sections must fit it
+MH_BUFFER = 0x61A8                    # MAPHEAD_SCRIPT_BUFFER (gen_market.py)
 PREVIEWS = os.path.join(ROOT, "build-debug", "newmap", "factory")   # main() follows --build
 ART = os.path.join(ROOT, "art", "newmaps", "factory_%d.png")        # tools/paint_factory.py; screen i is %d = i + 1
 MIN_GROUND_IOU = 0.75                 # painted art must show ground where the scene has ground
@@ -78,7 +78,7 @@ STOCK_FILLER = bytes.fromhex("fb00b400")  # a free row's MAPHEAD section binds s
 HOST = dict(file="GIAS09", row=78, warp=1,          # the free MapWarps slot the new exit takes
             cells=((54, 53), range(30, 36)),        # (wall column, floor column), rows
             spawn=(50, 0, 1750, 0x400),             # coming back: x, y, z, rotation (0x400 faces west, away)
-            save_exit=0)                            # the stock exit a card names instead (k_maps in dw_newmaps.c)
+            save_exit=0)                            # the stock exit a card names instead (the folder's [save])
 
 PAINT = (6, 5)                       # the frame the art will be painted in, as the glade's ...
 GRID = (6, 4)                        # ... and the backdrop, its centre crop: 24 tiles
@@ -436,7 +436,7 @@ def warps(i):
     w[4:, :] = -1
     back = (HOST["row"], HOST["warp"]) if i == 0 else (ROWS[i - 1], 2)
     w[:, 0] = SPAWN0 + (0x800,) + back
-    w[:, 1] = HOST["spawn"] + (HOST["row"], HOST["save_exit"])     # where a save resumes: dw_newmaps.c reads this
+    w[:, 1] = HOST["spawn"] + (HOST["row"], HOST["save_exit"])     # the gate's spawn (the folder's `resume`)
     if i < 3:
         door = SCENES[i]()[2]
         w[:, 2] = (door[0], 0, SPAWN2_Z, 0, ROWS[i + 1], 0)
@@ -476,7 +476,7 @@ def reach(grid, start, blocked=()):
 
 
 def partner_at(x, z, rot):
-    """Where a warp puts the partner (tamer.c loadMapEntities; dw_newmaps.c move_save_to_host)."""
+    """Where a warp puts the partner (tamer.c loadMapEntities; content_saves.cpp, a save made on a pack screen)."""
     if rot <= 0x200 or rot > 0xE00:
         return x, z + 200
     return (x + 200, z) if rot <= 0x600 else (x, z - 200) if rot <= 0xA00 else (x - 200, z)
@@ -653,12 +653,14 @@ def boss_section(rec, at, reward_name=REWARD_NAMES[0][1]):
     return head + E.reward_tail(at + len(head), REWARD_TRIGGER, [(item, 1) for item in REWARD], paid_lines(reward_name))
 
 
-def dg_script(i, reward_name=REWARD_NAMES[0][1]):
-    """Screen i's DG script: the section table, the arrival section (0xFE) and a talk section per record (a worker's is one line, never run: autotalk 2). Every
-    screen's arrival clears 0xFA: a flee lands on the screen before, AFAC1 included."""
+def dg_script(i, reward_name=REWARD_NAMES[0][1], arrival=ARRIVAL):
+    """Screen i's DG script as the DLL package shipped it: the section table, the arrival section (0xFE) and a talk
+    section per record (a worker's is one line, never run: autotalk 2). Every screen's arrival cleared 0xFA: a flee
+    lands on the screen before, AFAC1 included. arrival: another arrival section (test_content_check.py's reference for
+    the folder's AFAC1 and AFAC4, whose arrival is the bare END)."""
     fighters = CAST[ROWS[i]]
     head = 2 + 4 * (1 + len(fighters)) + 2
-    table, body = struct.pack("<HH", 0xFE, head), ARRIVAL
+    table, body = struct.pack("<HH", 0xFE, head), arrival
     for r in fighters:
         at = head + len(body)
         table += struct.pack("<HH", r.script_id, at)
@@ -670,8 +672,8 @@ def dg_script(i, reward_name=REWARD_NAMES[0][1]):
 
 
 def section(i, at):
-    """Row i's MAPHEAD section, at offset `at` in MAPHEAD.SCN: bind the script, set the music, load each species and
-    place each record. A guardian's load and place sit in the IF of docs/GAME.md 4.3, which jumps past them (an
+    """Row i's MAPHEAD section as the DLL package shipped it, at offset `at` in MAPHEAD.SCN: bind the script, set the
+    music, load each species and place each record (the folder's [[character]]s make the same section, rebased). A guardian's load and place sit in the IF of docs/GAME.md 4.3, which jumps past them (an
     offset from MAPHEAD's start) once its trigger is set, so a beaten guardian stays away and its model unloaded."""
     recs = CAST[ROWS[i]]
     head = (bytes([0xFB, 0]) + struct.pack("<HH", SCRIPTS[i], ROWS[i]) + bytes([0x1E, 0, 0xF5, BGM_PSTAT, 0x5D, BGM]))
@@ -688,7 +690,7 @@ def section(i, at):
 
 
 def mh_sections(at):
-    """The four MAPHEAD row sections, back to back from offset `at`: [(offset, bytes)]."""
+    """The four MAPHEAD row sections, back to back from offset `at` (MH_AT as shipped): [(offset, bytes)]."""
     out = []
     for i in range(4):
         out.append((at, section(i, at)))
@@ -696,17 +698,112 @@ def mh_sections(at):
     return out
 
 
-def layout():
-    """[(name, MMM.DAT sector, bytes)]: AFAC1.MAP, AFAC1.TFS, ... AFAC4.TFS, then the DG scripts, sector-aligned."""
-    out, at = [], 0
+# ---- the folder ------------------------------------------------------------------
+def stock_keys(table):
+    """The stock key names of one of content/content_stock_names.inc's tables, by id (docs/CONTENT.md, "Keys"): the
+    name lowercased, every other character '_'; a name a lower id already has, or none, gets '_<id>'."""
+    text = open(os.path.join(ROOT, "content", "content_stock_names.inc"), encoding="utf-8").read()
+    names = re.findall(r'^\s*"([^"]*)",?$', text.split(table + "[")[1].split("};")[0], re.M)
+    seen, keys = set(), []
+    for i, n in enumerate(names):
+        k = re.sub(r"[^a-z0-9]", "_", n.lower())
+        keys.append(k if k and k not in seen else "%s_%d" % (k, i))
+        seen.add(k)
+    return keys
+
+
+def char_name(rec):
+    """A record's [[character]] name, what `fight` names: its role and record."""
+    return "%s_%d" % (rec.role, rec.slot)
+
+
+def key(i):
+    return "%s:map/%s" % (PACK_ID, NAMES[i].lower())
+
+
+def spot(x, y, z, facing):
+    return "{ x = %d, y = %d, z = %d, facing = %d }" % (x, y, z, facing)
+
+
+def map_toml(i):
+    """Screen i's map.toml: the arrivals at the built warps' spawns (so the served slots are the built ones), the exits
+    along the line, AFAC1's entrance, the [save] every screen names (the gate) and the cast by stock key."""
+    w, host = SCREENS[i].warps, "stock:map/" + HOST["file"]
+    digimon = stock_keys("STOCK_DIGIMON")
+    out = ["# %s, the Abandoned Factory's %s (docs/CONTENT.md, \"Maps\")."
+           % (key(i), ("entry hall", "first production floor", "second production floor", "boss chamber")[i]),
+           "# Generated by tools/gen_factory.py: regenerate rather than hand-editing. screen.map and screen.tfs are this",
+           "# port's own art and collision (no game data); each record's place, path, stats and talk id are in screen.map,",
+           "# who stands there is its [[character]].",
+           "format = 1", 'name = "Abandoned Factory"', "loading_name = %d" % LOADING_NAME, "time_of_day = false", "",
+           "# FACT01's music; sound bank %d" % BANK, "[music]", "font = %d" % BGM, "bank = %d" % BANK,
+           "variant = %d" % BGM_PSTAT, ""]
+    arrivals = [("forward", "walking in from the screen before (on AFAC1 from the gate), facing on"),
+                ("resume", "the gate's spawn on %s, where a save resumes; no door leads here" % HOST["file"]),
+                ("back", "walking back from the screen after, two rows in front of the doorway")][:3 if i < 3 else 2]
+    for n, (name, why) in enumerate(arrivals):
+        out += ["# " + why, "[[arrival]]", 'name = "%s"' % name] + \
+               ["%s = %d" % (k, w[t, n]) for t, k in enumerate(("x", "y", "z", "facing"))] + [""]
+    out += ["# the bottom edge leads back", "[[exit]]", "slot = 0"]
+    out += ['to = "%s"' % host, 'arrival = "%d"' % HOST["warp"]] if i == 0 else ['to = "%s"' % key(i - 1), 'arrival = "back"']
+    out += [""]
+    if i < 3:
+        out += ["# the doorway in the back wall leads on", "[[exit]]", "slot = 2", 'to = "%s"' % key(i + 1),
+                'arrival = "forward"', ""]
+    if i == 0:
+        (wall_col, floor_col), rows = HOST["cells"]
+        out += ["# the gate: past the campfire on %s the grass runs on east between the camp and the boulders. Column %d"
+                % (HOST["file"], wall_col),
+                "# is stock wall: the wall test runs a radius ahead, so the floor column %d alone would never fire. Coming"
+                % floor_col, "# back the tamer faces west, away from it.",
+                "[[entrance]]", 'host = "%s"' % host, "slot = %d" % HOST["warp"],
+                "cells = [%s]" % ", ".join("[%d, %d]" % (r, c) for r in rows for c in (floor_col, wall_col)),
+                "back = " + spot(*HOST["spawn"]), 'to = "forward"', ""]
+    out += ["# a card made here names the gate: the host's stock exit %d at the gate's spawn" % HOST["save_exit"],
+            "[save]", 'host = "%s"' % host, "exit = %d" % HOST["save_exit"], "spawn = " + spot(*HOST["spawn"]), ""]
+    for r in CAST[ROWS[i]]:
+        out += ["# %s, record %d (talk %d)" % (r.role, r.slot, r.script_id), "[[character]]", 'name = "%s"' % char_name(r),
+                "record = %d" % r.slot, 'digimon = "stock:digimon/%s"' % digimon[r.species]]
+        if r.role == "worker":
+            out.append("autotalk = 2")
+        if r.role == "guardian":
+            out.append('when = "not trigger %d"' % GUARD_TRIGGER[ROWS[i]])
+        out.append("")
+    return "\n".join(out)
+
+
+def script_txt(i):
+    """Screen i's script.txt, the shipped talks (dg_script) in the map script language (docs/CONTENT.md, "Map scripts")."""
+    recs, items = CAST[ROWS[i]], stock_keys("STOCK_ITEMS")
+    say_ = lambda lines: "say " + " ".join('"%s"' % line for line in lines)
+    out = ["# %s's script (map script language, docs/CONTENT.md). Generated by tools/gen_factory.py." % key(i),
+           "section arrival", "end", ""]
+    for r in recs:
+        out.append("section talk %d" % r.script_id)
+        out.append(say_([LINES[r.species]]))
+        if r.role == "regular":                      # its group, in record order: the fight's 0xFB..0xFD
+            out.append("fight " + " ".join(char_name(m) for m in recs if m.role == r.role and m.group == r.group))
+        elif r.role == "guardian":                   # once beaten its trigger keeps it off the screen
+            out += ["fight " + char_name(r), "set trigger %d" % GUARD_TRIGGER[ROWS[i]]]
+        elif r.role == "boss":                       # not predefined; the reward once, all or nothing (docs/GAME.md 6.2)
+            out += ["battle", "text paid " + " ".join('"%s"' % line for line in paid_lines(REWARD_NAMES[0][1])),
+                    "text full " + " ".join('"%s"' % line for line in FULL_LINES),
+                    "reward flag %d items %s" % (REWARD_TRIGGER, ", ".join("stock:item/%s 1" % items[t] for t in REWARD))]
+        out += ["end", ""]
+    return "\n".join(out)
+
+
+def folder():
+    """{path in FOLDER: bytes}."""
+    out = {"pack.toml": "\n".join([
+        "# The Abandoned Factory, shipped inside the dw.newmaps.factory launcher package and loaded as a pack while its",
+        "# `factory` feature is on (dw_content.cpp). Generated by tools/gen_factory.py. No game data: the art is this port's own.",
+        "format = 1", 'id = "%s"' % PACK_ID, 'name = "Abandoned Factory"', 'version = "1.0.0"',
+        'author = "DigimonWorldRecomp"', 'content_system = "1.0"', "load_after = []", ""]).encode()}
     for i in range(4):
-        for ext, blob in (("MAP", built(i)["map"]), ("TFS", built(i)["tfs"])):
-            out.append(("%s.%s" % (NAMES[i], ext), at, blob))
-            at += sectors(blob)
-    for i in range(4):
-        out.append(("%s.DG" % NAMES[i], at, dg_script(i)))
-        at += sectors(dg_script(i))
-    assert at <= MMM_SECTORS
+        d = "maps/%s/" % NAMES[i].lower()
+        out.update({d + "map.toml": map_toml(i).encode(), d + "screen.map": built(i)["map"],
+                    d + "screen.tfs": built(i)["tfs"], d + "script.txt": script_txt(i).encode()})
     return out
 
 
@@ -760,7 +857,7 @@ def previews(out):
             gx = (line["gap"][0] + line["gap"][1]) // 2
             via = [(gx, int(line["z"][0]) - 400), (gx, int(line["z"][1]) + 300)]
         spec["screens"].append(dict(
-            row=scr.row, name=NAMES[i], spawn=[[int(v) for v in scr.warps[:3, w]] if scr.warps[4, w] >= 0 else None
+            key=key(i), name=NAMES[i], spawn=[[int(v) for v in scr.warps[:3, w]] if scr.warps[4, w] >= 0 else None
                                                for w in range(3)],
             strip_back=strip_targets(i)[110], strip_fwd=strip_targets(i).get(112), via=via,
             walk=[deep_floor(grid, w) for w in walk_at],
@@ -803,68 +900,30 @@ def main():
     walk(f, rr["lba"], rr["size"], "", listing)
     files = {os.path.basename(n): (lba, size) for n, lba, size in listing}
     rd = lambda n: read_extent(f, *files[n])
-    hexs = lambda b: " ".join("%02x" % x for x in b)
     exe = rd("SLUS_010.32")
     ram = lambda addr: addr - struct.unpack_from("<I", exe, 0x18)[0] + 0x800      # PS-X EXE: text at 0x800
     cstr = lambda addr: exe[ram(addr):exe.index(b"\0", ram(addr))].decode("ascii")
 
-    # names: in neither the file table nor the ISO directory, so the hook only ever serves our own
-    table, k = set(), 0
-    while struct.unpack_from("<2I", exe, ram(FILE_OFFSET_TABLE) + 12 * k) != (0, 0):    # a sector 0, size 0 row ends it
-        table.add(cstr(struct.unpack_from("<I", exe, ram(FILE_OFFSET_TABLE) + 12 * k + 8)[0]).split("\\")[-1])
-        k += 1
-    assert "MGEN17.MAP" in table and len(table) > 800, "FILE_OFFSET_TABLE not read"
-    lay = layout()
-    for name, _, _ in lay:
-        assert name not in table and name not in files, "%s is already a file name on the disc" % name
-    assert files["MMM.DAT"] == (MMM_LBA, MMM_SECTORS * 2048)
-    used = lay[-1][1] + sectors(lay[-1][2])
-    assert used <= MMM_END, "the factory's MMM.DAT sectors run past sector %d" % MMM_END
-    for s in range(used):
-        assert not any(sector(f, MMM_LBA + s)), "MMM.DAT sector %d is not zero" % s
-    # rows
-    for row in ROWS:
-        assert not any(exe[ram(MAP_ENTRIES + row * 16):][:16]), "MAP_ENTRIES row %d is not stock zeros" % row
     assert exe[ram(MAP_ENTRIES + LOADING_ROW * 16) + 15] == LOADING_NAME, "Gear Savanna's loadingName moved"
-    # script ids: past every row DG.SCN's table holds (table[222] is its size: script 221 is its last); the hook serves them
-    assert struct.unpack_from("<I", rd("DG.SCN"), 222 * 4)[0] == files["DG.SCN"][1], "table[222] must be DG.SCN's size"
-    assert min(SCRIPTS) > 222, "the factory's script ids must be past DG.SCN's table"
-    dgs = lay[8:]
-    for k in range(4):
-        assert dgs[k][0] == NAMES[k] + ".DG" and len(dgs[k][2]) <= 0x4000
-    # MAPHEAD: the factory's sections from MH_AT
-    gm = tomllib.load(open(os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "manifest.toml"),
-                           "rb"))
-    mh, mh_base = rd("MAPHEAD.SCN"), files["MAPHEAD.SCN"][0] * 2048
-    mh_at = MH_AT
-    placed = mh_sections(mh_at)
-    sections = b"".join(b for _, b in placed)
-    assert len(sections) <= MH_BUDGET and mh_at + len(sections) <= MH_BUFFER, "the sections must fit the MAPHEAD tail"
-    tail = b"".join(sector(f, files["MAPHEAD.SCN"][0] + s) for s in range((mh_at + len(sections)) // 2048 + 1))
-    assert len(mh) <= mh_at and not any(tail[len(mh):mh_at + len(sections)]), "the MAPHEAD tail past EOF is not zero"
+    mh = rd("MAPHEAD.SCN")
     ptr = {}
     p = 2
     while struct.unpack_from("<H", mh, p)[0] != 0xFFFF:
         ptr[struct.unpack_from("<H", mh, p)[0]] = p
         p += 4
-    for row in ROWS:
-        o = struct.unpack_from("<H", mh, ptr[row] + 2)[0]
-        assert mh[o:o + 4] == STOCK_FILLER, "row %d's MAPHEAD section is not the stock filler" % row
     o = struct.unpack_from("<H", mh, ptr[BGM_ROW] + 2)[0]
     body = mh[o:mh.index(b"\xfe\x00", o)]
     assert body[6:12] == bytes([0x1E, 0, 0xF5, BGM_PSTAT, 0x5D, BGM]) and body.count(b"\x5d") == 1, \
         "row %d's music is not one 5D %02x after pstat 0xF5 = %d" % (BGM_ROW, BGM, BGM_PSTAT)
     # the host: a free warp slot, a real stock exit for saves, a wall-then-floor strip, floor to land on
-    hd, hbase = rd(HOST["file"] + ".MAP"), files[HOST["file"] + ".MAP"][0] * 2048
+    hd = rd(HOST["file"] + ".MAP")
     assert cstr(MAP_ENTRIES + HOST["row"] * 16) == HOST["file"]
     hent, hcol = struct.unpack_from("<2i", hd, 4 * (struct.unpack_from("<i", hd)[0] // 4 - 2))
-    field = lambda t, slot: hent + 2 * (10 * t + slot)
-    hw = lambda t, slot: struct.unpack_from("<h", hd, field(t, slot))[0]
+    hw = lambda t, slot: struct.unpack_from("<h", hd, hent + 2 * (10 * t + slot))[0]
     assert [hw(t, HOST["warp"]) for t in range(6)] == [0, 0, 0, 0, -1, -1], "the host's warp slot must be free"
     assert hw(4, HOST["save_exit"]) >= 0 and (hw(0, HOST["save_exit"]), hw(2, HOST["save_exit"])) != (0, 0), \
         "the exit a save names must be a stock one"
     (wall_col, floor_col), host_rows = HOST["cells"]
-    assert floor_col + 1 == wall_col, "the strip's two columns must be adjacent (one patch per row)"
     for r in host_rows:
         assert (hd[hcol + r * 100 + wall_col], hd[hcol + r * 100 + floor_col]) == (0x80, 0), "host row %d: wall then floor" % r
     hx, _, hz, hrot = HOST["spawn"]
@@ -872,8 +931,6 @@ def main():
         tz, tx = cell(x, z)
         assert hd[hcol + tz * 100 + tx] == 0, "the return spawn and the partner's spot must be floor"
         assert tx <= floor_col - 1, "the return spawn must stay off the strip"
-    E.assert_in_k_maps(open(os.path.join(ROOT, "dw_newmaps.c"), encoding="utf-8").read(), PACKAGE, ROWS[0], ROWS[-1],
-                       HOST["row"], HOST["warp"], HOST["save_exit"])
     # the cast: species that can fight, moves they can use, models the heap holds
     from dw_tables import Disc
     heaps = check_cast(Disc(a.bin))
@@ -889,6 +946,8 @@ def main():
             "REWARD is not %s in dw_decomp's ITEM_PARA" % [t for t, _ in REWARD_NAMES]
     else:
         print("no dw_decomp checkout at %s: the reward ids are checked against the disc's names only" % item_c)
+    gm = tomllib.load(open(os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "manifest.toml"),
+                           "rb"))
     h = hashlib.sha256()
     f.seek(0)
     for block in iter(lambda: f.read(1 << 22), b""):
@@ -896,13 +955,15 @@ def main():
     disc_sha = h.hexdigest()
     assert disc_sha == gm["target"][0]["disc_sha256"], "the disc differs from the glade's"
 
-    # the package
+    # the package: the manifest and the folder
     pkg = os.path.join(ROOT, "mods", "preloaded", "packages", PACKAGE, "1.0.0")
-    assets = {name.lower(): blob for name, _, blob in lay}
-    out = ["# The Abandoned Factory. Generated by tools/gen_factory.py: regenerate rather than hand-editing, so every guard",
-           "# stays byte-exact. assets/ is this port's own maps and scripts (no game art or data); regenerating means updating",
-           "# MOD_PAYLOADS in tools/verify_setup_package.py.",
-           "format_version = 13", 'id = "%s"' % PACKAGE, 'version = "1.0.0"', 'name = "New Maps: Abandoned Factory"',
+    files_out = folder()
+    out = ["# The Abandoned Factory. Generated by tools/gen_factory.py: regenerate rather than hand-editing. %s/ is the map"
+           % FOLDER,
+           "# folder %s (this port's own maps and art, no game data); regenerating means updating MOD_PAYLOADS in" % PACK_ID,
+           "# tools/verify_setup_package.py. Isolated keeps savestates from crossing into a plan without the map; memory",
+           "# cards stay shared, because a card made on the map names its host (the folder's [save]).",
+           "format_version = 14", 'id = "%s"' % PACKAGE, 'version = "1.0.0"', 'name = "New Maps: Abandoned Factory"',
            'author = "DigimonWorldRecomp"',
            'description = "A new area of four screens the original game never had, built from this port\'s own art and '
            'collision. No game data is in this package."',
@@ -913,71 +974,39 @@ def main():
            'in Gear Savanna, on the screen with the signs and the campfire: walk east past the bucket, between the camp '
            'and the boulders. Needs the exact disc image listed in DISC.md."',
            'group = "New maps"', "default_enabled = false", "",
-           "# dw_newmaps.c: serves the screens' file names (dw_newmaps_files.inc) to the game's file lookup and their",
-           "# scripts (dw_newmaps_scripts.inc) to getScript.",
-           "[[plugin]]", 'feature = "%s"' % FEATURE, 'id = "%s"' % PACKAGE, ""]
-    for name, s, blob in lay:
-        out += ["# %s at MMM.DAT sector %d (LBA %d)" % (name, s, MMM_LBA + s), "[[overlay]]", 'feature = "%s"' % FEATURE,
-                'target = "disc_user"', "offset = %d" % ((MMM_LBA + s) * 2048), 'file = "assets/%s"' % name.lower(),
-                'sha256 = "%s"' % hashlib.sha256(blob).hexdigest(), ""]
-    patch = lambda target, where, old, new: ('target = "%s"\n%s = %s\nexpected = "%s"\nreplace = "%s"'
-                                             % (target, "address" if target == "main_exe" else "offset",
-                                                ("0x%08X" if target == "main_exe" else "%d") % where,
-                                                hexs(old), hexs(new)))
-    patches = []
-    for i, row in enumerate(ROWS):
-        entry = NAMES[i].encode().ljust(10, b"\0") + bytes([built(i)["n8"], 0, FLAGS, 0, 0, LOADING_NAME])
-        patches.append(("MAP_ENTRIES[%d] = %s" % (row, NAMES[i]), patch("main_exe", MAP_ENTRIES + row * 16, bytes(16), entry)))
-    patches.append(("MAPHEAD sections %d-%d at 0x%x" % (ROWS[0], ROWS[-1], mh_at),
-                    patch("disc_user", mh_base + mh_at, bytes(len(sections)), sections)))
-    for row, (at, _) in zip(ROWS, placed):
-        patches.append(("MAPHEAD section %d -> 0x%x" % (row, at),
-                        patch("disc_user", mh_base + ptr[row] + 2, mh[ptr[row] + 2:ptr[row] + 4], struct.pack("<H", at))))
-    new_slot = HOST["spawn"] + (ROWS[0], 0)                       # arrives at AFAC1's spawn 0
-    for t, value in enumerate(new_slot):
-        if value != hw(t, HOST["warp"]):
-            patches.append(("entrance: %s warp %d field %d = %d" % (HOST["file"], HOST["warp"], t, value),
-                            patch("disc_user", hbase + field(t, HOST["warp"]), hd[field(t, HOST["warp"]):field(t, HOST["warp"]) + 2],
-                                  struct.pack("<h", value))))
-    for r in host_rows:
-        o = hcol + r * 100 + floor_col
-        patches.append(("entrance: %s collision row %d, columns %d-%d" % (HOST["file"], r, floor_col, wall_col),
-                        patch("disc_user", hbase + o, hd[o:o + 2], bytes([0x6E + HOST["warp"]]) * 2)))
-    for why, body in patches:
-        out += ["# " + why, "[[patch]]", 'feature = "%s"' % FEATURE, body, ""]
+           "# dw_content.cpp loads this folder as one more pack while the feature is on (docs/CONTENT.md, \"Maps\").",
+           "[[resource]]", 'feature = "%s"' % FEATURE, 'id = "pack"', 'label = "Abandoned Factory map folder"',
+           'format = "directory"', 'default = "%s"' % FOLDER, 'identity = "contents"', "hidden = true",
+           "required = true", ""]
     manifest = "\n".join(out)
-    inc = "".join('{"%s", %d, %d},\n' % (name, MMM_LBA + s, len(blob)) for name, s, blob in lay if not name.endswith(".DG"))
-    scripts_inc = "".join("{%d, %d, %d},\n" % (sid, MMM_LBA + s, sectors(blob) * 2048)
-                          for sid, (_, s, blob) in zip(SCRIPTS, dgs))
-    inc_path, man_path = os.path.join(ROOT, "dw_newmaps_files.inc"), os.path.join(pkg, "manifest.toml")
-    scripts_path = os.path.join(ROOT, "dw_newmaps_scripts.inc")
+    # dw_newmaps.c's tables keep the market's rows (gen_market.py's .inc files); the factory has none now
+    incs = {os.path.join(ROOT, "dw_newmaps_files.inc"): "/* none: the factory is the map folder dw.factory (tools/gen_factory.py) */\n",
+            os.path.join(ROOT, "dw_newmaps_scripts.inc"): "/* none: the factory is the map folder dw.factory (tools/gen_factory.py) */\n"}
+    man_path, fdir = os.path.join(pkg, "manifest.toml"), os.path.join(pkg, FOLDER)
     old = open(man_path, encoding="utf-8").read().replace("\r\n", "\n") if os.path.exists(man_path) else ""
     if a.check:
-        bad = [n for n, blob in assets.items() if not os.path.exists(os.path.join(pkg, "assets", n))
-               or open(os.path.join(pkg, "assets", n), "rb").read() != blob]
+        bad = [FOLDER + "/" + n for n, blob in files_out.items() if not os.path.exists(os.path.join(fdir, n))
+               or open(os.path.join(fdir, n), "rb").read() != blob]
         if old.rstrip() != manifest.rstrip():
             bad.append("manifest.toml")
-        if open(inc_path, encoding="utf-8").read().replace("\r\n", "\n") != inc:
-            bad.append("dw_newmaps_files.inc")
-        if not os.path.exists(scripts_path) or open(scripts_path, encoding="utf-8").read().replace("\r\n", "\n") != scripts_inc:
-            bad.append("dw_newmaps_scripts.inc")
+        if os.path.exists(os.path.join(pkg, "assets")):
+            bad.append("assets/ (the DLL package's files, no longer written)")
+        bad += [os.path.basename(path) for path, text in incs.items() if not os.path.exists(path)
+                or open(path, encoding="utf-8").read().replace("\r\n", "\n") != text]
         if bad:
             print("DIFFERS: %s" % ", ".join(bad))
             return 1
-        print("factory package and both .inc files identical to the committed ones")
+        print("factory package, its folder and both .inc files identical to the committed ones")
         return 0
-    os.makedirs(os.path.join(pkg, "assets"), exist_ok=True)
-    for name, blob in assets.items():
-        open(os.path.join(pkg, "assets", name), "wb").write(blob)
-    with open(man_path, "w", newline="\n") as fh:
-        fh.write(manifest)
-    with open(inc_path, "w", newline="\n") as fh:
-        fh.write(inc)
-    with open(scripts_path, "w", newline="\n") as fh:
-        fh.write(scripts_inc)
+    shutil.rmtree(os.path.join(pkg, "assets"), ignore_errors=True)    # the DLL package's overlay files
+    for name, blob in files_out.items():
+        os.makedirs(os.path.dirname(os.path.join(fdir, name)), exist_ok=True)
+        open(os.path.join(fdir, name), "wb").write(blob)
+    for path, text in [(man_path, manifest)] + list(incs.items()):
+        with open(path, "w", newline="\n") as fh:
+            fh.write(text)
     print("wrote %s, dw_newmaps_files.inc and dw_newmaps_scripts.inc" % pkg)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
