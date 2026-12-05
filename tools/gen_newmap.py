@@ -53,6 +53,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extract_disc_file import parse_record, read_extent, sector, walk  # noqa: E402
+import newmap_circuit as C  # noqa: E402
 import newmap_engine as E  # noqa: E402
 from newmap_engine import MAX_FILE, Screen, cell_centre, deep_floor, mix, noise, sectors  # noqa: E402,F401
 
@@ -128,6 +129,11 @@ SPAWN = (-100, 0, -3500)                  # arrival, facing up the path (rotatio
 SPAWN_ROT = 0x800
 WARP_STRIP_Z = -3750                      # path cells nearer the camera than this send you back
 MIN_GROUND_IOU = 0.75                     # painted art must show ground where the scene has ground
+ART = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "art", "newmaps", "glade.png")
+CIRCUIT_ART = ART[:-4] + "_circuit.png"   # ART with circuitry inlaid (build_screen)
+CIRCUIT = 14                              # bundles newmap_circuit.lay puts on the walkable floor: a quiet glade
+CIRCUIT_SHA = "7cb018896083f19b"          # lay's layout (newmap_circuit.layout_sha, numpy 2.4.4): the circuit art is
+                                          # painted over it
 PAINTED_PROPS = ("rock", "stump", "log")  # small props: their collision follows where the painting puts them
 
 BW, BH = GW * 128, GH * 128
@@ -317,45 +323,52 @@ def labels(prims, frame=None):
     return E.labels(GLADE, prims, frame)
 
 
-# ---- package ---------------------------------------------------------------
-def main():
+def build_screen(art, circuit_art):
+    """The glade's screen from its painted art `art` (the layout art; without it the flat guide): classify, ground IoU,
+    foreground sprites and collision fitted to it, the sprites cut, the MAP and TFS (unpadded). The circuit layout is
+    laid on the cells collision leaves walkable (the pond never is; before order_errors, which needs the sprites). With
+    `circuit_art` (None: today's bytes) and that file, it must pass the market's gates and equal `art` outside
+    newmap_circuit.band, and gives the backdrop and the sprites' texels: the geometry stays the layout art's."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", default=os.path.join(root, "disc", "Digimon World (USA).bin"))
-    ap.add_argument("--build", default=os.path.join(root, "build-debug"))
-    ap.add_argument("--art", default=os.path.join(root, "art", "newmaps", "glade.png"),
-                    help="painted art (paint_newmap.py); the flat guide is used if it does not exist")
-    ap.add_argument("--preview", action="store_true", help="render previews only")
-    ap.add_argument("--check", action="store_true", help="build in memory and compare with the committed package")
-    a = ap.parse_args()
-    prev = os.path.join(a.build, "newmap")
-    os.makedirs(prev, exist_ok=True)
-    pal = lambda c: np.stack([(c & 31) << 3, ((c >> 5) & 31) << 3, ((c >> 10) & 31) << 3], -1).astype(np.uint8)
-
     prims = scene()
-    Image.fromarray(E.guide(GLADE, prims, frame=PAINT).astype(np.uint8)).save(os.path.join(prev, "guide.png"))
     lab_map = labels(prims)
-    painted = fg = None
-    if os.path.exists(a.art):
-        art = Image.open(a.art).convert("RGB")
-        assert art.size == (PBW, PBH), "painted art must be %dx%d (the paint frame)" % (PBW, PBH)
-        rgb = np.asarray(art, np.float32)[CROP:CROP + BH]
+    painted = fg = gates = None
+    if os.path.exists(art):
+        img = Image.open(art).convert("RGB")
+        assert img.size == (PBW, PBH), "painted art must be %dx%d (the paint frame)" % (PBW, PBH)
+        rgb = np.asarray(img, np.float32)[CROP:CROP + BH]
         painted = classify(rgb, lab_map)
         gl, pg = np.isin(lab_map, GROUND), np.isin(painted, GROUND)
         iou = (gl & pg).sum() / (gl | pg).sum()
-        print("painted art %s: ground IoU %.3f against the scene" % (os.path.relpath(a.art, root), iou))
+        print("painted art %s: ground IoU %.3f against the scene" % (os.path.relpath(art, root), iou))
         if iou < MIN_GROUND_IOU:
             raise SystemExit("the painted art does not match the scene (ground IoU %.3f < %.2f): repaint it"
                              % (iou, MIN_GROUND_IOU))
         fg = E.foreground_pixels(GLADE, prims, painted)
     else:
-        print("no painted art at %s: using the flat guide, without foreground sprites" % a.art)
+        print("no painted art at %s: using the flat guide, without foreground sprites" % art)
         rgb = E.guide(GLADE, prims)
     grid, order = E.collision(GLADE, prims, painted, fg)
     sx, sz = SPAWN[0], SPAWN[2]                  # tile maths as getTileTrigger (C truncation)
     assert grid[50 - int(sz / 100) - (sz > 0), int(sx / 100) + 50 - (sx < 0)] == 0, "spawn must be floor"
     assert (grid == 110).any(), "the warp strip back to the host must be reachable floor"
-    idx, day = E.quantise(rgb, painted)
+    traces = C.lay(grid == 0, seed=1, count=CIRCUIT)
+    sha = C.layout_sha(traces)
+    assert sha == CIRCUIT_SHA, "glade: newmap_circuit.lay laid different traces (%s): numpy's random stream or the " \
+        "layout art's collision changed (numpy %s; laid with 2.4.4). Repaint the circuit art or pin the layout" \
+        % (sha, np.__version__)
+    qmap = painted
+    if circuit_art and painted is not None and os.path.exists(circuit_art):
+        img = Image.open(circuit_art).convert("RGB")
+        assert img.size == (PBW, PBH), "the circuit art must be %dx%d (the paint frame)" % (PBW, PBH)
+        crgb = np.asarray(img, np.float32)[CROP:CROP + BH]
+        gates = C.gates(GLADE, prims, traces, crgb)
+        C.check_gates(circuit_art, gates)
+        outside = ~C.band(GLADE, prims, traces, painted)
+        assert (crgb[outside] == rgb[outside]).all(), "%s differs from %s outside the band round the traces" \
+            % (circuit_art, art)
+        rgb, qmap = crgb, np.where(C.trace_pixels(GLADE, prims, traces), C.TRACE, painted)   # the traces' own colours
+    idx, day = E.quantise(rgb, qmap)
     cluts = [day, E.tint(day, (1.0, 0.78, 0.62)), E.tint(day, (0.42, 0.5, 0.78))]
     assert not (day[idx] == 0).any()
     rects, pages = E.build_sprites(GLADE, fg, order, idx, prims) if fg is not None else ([], [])
@@ -368,6 +381,37 @@ def main():
     assert grid[50 - int(bz / 100) - (bz > 0), int(bx / 100) + 50 - (bx < 0)] == 0, "the boss must stand on floor"
     tims = [E.build_tim(pg, k, day) for k, pg in enumerate(pages)]
     objects = E.build_objects(rects) if rects else b""
+    return dict(grid=grid, idx=idx, cluts=cluts, rects=rects, order=order, fg=fg, tims=tims, objects=objects,
+                map=E.build_map(GLADE, grid, tims, objects), tfs=E.build_tfs(GLADE, idx, cluts), traces=traces,
+                gates=gates, prims=prims, lab_map=lab_map)
+
+
+def padded(mapb, tfsb):
+    """screen.map and screen.tfs as shipped: our MAP, then our TFS, padded across MGEN17's 247 sectors as the old
+    package laid them out."""
+    ms = sectors(mapb)
+    return mapb.ljust(ms * 2048, b"\0"), tfsb.ljust((MAP_SECTORS + TFS_SECTORS - ms) * 2048, b"\0")
+
+
+# ---- package ---------------------------------------------------------------
+def main():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bin", default=os.path.join(root, "disc", "Digimon World (USA).bin"))
+    ap.add_argument("--build", default=os.path.join(root, "build-debug"))
+    ap.add_argument("--art", default=ART,
+                    help="painted art (paint_newmap.py); the flat guide is used if it does not exist")
+    ap.add_argument("--preview", action="store_true", help="render previews only")
+    ap.add_argument("--check", action="store_true", help="build in memory and compare with the committed package")
+    a = ap.parse_args()
+    prev = os.path.join(a.build, "newmap")
+    os.makedirs(prev, exist_ok=True)
+    pal = lambda c: np.stack([(c & 31) << 3, ((c >> 5) & 31) << 3, ((c >> 10) & 31) << 3], -1).astype(np.uint8)
+
+    Image.fromarray(E.guide(GLADE, scene(), frame=PAINT).astype(np.uint8)).save(os.path.join(prev, "guide.png"))
+    built = build_screen(a.art, CIRCUIT_ART)
+    grid, idx, cluts, rects, order, fg = (built[k] for k in ("grid", "idx", "cluts", "rects", "order", "fg"))
+    day = cluts[0]
     for name, c in zip(("day", "dusk", "night"), cluts):
         Image.fromarray(pal(c)[idx]).save(os.path.join(prev, "backdrop_%s.png" % name))
     ov = pal(day)[idx].astype(float)
@@ -388,7 +432,7 @@ def main():
     Image.fromarray(ov.astype(np.uint8)).save(os.path.join(prev, "collision_overlay.png"))
     print("walkable cells %d, warp cells %d, colours %d, foreground sprites %d (%d groups, %d texture pages)"
           % ((grid == 0).sum(), (grid == 110).sum(), len(np.unique(idx)), len(rects),
-             len({s["group"] for s in rects}), len(pages)))
+             len({s["group"] for s in rects}), len(built["tims"])))
     # in-game test targets: three meadow spots, a shore spot due south of the pond, and the floor
     # cell behind the bush island that its sprite hides most of a character on
     meadow = [deep_floor(grid, w) for w in ((-1900, -1000), (300, 300), (1500, -2000))]
@@ -406,7 +450,7 @@ def main():
         spec["fg"] = dict(count=len(rects), behind=(int(hx), int(hz)), via=deep_floor(grid, (hx, hz + 700)),
                           mask=os.path.join(prev, "fg_mask.png"), samples=int(hidden.max()))
     json.dump(spec, open(os.path.join(prev, "spec.json"), "w"), indent=1)
-    mapb, tfsb = E.build_map(GLADE, grid, tims, objects), E.build_tfs(GLADE, idx, cluts)
+    mapb, tfsb = built["map"], built["tfs"]
     assert sectors(mapb) + sectors(tfsb) <= MAP_SECTORS + TFS_SECTORS, \
         "MAP %d + TFS %d sectors do not fit MGEN17's %d" % (sectors(mapb), sectors(tfsb), MAP_SECTORS + TFS_SECTORS)
     print("MAP %d B (%d sectors), TFS %d B (%d sectors), %d of %d sectors"
@@ -456,7 +500,6 @@ def main():
     disc_sha = h.hexdigest()
 
     pkg = os.path.join(root, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0")
-    ms = sectors(mapb)                          # our MAP, then our TFS, padded across MGEN17's 247 sectors as before
     spot = lambda x, y, z, facing: "{ x = %d, y = %d, z = %d, facing = %d }" % (x, y, z, facing)
     host_key = "stock:map/" + HOST
     map_toml = "\n".join([
@@ -495,10 +538,9 @@ def main():
         "# feature is on (dw_content.cpp). Generated by tools/gen_newmap.py. No game data: the art is this port's own.",
         "format = 1", 'id = "%s"' % PACK_ID, 'name = "Hidden Glade"', 'version = "1.0.0"',
         'author = "DigimonWorldRecomp"', 'content_system = "1.0"', "load_after = []", ""])
+    pmap, ptfs = padded(mapb, tfsb)
     folder = {"pack.toml": pack_toml.encode(), "maps/glade/map.toml": map_toml.encode(),
-              "maps/glade/screen.map": mapb.ljust(ms * 2048, b"\0"),
-              "maps/glade/screen.tfs": tfsb.ljust((MAP_SECTORS + TFS_SECTORS - ms) * 2048, b"\0"),
-              "maps/glade/script.txt": script.encode()}
+              "maps/glade/screen.map": pmap, "maps/glade/screen.tfs": ptfs, "maps/glade/script.txt": script.encode()}
     out = ["# New maps. Generated by tools/gen_newmap.py: regenerate rather than hand-editing. glade-pack/ is the map",
            "# folder dw.glade (this port's own map and art, no game data); regenerating means updating MOD_PAYLOADS in",
            "# tools/verify_setup_package.py. Isolated keeps savestates from crossing into a plan without the map; memory",

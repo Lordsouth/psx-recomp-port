@@ -6,8 +6,11 @@ production floors, AFAC4 the boss chamber. Each screen is a scene of boxes, cyli
 art, collision and MAP/TFS files by newmap_engine.py, as tools/gen_newmap.py does for the glade. The art is
 art/newmaps/factory_<n>.png, painted over the guide by tools/paint_factory.py: it must show ground where the scene
 has ground (IoU >= MIN_GROUND_IOU), the collision is fitted to it, and the machines it shows become foreground
-sprites so characters can walk behind them. Without that file a screen falls back to its flat guide. No game art or
-data goes into the package.
+sprites so characters can walk behind them. Without that file a screen falls back to its flat guide. The floors carry
+circuit-board traces as the Black Market's do (Part 8 Phase D, newmap_circuit.py): factory_<n>_circuit.png is that art
+with traces inlaid in a narrow band round a seeded layout on the walkable concrete; it must pass the market's gates, and
+gives only the backdrop's pixels and the sprites' texels (the collision and sprites stay fitted to factory_<n>.png).
+No game art or data goes into the package.
 
 Every screen keeps the glade's elevated camera: you enter at the bottom (-z) and the way on is at the top (+z).
 Warp slots are the same on each screen: slot 0 is the arrival walking forward (`forward`) and cell 110 leads back (to
@@ -48,6 +51,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extract_disc_file import parse_record, read_extent, sector, walk  # noqa: E402
+import newmap_circuit as C  # noqa: E402
 import newmap_engine as E  # noqa: E402
 import stock_names  # noqa: E402
 from newmap_engine import MAX_FILE, Screen, cell_centre, deep_floor, sectors, tile_of  # noqa: E402
@@ -69,6 +73,10 @@ BGM_ROW, BGM, BGM_PSTAT = 152, 0x16, 0    # FACT01's music: its 5D operand and p
 MH_BUFFER = 0x61A8                    # MAPHEAD_SCRIPT_BUFFER (gen_market.py)
 PREVIEWS = os.path.join(ROOT, "build-debug", "newmap", "factory")   # main() follows --build
 ART = os.path.join(ROOT, "art", "newmaps", "factory_%d.png")        # tools/paint_factory.py; screen i is %d = i + 1
+CIRCUIT_ART = os.path.join(ROOT, "art", "newmaps", "factory_%d_circuit.png")   # ART with circuitry inlaid (built())
+CIRCUIT = 30                          # bundles newmap_circuit.lay puts on each screen's walkable concrete
+# lay's layout per screen (newmap_circuit.layout_sha, numpy 2.4.4): the circuit art is painted over it
+CIRCUIT_SHA = ("b1d40e28dc34e0c8", "4ecdd78c50f9607d", "12ab99a6f1f84b99", "a37fb8ed2920831c")
 MIN_GROUND_IOU = 0.75                 # painted art must show ground where the scene has ground
 STOCK_FILLER = bytes.fromhex("fb00b400")  # a free row's MAPHEAD section binds script 180 (docs/GAME.md 3.11)
 
@@ -583,12 +591,16 @@ def painted_map(i, rgb):
 
 
 @functools.lru_cache(None)
-def built(i):
+def built(i, circuit=True):
     """Screen i: prims, grid, map/tfs bytes, idx and day (backdrop and CLUT), rects (foreground sprites), n8 (their
-    texture pages, MAP_ENTRIES' TIM count), iou (None when flat). From its painted art when there is one (classify,
-    ground IoU, foreground sprites, collision fitted to the art), else from the flat guide."""
+    texture pages, MAP_ENTRIES' TIM count), iou (None when flat), traces (the circuit layout) and gates (None without
+    circuit art). From its painted art when there is one (classify, ground IoU, foreground sprites, collision fitted to
+    the art), else from the flat guide. The circuit layout is laid on the cells that collision leaves walkable concrete
+    (not a grate; before order_errors, which needs the sprites). With `circuit` and CIRCUIT_ART, that art must pass the
+    market's gates and equal ART outside newmap_circuit.band, and gives the backdrop and the sprites' texels; the
+    geometry stays ART's, so only the TFS and the TIMs' CLUT and texels can change. Without, today's bytes."""
     scr, prims = SCREENS[i], SCENES[i]()[0]
-    painted = fg = iou = None
+    painted = fg = iou = gates = None
     if os.path.exists(ART % (i + 1)):
         art = Image.open(ART % (i + 1)).convert("RGB")
         assert art.size == (scr.pbw, scr.pbh), "%s must be %dx%d (the paint frame)" % (ART % (i + 1), scr.pbw, scr.pbh)
@@ -601,7 +613,21 @@ def built(i):
         rgb = E.guide(scr, prims)
     grid, order = E.collision(scr, prims, painted, fg)
     flat = E.collision(scr, prims)[0] if painted is not None else None
-    idx, day = E.quantise(rgb, painted)
+    traces = C.lay((grid == 0) & (scr.floor_label(*E.cell_grid()) == 0), seed=i + 1, count=CIRCUIT)
+    sha = C.layout_sha(traces)
+    assert sha == CIRCUIT_SHA[i], "%s: newmap_circuit.lay laid different traces (%s): numpy's random stream or the " \
+        "layout art's collision changed (numpy %s; laid with 2.4.4). Repaint the circuit art or pin the layout" \
+        % (NAMES[i], sha, np.__version__)
+    qmap, path = painted, CIRCUIT_ART % (i + 1)
+    if circuit and painted is not None and os.path.exists(path):
+        crgb = np.asarray(Image.open(path).convert("RGB"), np.float32)[scr.crop:scr.crop + scr.bh]
+        gates = C.gates(scr, prims, traces, crgb)
+        C.check_gates(path, gates)
+        outside = ~C.band(scr, prims, traces, painted)
+        assert (crgb[outside] == rgb[outside]).all(), "%s differs from %s outside the band round the traces" \
+            % (path, ART % (i + 1))
+        rgb, qmap = crgb, np.where(C.trace_pixels(scr, prims, traces), C.TRACE, painted)   # the traces' own colours
+    idx, day = E.quantise(rgb, qmap)
     assert not (day[idx] == 0).any()
     rects, pages = E.build_sprites(scr, fg, order, idx, prims) if fg is not None else ([], [])
     if rects:                                        # cells the finished sprites would draw wrong
@@ -618,7 +644,8 @@ def built(i):
     mapb = E.build_map(scr, grid, tims, E.build_objects(rects) if rects else b"")
     tfsb = E.build_tfs(scr, idx, [day])
     assert len(mapb) <= MAX_FILE and len(tfsb) <= MAX_FILE
-    return dict(prims=prims, grid=grid, map=mapb, tfs=tfsb, idx=idx, day=day, rects=rects, n8=len(tims), iou=iou)
+    return dict(prims=prims, grid=grid, map=mapb, tfs=tfsb, idx=idx, day=day, rects=rects, n8=len(tims), iou=iou,
+                traces=traces, gates=gates)
 
 
 ARRIVAL = bytes.fromhex("1e00 fa00 fe00")       # pstat 0xFA = 0, end: a fled predefined fight never clears it
