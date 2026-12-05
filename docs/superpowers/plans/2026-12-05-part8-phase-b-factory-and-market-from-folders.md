@@ -32,7 +32,7 @@
   - `0x801065D4` is setTrigger;
   - `0x80106610` is unsetTrigger.
 
-  It returns a pointer to a 4-byte arena scratch word, mask `1`. Rules:
+  It returns a pointer to a 4-byte arena scratch word, mask `1`. A band id reached from any other `ra` is treated as a test and changes nothing. Rules:
   - a test writes the result into bit 0 of the scratch word;
   - set and unset of a pack flag write the flag row themselves;
   - actions (variable set or add, a call) run only on set;
@@ -41,6 +41,11 @@
   - Named per pack. A name follows the pack-variable name rule (CONTENT.md "Pack variables").
   - Each flag is a pack-variable row holding 0 or 1; a missing row reads 0.
   - Flags share the 32-per-pack variable cap. One name used as both a flag and a variable in one pack is refused at load, with both lines named.
+  - **Storage is checked at load, never at run time.** The registry counts every flag and variable name a pack's scripts and item `set_var` effects use:
+    - more than 32 refuses that pack's maps, naming the count;
+    - more than 128 names across all packs refuses the maps of each pack, in registry order, that would exceed it, each named.
+
+    So a `set flag` can never fail to get a row, and a once-only reward can never pay twice.
   - Flags save in the record's existing variables: no new record line and no format bump.
 - **The call table** is host memory, built once at registry load:
   - It is made from every pack script's flag, variable and comparison uses, in registry order, then source order.
@@ -52,9 +57,10 @@
   - `name` (`a-z0-9_`);
   - `record` (0-7, an index into the built file's entity block);
   - `digimon` (a key);
+  - `autotalk` (optional int, default 0): the third operand of the row section's `47 type slot autotalk` (shipped row 240's AFAC1 workers use 2; verify the range against the decomp's SET_DIGIMON handler);
   - `when` (optional: `flag <name>`, `not flag <name>`, `trigger <n>`, or `not trigger <n>`).
 
-  Unknown keys are refused. Position, talk id and autotalk stay in the built file's record. A record with no `[[character]]` keeps its built species and is always placed, as in Phase A.
+  Unknown keys are refused. Position and talk id stay in the built file's record. A record with no `[[character]]` keeps its built species and is always placed, as in Phase A.
 - **Cast limits** are checked at load against the resolved keys: at most 8 records, at most 4 species, and a model-heap estimate of at most 152000 B (gen_factory's `heap_estimate`/`HEAP_BUDGET`).
 - **Script language additions:**
   - `set flag <name>`, `clear flag <name>`;
@@ -137,6 +143,7 @@
   - `test_stock_trigger` checks that `set trigger 627` emits `1C 00 73 02` and that `set trigger 800` is refused with the line named.
   - `test_name_clash` checks that `set flag x` together with `set var x 1` in one pack is refused, naming both lines.
   - `test_unclosed_if` checks that a missing `endif` is refused, naming the `if` line.
+  - `test_storage_caps` checks that a pack whose scripts and items use 33 names is refused, naming 33, and that the pack holding the 129th name across packs is refused, named.
 - [ ] **Step 2: Run** `python tools/test_content_check.py MapScriptFlags`. Expected: FAIL with "unknown statement".
 - [ ] **Step 3: Implement the compiler.** Add statements and a block stack, with label fixups in the style of `dw_house.cpp:108-188`. IF bytes follow GAME.md 4.5. Call-table lookups go through `keys.call`, and offline compilation uses the registry's table.
 - [ ] **Step 4: Implement `content_flags`.** It holds the table built in the registry and the `getTriggerOffset` override per Global Constraints. Install it with the other `dw.content` overrides. Add an `ALLOW` entry only if `check_mod_collisions.py` asks for one; the recon found no patch at 0x80106CA8-0x80106CF0.
@@ -177,7 +184,7 @@
   - `int content_map_character_sid(const MapEntry&, const std::string& name)`, which returns the record's talk script id (Task 3, Task 6).
 
 - [ ] **Step 1: Offline tests** in `MapCast`:
-  - `test_section_bytes`: three characters, one with `when = "not trigger 627"`. The written section equals the factory row-241 shape: base `46`/`47`, then the IF on 627 jumping past `46 41`/`47 41 04 00` to the section's absolute end.
+  - `test_section_bytes`: three characters, one with `when = "not trigger 627"`, one with `autotalk = 2`. The written section equals the factory row-241 shape: base `46`/`47` (the autotalk character's `47` ends in `02`), then the IF on 627 jumping past `46 41`/`47 41 04 00` to the section's absolute end.
   - `test_limits`: 9 records, 5 species and a heap over 152000 B are each refused with the reason named.
   - `test_unknown_key`: a `digimon` key no pack defines is refused at load.
   - `test_fight_bytes`: `fight guard_a guard_b` in talk 5 emits `27 00 67 00 01 00 1E 00 FA 01 1E 00 FB <sid_a> 1E 00 FC <sid_b> 1E 00 FD FF 66 00`, and `end` in that section emits `1E 00 FA 00 FE 00`. These match the factory's shipped regular-fighter talk.
@@ -225,6 +232,8 @@
   - `dw_newmaps.c`: remove the factory's `k_maps` row and file plugin.
   - `tools/verify_factory.py`: read rows from `content map rows` (as `verify_newmap.py` does); drop the `.inc` parsing (l.125) and the "no card names 240-243" checks; add `old_card`.
   - `tools/verify_setup_package.py`: update MOD_PAYLOADS.
+  - `tools/verify_maps.py`: the `cast` mode's AFAC2 copy reads from the new `factory-pack/maps/afac2/` folder (the `GLADE_ASSETS` trap from Phase A).
+  - The factory manifest and `dw_newmaps_files.inc` sit on the "leave uncommitted, line endings only" list. This task regenerates the manifest and the `.inc` through the generator, so commit their real changes. That rule covers only line-ending-only diffs.
   - `docs/INTERNALS.md` 3.4, `docs/GAME.md` (3.1 rows, 4.1 ids, 9.3 saves), `CHANGELOG.md` (Unreleased: the factory is a folder, and old factory save states are refused).
 - Test:
   - `test_content_check.py` class `FactoryFolder`;
@@ -245,7 +254,7 @@ The folder content, all derived from gen_factory's constants:
 - **Casts** come from gen_factory's `CAST`, as stock keys. The guardians are `when = "not trigger 627"` (AFAC2) and `when = "not trigger 628"` (AFAC3).
 - **Scripts** reproduce the shipped talks with `fight`, `set trigger 627`/`628`, and the AFAC4 reward (`reward flag 629 ...` without money, with the shipped paid and full lines).
 
-- [ ] **Step 1: Offline tests** in `FactoryFolder`. Each `script.txt` compiles to exactly the generator's `.dg` bytes for that screen (the generator keeps a function that returns them). Each row section `fill_row` writes for the folder equals the decoded shipped section, apart from row-number operands. Byte differences are allowed only where the test lists each offset with a reason.
+- [ ] **Step 1: Offline tests** in `FactoryFolder`. Each `script.txt` compiles to exactly the generator's `.dg` bytes for that screen (the generator keeps a function that returns them). Each row section `fill_row` writes for the folder equals the decoded shipped section, except for the operands that depend on where the pool puts it: the `FB` script id and row, and the absolute IF jump targets. Any other byte difference is allowed only where the test lists its offset with a reason.
 - [ ] **Step 2: Run them.** Expected: FAIL (no folder yet).
 - [ ] **Step 3: Implement** the generator, manifest, wiring and retirement per Files. Run `gen_factory.py --check` and `check_mod_collisions.py`.
 - [ ] **Step 4: Game tests**, each expecting PASS:
@@ -262,7 +271,7 @@ The folder content, all derived from gen_factory's constants:
   - `dw_content.cpp`: call the responder from `content_vblank`, and request 3 from `evo_tick`;
   - `content/content_maps.cpp`: the getScript filter also serves 252;
   - `content/content_mapscript.cpp`: `service`;
-  - `tools/gen_market.py`: generate the `.inc`; the market manifest drops the `dw.newmaps.market` plugin hooks;
+  - `tools/gen_market.py`: generate the `.inc`. Before dropping the market manifest's `dw.newmaps.market` plugin hooks, check what `dw_newmaps.c`'s file serving (`DW_FILE_PLUGINS`) keys on. If it keys on that plugin entry, keep the entry, minus the vblank and tickConditions hooks, until Task 6, or the BMHD files stop being served;
   - `dw_market.c`: delete it once moved;
   - `docs/CONTENT.md`: "Services", a new section;
   - `docs/GAME.md` 4.7 (the owner pstat) and `docs/INTERNALS.md` 3.5.
@@ -300,7 +309,6 @@ The folder content, all derived from gen_factory's constants:
   - `tools/gen_market.py`: write `mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/maps/bmhd1..bmhd4, bmbr1/` and a manifest with one `[[resource]]` (feature `market`, id `pack`); drop the overlays and patches; keep the `content_services.inc` output.
   - `dw_content.cpp`: add the folder beside the others.
   - `content/content_registry.cpp`: delete `SHIPPED_SPOTS` and its check.
-  - `content/content_maps.{h,cpp}`: `SECTIONS = 0x65A8`, `SECTION_MAX = 93`.
   - `dw_ws_sliver.c`: delete the MMM.DAT fallback at 190-201.
   - `tools/verify_market.py`: rows from `content map rows`; drop the `.inc` and manifest-overlay parsing (l.1208-1209); add `old_card`.
   - `tools/verify_maps.py`: `rows_exhausted` runs with the glade, factory and market folders on, plus dw.test's screens.
@@ -330,9 +338,9 @@ The folder content, from gen_market's constants:
   - BMHD4 talk 5 is the boss: `fight`, then the haul with the market's lines and `speaker`, setting 631; talks 6 and 7 are the Fugamon pair;
   - BMBR1 talk 5 is the hint, and talk 6 is `service market_evolution`.
 
-- [ ] **Step 1: Offline tests** in `MarketFolder`. The hideout scripts and BMBR1's talk 5 compile to the generator's bytes; listed offsets may differ (the scratch pstat). BMBR1's talk 6 is the service jump. Each row section equals the decoded shipped section, apart from row operands, and fits 93 B.
+- [ ] **Step 1: Offline tests** in `MarketFolder`. The hideout scripts and BMBR1's talk 5 compile to the generator's bytes; listed offsets may differ (the scratch pstat). BMBR1's talk 6 is the service jump. Each row section equals the decoded shipped section, except for the `FB` script id and row and the absolute IF jump targets, and fits the 64 B SECTION_MAX.
 - [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement** the generator, manifest, wiring, MAPHEAD move and deletions per Files. Run `gen_market.py --check`, `gen_factory.py --check`, `gen_newmap.py --check` and `check_mod_collisions.py`, and rebuild from clean.
+- [ ] **Step 3: Implement** the generator, manifest, wiring and deletions per Files. `dw_newmaps_files.inc` and the market manifest are on the line-ending list; deleting the one and regenerating the other are this task's real changes. Run `gen_market.py --check`, `gen_factory.py --check`, `gen_newmap.py --check` and `check_mod_collisions.py`, and rebuild from clean.
 - [ ] **Step 4: Game tests**, each expecting PASS:
   - every `verify_market.py` mode in Files, plus `--with-factory`;
   - `old_card`: a card naming GCAN07 with 631 set loads there, the back room shows its recruited cast, and the service works;
@@ -340,3 +348,25 @@ The folder content, from gen_market's constants:
   - `verify_factory.py walk --with-glade`;
   - `verify_newmap.py run1`.
 - [ ] **Step 5: Commit** `market: the third map folder; the newmaps DLL retired`.
+
+### Task 7: Room for larger casts
+
+Every shipped section fits the Phase A pool's 64 B, so this is not needed for the conversion. It raises the per-row room once the market's MAPHEAD block is free (recon §6: 0x65A8-0x69A7, 1024 B, after Task 6).
+
+**Files:**
+- Modify:
+  - `content/content_maps.{h,cpp}`: `SECTIONS = 0x65A8`, `SECTION_MAX = 93`;
+  - `docs/GAME.md` 4.1 (the pool's MAPHEAD sections);
+  - `docs/CONTENT.md` (the section limit stated to modders).
+- Test: `test_content_check.py` `MapCast.test_section_too_long` moves its limit to 93; the new `MapCast.test_section_fits_93` passes a 6-conditional-record cast.
+
+**Interfaces:** consumes Task 2's `fill_row`; produces nothing new.
+
+- [ ] **Step 1: Update the two tests.** Run them. Expected: FAIL (64 B still in force).
+- [ ] **Step 2: Change the constants.** Check that no shipped package patches MAPHEAD in 0x65A8-0x69A7 (`check_mod_collisions.py` and a grep of the manifests).
+- [ ] **Step 3: Game tests**, each expecting PASS:
+  - `verify_maps.py cast` with a 6-conditional-record variant;
+  - `verify_market.py walk`;
+  - `verify_factory.py walk --with-glade`;
+  - `verify_newmap.py run1`.
+- [ ] **Step 4: Commit** `content: room for larger casts on pack screens`.
