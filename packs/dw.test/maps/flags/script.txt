@@ -13,4 +13,8 @@ add var talks 1
 if var talks >= 2
 say "Talked twice or more."
 endif
+if var talks >= 3
+clear flag gate
+say "The gate closes."
+endif
 end

@@ -1269,13 +1269,14 @@ with both places (`"x" is a variable here and a flag at maps/a/script.txt line 2
 variable). The game's own triggers stay usable by number, so the shipped screens keep theirs.
 
 Room is checked when the pack loads, never in play, so a `set flag` always finds a row and a one-time reward behind a
-flag never pays twice. The names a pack's scripts and its items' `set_var` effects (its overrides' included) use are
-counted per pack, in load order:
-- more than 32 refuses that pack's maps (`<pack>/maps: the pack's scripts and items use 33 flag and variable names: a
-  pack has at most 32, so its maps are refused`);
-- more than 128 across the packs refuses the maps of each pack, in load order, that would pass it (`<pack>/maps: the
-  packs loaded before it use 128 flag and variable names, and its 1 would make 129: at most 128 in all, so its maps
-  are refused`).
+flag never pays twice. Rows are taken first come in play, so every pack's items' `set_var` names (its overrides'
+included, at most 32 a pack) are counted first, whichever pack loads first; then each pack's scripts add their own
+names, in load order:
+- more than 32 names in one pack's scripts and items refuses that pack's maps (`<pack>/maps: the pack's scripts and
+  items use 33 flag and variable names: a pack has at most 32, so its maps are refused`);
+- scripts' names that would take the count past 128 refuse the maps of that pack (`<pack>/maps: every pack's items and
+  the scripts loaded before it use 128 flag and variable names, and its scripts' 1 more would make 129: at most 128 in
+  all, so its maps are refused`). An item-only pack loading last still takes its rows before any script's.
 
 A pack whose maps are refused still has its items, and their names still count.
 

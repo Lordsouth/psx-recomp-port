@@ -833,27 +833,34 @@ void set_var_names(const ContentValue* list, const std::string& where,
 }
 
 /* Pack flags and variables (docs/CONTENT.md, "Pack variables"), checked here so a script's `set flag` always finds a
- * row: per pack, in load order, the names its item set_var effects (its own and its overrides') and its scripts use.
- * A name used as a flag and as a variable refuses the folder whose script names it second, both places named. A pack
- * whose scripts use names, past CONTENT_VAR_PER_PACK names or past CONTENT_VAR_ROWS with the packs before it, has its
- * maps refused (its items' names still count: their rows are taken in play). Then the call table, from the scripts
- * left in load order (a map that would take it past CALL_MAX entries is refused). uses: each compiled map's. */
+ * row. Rows are taken first come in play, so every pack's item set_var names (its own and its overrides', at most
+ * CONTENT_VAR_PER_PACK a pack) are counted first, whatever the load order; then, per pack in load order, the names its
+ * scripts add. A name used as a flag and as a variable refuses the folder whose script names it second, both places
+ * named. A pack whose scripts and items use more than CONTENT_VAR_PER_PACK names, or whose scripts' names would take
+ * the count past CONTENT_VAR_ROWS, has its maps refused (its items stay). Then the call table, from the scripts left in
+ * load order (a map that would take it past CALL_MAX entries is refused). uses: each compiled map's. */
 void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& admitted,
                     const std::map<std::string, std::vector<CallUse>>& uses, std::vector<ContentProblem>& problems,
                     std::vector<CallEntry>* calls) {
     std::set<std::string> refused;  /* map keys */
+    std::vector<std::vector<std::pair<std::string, std::string>>> vars(admitted.size());  /* items': (name, where) */
     size_t total = 0;
     for (size_t pi = 0; pi < admitted.size(); ++pi) {
         const Pack& p = *admitted[pi];
-        std::vector<std::pair<std::string, std::string>> vars;  /* the items' set_var names: (name, where) */
         for (const ContentEntry& e : found)
             if (e.pack == p.id && !std::strcmp(e.type->type, "item"))
-                set_var_names(get(e.data, "effect"), entry_problem(e, "", "").path, &vars);
+                set_var_names(get(e.data, "effect"), entry_problem(e, "", "").path, &vars[pi]);
         if (const ContentValue* ov = get(p.root, "override"); ov && ov->is_table())
             for (const auto& [key, t] : ov->as_table())
-                if (t.is_table()) set_var_names(get(t, "effect"), "pack.toml override.\"" + key + "\"", &vars);
+                if (t.is_table()) set_var_names(get(t, "effect"), "pack.toml override.\"" + key + "\"", &vars[pi]);
+        std::set<std::string> distinct;
+        for (const auto& v : vars[pi]) distinct.insert(v.first);
+        total += std::min<size_t>(distinct.size(), CONTENT_VAR_PER_PACK);
+    }
+    for (size_t pi = 0; pi < admitted.size(); ++pi) {
+        const Pack& p = *admitted[pi];
         std::map<std::string, std::pair<bool, std::string>> names;  /* name -> (a flag, where it is first named) */
-        for (const auto& [name, where] : vars) names.emplace(name, std::make_pair(false, where));
+        for (const auto& [name, where] : vars[pi]) names.emplace(name, std::make_pair(false, where));
         const size_t item_names = names.size();
         bool scripted = false;
         for (const ContentEntry& e : found) {
@@ -874,20 +881,20 @@ void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& 
             names = std::move(mine);
             scripted = scripted || !uses.at(e.key).empty();
         }
-        const size_t n = names.size();
+        const size_t n = names.size(), more = n - item_names;  /* more: the scripts' own names */
         std::string why;
         if (scripted && n > CONTENT_VAR_PER_PACK)
             why = "the pack's scripts and items use " + std::to_string(n) + " flag and variable names: a pack has at most " +
                   std::to_string(CONTENT_VAR_PER_PACK) + ", so its maps are refused";
-        else if (scripted && total + n > CONTENT_VAR_ROWS)
-            why = "the packs loaded before it use " + std::to_string(total) + " flag and variable names, and its " +
-                  std::to_string(n) + " would make " + std::to_string(total + n) + ": at most " +
-                  std::to_string(CONTENT_VAR_ROWS) + " in all, so its maps are refused";
+        else if (scripted && total + more > CONTENT_VAR_ROWS)
+            why = "every pack's items and the scripts loaded before it use " + std::to_string(total) +
+                  " flag and variable names, and its scripts' " + std::to_string(more) + " more would make " +
+                  std::to_string(total + more) + ": at most " + std::to_string(CONTENT_VAR_ROWS) +
+                  " in all, so its maps are refused";
         if (why.empty()) {
-            total += std::min<size_t>(n, CONTENT_VAR_PER_PACK);
+            total += more;
             continue;
         }
-        total += std::min<size_t>(item_names, CONTENT_VAR_PER_PACK);
         problems.push_back({p.folder, "maps", "", why});
         for (const ContentEntry& e : found)
             if (e.pack == p.id && !std::strcmp(e.type->type, "map")) refused.insert(e.key);

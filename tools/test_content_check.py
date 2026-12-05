@@ -3503,6 +3503,14 @@ class MapScriptFlags(unittest.TestCase):
         self.assertEqual(len({add, ge, lt, set_}), 4)
         self.assertTrue(all(t >= self.BAND for t in trig))
 
+    def test_clear_flag(self):
+        """`clear flag` is CLEAR_TRIGGER (1D 00) on the flag's own id: the id `set flag` and `if flag` use."""
+        b = self.bytes_of('section talk 5\nset flag gate\nclear flag gate\nif not flag gate\nsay "A"\nendif\nend\n')
+        flag = struct.unpack_from("<H", b, self.ops(b)[0][0] + 2)[0]
+        self.assertGreaterEqual(flag, self.BAND)
+        self.assertIn(b"\x1c\x00" + struct.pack("<H", flag) + b"\x1d\x00" + struct.pack("<H", flag) +
+                      b"\x19\x00\x01\x00" + struct.pack("<H", flag), b)
+
     def test_stock_trigger(self):
         b = self.bytes_of('section talk 5\nset trigger 627\nclear trigger 628\nif not trigger 629\nsay "A"\nendif\nend\n')
         self.assertIn(bytes.fromhex("1c00 7302 1d00 7402 1900 0100 7502 1800"), b)
@@ -3561,9 +3569,19 @@ class MapScriptFlags(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:  # 4 x 32 fill the 128; e's one name is the 129th
             packs = self.packs(tmp, dict({p: {"a": names(p, 32)} for p in "abcd"}, e={"a": names("e", 1)}))
             code, out, err = run(CHECK, "check", packs)
-        self.assertEqual((code, out), (1, ["e/maps: the packs loaded before it use 128 flag and variable names, and "
-                                           "its 1 would make 129: at most 128 in all, so its maps are refused"]))
+        self.assertEqual((code, out), (1, ["e/maps: every pack's items and the scripts loaded before it use 128 flag "
+                                           "and variable names, and its scripts' 1 more would make 129: at most 128 "
+                                           "in all, so its maps are refused"]))
         self.assertIn("  d:map/a\n", err)
+        with tempfile.TemporaryDirectory() as tmp:  # e loads last with items only: its row is counted before d's
+            packs = self.packs(tmp, {p: {"a": names(p, 32)} for p in "abcd"}, {"e": ["e0"]})
+            code, out, err = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ["d/maps: every pack's items and the scripts loaded before it use 97 flag "
+                                           "and variable names, and its scripts' 32 more would make 129: at most 128 "
+                                           "in all, so its maps are refused"]))
+        self.assertIn("  c:map/a\n", err)
+        self.assertIn("  e:item/i0\n", err)
+        self.assertNotIn("  d:map/a\n", err)
 
 
 class VoiceField(unittest.TestCase):

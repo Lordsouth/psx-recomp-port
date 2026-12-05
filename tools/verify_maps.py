@@ -48,8 +48,9 @@ Pack flags and variables (Part 8 Phase B; the factory and market off as well):
   flags           dw.test's flags screen given maps/screen's door (maps/screen left out): two talks show the shut
                   line, then the open line and a third once `talks >= 2`, the flag reading 0 then 1 by `content flag`,
                   the 100 trigger bytes unchanged and every band id reaching getTriggerOffset from isTriggerSet or
-                  setTrigger; a save state carries the variable; the flag holds over Save Anywhere and CONTINUE, and
-                  reads 0 after NEW GAME and on a card with no record entry (each set at the title first).
+                  setTrigger; a save state carries the variable; the flag holds over Save Anywhere and CONTINUE, where
+                  a third talk's `clear flag` clears it by unsetTrigger; it reads 0 after NEW GAME and on a card with no
+                  record (each set at the title first).
 
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
@@ -1046,7 +1047,8 @@ def old_card(a):
 
 # ---- pack flags and variables (Part 8 Phase B Task 1) ----------------------------------------------------------------
 FLAGS_KEY = "dw.test:map/flags"
-SHUT, OPEN, TWICE = "The gate is shut.", "The gate is open.", "Talked twice or more."   # packs/dw.test/maps/flags
+SHUT, OPEN, TWICE, CLOSES = ("The gate is shut.", "The gate is open.", "Talked twice or more.",  # dw.test/maps/flags
+                             "The gate closes.")
 TRIGGERS = (0x801BDFCD, 100)                                                           # docs/GAME.md 4.8
 FLAG_STATE = 6                                                                         # the savestate slot
 
@@ -1075,7 +1077,7 @@ def flag_talk(r, vec, spec):
     while time.time() < end and f.i32(IS_SCRIPT_PAUSED) != 1:
         g.advance(30)
         text = g.d.read(*TEXT_LINES)
-        seen += [t for t in (SHUT, OPEN, TWICE) if t not in seen and text.find(E.dialog_text([t])) >= 0]
+        seen += [t for t in (SHUT, OPEN, TWICE, CLOSES) if t not in seen and text.find(E.dialog_text([t])) >= 0]
         g.route("4:cross,20:none")
     g.advance(30)
     print("MEASURE talk: %s" % seen, flush=True)
@@ -1084,13 +1086,15 @@ def flag_talk(r, vec, spec):
 
 def flags(a):
     """dw.test's flags screen (its talk: `if flag gate` the open line, else the shut line and `set flag gate`; then
-    `add var talks 1` and `if var talks >= 2` a third line), with the glade, factory and market off:
+    `add var talks 1`, `if var talks >= 2` a third line, `if var talks >= 3` `clear flag gate` and a fourth), with the
+    glade, factory and market off:
       - talk twice: the shut line, then the open line and the third; `content flag` reads 0, then 1; the variable
         reads 1, then 2; the 100 trigger bytes are as before; every getTriggerOffset call with a band id came from
         isTriggerSet, setTrigger or unsetTrigger (no other $ra), from the interpreter or a shard, never the stale
         static body;
       - a save state, the variable set to 9, the state loaded: the variable is 2 again;
-      - Save Anywhere there; CONTINUE in a new session: the flag holds and the talk shows the open line;
+      - Save Anywhere there; CONTINUE in a new session: the flag holds; a third talk shows the open line, the third
+        and the fourth, and clears the flag: it reads 0, by unsetTrigger once, the trigger bytes as before;
       - a new session, the flag set at the title, NEW GAME: it reads 0;
       - a new session on the card with its record removed, the flag set at the title, CONTINUE: it reads 0."""
     spec = glade_spec(a)
@@ -1127,10 +1131,10 @@ def flags(a):
             d = {k[len("content."):]: c1.get(k, 0) - c0.get(k, 0) for k in set(c1) | set(c0)
                  if k.startswith("content.flag.")}
             print("MEASURE getTriggerOffset with band ids: %s" % json.dumps(d, sort_keys=True), flush=True)
-            # talk 1: test gate, set gate, set talks, test talks; talk 2: test gate, set talks, test talks
-            check(d.get("flag.test", 0) == 4 and d.get("flag.set", 0) == 3 and not d.get("flag.unset")
+            # talk 1: test gate, set gate, set talks, test talks twice; talk 2: test gate, set talks, test talks twice
+            check(d.get("flag.test", 0) == 6 and d.get("flag.set", 0) == 3 and not d.get("flag.unset")
                   and not d.get("flag.other") and not d.get("flag.unknown") and not d.get("flag.write_failed"),
-                  "the override answered every band id: isTriggerSet 4 times and setTrigger 3 times, no other caller")
+                  "the override answered every band id: isTriggerSet 6 times and setTrigger 3 times, no other caller")
             # a save state carries the variables (guest memory)
             g.savestate("save", FLAG_STATE)
             var_set(r, "dw.test", "talks", 9)
@@ -1158,7 +1162,21 @@ def flags(a):
             g.advance(20)
             # session 1's pad directions: the screen's camera is fixed, and a calibration this soon after CONTINUE
             # measured a wrong north (run 2026-12-05, port 8432: the walk at the figure ran off to x 1750)
-            check(flag_talk(r, vec, spec) == [OPEN, TWICE], "the talk shows the open line, then the third")
+            trig, c0 = g.d.read(*TRIGGERS), r.counters()
+            check(flag_talk(r, vec, spec) == [OPEN, TWICE, CLOSES], "the third talk shows the open line, the third "
+                  "and the fourth")
+            check((flag(r), var_get(r, "dw.test", "talks")) == (0, 3), "`clear flag gate` cleared it: the flag reads 0 "
+                  "and talks is 3 (%s, %s)" % (flag(r), var_get(r, "dw.test", "talks")))
+            now, c1 = g.d.read(*TRIGGERS), r.counters()
+            check(now == trig, "the 100 trigger bytes are as before the talk (changed at %s)"
+                  % [i for i in range(100) if now[i] != trig[i]])
+            d = {k[len("content."):]: c1.get(k, 0) - c0.get(k, 0) for k in set(c1) | set(c0)
+                 if k.startswith("content.flag.")}
+            print("MEASURE getTriggerOffset with band ids: %s" % json.dumps(d, sort_keys=True), flush=True)
+            # test gate, set talks, test talks twice, clear gate
+            check(d.get("flag.test", 0) == 3 and d.get("flag.set", 0) == 1 and d.get("flag.unset", 0) == 1
+                  and not d.get("flag.other") and not d.get("flag.unknown") and not d.get("flag.write_failed"),
+                  "the clear came by unsetTrigger once (isTriggerSet 3, setTrigger 1), no other caller")
         except Exception as e:
             check(False, "session 2: exception: %r" % (e,))
 
