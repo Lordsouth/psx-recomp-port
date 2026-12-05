@@ -103,6 +103,8 @@ REST = [
     #                                   tied to the stamp: u32 x3 the stamp's words, u32 n, then 128 {u8 index, u8 count}
     ("MAP_SLOT_TABLE", 8, N_MAP_SLOTS),  # Part 8 Phase A (content_maps.cpp): the map-row slot table, MAP_ENTRIES rows
     #                                   239-252 (247-249 always reserved: rows the stock disc uses)
+    ("FLAG_SCRATCH", 4, 1),           # Part 8 Phase B (content_flags.cpp): the word getTriggerOffset returns for a call
+    #                                   id; a test's answer is its bit 0
 ]
 N_ITEM_STOCK = 128
 N_ITEM_SLOTS = N_ROWS - N_ITEM_STOCK

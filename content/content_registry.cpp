@@ -5,6 +5,7 @@
 #include "content_effects.h"
 #include "content_icons.h"
 #include "content_mapscript.h"
+#include "content_saves.h"
 #include "content_text.h"
 
 #include <algorithm>
@@ -809,14 +810,117 @@ void refuse_entrance_conflicts(std::vector<ContentEntry>& found, std::vector<Con
                 found.end());
 }
 
+/* A problem of a map folder's script.txt. */
+ContentProblem script_problem(const ContentEntry& e, const std::string& message) {
+    ContentProblem p = entry_problem(e, "", message);
+    p.path = p.path.substr(0, p.path.rfind('/') + 1) + "script.txt";
+    return p;
+}
+
+/* The names an [[effect]] list's set_var effects set, each with where it is ("<where> effect[<n>]"); a table its own
+ * check refuses names none. */
+void set_var_names(const ContentValue* list, const std::string& where,
+                   std::vector<std::pair<std::string, std::string>>* out) {
+    if (!list || !list->is_array()) return;
+    for (size_t i = 0; i < list->as_array().size(); ++i) {
+        const ContentValue& t = list->as_array()[i];
+        std::vector<std::string> bad;
+        if (!t.is_table()) continue;
+        content_effect_check(t, i, &bad);
+        if (bad.empty() && t.as_table().at("type").as_string().str == "set_var")
+            out->push_back({t.as_table().at("name").as_string().str, where + " effect[" + std::to_string(i) + "]"});
+    }
+}
+
+/* Pack flags and variables (docs/CONTENT.md, "Pack variables"), checked here so a script's `set flag` always finds a
+ * row: per pack, in load order, the names its item set_var effects (its own and its overrides') and its scripts use.
+ * A name used as a flag and as a variable refuses the folder whose script names it second, both places named. A pack
+ * whose scripts use names, past CONTENT_VAR_PER_PACK names or past CONTENT_VAR_ROWS with the packs before it, has its
+ * maps refused (its items' names still count: their rows are taken in play). Then the call table, from the scripts
+ * left in load order (a map that would take it past CALL_MAX entries is refused). uses: each compiled map's. */
+void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& admitted,
+                    const std::map<std::string, std::vector<CallUse>>& uses, std::vector<ContentProblem>& problems,
+                    std::vector<CallEntry>* calls) {
+    std::set<std::string> refused;  /* map keys */
+    size_t total = 0;
+    for (size_t pi = 0; pi < admitted.size(); ++pi) {
+        const Pack& p = *admitted[pi];
+        std::vector<std::pair<std::string, std::string>> vars;  /* the items' set_var names: (name, where) */
+        for (const ContentEntry& e : found)
+            if (e.pack == p.id && !std::strcmp(e.type->type, "item"))
+                set_var_names(get(e.data, "effect"), entry_problem(e, "", "").path, &vars);
+        if (const ContentValue* ov = get(p.root, "override"); ov && ov->is_table())
+            for (const auto& [key, t] : ov->as_table())
+                if (t.is_table()) set_var_names(get(t, "effect"), "pack.toml override.\"" + key + "\"", &vars);
+        std::map<std::string, std::pair<bool, std::string>> names;  /* name -> (a flag, where it is first named) */
+        for (const auto& [name, where] : vars) names.emplace(name, std::make_pair(false, where));
+        const size_t item_names = names.size();
+        bool scripted = false;
+        for (const ContentEntry& e : found) {
+            if (e.pack != p.id || std::strcmp(e.type->type, "map")) continue;
+            auto mine = names;
+            const std::string file = script_problem(e, "").path;
+            for (const CallUse& u : uses.at(e.key)) {
+                const bool flag = u.kind == CallKind::Flag;
+                const auto [it, fresh] = mine.emplace(u.var, std::make_pair(flag, file + " line " + std::to_string(u.line)));
+                if (fresh || it->second.first == flag) continue;
+                problems.push_back(script_problem(e, "line " + std::to_string(u.line) + ": \"" + u.var + "\" is a " +
+                                                         (flag ? "flag" : "variable") + " here and a " +
+                                                         (flag ? "variable" : "flag") + " at " + it->second.second));
+                refused.insert(e.key);
+                break;
+            }
+            if (refused.count(e.key)) continue;
+            names = std::move(mine);
+            scripted = scripted || !uses.at(e.key).empty();
+        }
+        const size_t n = names.size();
+        std::string why;
+        if (scripted && n > CONTENT_VAR_PER_PACK)
+            why = "the pack's scripts and items use " + std::to_string(n) + " flag and variable names: a pack has at most " +
+                  std::to_string(CONTENT_VAR_PER_PACK) + ", so its maps are refused";
+        else if (scripted && total + n > CONTENT_VAR_ROWS)
+            why = "the packs loaded before it use " + std::to_string(total) + " flag and variable names, and its " +
+                  std::to_string(n) + " would make " + std::to_string(total + n) + ": at most " +
+                  std::to_string(CONTENT_VAR_ROWS) + " in all, so its maps are refused";
+        if (why.empty()) {
+            total += std::min<size_t>(n, CONTENT_VAR_PER_PACK);
+            continue;
+        }
+        total += std::min<size_t>(item_names, CONTENT_VAR_PER_PACK);
+        problems.push_back({p.folder, "maps", "", why});
+        for (const ContentEntry& e : found)
+            if (e.pack == p.id && !std::strcmp(e.type->type, "map")) refused.insert(e.key);
+    }
+    std::map<std::string, int> index;  /* pack id -> 1-based load order, as the variable rows hold it */
+    for (size_t i = 0; i < admitted.size(); ++i) index[admitted[i]->id] = (int)i + 1;
+    for (const ContentEntry& e : found) {
+        if (std::strcmp(e.type->type, "map") || refused.count(e.key)) continue;
+        const size_t before = calls->size();
+        for (const CallUse& u : uses.at(e.key)) {
+            if (content_call_intern(calls, index[e.pack], u) >= 0) continue;
+            calls->resize(before);
+            problems.push_back(script_problem(e, "line " + std::to_string(u.line) + ": the packs' scripts name more "
+                                                 "than " + std::to_string(CALL_MAX) + " flags, variable tests and "
+                                                 "variable actions, so this map is refused"));
+            refused.insert(e.key);
+            break;
+        }
+    }
+    found.erase(std::remove_if(found.begin(), found.end(), [&](const ContentEntry& e) { return refused.count(e.key) > 0; }),
+                found.end());
+}
+
 /* Every map's script.txt compiled (content_mapscript.h), now that every folder's arrivals are known: a script that does not
  * compile refuses its folder, with the line. A pack screen's `warp` names an arrival of that screen, from any pack, and
  * so must an [[exit]] to another pack's screen. The pack keys a script names (its items and warps), compiled here with
  * placeholder values, go to stage 4 in *script_refs as references of their folder ("script.txt", key): a key that does
  * not resolve, or names a folder refused, refuses the folder there, so the game never serves a script naming one. The
- * game compiles the script again to serve it, with the values bound then. */
+ * game compiles the script again to serve it, with the values bound then. The flag and variable uses each script
+ * names go to refuse_storage, which builds *calls. */
 void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* stock, std::vector<ContentProblem>& problems,
-                        std::map<std::string, std::vector<std::pair<std::string, std::string>>>* script_refs) {
+                        std::map<std::string, std::vector<std::pair<std::string, std::string>>>* script_refs,
+                        const std::vector<Pack*>& admitted, std::vector<CallEntry>* calls) {
     std::map<std::string, std::vector<std::string>> arrivals;
     for (const ContentEntry& e : found)
         if (!std::strcmp(e.type->type, "map")) arrivals[e.key] = content_map_arrivals(e);
@@ -832,10 +936,16 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
         if (pack(key) && named) named->push_back({"script.txt", key});
         return offline.map_row(key);
     };
+    std::map<std::string, std::vector<CallUse>> uses;  /* map key -> its script's flag and variable uses */
+    std::vector<CallUse>* used = nullptr;
+    keys.call = [&](const CallUse& u) {  /* recorded for refuse_storage; the ids come from the table it builds */
+        used->push_back(u);
+        return CALL_BAND;
+    };
     found.erase(std::remove_if(found.begin(), found.end(),
                                [&](const ContentEntry& e) {
                                    if (std::strcmp(e.type->type, "map")) return false;
-                                   ContentProblem p = entry_problem(e, "", "");
+                                   ContentProblem p = script_problem(e, "");
                                    const ContentValue* exits = get(e.data, "exit");
                                    for (size_t i = 0; exits && i < exits->as_array().size(); ++i) {
                                        const ContentValue& x = exits->as_array()[i];
@@ -849,7 +959,6 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                                                         quoted(name) + " is not an arrival of " + to));
                                        return true;
                                    }
-                                   p.path = p.path.substr(0, p.path.rfind('/') + 1) + "script.txt";
                                    std::ifstream in(fs::u8path(content_map_files(e).script_path), std::ios::binary);
                                    if (!in) {
                                        p.message = "cannot be read";
@@ -860,6 +969,7 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                                          std::istreambuf_iterator<char>());
                                    MapScriptOut compiled;
                                    named = &(*script_refs)[e.key];
+                                   used = &uses[e.key];
                                    const bool ok = content_mapscript_compile(src, "", keys, &compiled, &p.message);
                                    named = nullptr;
                                    if (ok) return false;
@@ -867,6 +977,7 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                    return true;
                                }),
                 found.end());
+    refuse_storage(found, admitted, uses, problems, calls);
 }
 
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
@@ -1120,7 +1231,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
 
     refuse_entrance_conflicts(found, problems);
     std::map<std::string, std::vector<std::pair<std::string, std::string>>> script_refs;  /* map key -> its script's */
-    refuse_bad_scripts(found, stock, problems, &script_refs);
+    refuse_bad_scripts(found, stock, problems, &script_refs, admitted, &out->calls);
 
     /* Stage 4, keys: a key that does not resolve refuses the folder holding it, and a refused folder's referrers are
      * checked again (a worklist over a reverse index: each reference is looked at a bounded number of times). */

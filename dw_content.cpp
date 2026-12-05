@@ -27,6 +27,7 @@
 #include "content/content_assets.h"
 #include "content/content_chart.h"
 #include "content/content_finisher.h"
+#include "content/content_flags.h"
 #include "content/content_icons.h"
 #include "content/content_items.h"
 #include "content/content_maps.h"
@@ -937,6 +938,7 @@ void content_activate() {
     std::memset(g_hash, 0, sizeof g_hash);
     content_slots_set_digimon(nullptr);
     content_saves_activate(nullptr, nullptr, nullptr);
+    content_flags_activate(nullptr);
     content_finisher_activate(nullptr, nullptr);
     content_starter_activate(nullptr, nullptr);
     content_egg_activate(nullptr, nullptr);
@@ -1017,6 +1019,7 @@ void content_activate() {
         }
         g_packs_dir = path;
         content_saves_activate(&g_reg, bind_key, plan_log);
+        content_flags_activate(&g_reg);
         uint8_t folder[32];
         folder_sha256(path, folder);
         const uint64_t h = content_registry_hash(&g_reg);
@@ -1674,6 +1677,14 @@ int content_command(const char* args, char* reply, int cap) {
             std::snprintf(reply, (size_t)cap, "%s", var_command(in).c_str());
             return 0;
         }
+        if (verb == "flag") {  /* `flag <pack> <name>`: the pack flag, 1 or 0 (a missing row reads 0; content_flags.h) */
+            std::string pack, name;
+            in >> pack >> name;
+            int32_t v = 0;
+            content_var_get(pack, name, &v);
+            std::snprintf(reply, (size_t)cap, "%s", name.empty() ? "usage: flag <pack> <name>\n" : v ? "1\n" : "0\n");
+            return 0;
+        }
 #ifdef DW_TEST_HOOKS
         if (verb == "move") {  /* `move test add <key> <name>` (test builds only): queued like a bind, logged likewise */
             std::string test, add, key, name;
@@ -2115,6 +2126,7 @@ PSX_MOD_CONSTRUCTOR(dw_content_register) {
     psx_mod_register_function_override("dw.content:load_check", CONTENT_SAVE_CHECKSUM, ov_load_check, g_checksum, 4, 0);
     psx_mod_register_function_override("dw.content:save_sync", CONTENT_MEMCARD_SYNC, ov_save_sync, g_sync, 4, 0);
     psx_mod_register_function_override("dw.content:load_error", CONTENT_CARD_ERROR, ov_load_error, g_card_error, 3, 0);
+    content_flags_install();  /* getTriggerOffset: pack flags and the scripts' call ids */
     psx_mod_register_function_entry_plugin("dw.content", CONTENT_SAVE_CHECKSUM, save_entry);
     psx_mod_register_function_entry_plugin("dw.content", CONTENT_LOAD_SAVEGAME, load_entry);
     psx_mod_register_function_entry_plugin("dw.content", CONTENT_COUNT_REGS, versus_entry);

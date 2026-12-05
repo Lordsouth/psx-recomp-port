@@ -363,6 +363,10 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
             const ContentEntry* t = r >= 0 ? content_map_entry(r) : nullptr;
             return t ? arrival_of(*t, name) : -1;
         };
+        int pack = 0;  /* 1-based in load order, as the call table names it */
+        for (size_t i = 0; i < g_reg->packs.size(); ++i)
+            if (g_reg->packs[i].id == e->pack) pack = (int)i + 1;
+        keys.call = [&](const CallUse& u) { return content_call_find(g_reg->calls, pack, u); };
         keys.item_name = [&](int v) {  /* as the game prints it: the arena's ITEM_PARA row, name first */
             std::string n;
             for (uint32_t i = 0; i < 20; ++i) {

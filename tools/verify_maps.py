@@ -44,6 +44,13 @@ east:
   save_missing    the same card with dw.test's maps folder removed (the pack stays), then with the whole pack removed:
                   each CONTINUE puts the tamer on MAYO03 at the [save] spawn, the log line naming the reason exactly.
 
+Pack flags and variables (Part 8 Phase B; the factory and market off as well):
+  flags           dw.test's flags screen given maps/screen's door (maps/screen left out): two talks show the shut
+                  line, then the open line and a third once `talks >= 2`, the flag reading 0 then 1 by `content flag`,
+                  the 100 trigger bytes unchanged and every band id reaching getTriggerOffset from isTriggerSet or
+                  setTrigger; a save state carries the variable; the flag holds over Save Anywhere and CONTINUE, and
+                  reads 0 after NEW GAME and on a card with no record entry (each set at the title first).
+
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
                   exit 0 at the glade's resume spot): CONTINUE lands there, the MAYO03 load binds the glade and applies
@@ -67,8 +74,9 @@ from dwgame import kept_state                                        # noqa: E40
 from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
                          GENERAL_BUFFER, HOUR, CAMERA)
 from verify_content import (Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_MAP, save_log,  # noqa: E402
-                            newest_entry)
+                            newest_entry, var_set, var_get, RECORD)
 import newmap_engine as E                                            # noqa: E402
+from verify_starters import blank_cards                              # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 MAP_WARPS, MAP_COLLISION = 0x80138730, 0x801AF398       # GAME.md 3.7, 3.9
@@ -385,9 +393,10 @@ def centre_backdrop(r, spec, tag):
 
 
 def pack_copy(tmp, script=None):
-    """packs/dw.test copied into tmp, its screen's script.txt replaced by `script` when given."""
+    """packs/dw.test copied into tmp without maps/flags (the flags mode's), its screen's script.txt replaced by
+    `script` when given."""
     dest = os.path.join(tmp, "dw.test")
-    shutil.copytree(TEST_PACK, dest)
+    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["flags"] if os.path.basename(d) == "maps" else [])
     if script is not None:
         with open(os.path.join(dest, "maps", "screen", "script.txt"), "w", newline="\n") as fh:
             fh.write(script)
@@ -1035,9 +1044,168 @@ def old_card(a):
     return finish(r, "old_card")
 
 
+# ---- pack flags and variables (Part 8 Phase B Task 1) ----------------------------------------------------------------
+FLAGS_KEY = "dw.test:map/flags"
+SHUT, OPEN, TWICE = "The gate is shut.", "The gate is open.", "Talked twice or more."   # packs/dw.test/maps/flags
+TRIGGERS = (0x801BDFCD, 100)                                                           # docs/GAME.md 4.8
+FLAG_STATE = 6                                                                         # the savestate slot
+
+
+def flags_pack(tmp):
+    """packs/dw.test with maps/screen left out and its door given to maps/flags (two folders on one spot are refused)."""
+    dest = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen"] if os.path.basename(d) == "maps" else [])
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    with open(os.path.join(dest, "maps", "flags", "map.toml"), "a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n" + good[good.index("# A door added"):good.index("# A card")])
+    return dest
+
+
+def flag(r, name="gate"):
+    got = r.cmd("flag dw.test %s" % name).strip()
+    return int(got) if got in ("0", "1") else got
+
+
+def flag_talk(r, vec, spec):
+    """Talk to the screen's figure, a press on each box until the script is idle: the lines shown, in order."""
+    g, f = r.g, r.f
+    g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+    f.open_talk(vec, spec["boss"]["at"], tuple(spec["meadow"][1]))
+    seen, end = [], time.time() + 40
+    while time.time() < end and f.i32(IS_SCRIPT_PAUSED) != 1:
+        g.advance(30)
+        text = g.d.read(*TEXT_LINES)
+        seen += [t for t in (SHUT, OPEN, TWICE) if t not in seen and text.find(E.dialog_text([t])) >= 0]
+        g.route("4:cross,20:none")
+    g.advance(30)
+    print("MEASURE talk: %s" % seen, flush=True)
+    return seen
+
+
+def flags(a):
+    """dw.test's flags screen (its talk: `if flag gate` the open line, else the shut line and `set flag gate`; then
+    `add var talks 1` and `if var talks >= 2` a third line), with the glade, factory and market off:
+      - talk twice: the shut line, then the open line and the third; `content flag` reads 0, then 1; the variable
+        reads 1, then 2; the 100 trigger bytes are as before; every getTriggerOffset call with a band id came from
+        isTriggerSet, setTrigger or unsetTrigger (no other $ra), from the interpreter or a shard, never the stale
+        static body;
+      - a save state, the variable set to 9, the state loaded: the variable is 2 again;
+      - Save Anywhere there; CONTINUE in a new session: the flag holds and the talk shows the open line;
+      - a new session, the flag set at the title, NEW GAME: it reads 0;
+      - a new session on the card with its record removed, the flag set at the title, CONTINUE: it reads 0."""
+    spec = glade_spec(a)
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": flags_pack(tmp)})
+    r = None
+    try:
+        r = Run(a, "maps_flags", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "flags")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), FLAGS_KEY)
+            if not check(v in POOL and walk_in(r, "walking in", target=v), "walked into the flags screen on row %s" % v):
+                return finish(r, "flags")
+            g.advance(20)
+            vec = f.calibrate()
+            check(flag(r) == 0 and var_get(r, "dw.test", "talks") == "unset", "before the talks the flag reads 0 and "
+                  "the variable is unset (%s, %s)" % (flag(r), var_get(r, "dw.test", "talks")))
+            trig, c0 = g.d.read(*TRIGGERS), r.counters()
+            check(flag_talk(r, vec, spec) == [SHUT], "the first talk shows the shut line only")
+            check((flag(r), var_get(r, "dw.test", "talks")) == (1, 1), "then the flag reads 1 and talks is 1 (%s, %s)"
+                  % (flag(r), var_get(r, "dw.test", "talks")))
+            check(flag_talk(r, vec, spec) == [OPEN, TWICE], "the second talk shows the open line, then the third")
+            check((flag(r), var_get(r, "dw.test", "talks")) == (1, 2), "the flag still reads 1 and talks is 2 (%s, %s)"
+                  % (flag(r), var_get(r, "dw.test", "talks")))
+            now = g.d.read(*TRIGGERS)
+            check(now == trig, "the 100 trigger bytes at 0x801BDFCD are as before the talks (changed at %s)"
+                  % [i for i in range(100) if now[i] != trig[i]])
+            c1 = r.counters()
+            d = {k[len("content."):]: c1.get(k, 0) - c0.get(k, 0) for k in set(c1) | set(c0)
+                 if k.startswith("content.flag.")}
+            print("MEASURE getTriggerOffset with band ids: %s" % json.dumps(d, sort_keys=True), flush=True)
+            # talk 1: test gate, set gate, set talks, test talks; talk 2: test gate, set talks, test talks
+            check(d.get("flag.test", 0) == 4 and d.get("flag.set", 0) == 3 and not d.get("flag.unset")
+                  and not d.get("flag.other") and not d.get("flag.unknown") and not d.get("flag.write_failed"),
+                  "the override answered every band id: isTriggerSet 4 times and setTrigger 3 times, no other caller")
+            # a save state carries the variables (guest memory)
+            g.savestate("save", FLAG_STATE)
+            var_set(r, "dw.test", "talks", 9)
+            check(var_get(r, "dw.test", "talks") == 9, "talks set to 9 after the save state")
+            g.savestate("load", FLAG_STATE)
+            g.settle()
+            check(var_get(r, "dw.test", "talks") == 2 and flag(r) == 1, "the state loaded: talks is 2 again and the "
+                  "flag 1 (%s, %s)" % (var_get(r, "dw.test", "talks"), flag(r)))
+            s0, _ = save_anywhere(r)
+            check(s0[0x49A] == HOST and f.screen() == v, "saved on the screen, the card naming MAYO03")
+            check("dw.test gate 1" in newest_entry(r.cards).get("vars", []), "the record's entry holds the flag (%s)"
+                  % newest_entry(r.cards).get("vars"))
+        except Exception as e:
+            check(False, "session 1: exception: %r" % (e,))
+            return finish(r, "flags")
+
+        r = next_session(r, a, "maps_flags_continue")
+        g, f, check = r.g, r.f, r.check
+        try:
+            check(r.wait_filled(), "session 2: dw.content filled the arena")
+            f.enter()
+            v = row_of(map_rows(r), FLAGS_KEY)
+            check(v in POOL and f.screen() == v, "CONTINUE put the tamer back on the flags screen (row %s)" % v)
+            check(flag(r) == 1, "after CONTINUE the flag reads 1 (%s)" % flag(r))
+            g.advance(20)
+            # session 1's pad directions: the screen's camera is fixed, and a calibration this soon after CONTINUE
+            # measured a wrong north (run 2026-12-05, port 8432: the walk at the figure ran off to x 1750)
+            check(flag_talk(r, vec, spec) == [OPEN, TWICE], "the talk shows the open line, then the third")
+        except Exception as e:
+            check(False, "session 2: exception: %r" % (e,))
+
+        # NEW GAME on blank cards: the saved card's slot list would take the title's crosses (verify_starters)
+        cards = r.cards
+        r.g.shutdown()
+        a.port += 1
+        r2 = Run(a, "maps_flags_new_game", STATE, cards=blank_cards(a, "maps_flags_new_game"))
+        r2.fails[:0] = r.fails
+        r = r2
+        g, f, check = r.g, r.f, r.check
+        try:
+            check(r.wait_filled(), "session 3: dw.content filled the arena")
+            check(var_set(r, "dw.test", "gate", 1) == "ok" and flag(r) == 1, "at the title the flag is set")
+            f.new_game()
+            check(flag(r) == 0 and var_get(r, "dw.test", "talks") == "unset", "after NEW GAME the flag reads 0 and "
+                  "talks is unset (%s, %s)" % (flag(r), var_get(r, "dw.test", "talks")))
+        except Exception as e:
+            check(False, "session 3: exception: %r" % (e,))
+
+        r.g.shutdown()
+        for n in (RECORD, RECORD + ".bak"):                 # the card's save has no record entry now
+            if os.path.exists(os.path.join(cards, n)):
+                os.remove(os.path.join(cards, n))
+        a.port += 1
+        r2 = Run(a, "maps_flags_no_entry", STATE, cards=cards)
+        r2.fails[:0] = r.fails
+        r = r2
+        g, f, check = r.g, r.f, r.check
+        try:
+            check(r.wait_filled(), "session 4: dw.content filled the arena")
+            check(var_set(r, "dw.test", "gate", 1) == "ok" and flag(r) == 1, "at the title the flag is set")
+            f.enter()
+            check(flag(r) == 0, "CONTINUE on the card with no record entry: the flag reads 0 (%s)" % flag(r))
+            check(f.screen() == HOST, "it loaded on MAYO03, the card's screen (row %d)" % f.screen())
+        except Exception as e:
+            check(False, "session 4: exception: %r" % (e,))
+        return finish(r, "flags")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
-         "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card}
+         "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
+         "flags": flags}
 
 
 def main():

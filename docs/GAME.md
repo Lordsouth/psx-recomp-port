@@ -668,6 +668,22 @@ so it calls the bands C owns free.
 For a new flag use **632..639 or 641..649** (627..631 are the new maps'): no decoded script, C constant, computed path or plugin reaches them, so they stay
 inert on a shared card with the mod off [not run]. `hasDigimonRaised` reaches them only for species 115 up, which stock never asks.
 
+**The reserved band 0x8000-0xFFFE: pack flags and script calls (dw.content).** `getTriggerOffset` (0x80106CA8,
+`src/main/script_interp.c:2659-2675`) is the only code that turns an id into a `triggers[]` byte and mask, and only
+three jal reach it: `isTriggerSet` (returns to 0x80106450), `setTrigger` (0x801065D4) and `unsetTrigger` (0x80106610);
+SET_TRIGGER, UNSET_TRIGGER and IF condition 0 all go through them (`:781,785,926`) [disc recon 2026-12-05: no other
+jal or j to it]. Its first words are `00803821 04810004 30820007 10400002`. Each caller only dereferences what it is
+handed, so any guest pointer and mask will do. dw.content overrides it (`content/content_flags.cpp`): an id below
+0x8000 declines to the stock arithmetic; an id in the band is entry id - 0x8000 of the call table built at pack load
+(a pack flag, a variable test or a variable action; `docs/CONTENT.md`, "Map scripts"), told apart by `$ra`, and the
+override hands back the arena's `FLAG_SCRATCH` word with mask 1: a test's answer is its bit 0, set and unset of a flag
+write the flag's pack-variable row themselves, and an action runs from `setTrigger` only. 0xFFFF, the "none" of
+`src/main/utils2.c:561`, is never handed out. Without the override a band id would address `triggers[4096..]`, far
+past the 100 bytes, so a script naming one is only ever served by dw.content. [run 2026-12-05: `verify_maps.py flags`, port 8441: two talks to dw.test's flags screen
+showed the shut line, then the open line and the third; the band ids reached the override 4 times from `isTriggerSet`
+and 3 from `setTrigger`, from no other `$ra`; the 100 trigger bytes were unchanged; the flag and variable survived a
+save state, Save Anywhere and CONTINUE, and read 0 after NEW GAME and after CONTINUE on a card with no record entry]
+
 ### 4.9 Text
 `1A 00`, then pairs of bytes, high byte first: fullwidth Shift-JIS. The US font has 79 glyphs (`src/main/font.c:1391-1401`),
 each with its own width (`:1406`):

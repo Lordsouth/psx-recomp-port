@@ -6,8 +6,10 @@
  *   content_check new <dir> <pack-id>    a template pack with one complete Digimon and one item
  *   content_check script <folder> [--packs <packs-dir>]
  *                                        <folder>/script.txt compiled as a map script (content_mapscript.h): the
- *                                        bytes as hex, or the error and exit 1
- *   content_check stock-keys             every stock key: docs/CONTENT.md's appendix
+ *                                        bytes as hex, or the error and exit 1. Its flag and variable ids come from
+ *                                        the packs' call table (its own pack's, when <folder> is a map folder there),
+ *                                        its other uses after them as one more pack's
+ *   content_check stock-keys            every stock key: docs/CONTENT.md's appendix
  *   content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>
  *                                        the Digimon World 1.5 Digimon as pack dw15 in <out-dir> (dw15_convert.h):
  *                                        "fresh" or "built <n> Digimon", else the error and exit 1
@@ -677,19 +679,28 @@ int main(int argc, char** argv) {
         if (!in) return std::printf("script.txt: cannot be read\n"), 1;
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         std::map<std::string, std::vector<std::string>> arrivals;  /* with --packs: the pack screens a warp may name */
+        ContentRegistry reg;
+        int pack = 1;  /* the script's pack, 1-based in load order: one after the packs, unless it is a map of theirs */
         if (argc == 5) {
-            ContentRegistry reg;
             ContentReport report;
             const auto dir = fs::u8path(argv[4]).u8string();
             content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, {});
-            for (const auto& [key, e] : reg.entries)
-                if (std::string(e.type->type) == "map") arrivals[key] = content_map_arrivals(e);
+            pack = (int)reg.packs.size() + 1;
+            for (const auto& [key, e] : reg.entries) {
+                if (std::string(e.type->type) != "map") continue;
+                arrivals[key] = content_map_arrivals(e);
+                std::error_code ec;
+                if (fs::equivalent(fs::u8path(content_map_files(e).script_path), fs::u8path(argv[2]) / "script.txt", ec))
+                    for (size_t i = 0; i < reg.packs.size(); ++i)
+                        if (reg.packs[i].id == e.pack) pack = (int)i + 1;
+            }
         }
+        MapKeyResolver keys = content_mapscript_offline(&stock, argc == 5 ? &arrivals : nullptr);
+        std::vector<CallEntry> calls = reg.calls;
+        keys.call = [&](const CallUse& u) { return content_call_intern(&calls, pack, u); };
         MapScriptOut out;
         std::string err;
-        if (!content_mapscript_compile(text, "script.txt", content_mapscript_offline(&stock, argc == 5 ? &arrivals : nullptr),
-                                       &out, &err))
-            return std::printf("%s\n", err.c_str()), 1;
+        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err)) return std::printf("%s\n", err.c_str()), 1;
         for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
         std::printf("\n");
         for (const std::string& k : out.map_keys) std::printf("warp %s\n", k.c_str());

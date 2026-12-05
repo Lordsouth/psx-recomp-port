@@ -1,6 +1,7 @@
 /* The pack loader and the content registry (docs/CONTENT.md; docs/INTERNALS.md 3.6). content_check and the dw.content
  * plugin link the same code. Nothing here prints, exits or lets an exception out, and there is no global state. */
 #pragma once
+#include "content_mapscript.h"
 #include "content_schema.h"
 #include "content_stock.h"
 
@@ -53,6 +54,9 @@ struct ContentRegistry {
     std::vector<ContentPack> packs;               /* the loaded packs, in load order */
     std::map<std::string, ContentEntry> entries;  /* by key: every loaded entry, and stock content with overrides */
     StockCatalog stock;  /* the catalog content_load was given (empty without one), for the chart layout; not hashed */
+    /* The call table (content_mapscript.h): every loaded map script's flag and variable uses, in pack load order, then
+     * folder, then source order. Host memory, the same for the same pack set, so it is not hashed either. */
+    std::vector<CallEntry> calls;
 };
 
 struct ContentPackReport {

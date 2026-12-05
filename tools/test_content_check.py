@@ -87,13 +87,15 @@ TINY = {"screen.map": tiny_map(), "screen.tfs": tiny_tfs()}
 
 
 def committed_packs(tmp):
-    """A copy of the repo's packs/ in tmp/packs. packs/dw.test/maps/screen commits only map.toml and script.txt (game
+    """A copy of the repo's packs/ in tmp/packs. packs/dw.test/maps/<screen> commits only map.toml and script.txt (game
     data never goes under packs), so the copy gets the stand-ins tiny_map and tiny_tfs beside them."""
     dest = os.path.join(tmp, "packs")
     shutil.copytree(os.path.join(ROOT, "packs"), dest)
-    for name, b in TINY.items():
-        with open(os.path.join(dest, "dw.test", "maps", "screen", name), "wb") as f:
-            f.write(b)
+    maps = os.path.join(dest, "dw.test", "maps")
+    for screen in os.listdir(maps):
+        for name, b in TINY.items():
+            with open(os.path.join(maps, screen, name), "wb") as f:
+                f.write(b)
     return dest
 
 
@@ -3399,8 +3401,169 @@ class MapScript(unittest.TestCase):
             self.assertEqual((code, out), (1, ["script.txt:2: unknown map key stock:map/NOPE"]))
 
     def test_the_committed_test_screen_script_compiles(self):
-        code, out, _ = run(CHECK, "script", os.path.join(ROOT, "packs", "dw.test", "maps", "screen"))
-        self.assertEqual(code, 0, out)
+        for screen in ("screen", "flags"):
+            code, out, _ = run(CHECK, "script", os.path.join(ROOT, "packs", "dw.test", "maps", screen))
+            self.assertEqual(code, 0, out)
+
+
+class MapScriptFlags(unittest.TestCase):
+    """Pack flags, pack variables and branches in map scripts (docs/CONTENT.md, "Map scripts"): ids from the call
+    table the registry builds at load (0x8000 up, in pack load order, then folder, then source order), stock triggers
+    by number, if/else/endif, and the load-time refusals (a name used as a flag and a variable, the storage caps)."""
+    BAND = 0x8000
+
+    @staticmethod
+    def ops(b):
+        """The script's first body as (offset, text, targets) per op, decoded straight through (tools/dis_script.py)."""
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import dis_script as D
+        p, out = struct.unpack_from("<H", b, 0)[0], []
+        while p < len(b):
+            text, nxt, targets = D.decode(b, p)
+            out.append((p, text, targets))
+            p = nxt if nxt is not None else p + (4 if b[p] == 0x16 else 2)   # past a JUMP_TO or an END_SECTION
+        return out
+
+    def compile(self, text, folder=None, packs=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = folder or tmp
+            if text is not None:
+                with open(os.path.join(folder, "script.txt"), "w", newline="\n") as f:
+                    f.write(text)
+            return run(CHECK, "script", folder, *(["--packs", packs] if packs else []))
+
+    def bytes_of(self, text, **kw):
+        code, out, err = self.compile(text, **kw)
+        self.assertEqual(code, 0, out + [err])
+        return bytes.fromhex(out[0])
+
+    @staticmethod
+    def packs(tmp, maps, items=None):
+        """A packs folder: maps {pack: {folder: script}} (map.toml: the dw.test screen with no door), items {pack:
+        [set_var names, one item each]}. Returns its path."""
+        root = os.path.join(tmp, "packs")
+        good = Maps.GOOD[:Maps.GOOD.index("# A door added")] + Maps.GOOD[Maps.GOOD.index("# A card"):]
+        for pid in set(maps) | set(items or {}):
+            os.makedirs(os.path.join(root, pid), exist_ok=True)
+            with open(os.path.join(root, pid, "pack.toml"), "w", newline="\n") as f:
+                f.write(pack_toml(pid))
+            for name, script in maps.get(pid, {}).items():
+                d = os.path.join(root, pid, "maps", name)
+                os.makedirs(d)
+                for n, b in dict(TINY, **{"map.toml": good.encode(), "script.txt": script.encode()}).items():
+                    with open(os.path.join(d, n), "wb") as f:
+                        f.write(b)
+            for i, var in enumerate((items or {}).get(pid, [])):
+                d = os.path.join(root, pid, "items", "i%d" % i)
+                os.makedirs(d)
+                with open(os.path.join(d, "item.toml"), "w", newline="\n") as f:
+                    f.write(Items.item(use='"field"') + '[[effect]]\ntype = "set_var"\nname = "%s"\nadd = 1\n' % var)
+                with open(os.path.join(d, "icon.tim"), "wb") as f:
+                    f.write(icon_tim())
+        return root
+
+    FLAG_SCRIPT = ('section talk 5\nset flag gate\nif flag gate\nsay "A"\nelse\nsay "B"\nendif\nend\n')
+
+    def test_set_and_test_a_flag(self):
+        b = self.bytes_of(self.FLAG_SCRIPT)
+        ops = self.ops(b)
+        (_, set_, _), (_, if_, (to_b,)), (_, say_a, _), _, (_, jump, (to_end,)), (at_b, say_b, _), _, \
+            (at_end, end, _) = ops
+        flag = int(re.fullmatch(r"SET_TRIGGER (\d+)", set_).group(1))
+        self.assertGreaterEqual(flag, self.BAND)
+        self.assertEqual(b[ops[0][0]:ops[0][0] + 4], b"\x1c\x00" + struct.pack("<H", flag))
+        self.assertEqual(if_, "IF trigger %d set else->%04x" % (flag, to_b))
+        self.assertEqual((say_a, say_b), ("SET_DIALOG_OWNER 5", "SET_DIALOG_OWNER 5"))
+        self.assertEqual((to_b, jump), (at_b, "JUMP_TO ->%04x" % at_end))   # else: the "B" box; then: past endif
+        self.assertEqual(b[at_b + 2:at_b + 6], bytes.fromhex("1a00 8261"))   # 1A 00 'B'
+        self.assertEqual((to_end, end), (at_end, "END_SECTION"))
+
+    def test_ids_are_stable(self):
+        """The same script compiles to the same ids twice, and after a pack later in load order adds its own."""
+        script = ('section talk 5\nset var coins 2\nif var coins >= 3\nsay "A"\nendif\nset flag gate\nend\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, {"a": {"m": 'section talk 6\nset flag first\nend\n', "n": script}})
+            folder = os.path.join(packs, "a", "maps", "n")
+            one, two = (self.bytes_of(None, folder=folder, packs=packs) for _ in range(2))
+            self.packs(tmp, {"z": {"m": 'section talk 5\nset flag zed\nadd var coins 1\nend\n'}})
+            three = self.bytes_of(None, folder=folder, packs=packs)
+        self.assertEqual(one, two)
+        self.assertEqual(one, three)
+        # a's m holds the first entry (first), so n's are the next three: coins = 2, coins >= 3, gate
+        ids = [int(t.split()[-1]) for _, t, _ in self.ops(one) if t.startswith("SET_TRIGGER")]
+        self.assertEqual(ids, [self.BAND + 1, self.BAND + 3])
+        self.assertIn("IF trigger %d set" % (self.BAND + 2), " ".join(t for _, t, _ in self.ops(one)))
+
+    def test_var_compare(self):
+        b = self.bytes_of('section talk 5\nadd var coins 1\nif var coins >= 3\nsay "A"\nendif\n'
+                          'if var coins >= 3\nsay "B"\nendif\nif var coins < 3\nsay "C"\nendif\nset var coins -7\nend\n')
+        trig = [int(re.search(r"(\d+)", t).group(1)) for _, t, _ in self.ops(b) if t.startswith(("SET_TRIGGER", "IF"))]
+        add, ge, ge2, lt, set_ = trig
+        self.assertEqual(ge, ge2)
+        self.assertEqual(len({add, ge, lt, set_}), 4)
+        self.assertTrue(all(t >= self.BAND for t in trig))
+
+    def test_stock_trigger(self):
+        b = self.bytes_of('section talk 5\nset trigger 627\nclear trigger 628\nif not trigger 629\nsay "A"\nendif\nend\n')
+        self.assertIn(bytes.fromhex("1c00 7302 1d00 7402 1900 0100 7502 1800"), b)
+        code, out, _ = self.compile('section talk 5\nset trigger 800\nend\n')
+        self.assertEqual((code, out), (1, ["script.txt:2: a stock trigger is 0 to 799"]))
+
+    def test_errors_name_the_line(self):
+        for what, text, expect in (
+                ("bad name", "section talk 5\nset flag Gate\nend\n",
+                 "2: a flag or variable name is 1 to 24 of a-z, 0-9 and _"),
+                ("bad compare", "section talk 5\nif var c => 3\nendif\nend\n",
+                 "2: expected `if var <name> <op> <whole number>`, <op> one of == != < <= > >="),
+                ("bad number", "section talk 5\nset var c 2147483648\nend\n",
+                 "2: expected `set var <name> <whole number>` (a 32-bit whole number)"),
+                ("else alone", "section talk 5\nelse\nend\n", "2: `else` has no `if`"),
+                ("endif alone", "section talk 5\nendif\nend\n", "2: `endif` has no `if`"),
+                ("two elses", 'section talk 5\nif flag a\nelse\nelse\nendif\nend\n',
+                 "4: the `if` at line 2 already has an `else`"),
+                ("nine deep", "section talk 5\n" + "if flag a\n" * 9 + "endif\n" * 9 + "end\n",
+                 "10: ifs nest at most 8 deep")):
+            with self.subTest(what):
+                code, out, _ = self.compile(text)
+                self.assertEqual((code, out), (1, ["script.txt:" + expect]))
+        self.bytes_of("section talk 5\n" + "if flag a\n" * 8 + "endif\n" * 8 + "end\n")
+
+    def test_unclosed_if(self):
+        code, out, _ = self.compile('section talk 5\nsay "A"\nif flag gate\nsay "B"\nend\n')
+        self.assertEqual((code, out), (1, ["script.txt:3: this `if` has no `endif`"]))
+
+    def test_reward_inside_an_if(self):
+        """A reward ends every path of its branch: the `else` and `endif` after it are fine, and the `end` after
+        `endif` ends the other path."""
+        b = self.bytes_of('section talk 5\nif flag a\nreward flag 630 items stock:item/hp_chip 1 money 10\n'
+                          'else\nsay "B"\nendif\nend\n')
+        self.assertEqual(b[-2:], b"\xfe\x00")
+
+    def test_name_clash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, {"x": {"a": 'section talk 5\nset flag x\nset var x 1\nend\n'}})
+            code, out, _ = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ['x/maps/a/script.txt: line 3: "x" is a variable here and a flag at '
+                                           'maps/a/script.txt line 2']))
+        with tempfile.TemporaryDirectory() as tmp:  # an item's set_var name is a variable too
+            packs = self.packs(tmp, {"x": {"a": 'section talk 5\nif flag x\nendif\nend\n'}}, {"x": ["x"]})
+            code, out, _ = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ['x/maps/a/script.txt: line 2: "x" is a flag here and a variable at '
+                                           'items/i0/item.toml effect[0]']))
+
+    def test_storage_caps(self):
+        names = lambda pre, n: "section talk 5\n" + "".join("set var %s%d 1\n" % (pre, i) for i in range(n)) + "end\n"
+        with tempfile.TemporaryDirectory() as tmp:  # 32 in the script and one item: 33
+            packs = self.packs(tmp, {"x": {"a": names("v", 32)}}, {"x": ["v31", "w"]})
+            code, out, _ = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ["x/maps: the pack's scripts and items use 33 flag and variable names: a "
+                                           "pack has at most 32, so its maps are refused"]))
+        with tempfile.TemporaryDirectory() as tmp:  # 4 x 32 fill the 128; e's one name is the 129th
+            packs = self.packs(tmp, dict({p: {"a": names(p, 32)} for p in "abcd"}, e={"a": names("e", 1)}))
+            code, out, err = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ["e/maps: the packs loaded before it use 128 flag and variable names, and "
+                                           "its 1 would make 129: at most 128 in all, so its maps are refused"]))
+        self.assertIn("  d:map/a\n", err)
 
 
 class VoiceField(unittest.TestCase):

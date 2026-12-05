@@ -2,6 +2,7 @@
  * checked, each error naming its line), then emitted with the section table in front. */
 #include "content_mapscript.h"
 
+#include "content_schema.h"
 #include "content_stock.h"
 
 #include <algorithm>
@@ -16,6 +17,9 @@ constexpr size_t SCRIPT_MAX = 0x4000;  /* MAP_SCRIPT_BUFFER (docs/GAME.md 4.1) *
 constexpr int PSTAT_SCRATCH = 90;      /* free and not saved (docs/GAME.md 4.7): the haul counts there the kinds the bag lacks */
 constexpr int ARRIVAL = 0xFE;
 constexpr int ARRIVAL_OWNER = 0xFF;    /* the narrator */
+constexpr size_t NAME_MAX = 24;        /* CONTENT_VAR_NAME_MAX: a flag is a pack variable */
+constexpr int STOCK_TRIGGERS = 800;    /* docs/GAME.md 4.8 */
+constexpr size_t NEST_MAX = 8;
 
 struct Fail { std::string why; int line; };
 
@@ -67,13 +71,18 @@ Bytes say(int owner, const std::vector<Bytes>& rows) {
     return b;
 }
 
-/* The IF of docs/GAME.md 4.5: jump to `to` when trigger `t` is set. */
-Bytes jump_if_set(unsigned t, unsigned to) {
-    Bytes b = {0x19, 0, 0x01, 0};
+/* The IF of docs/GAME.md 4.5 with one test, of trigger `t` (cond 0: set, 1: clear), jumping to `to` when it fails.
+ * The jump's u16 is at byte IF_TO. */
+constexpr size_t IF_TO = 8;
+Bytes if_not(unsigned cond, unsigned t, unsigned to) {
+    Bytes b = {0x19, 0, (uint8_t)cond, 0};
     put16(b, t), put16(b, 0x18), put16(b, to);
     b.push_back(0x19), b.push_back(0);
     return b;
 }
+
+/* Jump to `to` when trigger `t` is set. */
+Bytes jump_if_set(unsigned t, unsigned to) { return if_not(1, t, to); }
 
 Bytes text_row(const char* s) { Bytes b; row_bytes(s, &b); return b; }
 
@@ -170,8 +179,18 @@ bool number(const std::string& s, long long lo, long long hi, long long* v) {
     return *v >= lo && *v <= hi;
 }
 
+/* A 32-bit whole number, a minus sign allowed. */
+bool whole(const std::string& s, int32_t* v) {
+    const size_t neg = !s.empty() && s[0] == '-';
+    if (s.size() == neg || s.size() - neg > 10) return false;
+    for (size_t i = neg; i < s.size(); ++i) if (s[i] < '0' || s[i] > '9') return false;
+    const long long n = std::stoll(s);
+    if (n < INT32_MIN || n > INT32_MAX) return false;
+    return *v = (int32_t)n, true;
+}
+
 struct Stmt {
-    enum Kind { SAY, BATTLE, REWARD, WARP, END } kind;
+    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF } kind;
     int line;
     std::vector<Bytes> rows;                    /* SAY */
     unsigned trigger = 0;                       /* REWARD */
@@ -179,9 +198,12 @@ struct Stmt {
     int bits = 0;
     std::vector<std::vector<Bytes>> pages;
     int row = 0, exit = 0;                      /* WARP */
+    unsigned op = 0, id = 0;                    /* TRIGGER: 1C or 1D and the id; IF: the cond (0 set, 1 clear), id */
+    int ref = -1, place = -1;                   /* IF, ELSE: the label jumped to; ELSE, ENDIF: the label placed */
     bool skip = false;                          /* names a key with no value now (MAP_KEY_UNBOUND): emits nothing */
 };
 struct Section { int id; int line; std::vector<Stmt> body; bool closed = false; };
+struct Block { int line; int no, end; bool has_else; };  /* an open `if`: its labels, past its branch and its end */
 
 /* "<file>:<line>: " as errors name a line ("line <n>: " for an empty file name) */
 std::string at_line(const std::string& file, int line) {
@@ -192,9 +214,27 @@ std::string section_name(int id) { return id == ARRIVAL ? "arrival" : std::to_st
 
 bool run(const std::string& text, const std::string& file, const MapKeyResolver& keys, MapScriptOut* out, Fail* f) {
     std::vector<Section> sections;
-    int n = 0;
+    std::vector<Block> blocks;  /* the open ifs of the section being read */
+    int n = 0, labels = 0;
     size_t at = 0;
     const auto fail = [&](const std::string& why) { return *f = {why, n}, false; };
+    /* A use's call id, *id; else false with the error. */
+    const auto call_id = [&](CallUse use, unsigned* id) {
+        use.line = n;
+        if (use.var.empty() || use.var.size() > NAME_MAX || !content_name_valid(use.var))
+            return fail("a flag or variable name is 1 to " + std::to_string(NAME_MAX) + " of a-z, 0-9 and _");
+        const int v = keys.call ? keys.call(use) : -1;
+        if (v < CALL_BAND || v >= CALL_BAND + (int)CALL_MAX)
+            return fail("no call id for " + std::string(use.kind == CallKind::Flag ? "flag " : "variable ") + use.var +
+                        ": the script is compiled without its pack's call table");
+        return *id = (unsigned)v, true;
+    };
+    const auto trigger_no = [&](const std::string& s, const char* usage, unsigned* id) {
+        long long v = 0;
+        if (!number(s, 0, 99999, &v)) return fail(usage);
+        if (v >= STOCK_TRIGGERS) return fail("a stock trigger is 0 to " + std::to_string(STOCK_TRIGGERS - 1));
+        return *id = (unsigned)v, true;
+    };
     while (at < text.size()) {
         size_t e = text.find('\n', at);
         if (e == std::string::npos) e = text.size();
@@ -228,9 +268,11 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
         Section& sec = sections.back();
         Stmt st{Stmt::END, n};
         const bool after_reward = !sec.body.empty() && sec.body.back().kind == Stmt::REWARD;
-        if (after_reward && k != "end") return fail("`" + k + "` can never run: every path of a reward ends the script");
+        if (after_reward && k != "end" && k != "else" && k != "endif")
+            return fail("`" + k + "` can never run: every path of a reward ends the script");
         if (k == "end") {
             if (t.size() != 1) return fail("`end` takes nothing");
+            if (!blocks.empty()) return *f = {"this `if` has no `endif`", blocks.back().line}, false;
             sec.closed = true;
         } else if (k == "battle") {
             if (t.size() != 1) return fail("`battle` takes nothing");
@@ -312,9 +354,69 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                 }
                 st.pages.push_back(page);
             }
+        } else if (k == "set" || k == "clear" || k == "add") {
+            st.kind = Stmt::TRIGGER;
+            st.op = k == "clear" ? 0x1D : 0x1C;
+            const std::string what = t.size() > 1 ? t[1].s : "";
+            const std::string var_usage = "expected `" + k + " var <name> <whole number>` (a 32-bit whole number)";
+            const char* trigger_usage = k == "set" ? "expected `set trigger <0-799>`" : "expected `clear trigger <0-799>`";
+            if (k != "add" && what == "trigger") {
+                if (t.size() != 3) return fail(trigger_usage);
+                if (!trigger_no(t[2].s, trigger_usage, &st.id)) return false;
+            } else if (k != "add" && what == "flag") {
+                if (t.size() != 3) return fail("expected `" + k + " flag <name>`");
+                if (!call_id({CallKind::Flag, t[2].s}, &st.id)) return false;
+            } else if (k != "clear" && what == "var") {
+                CallUse use{k == "set" ? CallKind::VarSet : CallKind::VarAdd, t.size() > 2 ? t[2].s : ""};
+                if (t.size() != 4 || !whole(t[3].s, &use.value)) return fail(var_usage);
+                if (!call_id(use, &st.id)) return false;
+            } else
+                return fail(k == "set"     ? "expected `set flag <name>`, `set trigger <0-799>` or `set var <name> <whole number>`"
+                            : k == "clear" ? "expected `clear flag <name>` or `clear trigger <0-799>`"
+                                           : var_usage);
+        } else if (k == "if") {
+            st.kind = Stmt::IF;
+            const bool neg = t.size() > 1 && t[1].s == "not";
+            const size_t i = neg ? 2 : 1;
+            const std::string what = t.size() > i ? t[i].s : "";
+            const char* usage = "expected `if [not] flag <name>`, `if [not] trigger <0-799>` or `if var <name> <op> <whole number>`";
+            st.op = neg;
+            if (what == "trigger") {
+                if (t.size() != i + 2) return fail(usage);
+                if (!trigger_no(t[i + 1].s, "expected `if [not] trigger <0-799>`", &st.id)) return false;
+            } else if (what == "flag") {
+                if (t.size() != i + 2) return fail(usage);
+                if (!call_id({CallKind::Flag, t[i + 1].s}, &st.id)) return false;
+            } else if (what == "var" && !neg) {
+                static const char* const OPS[] = {"==", "!=", "<", "<=", ">", ">="};  /* Cmp's order */
+                CallUse use{CallKind::VarTest, t.size() > 2 ? t[2].s : ""};
+                const auto op = t.size() == 5 ? std::find(std::begin(OPS), std::end(OPS), t[3].s) : std::end(OPS);
+                if (op == std::end(OPS) || !whole(t[4].s, &use.value))
+                    return fail("expected `if var <name> <op> <whole number>`, <op> one of == != < <= > >=");
+                use.cmp = (Cmp)(op - std::begin(OPS));
+                if (!call_id(use, &st.id)) return false;
+            } else
+                return fail(usage);
+            if (blocks.size() == NEST_MAX) return fail("ifs nest at most " + std::to_string(NEST_MAX) + " deep");
+            blocks.push_back({n, labels, labels + 1, false});
+            labels += 2;
+            st.ref = blocks.back().no;
+        } else if (k == "else" || k == "endif") {
+            if (t.size() != 1) return fail("`" + k + "` takes nothing");
+            if (blocks.empty()) return fail("`" + k + "` has no `if`");
+            Block& b = blocks.back();
+            if (k == "else") {
+                if (b.has_else) return fail("the `if` at line " + std::to_string(b.line) + " already has an `else`");
+                b.has_else = true;
+                st.kind = Stmt::ELSE, st.ref = b.end, st.place = b.no;
+            } else {
+                st.kind = Stmt::ENDIF, st.place = b.has_else ? b.end : b.no;
+                blocks.pop_back();
+            }
         } else return fail("unknown statement `" + k + "`");
         sec.body.push_back(st);
     }
+    if (!blocks.empty()) return *f = {"this `if` has no `endif`", blocks.back().line}, false;
     if (!sections.empty() && !sections.back().closed)
         return *f = {"section " + section_name(sections.back().id) + " has no end", sections.back().line}, false;
 
@@ -322,8 +424,10 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     Bytes b;
     const size_t table = 2 + 4 * sections.size() + 2;
     std::vector<size_t> starts;
-    // bodies are emitted after the table, so offsets are known as we go
+    // bodies are emitted after the table, so offsets are known as we go; a jump to a label later on is fixed up after
     Bytes bodies;
+    std::vector<size_t> label((size_t)labels);
+    std::vector<std::pair<size_t, int>> fix;  /* (where in bodies, label) */
     for (const Section& s : sections) {
         starts.push_back(table + bodies.size());
         for (const Stmt& st : s.body) {
@@ -339,9 +443,22 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                     if (&st == &s.body[0] || (&st - 1)->kind != Stmt::REWARD || (&st - 1)->skip)
                         bodies.push_back(0xFE), bodies.push_back(0);
                     break;
+                case Stmt::TRIGGER: bodies.push_back((uint8_t)st.op), bodies.push_back(0), put16(bodies, st.id); break;
+                case Stmt::IF:
+                    fix.push_back({bodies.size() + IF_TO, st.ref});
+                    cat(bodies, if_not(st.op, st.id, 0));
+                    break;
+                case Stmt::ELSE:  /* the branch before jumps past the end; the `else` branch starts here */
+                    bodies.push_back(0x16), bodies.push_back(0);  /* JUMP_TO */
+                    fix.push_back({bodies.size(), st.ref}), put16(bodies, 0);
+                    label[(size_t)st.place] = table + bodies.size();
+                    break;
+                case Stmt::ENDIF: label[(size_t)st.place] = table + bodies.size(); break;
             }
         }
     }
+    for (const auto& [where, l] : fix)
+        bodies[where] = (uint8_t)label[(size_t)l], bodies[where + 1] = (uint8_t)(label[(size_t)l] >> 8);
     put16(b, (unsigned)table);
     for (size_t i = 0; i < sections.size(); ++i) put16(b, sections[i].id), put16(b, (unsigned)starts[i]);
     put16(b, 0xFFFF);
@@ -353,6 +470,22 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     return true;
 }
 }  // namespace
+
+int content_call_find(const std::vector<CallEntry>& table, int pack, const CallUse& u) {
+    for (size_t i = 0; i < table.size(); ++i) {
+        const CallEntry& e = table[i];
+        if (e.pack == pack && e.kind == u.kind && e.var == u.var && e.cmp == u.cmp && e.value == u.value)
+            return CALL_BAND + (int)i;
+    }
+    return -1;
+}
+
+int content_call_intern(std::vector<CallEntry>* table, int pack, const CallUse& u) {
+    const int id = content_call_find(*table, pack, u);
+    if (id >= 0 || table->size() >= CALL_MAX) return id;
+    table->push_back({pack, u.kind, u.var, u.cmp, u.value});
+    return CALL_BAND + (int)table->size() - 1;
+}
 
 bool content_mapscript_compile(const std::string& text, const std::string& file, const MapKeyResolver& keys,
                                MapScriptOut* out, std::string* err) {
@@ -402,5 +535,6 @@ MapKeyResolver content_mapscript_offline(const StockCatalog* stock,
     r.item_name = [=](int id) {
         return stock && id >= 0 && (size_t)id < stock->item_names.size() ? stock->item_names[id] : std::string("Pack item");
     };
+    r.call = [](const CallUse&) { return -1; };
     return r;
 }

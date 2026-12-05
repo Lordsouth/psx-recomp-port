@@ -795,15 +795,16 @@ number, only keys.
 
 Every pack gets its own saved variables: whole numbers by name, kept in the save. No pack needs one of the game's few
 free trigger flags. Part 1 builds and saves them. An item's `set_var` effect sets or adds to them (Part 7 Phase B,
-Items); map scripts (part 8) will read them. The port's debug command (`content var get|set|list`) and its tests reach
-them too.
+Items); map scripts set, add to and test them, and keep their pack flags in them (Part 8 Phase B, Map scripts). The
+port's debug command (`content var get|set|list`) and its tests reach them too.
 
 - **A variable** is a signed 32-bit whole number, named by its pack's id and a name of 1-24 characters from `a-z`,
   `0-9` and `_`. A pack sees only its own.
 - **Limits.** At most **32 variables per pack**, and **128 in all** (the fixed area the game's memory holds them in).
   Setting a 33rd name for a pack, or a 129th in all, is refused and said so; a value can always be changed. The same
   limits are checked when a save loads (a record edited by hand to hold more loads the first ones and reports the
-  rest).
+  rest). A pack's flags are variables and share these limits, and the names its scripts use are counted when the pack
+  loads (Map scripts, above).
 - **Saved** in the content record with the save, loaded with it, cleared by a new game. Save states and rewind carry
   them.
 - **A removed pack's variables** are not loaded (the log names them), so the next save of that slot no longer holds
@@ -1226,7 +1227,7 @@ the repository.
 - **Test builds.** `content map rows` prints each pool row (`row <n> <key|free|reserved> refs <r>`); `content map bind
   <key>` gives a screen a row now (its result in `content slot log`).
 
-## Map scripts — built in Part 8 Phase A
+## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B
 
 `maps/<name>/script.txt` is compiled when the pack loads, and a script that does not compile refuses the folder, with
 the line (`content_check check` prints it; `content_check script <folder>` prints the compiled bytes as hex, then a
@@ -1241,12 +1242,49 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `battle` | starts the fight with the talking Digimon |
 | `reward flag <trigger> items <key> <n>[, <key> <n>...] money <bits>` | a one-time haul: it gives every item (1 to 99 each) and the bits, then sets the stock trigger; nothing is given if the bag, an item stack or the purse cannot take it all, and the box says which. The boxes name each item as the game does. Nothing may follow it but `end` |
 | `warp <map key> <arrival>` | goes to that screen. For a stock key the arrival is the stock exit number (0-255); for a pack screen it is the `name` of one of that screen's `[[arrival]]` tables (any pack's), which an unknown name refuses |
+| `set flag <name>`, `clear flag <name>` | sets or clears one of the pack's flags (below) |
+| `set trigger <n>`, `clear trigger <n>` | sets or clears the game's own trigger `n` (0-799, docs/GAME.md 4.8) |
+| `set var <name> <n>`, `add var <name> <n>` | sets the pack variable to `n`, or adds `n` to it (a 32-bit whole number, a minus sign allowed; an unset variable counts as 0 and a sum stops at the 32-bit limits) |
+| `if flag <name>`, `if not flag <name>` | runs what follows while the pack flag is set (or clear) |
+| `if trigger <n>`, `if not trigger <n>` | the same for the game's trigger `n` (0-799) |
+| `if var <name> <op> <n>` | the same while the variable compares true; `<op>` is one of `== != < <= > >=` |
+| `else` | ends the `if`'s branch and starts the one that runs otherwise (optional, once) |
+| `endif` | closes the `if`; ifs nest at most 8 deep |
 | `end` | closes the section |
 
-Every section ends with `end`; a section may appear once. Errors name the file, line and reason: an unknown item,
-map key or arrival name, an item named twice in one reward, a line over 28 characters, a fourth line, a character with no glyph, a talk section outside 5 to 12, a section
-with no `end`. In the game, a `warp` or `reward` naming a pack key that has no value at that moment (no free row, an
-item that cannot be bound) is skipped with a line and the rest serves (How a screen plays, above).
+Every section ends with `end`; a section may appear once, and every `if` closes with `endif` before its section's
+`end`. Errors name the file, line and reason: an unknown item, map key or arrival name, an item named twice in one
+reward, a line over 28 characters, a fourth line, a character with no glyph, a talk section outside 5 to 12, a section
+with no `end`, an `if` with no `endif` (its line), an `else` or `endif` with no `if`, a second `else`, a ninth nested
+`if`, a trigger past 799, a name that breaks the rule below, a number that is not a 32-bit whole number. A `reward`
+ends every path of its branch, so only `else`, `endif` or `end` may follow it. In the game, a `warp` or `reward` naming
+a pack key that has no value at that moment (no free row, an item that cannot be bound) is skipped with a line and the
+rest serves (How a screen plays, above).
+
+**Pack flags and variables.** A flag is named per pack, by the rule for a pack variable (Pack variables, below), and
+reads clear until a script sets it. It *is* a pack variable that holds 0 or 1, so it is saved in the content record
+with the save, loaded with it, and cleared by a New Game or by a save that has no record entry; a pack sees only its
+own. One name cannot be both a flag and a variable in one pack: the folder whose script names it second is refused,
+with both places (`"x" is a variable here and a flag at maps/a/script.txt line 2`; an item's `set_var` counts as a
+variable). The game's own triggers stay usable by number, so the shipped screens keep theirs.
+
+Room is checked when the pack loads, never in play, so a `set flag` always finds a row and a one-time reward behind a
+flag never pays twice. The names a pack's scripts and its items' `set_var` effects (its overrides' included) use are
+counted per pack, in load order:
+- more than 32 refuses that pack's maps (`<pack>/maps: the pack's scripts and items use 33 flag and variable names: a
+  pack has at most 32, so its maps are refused`);
+- more than 128 across the packs refuses the maps of each pack, in load order, that would pass it (`<pack>/maps: the
+  packs loaded before it use 128 flag and variable names, and its 1 would make 129: at most 128 in all, so its maps
+  are refused`).
+
+A pack whose maps are refused still has its items, and their names still count.
+
+**How they run** (for the curious): each flag name, and each distinct variable test or action, is one entry of a
+table built when the packs load, in load order, then folder, then line order; the script names entry `i` as the
+trigger `0x8000 + i`, which the port answers itself (docs/GAME.md 4.8). The same packs always build the same table, so
+a script compiles to the same bytes every time; more than 32767 entries in all refuses the map that would pass it.
+`content_check script <folder> --packs <packs-dir>` uses the packs' table (the folder's own pack's when it is one of
+their maps). The debug command `content flag <pack> <name>` prints a flag, 1 or 0.
 
 The Hidden Glade's `script.txt`, which compiles to the bytes the glade shipped with before it was a folder:
 
@@ -1263,8 +1301,8 @@ end
 
 ## Items and maps — planned
 
-- **Maps (later in part 8):** characters, chests and shops by key in `map.toml`, pack flags, and the screens the glade,
-  the factory and the Black Market become.
+- **Maps (later in part 8):** characters, chests and shops by key in `map.toml`, and the screens the factory and the
+  Black Market become.
 
 ## Tools — built in Part 1
 

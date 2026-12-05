@@ -1,0 +1,16 @@
+# dw.test:map/flags's script: a pack flag and a pack variable (docs/CONTENT.md, "Map scripts", "Pack variables").
+section arrival
+end
+
+section talk 5
+if flag gate
+say "The gate is open."
+else
+say "The gate is shut."
+set flag gate
+endif
+add var talks 1
+if var talks >= 2
+say "Talked twice or more."
+endif
+end
