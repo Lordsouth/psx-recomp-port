@@ -1261,8 +1261,11 @@ when = "not flag guard_beaten" # optional: placed only while this holds
   record placed always has. 8 records placed always fit (at most 54 bytes), and so do 5 records on one `when` (at most
   54); 5 records whose `when`s alternate do not (104). Past it the folder is refused with the size (`the screen's
   MAPHEAD section would be 104 bytes: at most 64`). The
-  models must fit the game's heap: their files plus their bones per record placed, at most **152,000 B** by the formula
-  of docs/GAME.md 3.11 (`the cast's model heap estimate is 170868 B: at most 152000`); with no disc to read the models
+  models must fit the game's heap: their files plus their bones per record placed, at most **177,574 B** by the formula
+  of docs/GAME.md 3.11, the most a screen was run with in game (`the cast's model heap estimate is 335058 B: at most
+  177574`). Only what can stand together is added up: the estimate is the heaviest over every way the screen's `when`
+  conditions can be set, so a record on `trigger 631` and one on `not trigger 631` never count together, records on one
+  condition and records with no `when` always do. With no disc to read the models
   from, `content_check` cannot add them up and warns instead. A Digimon borrowing a large model is heavy: the test pack's
   Rookie (Agumon's model) fits beside Koromon on the factory's second screen, not beside its Guardromon. A name used
   twice, a record used twice, a record the file does not have, or an unknown key is refused with its field.

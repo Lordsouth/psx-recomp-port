@@ -813,7 +813,9 @@ void refuse_entrance_conflicts(std::vector<ContentEntry>& found, std::vector<Con
 
 /* A Digimon's model file size and bone count, as the heap estimate weighs them (tools/gen_factory.py heap_estimate),
  * the way check_sleep_anim resolves a model: false when unknown (no disc, or a key not found). */
-constexpr uint32_t CAST_HEAP_MAX = 152000;  /* gen_factory.py HEAP_BUDGET (docs/GAME.md 3.11) */
+/* The rung run in game: row 250's MetalEtemon and two Fugamon, 38,296 B of the heap left free (docs/GAME.md 3.11). Not
+ * Vice's 152,000, gen_factory.py's HEAP_BUDGET for the factory's own art. */
+constexpr uint32_t CAST_HEAP_MAX = 177574;
 bool model_weight(const std::string& key, const std::vector<ContentEntry>& found, const StockCatalog* st,
                   uint64_t* bytes, int* bones) {
     if (!st || st->model_extents.size() != st->models.size() || st->digimon_bones.empty()) return false;
@@ -850,9 +852,10 @@ bool model_weight(const std::string& key, const std::vector<ContentEntry>& found
 
 /* Casts (docs/CONTENT.md, "Characters and fights"), once every pack's entries are read so a character may name any
  * pack's Digimon: each [[character]]'s name and record once, its record in screen.map, at most 4 species among the
- * records, the row's MAPHEAD section within CONTENT_MAP_SECTION_MAX, and the model heap estimate within CAST_HEAP_MAX
- * (needs the disc: without it a screen with characters is warned about, not refused). A key that resolves nowhere is
- * stage 4's (its `digimon` is a reference). Refuses the folder whole, before its script's uses reach the call table. */
+ * records, the row's MAPHEAD section within CONTENT_MAP_SECTION_MAX, and the model heap estimate of what can stand
+ * together within CAST_HEAP_MAX (needs the disc: without it a screen with characters is warned about, not refused). A
+ * key that resolves nowhere is stage 4's (its `digimon` is a reference). Refuses the folder whole, before its script's
+ * uses reach the call table. */
 void refuse_casts(std::vector<ContentEntry>& found, const StockCatalog* st, std::vector<ContentProblem>& problems,
                   std::vector<ContentProblem>& warnings) {
     std::set<std::string> refused;
@@ -907,15 +910,36 @@ void refuse_casts(std::vector<ContentEntry>& found, const StockCatalog* st, std:
                                      " species: at most 4 share a screen (docs/GAME.md 5.5)");
             else if (!why.empty() || !(why = content_map_section(239, 241, 0x6680, 0, 0, recs, &sec)).empty())
                 bad("character", why);
-            uint64_t heap = 0x4800;  /* the texture buffer loading takes (model.c:3299) */
+            /* What can stand together: each distinct `when` condition (flag <name>, trigger <n>) is one boolean and
+             * `not` its negation; the estimate is the heaviest over every assignment (at most 2^8: 8 records). */
+            std::vector<std::string> conds(keys.size());  /* per record: "" always, else its `when` */
+            for (const MapCharacter& c : chars)
+                if ((size_t)c.record < keys.size()) conds[(size_t)c.record] = c.when;
+            const auto base = [](const std::string& w) { return w.compare(0, 4, "not ") ? w : w.substr(4); };
+            std::vector<std::string> vars;
+            for (const std::string& w : conds)
+                if (!w.empty() && std::find(vars.begin(), vars.end(), base(w)) == vars.end()) vars.push_back(base(w));
+            std::vector<uint64_t> sizes(keys.size());
+            std::vector<int> boneses(keys.size());
             bool known = true;       /* false: a key stage 4 refuses */
-            for (size_t i = 0; i < keys.size() && known; ++i) {
-                uint64_t size = 0;
-                int bones = 0;
-                known = model_weight(keys[i], found, st, &size, &bones);
-                heap += (uint64_t)bones * (0x88 + 0x52);  /* per placed Digimon (model.c:2815, 2829-2830) */
-                if ((size_t)(std::find(keys.begin(), keys.end(), keys[i]) - keys.begin()) == i)
-                    heap += (size + 2047) / 2048 * 2048;  /* each species' model in whole sectors (model.c:3409) */
+            for (size_t i = 0; i < keys.size() && known; ++i)
+                known = model_weight(keys[i], found, st, &sizes[i], &boneses[i]);
+            uint64_t heap = 0;
+            for (uint32_t mask = 0; known && mask < (1u << vars.size()); ++mask) {
+                uint64_t h = 0x4800;  /* the texture buffer loading takes (model.c:3299) */
+                std::vector<std::string> loaded;
+                for (size_t i = 0; i < keys.size(); ++i) {
+                    if (!conds[i].empty()) {
+                        const size_t v = (size_t)(std::find(vars.begin(), vars.end(), base(conds[i])) - vars.begin());
+                        if ((((mask >> v) & 1) != 0) == (conds[i] != base(conds[i]))) continue;  /* not standing */
+                    }
+                    h += (uint64_t)boneses[i] * (0x88 + 0x52);  /* per placed Digimon (model.c:2815, 2829-2830) */
+                    if (std::find(loaded.begin(), loaded.end(), keys[i]) == loaded.end()) {
+                        loaded.push_back(keys[i]);
+                        h += (sizes[i] + 2047) / 2048 * 2048;  /* each species' model in whole sectors (model.c:3409) */
+                    }
+                }
+                heap = std::max(heap, h);
             }
             const bool disc = st && !st->digimon_bones.empty() && st->model_extents.size() == st->models.size();
             if (problems.size() == before && disc && known && heap > CAST_HEAP_MAX)

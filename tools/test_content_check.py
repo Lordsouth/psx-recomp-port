@@ -3674,8 +3674,48 @@ class MapCast(unittest.TestCase):
             out = self.refused(big)
             self.assertEqual(len(out), 1, out)
             m = re.fullmatch(r"x/maps/c/map\.toml:character: the cast's model heap estimate is (\d+) B: at most "
-                             r"152000 \(docs/GAME\.md 3\.11\)", out[0])
-            self.assertTrue(m and int(m.group(1)) > 152000, out)
+                             r"177574 \(docs/GAME\.md 3\.11\)", out[0])
+            self.assertTrue(m and int(m.group(1)) > 177574, out)
+
+    @staticmethod
+    def weight(*names):
+        """GAME.md 3.11's estimate of these records standing (stock keys, one per record): 0x4800, each species' MMD in
+        whole sectors once, bones x (0x88 + 0x52) per record. From the disc."""
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import stock_names
+        from dw_tables import Disc
+        d, keys = Disc(DISC), stock_names.keys("STOCK_DIGIMON")
+        sp = [d.species(keys.index(n)) for n in names]
+        return 0x4800 + sum(-(-d.files[s["code"].upper() + ".MMD"][1] // 2048) * 2048 for s in
+                            {s["code"]: s for s in sp}.values()) + sum(s["bones"] * (0x88 + 0x52) for s in sp)
+
+    def test_heap_counts_what_can_stand_together(self):
+        """The estimate is the heaviest over every truth assignment of the screen's `when` conditions: records on one
+        condition are summed, a record with no `when` counts in every assignment, and records on opposite sides of one
+        condition never together (the market's back room: its goon before trigger 631, MetalEtemon after)."""
+        if not os.path.isfile(DISC):
+            self.skipTest("the model sizes and bone counts come from the disc")
+        k = lambda n: "stock:digimon/" + n
+        koro = "".join(self.char("k%d" % i, i, k("koromon")) for i in (2, 3, 4))
+        back_room = (self.char("goon", 0, k("goburimon"), when="not trigger 631")
+                     + self.char("boss", 1, k("metaletemon"), when="trigger 631"))
+        both = self.weight("goburimon", "metaletemon", "koromon", "koromon", "koromon")
+        heavier = self.weight("metaletemon", "koromon", "koromon", "koromon")
+        self.assertTrue(heavier <= 177574 < both, (heavier, both))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(CHECK, "check", self.packs(tmp, back_room + koro))
+        self.assertEqual((code, out), (0, []), err)
+        estimate = lambda cast: int(re.fullmatch(r".*heap estimate is (\d+) B: at most 177574 .*", self.refused(cast)[0])
+                                    .group(1))
+        same = "".join(self.char("b%d" % i, i, k("metaletemon"), when="trigger 631") for i in (0, 1))
+        same += self.char("s", 2, k("skullgreymon"), when="trigger 631") + self.char("k3", 3, k("koromon"))
+        same += self.char("k4", 4, k("koromon"))
+        self.assertEqual(estimate(same), self.weight("metaletemon", "metaletemon", "skullgreymon", "koromon", "koromon"))
+        always = (self.char("m", 0, k("machinedramon")) + self.char("e", 1, k("metaletemon"), when="flag a")
+                  + self.char("s", 2, k("skullgreymon"), when="not flag a")
+                  + "".join(self.char("m%d" % i, i, k("machinedramon")) for i in (3, 4)))   # one load: 64 B
+        self.assertEqual(estimate(always), max(self.weight("machinedramon", n, "machinedramon", "machinedramon")
+                                               for n in ("metaletemon", "skullgreymon")))
 
     def test_unknown_key(self):
         self.assertEqual(self.refused(self.char("a", 0, "x:digimon/nobody")),
