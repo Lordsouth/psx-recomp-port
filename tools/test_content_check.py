@@ -925,8 +925,9 @@ def record_text(entries):
     t = ("# The content record of the memory card beside it, written by the port (docs/CONTENT.md, Saves).\n"
          "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
          "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\nformat = %d\n"
-         % (5 if any(e.get("items") for e in entries) else 4 if any(e.get("moves_learned") for e in entries)
-            else 3 if any(e.get("raised") for e in entries) else 2))
+         % (6 if any(e.get("map") for e in entries) else 5 if any(e.get("items") for e in entries)
+            else 4 if any(e.get("moves_learned") for e in entries) else 3 if any(e.get("raised") for e in entries)
+            else 2))
     for e in entries:
         t += "\n[[save]]\nslot = %d\nchecksum = %d\npayload = \"%08x\"\n" % (e["slot"], e["checksum"], e["payload"])
         t += "packs = [%s]\n" % ", ".join(q(p) for p in e["packs"])
@@ -946,6 +947,8 @@ def record_text(entries):
             t += "moves_learned = [%s]\n" % ", ".join(q(k) for k in e["moves_learned"])
         if e.get("items"):
             t += "items = [%s]\n" % ", ".join(q(k) for k in e["items"])
+        if e.get("map"):
+            t += "map = %s\n" % q(e["map"])
     return t
 
 
@@ -987,7 +990,8 @@ class Record(unittest.TestCase):
                     pstat4=dict(key=key(2), stand_in=61), pstat5=dict(key=key(3), stand_in=3),
                     regs=[(i, key(i + 4), 255, "2e3dff", 0xFFFFFFFF - i) for i in range(40)],
                     vars=["%s %s %d" % (pid(i % 64), ("v%03d" % i + "z" * 24)[:24], -2147483648) for i in range(128)],
-                    raised=raised, moves_learned=learned, items=items))
+                    raised=raised, moves_learned=learned, items=items,
+                    map=("%s:map/" % pid(slot) + "s" * 128)[:128] + " " + "a" * 32 + " -32768 32767 4095"))
         return out
 
     def test_worst_full_card_round_trips(self):
@@ -1082,13 +1086,35 @@ class Record(unittest.TestCase):
         self.assertEqual((code, back), (1, None))
         self.assertTrue(out[0].startswith("unreadable: "), out)
 
+    def test_map_line_round_trips(self):
+        """A save made on a pack screen (record format 6): its entry's map line, "<key> <arrival|-> <x> <z> <facing>",
+        reads and is written back as it was; with none the record stays format 5 or older, so older ports read it, and
+        a format 5 record still reads. An entry holding only a map line is an entry."""
+        e = dict(slot=0, checksum=103672, payload=0x1234abcd, packs=["dw.test 1.0.0"], items=["2 dw.test:item/gem 3"],
+                 map="dw.test:map/screen - -1234 2050 1024")
+        text = record_text([e])
+        self.assertIn("format = 6\n", text)
+        self.assertIn('map = "dw.test:map/screen - -1234 2050 1024"\n', text)
+        self.assertEqual(self.roundtrip(text)[:3], (0, ["entries 1"], text))
+        five = record_text([dict(e, map="")])
+        self.assertIn("format = 5\n", five)
+        self.assertEqual(self.roundtrip(five)[:3], (0, ["entries 1"], five))
+        only = dict(slot=1, checksum=9, payload=0xf, packs=[], map="dw.gone:map/cave start 0 0 0")
+        self.assertEqual(self.roundtrip(record_text([only]))[:3], (0, ["entries 1"], record_text([only])))
+
     def test_unreadable_records_are_refused_whole(self):
         good = record_text(self.worst_card()[:2])
         m = ("m255" + "z" * 48)[:48]
         cases = {
             "not TOML": "this is [not toml\n",
-            "an older format": good.replace("format = 5", "format = 1"),
-            "a newer format": good.replace("format = 5", "format = 6"),
+            "an older format": good.replace("format = 6", "format = 1"),
+            "a newer format": good.replace("format = 6", "format = 7"),
+            "a map line of another type's key": good.replace(':map/sss', ':item/sss', 1),
+            "a map line with no facing": good.replace(' 4095"', '"', 1),
+            "a map line with more": good.replace(' 4095"', ' 4095 1"', 1),
+            "a map facing past 4095": good.replace(' 4095"', ' 4096"', 1),
+            "a map x past an i16": good.replace(' -32768 ', ' -32769 ', 1),
+            "a map arrival that is not a name": good.replace(" " + "a" * 32 + " ", " A-b ", 1),
             "an item slot past 29": good.replace('items = ["10 ', 'items = ["30 ', 1),
             "an item count of 0": good.replace(' 99", ', ' 0", ', 1),
             "an item count of 100": good.replace(' 99", ', ' 100", ', 1),
@@ -3036,6 +3062,17 @@ class Maps(unittest.TestCase):
         for key in ("stock:map/YAKA25.65", "stock:map/YAKA25.232", "stock:map/GIAS06A", "stock:map/GIAS06B"):
             self.assertEqual(self.one(self.GOOD.replace('to = "stock:map/MAYO03"', 'to = "%s"' % key))[:2], (0, []), key)
 
+    def test_a_card_always_has_a_stock_screen(self):
+        """A card made on a pack screen names [save], else its first entrance's host: a screen with neither is
+        refused; either alone loads."""
+        door = self.GOOD[self.GOOD.index("[[entrance]]"):self.GOOD.index("# A card")]
+        save = self.GOOD[self.GOOD.index("[save]"):]
+        self.assertEqual(self.one(self.GOOD.replace(door, "").replace(save, ""))[:2], (1, [
+            self.W + "save: missing: a screen with no [[entrance]] needs a [save], the stock screen a memory card made "
+                     "on it names"]))
+        self.assertEqual(self.one(self.GOOD.replace(door, ""))[:2], (0, []))
+        self.assertEqual(self.one(self.GOOD.replace(save, ""))[:2], (0, []))
+
     def test_arrivals(self):
         twice = self.GOOD + '\n[[arrival]]\nname = "start"\nx = 0\ny = 0\nz = 0\nfacing = 0\n'
         self.assertEqual(self.one(twice)[:2], (1, [self.W + "arrival[1].name: 'start' is also arrival[0]'s name"]))
@@ -3068,7 +3105,7 @@ class Maps(unittest.TestCase):
             self.assertEqual(self.one(self.GOOD, files)[:2], (1, [expect]), what)
 
     def test_exit_to_another_pack_screen_names_its_arrival(self):
-        b = Maps.GOOD[:Maps.GOOD.index("# A door added")]  # a second screen, no door
+        b = Maps.GOOD[:Maps.GOOD.index("# A door added")] + Maps.GOOD[Maps.GOOD.index("# A card"):]  # a second screen, no door
         to_b = lambda arrival: self.GOOD.replace('to = "stock:map/MAYO03"\narrival = "4"',
                                                  'to = "x:map/b"\narrival = "%s"' % arrival)
         self.assertEqual(self.check({"x": {"a": to_b("start"), "b": b}})[:2], (0, []))
@@ -3078,7 +3115,7 @@ class Maps(unittest.TestCase):
     def test_script_pack_keys_must_resolve(self):
         """A script's pack keys (an item it gives, a screen it warps to) are checked at load like map.toml's: a key no
         pack loads refuses the folder, and so does one naming a refused folder."""
-        b = Maps.GOOD[:Maps.GOOD.index("# A door added")]
+        b = Maps.GOOD[:Maps.GOOD.index("# A door added")] + Maps.GOOD[Maps.GOOD.index("# A card"):]
         for what, script, expect in (
                 ("an unknown item", 'section talk 5\nreward flag 630 items x:item/nothing 5 money 100\nend\n', "x:item/nothing"),
                 ("an unknown screen", 'section arrival\nwarp x:map/nowhere start\nend\n', "x:map/nowhere")):
@@ -3139,7 +3176,8 @@ class Maps(unittest.TestCase):
             self.W + "entrance[1]: slot 4 of stock:map/MAYO03 is also taken by x:map/a entrance[0]"]))
 
     def test_refused_folder_takes_its_referrers_with_it(self):
-        b = ('format = 1\nname = "B"\n[[exit]]\nslot = 0\nto = "x:map/a"\narrival = "start"\n')
+        b = ('format = 1\nname = "B"\n[[exit]]\nslot = 0\nto = "x:map/a"\narrival = "start"\n'
+             '[save]\nhost = "stock:map/MAYO03"\nexit = 0\nspawn = { x = 0, y = 0, z = 0, facing = 0 }\n')
         code, out, err = self.check({"x": {"a": self.GOOD}, "y": {"b": self.GOOD.replace("[22, 6", "[32, 6").replace(
             "[23, 6", "[33, 6")}, "z": {"c": b.replace('"x:map/a"', '"y:map/b"')}})
         self.assertEqual(code, 1)

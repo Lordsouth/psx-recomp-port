@@ -2986,7 +2986,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   only, and each stack gives a line `"<bag slot> <key> <count>"` (a stack of 0, the pickup's room test, gives none; a count
   over 99 is 99). A value no entry binds is stripped too, with an ERROR and `content.save.item_unbound`. The lines go to
   the record entry's `items` (format 5; `CONTENT_RECORD_ITEMS_MAX` 128 an entry, caps 52 MiB and 32,768 values: the worst
-  full card is 51,347,287 B and 30,781). At `loadSavegame` `content_load_restore` puts each line back with
+  full card is 51,358,567 B and 30,841 with a map line an entry, Part 8). At `loadSavegame` `content_load_restore` puts each line back with
   `content_items_restore` before the game copies the payload: onto the stack of that value if the bag has one (to at most
   99), else into the line's slot if it is free, else the first free slot below the bag's size, with the first name cell
   no slot uses. A line that cannot go in (an unknown key, a failed bind, no room, a stack past 99) never blocks the load: it

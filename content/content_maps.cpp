@@ -518,6 +518,28 @@ int content_map_bind(const std::string& key, std::string* why) {
     return v;
 }
 
+bool content_map_save_spot(int row, MapSaveSpot* out) {
+    const ContentEntry* e = content_map_entry(row);
+    if (!e) return false;
+    const ContentValue* save = get(e->data, "save");
+    const auto& doors = list(e->data, "entrance");
+    const ContentValue* from = save ? save : doors.empty() ? nullptr : &doors[0];
+    const ContentValue* spot = from ? get(*from, save ? "spawn" : "back") : nullptr;
+    if (!spot) return false;
+    out->host_row = stock_row(text(*from, "host"));
+    out->exit = save ? (int)num(*save, "exit", 0) : 0;
+    out->x = (int)num(*spot, "x", 0), out->y = (int)num(*spot, "y", 0), out->z = (int)num(*spot, "z", 0);
+    out->facing = (int)num(*spot, "facing", 0);
+    return out->host_row >= 0;
+}
+
+bool content_map_entrance_slot(int host_row, int slot) {
+    return std::any_of(g_entrances.begin(), g_entrances.end(),
+                       [&](const MapEntrance& e) { return e.host_row == host_row && e.slot == slot; });
+}
+
+std::string content_map_stock_key(int row) { return file_of(row).empty() ? "" : host_key(row); }
+
 std::string content_map_rows_text() {
     std::string out;
     for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) {

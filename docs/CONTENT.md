@@ -1159,6 +1159,17 @@ the repository.
 - **Checked at load.** A script's pack keys (the items of a `reward`, the screens of a `warp`) must be loaded pack
   content: a key no pack loads, or one naming a refused folder, refuses the screen with `script.txt: unknown key
   '<key>'`, and a door to a refused screen is not added.
+- **Saves.** A memory card never names a pack screen, so it always loads, with the pack or without it. A save made on
+  one (sleep, the save machine or Save Anywhere) writes `[save]` to the card: its `host` screen, its `exit` (a stock
+  exit number of the host) and its `spawn`; with no `[save]`, the first `[[entrance]]`'s host at its `back`, exit 0. A
+  screen with neither is refused: `save: missing: a screen with no [[entrance]] needs a [save], the stock screen a
+  memory card made on it names`. A poop pile on a pack screen is not saved, and a save next door that names the pack
+  screen as the screen before names the host instead. The content record beside the card keeps where the player stood
+  (`map = "<key> - <x> <z> <facing>"`, record format 6), and CONTINUE puts the player back there, the screen given a
+  row again (the height is the spawn's, and the facing is not put back: a card holds none). If
+  the screen cannot come back the player stands at the host's spawn and the log says why: `slot 0: saved on
+  my.pack:map/cave, whose pack is not installed: back at stock:map/MAYO03` (or `which the content pack my.pack no
+  longer has`, or `which cannot be given a row (...)`).
 - **Test builds.** `content map rows` prints each pool row (`row <n> <key|free|reserved> refs <r>`); `content map bind
   <key>` gives a screen a row now (its result in `content slot log`).
 

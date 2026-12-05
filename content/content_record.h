@@ -2,9 +2,10 @@
  * beside a memory card, <card>.content.toml. Host code only (no guest memory), so content_check_test round-trips it
  * offline (tools/test_content_check.py). Nothing here throws.
  *
- *   format = 5                   written only when an entry has items, else 4 when one has learned moves, else 3 when
- *                                one has raised keys, else 2, so an older port still reads the card; 2 to 4 read as
- *                                entries with none of what they lack; other formats do not
+ *   format = 6                   written only when an entry has a map line, else 5 when one has items, else 4 when
+ *                                one has learned moves, else 3 when one has raised keys, else 2, so an older port still
+ *                                reads the card; 2 to 5 read as entries with none of what they lack; other formats do
+ *                                not
  *   [[save]]                     one entry per save, at most CONTENT_RECORD_PER_SLOT per slot
  *   slot = <0-14>                the card file's slot digit
  *   checksum = <u32>             the checksum word the game stored in the payload (+4FC)
@@ -25,12 +26,16 @@
  *                                the pack item stacks the save's bag held (<pack>:item/<name>, slot 0-29, count 1-99),
  *                                which the card holds as empty slots; at most CONTENT_RECORD_ITEMS_MAX, a missing pack's
  *                                kept the same way
+ *   map = "<key> <arrival|-> <x> <z> <facing>"
+ *                                a save made on a pack screen (<pack>:map/<name>): the card names the folder's [save]
+ *                                host, this line where the tamer stood (the arrival he came by, or -; x and z i16,
+ *                                facing 0-4095); a load puts him back there when the screen can be bound
  *
  * THE CAPS. Fifteen slots of CONTENT_RECORD_PER_SLOT worst-case entries (64 packs of 64-character ids, a partner and two
  * pstats with 128-character keys, 40 registrations, 128 variables, every entry a launch can load raised or learned: a
  * pack folder is one Digimon or one move, so the registry's maximum, 64 packs of 256 folders, is shared by the two
  * lists, at most bytes with every pack in both, 48-character names, plus stock; and CONTENT_RECORD_ITEMS_MAX item
- * lines of 128-character keys) fit both caps (tools/test_content_check.py worst_card); a file past them is unreadable,
+ * lines of 128-character keys, and a map line of a 128-character key and a 32-character arrival) fit both caps (tools/test_content_check.py worst_card); a file past them is unreadable,
  * and an unreadable record is never written over (content_saves.cpp). */
 #pragma once
 #include "content_schema.h"
@@ -39,10 +44,10 @@
 #include <string>
 #include <vector>
 
-#define CONTENT_RECORD_FORMAT 5
+#define CONTENT_RECORD_FORMAT 6
 #define CONTENT_RECORD_PER_SLOT 4                /* the newest save and the three before it */
-#define CONTENT_RECORD_MAX_BYTES (52 * 1024 * 1024)  /* the worst full card is 51,347,287 B, nearly all names */
-#define CONTENT_RECORD_FILE_ITEMS 32768              /* the worst full card is 30,781 */
+#define CONTENT_RECORD_MAX_BYTES (52 * 1024 * 1024)  /* the worst full card is 51,358,567 B, nearly all names */
+#define CONTENT_RECORD_FILE_ITEMS 32768              /* the worst full card is 30,841 */
 #define CONTENT_RECORD_RAISED_MAX CONTENT_TOML_ITEMS  /* 256 pack strings a list (raised, moves_learned): the most one
                                                        * TOML list may hold */
 #define CONTENT_RECORD_ITEMS_MAX 128                  /* item lines an entry: a bag's 30 stacks and carried ones */
@@ -67,9 +72,10 @@ struct RecordEntry {
     std::vector<std::string> raised;  /* "<pack> <name>..." strings, as written */
     std::vector<std::string> moves_learned;  /* the same, for moves past the card's 64 bits */
     std::vector<std::string> items;          /* "<bag slot> <key> <count>" lines, as written */
+    std::string map;                         /* "<key> <arrival|-> <x> <z> <facing>", as written; empty: none */
     bool empty() const {
         return partner.key.empty() && pstat4.key.empty() && pstat5.key.empty() && regs.empty() && vars.empty() &&
-               raised.empty() && moves_learned.empty() && items.empty();
+               raised.empty() && moves_learned.empty() && items.empty() && map.empty();
     }
 };
 

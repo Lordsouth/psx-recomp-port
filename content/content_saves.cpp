@@ -1,6 +1,7 @@
 /* Saves and pack variables (content_saves.h; docs/INTERNALS.md 3.6, "Saves and pack variables"). */
 #include "content_saves.h"
 #include "content_items.h"
+#include "content_maps.h"
 #include "content_record.h"
 #include "content_slots.h"
 
@@ -400,8 +401,69 @@ struct Pending {
     Place partner, pstat4, pstat5;
     std::vector<Reg> regs;
     std::vector<std::string> items;  /* the card copy's pack stacks, stripped (content_items_strip) */
+    std::string map;                 /* the record's map line: saved on a pack screen */
 };
 Pending g_pending;
+
+/* ---- pack screens (docs/GAME.md 9.3, 9.5) --------------------------------------------------------------------------
+ * A card never names a pack row: a save there names its folder's [save] (content_map_save_spot), as dw_newmaps.c does
+ * for its fixed rows, and the record's map line says where the tamer stood. Only the payload fields dw_newmaps.c
+ * rewrites are written (+04..+1C, worldPoop, +49A..+49D, +4DA..+4E0), which the roster's payload hash leaves out
+ * (GAME.md 9.4), so its hash holds whichever hook runs first. */
+constexpr uint32_t P_POS = 0x04u, P_PARTNER_POS = 0x14u, P_POOP = 0x24u, P_TILES = 0x4DAu;
+constexpr uint32_t P_SCREEN = 0x49Au, P_PREV_SCREEN = 0x49Bu, P_EXIT = 0x49Cu, P_PREV_EXIT = 0x49Du;
+constexpr uint32_t POOP_FREE = 0x00FFFFFFu;  /* what an eaten pile and the save default hold */
+constexpr uint32_t TAMER_ENTITY = 0x8015576Cu;  /* posData at +4: location +0x78, rotation +0x70 (y the facing) */
+
+int8_t tile_x(int32_t x) { return (int8_t)(x / 100 + 50 - (x < 0)); }  /* getModelTile */
+int8_t tile_y(int32_t z) { return (int8_t)(50 - z / 100 - (z > 0)); }
+
+/* The tamer at (x, y, z) in payload p, the partner 200 off by the facing as a warp places him (tamer.c
+ * loadMapEntities), the waypoint bytes the tiles there with count and active 0 (Continue restores them). */
+void place_tamer(uint32_t p, int32_t x, int32_t y, int32_t z, int32_t rot) {
+    int32_t px = x, pz = z;
+    if (rot <= 0x200 || rot > 0xE00) pz += 200;
+    else if (rot <= 0x600) px += 200;
+    else if (rot <= 0xA00) pz -= 200;
+    else px -= 200;
+    const int32_t v[6] = {x, y, z, px, y, pz};
+    for (uint32_t i = 0; i < 3; ++i) {
+        psx_mod_write_word(p + P_POS + 4 * i, (uint32_t)v[i]);
+        psx_mod_write_word(p + P_PARTNER_POS + 4 * i, (uint32_t)v[3 + i]);
+    }
+    const uint8_t t[7] = {(uint8_t)tile_x(x), (uint8_t)tile_y(z), 0, 0, (uint8_t)tile_x(x), (uint8_t)tile_y(z), 0};
+    for (uint32_t i = 0; i < 7; ++i) psx_mod_write_byte(p + P_TILES + i, t[i]);
+}
+
+/* The save's remap (dw_newmaps.c remap, its rows any bound pack row): piles on pack rows freed; a save on one names
+ * its host, exit and spawn and leaves the map line in *line; a previous screen that is one becomes the screen; a host
+ * named by an entrance's slot names stock exit 0 instead (the stock file has no such exit). */
+void remap_map(std::string* line) {
+    for (uint32_t i = 0; i < 100; ++i)
+        if (content_map_entry(psx_mod_read_byte(S0 + P_POOP + 4 * i))) psx_mod_write_word(S0 + P_POOP + 4 * i, POOP_FREE);
+    const int screen = psx_mod_read_byte(S0 + P_SCREEN);
+    if (const ContentEntry* e = content_map_entry(screen)) {
+        MapSaveSpot s;
+        if (!content_map_save_spot(screen, &s)) {  /* the registry refuses such a folder: never reached */
+            s.host_row = 2;                         /* MAYO03, the village (docs/GAME.md 3.1) */
+            say("ERROR: " + e->key + " has no stock screen for a card: this save names MAYO03");
+        }
+        const uint32_t pos = psx_mod_read_word(TAMER_ENTITY + 4);
+        const int facing = pos >= 0x80000000u && pos < 0x80200000u ? psx_mod_read_half(pos + 0x72) & 0xFFF : 0;
+        *line = e->key + " - " + std::to_string((int32_t)psx_mod_read_word(S0 + P_POS)) + " " +
+                std::to_string((int32_t)psx_mod_read_word(S0 + P_POS + 8)) + " " + std::to_string(facing);
+        psx_mod_write_byte(S0 + P_SCREEN, (uint8_t)s.host_row);
+        psx_mod_write_byte(S0 + P_EXIT, (uint8_t)s.exit);
+        place_tamer(S0, s.x, s.y, s.z, s.facing);
+    }
+    if (content_map_entry(psx_mod_read_byte(S0 + P_PREV_SCREEN))) {  /* walked out, then saved next door */
+        psx_mod_write_byte(S0 + P_PREV_SCREEN, psx_mod_read_byte(S0 + P_SCREEN));
+        psx_mod_write_byte(S0 + P_PREV_EXIT, psx_mod_read_byte(S0 + P_EXIT));
+    }
+    for (uint32_t at : {P_SCREEN, P_PREV_SCREEN})
+        if (content_map_entrance_slot(psx_mod_read_byte(S0 + at), psx_mod_read_byte(S0 + at + 2)))
+            psx_mod_write_byte(S0 + at + 2, 0);
+}
 
 /* A bound slot value at a place, as its stand-in: the key held. */
 Place take(uint32_t v, uint32_t s) {
@@ -473,6 +535,7 @@ void content_save_remap(uint32_t ra) {
     if (!g_reg || (ra != RA_SLEEP && ra != RA_MACHINE)) return;
     g_pending = {};
     g_pending.on = true;
+    remap_map(&g_pending.map);
     std::vector<std::string> unbound;
     g_pending.items = content_items_strip(S0, &unbound);  /* the card never holds a pack item (docs/GAME.md 17.1) */
     for (const std::string& u : unbound) say("ERROR: " + u);
@@ -534,6 +597,7 @@ void content_save_record(uint32_t ra) {
     e.partner = g_pending.partner, e.pstat4 = g_pending.pstat4, e.pstat5 = g_pending.pstat5;
     e.regs = g_pending.regs;
     e.items = g_pending.items;
+    e.map = g_pending.map;
     g_pending = {};
     for (uint32_t i = 0; i < CONTENT_VAR_ROWS; ++i) {
         const uint8_t p = psx_mod_read_byte(var_row(i));
@@ -730,6 +794,29 @@ void content_load_restore(uint32_t p) {
         return;
     }
     std::string done;
+    /* Saved on a pack screen (record format 6): its row bound now (a record's map key binds at a load) and the tamer
+     * put back where he stood, after find_save hashed the payload. The card names the host, so a screen that cannot
+     * come back never blocks the load: he stands at the host and the log says why. */
+    if (!e->map.empty()) {
+        std::istringstream in(e->map);
+        std::string key, arrival, why;
+        int32_t x = 0, z = 0, facing = 0;
+        in >> key >> arrival >> x >> z >> facing;
+        const std::string pack = key_pack(key);
+        int v = -1;
+        if (!pack_index(pack)) why = "whose pack is not installed";
+        else if (!g_reg->entries.count(key)) why = "which the content pack " + pack + " no longer has";
+        else if ((v = content_map_bind(key, &why)) < 0) why = "which cannot be given a row (" + why + ")";
+        if (v < 0) {
+            say("slot " + std::to_string(slot) + ": saved on " + key + ", " + why + ": back at " +
+                content_map_stock_key(psx_mod_read_byte(p + P_SCREEN)));
+            psx_mod_counter_add("content.save.map_at_host", 1);
+        } else {
+            psx_mod_write_byte(p + P_SCREEN, (uint8_t)v);
+            place_tamer(p, x, (int32_t)psx_mod_read_word(p + P_POS + 4), z, facing);  /* y: the card's (no y saved) */
+            done += " map " + key + " -> " + std::to_string(v) + ";";
+        }
+    }
     const auto put = [&](const Place& pl, uint32_t at, int width, const char* what) {
         if (pl.key.empty()) return false;
         const uint32_t now = width == 4 ? psx_mod_read_word(at) : psx_mod_read_byte(at);

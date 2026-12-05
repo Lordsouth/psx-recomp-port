@@ -31,6 +31,14 @@ Pack screens on rotating rows (content/content_maps.h); each mode installs its p
                   map-load sweep, a's script is served, the line shows and the warp reaches b.
   vanished        dw.test's screen.tfs deleted after the launch: the bind fails, the door is not added, the log says why.
 
+Saves on pack screens (record format 6); dw.test's [save] spawn moved off the door's back position:
+  save_here       walked well into the screen, a pile dropped on its row, Save Anywhere: the card names MAYO03, the
+                  [save] exit and spawn and no pool row (screen, previous screen, piles), the record's entry the
+                  screen's key and the position; CONTINUE in a new session puts the tamer back on the screen, bound to
+                  a row, within 100 of where he saved.
+  save_missing    the same card with dw.test's maps folder removed (the pack stays): CONTINUE puts the tamer on MAYO03
+                  at the [save] spawn and the log names the key and the host.
+
   py -3.12 tools/verify_maps.py entrance_probe --build <abs build-debug> --seed C:/Users/boura/hdb-world --port 7890
 """
 import argparse
@@ -48,7 +56,8 @@ sys.path.insert(0, HERE)
 from dwgame import kept_state                                        # noqa: E402
 from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
                          GENERAL_BUFFER, HOUR, CAMERA)
-from verify_content import Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_ASSETS   # noqa: E402
+from verify_content import (Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_ASSETS, save_log,  # noqa: E402
+                            newest_entry)
 import newmap_engine as E                                            # noqa: E402
 
 ROOT = os.path.dirname(HERE)
@@ -740,9 +749,139 @@ def bad_script(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ---- saves on pack screens (Task 5) ---------------------------------------------------------------------------------
+SPAWN = (1250, 0, 2300, 0)          # the copy's [save] spawn, off the door's back position so the card tells them apart
+
+
+def save_pack(tmp):
+    """packs/dw.test with its screen's [save] spawn moved to SPAWN."""
+    dest = pack_copy(tmp)
+    p = os.path.join(dest, "maps", "screen", "map.toml")
+    text = open(p, encoding="utf-8").read()
+    old = "[save]\nhost = \"stock:map/MAYO03\"\nexit = 0\nspawn = { x = 1350, y = 0, z = 2350, facing = 0 }\n"
+    assert old in text
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text.replace(old, old.replace("x = 1350, y = 0, z = 2350", "x = %d, y = %d, z = %d" % SPAWN[:3])))
+    return dest
+
+
+def save_on_screen(a, name):
+    """Session 1 of save_here and save_missing: into the test screen, well away from its arrival, a poop pile on its
+    row, then Save Anywhere. The card must name MAYO03 at the [save] spawn and no pool row anywhere; the record's entry
+    carries the screen's key and where the tamer stood. Returns (run, row, the tamer's position as saved) or None."""
+    spec = glade_spec(a)
+    r = Run(a, name, STATE)
+    g, f, check = r.g, r.f, r.check
+    if not check(r.wait_filled(), "dw.content filled the arena"):
+        return r, None, None
+    f.enter()
+    g.warp(HOST, SLOT)
+    v = row_of(map_rows(r), SCREEN_KEY)
+    if not check(v in POOL and walk_in(r, "walking in", target=v), "walked into the screen on row %s" % v):
+        return r, None, None
+    g.advance(20)
+    vec = f.calibrate()
+    leg = tuple(spec["meadow"][1])
+    f.go(leg, lambda: f.near(*leg) or f.screen() != v, limit=60, vec=vec)
+    p = f.pos(TAMER)
+    sp = spec["spawn"]
+    if not check(f.screen() == v and p is not None and abs(p[0] - sp[0]) + abs(p[2] - sp[2]) > 1000,
+                 "walked on the screen well away from its arrival (%s, row %d)" % (p, f.screen())):
+        return r, None, None
+    g.d.write_bytes(bytes([v, 50, 50, 5]), 0x80138504 + 99 * 4)    # WORLD_POOP[99]: a pile on the pack row
+    s0, _ = save_anywhere(r)
+    ms, tx, ty, tz, _, px, py, pz = struct.unpack_from("<8i", s0)
+    check(s0[0x49A] == HOST and s0[0x49C] == 0, "the card names MAYO03 (row %d) and the [save] exit 0 (exit %d)"
+          % (s0[0x49A], s0[0x49C]))
+    check((tx, ty, tz) == SPAWN[:3] and (px, py, pz) == (SPAWN[0], SPAWN[1], SPAWN[2] + 200),
+          "the card's tamer stands at the [save] spawn %s (%s), the partner 200 behind (%s)"
+          % (SPAWN[:3], (tx, ty, tz), (px, py, pz)))
+    poop = [s0[0x24 + 4 * i] for i in range(100)]
+    check(s0[0x49B] not in POOL and not set(poop) & set(POOL), "no pool row on the card: previous screen %d, piles on "
+          "%s" % (s0[0x49B], sorted(set(poop) & set(POOL))))
+    check(f.screen() == v and g.d.read(0x80138504 + 99 * 4, 1)[0] == v, "play stays on row %d, the pile with it" % v)
+    e = newest_entry(r.cards)
+    m = re.fullmatch(r"(\S+) - (-?\d+) (-?\d+) (\d+)", e.get("map", ""))
+    check(m is not None and m.group(1) == SCREEN_KEY and abs(int(m.group(2)) - p[0]) <= 50
+          and abs(int(m.group(3)) - p[2]) <= 50,
+          "the record's entry has the map line of the screen and the position %s (%r)" % ((p[0], p[2]), e.get("map")))
+    print("MEASURE saved on row %d at %s, record map %r" % (v, p, e.get("map")), flush=True)
+    return r, v, p
+
+
+def save_here(a):
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": save_pack(tmp)})
+    try:
+        try:
+            r, v, p = save_on_screen(a, "maps_save_here")
+            if v is None:
+                return finish(r, "save_here")
+            r.g.shutdown()
+            a.port += 1
+            r2 = Run(a, "maps_save_here_continue", STATE, cards=r.cards)
+            r2.fails[:0] = r.fails
+            r, g, f, check = r2, r2.g, r2.f, r2.check
+            if not check(r.wait_filled(), "session 2: dw.content filled the arena"):
+                return finish(r, "save_here")
+            f.enter()
+            v2 = row_of(map_rows(r), SCREEN_KEY)
+            q = f.pos(TAMER)
+            check(v2 in POOL and f.screen() == v2, "CONTINUE put the tamer on the test screen, bound to row %s (row %d)"
+                  % (v2, f.screen()))
+            check(q is not None and abs(q[0] - p[0]) <= 100 and abs(q[2] - p[2]) <= 100,
+                  "at the saved position %s (%s)" % ((p[0], p[2]), q))
+            log = save_log(r)
+            line = re.search(r"loaded slot 0 .*", log)
+            check(line is not None and SCREEN_KEY in line.group(0), "the load line names the screen (%s)"
+                  % (line.group(0) if line else None))
+            r.shot("continued")
+            check(f.gstate() == 0 and r.g.tamer_state == 0, "the field plays (game state %d)" % f.gstate())
+        except Exception as e:
+            r.check(False, "exception: %r" % (e,))
+        return finish(r, "save_here")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def save_missing(a):
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": save_pack(tmp)})
+    try:
+        try:
+            r, v, p = save_on_screen(a, "maps_save_missing")
+            if v is None:
+                return finish(r, "save_missing")
+            r.g.shutdown()
+            shutil.rmtree(os.path.join(a.build, "mods", "packs", "dw.test", "maps"))   # the pack stays, its map goes
+            a.port += 1
+            r2 = Run(a, "maps_save_missing_continue", STATE, cards=r.cards)
+            r2.fails[:0] = r.fails
+            r, g, f, check = r2, r2.g, r2.f, r2.check
+            if not check(r.wait_filled(), "session 2: dw.content filled the arena"):
+                return finish(r, "save_missing")
+            check("dw.test:item/tonic" in r.report(), "session 2: dw.test is still installed")
+            f.enter()
+            q = f.pos(TAMER)
+            check(f.screen() == HOST and q is not None and abs(q[0] - SPAWN[0]) <= 100 and abs(q[2] - SPAWN[2]) <= 100,
+                  "CONTINUE put the tamer on MAYO03 at the [save] spawn %s (%s, row %d)" % (SPAWN[:3], q, f.screen()))
+            line = re.search(r"slot 0: saved on %s, .*: back at stock:map/MAYO03" % re.escape(SCREEN_KEY), save_log(r))
+            check(line is not None, "the log names the key and the host (%s)" % (line.group(0) if line else None))
+            check(row_of(map_rows(r), SCREEN_KEY) is None, "no row holds the screen")
+            r.shot("continued")
+            check(f.gstate() == 0 and r.g.tamer_state == 0, "the field plays (game state %d)" % f.gstate())
+        except Exception as e:
+            r.check(False, "exception: %r" % (e,))
+        return finish(r, "save_missing")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
-         "vanished": vanished}
+         "vanished": vanished, "save_here": save_here, "save_missing": save_missing}
 
 
 def main():

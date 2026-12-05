@@ -104,6 +104,18 @@ const ContentEntry* content_map_entry(int row);     /* likewise its entry, or nu
 int content_map_bind(const std::string& key, std::string* why);  /* binds (or finds) a pack screen's row; -1 with *why */
 std::string content_map_rows_text();                /* `content map rows`: "row <n> <key|free|reserved> refs <r>" */
 
+/* Where a memory card made on a bound pack row puts the tamer: the folder's [save] (host row, the host's stock exit,
+ * spawn), else its first [[entrance]]'s host at its `back`, exit 0 (a folder with neither is refused when it loads).
+ * False for a row no pack screen holds. */
+struct MapSaveSpot {
+    int host_row = -1, exit = 0;
+    int x = 0, y = 0, z = 0, facing = 0;
+};
+bool content_map_save_spot(int row, MapSaveSpot* out);
+/* True when an entrance adds warp slot `slot` to stock row `host_row` (a slot the stock file leaves empty). */
+bool content_map_entrance_slot(int host_row, int slot);
+std::string content_map_stock_key(int row);        /* stock:map/<FILE> or <FILE>.<row> (the key rule); "" if empty */
+
 /* dw_ws_sliver.c's TFS source: a bound pack row's screen.tfs (1, *size its bytes), 0 for any other row, -1 for a
  * bound row whose file cannot be copied (ERROR line, content.map.sliver_tfs_failed; the sliver then draws no edges and
  * reads nothing from the disc). Any thread. */

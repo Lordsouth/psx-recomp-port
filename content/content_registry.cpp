@@ -749,6 +749,11 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
     }
     if (const ContentValue* s = get(data, "save"); s && !stock(text(*s, "host")))
         bad("save.host", quoted(text(*s, "host")) + " is not a stock screen (stock:map/<FILE>)");
+    /* A memory card never names a pack row (content_saves.cpp): a card made here names [save], else the first
+     * entrance's host. */
+    if (!get(data, "save") && list("entrance").empty())
+        bad("save", "missing: a screen with no [[entrance]] needs a [save], the stock screen a memory card made on it "
+                    "names");
 }
 
 /* Entrance spots a shipped package patches into its host (docs/GAME.md 3.1): a pack's entrance there would find the

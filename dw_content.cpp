@@ -1836,7 +1836,20 @@ int content_command(const char* args, char* reply, int cap) {
  * the stand-ins went in and judges it before the keys come back; these hooks then stand aside (Versus mode's too). The load: an
  * override on createSavegameChecksum refuses at Continue's compare, one on setMemoryCardReadError returns that error
  * box to the card choice, and loadSavegame's entry binds the keys. Overrides are consulted before every backend and by
- * the interpreter's jal resolution (func_override.h); entry hooks fire in compiled and interpreted bodies alike. */
+ * the interpreter's jal resolution (func_override.h); entry hooks fire in compiled and interpreted bodies alike.
+ *
+ * THE HOOK ORDER at createSavegameChecksum's save calls (pinned here; docs/GAME.md 9.3-9.5). Entry hooks are built
+ * from the plan's plugins only, in plan order (mod_runtime.cpp build_function_entry_hooks), so a feature that is off
+ * has no hook there. content_save_remap does both of the content system's rewrites, the pack-screen remap first (the
+ * map fields: +04..+1C, worldPoop, +49A..+49D, +4DA..+4E0), then the stand-ins:
+ *   - roster on: dw_roster_saves.c's hook calls content_save_remap, then hashes the payload; save_entry stands aside.
+ *     The map fields are outside the roster's covered() ranges, so its hash holds whatever touches them after it;
+ *   - roster off: save_entry runs content_save_remap;
+ *   - dw_newmaps.c's hooks (the glade, the factory, the market) run only with their features on and act only on their
+ *     fixed rows (239, 240-246, 250, 251) and those rows' hosts. A row a package patches is reserved, never a pool row
+ *     (content_maps_fill), and an entrance on a package's host slot is refused, so the two remaps never touch the
+ *     same row and their order between them does not matter.
+ * The record (content_save_record, at the MemCardSync after the write) hashes the payload after all of them. */
 namespace {
 #define CONTENT_SAVE_CHECKSUM 0x80112D34u   /* createSavegameChecksum */
 #define CONTENT_LOAD_SAVEGAME 0x80112D84u   /* loadSavegame */
