@@ -1,5 +1,6 @@
 /* content_stock.h: stock keys from the game's names. */
 #include "content_stock.h"
+#include "content_record.h"  /* content_fnv */
 
 #include <algorithm>
 #include <map>
@@ -27,6 +28,7 @@ constexpr uint32_t DIGIMON_DATA = 0x8012CEB4, DIGIMON_STRIDE = 52, N_DIGIMON = 1
 constexpr uint32_t MOVE_NAMES = 0x80126054, N_MOVES = 122;
 constexpr uint32_t ITEM_PARA = 0x801269DC, ITEM_STRIDE = 32, N_ITEMS = 128;  /* names first, NUL-terminated */
 constexpr uint32_t MOVE_DATA = 0x8012623C;  /* Move[122], 16 B rows (include/dw/move.h) */
+constexpr uint32_t MAP_ENTRIES = 0x801292D4, MAP_STRIDE = 16, MAP_NAME_MAX = 10;  /* GAME.md 3.1 */
 constexpr uint32_t MMD_NAMES = 0x8011D19C;  /* char*[180], PTR_DIGIMON_FILE_NAMES (gen_content_core.py) */
 constexpr uint32_t EVO_CHART_BOXES = 0x80124544, N_CHART_BOXES = 61;  /* 8-byte rows {i16 x, i16 y, ...} */
 
@@ -60,17 +62,28 @@ const std::vector<std::string>& content_stock_shops() {
 
 void content_stock_build(const char* const* digimon, size_t n_digimon, const char* const* moves, size_t n_moves,
                          const char* const* items, size_t n_items, const char* const* models, size_t n_models,
-                         StockCatalog* out) {
+                         const char* const* map_files, size_t n_map_files, StockCatalog* out) {
     *out = {};
     out->digimon = key_names(digimon, n_digimon);
     out->moves = key_names(moves, n_moves);
     out->items = key_names(items, n_items);
+    out->item_names.assign(items, items + n_items);
     out->models = key_names(models, n_models);
     for (const std::string& n : out->digimon)
         for (const char* type : {"digimon", "texture", "voice"}) out->keys.insert("stock:" + std::string(type) + "/" + n);
     for (const std::string& n : out->moves) out->keys.insert("stock:move/" + n);
     for (const std::string& n : out->items) out->keys.insert("stock:item/" + n);
     for (const std::string& n : out->models) out->keys.insert("stock:model/" + n);
+    std::map<std::string, int> uses;
+    for (size_t row = 0; row < n_map_files; ++row) ++uses[map_files[row]];
+    for (size_t row = 0; row < n_map_files; ++row) {
+        const std::string f = map_files[row];
+        if (f.empty()) continue;
+        const std::string name = f + (uses[f] > 1 ? "." + std::to_string(row) : "");
+        out->maps.push_back(name);
+        out->map_rows[name] = (int)row;
+        out->keys.insert("stock:map/" + name);
+    }
     out->shops = content_stock_shops();
     for (const std::string& n : out->shops) out->keys.insert("stock:shop/" + n);
 }
@@ -195,7 +208,7 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
         const std::string s = exe.substr(at, n);
         return s.substr(0, s.find('\0'));
     };
-    std::vector<std::string> digimon, moves, items, models;
+    std::vector<std::string> digimon, moves, items, models, maps;
     std::vector<std::pair<uint32_t, uint32_t>> extents;
     for (uint32_t i = 0; i < N_DIGIMON; ++i) digimon.push_back(cstr(DIGIMON_DATA + i * DIGIMON_STRIDE, 20));
     for (uint32_t i = 0; i < N_MOVES; ++i) {
@@ -207,17 +220,28 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
     for (const auto& kv : files)
         if (kv.first.size() > 4 && kv.first.compare(kv.first.size() - 4, 4, ".MMD") == 0)
             models.push_back(kv.first.substr(0, kv.first.size() - 4)), extents.push_back(kv.second);  /* sorted */
+    const bool have_maps = exe.size() >= MAP_ENTRIES + CONTENT_MAP_ROWS * MAP_STRIDE - EXE_BASE;
+    for (uint32_t i = 0; i < CONTENT_MAP_ROWS; ++i)
+        maps.push_back(have_maps ? cstr(MAP_ENTRIES + i * MAP_STRIDE, MAP_NAME_MAX) : "");
     const auto ptrs = [](const std::vector<std::string>& v) {
         std::vector<const char*> p;
         for (const std::string& s : v) p.push_back(s.c_str());
         return p;
     };
-    const auto d = ptrs(digimon), m = ptrs(moves), t = ptrs(items), o = ptrs(models);
-    content_stock_build(d.data(), d.size(), m.data(), m.size(), t.data(), t.size(), o.data(), o.size(), out);
+    const auto d = ptrs(digimon), m = ptrs(moves), t = ptrs(items), o = ptrs(models), mf = ptrs(maps);
+    content_stock_build(d.data(), d.size(), m.data(), m.size(), t.data(), t.size(), o.data(), o.size(), mf.data(),
+                        mf.size(), out);
     out->model_extents = extents;
     out->files = files;
     for (uint32_t i = 0; i < N_ITEMS; ++i)  /* the use gates (StockCatalog::item_gates): inside the size checked above */
         out->item_gates.push_back((uint8_t)exe[ITEM_PARA + i * ITEM_STRIDE + 0x1C - EXE_BASE]);
+    for (const std::string& f : maps) {  /* the entrance guard's hashes: a file's bytes as readFile delivers them */
+        const auto m = files.find(f + ".MAP");
+        std::string b;
+        if (!f.empty() && !out->map_hashes.count(f) && m != files.end() &&
+            extent(read, ctx, m->second.first, m->second.second, &b))
+            out->map_hashes[f] = content_fnv((const uint8_t*)b.data(), b.size());
+    }
     for (uint32_t i = 0; i < N_MOVES; ++i) {  /* the finisher rows' pristine copy (content_finisher.h) */
         const uint32_t at = MOVE_NAMES + i * 4 - EXE_BASE;
         out->move_names.push_back(at + 4 <= exe.size() ? u32(exe, at) : 0);

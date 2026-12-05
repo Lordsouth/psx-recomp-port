@@ -1,44 +1,42 @@
 #!/usr/bin/env python3
-"""Does a new map on free row 239 behave like a real map?
+"""Does the Hidden Glade, the folder dw.glade (docs/CONTENT.md "Maps") the `glade` feature loads as a pack, behave
+like a real map?
 
-    --map spike   gen_newmap_spike.py: the unused Mt. Infinity floor MGEN17 + a Piddomon,
-                  through Coela Point's east exit (dev only: it takes that route away)
-    --map glade   gen_newmap.py: the shipped glade (bundled package), through its own
-                  new exit in Native Forest
+The glade plays on whichever pool row the MAYO03 load binds it to (content/content_maps.h): every mode reads that row
+from `content map rows` once the host has loaded, never a fixed one. No pack is installed in mods/packs (dw.test's
+screen holds the same MAYO03 slot 4).
 
-    run1  fresh sandbox card: walk through the entrance onto 239, run the map's own
-          checks (spike: win the Piddomon battle; glade: prove our files are what the
-          game loaded, walk the meadow, try to wade into the pond, stand behind a
-          bush), save with Save Anywhere, walk back out
-    run2  relaunch on run1's card. Spike: Continue lands on 239 at the saved spot.
-          Glade: a save made inside resumes just outside, so Continue lands on the
-          host; walk back in and out, then save next door, where previousScreen and
-          the exit would name the new map
-    off   (glade) the mod OFF, on the stock game: Continue from run1's card
+    run1  fresh sandbox card: walk through the entrance onto the glade's row, prove our files are what the game loaded,
+          walk the meadow, try to wade into the pond, stand behind a bush, save with Save Anywhere (the card names the
+          host, the record the glade), walk back out
+    run2  relaunch on run1's card: Continue puts the tamer back on the glade where he saved (the record); walk out,
+          back in and out, then save next door, where previousScreen and the exit would name the new map
+    off   the mod OFF, on the stock game: Continue from run1's card
           (--card glade) or run2's (--card host) loads and plays. No card may ever
           depend on the mod
-    fight (glade) fresh sandbox card: the secret fight, won, fled and lost for real.
+    fight fresh sandbox card: the secret fight, won, fled and lost for real.
           HP is poked so the outcome is the one under test: the numbers are not
           judged here. --wide does it at 21:9 with the Expanded Roster on.
           --brains N checks Battle End Freeze Fix on the win (docs/GAME.md 12.1)
-    reward (glade) fresh sandbox card, HP poked as fight does: the boss's one-time reward (gen_newmap.py REWARD,
+    reward fresh sandbox card, HP poked as fight does: the boss's one-time reward (gen_newmap.py REWARD,
           docs/GAME.md 6.2). A first win with a full bag takes nothing and leaves the flag clear; the next win
           with room pays (bag read from guest memory, flag set, paid box in the script that ran); the one after
           pays nothing. Saves on the glade and keeps that card: `off --card reward` loads it on the stock game
           with the flag and the items still on it
     --with-factory also ticks the Abandoned Factory, so both new maps are on
-    measure (glade) a real fight: the partner evolved and set to --stats, then nothing
+    measure a real fight: the partner evolved and set to --stats, then nothing
           poked but --heal. Presses only the finisher button. Prints how it went, judges nothing
 
-    py -3.12 tools/gen_newmap.py            (or gen_newmap_spike.py)
-    cmake --build build-debug --target psx-runtime     (glade: stages the bundled package)
-    py -3.12 tools/verify_newmap.py run1 --map glade --seed <card dir>
-    py -3.12 tools/verify_newmap.py run2 --map glade
-    py -3.12 tools/verify_newmap.py off --map glade --card glade
-    py -3.12 tools/verify_newmap.py off --map glade --card host
-    py -3.12 tools/verify_newmap.py fight --map glade --seed <card dir> [--wide]
-    py -3.12 tools/verify_newmap.py reward --map glade --seed <card dir>
-    py -3.12 tools/verify_newmap.py off --map glade --card reward
+    py -3.12 tools/gen_newmap.py
+    cmake --build build-debug --target psx-runtime     (stages the bundled package and its folder)
+    py -3.12 tools/verify_newmap.py run1 --seed <card dir>
+    py -3.12 tools/verify_newmap.py run2
+    py -3.12 tools/verify_newmap.py off --card glade
+    py -3.12 tools/verify_newmap.py off --card host
+    py -3.12 tools/verify_newmap.py fight --seed <card dir> [--wide]
+    py -3.12 tools/verify_newmap.py reward --seed <card dir>
+    py -3.12 tools/verify_newmap.py off --card reward
+(--map glade, the only map, is still accepted.)
 
 The seed is any card dir whose slot 1 holds a Digimon World file; a never-saved
 New Game file plays Jijimon's intro first, which this drives through. It writes
@@ -49,6 +47,7 @@ screenshots are evidence here, never the verdict.
 import argparse
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -61,7 +60,9 @@ from dwgame import Game  # noqa: E402
 from dwgame import kept_state  # noqa: E402
 import newmap_engine as E  # noqa: E402
 from gen_newmap import (BITS, FULL_LINES, HAUL, PAID_PAGES, PURSE_LINES, REWARD_TRIGGER,  # noqa: E402
-                        SCRATCH_PSTAT, STACK_LINES)
+                        SCRATCH_PSTAT, STACK_LINES, boss_script)
+from verify_evoguide import named  # noqa: E402
+from verify_content import newest_entry  # noqa: E402
 from field_drive import (  # noqa: E402
     Field, UP, TAMER, NPC0, CAMERA, IS_SCRIPT_PAUSED, PREVIOUS_SCREEN, CURRENT_EXIT, NPC_ON_MAP,
     NPC_STATS, PARTNER_STATS, HOUR, CURRENT_FRAME, MONEY, TRIGGER_BASE)
@@ -69,7 +70,6 @@ from field_drive import (  # noqa: E402
 
 ITEM_PARA = 0x801269DC                            # the item table, 32 B each, the name first
 ROW_122 = 122                                     # a stock map next door in the table, run to see the glade left it alone (TUNN07_2)
-HOST_EXIT = (1858, -1142)                         # Coela Point's east-exit spawn
 STATE = ('format_version = 2\n\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n'
          '[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n'
          '[[feature]]\npackage_id = "%s"\nid = "%s"\nenabled = true\n\n'
@@ -84,13 +84,10 @@ DROPS = ('\n[[package]]\nid = "dw.vanilla.trainer"\nversion = "1.0.0"\n\n'
          '[[feature]]\npackage_id = "dw.vanilla.trainer"\nid = "guaranteed-drops"\nenabled = true\n')
 FACTORY = ('\n[[package]]\nid = "dw.newmaps.factory"\nversion = "1.0.0"\n\n'
            '[[feature]]\npackage_id = "dw.newmaps.factory"\nid = "factory"\nenabled = true\n')
-MAPS = {
-    # spawn 0, then the legs from anywhere inside to the map's warp strip
-    "spike": dict(package="dw.newmaps.spike", feature="spike", file="MGEN17",
-                  spawn=(1474, -446), out=[(450, -350), (450, -1450)]),
-    "glade": dict(package="dw.newmaps", feature="glade", file="MGEN17"),
-}
-ROWS = {"spike": 239, "glade": 239}
+MAPS = {"glade": dict(package="dw.newmaps", feature="glade")}
+KEY = "dw.glade:map/glade"                        # the folder's map key (glade-pack/maps/glade)
+POOL = list(range(239, 247)) + [250, 251, 252]    # the rows a pack screen binds (content/content_maps.h)
+PACK = ("pack.toml", "maps/glade/map.toml", "maps/glade/screen.map", "maps/glade/screen.tfs", "maps/glade/script.txt")
 
 
 def main():
@@ -105,7 +102,7 @@ def main():
     ap.add_argument("--wide", action="store_true", help="fight: at 21:9, with the Expanded Roster on")
     ap.add_argument("--with-factory", action="store_true", help="the Abandoned Factory ticked too")
     ap.add_argument("--card", choices=("glade", "host", "reward"), default="glade", help="off: which saved card to load")
-    ap.add_argument("--map", choices=sorted(MAPS), default="glade")
+    ap.add_argument("--map", choices=sorted(MAPS), default="glade", help="the glade, the only map (kept for old commands)")
     ap.add_argument("--build", default=os.path.join(root, "build-debug"))
     ap.add_argument("--out", help="the folder for this run's cards, log and screenshots (default: <build>/newmap_<map>), so runs side by side keep theirs")
     ap.add_argument("--port", type=int, default=4430)
@@ -118,23 +115,25 @@ def main():
 def _run(a):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     mp = dict(MAPS[a.map])
-    row = ROWS[a.map]
-    spec = None
-    if a.map == "glade":
-        spec = json.load(open(os.path.join(a.build, "newmap", "spec.json")))
-        mp["spawn"] = (spec["spawn"][0], spec["spawn"][2])
-        # via the middle of the meadow: from the east side a straight line to the spawn snags on the log
-        mp["out"] = [tuple(spec["meadow"][1]), mp["spawn"], (spec["path"][1][0], spec["strip_z"] - 400)]
-        mp["host_row"], mp["host_at"] = spec["host"]["row"], (spec["host"]["spawn"][0], spec["host"]["spawn"][2])
-    else:
-        mp["host_row"], mp["host_at"] = 1, HOST_EXIT
-    pkg_dir = os.path.join(a.build, "mods", "bundled" if a.map == "glade" else "installed", mp["package"], "1.0.0")
-    if a.map == "glade":                               # the exe serves the staged copy: test what was generated
-        src = os.path.join(root, "mods", "preloaded", "packages", mp["package"], "1.0.0", "assets")
-        for name in ["manifest.toml"] + [os.path.join("assets", n) for n in os.listdir(src)]:
-            if open(os.path.join(src, "..", name), "rb").read() != open(os.path.join(pkg_dir, name), "rb").read():
-                print("%s in %s is stale: rebuild to stage what gen_newmap.py wrote" % (name, pkg_dir), file=sys.stderr)
-                return 2
+    row = None                                         # the pool row the glade is bound to: bind_row() reads it
+    spec = json.load(open(os.path.join(a.build, "newmap", "spec.json")))
+    mp["spawn"] = (spec["spawn"][0], spec["spawn"][2])
+    # via the middle of the meadow: from the east side a straight line to the spawn snags on the log
+    mp["out"] = [tuple(spec["meadow"][1]), mp["spawn"], (spec["path"][1][0], spec["strip_z"] - 400)]
+    mp["host_row"], mp["host_at"] = spec["host"]["row"], (spec["host"]["spawn"][0], spec["host"]["spawn"][2])
+    pkg_dir = os.path.join(a.build, "mods", "bundled", mp["package"], "1.0.0")
+    glade_dir = os.path.join(pkg_dir, "glade-pack", "maps", "glade")
+    src = os.path.join(root, "mods", "preloaded", "packages", mp["package"], "1.0.0")
+    for name in ["manifest.toml"] + [os.path.join("glade-pack", n) for n in PACK]:   # the exe serves the staged copy
+        staged = os.path.join(pkg_dir, name)
+        if not os.path.exists(staged) or open(os.path.join(src, name), "rb").read() != open(staged, "rb").read():
+            print("%s in %s is stale: rebuild to stage what gen_newmap.py wrote" % (name, pkg_dir), file=sys.stderr)
+            return 2
+    packs = os.path.join(a.build, "mods", "packs")
+    if os.path.isdir(packs) and os.listdir(packs):
+        print("this needs an empty packs folder (dw.test's screen holds the glade's MAYO03 slot): %s holds %s"
+              % (packs, os.listdir(packs)), file=sys.stderr)
+        return 2
     out = a.out or os.path.join(a.build, "newmap_%s" % a.map)
     cards = os.path.join(out, "cards_fight" if a.mode in ("fight", "measure", "reward") else "cards")    # run2 needs run1's
     os.makedirs(out, exist_ok=True)
@@ -162,6 +161,7 @@ def _run(a):
         print(("PASS " if cond else "FAIL ") + msg, flush=True)
         if not cond:
             fails.append(msg)
+        return bool(cond)
 
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port,
                     memcard_dir=cards, extra_args=["--headless-opengl"],
@@ -172,6 +172,30 @@ def _run(a):
     i32, gstate, screen, pad, pos = f.i32, f.gstate, f.screen, f.pad, f.pos
     walk, wait_for, calibrate, go, near = f.walk, f.wait_for, f.calibrate, f.go, f.near
     partner = f.partner
+
+    def rows():
+        """`content map rows`: {row: key, or "free" / "reserved"}."""
+        reply = named(g, "mod_cmd", name="content", args="map rows")["reply"]
+        return {int(w[1]): w[2] for w in (l.split() for l in reply.splitlines()) if len(w) >= 3 and w[0] == "row"}
+
+    def bind_row(when):
+        """The pool row the glade is bound to now (the MAYO03 load or a record's load binds it): read once, then
+        held; it must stay the same row while the door holds it."""
+        nonlocal row
+        now = [v for v, k in rows().items() if k == KEY]
+        ok = check(len(now) == 1 and now[0] in POOL and (row is None or now[0] == row)
+                   and g.map_record(now[0])["file"] == "PK%d" % now[0],
+                   "%s: %s is bound to pool row %s (MAP_ENTRIES names %s)"
+                   % (when, KEY, now, g.map_record(now[0])["file"] if now else None))
+        if not ok:
+            raise SystemExit("RESULT newmap glade %s: FAIL %s" % (a.mode, fails))
+        row = now[0]
+        return row
+
+    def to_host():
+        """Warp to the host's entrance exit (the notch), where the load binds the glade."""
+        g.warp(mp["host_row"], spec["host"]["exit"])
+        bind_row("on the host")
 
     def walk_out():
         for leg in mp["out"][:-1]:
@@ -195,11 +219,8 @@ def _run(a):
         p = pos(TAMER)
         check(p is not None and (p[0], p[2]) == tuple(mp["spawn"]), "arrived at spawn 0 %s" % (p,))
 
-    def battle():
-        f.battle(row)
-
     def loaded_files():
-        f.loaded_files(spec, os.path.join(pkg_dir, "assets"))
+        f.loaded_files(spec, glade_dir, "screen")
 
     def measure(tag):
         """Screenshot vs our own backdrop under the live camera (evidence, not verdict)."""
@@ -289,7 +310,7 @@ def _run(a):
         check(cam0 == cam1 and img.shape == (240, 320, 3), "steady camera for the screenshot %s" % (cam0,))
         # the backdrop as indices (from our TFS), recoloured with the live palette: right at any hour
         cam = spec["camera"]
-        tfs = open(os.path.join(pkg_dir, "assets", "glade.tfs"), "rb").read()
+        tfs = open(os.path.join(glade_dir, "screen.tfs"), "rb").read()
         at = 8 + 512 * struct.unpack_from("<i", tfs, 4)[0]
         idx = np.zeros((cam["gh"] * 128, cam["gw"] * 128), np.uint8)
         for k in range(cam["gw"] * cam["gh"]):
@@ -319,7 +340,7 @@ def _run(a):
         """Our dusk and night palettes: renderMap starts the fade when HOUR reads 16,
         20 or 6 on a frame divisible by 1200, and the fade ends by loading the
         target CLUT whole (tickDaytimeTransition), so VRAM row 480 must equal it."""
-        tfs = open(os.path.join(pkg_dir, "assets", "glade.tfs"), "rb").read()
+        tfs = open(os.path.join(glade_dir, "screen.tfs"), "rb").read()
         live = lambda: [int(h[i:i + 4], 16) for h in ["".join(g.d.cmd("vram_peek", x=x, y=480, w=128, h=1)["hex"]
                                                               for x in (0, 128))] for i in range(0, 1024, 4)]
         for hour, k, name in ((16, 1, "dusk"), (20, 2, "night"), (6, 0, "day")):
@@ -358,6 +379,7 @@ def _run(a):
 
     def measure_fight():
         def enter():
+            bind_row("on the host")
             g.warp(row, 0)                             # coming back from the glade a big partner lands in the entrance's
             talk(calibrate())                          # lane, as it would at any stock exit: not what this measures
         f.measure(a.stats, a.heal, spec["boss"]["record"], 0, (mp["host_row"], spec["host"]["exit"]), enter)
@@ -370,7 +392,7 @@ def _run(a):
                 step()
 
         vec = {}
-        head = [lambda: g.warp(mp["host_row"], spec["host"]["exit"]), walk_in, loaded_files, lambda: shot("arrival"),
+        head = [to_host, walk_in, loaded_files, lambda: shot("arrival"),
                 lambda: boss_fresh("on arrival"), lambda: vec.update(calibrate()),
               lambda: a.brains and (g.d.write_bytes(struct.pack("<h", a.brains), PARTNER_STATS + 6),
                                     g.d.write_bytes(struct.pack("<h", 999), NPC_STATS + 6)),   # a sure gain
@@ -382,7 +404,7 @@ def _run(a):
               walk_in, lambda: boss_fresh("back on the next visit"), lambda: talk(vec), flee,
               walk_in, lambda: boss_fresh("after fleeing"), lambda: talk(vec), lose,
               lambda: save_here(on_new_map=False, anywhere=True),
-              lambda: g.warp(mp["host_row"], spec["host"]["exit"]), walk_in, lambda: boss_fresh("after losing"))
+              to_host, walk_in, lambda: boss_fresh("after losing"))
         g.warp(ROW_122, 0)                             # a stock map that shares nothing with the glade now
         g.advance(120)
         f0 = g.d.frame()
@@ -393,11 +415,11 @@ def _run(a):
     def reward():
         names = [g.d.read(ITEM_PARA + 32 * i, 20).split(b"\0")[0].decode("ascii") for i, _, _ in HAUL]   # as the game names them
         pages = PAID_PAGES(names)
-        script = open(os.path.join(pkg_dir, "assets", "glade.dg"), "rb").read()      # the bytes the game was served
+        script = boss_script(names)        # the bytes the game is served (test_content_check: the folder compiles to them)
         texts = {"p%d" % k: E.dialog_text(pg) for k, pg in enumerate(pages)}
         texts.update(full=E.dialog_text(FULL_LINES), stack=E.dialog_text(STACK_LINES), purse=E.dialog_text(PURSE_LINES))
         at = {k: script.find(t) + len(t) + 4 for k, t in texts.items()}     # where the pointer sits with that box up
-        assert min(at.values()) > 4 and len(set(at.values())) == len(at), "every box must be in glade.dg, once"
+        assert min(at.values()) > 4 and len(set(at.values())) == len(at), "every box must be in the script, once"
         seen = lambda: [k for o in f.boxes for k, v in at.items() if v == o]     # the boxes shown, in order
         counts = lambda b: {t: k for t, k in zip(b[:30], b[30:60]) if t != 0xFF}
         haul = {i: n for i, n, _ in HAUL}
@@ -458,7 +480,7 @@ def _run(a):
             b = g.d.read(TRIGGER_BASE + REWARD_TRIGGER // 8, 1)[0]
             g.d.write_bytes(bytes([b & ~(1 << REWARD_TRIGGER % 8)]), TRIGGER_BASE + REWARD_TRIGGER // 8)
 
-        g.warp(mp["host_row"], spec["host"]["exit"])
+        to_host()
         walk_in()
         boss_fresh("on arrival")
         vec = calibrate()
@@ -510,29 +532,35 @@ def _run(a):
         save_here()
         keep_card("reward")
 
+    def record_map():
+        """The record's newest slot 0 entry's map line as (key, x, z), or None (content/content_record.h, format 6)."""
+        m = re.fullmatch(r"(\S+) \S+ (-?\d+) (-?\d+) \d+", newest_entry(cards).get("map", ""))
+        return (m.group(1), int(m.group(2)), int(m.group(3))) if m else None
+
     def save_here(on_new_map=True, anywhere=False):
         def judge(s0, main_state, at):
             px, py, pz = at
-            if a.map == "glade":
-                check(239 not in s0[0x24:0x24 + 0x190:4], "no poop pile on the card names map 239")
+            piles = set(s0[0x24:0x24 + 0x190:4]) & set(POOL)
+            check(not piles, "no poop pile on the card names a pool row (%s)" % sorted(piles))
             if anywhere:
-                check(main_state == 1 and s0[0x49A] != 239 and s0[0x49B] != 239,
+                check(main_state == 1 and s0[0x49A] not in POOL and s0[0x49B] not in POOL,
                       "card save: map %d (before: map %d) at %s" % (s0[0x49A], s0[0x49B], (px, py, pz)))
-            elif a.map == "glade":                         # no card names the new map, or the new exit
-                host = spec["host"]
-                check(main_state == 1 and s0[0x49A] == host["row"] and s0[0x49C] == host["save_exit"]
-                      and s0[0x49B] != 239 and not (s0[0x49B] == host["row"] and s0[0x49D] == host["exit"]),
-                      "card save: map %d exit %d (before: map %d exit %d) at %s"
-                      % (s0[0x49A], s0[0x49C], s0[0x49B], s0[0x49D], (px, py, pz)))
-                if on_new_map:
-                    check((px, py, pz) == tuple(host["spawn"]) and screen() == 239,
-                          "a save made on 239 resumes at the entrance, and play stays on 239")
-            else:
-                check(main_state == 1 and s0[0x49A] == 239 and s0[0x49C] == 0,
-                      "card save: map %d exit %d at %s" % (s0[0x49A], s0[0x49C], (px, py, pz)))
+                return
+            host = spec["host"]                        # no card names the new map, or the new exit
+            check(main_state == 1 and s0[0x49A] == host["row"] and s0[0x49C] == host["save_exit"]
+                  and s0[0x49B] not in POOL and not (s0[0x49B] == host["row"] and s0[0x49D] == host["exit"]),
+                  "card save: map %d exit %d (before: map %d exit %d) at %s"
+                  % (s0[0x49A], s0[0x49C], s0[0x49B], s0[0x49D], (px, py, pz)))
+            if on_new_map:
+                p, m = pos(TAMER), record_map()
+                check((px, py, pz) == tuple(host["spawn"]) and screen() == row,
+                      "a save made on row %d names the entrance on the card, and play stays on row %d" % (row, row))
+                check(m is not None and p is not None and m[0] == KEY and abs(m[1] - p[0]) <= 50
+                      and abs(m[2] - p[2]) <= 50,
+                      "the record's entry names the glade and where the tamer stands %s (%s)" % (p, m))
 
         # a pile dropped here, in the table's last slot
-        f.save_here(card_dir, out, judge, bytes([239, 50, 50, 5]) if on_new_map and a.map == "glade" else None)
+        f.save_here(card_dir, out, judge, bytes([row, 50, 50, 5]) if on_new_map else None)
 
 
     try:
@@ -542,7 +570,9 @@ def _run(a):
             saved = json.load(open(os.path.join(out, "saved_pos_%s.json" % a.card)))
             p = pos(TAMER)
             shot("off_" + a.card)
-            check(g.map_record(239)["file"] == "", "the mod is off: row 239 is empty")
+            held = [v for v, k in rows().items() if k == KEY]
+            check(not held and all(not g.map_record(v)["file"].startswith("PK") for v in POOL),
+                  "the mod is off: no pool row holds the glade (%s)" % held)
             if a.card == "reward":                     # nothing on the card depends on the mod: flag and items are plain save data
                 check(f.trigger(REWARD_TRIGGER) and set(i for i, _, _ in HAUL) <= set(f.bag()[:30]),
                       "the card keeps trigger %d and the haul's items with the mod off" % REWARD_TRIGGER)
@@ -556,7 +586,6 @@ def _run(a):
             check(g.d.frame() > f0 + 60, "game running")
             print("RESULT newmap off %s: %s" % (a.card, "FAIL %s" % fails if fails else "PASS"))
             return 1 if fails else 0
-        check(g.map_record(row)["file"] == mp["file"], "row %d holds %s (is %s enabled?)" % (row, mp["file"], mp["package"]))
         if a.mode == "measure":
             measure_fight()
         elif a.mode == "fight":
@@ -564,58 +593,41 @@ def _run(a):
         elif a.mode == "reward":
             reward()
         elif a.mode == "run1":
-            if a.map == "glade":
-                g.warp(mp["host_row"], spec["host"]["exit"])
-                check(screen() == mp["host_row"], "standing in the host's notch %s" % (pos(TAMER),))
-                walk_in()
-            else:
-                g.warp(1, 2)
-                check(screen() == 1, "standing at Coela Point's east exit")
-                go((2150, -1150), lambda: screen() == 239 or g.tamer_state == 5)
-                check(wait_for(lambda: screen() == 239 and g.tamer_state == 0),
-                      "walked through the east exit onto map 239 (no cutscene took over)")
-                g.advance(20)
-                p = pos(TAMER)
-                check(p is not None and (p[0], p[2]) == tuple(mp["spawn"]), "arrived at spawn 0 %s" % (p,))
+            to_host()
+            check(screen() == mp["host_row"], "standing in the host's notch %s" % (pos(TAMER),))
+            walk_in()
             shot("in")
-            battle() if a.map == "spike" else glade()
+            glade()
             save_here()
-            if a.map == "glade":
-                keep_card("glade")
+            keep_card("glade")
             walk_out()
-        elif a.map == "glade":
-            saved = json.load(open(os.path.join(out, "saved_pos.json")))
+        else:                              # run2: the card names the host, the record puts the tamer back inside
+            m = record_map()
             p = pos(TAMER)
             shot("continued")
-            check(screen() == mp["host_row"], "Continue from a save made on the glade lands on the host")
-            check(p is not None and abs(p[0] - saved[0]) < 60 and abs(p[2] - saved[2]) < 60,
-                  "just outside the entrance %s (now %s)" % (saved, p))
+            check(m is not None and m[0] == KEY, "run1's record names the glade (%s)" % (m,))
+            bind_row("after Continue")
+            check(screen() == row, "Continue from a save made on the glade lands on the glade (row %d)" % screen())
+            check(m is not None and p is not None and abs(p[0] - m[1]) < 100 and abs(p[2] - m[2]) < 100,
+                  "where the tamer saved %s (now %s)" % (m and m[1:], p))
             f0 = g.d.frame()
             time.sleep(2)
-            check(g.d.frame() > f0 + 60, "game running on the host after the load")
+            check(g.d.frame() > f0 + 60, "game running on the glade after the load")
+            walk_out()
+            wait_for(lambda: i32(IS_SCRIPT_PAUSED) == 1, 20)
+            g.advance(60)
             walk_in()
             loaded_files()
             walk_out()
             wait_for(lambda: i32(IS_SCRIPT_PAUSED) == 1, 20)
             g.advance(120)                 # the field menu takes input once the arrival has settled
             live = g.d.read(PREVIOUS_SCREEN, 1)[0], g.d.read(CURRENT_EXIT, 1)[0]
-            check(live == (239, spec["host"]["exit"]),
+            check(live == (row, spec["host"]["exit"]),
                   "next door, the live game names the new map: previous screen %d, exit %d" % live)
             save_here(on_new_map=False)
             keep_card("host")
-            g.warp(239, 0)                 # last: the clock jumps wake the partner's needs
+            g.warp(row, 0)                 # last: the clock jumps wake the partner's needs
             time_of_day()
-        else:
-            saved = json.load(open(os.path.join(out, "saved_pos.json")))
-            p = pos(TAMER)
-            shot("continued")
-            check(screen() == 239, "Continue lands on map 239")
-            check(p is not None and abs(p[0] - saved[0]) < 60 and abs(p[2] - saved[2]) < 60,
-                  "at the saved position %s (now %s)" % (saved, p))
-            f0 = g.d.frame()
-            time.sleep(2)
-            check(g.d.frame() > f0 + 60, "game running on 239 after the load")
-            walk_out()
     finally:
         g.shutdown()
         if fails:                                      # the next run overwrites the log: keep this one beside it

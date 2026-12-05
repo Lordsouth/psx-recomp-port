@@ -15,8 +15,9 @@ the release process looked at the package as a compiler sees it, so three
 releases went out before a player reported it.
 
 Checks, cheap first (plus a mod-payload check: under mods/preloaded/packages only
-manifests ship, and the few allowed binaries, the Digimon World 1.5 BPS and the
-Hidden Glade's, the Abandoned Factory's and the Black Market's map files, must match their hashes):
+manifests ship, and the few allowed files, the Digimon World 1.5 BPS, the Hidden
+Glade's map folder and the Abandoned Factory's and the Black Market's map files,
+must match their hashes):
 
   headers  Every quoted #include in the staged framework's C/C++ resolves to a
            file that is actually in the package. This is the check that would
@@ -217,11 +218,16 @@ MOD_PAYLOADS = {
         "3ab41567e68e3988ba1ef16dd2644eca95ca5648ea12e7d46e6287fc0bbe5aee",
     "mods/preloaded/packages/dw.dw15digimon/1.0.0/licenses/LICENSE-OFL-Cubic11.txt":
         "2b6e5938e5cffa0b9e183bd05f8c363e174e7ebed1a0556e2855fd1707fa2188",
-    "mods/preloaded/packages/dw.newmaps/1.0.0/assets/glade.map":
+    # the Hidden Glade's folder, the pack dw.glade (tools/gen_newmap.py)
+    "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/pack.toml":
+        "9d3b6df36405ba6e757b25bdc625f2a34c7808fac1aa07edcf9b6c2ab2b64442",
+    "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/maps/glade/map.toml":
+        "85e58e3497124e1d444b83477dfec5ba472c56cf087ed282179707200427b42b",
+    "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/maps/glade/script.txt":
+        "9ba9e0c7613832ff0fc9b99ea50fb466b73fcdc47dfa63c11e27ce6157bcd15d",
+    "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/maps/glade/screen.map":
         "858369ce8d5e3def667db4306889673d0e40a48a1b31a7af1c0b51a302519b74",
-    "mods/preloaded/packages/dw.newmaps/1.0.0/assets/glade.dg":
-        "1b5f642c1218e2de1751479ac64e8aeb565f407ca95fc25751bac3fac0181d30",
-    "mods/preloaded/packages/dw.newmaps/1.0.0/assets/glade.tfs":
+    "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/maps/glade/screen.tfs":
         "11a3c9fbf3743f9452f9808266dbe524477924b120ec23f4008bf15288a130d8",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/assets/afac1.dg":
         "d44ac74bff958a97676622a75a540fcb7a4038c73f86cba18db129389410f6b6",

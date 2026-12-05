@@ -4,6 +4,9 @@
  *                                        --pack <folder> (repeatable): one more pack, a folder beside <packs-dir>
  *   content_check schema <type>          JSON Schema for a content type
  *   content_check new <dir> <pack-id>    a template pack with one complete Digimon and one item
+ *   content_check script <folder> [--packs <packs-dir>]
+ *                                        <folder>/script.txt compiled as a map script (content_mapscript.h): the
+ *                                        bytes as hex, or the error and exit 1
  *   content_check stock-keys             every stock key: docs/CONTENT.md's appendix
  *   content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>
  *                                        the Digimon World 1.5 Digimon as pack dw15 in <out-dir> (dw15_convert.h):
@@ -22,6 +25,8 @@
  *                                 records it (content_record_add, then content_record_save)
  *                               record-find <path> <slot> <checksum> <payload hex>  the game's lookup of a save's
  *                                 entry (content_record_lookup): "record", "backup" or "missing"
+ *                               script-unbound <folder> <key>...  `script` with each named key answering
+ *                                 MAP_KEY_UNBOUND (its arrival -1), then a "skip <why>" line per statement skipped
  *                               chart-layout <packs-dir> [--roster] [--raised <key>,...] [--disc-art <id>,...]
  *                                 [--disc <bin>]  content_chart_layout: "page column row key icon" per box, then
  *                                 the load's and the chart's warnings (--disc-art: the species the disc art
@@ -40,6 +45,7 @@
 #include "content_chart.h"
 #include "content_effects.h"
 #include "content_icons.h"
+#include "content_mapscript.h"
 #include "content_record.h"
 #include "content_registry.h"
 #include "content_text.h"
@@ -323,6 +329,11 @@ static int stock_keys(const char* disc, const char* argv0) {
     for (size_t i = 0; i < st.models.size(); ++i)
         std::printf("`stock:model/%s`%s", st.models[i].c_str(),
                     i + 1 == st.models.size() ? "\n" : i % 6 == 5 ? ",\n" : ", ");
+    std::printf("\n### Maps\n\n"
+                "A screen is a row of the game's map table; its key is the file's name as on the disc. A file several rows\n"
+                "use is keyed once per row (`<FILE>.<row>`) and its bare name is no key.\n\n"
+                "| Row | Key |\n|---|---|\n");
+    for (const std::string& n : st.maps) std::printf("| %d | `stock:map/%s` |\n", st.map_rows.at(n), n.c_str());
     return 0;
 }
 
@@ -630,6 +641,60 @@ int main(int argc, char** argv) {
         disc = argv[argc - 1];
         argc -= 2;
     }
+#ifdef CONTENT_TEST_TYPES
+    /* script-unbound <folder> <key>...: `script` with each named key answering MAP_KEY_UNBOUND, as the game's resolver
+     * does for a known key with no value now; the statements compiled to nothing follow as "skip <why>" lines. */
+    if (argc >= 4 && std::string(argv[1]) == "script-unbound") {
+        StockCatalog stock;
+        std::string source;
+        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        std::ifstream in(fs::u8path(argv[2]) / "script.txt", std::ios::binary);
+        if (!in) return std::printf("script.txt: cannot be read\n"), 1;
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::vector<std::string> unbound(argv + 3, argv + argc);
+        const MapKeyResolver offline = content_mapscript_offline(&stock);
+        MapKeyResolver keys = offline;
+        const auto is = [&](const std::string& k) { return std::count(unbound.begin(), unbound.end(), k) > 0; };
+        keys.item = [&](const std::string& k) { return is(k) ? MAP_KEY_UNBOUND : offline.item(k); };
+        keys.map_row = [&](const std::string& k) { return is(k) ? MAP_KEY_UNBOUND : offline.map_row(k); };
+        keys.arrival = [&](const std::string& k, const std::string& n) { return is(k) ? -1 : offline.arrival(k, n); };
+        keys.item_name = [&](int v) { return v < 0 ? std::string("_") : offline.item_name(v); };  /* no glyph: refused */
+        MapScriptOut out;
+        std::string err;
+        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err)) return std::printf("%s\n", err.c_str()), 1;
+        for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
+        std::printf("\n");
+        for (const std::string& k : out.map_keys) std::printf("warp %s\n", k.c_str());
+        for (const std::string& s : out.skipped) std::printf("skip %s\n", s.c_str());
+        return 0;
+    }
+#endif
+    if ((argc == 3 || (argc == 5 && std::string(argv[3]) == "--packs")) && std::string(argv[1]) == "script") {
+        StockCatalog stock;
+        std::string source;
+        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        std::ifstream in(fs::u8path(argv[2]) / "script.txt", std::ios::binary);
+        if (!in) return std::printf("script.txt: cannot be read\n"), 1;
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::map<std::string, std::vector<std::string>> arrivals;  /* with --packs: the pack screens a warp may name */
+        if (argc == 5) {
+            ContentRegistry reg;
+            ContentReport report;
+            const auto dir = fs::u8path(argv[4]).u8string();
+            content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, {});
+            for (const auto& [key, e] : reg.entries)
+                if (std::string(e.type->type) == "map") arrivals[key] = content_map_arrivals(e);
+        }
+        MapScriptOut out;
+        std::string err;
+        if (!content_mapscript_compile(text, "script.txt", content_mapscript_offline(&stock, argc == 5 ? &arrivals : nullptr),
+                                       &out, &err))
+            return std::printf("%s\n", err.c_str()), 1;
+        for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
+        std::printf("\n");
+        for (const std::string& k : out.map_keys) std::printf("warp %s\n", k.c_str());
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "stock-keys") return stock_keys(disc, argv[0]);
     if (argc < 3) return usage();
     const std::string cmd = argv[1];
@@ -703,6 +768,27 @@ int main(int argc, char** argv) {
                 line += (line.empty() ? "" : "; ") + s;
             }
             if (!line.empty()) std::fprintf(stderr, "effects: %s: %s\n", key.c_str(), line.c_str());
+        }
+        /* Each pack map as the loader read it (content_map_files), with the mod report. */
+        for (const auto& [key, e] : reg.entries) {
+            if (std::string(e.type->type) != "map" || e.pack == "stock") continue;
+            const ContentFields f = content_fields(e);
+            const MapFiles files = content_map_files(e);
+            const auto count = [&](const char* k) {
+                const ContentValue* v = content_field(f, k);
+                return v && v->is_array() ? v->as_array().size() : (size_t)0;
+            };
+            std::error_code ec;
+            const auto size = [&](const std::string& p) { return (unsigned long long)fs::file_size(fs::u8path(p), ec); };
+            std::string doors;
+            if (const ContentValue* v = content_field(f, "entrance"))
+                for (const ContentValue& d : v->as_array())
+                    doors += (doors.empty() ? "" : ", ") + d.as_table().at("host").as_string().str + " slot " +
+                             std::to_string(d.as_table().at("slot").as_integer());
+            std::fprintf(stderr, "map: %s: '%s', screen.map %llu B, screen.tfs %llu B, %zu arrivals, %zu exits, "
+                                 "entrances: %s\n", key.c_str(), content_field(f, "name")->as_string().str.c_str(),
+                         size(files.map_path), size(files.tfs_path), count("arrival"), count("exit"),
+                         doors.empty() ? "none" : doors.c_str());
         }
         /* The chart: warnings with the others, placement with the mod report; icon sources with this disc's art (as
          * the game reports it: expected from the disc's files, not built; content_disc_art_expected). */

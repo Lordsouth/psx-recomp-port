@@ -68,6 +68,35 @@ def files_in(d):
     return {n: raw(os.path.join(d, n)) for n in sorted(os.listdir(d))}
 
 
+def tiny_map(w=1, h=1, extra=0):
+    """The smallest file content_map_shape takes for a built MAP (docs/GAME.md 3.3): a 3-offset header (no images),
+    a setup block whose grid is w x h tiles 0.., the 120-byte warps and no records, a 10000-byte collision block (plus
+    extra bytes). Not game data: no image, all zero."""
+    setup = struct.pack("<38i", *([0] * 36 + [w, h])) + struct.pack("<%di" % (w * h), *range(w * h))
+    ents = b"\0" * 122
+    head = struct.pack("<3I", 12, 12 + len(setup), 12 + len(setup) + len(ents))
+    return head + setup + ents + b"\0" * (10000 + extra)
+
+
+def tiny_tfs(tiles=1, cluts=1):
+    """A TFS for tiny_map's tiles (docs/GAME.md 3.5's size): 8 + 512 x palettes + 16388 x tiles bytes."""
+    return struct.pack("<ii", 0, cluts) + b"\0" * (512 * cluts + 16388 * tiles)
+
+
+TINY = {"screen.map": tiny_map(), "screen.tfs": tiny_tfs()}
+
+
+def committed_packs(tmp):
+    """A copy of the repo's packs/ in tmp/packs. packs/dw.test/maps/screen commits only map.toml and script.txt (game
+    data never goes under packs), so the copy gets the stand-ins tiny_map and tiny_tfs beside them."""
+    dest = os.path.join(tmp, "packs")
+    shutil.copytree(os.path.join(ROOT, "packs"), dest)
+    for name, b in TINY.items():
+        with open(os.path.join(dest, "dw.test", "maps", "screen", name), "wb") as f:
+            f.write(b)
+    return dest
+
+
 def check(case, exe=CHECK):
     return run(exe, "check", os.path.join(FIX, case))
 
@@ -896,8 +925,9 @@ def record_text(entries):
     t = ("# The content record of the memory card beside it, written by the port (docs/CONTENT.md, Saves).\n"
          "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
          "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\nformat = %d\n"
-         % (5 if any(e.get("items") for e in entries) else 4 if any(e.get("moves_learned") for e in entries)
-            else 3 if any(e.get("raised") for e in entries) else 2))
+         % (6 if any(e.get("map") for e in entries) else 5 if any(e.get("items") for e in entries)
+            else 4 if any(e.get("moves_learned") for e in entries) else 3 if any(e.get("raised") for e in entries)
+            else 2))
     for e in entries:
         t += "\n[[save]]\nslot = %d\nchecksum = %d\npayload = \"%08x\"\n" % (e["slot"], e["checksum"], e["payload"])
         t += "packs = [%s]\n" % ", ".join(q(p) for p in e["packs"])
@@ -917,6 +947,8 @@ def record_text(entries):
             t += "moves_learned = [%s]\n" % ", ".join(q(k) for k in e["moves_learned"])
         if e.get("items"):
             t += "items = [%s]\n" % ", ".join(q(k) for k in e["items"])
+        if e.get("map"):
+            t += "map = %s\n" % q(e["map"])
     return t
 
 
@@ -958,7 +990,8 @@ class Record(unittest.TestCase):
                     pstat4=dict(key=key(2), stand_in=61), pstat5=dict(key=key(3), stand_in=3),
                     regs=[(i, key(i + 4), 255, "2e3dff", 0xFFFFFFFF - i) for i in range(40)],
                     vars=["%s %s %d" % (pid(i % 64), ("v%03d" % i + "z" * 24)[:24], -2147483648) for i in range(128)],
-                    raised=raised, moves_learned=learned, items=items))
+                    raised=raised, moves_learned=learned, items=items,
+                    map=("%s:map/" % pid(slot) + "s" * 128)[:128] + " " + "a" * 32 + " -32768 32767 4095"))
         return out
 
     def test_worst_full_card_round_trips(self):
@@ -1053,13 +1086,35 @@ class Record(unittest.TestCase):
         self.assertEqual((code, back), (1, None))
         self.assertTrue(out[0].startswith("unreadable: "), out)
 
+    def test_map_line_round_trips(self):
+        """A save made on a pack screen (record format 6): its entry's map line, "<key> <arrival|-> <x> <z> <facing>",
+        reads and is written back as it was; with none the record stays format 5 or older, so older ports read it, and
+        a format 5 record still reads. An entry holding only a map line is an entry."""
+        e = dict(slot=0, checksum=103672, payload=0x1234abcd, packs=["dw.test 1.0.0"], items=["2 dw.test:item/gem 3"],
+                 map="dw.test:map/screen - -1234 2050 1024")
+        text = record_text([e])
+        self.assertIn("format = 6\n", text)
+        self.assertIn('map = "dw.test:map/screen - -1234 2050 1024"\n', text)
+        self.assertEqual(self.roundtrip(text)[:3], (0, ["entries 1"], text))
+        five = record_text([dict(e, map="")])
+        self.assertIn("format = 5\n", five)
+        self.assertEqual(self.roundtrip(five)[:3], (0, ["entries 1"], five))
+        only = dict(slot=1, checksum=9, payload=0xf, packs=[], map="dw.gone:map/cave start 0 0 0")
+        self.assertEqual(self.roundtrip(record_text([only]))[:3], (0, ["entries 1"], record_text([only])))
+
     def test_unreadable_records_are_refused_whole(self):
         good = record_text(self.worst_card()[:2])
         m = ("m255" + "z" * 48)[:48]
         cases = {
             "not TOML": "this is [not toml\n",
-            "an older format": good.replace("format = 5", "format = 1"),
-            "a newer format": good.replace("format = 5", "format = 6"),
+            "an older format": good.replace("format = 6", "format = 1"),
+            "a newer format": good.replace("format = 6", "format = 7"),
+            "a map line of another type's key": good.replace(':map/sss', ':item/sss', 1),
+            "a map line with no facing": good.replace(' 4095"', '"', 1),
+            "a map line with more": good.replace(' 4095"', ' 4095 1"', 1),
+            "a map facing past 4095": good.replace(' 4095"', ' 4096"', 1),
+            "a map x past an i16": good.replace(' -32768 ', ' -32769 ', 1),
+            "a map arrival that is not a name": good.replace(" " + "a" * 32 + " ", " A-b ", 1),
             "an item slot past 29": good.replace('items = ["10 ', 'items = ["30 ', 1),
             "an item count of 0": good.replace(' 99", ', ' 0", ', 1),
             "an item count of 100": good.replace(' 99", ', ' 100", ', 1),
@@ -2351,7 +2406,8 @@ class Template(unittest.TestCase):
         for rel in ("pack.toml", os.path.join("digimon", "tester", "digimon.toml"), os.path.join("items", "gem", "item.toml")):
             self.assertIn(read(os.path.join(ROOT, "packs", "dw.test", rel)), doc,
                           "docs/CONTENT.md must show packs/dw.test/%s exactly" % rel)
-        code, out, err = run(CHECK, "check", os.path.join(ROOT, "packs"))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(CHECK, "check", committed_packs(tmp))
         self.assertEqual(code, 0, out + [err])
 
     def test_template_and_test_pack_carry_one_move_list(self):
@@ -2625,7 +2681,8 @@ class Items(unittest.TestCase):
             return run(CHECK if disc else no_disc_copy(tmp), "check", root, cwd=tmp)
 
     def test_effects_load(self):
-        code, out, err = run(CHECK, "check", os.path.join(ROOT, "packs"))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(CHECK, "check", committed_packs(tmp))
         self.assertEqual(code, 0, out + [err])
         self.assertEqual(out, ["warning: dw.test/items/brace/item.toml:effect[0]: a stat effect does nothing in "
                                "battle"])
@@ -2915,6 +2972,435 @@ class Items(unittest.TestCase):
                     f.write("format = 1\n")
             code, out, err = run(CHECK, "check", tmp)
         self.assertEqual(out, ["many: more than 256 content folders (has 257); nothing in it is read"])
+
+
+class Maps(unittest.TestCase):
+    """The map type (docs/CONTENT.md, "Maps"): a folder maps/<name>/ with map.toml and the built screen.map, screen.tfs
+    and script.txt, its keys, the file limits and the entrance conflicts. screen.map and screen.tfs are the stand-ins
+    tiny_map and tiny_tfs here; packs/dw.test/maps/screen holds just map.toml and script.txt."""
+    SCREEN = os.path.join(ROOT, "packs", "dw.test", "maps", "screen")
+    GOOD = read(os.path.join(SCREEN, "map.toml"))
+    DOOR = 'host = "stock:map/MAYO03"\nslot = 4\n'     # the entrance's host and slot
+    W = "x/maps/a/map.toml:"
+
+    def check(self, packs, **kw):
+        """packs: {pack id: {folder: map.toml text, or (text, {file: bytes, or None to leave it out})}}"""
+        with tempfile.TemporaryDirectory() as tmp:
+            for pid, folders in packs.items():
+                os.makedirs(os.path.join(tmp, pid))
+                with open(os.path.join(tmp, pid, "pack.toml"), "w", newline="\n") as f:
+                    f.write(pack_toml(pid, kw.get("pack_extra", "")))
+                for name, spec in folders.items():
+                    text, files = spec if isinstance(spec, tuple) else (spec, {})
+                    d = os.path.join(tmp, pid, "maps", name)
+                    os.makedirs(d)
+                    with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as f:
+                        f.write(text)
+                    for n, b in dict({"screen.map": TINY["screen.map"], "screen.tfs": TINY["screen.tfs"],
+                                      "script.txt": raw(os.path.join(self.SCREEN, "script.txt"))}, **files).items():
+                        if b is not None:
+                            with open(os.path.join(d, n), "wb") as f:
+                                f.write(b)
+            return run(CHECK, "check", tmp)
+
+    def one(self, text, files=None):
+        return self.check({"x": {"a": (text, files or {})}})
+
+    def test_good_folder_loads(self):
+        code, out, err = self.one(self.GOOD)
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("\n  x:map/a\n", err)
+        self.assertIn("map: x:map/a: 'Test screen', screen.map 10290 B, screen.tfs 16908 B, 1 arrivals, 1 exits, "
+                      "entrances: stock:map/MAYO03 slot 4\n", err)
+
+    def test_files_are_needed(self):
+        for name in ("screen.map", "screen.tfs", "script.txt"):
+            code, out, _ = self.one(self.GOOD, {name: None})
+            self.assertEqual((code, out), (1, ["x/maps/a/%s: missing: a map folder needs a %s" % (name, name)]), name)
+
+    def test_file_size_limits(self):
+        for name in ("screen.map", "screen.tfs"):
+            big = {"screen.map": tiny_map(6, 5, 0x78800 - len(tiny_map(6, 5))), "screen.tfs": tiny_tfs(30)}
+            self.assertEqual(self.one(self.GOOD, big)[:2], (0, []), name)  # the MAP at 0x78800 B, the TFS 492160 B
+            code, out, _ = self.one(self.GOOD, {name: b"\0" * 0x78801})
+            self.assertEqual((code, out), (1, ["x/maps/a/%s: 493569 bytes: the game reads it into a 493568 byte "
+                                               "buffer (0x78800)" % name]), name)
+
+    def test_map_toml_is_checked(self):
+        for what, text, expect in (
+                ("unknown key", self.GOOD.replace("format = 1\n", "format = 1\ncolour = 1\n"), "colour: unknown key"),
+                ("slot 10", self.GOOD.replace("slot = 4", "slot = 10"), "entrance[0].slot: 10 is out of range 0..9"),
+                ("cell 100", self.GOOD.replace("[22, 62]", "[100, 62]"),
+                 "entrance[0].cells[0][0]: 100 is out of range 0..99"),
+                ("cell -1", self.GOOD.replace("[22, 62]", "[22, -1]"),
+                 "entrance[0].cells[0][1]: -1 is out of range 0..99"),
+                ("facing", self.GOOD.replace("facing = 2048", "facing = 4096"),
+                 "arrival[0].facing: 4096 is out of range 0..4095"),
+                ("name", self.GOOD.replace('"Test screen"', '"' + "W" * 21 + '"'), None),
+                ("no name", self.GOOD.replace('name = "Test screen"\n', ""), "name: missing required field")):
+            code, out, err = self.one(text)
+            self.assertEqual(code, 1, (what, out))
+            self.assertEqual(len(out), 1, (what, out))
+            self.assertTrue(out[0].startswith(self.W + (expect or "name: ")), (what, out))
+            if expect:
+                self.assertEqual(out[0], self.W + expect, what)
+        self.assertEqual(self.one(self.GOOD.replace('"Test screen"', '"' + "W" * 20 + '"'))[:2], (0, []))
+
+    def test_keys_must_resolve(self):
+        for what, text, field, key in (
+                ("exit to a pack key", self.GOOD.replace('to = "stock:map/MAYO03"', 'to = "x:map/nowhere"'),
+                 "exit[0].to", "x:map/nowhere"),
+                ("a shared file's bare name", self.GOOD.replace('to = "stock:map/MAYO03"', 'to = "stock:map/YAKA25"'),
+                 "exit[0].to", "stock:map/YAKA25"),
+                ("a file that has several screens' bare name", self.GOOD.replace(self.DOOR, 'host = "stock:map/GIAS06"\nslot = 4\n'),
+                 "entrance[0].host", "stock:map/GIAS06"),
+                ("an empty row's name", self.GOOD.replace('exit = 0', 'exit = 0').replace(
+                    '[save]\nhost = "stock:map/MAYO03"', '[save]\nhost = "stock:map/NOWHERE"'), "save.host",
+                 "stock:map/NOWHERE")):
+            code, out, _ = self.one(text)
+            self.assertEqual((code, out), (1, [self.W + "%s: unknown key '%s'" % (field, key)]), what)
+        for key in ("stock:map/YAKA25.65", "stock:map/YAKA25.232", "stock:map/GIAS06A", "stock:map/GIAS06B"):
+            self.assertEqual(self.one(self.GOOD.replace('to = "stock:map/MAYO03"', 'to = "%s"' % key))[:2], (0, []), key)
+
+    def test_a_card_always_has_a_stock_screen(self):
+        """A card made on a pack screen names [save], else its first entrance's host: a screen with neither is
+        refused; either alone loads."""
+        door = self.GOOD[self.GOOD.index("[[entrance]]"):self.GOOD.index("# A card")]
+        save = self.GOOD[self.GOOD.index("[save]"):]
+        self.assertEqual(self.one(self.GOOD.replace(door, "").replace(save, ""))[:2], (1, [
+            self.W + "save: missing: a screen with no [[entrance]] needs a [save], the stock screen a memory card made "
+                     "on it names"]))
+        self.assertEqual(self.one(self.GOOD.replace(door, ""))[:2], (0, []))
+        self.assertEqual(self.one(self.GOOD.replace(save, ""))[:2], (0, []))
+
+    def test_arrivals(self):
+        twice = self.GOOD + '\n[[arrival]]\nname = "start"\nx = 0\ny = 0\nz = 0\nfacing = 0\n'
+        self.assertEqual(self.one(twice)[:2], (1, [self.W + "arrival[1].name: 'start' is also arrival[0]'s name"]))
+        for what, text, expect in (
+                ("a stock exit is a number", self.GOOD.replace('arrival = "4"', 'arrival = "start"'),
+                 "exit[0].arrival: 'start' is not a stock exit number 0-9 (a stock screen has no named arrivals)"),
+                ("an entrance leads to an arrival", self.GOOD.replace('to = "start"', 'to = "nope"'),
+                 "entrance[0].to: 'nope' is not an arrival of this screen"),
+                ("an exit to this screen", self.GOOD.replace('to = "stock:map/MAYO03"\narrival = "4"',
+                                                              'to = "x:map/a"\narrival = "nope"'),
+                 "exit[0].arrival: 'nope' is not an arrival of this screen")):
+            self.assertEqual(self.one(text)[:2], (1, [self.W + expect]), what)
+        self.assertEqual(self.one(self.GOOD.replace('to = "stock:map/MAYO03"\narrival = "4"',
+                                                    'to = "x:map/a"\narrival = "start"'))[:2], (0, []))
+
+    def test_built_files_are_checked(self):
+        """A placeholder is never served: the MAP must have the shape loadMap reads, the TFS the size its tiles give."""
+        for what, files, expect in (
+                ("a 100-byte MAP", {"screen.map": b"\0" * 100},
+                 "x/maps/a/screen.map: not a built MAP: its header (0) is not 3 or 5-10 offsets"),
+                ("a 100-byte TFS", {"screen.tfs": b"\0" * 100},
+                 "x/maps/a/screen.tfs: not this MAP's built TFS: 0 palettes, not 1-5"),
+                ("a TFS short of its tiles", {"screen.tfs": tiny_tfs(0)},
+                 "x/maps/a/screen.tfs: not this MAP's built TFS: 520 bytes, short of 8 + 512 x 1 palettes + 16388 x 1 "
+                 "tiles = 16908 (docs/GAME.md 3.5)"),
+                ("a grid past 35 tiles", {"screen.map": tiny_map(6, 6)},
+                 "x/maps/a/screen.map: not a built MAP: its tile grid 6 x 6 is not within 11 x 8, 35 tiles"),
+                ("no collision", {"screen.map": tiny_map()[:-1]},
+                 "x/maps/a/screen.map: not a built MAP: its collision block is shorter than 10000 bytes")):
+            self.assertEqual(self.one(self.GOOD, files)[:2], (1, [expect]), what)
+
+    def test_exit_to_another_pack_screen_names_its_arrival(self):
+        b = Maps.GOOD[:Maps.GOOD.index("# A door added")] + Maps.GOOD[Maps.GOOD.index("# A card"):]  # a second screen, no door
+        to_b = lambda arrival: self.GOOD.replace('to = "stock:map/MAYO03"\narrival = "4"',
+                                                 'to = "x:map/b"\narrival = "%s"' % arrival)
+        self.assertEqual(self.check({"x": {"a": to_b("start"), "b": b}})[:2], (0, []))
+        code, out, _ = self.check({"x": {"a": to_b("east"), "b": b}})
+        self.assertEqual((code, out), (1, [self.W + "exit[0].arrival: 'east' is not an arrival of x:map/b"]))
+
+    def test_script_pack_keys_must_resolve(self):
+        """A script's pack keys (an item it gives, a screen it warps to) are checked at load like map.toml's: a key no
+        pack loads refuses the folder, and so does one naming a refused folder."""
+        b = Maps.GOOD[:Maps.GOOD.index("# A door added")] + Maps.GOOD[Maps.GOOD.index("# A card"):]
+        for what, script, expect in (
+                ("an unknown item", 'section talk 5\nreward flag 630 items x:item/nothing 5 money 100\nend\n', "x:item/nothing"),
+                ("an unknown screen", 'section arrival\nwarp x:map/nowhere start\nend\n', "x:map/nowhere")):
+            code, out, err = self.one(self.GOOD, {"script.txt": script.encode()})
+            self.assertEqual(code, 1, (what, out, err))
+            self.assertEqual(len(out), 1, (what, out))
+            self.assertIn("x/maps/a/script.txt", out[0], what)
+            self.assertIn(expect, out[0], what)
+        code, out, _ = self.check({"x": {"a": (self.GOOD, {"script.txt": b'section arrival\nwarp x:map/b start\nend\n'}),
+                                         "b": (b, {"screen.map": b"\0" * 100})}})
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 2, out)
+        self.assertTrue(any(o.startswith("x/maps/a/script.txt") and "x:map/b" in o for o in out), out)
+
+    def test_exits_use_distinct_slots(self):
+        twice = self.GOOD + '\n[[exit]]\nslot = 0\nto = "stock:map/MAYO03"\narrival = "0"\n'
+        self.assertEqual(self.one(twice)[:2], (1, [self.W + "exit[1].slot: warp slot 0 is also exit[0]'s"]))
+
+    def test_entrance_on_a_stock_screen_only(self):
+        code, out, _ = self.one(self.GOOD.replace(self.DOOR, 'host = "x:map/a"\nslot = 4\n'))
+        self.assertEqual((code, out), (1, [self.W + "entrance[0].host: 'x:map/a' is not a stock screen "
+                                                    "(stock:map/<FILE>)"]))
+        code, out, _ = self.one(self.GOOD.replace('[save]\nhost = "stock:map/MAYO03"', '[save]\nhost = "x:map/a"'))
+        self.assertEqual((code, out), (1, [self.W + "save.host: 'x:map/a' is not a stock screen (stock:map/<FILE>)"]))
+
+    def test_entrances_conflict_across_packs(self):
+        # same host and slot: both folders named, neither loads; different cells so only the slot clashes
+        b = self.GOOD.replace("[22, 6", "[32, 6").replace("[23, 6", "[33, 6")
+        code, out, err = self.check({"x": {"a": self.GOOD}, "y": {"b": b}})
+        self.assertEqual((code, out), (1, [
+            "x/maps/a/map.toml:entrance[0]: slot 4 of stock:map/MAYO03 is also taken by y:map/b entrance[0]",
+            "y/maps/b/map.toml:entrance[0]: slot 4 of stock:map/MAYO03 is also taken by x:map/a entrance[0]"]))
+        self.assertNotIn("\n  x:map/a\n", err)   # neither folder loads
+        self.assertNotIn("\n  y:map/b\n", err)
+        # overlapping cells on one host, different slots
+        c = self.GOOD.replace("slot = 4", "slot = 5").replace("[22, 62]", "[40, 40]").replace("[22, 63]", "[23, 67]")
+        code, out, _ = self.check({"x": {"a": self.GOOD}, "y": {"b": c}})
+        self.assertEqual((code, out), (1, [
+            "x/maps/a/map.toml:entrance[0]: cell [23, 67] of stock:map/MAYO03 is also a door cell of y:map/b entrance[0]",
+            "y/maps/b/map.toml:entrance[0]: cell [23, 67] of stock:map/MAYO03 is also a door cell of x:map/a entrance[0]"]))
+        # the same cells on another host, and another slot on the host, are no conflict
+        other = self.GOOD.replace(self.DOOR, 'host = "stock:map/MAYO02"\nslot = 4\n')
+        moved = self.GOOD.replace("slot = 4", "slot = 5").replace("[22, 6", "[32, 6").replace("[23, 6", "[33, 6")
+        for second in (other, moved):
+            code, out, err = self.check({"x": {"a": self.GOOD}, "y": {"b": second}})
+            self.assertEqual((code, out), (0, []), err)
+
+    def test_entrances_conflict_within_a_pack_and_a_folder(self):
+        code, out, _ = self.check({"x": {"a": self.GOOD, "b": self.GOOD}})
+        self.assertEqual(code, 1)
+        self.assertIn("x/maps/a/map.toml:entrance[0]: slot 4 of stock:map/MAYO03 is also taken by x:map/b entrance[0]", out)
+        self.assertIn("x/maps/b/map.toml:entrance[0]: slot 4 of stock:map/MAYO03 is also taken by x:map/a entrance[0]", out)
+        twin = self.GOOD + ("\n[[entrance]]\nhost = \"stock:map/MAYO03\"\nslot = 4\ncells = [[50, 50]]\nto = \"start\"\n"
+                            "back = { x = 0, y = 0, z = 0, facing = 0 }\n")
+        code, out, _ = self.one(twin)
+        self.assertEqual((code, out), (1, [
+            self.W + "entrance[0]: slot 4 of stock:map/MAYO03 is also taken by x:map/a entrance[1]",
+            self.W + "entrance[1]: slot 4 of stock:map/MAYO03 is also taken by x:map/a entrance[0]"]))
+
+    def test_refused_folder_takes_its_referrers_with_it(self):
+        b = ('format = 1\nname = "B"\n[[exit]]\nslot = 0\nto = "x:map/a"\narrival = "start"\n'
+             '[save]\nhost = "stock:map/MAYO03"\nexit = 0\nspawn = { x = 0, y = 0, z = 0, facing = 0 }\n')
+        code, out, err = self.check({"x": {"a": self.GOOD}, "y": {"b": self.GOOD.replace("[22, 6", "[32, 6").replace(
+            "[23, 6", "[33, 6")}, "z": {"c": b.replace('"x:map/a"', '"y:map/b"')}})
+        self.assertEqual(code, 1)
+        self.assertEqual(out[-1], "z/maps/c/map.toml:exit[0].to: unknown key 'y:map/b'")
+
+    def test_shipped_package_spots_are_refused(self):
+        for host, slot in (("GIAS09", 1), ("GCAN07", 2), ("ROOM07", 1)):
+            text = self.GOOD.replace(self.DOOR, 'host = "stock:map/%s"\nslot = %d\n' % (host, slot))
+            code, out, _ = self.one(text)
+            self.assertEqual(code, 1, host)
+            self.assertEqual(len(out), 1, out)
+            self.assertTrue(out[0].startswith(self.W + "entrance[0]: slot %d of stock:map/%s is where the " % (slot, host)), out)
+            self.assertTrue(out[0].endswith(" package adds its door"), out)
+        for host, slot in (("GIAS09", 2), ("GCAN07", 1), ("ROOM07", 2)):  # the same hosts, other slots
+            text = self.GOOD.replace(self.DOOR, 'host = "stock:map/%s"\nslot = %d\n' % (host, slot))
+            self.assertEqual(self.one(text)[:2], (0, []), host)
+
+    def test_map_content_is_not_overridden(self):
+        code, out, _ = self.check({"x": {"a": self.GOOD}}, pack_extra='[override."x:map/a"]\nname = "Other"\n')
+        self.assertEqual((code, out), (1, ['x/pack.toml:override."x:map/a": map content cannot be overridden yet']))
+
+    def test_stock_keys(self):
+        code, out, err = run(CHECK, "stock-keys")
+        self.assertEqual(code, 0, err)
+        text = chr(10).join(out)
+        self.assertIn("### Maps", text)
+        rows = re.findall(r"(?m)^\| (\d+) \| `stock:map/([A-Z0-9_.]+)` \|$", text.split("### Maps")[1])
+        keys = dict((k, int(r)) for r, k in rows)
+        # 255 rows, 11 empty (239-246, 250-252); YAKA25 is used by rows 65 and 232
+        self.assertEqual((len(rows), len(keys)), (244, 244))
+        for key, row in (("MAYO03", 2), ("GCAN07", 42), ("GIAS09", 78), ("GIAS06A", 75), ("GIAS06B", 131),
+                         ("YAKA25.65", 65), ("YAKA25.232", 232)):
+            self.assertEqual(keys.get(key), row, key)
+        for key in ("YAKA25", "GIAS06"):
+            self.assertNotIn(key, keys)
+        self.assertEqual([int(r) for r, _ in rows], sorted({int(r) for r, _ in rows}))
+        self.assertFalse({239, 246, 250, 252} & {int(r) for r, _ in rows})
+        with tempfile.TemporaryDirectory() as tmp:   # the same without a disc
+            self.assertEqual(run(no_disc_copy(tmp), "stock-keys")[1], out)
+
+    def test_schema(self):
+        code, out, err = run(CHECK, "schema", "map")
+        self.assertEqual(code, 0, err)
+        doc = json.loads("\n".join(out))
+        self.assertEqual(set(doc["required"]), {"format", "name"})
+        self.assertFalse(doc["additionalProperties"])
+        pattern = doc["properties"]["entrance"]["items"]["properties"]["host"]["pattern"]
+        for ok in ("stock:map/MAYO03", "stock:map/YAKA25.65", "dw.test:map/screen"):
+            self.assertTrue(re.search(pattern, ok), ok)
+        for bad in ("stock:map/MAYO03x", "stock:map/YAKA25.", "x:map/A", "stock:item/x"):
+            self.assertFalse(re.search(pattern, bad), bad)
+
+
+class MapScript(unittest.TestCase):
+    """The map script compiler (docs/CONTENT.md, "Map scripts"): `content_check script <folder>` prints the bytes of
+    <folder>/script.txt as hex, or the error with its line."""
+    # the Hidden Glade's folder (docs/CONTENT.md, "Maps"), written by tools/gen_newmap.py
+    GLADE = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "glade-pack", "maps", "glade")
+
+    def compile(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write(text)
+            return run(CHECK, "script", tmp)
+
+    def bytes_of(self, text):
+        code, out, err = self.compile(text)
+        self.assertEqual(code, 0, out)
+        return bytes.fromhex(out[0])
+
+    def fails(self, text, expect):
+        code, out, _ = self.compile(text)
+        self.assertEqual((code, out), (1, ["script.txt:" + expect]), text)
+
+    def test_glade_script_is_the_generators_boss_script(self):
+        """The shipped glade folder's script.txt compiles byte for byte to gen_newmap.boss_script (what the old package
+        served as glade.dg), its paid boxes naming the items as the compiler does (content_stock_names.inc). Never
+        skipped: a missing folder fails."""
+        self.assertTrue(os.path.isfile(os.path.join(self.GLADE, "script.txt")), "no glade script.txt in %s" % self.GLADE)
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_newmap as G
+        table = read(os.path.join(ROOT, "content", "content_stock_names.inc")).split("STOCK_ITEMS[128] = {")[1]
+        items = re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M)
+        self.assertEqual(len(items), 128)
+        code, out, _ = run(CHECK, "script", self.GLADE)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(bytes.fromhex(out[0]).rstrip(b"\x00"),
+                         G.boss_script([items[i] for i, _, _ in G.HAUL]).rstrip(b"\x00"))
+        # the old package's shipped assets/glade.dg, byte for byte
+        self.assertEqual(hashlib.sha256(bytes.fromhex(out[0])).hexdigest(),
+                         "1b5f642c1218e2de1751479ac64e8aeb565f407ca95fc25751bac3fac0181d30")
+
+    def test_warp_compiles_to_4b_and_lists_the_key(self):
+        code, out, _ = self.compile("section arrival\nwarp stock:map/MAYO03 0\nend\n")
+        self.assertEqual((code, out), (0, ["08 00 fe 00 08 00 ff ff 4b 02 00 ff fe 00", "warp stock:map/MAYO03"]))
+
+    def test_errors_name_the_line(self):
+        item = lambda key: ('section talk 5\nreward flag 630 items %s 5 money 100\nend\n' % key)
+        for what, text, expect in (
+                ("unknown item", item("stock:item/nothing"), "2: unknown item key stock:item/nothing"),
+                ("29 characters", 'section arrival\nsay "%s"\nend\n' % ("a" * 29),
+                 "2: a line is at most 28 characters (this one has 29)"),
+                ("4 lines", 'section arrival\nsay "a" "b" "c" "d"\nend\n',
+                 "2: a box is 1 to 3 lines (this one has 4)"),
+                ("character", 'section arrival\nsay "a_b"\nend\n',
+                 "2: the character '_' has no glyph (use A-Z a-z 0-9 space . , ! ? ' -)"),
+                ("talk 13", "section talk 13\nend\n", "1: talk 13: a talk section is 5 to 12"),
+                ("talk 4", "section talk 4\nend\n", "1: talk 4: a talk section is 5 to 12"),
+                ("no end", "section arrival\nsay \"a\"\n", "1: section arrival has no end"),
+                ("no end before next", "section arrival\nsection talk 5\nend\n",
+                 "2: section arrival (line 1) has no end before this section"),
+                ("outside", "say \"a\"\n", "1: `say` is outside a section (open one with `section`)"),
+                ("same section twice", "section talk 5\nend\nsection talk 5\nend\n",
+                 "3: this section is also at line 1"),
+                ("unknown map", "section arrival\nwarp stock:map/NOPE 0\nend\n", "2: unknown map key stock:map/NOPE"),
+                ("after reward", item("stock:item/hp_chip") .replace("end\n", 'say "a"\nend\n'),
+                 "3: `say` can never run: every path of a reward ends the script"),
+                ("unknown statement", "section arrival\njump 3\nend\n", "2: unknown statement `jump`"),
+                ("duplicate item", 'section talk 5\nreward flag 630 items stock:item/hp_chip 5, stock:item/hp_chip 2 '
+                 'money 100\nend\n', "2: item key stock:item/hp_chip is named twice in one reward"),
+                ("stock warp by name", "section arrival\nwarp stock:map/MAYO03 start\nend\n",
+                 "2: expected `warp <map key> <arrival>` (a stock exit number 0-255, or a pack screen's arrival name)")):
+            with self.subTest(what):
+                self.fails(text, expect)
+
+    def test_script_size_limit(self):
+        box = 'say "%s" "%s" "%s"\n' % (("a" * 28,) * 3)
+        text = lambda n: "section arrival\n" + box * n + "end\n"
+        small = len(self.bytes_of(text(1))) - len(self.bytes_of(text(0)))
+        fits = (0x4000 - len(self.bytes_of(text(0)))) // small
+        self.assertLessEqual(len(self.bytes_of(text(fits))), 0x4000)
+        code, out, _ = self.compile(text(fits + 1))
+        self.assertEqual(code, 1)
+        self.assertRegex(out[0], r"^script\.txt: the script compiles to \d+ bytes: the game reads at most 16384 \(0x4000\)$")
+
+    def test_a_bad_script_refuses_the_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copytree(os.path.join(ROOT, "packs", "dw.test"), os.path.join(tmp, "dw.test"))
+            with open(os.path.join(tmp, "dw.test", "maps", "screen", "script.txt"), "w", newline="\n") as f:
+                f.write('section talk 5\nsay "%s"\nend\n' % ("a" * 29))
+            for n in ("screen.map", "screen.tfs"):
+                with open(os.path.join(tmp, "dw.test", "maps", "screen", n), "wb") as f:
+                    f.write(TINY[n])
+            code, out, _ = run(CHECK, "check", tmp)
+            self.assertEqual(code, 1)
+            self.assertIn("dw.test/maps/screen/script.txt: line 2: a line is at most 28 characters (this one has 29)", out)
+
+    EAST = '\n[[arrival]]\nname = "east"\nx = 0\ny = 0\nz = 0\nfacing = 0\n'
+
+    def packs_with(self, tmp, scripts):
+        """A packs folder with pack x: map `a` (the dw.test screen plus a second arrival, "east") and a map per
+        {name: script text}. Returns the packs folder."""
+        packs = os.path.join(tmp, "packs")
+        os.makedirs(os.path.join(packs, "x"))
+        with open(os.path.join(packs, "x", "pack.toml"), "w", newline="\n") as f:
+            f.write(pack_toml("x", ""))
+        for name, script in dict({"a": 'section arrival\nend\n'}, **scripts).items():
+            d = os.path.join(packs, "x", "maps", name)
+            os.makedirs(d)
+            with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as f:
+                # only `a` keeps the door: two folders on one host slot are refused
+                door = Maps.GOOD.index("# A door added")
+                f.write((Maps.GOOD if name == "a" else Maps.GOOD[:door] + Maps.GOOD[Maps.GOOD.index("# A card"):]) + self.EAST)
+            with open(os.path.join(d, "script.txt"), "w", newline="\n") as f:
+                f.write(script)
+            for n in ("screen.map", "screen.tfs"):
+                with open(os.path.join(d, n), "wb") as f:
+                    f.write(TINY[n])
+        return packs
+
+    def test_warp_to_a_pack_screen_names_an_arrival(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs_with(tmp, {})
+            folder = os.path.join(tmp, "b")
+            os.makedirs(folder)
+            for arrival, expect in (("start", "4b ef 00 ff"), ("east", "4b ef 01 ff")):
+                with open(os.path.join(folder, "script.txt"), "w", newline="\n") as f:
+                    f.write("section arrival\nwarp x:map/a %s\nend\n" % arrival)
+                code, out, err = run(CHECK, "script", folder, "--packs", packs)
+                self.assertEqual((code, out[0]), (0, "08 00 fe 00 08 00 ff ff %s fe 00" % expect), err)
+            with open(os.path.join(folder, "script.txt"), "w", newline="\n") as f:
+                f.write("section arrival\nsay \"a\"\nwarp x:map/a west\nend\n")
+            code, out, _ = run(CHECK, "script", folder, "--packs", packs)
+            self.assertEqual((code, out), (1, ['script.txt:3: unknown arrival "west" of x:map/a']))
+
+    def test_load_checks_a_warps_arrival_across_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs_with(tmp, {"b": "section arrival\nwarp x:map/a east\nend\n",
+                                          "c": "section arrival\nend\nsection talk 5\nwarp x:map/a west\nend\n"})
+            code, out, _ = run(CHECK, "check", packs)
+            self.assertEqual((code, out), (1, ['x/maps/c/script.txt: line 4: unknown arrival "west" of x:map/a']))
+
+    def test_a_known_key_with_no_value_now_compiles_to_nothing(self):
+        """At serve time a known key with no value now (a pack screen with no row, a pack item that cannot bind) skips
+        its statement, said with file:line, and the rest serves (content_check_test's script-unbound answers the named
+        keys as the game does). A key no pack defines still refuses."""
+        if not os.path.isfile(CHECK_TEST):
+            raise AssertionError("%s is not built" % CHECK_TEST)
+        script = ('section arrival\nend\n'
+                  'section talk 5\nsay "Hi"\nwarp x:map/gone start\nend\n'
+                  'section talk 6\nbattle\nreward flag 630 items x:item/gone 1 money 100\nend\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write(script)
+            code, out, err = run(CHECK_TEST, "script-unbound", tmp, "x:map/gone", "x:item/gone")
+            self.assertEqual((code, out), (0, [
+                # table: arrival at 0x10, talk 5 at 0x12, talk 6 at 0x20
+                "10 00 fe 00 10 00 05 00 12 00 06 00 20 00 ff ff"
+                " fe 00"                                         # arrival: END
+                " 1b 05 1a 00 82 67 82 89 0d 00 00 00 fe 00"     # talk 5: the line, no warp, END
+                " 27 00 67 00 01 00 66 00 fe 00",                # talk 6: the fight, no haul, END
+                "warp x:map/gone",
+                "skip script.txt:5: warp x:map/gone: the screen has no row now, so this warp does nothing",
+                "skip script.txt:9: reward: x:item/gone cannot be bound now, so this reward gives nothing and its "
+                "flag stays unset"]), err)
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write("section arrival\nwarp stock:map/NOPE 0\nend\n")
+            code, out, _ = run(CHECK_TEST, "script-unbound", tmp, "x:map/gone")
+            self.assertEqual((code, out), (1, ["script.txt:2: unknown map key stock:map/NOPE"]))
+
+    def test_the_committed_test_screen_script_compiles(self):
+        code, out, _ = run(CHECK, "script", os.path.join(ROOT, "packs", "dw.test", "maps", "screen"))
+        self.assertEqual(code, 0, out)
 
 
 class VoiceField(unittest.TestCase):

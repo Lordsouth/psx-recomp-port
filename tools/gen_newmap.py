@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an authored field map (our own art, collision and camera) for the free map row 239.
+"""Build an authored field map (our own art, collision and camera): the Hidden Glade, the map folder dw.glade.
 
 Everything the game loads for the new screen comes from the scene described in
 scene() below and the backdrop painted over it: no game art or data is copied,
@@ -18,28 +18,27 @@ them. The scene drives all outputs, so they cannot drift apart:
   * the 100x100 collision grid: floor where the scene says ground, blocked under
     props, the pond and anything outside the painted frame, and blocked wherever
     the painting shows something other than ground under a character's feet;
-  * the secret fight (BOSS, boss_script), in the entity block and script id 231 (MMM.DAT), which also pays the boss's one-time
-    haul (HAUL and BITS, trigger 630);
+  * the secret fight (BOSS in the entity block; boss_script, the bytes script.txt compiles to), which also pays the
+    boss's one-time haul (HAUL and BITS, trigger 630);
   * foreground sprites, cut from the art, so characters can walk behind foliage
     and trunks (backdrops always draw behind characters: anything without a
     sprite may not be walked behind);
   * the MAP setup block (camera, lights, tile grid) and its warp table.
 
-The files replace the unused MGEN17.MAP/TFS sectors through two file-backed
-[[overlay]]s, zero-padded so no stock byte of those files reaches RAM. The
-remaining writes are small guarded patches: the row itself, the two files'
-FILE_OFFSET_TABLE entries and ISO directory records, the row's MAPHEAD section
-(the stock filler binds the sewer script), and the entrance: a new exit on
-Native Forest's north edge (MAYO03), which takes no stock route away.
-dw_newmaps.c keeps the row off every memory card.
+The outputs are a map folder (docs/CONTENT.md, "Maps"): the pack dw.glade in glade-pack/, with maps/glade/ holding
+map.toml (the arrival, the exit back, the entrance on Native Forest's north edge, MAYO03 slot 4, which takes no stock
+route away, the [save] a card names, the music), screen.map, screen.tfs and script.txt. The package dw.newmaps carries
+it as a [[resource]] folder its `glade` feature turns on, and dw.content loads it as one more pack (dw_content.cpp):
+no overlay, no patch, no plugin. The game binds it to whichever pool row is free (content/content_maps.h).
+screen.map and screen.tfs keep the zero padding of the disc slot they were laid out for (MGEN17's sectors), so their
+bytes are the ones the old package shipped.
 
-    py -3.12 tools/gen_newmap.py [--bin disc.bin] [--build build-debug] [--art PNG] [--preview]
+    py -3.12 tools/gen_newmap.py [--bin disc.bin] [--build build-debug] [--art PNG] [--preview] [--check]
 
-Writes the shipped package mods/preloaded/packages/dw.newmaps/1.0.0/ (commit it,
-then update the MOD_PAYLOADS hashes in verify_setup_package.py) and build/newmap/
-previews (guide.png is the painter's input). It reads your disc only to check
-every guard; no game art or data goes into the assets. Rebuild to stage it into
-build/mods/bundled, then verify_newmap.py checks the result in the game.
+Writes mods/preloaded/packages/dw.newmaps/1.0.0/ (manifest.toml and glade-pack/; commit them, then update the
+MOD_PAYLOADS hashes in verify_setup_package.py) and build/newmap/ previews (guide.png is the painter's input). It
+reads your disc for the item names the paid boxes show and to check the entrance's guards; no game art or data goes
+into the folder. Rebuild to stage it into build/mods/bundled, then verify_newmap.py checks the result in the game.
 """
 import argparse
 import hashlib
@@ -55,27 +54,22 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extract_disc_file import parse_record, read_extent, sector, walk  # noqa: E402
 import newmap_engine as E  # noqa: E402
-from newmap_engine import MAX_FILE, Screen, cell_centre, deep_floor, iso_record, mix, noise, sectors  # noqa: E402,F401
+from newmap_engine import MAX_FILE, Screen, cell_centre, deep_floor, mix, noise, sectors  # noqa: E402,F401
 
 # ---- the screen ------------------------------------------------------------
-ROW, FILE = 239, "MGEN17"            # free row; unused stock file slot we overlay
-MAP_SECTORS, TFS_SECTORS = 6, 241    # MGEN17's own extents, adjacent on the disc: 247 sectors we lay out
-MAP_ENTRIES = 0x801292D4
-FILE_OFFSET_TABLE = 0x8011FE1C       # {sector, size, name*} per disc file: lookupFileTable resolves names here
-FLAGS = 0x80                         # sound bank 0 (Native Forest), time of day on, map-Digimon format
+ROW = 239                            # the row the scene is built for (newmap_engine): the game binds any pool row
+MAP_SECTORS, TFS_SECTORS = 6, 241    # MGEN17's extents, the disc slot the old package overlaid: the files' padding
+BANK = 0                             # sound bank 0 (Native Forest); time of day on
 LOADING_NAME = 0                     # "Native Forest" on the arrival card
-SCRIPT = 231                         # the glade's script id: getScript serves it from MMM.DAT (dw_newmaps.c), after the
-                                     # factory's 227-230, so no DG.SCN byte is written
-MMM_LBA, MMM_SECTORS = 148668, 13500 # docs/GAME.md 2.3
-SCRIPT_SECTOR = 1015                 # in MMM.DAT, right after the factory's four (gen_factory.py asserts it fits)
 BGM, BGM_PSTAT = 0x01, 0             # the Native Forest theme, day/night variants as MAYO01/02
-MH_NEW, MH_BUFFER = 0x6070, 0x61A8   # MAPHEAD.SCN ends at 0x606E; MAPHEAD_SCRIPT_BUFFER size
+NAME = "Hidden Glade"                # map.toml's name
+PACK_ID, MAP_NAME = "dw.glade", "glade"   # the map key dw.glade:map/glade
 # The entrance: on Native Forest's north edge a lit lane runs on between the bushes, over a notch of floor.
 HOST, HOST_ROW, HOST_WARP = "MAYO03", 2, 4   # the host map and the free MapWarps slot the new exit takes
 HOST_CELLS = ((22, 23), range(62, 68))       # collision rows and columns that become warp 4. Row 22 is stock wall:
                                              # the wall test runs a radius ahead, so row 23 alone would never fire
 HOST_SPAWN = (1350, 0, 2350, 0)              # coming back: x, y, z, rotation (0 faces south, away from the exit)
-HOST_SAVE_EXIT = 0                           # the stock exit a card names instead of slot 4 (dw_newmaps.c)
+HOST_SAVE_EXIT = 0                           # the stock exit a card names instead of slot 4 ([save] exit)
 # The secret fight: at the end of the dirt path, turns to face you, and fights when you press confirm next to it.
 # tools/fight_sim.py and verify_newmap.py's measure mode show how hard it is. No flags: it is back on every visit.
 BOSS_SPECIES, BOSS_DG_SECTION = 60, 5        # H-Kabuterimon, which the game places nowhere
@@ -427,22 +421,8 @@ def main():
     walk(f, rr["lba"], rr["size"], "", listing)
     files = {os.path.basename(n): (lba, size) for n, lba, size in listing}
     rd = lambda n: read_extent(f, *files[n])
-    hexs = lambda b: " ".join("%02x" % x for x in b)
-    slot = files[FILE + ".MAP"][0]
-    assert files[FILE + ".TFS"][0] == slot + MAP_SECTORS, "MGEN17's MAP and TFS must be adjacent"
-    for name, n in ((FILE + ".MAP", MAP_SECTORS), (FILE + ".TFS", TFS_SECTORS)):
-        assert sectors(bytes(files[name][1])) == n, name
     exe = rd("SLUS_010.32")
     ram = lambda addr: addr - struct.unpack_from("<I", exe, 0x18)[0] + 0x800      # PS-X EXE: text at 0x800
-    k = 0
-    while struct.unpack_from("<2i", exe, ram(FILE_OFFSET_TABLE) + 12 * k) != (slot, files[FILE + ".MAP"][1]):
-        k += 1
-        assert k < 1000, "MGEN17.MAP not found in FILE_OFFSET_TABLE"
-    fte = FILE_OFFSET_TABLE + 12 * k
-    assert struct.unpack_from("<2i", exe, ram(fte) + 12) == (slot + MAP_SECTORS, files[FILE + ".TFS"][1])
-    assert files["MMM.DAT"] == (MMM_LBA, MMM_SECTORS * 2048)
-    assert struct.unpack_from("<I", rd("DG.SCN"), 222 * 4)[0] == files["DG.SCN"][1], "table[222] must be DG.SCN's size"
-    assert SCRIPT > 222, "the script id must be past DG.SCN's table"
     cstr = lambda addr: exe[ram(addr):exe.index(b"\0", ram(addr))].decode("ascii")
     names = [cstr(ITEM_PARA + 32 * i) for i, _, _ in HAUL]
     # the decomp sits beside the main checkout; a worktree under wt/ is one level deeper
@@ -454,19 +434,12 @@ def main():
             "HAUL is not what its symbols say in dw_decomp's ITEM_PARA"
     else:
         print("no dw_decomp checkout at %s: the haul ids are not checked against ITEM_PARA_NAME" % item_c)
-
-    dg_new = boss_script(names)
-    assert len(dg_new) <= 0x4000 and sectors(dg_new) == 1, "the script must fit its one MMM.DAT sector (served as id %d)" % SCRIPT
-    assert not any(sector(f, MMM_LBA + SCRIPT_SECTOR)), "MMM.DAT sector %d is not zero" % SCRIPT_SECTOR
-    mh = rd("MAPHEAD.SCN")
-    p = 2
-    while struct.unpack_from("<H", mh, p)[0] != ROW:
-        p += 4
-    assert mh[struct.unpack_from("<H", mh, p + 2)[0]:][:6] == bytes.fromhex("fb00b400ef00"), "stock filler"
-    assert len(mh) <= MH_NEW and not any(sector(f, files["MAPHEAD.SCN"][0] + MH_NEW // 2048)[MH_NEW % 2048:][:32])
+    # script.txt says the haul by stock key (docs/CONTENT.md, "Keys": the name lowercased, other characters '_');
+    # test_content_check.py proves it compiles to boss_script(names), the bytes the old package served
+    keys = ["stock:item/" + re.sub(r"[^a-z0-9]", "_", n.lower()) for n in names]
+    assert len(boss_script(names)) <= 0x4000, "the script must fit the 0x4000 B script buffer"
     hd = rd(HOST + ".MAP")
     hent, hcol = struct.unpack_from("<2i", hd, 4 * (struct.unpack_from("<i", hd)[0] // 4 - 2))
-    hbase = files[HOST + ".MAP"][0] * 2048
     field = lambda table, slot_: hent + 2 * (10 * table + slot_)
     assert [struct.unpack_from("<h", hd, field(t, HOST_WARP))[0] for t in range(6)] == [0, 0, 0, 0, -1, -1], \
         "the host's warp slot must be free"
@@ -476,8 +449,6 @@ def main():
     assert set(hd[hcol + floor_row * 100 + cols[0]:hcol + floor_row * 100 + cols[-1] + 1]) == {0}
     for x, z in ((HOST_SPAWN[0], HOST_SPAWN[2]), (HOST_SPAWN[0], HOST_SPAWN[2] + 200)):   # tamer, then partner
         assert hd[hcol + (50 - int(z / 100) - (z > 0)) * 100 + int(x / 100) + 50 - (x < 0)] == 0, "spawn must be floor"
-    src = open(os.path.join(root, "dw_newmaps.c"), encoding="utf-8").read()
-    E.assert_in_k_maps(src, "dw.newmaps", ROW, ROW, HOST_ROW, HOST_WARP, HOST_SAVE_EXIT)
     h = hashlib.sha256()
     f.seek(0)
     for block in iter(lambda: f.read(1 << 22), b""):
@@ -485,22 +456,54 @@ def main():
     disc_sha = h.hexdigest()
 
     pkg = os.path.join(root, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0")
-    assets = {}                                 # name -> bytes: written, or compared by --check
-    ms = sectors(mapb)                          # our MAP, then our TFS, across MGEN17's 247 sectors
-    blobs = [("glade.map", slot, mapb.ljust(ms * 2048, b"\0")),
-             ("glade.tfs", slot + ms, tfsb.ljust((MAP_SECTORS + TFS_SECTORS - ms) * 2048, b"\0"))]
-    for name, _, blob in blobs:
-        assets[name] = blob
-    section = (bytes([0xFB, 0]) + struct.pack("<HH", SCRIPT, ROW) + bytes([0x1E, 0, 0xF5, BGM_PSTAT])
-               + bytes([0x5D, BGM]) + bytes([0x46, BOSS_SPECIES, 0x47, BOSS_SPECIES, 0, 0]) + b"\xfe\x00")
-    assert MH_NEW + len(section) <= MH_BUFFER
-    row = FILE.encode().ljust(10, b"\0") + bytes([len(tims), 0, FLAGS, 0, 0, LOADING_NAME])
-    mh_base = files["MAPHEAD.SCN"][0] * 2048
-    out = ["# New maps. Generated by tools/gen_newmap.py: regenerate rather than hand-editing, so every guard stays",
-           "# byte-exact. assets/ is this port's own map and art (no game art or data); regenerating means updating",
-           "# MOD_PAYLOADS in tools/verify_setup_package.py. Isolated keeps savestates from crossing into a plan",
-           "# without the map; memory cards stay shared, because dw_newmaps.c keeps the new row off them.",
-           "format_version = 13", 'id = "dw.newmaps"', 'version = "1.0.0"', 'name = "New Maps"',
+    ms = sectors(mapb)                          # our MAP, then our TFS, padded across MGEN17's 247 sectors as before
+    spot = lambda x, y, z, facing: "{ x = %d, y = %d, z = %d, facing = %d }" % (x, y, z, facing)
+    host_key = "stock:map/" + HOST
+    map_toml = "\n".join([
+        "# %s:map/%s, the Hidden Glade (docs/CONTENT.md, \"Maps\"). Generated by tools/gen_newmap.py: regenerate rather"
+        % (PACK_ID, MAP_NAME),
+        "# than hand-editing. screen.map and screen.tfs are this port's own art and collision (no game data); the boss",
+        "# H-Kabuterimon is in screen.map's entity block and talks through script.txt's talk %d." % BOSS_DG_SECTION,
+        "format = 1", 'name = "%s"' % NAME, "loading_name = %d" % LOADING_NAME, "time_of_day = true", "",
+        "# the Native Forest theme and sound bank", "[music]", "font = %d" % BGM, "bank = %d" % BANK,
+        "variant = %d" % BGM_PSTAT, "",
+        "# at the foot of the path, facing up it", "[[arrival]]", 'name = "start"',
+        "x = %d" % SPAWN[0], "y = %d" % SPAWN[1], "z = %d" % SPAWN[2], "facing = %d" % SPAWN_ROT, "",
+        "# the path's south end leads back out through the entrance (the host's exit %d)" % HOST_WARP,
+        "[[exit]]", "slot = 0", 'to = "%s"' % host_key, 'arrival = "%d"' % HOST_WARP, "",
+        "# the entrance: a lit lane on Native Forest's north edge, where Palmon waits. Row %d is stock wall: the wall"
+        % HOST_CELLS[0][0],
+        "# test runs a radius ahead, so row %d alone would never fire. Coming back the tamer faces south, away from it."
+        % HOST_CELLS[0][1],
+        "[[entrance]]", 'host = "%s"' % host_key, "slot = %d" % HOST_WARP,
+        "cells = [%s]" % ", ".join("[%d, %d]" % (r, c) for r in HOST_CELLS[0] for c in cols),
+        "back = " + spot(*HOST_SPAWN), 'to = "start"', "",
+        "# a card made here names the host's stock exit %d and the entrance's spot, as the old package wrote it"
+        % HOST_SAVE_EXIT,
+        "[save]", 'host = "%s"' % host_key, "exit = %d" % HOST_SAVE_EXIT, "spawn = " + spot(*HOST_SPAWN), ""])
+    script = "\n".join([
+        "# %s:map/%s's script (map script language, docs/CONTENT.md). Generated by tools/gen_newmap.py." % (PACK_ID, MAP_NAME),
+        "section arrival", "end", "",
+        "# the boss: two lines, the fight, and once won with room for it the haul (trigger %d, docs/GAME.md 4.8)"
+        % REWARD_TRIGGER,
+        "section talk %d" % BOSS_DG_SECTION, "say " + " ".join('"%s"' % line for line in BOSS_LINES), "battle",
+        "reward flag %d items %s money %d" % (REWARD_TRIGGER, ", ".join("%s %d" % (k, n) for k, (_, n, _) in zip(keys, HAUL)),
+                                             BITS),
+        "end", ""])
+    pack_toml = "\n".join([
+        "# The Hidden Glade, shipped inside the dw.newmaps launcher package and loaded as a pack while its `glade`",
+        "# feature is on (dw_content.cpp). Generated by tools/gen_newmap.py. No game data: the art is this port's own.",
+        "format = 1", 'id = "%s"' % PACK_ID, 'name = "Hidden Glade"', 'version = "1.0.0"',
+        'author = "DigimonWorldRecomp"', 'content_system = "1.0"', "load_after = []", ""])
+    folder = {"pack.toml": pack_toml.encode(), "maps/glade/map.toml": map_toml.encode(),
+              "maps/glade/screen.map": mapb.ljust(ms * 2048, b"\0"),
+              "maps/glade/screen.tfs": tfsb.ljust((MAP_SECTORS + TFS_SECTORS - ms) * 2048, b"\0"),
+              "maps/glade/script.txt": script.encode()}
+    out = ["# New maps. Generated by tools/gen_newmap.py: regenerate rather than hand-editing. glade-pack/ is the map",
+           "# folder dw.glade (this port's own map and art, no game data); regenerating means updating MOD_PAYLOADS in",
+           "# tools/verify_setup_package.py. Isolated keeps savestates from crossing into a plan without the map; memory",
+           "# cards stay shared, because a card made on the map names its host (the folder's [save]).",
+           "format_version = 14", 'id = "dw.newmaps"', 'version = "1.0.0"', 'name = "New Maps"',
            'author = "DigimonWorldRecomp"',
            'description = "Maps the original game never had, built from this port\'s own art and collision. '
            'No game data is in this package."',
@@ -510,61 +513,22 @@ def main():
            'description = "A new map to explore: a quiet forest glade with a pond, painted for this port, and '
            'something strong waiting at the end of the path. Find it '
            'in Native Forest, on the screen where Palmon waits: walk north through the gap in the bushes at the top '
-           'right. A save made inside resumes just outside it, so your cards stay safe with this off. Needs the '
-           'exact disc image listed in DISC.md."',
-           'group = "New maps"', "default_enabled = false",
-           'conflicts = ["dw.newmaps.spike/spike"]', "",
-           "# dw_newmaps.c: a save made on the new map names its host instead.",
-           "[[plugin]]", 'feature = "glade"', 'id = "dw.newmaps"', ""]
-    for name, lba, blob in blobs:
-        out += ["# our %s in %s's sectors" % (name, FILE), "[[overlay]]", 'feature = "glade"',
-                'target = "disc_user"', "offset = %d" % (lba * 2048), 'file = "assets/%s"' % name,
-                'sha256 = "%s"' % hashlib.sha256(blob).hexdigest(), ""]
-    # A file, not a [[patch]]: a patch must repeat the stock bytes it replaces, and these are live script bytecode.
-    # The generator's asserts above and disc_sha256 guard the slot.
-    assets["glade.dg"] = dg_new
-    out += ["# The boss's script, id %d, at MMM.DAT sector %d (LBA %d): dw_newmaps.c's getScript serves it "
-            "(dw_newmaps_scripts.inc)" % (SCRIPT, SCRIPT_SECTOR, MMM_LBA + SCRIPT_SECTOR), "[[overlay]]", 'feature = "glade"',
-            'target = "disc_user"', "offset = %d" % ((MMM_LBA + SCRIPT_SECTOR) * 2048), 'file = "assets/glade.dg"',
-            'sha256 = "%s"' % hashlib.sha256(dg_new).hexdigest(), ""]
-    patch = lambda target, where, old, new: ('target = "%s"\n%s = %s\nexpected = "%s"\nreplace = "%s"'
-                                             % (target, "address" if target == "main_exe" else "offset",
-                                                ("0x%08X" if target == "main_exe" else "%d") % where,
-                                                hexs(old), hexs(new)))
-    patches = [("MAP_ENTRIES[%d] = %s, %d 8bpp images" % (ROW, FILE, len(tims)),
-                patch("main_exe", MAP_ENTRIES + ROW * 16, bytes(16), row)),
-               ("file table: %s.MAP at sector %d, %d bytes" % (FILE, slot, len(mapb)),
-                patch("main_exe", fte, exe[ram(fte):ram(fte) + 8], struct.pack("<2i", slot, len(mapb)))),
-               ("file table: %s.TFS at sector %d, %d bytes" % (FILE, slot + ms, len(tfsb)),
-                patch("main_exe", fte + 12, exe[ram(fte) + 12:ram(fte) + 20], struct.pack("<2i", slot + ms, len(tfsb)))),
-               ("MAPHEAD section %d body" % ROW, patch("disc_user", mh_base + MH_NEW, bytes(len(section)), section)),
-               ("MAPHEAD section %d -> 0x%x" % (ROW, MH_NEW),
-                patch("disc_user", mh_base + p + 2, mh[p + 2:p + 4], struct.pack("<H", MH_NEW)))]
-    for name, lba_new, data in ((".MAP", slot, mapb), (".TFS", slot + ms, tfsb)):
-        off, old = iso_record(f, rr, ("MAP", "MAP16", FILE + name))
-        patches.append(("ISO directory: %s%s at sector %d, %d bytes" % (FILE, name, lba_new, len(data)),
-                        patch("disc_user", off + 2, old[2:18], struct.pack("<I", lba_new) + struct.pack(">I", lba_new)
-                              + struct.pack("<I", len(data)) + struct.pack(">I", len(data)))))
-    new_slot = HOST_SPAWN + (ROW, 0)                     # arrives at the map's spawn 0
-    for t, value in enumerate(new_slot):
-        if value != struct.unpack_from("<h", hd, field(t, HOST_WARP))[0]:
-            patches.append(("entrance: %s warp %d field %d = %d" % (HOST, HOST_WARP, t, value),
-                            patch("disc_user", hbase + field(t, HOST_WARP), hd[field(t, HOST_WARP):field(t, HOST_WARP) + 2],
-                                  struct.pack("<h", value))))
-    for r in HOST_CELLS[0]:
-        at = hcol + r * 100 + cols[0]
-        patches.append(("entrance: %s collision row %d, columns %d-%d" % (HOST, r, cols[0], cols[-1]),
-                        patch("disc_user", hbase + at, hd[at:at + len(cols)], bytes([0x6E + HOST_WARP]) * len(cols))))
-    for why, body in patches:
-        out += ["# " + why, "[[patch]]", 'feature = "glade"', body, ""]
+           'right. A save made inside resumes there; with this off it resumes just outside, so your cards stay safe. '
+           'Needs the exact disc image listed in DISC.md."',
+           'group = "New maps"', "default_enabled = false", "",
+           "# dw_content.cpp loads this folder as one more pack while the feature is on (docs/CONTENT.md, \"Maps\").",
+           "[[resource]]", 'feature = "glade"', 'id = "pack"', 'label = "Hidden Glade map folder"',
+           'format = "directory"', 'default = "glade-pack"', 'identity = "contents"', "hidden = true",
+           "required = true", ""]
     path = os.path.join(pkg, "manifest.toml")
     old = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
     head = "\n".join(out)
+    gdir = os.path.join(pkg, "glade-pack")
     if a.check:
-        for name, blob in assets.items():
-            cur = os.path.join(pkg, "assets", name)
+        for name, blob in folder.items():
+            cur = os.path.join(gdir, name)
             if not os.path.exists(cur) or open(cur, "rb").read() != blob:
-                print("DIFFERS: assets/" + name)
+                print("DIFFERS: glade-pack/" + name)
                 return 1
         cur = old.replace("\r\n", "\n").rstrip()
         head = head.rstrip()
@@ -576,14 +540,13 @@ def main():
             return 1
         print("glade package identical to the committed one")
         return 0
-    os.makedirs(os.path.join(pkg, "assets"), exist_ok=True)
-    for name, blob in assets.items():
-        open(os.path.join(pkg, "assets", name), "wb").write(blob)
+    for name, blob in folder.items():
+        os.makedirs(os.path.dirname(os.path.join(gdir, name)), exist_ok=True)
+        open(os.path.join(gdir, name), "wb").write(blob)
     with open(path, "w", newline="\n") as fh:
         fh.write(head)
     print("wrote %s" % pkg)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

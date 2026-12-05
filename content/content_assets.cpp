@@ -21,6 +21,7 @@
  * The bytes: a stock:model key reads the lender's MMD from the disc (psx_mod_read_disc_file, its own ISO path), a
  * stock:texture key the lender's ALLTIM row (9 sectors at its extent), a file the pack's file. */
 #include "content_assets.h"
+#include "content_maps.h"
 #include "content_slots.h"
 #include "content_voice.h"
 
@@ -219,31 +220,98 @@ int slot_model_path(uint32_t path) try {
     return -1;
 }
 
-/* readFile(char* path, void* buffer) (0x800A3410, src/main/file.c:80). */
+/* A bound pack screen's MAP or TFS for this path (content_maps.h), counted by kind. */
+bool map_file(uint32_t path, std::vector<uint8_t>* b) {
+    if (!dw_content_ready() || !content_maps_serve(path, b)) return false;
+    const std::string p = guest_str(path, 48);
+    psx_mod_counter_add(p.compare(p.size() - 4, 4, ".TFS") ? "content.serve.map_file" : "content.serve.map_tfs", 1);
+    return true;
+}
+
+/* readFile(char* path, void* buffer) (0x800A3410, src/main/file.c:80), the shared entry: a bound slot's model and a
+ * bound pack screen's MAP and TFS are served; a host screen's MAP (content_maps.h) is read by the original and then
+ * patched with its entrances; anything else is declined. A wrap: the original charges its own cycles
+ * (FO_CREDIT_SELF), a served file is free as before. */
 int ov_read_file(struct CPUState* cpu) {
-    const int v = slot_model_path(cpu->gpr[4]);
+    const uint32_t path = cpu->gpr[4], buffer = cpu->gpr[5];  /* caller-saved: gone once the original has run */
+    const int v = slot_model_path(path);
     std::vector<uint8_t> b;
-    if (v < 0 || !asset_bytes((uint32_t)v, "model", &b)) return 0;
-    write_guest(cpu->gpr[5], b);
-    cpu->gpr[2] = 0;
-    DW_HOOK_COUNT("content.serve.model");
-    return 1;
+    if (v >= 0 && asset_bytes((uint32_t)v, "model", &b)) {
+        write_guest(buffer, b);
+        cpu->gpr[2] = 0;
+        DW_HOOK_COUNT("content.serve.model");
+        return 1;
+    }
+    try {
+        if (map_file(path, &b)) {
+            write_guest(buffer, b);
+            cpu->gpr[2] = 0;
+            return 1;
+        }
+    } catch (...) {
+        psx_mod_counter_add("content.map.serve_failed", 1);
+        std::printf("dw.content: ERROR: readFile %s: an exception while serving it%c", guest_str(path, 48).c_str(), 10);
+        std::fflush(stdout);
+    }
+    bool host = false;
+    try {
+        host = content_maps_host_read(path);
+    } catch (...) {
+    }
+    if (!host) return 0;
+    func_override_call_original(cpu);
+    try {
+        uint32_t lba = 0, size = 0;
+        std::string log;
+        const std::string p = guest_str(path, 48);
+        if (psx_mod_disc_file_extent(p.c_str(), &lba, &size) && size)
+            content_maps_patch_host(path, buffer, size, &log);
+        else {
+            psx_mod_counter_add("content.map.entrance_refused", 1);
+            log = "ERROR: " + p + ": no size on the disc; its entrances are not applied\n";
+        }
+        for (size_t at = 0, nl; (nl = log.find('\n', at)) != std::string::npos; at = nl + 1)
+            log_line(log.substr(at, nl - at));
+        DW_HOOK_COUNT("content.map.host_read");
+    } catch (...) {  /* the host loads as read */
+        psx_mod_counter_add("content.map.entrance_refused", 1);
+        try {
+            log_line("ERROR: a host MAP read's entrances failed while being applied; the host loads as read");
+        } catch (...) {
+        }
+    }
+    return 1;  /* the original ran: never run it twice */
 }
 
 /* lookupFileSize(char* path) (0x800A32CC, src/main/file.c:44). */
-int ov_file_size(struct CPUState* cpu) {
+int ov_file_size(struct CPUState* cpu) try {
     const int v = slot_model_path(cpu->gpr[4]);
     std::vector<uint8_t> b;
-    if (v < 0 || !asset_bytes((uint32_t)v, "model", &b)) return 0;
+    if (v < 0 ? !map_file(cpu->gpr[4], &b) : !asset_bytes((uint32_t)v, "model", &b)) return 0;
     cpu->gpr[2] = (uint32_t)b.size();
     DW_HOOK_COUNT("content.serve.size");
     return 1;
+} catch (...) {
+    return 0;
 }
 
 /* addFileReadRequestPath(char* path, u8* buffer, u8* isRunning, callback, param) (0x800E3938,
  * src/main/file_queue.c:191). */
-int ov_read_async(struct CPUState* cpu) {
+int ov_read_async(struct CPUState* cpu) try {
     const int v = slot_model_path(cpu->gpr[4]);
+    std::vector<uint8_t> b;
+    if (v < 0 && map_file(cpu->gpr[4], &b)) {  /* a pack screen's file, as a model's below */
+        if (cpu->gpr[7]) {
+            psx_mod_counter_add("content.serve.async_callback", 1);
+            log_line("ERROR: a pack screen's file was asked for with a completion callback, which only the CD queue "
+                     "can run; the request is left to the queue and will not complete");
+            return 0;
+        }
+        write_guest(cpu->gpr[5], b);
+        if (cpu->gpr[6]) psx_mod_write_byte(cpu->gpr[6], 0);
+        cpu->gpr[2] = 0;
+        return 1;
+    }
     if (v < 0) return 0;
     if (cpu->gpr[7]) {  /* declined, and the queue then never finds the file: said loudly */
         psx_mod_counter_add("content.serve.async_callback", 1);
@@ -251,18 +319,28 @@ int ov_read_async(struct CPUState* cpu) {
                  "the CD queue can run; the request is left to the queue and will not complete");
         return 0;
     }
-    std::vector<uint8_t> b;
     if (!asset_bytes((uint32_t)v, "model", &b)) return 0;
     write_guest(cpu->gpr[5], b);
     if (cpu->gpr[6]) psx_mod_write_byte(cpu->gpr[6], 0);  /* *isRunning: the queue's "done" (file_queue.c:166-169) */
     cpu->gpr[2] = 0;
     DW_HOOK_COUNT("content.serve.model_async");
     return 1;
+} catch (...) {
+    return 0;
 }
 
 /* readFileSectors(char* path, void* buffer, int offset, int sectors) (0x800A361C, src/main/file.c:134). */
 int ov_read_sectors(struct CPUState* cpu) try {
     if (content_voice_read_sectors(cpu)) return 1;
+    std::vector<uint8_t> m;
+    /* a pack screen's file: `sectors` whole sectors from sector `offset`, within the largest file a folder may hold */
+    if ((uint64_t)cpu->gpr[6] + cpu->gpr[7] <= 0x78800 / 2048 + 1 && map_file(cpu->gpr[4], &m)) {
+        m.resize(std::max<size_t>(m.size(), ((size_t)cpu->gpr[6] + cpu->gpr[7]) * 2048), 0);
+        write_guest(cpu->gpr[5], std::vector<uint8_t>(m.begin() + (size_t)cpu->gpr[6] * 2048,
+                                                      m.begin() + ((size_t)cpu->gpr[6] + cpu->gpr[7]) * 2048));
+        cpu->gpr[2] = 0;
+        return 1;
+    }
     const uint32_t off = cpu->gpr[6], v = off / 9;
     if (!dw_content_ready() || cpu->gpr[7] != 9 || off % 9 || v < CONTENT_N_STOCK || v >= CONTENT_N_ROWS ||
         !content_slot_entry((uint8_t)v))
@@ -501,7 +579,9 @@ PSX_MOD_CONSTRUCTOR(content_assets_register) {
     static const uint32_t g_partner_sounds[] = {0x27BDFFE0u, 0xAFBF001Cu, 0xAFB00018u, 0x00808021u};
     static const uint32_t g_vlall[] = {0x27BDFF88u, 0xAFBF0030u, 0xAFB3002Cu, 0xAFB20028u};
     static const uint32_t g_bracket[] = {0x27BDFFC8u, 0xAFBF0030u, 0xAFB5002Cu, 0xAFB40028u};  /* STD resident */
-    psx_mod_register_function_override("dw.content:read_file", FN_READ_FILE, ov_read_file, g_read_file, 4, 0);
+    /* A wrap (a host's MAP read, content_maps.h): the original runs inside and charges its own cycles. */
+    psx_mod_register_function_override("dw.content:read_file", FN_READ_FILE, ov_read_file, g_read_file, 4,
+                                       FO_CREDIT_SELF);
     psx_mod_register_function_override("dw.content:file_size", FN_FILE_SIZE, ov_file_size, g_file_size, 4, 0);
     psx_mod_register_function_override("dw.content:read_sectors", FN_READ_SECTORS, ov_read_sectors, g_read_sectors, 4,
                                        0);

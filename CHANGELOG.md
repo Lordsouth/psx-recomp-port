@@ -11,6 +11,23 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ## Unreleased
 
+**Changed: the Hidden Glade is now a map folder.** The glade is the first map built the way content packs will build
+theirs: a folder with its screen, art, script and doors (`dw.glade`, inside the New maps package), which the game loads
+while **Hidden Glade** is ticked, instead of patches laid over the disc. It plays the same: the same lane north of
+Native Forest, the same boss, fight and one-time haul. Memory cards are not affected: a card saved in the glade still
+names Native Forest by the entrance, as before, and loads with the glade on or off; a card saved in the glade from now
+on puts you back in the glade where you stood while it is ticked. Glade save states from before this change (save
+states made with Hidden Glade ticked) are refused, because the glade's mod settings changed.
+
+**New: content packs can add maps (the first step).** A pack's `maps/<name>/` folder (a built `screen.map` and
+`screen.tfs`, a `map.toml` and a `script.txt`) now makes a screen the game plays: a door added to a stock screen leads
+there, its exits lead on, and a small script language gives it a line of talk, a fight, a one-time reward and warps. A
+pack screen borrows one of the map table's empty rows while the game needs it (with the Abandoned Factory and the Black
+Market on, two are free); a screen past that is a loud error, and the door or warp leading there does nothing while the
+rest of the screen plays. A memory card never names a pack screen, so it loads with the pack or without it; the content
+record beside the card keeps where you stood on one (record format 6, a new `map` line). An older port refuses a whole
+record that holds a map line. `docs/CONTENT.md` has the folder format ("Maps").
+
 **Changed: Digimon World 1.5 is retired as a game of its own.** The 1.5 mod no longer
 exists in the launcher: its Digimon live on as the **1.5 Digimon** toggle (Roster), and
 the 1.5 editions of the Hidden Glade, the Abandoned Factory, the Black Market, Expanded

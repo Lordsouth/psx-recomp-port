@@ -29,6 +29,7 @@
 #include "content/content_finisher.h"
 #include "content/content_icons.h"
 #include "content/content_items.h"
+#include "content/content_maps.h"
 #include "content/content_registry.h"
 #include "content/content_saves.h"
 #include "content/content_slots.h"
@@ -815,6 +816,7 @@ void fill() {
                     (g_slots_ready ? "" : ", dw.content is inert") +
                     (reserved.empty() ? "" : "; ERROR: rows past the stock count are written, reserved:" + reserved));
     if (!reserved.empty()) psx_mod_counter_add("content.slot.reserved", 1);
+    if (g_slots_ready) lines.push_back(content_maps_fill());  /* the pack screens' rows (content_maps.h) */
     for (uint32_t i = 0; i < 32; ++i) psx_mod_write_byte(A + CONTENT_OFF_REGISTRY_HASH + i, g_hash[i]);
     g_radius_seen = psx_mod_read_half(STOCK_RADIUS0);
     /* The chart placement content_check prints, for this roster state (nothing is raised before a save loads). After
@@ -939,6 +941,7 @@ void content_activate() {
     content_starter_activate(nullptr, nullptr);
     content_egg_activate(nullptr, nullptr);
     content_items_activate(nullptr, nullptr);
+    content_maps_activate(nullptr, nullptr, nullptr);
     content_assets_house_place(-1, -1);
     g_guide_key.clear();
     g_entries.clear();
@@ -983,12 +986,15 @@ void content_activate() {
         char path[1024] = {0};
         psx_mod_current_resource_path("packs", path, sizeof path);
         ContentReport rep;
-        /* The generated pack folders, each hashed after the packs: the 1.5 Digimon toggle's (content/dw15_prepare.cpp
-         * fills it at Play), when that feature is in the committed plan. */
+        /* The pack folders launcher toggles carry, each hashed after the packs, when their feature is in the committed
+         * plan: the 1.5 Digimon toggle's (content/dw15_prepare.cpp fills it at Play) and the Hidden Glade's, the map
+         * folder dw.glade inside the dw.newmaps package (tools/gen_newmap.py). */
         std::vector<std::string> extras;
         char generated[1024] = {0};
         if (psx_mod_resource_path("dw.dw15digimon", "dw15-digimon", "generated", generated, sizeof generated))
             extras.push_back(generated);
+        char glade[1024] = {0};
+        if (psx_mod_resource_path("dw.newmaps", "glade", "pack", glade, sizeof glade)) extras.push_back(glade);
         content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep, extras);
         rep.stock_source = source;  /* after the load, which starts the report afresh */
         std::string edges;
@@ -998,6 +1004,8 @@ void content_activate() {
         content_starter_activate(&g_stock, &g_reg);
         content_egg_activate(&g_stock, &g_reg);
         content_items_activate(&g_stock, &g_reg);
+        std::vector<std::string> map_lines;
+        content_maps_activate(&g_stock, &g_reg, &map_lines);
         g_guide_key.clear();
         for (const auto& [key, e] : g_reg.entries) {  /* the first guide by key (dw_house.cpp) */
             if (e.pack == "stock" || !e.type || std::strcmp(e.type->type, "digimon")) continue;
@@ -1034,6 +1042,7 @@ void content_activate() {
                  "\nregistry hash " + hb + ", folder sha256 " + hex(folder, 32) + ", arena hash " + hex(g_hash, 8) +
                  "\n" + report + edges +
                  std::to_string(g_entries.size()) + " pack Digimon for the slots\n";
+        for (const std::string& l : map_lines) g_text += l + "\n";
         g_active = true;
         plan_log(g_text.substr(0, g_text.size() && g_text.back() == '\n' ? g_text.size() - 1 : g_text.size()));
     } catch (...) {
@@ -1055,6 +1064,7 @@ void content_activate() {
         g_slots_ready = false;
         content_slots_set_digimon(nullptr);
         content_items_activate(nullptr, nullptr);  /* its entries point into g_reg, reset below */
+        content_maps_activate(nullptr, nullptr, nullptr);
         content_saves_activate(nullptr, nullptr, nullptr);
         content_assets_activate(&g_stock, &g_reg);
         static const char marker[] = "dw.content: no packs, activation failed";
@@ -1124,6 +1134,7 @@ int ov_map_loaded(struct CPUState*) {
     if (g_slots_ready)
         for (const std::string& l : slot_sweep(g_slots)) plan_log(l);
     content_items_map_loaded();
+    for (const std::string& l : content_maps_map_loaded()) plan_log(l);
     return 0;
 }
 
@@ -1135,6 +1146,45 @@ int ov_map_loaded(struct CPUState*) {
 std::mutex g_slot_mu;
 std::vector<std::string> g_slot_queue;
 std::string g_slot_log;
+
+#ifdef DW_TEST_HOOKS
+/* `content map entrance <host row> <slot> <row,col;row,col...> <target row> <target exit> [<back x> <back z>
+ * <facing>] [hash=<hex>]` (test builds): one more entrance (content_maps.h) with stock rows on both sides, guarded by
+ * the host file's stock hash read from the disc now, or by the hash given. Emulation thread (the disc read). */
+std::string map_entrance_test(const std::string& args) try {
+    std::istringstream in(args);
+    MapEntrance e{};
+    std::string cells, tok;
+    int bx = 0, bz = 0, facing = 0;
+    if (!(in >> e.host_row >> e.slot >> cells >> e.target_row >> e.target_exit)) return " refused: usage";
+    bool hashed = false;
+    std::vector<std::string> rest;
+    while (in >> tok) rest.push_back(tok);
+    if (!rest.empty() && !rest.back().compare(0, 5, "hash=")) {
+        e.host_hash = (uint32_t)std::stoul(rest.back().substr(5), nullptr, 16);
+        hashed = true;
+        rest.pop_back();
+    }
+    if (rest.size() == 3) bx = std::stoi(rest[0]), bz = std::stoi(rest[1]), facing = std::stoi(rest[2]);
+    else if (!rest.empty()) return " refused: usage";
+    for (size_t at = 0; at < cells.size();) {
+        const size_t semi = std::min(cells.find(';', at), cells.size()), comma = cells.find(',', at);
+        if (comma == std::string::npos || comma > semi) return " refused: cells are row,col;row,col...";
+        e.cells.emplace_back(std::stoi(cells.substr(at, comma - at)),
+                             std::stoi(cells.substr(comma + 1, semi - comma - 1)));
+        at = semi + 1;
+    }
+    e.back_x = (int16_t)bx, e.back_y = 0, e.back_z = (int16_t)bz, e.back_facing = (int16_t)facing;
+    e.key = "test:entrance/" + std::to_string(e.host_row) + "." + std::to_string(e.slot);
+    if (!hashed && !content_maps_stock_hash(e.host_row, &e.host_hash)) return " refused: the host's MAP cannot be read";
+    content_maps_add_entrance(e);  /* beside the folders' entrances */
+    char b[32];
+    std::snprintf(b, sizeof b, " ok hash %08x", e.host_hash);
+    return b;
+} catch (...) {
+    return " refused: usage";
+}
+#endif
 
 void slot_queue_run() {
     std::vector<std::string> q;
@@ -1202,6 +1252,15 @@ void slot_queue_run() {
         }
         if (!key.compare(0, 10, "item icon ")) {  /* "item icon <key|stock>" (test builds) */
             out += key + content_items_icon_test(key.substr(10)) + "\n";
+            continue;
+        }
+        if (!key.compare(0, 13, "map entrance ")) {  /* the `content map entrance` verb (test builds) */
+            out += key + map_entrance_test(key.substr(13)) + "\n";
+            continue;
+        }
+        if (!key.compare(0, 9, "map bind ")) {  /* the `content map bind` verb (test builds) */
+            const int v = content_map_bind(key.substr(9), &why);
+            out += key + (v >= 0 ? " -> " + std::to_string(v) : " refused: " + why) + "\n";
             continue;
         }
 #endif
@@ -1599,8 +1658,8 @@ std::string var_command(std::istringstream& in) {
 }
 
 /* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>], slot ..., var ...,
- * save log [from], save flags [set]; in test builds also move test add, select test, item give, item icon and shop key. Replies are cut to
- * the harness's 1 KiB, so long texts page by byte offset. */
+ * save log [from], save flags [set]; in test builds also move test add, select test, item give, item icon, map
+ * entrance and shop key. Replies are cut to the harness's 1 KiB, so long texts page by byte offset. */
 int content_command(const char* args, char* reply, int cap) {
     try {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -1656,6 +1715,25 @@ int content_command(const char* args, char* reply, int cap) {
             }
             std::lock_guard<std::mutex> slot_lock(g_slot_mu);
             g_slot_queue.push_back(icon ? "item icon " + key : "item give " + key + " " + n);
+            std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
+            return 0;
+        }
+        if (verb == "map") {  /* `map entrance ...`, `map bind <key>` (test builds only): queued like a bind, logged
+                                 likewise; `map rows`: the pool now (content_maps.h) */
+            std::string what, rest;
+            in >> what;
+            std::getline(in >> std::ws, rest);
+            if (what == "rows" && rest.empty()) {
+                std::snprintf(reply, (size_t)cap, "%s", content_map_rows_text().c_str());
+                return 0;
+            }
+            if ((what != "entrance" && what != "bind") || rest.empty()) {
+                std::snprintf(reply, (size_t)cap, "usage: map rows | map bind <key> | map entrance <host row> <slot> "
+                              "<row,col;...> <target row> <target exit> [<back x> <back z> <facing>] [hash=<hex>]\n");
+                return 0;
+            }
+            std::lock_guard<std::mutex> slot_lock(g_slot_mu);
+            g_slot_queue.push_back("map " + what + " " + rest);
             std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
             return 0;
         }
@@ -1741,7 +1819,7 @@ int content_command(const char* args, char* reply, int cap) {
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
                   "save converted"
 #ifdef DW_TEST_HOOKS
-                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key (test builds)"
+                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map rows | map bind <key> | map entrance ... (test builds)"
 #endif
                   "\n";
         }
@@ -1761,7 +1839,22 @@ int content_command(const char* args, char* reply, int cap) {
  * the stand-ins went in and judges it before the keys come back; these hooks then stand aside (Versus mode's too). The load: an
  * override on createSavegameChecksum refuses at Continue's compare, one on setMemoryCardReadError returns that error
  * box to the card choice, and loadSavegame's entry binds the keys. Overrides are consulted before every backend and by
- * the interpreter's jal resolution (func_override.h); entry hooks fire in compiled and interpreted bodies alike. */
+ * the interpreter's jal resolution (func_override.h); entry hooks fire in compiled and interpreted bodies alike.
+ *
+ * THE HOOK ORDER at createSavegameChecksum's save calls (pinned here; docs/GAME.md 9.3-9.5). Entry hooks are built
+ * from the plan's plugins only, in plan order (mod_runtime.cpp build_function_entry_hooks), so a feature that is off
+ * has no hook there. content_save_remap does both of the content system's rewrites, the pack-screen remap first (the
+ * map fields: +04..+1C, worldPoop, +49A..+49D, +4DA..+4E0), then the stand-ins:
+ *   - roster on: dw_roster_saves.c's hook calls content_save_remap, then hashes the payload; save_entry stands aside.
+ *     The map fields are outside the roster's covered() ranges, so its hash holds whatever touches them after it;
+ *   - roster off: save_entry runs content_save_remap;
+ *   - dw_newmaps.c's hooks (the factory, the market; the glade is a map folder now, its saves this remap's) run only
+ *     with their features on and act only on their fixed rows (240-246, 250, 251) and those rows' hosts. A row a package patches is reserved, never a pool row
+ *     (content_maps_fill), so the two remaps never move the same screen byte. On a shared host the only bytes both
+ *     may write are its exits: an entrance on the exact slot a package adds (GIAS09 slot 1, GCAN07 slot 2, ROOM07
+ *     slot 1: content_registry.cpp's shipped spots) is refused, other slots of those hosts are not, and each remap
+ *     only turns its own slot's exit into stock exit 0, so either order leaves the same bytes.
+ * The record (content_save_record, at the MemCardSync after the write) hashes the payload after all of them. */
 namespace {
 #define CONTENT_SAVE_CHECKSUM 0x80112D34u   /* createSavegameChecksum */
 #define CONTENT_LOAD_SAVEGAME 0x80112D84u   /* loadSavegame */

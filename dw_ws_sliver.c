@@ -216,9 +216,14 @@ static int dw_tfs_read_served(const char* name, uint8_t* buf, uint32_t cap, uint
     return 1;
 }
 
+/* The third source: a pack screen on a rotating row (content/content_maps.h)
+ * is its folder's screen.tfs, the bytes dw.content's readFile serves: 1
+ * copied, 0 not a bound pack row, -1 a bound one that cannot be (said loudly). */
+int dw_content_map_tfs(int32_t row, uint8_t* buf, uint32_t cap, uint32_t* size);
+
 /* buildMapPath (map.c:4101): \MAP\MAP<id/15+1>\<filename><ext>. The name is
- * from MAP_ENTRIES, the executable's static map table; the bytes only ever
- * come from the disc. */
+ * from MAP_ENTRIES, the executable's static map table; the bytes come from the
+ * disc, or from a pack screen's folder. */
 static int dw_tfs_read(int32_t map, uint8_t* buf, uint32_t cap, uint32_t* size) {
     char name[DW_MAP_NAME_MAX + 1];
     char path[48];
@@ -226,6 +231,11 @@ static int dw_tfs_read(int32_t map, uint8_t* buf, uint32_t cap, uint32_t* size) 
 
     *size = 0;
     if (map < 0 || map >= DW_MAP_ENTRY_COUNT)
+        return 0;
+    i = dw_content_map_tfs(map, buf, cap, size);
+    if (i > 0 && *size >= 8)
+        return 1;
+    if (i < 0)                            /* a bound pack row: never its disc path */
         return 0;
     for (i = 0; i < DW_MAP_NAME_MAX; i++) {
         name[i] = (char)psx_mod_read_byte(DW_MAP_ENTRIES +
@@ -244,16 +254,21 @@ static int dw_tfs_read(int32_t map, uint8_t* buf, uint32_t cap, uint32_t* size) 
 }
 
 static void dw_bank_prepare(int32_t map);
+static void dw_bank_rotate(int32_t map, int served);
 
 static void dw_tfs_load(int32_t map) {
     uint32_t size;
+    int served, got;
 
     dw_tfs_invalidate();
     dw_tfs_tried = 1;
-    if (!dw_tfs_read(map, dw_tfs, sizeof dw_tfs, &size))
+    got = map >= 0 && map < DW_MAP_ENTRY_COUNT ? dw_content_map_tfs(map, dw_tfs, sizeof dw_tfs, &size) : 0;
+    served = got > 0 && size >= 8;
+    if (got < 0 || (!served && !dw_tfs_read(map, dw_tfs, sizeof dw_tfs, &size)))
         return;
     dw_tfs_size = size;
     dw_tfs_map = map;
+    dw_bank_rotate(map, served);
     if (psx_mod_renderer_accelerated())
         dw_bank_prepare(map);             /* Software: at its first draw (21:9) */
 }
@@ -404,7 +419,65 @@ static uint32_t dw_bank_arena;
 static volatile int dw_bank_off;            /* debug: mod_cmd dw.ws.banks off */
 static uint16_t dw_bank_px[DW_BANK_W_MAX * DW_BANK_H_MAX];
 
-/* Define bank map + 1 from a tile file image. */
+/* A bank's pixels are fixed once defined (psx_mod_define_texture_bank_live_clut
+ * refuses other pixels for the same id), so a pack screen's served TFS
+ * (content/content_maps.h: rows 239-252 rotate between screens) takes the id
+ * of its bytes, one per distinct TFS this process has met; every other map,
+ * the port's packages' rows included, is bank map + 1. */
+#define DW_ROTATING_FIRST 239
+#define DW_ROTATING_LAST 252
+#define DW_BANK_SEEN_MAX 64
+static uint16_t dw_bank_ids[DW_MAP_ENTRY_COUNT];   /* 0: map + 1 */
+static uint32_t dw_bank_seen_hash[DW_BANK_SEEN_MAX];
+static uint16_t dw_bank_seen_id[DW_BANK_SEEN_MAX];
+static uint32_t dw_bank_seen;
+static uint16_t dw_bank_next = DW_MAP_ENTRY_COUNT + 1;
+
+static uint16_t dw_bank_id(int32_t map) {
+    return dw_bank_ids[map] ? dw_bank_ids[map] : (uint16_t)(map + 1);
+}
+
+static int32_t dw_bank_map(uint16_t id) {
+    int32_t map;
+    if (id >= 1 && id <= DW_MAP_ENTRY_COUNT && !dw_bank_ids[id - 1])
+        return (int32_t)id - 1;
+    for (map = DW_ROTATING_FIRST; map <= DW_ROTATING_LAST; map++)
+        if (dw_bank_ids[map] == id)
+            return map;
+    return -1;
+}
+
+/* After dw_tfs_load: the id of the bytes the copy holds. A disc TFS on a row
+ * that held a served one goes back to map + 1. */
+static void dw_bank_rotate(int32_t map, int served) {
+    uint32_t h = 2166136261u, i;
+    uint16_t id = 0;
+    if (map < DW_ROTATING_FIRST || map > DW_ROTATING_LAST)
+        return;
+    if (served) {
+        for (i = 0; i < dw_tfs_size; i++)
+            h = (h ^ dw_tfs[i]) * 16777619u;
+        for (i = 0; i < dw_bank_seen && !id; i++)
+            if (dw_bank_seen_hash[i] == h)
+                id = dw_bank_seen_id[i];
+        /* ponytail: past 64 distinct TFS files every new one takes a new
+         * bank, never freed (define_bank's 256 MB cap); a bigger table if a
+         * pack set ever has that many screens */
+        if (!id && dw_bank_next) {
+            id = dw_bank_next++;
+            if (dw_bank_seen < DW_BANK_SEEN_MAX) {
+                dw_bank_seen_hash[dw_bank_seen] = h;
+                dw_bank_seen_id[dw_bank_seen++] = id;
+            }
+        }
+    }
+    if (dw_bank_ids[map] != id) {
+        dw_bank_ids[map] = id;
+        dw_bank_state[map] = DW_BANK_UNKNOWN;
+    }
+}
+
+/* Define map's bank (dw_bank_id) from a tile file image. */
 static int dw_bank_define(int32_t map, const uint8_t* tfs, uint32_t size) {
     uint32_t first, n, k, y, x, w, h;
     int32_t ncl;
@@ -430,12 +503,12 @@ static int dw_bank_define(int32_t map, const uint8_t* tfs, uint32_t size) {
             for (x = 0; x < DW_BANK_SLOT_HW; x++)
                 dst[x] = (uint16_t)(src[2 * x] | (src[2 * x + 1] << 8));
     }
-    if (!psx_mod_define_texture_bank_live_clut((uint16_t)(map + 1), w, h, dw_bank_px))
+    if (!psx_mod_define_texture_bank_live_clut(dw_bank_id(map), w, h, dw_bank_px))
         return 0;
     /* Each slot holds the words of one tile exactly as the game's LoadImage
      * uploads them, so an HD texture pack's tile replacements match bank draws. */
     for (k = 0; k < n; k++)
-        (void)psx_mod_texture_bank_add_upload((uint16_t)(map + 1),
+        (void)psx_mod_texture_bank_add_upload(dw_bank_id(map),
                                               (k % DW_BANK_SLOT_COLS) * DW_BANK_SLOT_HW,
                                               (k / DW_BANK_SLOT_COLS) * DW_BANK_ROW1_Y,
                                               DW_BANK_SLOT_HW, DW_TILE_PX);
@@ -457,7 +530,7 @@ static void dw_bank_prepare(int32_t map) {
 /* The GPU met a bank this process has not built: a restored DMA queue after a
  * cold savestate restore. Rebuild it from disc. */
 static int dw_bank_resolve(uint16_t id) {
-    const int32_t map = (int32_t)id - 1;
+    const int32_t map = dw_bank_map(id);
     uint8_t* buf;
     uint32_t size;
     int ok;
@@ -494,7 +567,7 @@ static uint16_t dw_bank_select(int32_t m, int edges) {
         return 0;
     dw_bank_prepare(dw_tfs_map);
     return dw_bank_state[dw_tfs_map] == DW_BANK_READY
-               ? (uint16_t)(dw_tfs_map + 1) : 0;
+               ? dw_bank_id(dw_tfs_map) : 0;
 }
 
 static uint16_t dw_bank_current(int32_t m) { return dw_bank_select(m, 0); }

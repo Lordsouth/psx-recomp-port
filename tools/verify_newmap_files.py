@@ -2,9 +2,9 @@
 """Does the file-by-name hook (dw_newmaps_files.c on lookupFileTable) leave stock behaviour alone?
 
 Regression half: boot the stock game with the glade ticked (the file hook is not in that
-plan: the glade serves no new names) and check that map 2 (MAYO03) loads and plays, that row 239 loads the glade (MGEN17, its
-TFS resident), and that talking to the glade boss starts the battle (DG.SCN is read by
-sector through CdSearchFile, not through the hooked lookup, so this guards the table rows
+plan: the glade is a map folder and serves no new names) and check that map 2 (MAYO03) loads and plays, that the
+MAYO03 load binds the glade to a pool row (read from `content map rows`; its MAP_ENTRIES names PK<row>), that the row
+loads the glade with its TFS resident, and that talking to the glade boss starts the battle (this guards the table rows
 and the glade's own plan, not the hook). Run it before the hook exists and after: both must pass.
 
     py -3.12 tools/verify_newmap_files.py --seed <card dir> [--port N] [--build DIR]
@@ -26,10 +26,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
 from dwgame import kept_state  # noqa: E402
 from field_drive import Field  # noqa: E402
+from verify_content import GLADE_MAP  # noqa: E402
+from verify_evoguide import named  # noqa: E402
 
 CURRENT_SCREEN, GAME_STATE, IS_SCRIPT_PAUSED = 0x80134DA8, 0x80134F0A, 0x80134FF4
 GENERAL_BUFFER = 0x80010000
 TAMER = 0x8015576C
+KEY = "dw.glade:map/glade"
+POOL = set(range(239, 247)) | {250, 251, 252}
 BATTLE = (1, 2, 3)
 UP, RIGHT, DOWN, LEFT = 0x0010, 0x0020, 0x0040, 0x0080
 STATE = ('format_version = 2\n\n[[package]]\nid = "dw.newmaps"\nversion = "1.0.0"\n\n'
@@ -59,6 +63,11 @@ def _run(a):
             shutil.copy(os.path.join(a.seed, name), cards)
     if not os.path.exists(os.path.join(cards, "card1.mcd")):
         print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
+        return 2
+    packs = os.path.join(a.build, "mods", "packs")
+    if os.path.isdir(packs) and os.listdir(packs):
+        print("this needs an empty packs folder (dw.test's screen holds the glade's MAYO03 slot): %s holds %s"
+              % (packs, os.listdir(packs)), file=sys.stderr)
         return 2
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write(STATE)
@@ -160,13 +169,19 @@ def _run(a):
     try:
         Field(g, check).enter()
         g.settle(timeout_frames=1800)
-        check(g.map_record(239)["file"] == "MGEN17", "row 239 holds MGEN17 (glade ticked)")
         g.warp(2, 0)
         check(g.map_record(2)["file"] == "MAYO03", "row 2 is MAYO03")
         plays(2, "stock map")
-        g.warp(239, 0)
-        plays(239, "glade")
-        tfs = open(os.path.join(a.build, "mods", "bundled", "dw.newmaps", "1.0.0", "assets", "glade.tfs"), "rb").read()
+        reply = named(g, "mod_cmd", name="content", args="map rows")["reply"]
+        bound = [int(w[1]) for w in (l.split() for l in reply.splitlines()) if len(w) >= 3 and w[0] == "row" and w[2] == KEY]
+        row = bound[0] if len(bound) == 1 and bound[0] in POOL else None
+        check(row is not None and g.map_record(row)["file"] == "PK%d" % row,
+              "the MAYO03 load bound %s to one pool row %s" % (KEY, bound))
+        if row is None:
+            raise SystemExit("RESULT newmap_files: FAIL %s" % fails)
+        g.warp(row, 0)
+        plays(row, "glade")
+        tfs = open(os.path.join(GLADE_MAP, "screen.tfs"), "rb").read()
         check(g.d.read(GENERAL_BUFFER, 4096) == tfs[:4096], "the glade's TFS is resident")
         talk_to_boss(calibrate())
     finally:

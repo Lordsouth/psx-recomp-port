@@ -26,7 +26,7 @@
            First win, the slots freed: one of each reward item added, 629 set, the bits paid. Second win: the bag
            unchanged, the bits paid, 629 still set.
            The paid box's line is read from the script the game ran on AFAC4: it names Metalbanana.
-    --with-glade also ticks the Hidden Glade and checks row 239 holds it.
+    --with-glade also ticks the Hidden Glade and checks dw.content loaded its map folder (dw.glade:map/glade).
     measure  a real fight (docs/GAME.md 7.18) with --tier guardian (AFAC2's) or boss: the partner evolved and set to
            --stats, nothing poked but --heal. Prints MEASURE lines and judges nothing.
 
@@ -57,6 +57,7 @@ from dwgame import kept_state  # noqa: E402
 from field_drive import Field, TAMER, RIGHT, LEFT, IS_SCRIPT_PAUSED, PREVIOUS_SCREEN, PARTNER_LIVES, BATTLE  # noqa: E402
 from gen_factory import REWARD_NAMES, paid_lines  # noqa: E402
 from newmap_engine import dialog_text, tile_of  # noqa: E402
+from verify_evoguide import named  # noqa: E402
 
 PACKAGE, FEATURE = "dw.newmaps.factory", "factory"
 STATE = ('format_version = 2\n\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n'
@@ -135,6 +136,11 @@ def _run(a):
         if not os.path.exists(os.path.join(card_dir, "card1.mcd")):
             print("No memory card to seed from at %s" % a.seed, file=sys.stderr)
             return 2
+    packs = os.path.join(a.build, "mods", "packs")
+    if a.with_glade and os.path.isdir(packs) and os.listdir(packs):
+        print("this needs an empty packs folder (dw.test's screen holds the glade's MAYO03 slot): %s holds %s"
+              % (packs, os.listdir(packs)), file=sys.stderr)
+        return 2
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write(("format_version = 2\n" if a.mode == "off"
                   else STATE + (SAVES if a.mode == "saves" else "") + (WIDE if a.wide else "")
@@ -466,7 +472,13 @@ def _run(a):
         for sc in screens:
             check(g.map_record(sc["row"])["file"] == sc["name"], "row %d holds %s (is %s enabled?)" % (sc["row"], sc["name"], PACKAGE))
         if a.with_glade:
-            check(g.map_record(239)["file"] == "MGEN17", "row 239 holds the glade's MGEN17 (is glade enabled?)")
+            rep, at = "", 0
+            while True:                                 # the content report, page by page
+                part = named(g, "mod_cmd", name="content", args="report %d" % at)["reply"]
+                if not part:
+                    break
+                rep, at = rep + part, at + len(part)
+            check("  dw.glade:map/glade\n" in rep, "the content report lists the glade's map folder (is glade enabled?)")
         for r in (r for sc in screens for r in sc["cast"] if r["trigger"]):
             f.set_trigger(r["trigger"])                # the guardians beaten: the route through the gaps is open
         g.warp(host["row"], host["exit"])

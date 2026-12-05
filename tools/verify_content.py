@@ -161,7 +161,7 @@ def fnv_keys(keys):
 def content_check_keys(build):
     out = subprocess.run([os.path.join(build, "content_check.exe"), "stock-keys"], capture_output=True, text=True).stdout
     keys = set()
-    for k in set(re.findall(r"stock:[a-z]+/[a-z0-9_]+", out)):
+    for k in set(re.findall(r"stock:[a-z]+/[A-Za-z0-9_.]+", out)):
         keys.add(k)
         if k.startswith("stock:digimon/"):
             keys.update(k.replace("digimon/", t + "/") for t in ("texture", "voice"))
@@ -813,6 +813,10 @@ SLOT_TABLES = ["DIGIMON_DATA", "RAISE", "EVO_GAINS", "EVO_REQ", "EVO_PATHS", "TR
                "MMD_NAMES", "ORIGINAL_TYPES", "VBALL_SOUND"]
 
 
+# the Hidden Glade's built pair (port art, tools/gen_newmap.py): its folder in the dw.newmaps package
+GLADE_MAP = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "glade-pack", "maps", "glade")
+
+
 def install_packs(a, packs):
     """packs: {folder name: source dir}, copied into <build>/mods/packs; returns the cleanup."""
     root = os.path.join(a.build, "mods", "packs")
@@ -820,9 +824,16 @@ def install_packs(a, packs):
         raise SystemExit("this mode needs an empty packs folder: %s holds %s" % (root, os.listdir(root)))
     for name, src in packs.items():
         shutil.copytree(src, os.path.join(root, name))
+        maps = os.path.join(root, name, "maps")
+        for screen in os.listdir(maps) if os.path.isdir(maps) else []:   # packs/dw.test/maps/<n> commits no built files
+            for built in ("screen.map", "screen.tfs"):
+                if not os.path.exists(os.path.join(maps, screen, built)):   # the glade's built pair (port art)
+                    shutil.copyfile(os.path.join(GLADE_MAP, built), os.path.join(maps, screen, built))
 
     def cleanup():
-        shutil.rmtree(root, ignore_errors=True)
+        for name in os.listdir(root) if os.path.isdir(root) else []:   # it was empty: the packs folder itself stays
+            p = os.path.join(root, name)
+            shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
     return cleanup
 
 

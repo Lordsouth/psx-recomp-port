@@ -12,13 +12,14 @@ N** (the spec's order of work). Part 1, the foundation, is built: the game reads
 Digimon is given a slot, drawn, evolved into and out of, fought with and saved (the test pack below shows it end to
 end). Part 2 is built too: the evolution chart's pages with every Digimon on them, hiding a Digimon from the chart and
 the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves on
-the Tech screen). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
+the Tech screen). Part 8 Phase A has begun: a `maps/<name>/` folder is defined, checked and played (Maps), and the Hidden Glade is
+the first one the port ships (the pack `dw.glade`). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
 name, icon and description, sell, save and are used, with effects; they are bought at the stock shops and the merit
 shop and dropped by Digimon, and a pack can override items (Items). `content_check
 check` runs the game's own pack loader, so today it checks:
 
 - which folders are packs, and each pack's budget;
-- every `pack.toml`, `digimon.toml` and `item.toml` against the schema below: fields, types, ranges and format versions;
+- every `pack.toml`, `digimon.toml`, `item.toml` and `map.toml` against the schema below: fields, types, ranges and format versions;
 - that no two packs share an id;
 - dependencies and their versions, and the load order;
 - that every key resolves, to stock content (read from your disc: see Tools) or to a loaded pack's;
@@ -179,6 +180,8 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
     with every character other than `a-z` and `0-9` turned into `_` (`H-Kabuterimon` is `h_kabuterimon`).
   - A name a lower id already has gets `_<id>`: Greymon 5 is `greymon`, and the second Greymon row, 129, is
     `greymon_129`. A row with no name is `_<id>` (`stock:digimon/_114`).
+  - A screen is named by its MAP file's name, upper case as on the disc, and by the row when several rows use the file
+    (`stock:map/MAYO03`, `stock:map/YAKA25.65`; Maps).
   - A model is named by its MMD file's base name, from the disc's file list (Agumon's is `AGUM.MMD`, so
     `stock:model/agum`).
   - A texture or a voice is named like the Digimon it belongs to: `stock:texture/agumon` is Agumon's row of ALLTIM
@@ -190,7 +193,8 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
   folder's own key is then gone, so a folder naming it is refused too. Loops are fine: two Digimon may name each other.
   A stock item (ids 0-127) is named like a move, by its name in `ITEM_PARA`: `stock:item/sm_recovery`.
 - The port's own packs use ids that begin with `dw.`: `dw.roster` when the Expanded Roster becomes a pack, and
-  `dw.glade`, `dw.factory` and `dw.market` when part 8 converts them.
+  `dw.glade` (the Hidden Glade, a map folder since Part 8), and `dw.factory` and `dw.market` when part 8 converts
+  them.
 
 ## How the folder is read — built in Part 1
 
@@ -762,6 +766,8 @@ number, only keys.
   save's side file (above) takes the item lines the game was holding for it, read from the record's backup or from
   the other card's record; when neither can be read the log says how many lines are not in it and to keep the old
   record, and `content.save.items_lost` counts them.
+- **A save made on a pack screen** writes a stock screen to the card and keeps the screen's key and position in the
+  record, `map = "<key> - <x> <z> <facing>"`; a record holding one is `format = 6` (Maps, "Saves").
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each
@@ -1051,10 +1057,214 @@ talking to a character, a battle ending, an evolution, a day passing, an item us
 the map script language (part 8) are its first users. Any later scripting language would sit on this same interface,
 sandboxed.
 
+## Maps — built in Part 8 Phase A (the folder, keys, entrances and the screen playing on a rotating row)
+
+A pack screen is a folder, **`maps/<name>/`**, and its key is `<pack>:map/<name>`. `content_check` reads it with the
+game's own loader, and the game plays it from the folder (How a screen plays, below).
+
+```
+maps/<name>/map.toml       the screen's fields (below)
+maps/<name>/screen.map     the built MAP file (the screen builder writes it)
+maps/<name>/screen.tfs     the built TFS file (art)
+maps/<name>/script.txt     the screen's script
+```
+
+**The example folder** is the Hidden Glade, `dw.glade:map/glade`: in the source tree at
+`mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/` (`pack.toml` and `maps/glade/` with the four files), written by
+`tools/gen_newmap.py`. The game loads it as one more pack while the `dw.newmaps` package's `glade` feature is ticked
+(the package carries the folder as a `[[resource]]`; a player's own screens go in `mods/packs/` instead). Its
+`map.toml` has one arrival, one exit back to MAYO03, one entrance on MAYO03's slot 4 and a `[save]`:
+
+```toml
+format = 1
+name = "Hidden Glade"
+loading_name = 0
+time_of_day = true
+
+[music]
+font = 1
+bank = 0
+variant = 0
+
+[[arrival]]
+name = "start"
+x = -100
+y = 0
+z = -3500
+facing = 2048
+
+[[exit]]
+slot = 0
+to = "stock:map/MAYO03"
+arrival = "4"
+
+[[entrance]]
+host = "stock:map/MAYO03"
+slot = 4
+cells = [[22, 62], [22, 63], [22, 64], [22, 65], [22, 66], [22, 67], [23, 62], [23, 63], [23, 64], [23, 65], [23, 66], [23, 67]]
+back = { x = 1350, y = 0, z = 2350, facing = 0 }
+to = "start"
+
+[save]
+host = "stock:map/MAYO03"
+exit = 0
+spawn = { x = 1350, y = 0, z = 2350, facing = 0 }
+```
+
+- **Files.** All four must be there. `screen.map` and `screen.tfs` are at most **0x78800 bytes** (493,568), what the
+  game reads a MAP or TFS into. A folder missing a file, or over the limit, is refused whole: `my.pack/maps/a/screen.map:
+  missing: a map folder needs a screen.map`. The built files are checked as the game reads them, so a placeholder is
+  never served: `screen.map` needs its header (3 or 5-10 offsets in order), its images as TIMs (8-bit before 4-bit, at
+  most 3 of each), a tile grid of at most 11 x 8 and 35 tiles, the 120-byte warps and 0-8 map-Digimon records of 0-8
+  waypoints, and a collision block of 10,000 bytes (`.../screen.map: not a built MAP: its header (0) is not 3 or 5-10
+  offsets`); `screen.tfs` needs 1-5 palettes and at least 8 + 512 x palettes + 16,388 x the MAP's tiles bytes
+  (`.../screen.tfs: not this MAP's built TFS: 520 bytes, short of ...`).
+- **Keys.** A pack screen's key follows the usual name rule. A stock screen's key is **`stock:map/<FILE>`**, the file's
+  name as the disc spells it, upper case (`stock:map/MAYO03`, the village the player starts in). The game's map table
+  has 255 rows, 11 of them empty (239-246 and 250-252, which have no key). A file used by exactly one row is keyed by
+  its name; a file used by several rows is keyed **once per row**, `<FILE>.<row>`, and its bare name is **not** a key:
+  `YAKA25` is used by rows 65 and 232, so the keys are `stock:map/YAKA25.65` and `stock:map/YAKA25.232`. A key names
+  one row, and a door goes to exactly that row. The appendix lists every one.
+- **Entrances.** An `[[entrance]]` adds a door to a *stock* screen: its `host` is a `stock:map/` key, `slot` the host's
+  warp slot (0-9), `cells` the host's floor cells (`[row, column]`, each 0-99) that become the door (warp cell 110 +
+  slot), `back` where the player stands in the host on the way back, and `to` this screen's arrival the door leads to.
+  The port adds it while the host loads, only if the host file is the stock file and the slot is empty. Refused when
+  the folder loads (every folder holding one is named): two entrances on the same host and slot, two entrances sharing a
+  door cell on one host, and the slots the port's own packages already use: **GIAS09 slot 1** (the factory), **GCAN07
+  slot 2** and **ROOM07 slot 1** (the market). That list grows when those packages change.
+- **Exits** are the warps in the built file: `slot` (0-9), `to` (a map key, stock or pack) and `arrival`: an arrival name
+  of a pack screen (this one's or another's: an unknown name is refused, `exit[0].arrival: 'east' is not an arrival of
+  x:map/b`), or the exit number (0-9) of a stock screen.
+- **Not overridable.** `[override]` of a map key is refused.
+
+A complete `map.toml` (the test pack's `packs/dw.test/maps/screen/map.toml`):
+
+```toml
+format = 1
+name = "Test screen"           # at most 20 bytes in the game's text, the area card's text
+loading_name = 0               # a stock loading-name index 0-69 (default 0)
+time_of_day = true             # follows day and night light (default true)
+
+[music]
+font = 0                       # SET_BGM font 1-33; 0 keeps the music that plays
+bank = 0                       # sound bank 0-21 (MAP_ENTRIES flags bits 0-4)
+variant = 0                    # 0 day and night variants, 1 fixed, 2-10 forced pairs (default 0)
+
+[[arrival]]                    # at most 10: arrival n stands at warp slot n's spawn; names a-z, 0-9, _, once each
+name = "start"
+x = -100
+y = 0
+z = -3500
+facing = 2048                  # 0-4095
+
+[[exit]]                       # at most 10, one per warp slot
+slot = 0
+to = "stock:map/MAYO03"
+arrival = "4"
+
+[[entrance]]                   # at most 10; up to 100 cells each
+host = "stock:map/MAYO03"
+slot = 4
+cells = [[22, 62], [22, 63], [22, 64], [22, 65], [22, 66], [22, 67], [23, 62], [23, 63], [23, 64], [23, 65], [23, 66], [23, 67]]
+to = "start"
+back = { x = 1350, y = 0, z = 2350, facing = 0 }
+
+[save]                         # where a card made here puts the player
+host = "stock:map/MAYO03"
+exit = 0
+spawn = { x = 1350, y = 0, z = 2350, facing = 0 }
+```
+
+Unknown keys are refused as everywhere. `name` is the only required field, and a screen needs a `[save]` or an
+`[[entrance]]` (Saves, below). `content_check schema map` prints the schema.
+The test pack commits only `map.toml` and `script.txt`; its tests copy a built pair in, and the game data never goes in
+the repository.
+
+### How a screen plays
+
+- **Rows.** A pack screen plays on one of the map table's empty rows, **239-246 and 250-252**, while the game needs it,
+  like a Digimon's slot. Rows 247-249 are never used, and a row a package of the port fills (the factory's 240-246, the
+  market's 250-251) is not free: with both on, two rows are left. The row is given when something leads to the screen:
+  the host of its `[[entrance]]` loading (before the door is written), or a screen being served whose `[[exit]]` or
+  script `warp` names it. It is kept while the game holds it (the screen loaded or loading, the screen before, a warp
+  target, a live warp slot, a screen the loaded screen's script warps to) and freed at the first map load after that; a
+  poop pile left on a freed row goes with it. Both files are read when the row is given (a folder whose `screen.map` or
+  `screen.tfs` can no longer be read is not bound, and says why) and kept for the session.
+  No free row is a loud error, `ERROR: map rows exhausted: <key> not bound` (`content.map.rows_exhausted`): the door or
+  exit leading there does nothing, and so does a script's `warp` there (What a row holds, below); the rest of the screen,
+  and of its script, plays.
+- **What a row holds.** Its map-table row (the file name `PK<row>`, the TIM counts read from `screen.map`, the sound bank
+  `bank`, no day and night light when `time_of_day = false`, map Digimon read, the area card `loading_name`) and its
+  load section in the game's map header table (`[music]`: `variant` as pstat 0xF5, the `font` the screen plays, and
+  each map-Digimon record of `screen.map` placed). Its script is `script.txt`, compiled with the values bound at that
+  moment each time the game asks for it. A statement naming a key that has no value at that moment (a `warp` to a
+  screen that got no row, a `reward` whose pack item cannot be bound) compiles to nothing: the warp does nothing, the
+  reward gives nothing and leaves its flag unset (so a later win pays it in full), a line says so each time the script
+  is served (`WARN: script <id>: <key>'s script.txt:<line>: ...`, `content.map.script_skipped`), and the rest of the
+  script plays.
+- **Serving.** The game reads `\MAP\MAP<n>\PK<row>.MAP` and `.TFS`, and gets `screen.map` and `screen.tfs`. Each warp
+  slot an `[[exit]]` names leads to its target's row (a pack target bound then); arrival n is where warp slot n's spawn
+  puts the player. A slot no exit names, or whose pack target has no row, has no target and its cells are wall. After a
+  battle the game reads the TFS again and gets the folder's again; the 21:9 edges are drawn from the same bytes. A
+  bound screen whose file still cannot be served is a loud error, `ERROR: row <n> (<key>): its .MAP cannot be served`
+  (`content.map.serve_failed`), and the stock village (MAYO03) loads in its place, with no map Digimon.
+- **Checked at load.** A script's pack keys (the items of a `reward`, the screens of a `warp`) must be loaded pack
+  content: a key no pack loads, or one naming a refused folder, refuses the screen with `script.txt: unknown key
+  '<key>'`, and a door to a refused screen is not added.
+- **Saves.** A memory card never names a pack screen, so it always loads, with the pack or without it. A save made on
+  one (sleep, the save machine or Save Anywhere) writes `[save]` to the card: its `host` screen, its `exit` (a stock
+  exit number of the host) and its `spawn`; with no `[save]`, the first `[[entrance]]`'s host at its `back`, exit 0. A
+  screen with neither is refused: `save: missing: a screen with no [[entrance]] needs a [save], the stock screen a
+  memory card made on it names`. A poop pile on a pack screen is not saved, and a save next door that names the pack
+  screen as the screen before names the host instead. The content record beside the card keeps where the player stood
+  (`map = "<key> - <x> <z> <facing>"`, record format 6), and CONTINUE puts the player back there, the screen given a
+  row again (the height is the spawn's, and the facing is not put back: a card holds none). If
+  the screen cannot come back the player stands at the host's spawn and the log says why: `slot 0: saved on
+  my.pack:map/cave, whose pack is not installed: back at stock:map/MAYO03` (or `which the content pack my.pack no
+  longer has`, `which the content pack my.pack refused at load` when its folder is there but did not load, or `which
+  cannot be given a row (...)`).
+- **Test builds.** `content map rows` prints each pool row (`row <n> <key|free|reserved> refs <r>`); `content map bind
+  <key>` gives a screen a row now (its result in `content slot log`).
+
+## Map scripts — built in Part 8 Phase A
+
+`maps/<name>/script.txt` is compiled when the pack loads, and a script that does not compile refuses the folder, with
+the line (`content_check check` prints it; `content_check script <folder>` prints the compiled bytes as hex, then a
+`warp <key>` line per map key it names). One statement a line; `#` starts a comment. The compiled script may be at most
+0x4000 bytes.
+
+| Statement | Does |
+|---|---|
+| `section arrival` | opens the section that runs when the screen loads |
+| `section talk <5-12>` | opens the section the talking Digimon of that script number runs (its `scriptId`) |
+| `say "<line>" ["<line>" ...]` | one text box of 1 to 3 lines, each at most 28 characters of `A-Z a-z 0-9` space `. , ! ? ' -` |
+| `battle` | starts the fight with the talking Digimon |
+| `reward flag <trigger> items <key> <n>[, <key> <n>...] money <bits>` | a one-time haul: it gives every item (1 to 99 each) and the bits, then sets the stock trigger; nothing is given if the bag, an item stack or the purse cannot take it all, and the box says which. The boxes name each item as the game does. Nothing may follow it but `end` |
+| `warp <map key> <arrival>` | goes to that screen. For a stock key the arrival is the stock exit number (0-255); for a pack screen it is the `name` of one of that screen's `[[arrival]]` tables (any pack's), which an unknown name refuses |
+| `end` | closes the section |
+
+Every section ends with `end`; a section may appear once. Errors name the file, line and reason: an unknown item,
+map key or arrival name, an item named twice in one reward, a line over 28 characters, a fourth line, a character with no glyph, a talk section outside 5 to 12, a section
+with no `end`. In the game, a `warp` or `reward` naming a pack key that has no value at that moment (no free row, an
+item that cannot be bound) is skipped with a line and the rest serves (How a screen plays, above).
+
+The Hidden Glade's `script.txt`, which compiles to the bytes the glade shipped with before it was a folder:
+
+```
+section arrival
+end
+
+section talk 5
+say "So you found my glade." "Show me your strength!"
+battle
+reward flag 630 items stock:item/off__chip 5, stock:item/def__chip 5, stock:item/brain_chip 5, stock:item/quick_chip 5, stock:item/hp_chip 5, stock:item/mp_chip 5, stock:item/sup_recovery 5, stock:item/sup_restore 5 money 60000
+end
+```
+
 ## Items and maps — planned
 
-- **Maps (part 8):** `maps/<name>/` with the built map files and `map.toml` (entrances and exits, music, characters,
-  chests and shops by key, save rule). The glade, the factory and the Black Market become map packs.
+- **Maps (later in part 8):** characters, chests and shops by key in `map.toml`, pack flags, and the screens the glade,
+  the factory and the Black Market become.
 
 ## Tools — built in Part 1
 
@@ -1912,3 +2122,255 @@ the voice the game gives it.
 `stock:model/tuka`, `stock:model/tuno`, `stock:model/tuti`, `stock:model/tyra`, `stock:model/unim`, `stock:model/vand`,
 `stock:model/varm`, `stock:model/veda`, `stock:model/vegi`, `stock:model/waru`, `stock:model/wrse`, `stock:model/yanm`,
 `stock:model/ykag`, `stock:model/yuki`, `stock:model/yura`, `stock:model/zass`
+
+### Maps
+
+A screen is a row of the game's map table; its key is the file's name as on the disc. A file several rows
+use is keyed once per row (`<FILE>.<row>`) and its bare name is no key.
+
+| Row | Key |
+|---|---|
+| 0 | `stock:map/MAYO01` |
+| 1 | `stock:map/MAYO02` |
+| 2 | `stock:map/MAYO03` |
+| 3 | `stock:map/MAYO04A` |
+| 4 | `stock:map/MAYO04B` |
+| 5 | `stock:map/MAYO05` |
+| 6 | `stock:map/MAYO06` |
+| 7 | `stock:map/MAYO11` |
+| 8 | `stock:map/MAYO10` |
+| 9 | `stock:map/MAYO08A` |
+| 10 | `stock:map/MAYO08B` |
+| 11 | `stock:map/TROP00` |
+| 12 | `stock:map/TROP01` |
+| 13 | `stock:map/TROP02` |
+| 14 | `stock:map/TROP03` |
+| 15 | `stock:map/TROP04` |
+| 16 | `stock:map/TROP05` |
+| 17 | `stock:map/TROP06` |
+| 18 | `stock:map/MIHA00` |
+| 19 | `stock:map/MIHA01` |
+| 20 | `stock:map/MIHA02` |
+| 21 | `stock:map/MIHA03` |
+| 22 | `stock:map/MIHA04A` |
+| 23 | `stock:map/MIHA04B` |
+| 24 | `stock:map/TUNN01` |
+| 25 | `stock:map/TUNN02` |
+| 26 | `stock:map/TUNN03` |
+| 27 | `stock:map/TUNN04` |
+| 28 | `stock:map/TUNN05` |
+| 29 | `stock:map/TUNN06` |
+| 30 | `stock:map/TUNN07` |
+| 31 | `stock:map/TUNN08` |
+| 32 | `stock:map/TUNN09` |
+| 33 | `stock:map/TUNN10` |
+| 34 | `stock:map/DGHA01` |
+| 35 | `stock:map/DGHA02` |
+| 36 | `stock:map/GCAN01` |
+| 37 | `stock:map/GCAN02` |
+| 38 | `stock:map/GCAN03` |
+| 39 | `stock:map/GCAN04` |
+| 40 | `stock:map/GCAN05` |
+| 41 | `stock:map/GCAN06` |
+| 42 | `stock:map/GCAN07` |
+| 43 | `stock:map/GCAN08_1` |
+| 44 | `stock:map/GCAN09` |
+| 45 | `stock:map/OGRE00` |
+| 46 | `stock:map/OGRE01` |
+| 47 | `stock:map/OGRE02` |
+| 48 | `stock:map/OGRE03` |
+| 49 | `stock:map/GCAN11` |
+| 50 | `stock:map/YAKA01` |
+| 51 | `stock:map/YAKA02` |
+| 52 | `stock:map/YAKA11A` |
+| 53 | `stock:map/YAKA11B` |
+| 54 | `stock:map/YAKA12` |
+| 55 | `stock:map/YAKA13` |
+| 56 | `stock:map/YAKA14` |
+| 57 | `stock:map/YAKA15` |
+| 58 | `stock:map/YAKA16` |
+| 59 | `stock:map/YAKA17` |
+| 60 | `stock:map/YAKA18` |
+| 61 | `stock:map/YAKA21` |
+| 62 | `stock:map/YAKA22` |
+| 63 | `stock:map/YAKA23` |
+| 64 | `stock:map/YAKA24` |
+| 65 | `stock:map/YAKA25.65` |
+| 66 | `stock:map/CHKA01` |
+| 67 | `stock:map/SAIB01` |
+| 68 | `stock:map/SAIB02` |
+| 69 | `stock:map/GIAS00` |
+| 70 | `stock:map/GIAS01` |
+| 71 | `stock:map/GIAS02` |
+| 72 | `stock:map/GIAS03` |
+| 73 | `stock:map/GIAS04` |
+| 74 | `stock:map/GIAS05` |
+| 75 | `stock:map/GIAS06A` |
+| 76 | `stock:map/GIAS07` |
+| 77 | `stock:map/GIAS08` |
+| 78 | `stock:map/GIAS09` |
+| 79 | `stock:map/KODA00` |
+| 80 | `stock:map/KODA01` |
+| 81 | `stock:map/KODA02` |
+| 82 | `stock:map/KODA03` |
+| 83 | `stock:map/KODA04` |
+| 84 | `stock:map/KODA05` |
+| 85 | `stock:map/KODA06` |
+| 86 | `stock:map/KODA07` |
+| 87 | `stock:map/KODA08` |
+| 88 | `stock:map/FRZL01` |
+| 89 | `stock:map/FRZL02` |
+| 90 | `stock:map/FRZL03` |
+| 91 | `stock:map/FRZL04` |
+| 92 | `stock:map/FRZL05` |
+| 93 | `stock:map/FRZL06` |
+| 94 | `stock:map/FRZL07` |
+| 95 | `stock:map/FRZL08` |
+| 96 | `stock:map/FRZL12` |
+| 97 | `stock:map/ICSA01` |
+| 98 | `stock:map/ICSA02` |
+| 99 | `stock:map/ICSA03` |
+| 100 | `stock:map/ICSA04` |
+| 101 | `stock:map/ICSA05` |
+| 102 | `stock:map/ICSA06` |
+| 103 | `stock:map/ICSA07` |
+| 104 | `stock:map/ICSA08` |
+| 105 | `stock:map/BETL01` |
+| 106 | `stock:map/BETL02` |
+| 107 | `stock:map/BETL03` |
+| 108 | `stock:map/BETL04` |
+| 109 | `stock:map/MAYO00` |
+| 110 | `stock:map/MAYO01_2` |
+| 111 | `stock:map/MAYO02_2` |
+| 112 | `stock:map/TRAI00` |
+| 113 | `stock:map/LEOM01` |
+| 114 | `stock:map/LEOM02` |
+| 115 | `stock:map/MIST01` |
+| 116 | `stock:map/MIST02` |
+| 117 | `stock:map/MIST03` |
+| 118 | `stock:map/MIST04` |
+| 119 | `stock:map/MIST05` |
+| 120 | `stock:map/MIST06` |
+| 121 | `stock:map/MIST07` |
+| 122 | `stock:map/TUNN07_2` |
+| 123 | `stock:map/TUNN07_3` |
+| 124 | `stock:map/TUNN08_2` |
+| 125 | `stock:map/TUNN08_3` |
+| 126 | `stock:map/TUNN03_2` |
+| 127 | `stock:map/GCAN04_2` |
+| 128 | `stock:map/GCAN08_2` |
+| 129 | `stock:map/GCAN10` |
+| 130 | `stock:map/OGRE04` |
+| 131 | `stock:map/GIAS06B` |
+| 132 | `stock:map/FRZL13` |
+| 133 | `stock:map/FRZL14` |
+| 134 | `stock:map/FRZL15` |
+| 135 | `stock:map/FRZL16` |
+| 136 | `stock:map/FRZL17` |
+| 137 | `stock:map/FRZL18` |
+| 138 | `stock:map/STIC01` |
+| 139 | `stock:map/STIC02` |
+| 140 | `stock:map/GKYO01` |
+| 141 | `stock:map/GKYO02` |
+| 142 | `stock:map/OGRE10` |
+| 143 | `stock:map/OGRE11` |
+| 144 | `stock:map/OMOC01` |
+| 145 | `stock:map/OMOC02` |
+| 146 | `stock:map/OMOC03` |
+| 147 | `stock:map/OMOC04` |
+| 148 | `stock:map/OMOC05` |
+| 149 | `stock:map/OMOC06` |
+| 150 | `stock:map/OMOC07` |
+| 151 | `stock:map/OMOC08` |
+| 152 | `stock:map/FACT01` |
+| 153 | `stock:map/FACT02` |
+| 154 | `stock:map/FACT03` |
+| 155 | `stock:map/FACT04` |
+| 156 | `stock:map/FACT05` |
+| 157 | `stock:map/FACT06` |
+| 158 | `stock:map/FACT07` |
+| 159 | `stock:map/FACT08A` |
+| 160 | `stock:map/FACT08B` |
+| 161 | `stock:map/FACT09` |
+| 162 | `stock:map/FACT10` |
+| 163 | `stock:map/FACT11A` |
+| 164 | `stock:map/GOMI01` |
+| 165 | `stock:map/GOMI02` |
+| 166 | `stock:map/MGEN01` |
+| 167 | `stock:map/MGEN02` |
+| 168 | `stock:map/TWNA02` |
+| 169 | `stock:map/TWNA03` |
+| 170 | `stock:map/TWNA04` |
+| 171 | `stock:map/TWNA05` |
+| 172 | `stock:map/TWNA06` |
+| 173 | `stock:map/TWNA07` |
+| 174 | `stock:map/TWNA08` |
+| 175 | `stock:map/TWNA09` |
+| 176 | `stock:map/TWNA10` |
+| 177 | `stock:map/TWNA11` |
+| 178 | `stock:map/TWNA12` |
+| 179 | `stock:map/TWNA13` |
+| 180 | `stock:map/TWNB01` |
+| 181 | `stock:map/TWNB02` |
+| 182 | `stock:map/TWNB03` |
+| 183 | `stock:map/TWNB04` |
+| 184 | `stock:map/TWNB05` |
+| 185 | `stock:map/TWNB06` |
+| 186 | `stock:map/TWNB07` |
+| 187 | `stock:map/TWNB08` |
+| 188 | `stock:map/TWNB09` |
+| 189 | `stock:map/TWNB10` |
+| 190 | `stock:map/TWNB11` |
+| 191 | `stock:map/TWNB12` |
+| 192 | `stock:map/TWNB13` |
+| 193 | `stock:map/TWNB14` |
+| 194 | `stock:map/TWNB15` |
+| 195 | `stock:map/TWNB16` |
+| 196 | `stock:map/TWNB17` |
+| 197 | `stock:map/TWNB18` |
+| 198 | `stock:map/TWNB19` |
+| 199 | `stock:map/TWNB20` |
+| 200 | `stock:map/TWNB21` |
+| 201 | `stock:map/TWNB22` |
+| 202 | `stock:map/TWNB23` |
+| 203 | `stock:map/TWNB24` |
+| 204 | `stock:map/TWNA01` |
+| 205 | `stock:map/ROOM10` |
+| 206 | `stock:map/ROOM11` |
+| 207 | `stock:map/ROOM12` |
+| 208 | `stock:map/ROOM13` |
+| 209 | `stock:map/ROOM14` |
+| 210 | `stock:map/MGEN03` |
+| 211 | `stock:map/ROOM02` |
+| 212 | `stock:map/MGEN04` |
+| 213 | `stock:map/ROOM04` |
+| 214 | `stock:map/ROOM05A` |
+| 215 | `stock:map/ROOM05B` |
+| 216 | `stock:map/ROOM06` |
+| 217 | `stock:map/ROOM07` |
+| 218 | `stock:map/ROOM08` |
+| 219 | `stock:map/MGEN05` |
+| 220 | `stock:map/FACT11B` |
+| 221 | `stock:map/SAIB03` |
+| 222 | `stock:map/MGEN98` |
+| 223 | `stock:map/ROOM19` |
+| 224 | `stock:map/YAKA26` |
+| 225 | `stock:map/MGEN99` |
+| 226 | `stock:map/MGEN11` |
+| 227 | `stock:map/MGEN12` |
+| 228 | `stock:map/MGEN13` |
+| 229 | `stock:map/MGEN14` |
+| 230 | `stock:map/MGEN15` |
+| 231 | `stock:map/MGEN16` |
+| 232 | `stock:map/YAKA25.232` |
+| 233 | `stock:map/MIHA05` |
+| 234 | `stock:map/MIHA06` |
+| 235 | `stock:map/ROOM20` |
+| 236 | `stock:map/TEND01` |
+| 237 | `stock:map/TEND02` |
+| 238 | `stock:map/TOPN01` |
+| 247 | `stock:map/MGEN06` |
+| 248 | `stock:map/MGEN07` |
+| 249 | `stock:map/MGEN08` |
+| 253 | `stock:map/MGEN09` |
+| 254 | `stock:map/MGEN10` |

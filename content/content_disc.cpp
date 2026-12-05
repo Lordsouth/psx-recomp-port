@@ -12,7 +12,7 @@
 void content_stock_committed(StockCatalog* out) {
 #define N(a) (sizeof(a) / sizeof((a)[0]))
     content_stock_build(STOCK_DIGIMON, N(STOCK_DIGIMON), STOCK_MOVES, N(STOCK_MOVES), STOCK_ITEMS, N(STOCK_ITEMS),
-                        STOCK_MODELS, N(STOCK_MODELS), out);
+                        STOCK_MODELS, N(STOCK_MODELS), STOCK_MAP_FILES, N(STOCK_MAP_FILES), out);
 #undef N
 }
 

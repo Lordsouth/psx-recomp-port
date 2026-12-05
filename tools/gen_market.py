@@ -22,7 +22,7 @@ MAPHEAD offset 0x61A8 + 4k is table entry k. Only getScript reads the table, for
 the getScript hook serves 227 and up, so entries 256-511 (DG.SCN bytes 0x400-0x7FF, stale ASCII and zeros) are never
 read. The sections are one guarded DG.SCN patch at file offset 0x400, plus a MAPHEAD row pointer per row.
 
-Files and scripts go in MMM.DAT from sector 1016 (the glade's script is 1015), served by dw_newmaps.c's two hooks from
+Files and scripts go in MMM.DAT from sector 1016 (1015 held the glade's script before the glade became a map folder), served by dw_newmaps.c's two hooks from
 dw_market_files.inc and dw_market_scripts.inc, which this script writes, as it writes dw_market.inc, the species
 ids dw_market.c sells by (partner_lists). No game data goes into the package.
 
@@ -61,7 +61,7 @@ PACKAGE, FEATURE = "dw.newmaps.market", "market"
 ROWS = (244, 245, 246, 250, 251)
 NAMES = ("BMHD1", "BMHD2", "BMHD3", "BMHD4", "BMBR1")
 SCRIPTS = (232, 233, 234, 235, 236)   # ids getScript serves from MMM.DAT (dw_market_scripts.inc)
-FIRST_SECTOR = 1016                   # MMM.DAT: the glade's script is sector 1015
+FIRST_SECTOR = 1016                   # MMM.DAT: the factory's end before 1015 (gen_factory.MMM_END)
 TABLE_AT = F.MH_BUFFER                # SCRIPT_OFFSET_TABLE, as a MAPHEAD offset: right after its 0x61A8 B buffer
 SECTION_BASE = TABLE_AT + 4 * 256     # 0x65A8: table entry 256, DG.SCN byte 0x400
 TABLE_END = TABLE_AT + 0x2000         # entry 512: the table's end
@@ -915,13 +915,16 @@ def main():
         assert exe[ram(F.MAP_ENTRIES + row * 16) + 12] & 0x1F == bank, "row %d's sound bank is not %d" % (row, bank)
     for who, name in zip((HOST, TOWN), LOADING):
         assert exe[ram(F.MAP_ENTRIES + who["row"] * 16) + 15] == name, "%s's loadingName moved" % who["file"]
-    # script ids: past every id DG.SCN's table holds, and not the factory's or the glade's
+    # script ids: past every id DG.SCN's table holds and the factory's (231, the glade's before, stays unused), and below
+    # the pool rows' 241-251 (content/content_maps.h)
     dg, dg_base = rd("DG.SCN"), files["DG.SCN"][0] * 2048
-    assert struct.unpack_from("<I", dg, 222 * 4)[0] == len(dg) and min(SCRIPTS) > max(F.SCRIPTS + (F.GLADE_SCRIPT,))
+    assert struct.unpack_from("<I", dg, 222 * 4)[0] == len(dg) and min(SCRIPTS) > max(F.SCRIPTS) + 1 and max(SCRIPTS) < 241
     # the sections: in the table's unread tail, every offset a u16, and no entry from FIRST_UNREAD_ID up is a real offset
     placed = mh_sections(SECTION_BASE)
     sections = b"".join(s for _, s in placed)
     assert SECTION_BASE + len(sections) <= TABLE_END and TABLE_END - 1 <= 0xFFFF, "the sections must fit before entry 512"
+    assert SECTION_BASE + len(sections) <= 0x6680, "the sections must end before dw.content's pack screen sections " \
+        "(MAPHEAD 0x6680, content/content_maps.cpp SECTIONS)"
     entries = struct.unpack_from("<512I", dg)
     assert not [k for k in range(FIRST_UNREAD_ID, 512) if 0 < entries[k] <= len(dg)], "a table entry >= 227 is a real offset"
     tail = dg[SECTION_BASE - TABLE_AT:][:len(sections)]

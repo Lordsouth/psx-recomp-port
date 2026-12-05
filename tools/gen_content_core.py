@@ -56,6 +56,7 @@ RAISED_BITS = 1 + 64 * 256 + 3
 # The per-save learned moves past the card's 64 bits (dw_moves.cpp): bit i is move-list index 64 + i, one bit for every
 # entry a launch can load (each could be a move), the same bound as the raised set; dw_moves.cpp asserts it.
 LEARNED_BITS = 64 * 256
+N_MAP_FIRST, N_MAP_SLOTS = 239, 14   # MAP_ENTRIES rows 239-252 (docs/GAME.md 3.1): the map-row slot table
 
 # ---- the layout -------------------------------------------------------------------------------------------------
 # (name, row bytes, rows). The roster's small tables come first, below 0x8000, so their %hi stays 0x9F00: the roster's
@@ -100,6 +101,8 @@ REST = [
     ("ITEM_SLOT_TABLE", 8, N_ROWS - 128), ("ITEM_DESC_TEXT", 48, N_ROWS - 128),
     ("ITEMS_KEPT", 16, 17),           # Part 7 Task 7 (content_saves.cpp): the record lines a load could not put back,
     #                                   tied to the stamp: u32 x3 the stamp's words, u32 n, then 128 {u8 index, u8 count}
+    ("MAP_SLOT_TABLE", 8, N_MAP_SLOTS),  # Part 8 Phase A (content_maps.cpp): the map-row slot table, MAP_ENTRIES rows
+    #                                   239-252 (247-249 always reserved: rows the stock disc uses)
 ]
 N_ITEM_STOCK = 128
 N_ITEM_SLOTS = N_ROWS - N_ITEM_STOCK
@@ -206,7 +209,7 @@ HOOK_OWNER = {
     0x800E2544: "dw.vanilla.evolution/native-evolution",  # dw_evolution.c
     # createSavegameChecksum: an entry hook per map package, for the save remap (dw_newmaps.c k_maps), and the
     # roster's (dw_roster_saves.c: a roster partner is saved as its stock stand-in)
-    0x80112D34: ("dw.newmaps/glade", "dw.newmaps.factory/factory", "dw.newmaps.market/market",
+    0x80112D34: ("dw.newmaps.factory/factory", "dw.newmaps.market/market",
                  ROSTER),  # createSavegameChecksum (entry)
     0x80112D84: ROSTER,  # dw_roster_saves.c loadSavegame: the true roster partner back from the card
     0x800EB980: ROSTER,  # dw_roster_saves.c MemCardSync (exit): roster registrations back after the write
@@ -214,9 +217,9 @@ HOOK_OWNER = {
     # lookupFileTable: a filter hook serving the new map names in dw_newmaps_files.inc (gen_factory.py) and
     # dw_market_files.inc (gen_market.py)
     0x800A31F8: ("dw.newmaps.factory/factory", "dw.newmaps.market/market"),  # dw_newmaps.c  lookupFileTable (filter)
-    # getScript: a filter hook serving the factory's and the glade's script ids in dw_newmaps_scripts.inc (gen_factory.py),
+    # getScript: a filter hook serving the factory's and the market's script ids (dw_newmaps_scripts.inc, dw_market_scripts.inc),
     # and the roster's filter rebuilding the cup lists of scripts 213/102 in the buffer (dw_roster.c, roster_cups.py)
-    0x80106218: ("dw.newmaps/glade", "dw.newmaps.factory/factory", "dw.newmaps.market/market",
+    0x80106218: ("dw.newmaps.factory/factory", "dw.newmaps.market/market",
                  "dw.vanilla.roster/roster", "dw.house/house"),  # dw_newmaps.c, dw_roster.c, dw_house.cpp  getScript (filter)
     0x800A8F38: ("dw.newmaps.market/market",  # dw_market.c  tickConditions (entry):
                  "dw.core/core"),                    # starts a bought evolution; dw_content.cpp:
@@ -842,6 +845,8 @@ def layout_text(std_icons_lui):
         "#define CONTENT_N_SLOTS %du" % N_SLOTS,
         "#define CONTENT_N_ITEM_STOCK %du" % N_ITEM_STOCK,
         "#define CONTENT_N_ITEM_SLOTS %du" % N_ITEM_SLOTS,
+        "#define CONTENT_MAP_FIRST %du" % N_MAP_FIRST,
+        "#define CONTENT_N_MAP_SLOTS %du" % N_MAP_SLOTS,
         "",
     ]
     for name, (off, stride, rows) in LAYOUT.items():

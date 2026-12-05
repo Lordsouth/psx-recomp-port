@@ -125,12 +125,13 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
                     "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
                     "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\n"
                     "format = ";
-    /* The oldest format that holds what is there, so older ports read it: 5 with items, 4 with learned moves, 3 with
-     * raised. */
+    /* The oldest format that holds what is there, so older ports read it: 6 with a map line, 5 with items, 4 with
+     * learned moves, 3 with raised. */
     const auto any = [&](std::vector<std::string> RecordEntry::*f) {
         return std::any_of(entries.begin(), entries.end(), [&](const RecordEntry& e) { return !(e.*f).empty(); });
     };
-    t += std::to_string(any(&RecordEntry::items) ? 5 : any(&RecordEntry::moves_learned) ? 4
+    const bool maps = std::any_of(entries.begin(), entries.end(), [](const RecordEntry& e) { return !e.map.empty(); });
+    t += std::to_string(maps ? 6 : any(&RecordEntry::items) ? 5 : any(&RecordEntry::moves_learned) ? 4
                         : any(&RecordEntry::raised) ? 3 : 2) + "\n";
     for (const RecordEntry& e : entries) {
         t += "\n[[save]]\nslot = " + std::to_string(e.slot) + "\nchecksum = " + std::to_string(e.checksum) +
@@ -148,6 +149,7 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
         if (!e.raised.empty()) t += list_text("raised", e.raised);
         if (!e.moves_learned.empty()) t += list_text("moves_learned", e.moves_learned);
         if (!e.items.empty()) t += list_text("items", e.items);
+        if (!e.map.empty()) t += "map = " + quote(e.map) + "\n";
     }
     return t;
 }
@@ -159,7 +161,7 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
         std::vector<RecordEntry> got;
         const Table& t = root.as_table();
         const long long format = whole(need(t, "format"), "format", 1, 1 << 20);
-        if (format < 2 || format > CONTENT_RECORD_FORMAT)  /* 2: before raised; 3: before moves_learned; 4: items */
+        if (format < 2 || format > CONTENT_RECORD_FORMAT)  /* 2: before raised; 3: moves_learned; 4: items; 5: map */
             throw std::runtime_error("format " + std::to_string(format) + ", not 2 to " +
                                      std::to_string(CONTENT_RECORD_FORMAT));
         const auto saves = t.find("save");
@@ -201,6 +203,20 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
                         count > 99 || key.size() > CONTENT_KEY_MAX || !content_key_type(key, &type) || type != "item")
                         throw std::runtime_error("item '" + r.substr(0, 80) + "' is not a bag slot, an item key and a "
                                                  "count");
+                }
+                const auto mp = m.find("map");
+                if (mp != m.end()) {  /* "<pack>:map/<name> <arrival|-> <x> <z> <facing>" */
+                    if (!mp->second.is_string()) throw std::runtime_error("map is not a string");
+                    e.map = mp->second.as_string().str;
+                    std::istringstream rs(e.map);
+                    std::string key, type, arrival, extra;
+                    long x = 0, z = 0, facing = -1;
+                    if (!(rs >> key >> arrival >> x >> z >> facing) || (rs >> extra) || key.size() > CONTENT_KEY_MAX ||
+                        !content_key_type(key, &type) || type != "map" ||
+                        !(arrival == "-" || (arrival.size() <= 32 && content_name_valid(arrival))) || x < -32768 ||
+                        x > 32767 || z < -32768 || z > 32767 || facing < 0 || facing > 4095)
+                        throw std::runtime_error("map '" + e.map.substr(0, 80) + "' is not a map key, an arrival or -, "
+                                                 "x, z and a facing");
                 }
                 e.partner = place(m, "partner");
                 e.pstat4 = place(m, "pstat4");
