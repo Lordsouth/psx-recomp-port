@@ -1561,6 +1561,14 @@ def service(a):
             check(f.i32(MONEY) == 0 and s.counts() == {**{t: 1 for t, _ in items}, M.FILLER: 1},
                   "the purchase took exactly the price, %d bits and %s (purse %d, bag %s)" % (price, items, f.i32(MONEY),
                                                                                            s.counts()))
+            # 252 was the active script; a talk start asks getScript for the screen's own id again, so talk 7 is back
+            s.stock_up(s.level(s.cur()))
+            s.talk()
+            check(s.until(s.box(spec["lines"]["deal"])) and counter(r, "content.serve.service") == 2 and
+                  g.d.read(DIALOG_OWNER, 1)[0] == 7, "a second talk runs the screen's talk 7 again: served as 252 a "
+                  "second time (content.serve.service %d), the box talk 7's" % counter(r, "content.serve.service"))
+            g.route("4:triangle,20:none")
+            check(s.over(), "Triangle at the yes/no box ends the talk")
         except Exception as e:
             check(False, "exception: %r" % (e,))
         return finish(r, "service")

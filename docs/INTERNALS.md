@@ -870,12 +870,15 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     Tests: `test_content_check.py` `Services` (the compiled bytes, the refusals, the served script equal to the
     generator's but for the owner bytes); `verify_maps.py service` (a dw.test screen with the factory and the market
     off: talk 7's `service market_evolution` is served as 252, every box is talk 7's, the responder answers, the
-    purchase is exact and the partner evolves); `verify_market.py boss` now also flees MetalEtemon's fight entered
+    purchase is exact, the partner evolves, and a second talk is served as 252 again: a talk start
+    asks `getScript` for the screen's own id, which the filter always serves); `verify_market.py boss` now also flees MetalEtemon's fight entered
     straight from GCAN07 and reads 0xFA 0 there with `content.map.stale_fa_cleared` bumped. `Spike.evolved` waits 3,600
     game frames rather than 120 s: on a slow host (CONTINUE about 130 s) the 1,600-frame scene ran past the wall budget.
     [run 2026-12-05: `verify_maps.py service` without the responder wired (8601: served as 252, owner 7, the open
     unanswered, RED), with it 8608 PASS; `verify_market.py market` 8605, `spike` 8609, `boss` 8614; `verify_factory.py
-    walk` 8611; `verify_maps.py serve` 8612 and `cast` 8613; all PASS.]
+    walk` 8611; `verify_maps.py serve` 8612 and `cast` 8613; with the second talk, `service` 8615; `verify_market.py
+    fights` 8616 (a goon's flee onto GCAN07 by the route, 0xFA 0), `spike --roster` 8617; `verify_content.py hooks`
+    8618; all PASS.]
   - 1.5 changes only two words of `tickConditions`, the lui/addiu of `&DIGIMON_DATA[0].level` (0x800A9150), so it runs
     interpreted there and the entry hook still fires; `tamerSetState` and `partnerSetState` are identical. The plugin
     reads `DIGIMON_DATA` from that same lui/addiu (0x8012CEB4 stock, 0x801F4300 on 1.5).
