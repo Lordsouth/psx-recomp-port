@@ -117,7 +117,8 @@ static void dw_newmaps_market_pre_checksum(struct CPUState* cpu, uint32_t addres
             remap(&k_maps[i], cpu);
 }
 
-/* lookupFileTable(FileLookup* a0, char* a1): answer for the names dw_newmaps_files.inc lists,
+/* lookupFileTable(FileLookup* a0, char* a1): answer for the names dw_newmaps_files.c's table lists
+ * (dw_market_files.inc, tools/gen_market.py; dw_newmaps_files.inc is empty since the factory became a map folder),
  * and decline every other name so the stock body runs. FileLookup is { CdlLOC pos; u32 size }.
  *
  * A filter hook (listed in game.toml mod_function_entry_funcs) runs only for plugins in the
@@ -141,7 +142,8 @@ static int dw_newmaps_lookup(struct CPUState* cpu, uint32_t address) {
     return 1;
 }
 
-/* getScript(u16 a0) (script_interp.c:647-668): serve the script ids dw_newmaps_scripts.inc lists from MMM.DAT,
+/* getScript(u16 a0) (script_interp.c:647-668): serve the script ids k_scripts lists from MMM.DAT (dw_market_scripts.inc,
+ * the market's 232-236; dw_newmaps_scripts.inc is empty since the factory became a map folder),
  * so no DG.SCN table row is written (1.5 holds rows 222-225 itself and its DG.SCN lies past MMM.DAT). As the
  * stock body does: an id already active is the buffer's (decline, the stock body returns it), else read the
  * script into the buffer MAP_SCRIPT_PTR names and make it active. Decline every other id. A failed read fails

@@ -611,8 +611,9 @@ place (below; retired in Part 6 Phase B, 4.4).
   sections rebased (`tools/test_content_check.py FactoryFolder`). The scripts compile (`fight`, `set trigger`, `reward`
   without money, with the shipped paid and full lines) to the shipped scripts with one allowed difference: the compiler
   writes the arrival's 0xFA clear (`1E 00 FA 00`) only in a script that has a `fight`, so AFAC1 (workers) and AFAC4
-  (the boss is a `battle`) arrive with a bare `FE 00`, 4 bytes shorter. Nothing on those screens sets 0xFA, and a flee
-  onto AFAC1 from AFAC2 is cleared by the port's stale-0xFA clear (`verify_factory.py fights`, the flee check). The
+  (the boss is a `battle`) arrive with a bare `FE 00`, 4 bytes shorter. A flee can still land on either (on AFAC1
+  from AFAC2, on AFAC4 from AFAC3 after walking back from AFAC4); the generic stale-0xFA clear in `dw_content.cpp`,
+  which runs on any screen, clears it there (`verify_factory.py fights` flees onto both). The
   generator still checks the disc (loading name, music, the host slot, strip and spawn, the cast, the reward items,
   the disc hash); `--check` rebuilds in memory and compares the manifest, the folder and both `.inc` files, which hold a
   single comment now. A card saved inside by the DLL package names GIAS09 exit 0 at the gate's spawn and continues
@@ -634,7 +635,8 @@ place (below; retired in Part 6 Phase B, 4.4).
 - **Fights** (GAME.md 6, 6.1). Every regular and guardian fight is fleeable (trigger 1 clear) and predefined: the talk
   section writes pstat 0xFA = 1 and the group's script ids to 0xFB..0xFD, so only that group fights. A flee never returns
   to the talk section, so every screen's arrival section cleared 0xFA first. Since the folder (Delivery, above) AFAC1's
-  and AFAC4's arrivals do not (neither has a `fight`), and the port's stale-0xFA clear covers a flee onto AFAC1. Each guardian stands on the middle column of
+  and AFAC4's arrivals do not (neither has a `fight`); a flee lands on either, and the port's generic stale-0xFA
+  clear, which runs on any screen, covers both. Each guardian stands on the middle column of
   the gap in its machinery wall and holds the way until beaten; its win sets 627 or 628, and the row section's `46`/`47`
   IF then keeps it from loading. The tests read the enemy list only up to `ENEMY_COUNT`, since entries past it are stale.
 - **Machinedramon and the reward** (GAME.md 6.2). The boss is not predefined and is fleeable, and it comes back on every

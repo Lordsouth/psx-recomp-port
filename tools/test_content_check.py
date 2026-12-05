@@ -3905,8 +3905,9 @@ class FactoryFolder(unittest.TestCase):
     # `FE 00`, on the screens with no `fight`. The compiler clears pstat 0xFA in the arrival of a script with a fight
     # only; AFAC1 (workers, who never fight) and AFAC4 (the boss's plain, not predefined `battle`) have none, so their
     # arrival is the bare END and everything after it sits 4 bytes earlier (the table's offsets, AFAC4's reward jumps).
-    # Nothing rests on it: the port clears a stale 0xFA on any screen once no script runs (content.map.stale_fa_cleared),
-    # and verify_factory.py fights reads it clear after each flee onto AFAC1.
+    # A flee can still land on either: on AFAC1 from AFAC2, on AFAC4 from AFAC3 after walking back from AFAC4. What
+    # covers both is the generic stale-0xFA clear in dw_content.cpp, which runs on any screen once no script runs
+    # (content.map.stale_fa_cleared); verify_factory.py fights reads 0xFA clear after flees onto AFAC1 and AFAC4.
     NO_ARRIVAL_CLEAR = {0: 20, 3: 12}
 
     @staticmethod
@@ -4361,6 +4362,31 @@ class TestTypes(unittest.TestCase):
         json.loads("\n".join(out))
         code, _, _ = run(CHECK, "schema", "test_widget")
         self.assertNotEqual(code, 0)
+
+
+class StockNames(unittest.TestCase):
+    """tools/stock_names.py is the one Python copy of content_stock.cpp key_names (gen_factory, dw15_scratch use it)."""
+
+    def test_the_tables_match_content_check(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import stock_names
+        _, out, _ = run(CHECK, "stock-keys")
+        text = "\n".join(out)
+        for table, title, kind in (("STOCK_DIGIMON", "Digimon", "digimon"), ("STOCK_MOVES", "Moves", "move"),
+                                   ("STOCK_ITEMS", "Items", "item")):
+            part = text.split("### " + title)[1].split("###")[0]
+            rows = re.findall(r"(?m)^\| (\d+) \| `stock:%s/([^`]+)` \|$" % kind, part)
+            self.assertEqual(stock_names.keys(table), [k for _, k in rows], table)
+            self.assertEqual([int(r) for r, _ in rows], list(range(len(rows))), table)
+
+    def test_the_suffixed_name_is_taken(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import stock_names
+        # key_names inserts the suffixed key: the fourth "a_b_1" meets the second's suffix and is suffixed again.
+        # (Adding the base key instead would hand out "a_b_1" twice.) Bytes, as the C++ sees them: a quote escaped in
+        # the .inc, and each byte of a UTF-8 letter, become '_'.
+        self.assertEqual(stock_names.key_names([b"A b", b"a_b", b"a.b", b"a_b_1", b"", b'X"Y', "é".encode()]),
+                         ["a_b", "a_b_1", "a_b_2", "a_b_1_3", "_4", "x_y", "__"])
 
 
 if __name__ == "__main__":

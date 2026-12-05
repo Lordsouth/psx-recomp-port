@@ -1003,6 +1003,7 @@ def old_dll_card(seed, cards, host, at, triggers=()):
     Returns the tiles."""
     from verify_roster_training import seed_cards
     from dw15_cards import BLOCK, PAYLOAD, checksum, saves
+    from gen_factory import partner_at
     if not seed_cards(seed, cards):
         raise SystemExit("No memory card to seed from at %s" % seed)
     path = os.path.join(cards, "card1.mcd")
@@ -1010,8 +1011,8 @@ def old_dll_card(seed, cards, host, at, triggers=()):
     block = next(b for s, b, _ in saves(bytes(card)) if s == 0)
     p = bytearray(card[block * BLOCK + PAYLOAD[0]:block * BLOCK + PAYLOAD[0] + 0xF00])
     x, y, z, rot = at
-    px, pz = (x, z + 200) if rot <= 0x200 or rot > 0xE00 else (x + 200, z) if rot <= 0x600 else         (x, z - 200) if rot <= 0xA00 else (x - 200, z)                         # tamer.c loadMapEntities
-    tx, ty = int(x / 100) + 50 - (x < 0), 50 - int(z / 100) - (z > 0)           # getModelTile (C truncation)
+    px, pz = partner_at(x, z, rot)                                               # tamer.c loadMapEntities
+    tx, ty = E.tile_of(x, z)                                                     # getModelTile (C truncation)
     p[0x49A:0x49E] = bytes([host, host, 0, 0])                                   # screen, previous, exit, previous exit
     struct.pack_into("<3i", p, 0x04, x, y, z)
     struct.pack_into("<3i", p, 0x14, px, y, pz)

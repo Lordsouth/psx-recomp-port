@@ -16,7 +16,8 @@ bind`). Every mode reads a screen's row from `content map rows` when it needs it
            guardians' triggers first, so the way through the gaps is open.
     saves  fresh sandbox card, Save Anywhere on: walk in and save on AFAC1, save on AFAC2..AFAC4, then walk out to the
            host and save there. Every card names the host, the stock exit and the gate's return spawn, and no card
-           names a pool row. The card saved inside is kept as factory-inside.
+           names a pool row. The card saved inside is kept as factory-inside. Last, a save on AFAC2 off its spawn and
+           a relaunch: CONTINUE with the factory on puts the tamer back on AFAC2 where he stood.
     off    the factory OFF, on the stock game: Continue from factory-inside loads the host (no pool row holds a
            factory screen) and the player walks.
     old_card  a card saved inside the factory by the old DLL package (made from the seed by its rule, dw_newmaps.c
@@ -27,7 +28,9 @@ bind`). Every mode reads a screen's row from `content map rows` when it needs it
            is on the map with its model loaded. no_worker_fights: every fight's enemies are exactly its group, never a
            worker. AFAC2's first regular pair: standing by it starts nothing, confirm starts a 2-enemy fight you can
            run from; won (bits paid, both leave), back after walking out and in; fled (AFAC1's spawn 2, pstat 0xFA
-           0: AFAC1's script has no fight, so the port's stale-0xFA clear does it); lost (row 205 or 218). Each guardian: holding toward the forward strip for 10 s never reaches it; fled (the screen
+           0: AFAC1's script has no fight, so the port's stale-0xFA clear does it); lost (row 205 or 218). Last, a
+           flee from AFAC3's pair after walking back from AFAC4 lands on AFAC4 with 0xFA 0 and
+           content.map.stale_fa_cleared bumped (AFAC4's script has no fight either). Each guardian: holding toward the forward strip for 10 s never reaches it; fled (the screen
            before's spawn 2, pstat 0xFA 0: flee_clears_predefined); lost; won (its trigger set, it runs off), then
            through the gap to the next screen and back: it stays away and the gap is open. AFAC3's second pair: won.
     boss   fresh sandbox card, HP poked. Machinedramon on AFAC4: standing by it starts nothing, confirm opens its
@@ -275,6 +278,31 @@ def _run(a):
         live = g.d.read(PREVIOUS_SCREEN, 1)[0]
         check(live in POOL and live == bound(0), "next door, the live game names the factory: previous screen %d" % live)
         save("saved out at the host")
+        resume_inside()
+
+    def resume_inside():
+        """A card saved inside (AFAC2: no entrance there) off its spawn, then CONTINUE with the factory on: the content
+        record beside the card puts the tamer back on AFAC2 where he stood (CHANGELOG; docs/GAME.md 9.5)."""
+        nonlocal g, f, screen, pos, near, go, wait_for
+        g.warp(row(1), 0)
+        settled_on(bound(1))
+        t = screens[1]["walk"][0]
+        go(tuple(t), lambda: near(*t), limit=60, vec=vec)
+        at = pos(TAMER)
+        save("saved inside AFAC2 at %s" % (at,))       # the card itself still names the gate
+        g.shutdown()
+        g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port,
+                        memcard_dir=cards, extra_args=["--headless-opengl"],
+                        log_path=os.path.join(out, a.mode + "_continue.log"))
+        f = Field(g, check, shot)
+        screen, pos, near, go, wait_for = f.screen, f.pos, f.near, f.go, f.wait_for
+        f.enter()
+        g.settle(timeout_frames=1800)
+        v, p = bound(1), pos(TAMER)
+        shot("continued")
+        check(v in POOL and screen() == v and p is not None and abs(p[0] - at[0]) <= 60 and abs(p[2] - at[2]) <= 60,
+              "CONTINUE with the factory on: back on %s (row %s, map %d) at the saved %s (now %s)"
+              % (screens[1]["key"], v, screen(), at, p))
 
     def off():
         saved = json.load(open(os.path.join(out, "saved_pos_factory-inside.json")))
@@ -413,7 +441,7 @@ def _run(a):
         p = pos(TAMER)
         g.route("6:cross,20:none")
         f0 = g.d.frame()
-        time.sleep(2)
+        time.sleep(5)                                  # a slow host runs well under 60 fps (off)
         check(there and f.gstate() not in BATTLE and f.i32(IS_SCRIPT_PAUSED) == 1 and screen() == bound(i) and g.d.frame() > f0 + 60
               and f.npc(r["slot"]) is None, "%s: confirm where the beaten guardian stood (%s, at %s) starts nothing, "
               "play is in control" % (sc["name"], r["at"], p))
@@ -453,6 +481,19 @@ def _run(a):
         talk(2, pair[0])
         f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), bound(2))
         guardian(2)
+        # A flee that lands on AFAC4: guardian(2) walked back from AFAC4 (its slot-0 strip), so AFAC4 is the screen
+        # before. AFAC4's script has no `fight`, so its arrival has no 0xFA clear: the port's stale-0xFA clear does it.
+        stale = lambda: {c["name"]: c["count"] for c in g.d.cmd("mod_counters")["counters"]}.get(
+            "content.map.stale_fa_cleared", 0)
+        n0 = stale()
+        for t in (screens[2]["via"][0], (0, -3300)):   # from the guardian's spot back south, where come_in arrives
+            go(tuple(t), lambda: near(*t), limit=60, vec=vec)
+        talk(2, pair[0])                               # the pair is back: guardian(2) walked out and in
+        f.flee(bound(3), (screens[3]["spawn"][0][0], screens[3]["spawn"][0][2]))
+        check(screen() == bound(3) and f.pstat(0xFA) == 0 and stale() > n0,
+              "flee_clears_predefined: AFAC3's pair, fled onto AFAC4 (map %d), pstat 0xFA reads %d, "
+              "content.map.stale_fa_cleared %d -> %d" % (screen(), f.pstat(0xFA), n0, stale()))
+        settled_on(bound(3))
 
     def boss():
         sc, r, reward = screens[3], members(3, "boss")[0], spec["reward"]
