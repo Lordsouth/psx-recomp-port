@@ -421,7 +421,8 @@ constexpr ContentField MAP[] = {
                                         "slot n's spawn, where exit number n puts the tamer"), 0, 10),
     L(T("exit", false, MAP_EXIT, "port-defined: the built file's warps and where they lead"), 0, 10),
     L(T("entrance", false, MAP_ENTRANCE, "port-defined: doors added to stock screens at run time"), 0, 10),
-    T("save", false, MAP_SAVE, "port-defined: where a card made here puts the tamer"),
+    T("save", false, MAP_SAVE, "port-defined: where a card made here puts the tamer; omitted: the first [[entrance]]'s "
+                                "host at its back, exit 0 (a screen with neither is refused)"),
 };
 
 #ifdef CONTENT_TEST_TYPES

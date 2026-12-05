@@ -68,7 +68,7 @@ bool content_maps_stock_hash(int row, uint32_t* out);
  *
  * WHAT BINDS: the entrance patch, the screen its door leads to (before it writes targetMap); serving a pack screen's
  * MAP, every pack screen its [[exit]]s and its script's warps name (before loadMapEntities copies the warps); the
- * `content map bind` verb. WHAT HOLDS (the sweep at every map load, content_maps_map_loaded): CURRENT_SCREEN_ID (the
+ * `content map bind` verb; a save's record entry naming the screen, at its load (content_saves.cpp). WHAT HOLDS (the sweep at every map load, content_maps_map_loaded): CURRENT_SCREEN_ID (the
  * row loading: CURRENT_SCREEN is still the last one at loadMapCollisionData), CURRENT_SCREEN, PREVIOUS_SCREEN,
  * TARGET_MAP and the live MAP_WARPS' targetMap, all strict. A freed row's MAP_ENTRIES row is zeroed and the poop piles
  * on it removed (WORLD_POOP, as dw_newmaps.c does at a save).

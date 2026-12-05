@@ -764,6 +764,8 @@ number, only keys.
   save's side file (above) takes the item lines the game was holding for it, read from the record's backup or from
   the other card's record; when neither can be read the log says how many lines are not in it and to keep the old
   record, and `content.save.items_lost` counts them.
+- **A save made on a pack screen** writes a stock screen to the card and keeps the screen's key and position in the
+  record, `map = "<key> - <x> <z> <facing>"`; a record holding one is `format = 6` (Maps, "Saves").
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each
@@ -1129,7 +1131,8 @@ exit = 0
 spawn = { x = 1350, y = 0, z = 2350, facing = 0 }
 ```
 
-Unknown keys are refused as everywhere. `name` is the only required field. `content_check schema map` prints the schema.
+Unknown keys are refused as everywhere. `name` is the only required field, and a screen needs a `[save]` or an
+`[[entrance]]` (Saves, below). `content_check schema map` prints the schema.
 The test pack commits only `map.toml` and `script.txt`; its tests copy a built pair in, and the game data never goes in
 the repository.
 

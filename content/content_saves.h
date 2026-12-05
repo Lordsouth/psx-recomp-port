@@ -3,7 +3,10 @@
  *
  * THE CARD. A memory card never names a slot value. At the save (createSavegameChecksum's entry, the two save calls) a
  * pack Digimon in the partner, pstat 4, pstat 5 or a Battle Mode registration is written as a stock stand-in of its
- * level, its equipped moves translated into the stand-in's list, so the stock game loads the card as written.
+ * level, its equipped moves translated into the stand-in's list, so the stock game loads the card as written. Nor a
+ * pack screen's row: a save on one names its folder's [save] (host, stock exit, spawn) in the fields dw_newmaps.c
+ * rewrites (docs/GAME.md 9.3-9.5), a previous screen on one becomes the screen, piles on one are freed, and the
+ * record entry's map line keeps the screen's key and where the tamer stood.
  *
  * THE RECORD sits beside the card, <card>.content.toml (card1.mcd -> card1.content.toml; its format and caps:
  * content_record.h). It is keyed by save slot, by the checksum word the game stored in the payload (+4FC) and by an
@@ -27,7 +30,9 @@
  * stand-in in the main game (SAVE_FILE is not a reference the sweep counts): its key is carried to every later save
  * while the record's hash of it still matches, and Versus mode, which reads the card itself, gets the key bound on
  * demand once it has copied the registrations (countRegisteredDigimon's entry, content_versus). An entry that is
- * missing, or whose places no longer hold the stand-ins, loads the card as it is and says so.
+ * missing, or whose places no longer hold the stand-ins, loads the card as it is and says so. An entry with a map
+ * line binds its screen and puts the tamer back there; a screen that cannot come back never refuses the load: he
+ * stands at the card's host and a line says why.
  *
  * PACK VARIABLES live in the arena's variable area (4,096 B): 128 rows of 32 B, at most 32 per pack. A row: u8 pack
  * (1-based in the registry's load order, which is fixed for the session), u8 name length, u16 0, i32 value, char
