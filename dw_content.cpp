@@ -1847,8 +1847,10 @@ int content_command(const char* args, char* reply, int cap) {
  *   - roster off: save_entry runs content_save_remap;
  *   - dw_newmaps.c's hooks (the glade, the factory, the market) run only with their features on and act only on their
  *     fixed rows (239, 240-246, 250, 251) and those rows' hosts. A row a package patches is reserved, never a pool row
- *     (content_maps_fill), and an entrance on a package's host slot is refused, so the two remaps never touch the
- *     same row and their order between them does not matter.
+ *     (content_maps_fill), so the two remaps never move the same screen byte. On a shared host the only bytes both
+ *     may write are its exits: an entrance on the exact slot a package adds (GIAS09 slot 1, GCAN07 slot 2, ROOM07
+ *     slot 1: content_registry.cpp's shipped spots) is refused, other slots of those hosts are not, and each remap
+ *     only turns its own slot's exit into stock exit 0, so either order leaves the same bytes.
  * The record (content_save_record, at the MemCardSync after the write) hashes the payload after all of them. */
 namespace {
 #define CONTENT_SAVE_CHECKSUM 0x80112D34u   /* createSavegameChecksum */

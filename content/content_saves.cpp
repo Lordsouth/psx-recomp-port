@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -435,12 +436,23 @@ void place_tamer(uint32_t p, int32_t x, int32_t y, int32_t z, int32_t rot) {
     for (uint32_t i = 0; i < 7; ++i) psx_mod_write_byte(p + P_TILES + i, t[i]);
 }
 
+/* A map key's folder, maps/<name>/, exists in its pack (loaded, so its id is in the registry). */
+bool folder_there(const std::string& key) {
+    const std::string pack = key_pack(key);
+    for (const ContentPack& p : g_reg->packs)
+        if (p.id == pack)
+            return std::filesystem::is_directory(std::filesystem::u8path(p.root + "/" + p.folder + "/maps/" +
+                                                                       key.substr(key.find('/') + 1)));
+    return false;
+}
+
 /* The save's remap (dw_newmaps.c remap, its rows any bound pack row): piles on pack rows freed; a save on one names
  * its host, exit and spawn and leaves the map line in *line; a previous screen that is one becomes the screen; a host
  * named by an entrance's slot names stock exit 0 instead (the stock file has no such exit). */
 void remap_map(std::string* line) {
     for (uint32_t i = 0; i < 100; ++i)
-        if (content_map_entry(psx_mod_read_byte(S0 + P_POOP + 4 * i))) psx_mod_write_word(S0 + P_POOP + 4 * i, POOP_FREE);
+        if (content_map_entry(psx_mod_read_byte(S0 + P_POOP + 4 * i)))
+            psx_mod_write_word(S0 + P_POOP + 4 * i, POOP_FREE);
     const int screen = psx_mod_read_byte(S0 + P_SCREEN);
     if (const ContentEntry* e = content_map_entry(screen)) {
         MapSaveSpot s;
@@ -450,8 +462,14 @@ void remap_map(std::string* line) {
         }
         const uint32_t pos = psx_mod_read_word(TAMER_ENTITY + 4);
         const int facing = pos >= 0x80000000u && pos < 0x80200000u ? psx_mod_read_half(pos + 0x72) & 0xFFF : 0;
-        *line = e->key + " - " + std::to_string((int32_t)psx_mod_read_word(S0 + P_POS)) + " " +
-                std::to_string((int32_t)psx_mod_read_word(S0 + P_POS + 8)) + " " + std::to_string(facing);
+        const int32_t x = (int32_t)psx_mod_read_word(S0 + P_POS), z = (int32_t)psx_mod_read_word(S0 + P_POS + 8);
+        if (x < -32768 || x > 32767 || z < -32768 || z > 32767) {  /* the record reads i16: keep the entry, not this */
+            say("ERROR: " + e->key + ": the tamer stands at (" + std::to_string(x) + ", " + std::to_string(z) +
+                "), outside a map line's range: this save's record has no map line and loads at the host");
+            psx_mod_counter_add("content.save.map_unrecorded", 1);
+        } else {
+            *line = e->key + " - " + std::to_string(x) + " " + std::to_string(z) + " " + std::to_string(facing);
+        }
         psx_mod_write_byte(S0 + P_SCREEN, (uint8_t)s.host_row);
         psx_mod_write_byte(S0 + P_EXIT, (uint8_t)s.exit);
         place_tamer(S0, s.x, s.y, s.z, s.facing);
@@ -805,7 +823,8 @@ void content_load_restore(uint32_t p) {
         const std::string pack = key_pack(key);
         int v = -1;
         if (!pack_index(pack)) why = "whose pack is not installed";
-        else if (!g_reg->entries.count(key)) why = "which the content pack " + pack + " no longer has";
+        else if (!g_reg->entries.count(key))  /* its folder still there: refused at load (the report says why) */
+            why = "which the content pack " + pack + (folder_there(key) ? " refused at load" : " no longer has");
         else if ((v = content_map_bind(key, &why)) < 0) why = "which cannot be given a row (" + why + ")";
         if (v < 0) {
             say("slot " + std::to_string(slot) + ": saved on " + key + ", " + why + ": back at " +

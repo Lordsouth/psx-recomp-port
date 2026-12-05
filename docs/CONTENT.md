@@ -1172,7 +1172,8 @@ the repository.
   row again (the height is the spawn's, and the facing is not put back: a card holds none). If
   the screen cannot come back the player stands at the host's spawn and the log says why: `slot 0: saved on
   my.pack:map/cave, whose pack is not installed: back at stock:map/MAYO03` (or `which the content pack my.pack no
-  longer has`, or `which cannot be given a row (...)`).
+  longer has`, `which the content pack my.pack refused at load` when its folder is there but did not load, or `which
+  cannot be given a row (...)`).
 - **Test builds.** `content map rows` prints each pool row (`row <n> <key|free|reserved> refs <r>`); `content map bind
   <key>` gives a screen a row now (its result in `content slot log`).
 

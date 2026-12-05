@@ -35,8 +35,9 @@
  * pstats with 128-character keys, 40 registrations, 128 variables, every entry a launch can load raised or learned: a
  * pack folder is one Digimon or one move, so the registry's maximum, 64 packs of 256 folders, is shared by the two
  * lists, at most bytes with every pack in both, 48-character names, plus stock; and CONTENT_RECORD_ITEMS_MAX item
- * lines of 128-character keys, and a map line of a 128-character key and a 32-character arrival) fit both caps (tools/test_content_check.py worst_card); a file past them is unreadable,
- * and an unreadable record is never written over (content_saves.cpp). */
+ * lines of 128-character keys, and a map line of a 128-character key and a 32-character arrival) fit both caps
+ * (tools/test_content_check.py worst_card); a file past them is unreadable, and an unreadable record is never written
+ * over (content_saves.cpp). */
 #pragma once
 #include "content_schema.h"
 
