@@ -11,10 +11,17 @@
 struct MapScriptOut {
     std::vector<uint8_t> bytes;
     std::vector<std::string> map_keys;  /* every key a `warp` names, once each, in script order (for row binding) */
+    std::vector<std::string> skipped;   /* "<file>:<line>: <why>", one per statement compiled to nothing (MAP_KEY_UNBOUND) */
 };
 
-/* How keys become numbers. item and map_row return the bound value or -1 (unknown); item_name is the name the paid
- * boxes print. Offline (content_check) they answer with placeholders so sizes and errors are checked. */
+/* A resolver's answer for a key the registry knows that has no value right now: a pack screen with no row, a pack item
+ * that cannot bind. The statement naming it compiles to nothing (a `warp` does nothing; a `reward` gives nothing and
+ * leaves its flag unset, so a later win pays it) and is listed in MapScriptOut::skipped; the rest compiles. Only the
+ * serve-time resolver answers it: offline every well-formed key has a placeholder, so an unknown key still refuses. */
+constexpr int MAP_KEY_UNBOUND = -2;
+
+/* How keys become numbers. item and map_row return the bound value, MAP_KEY_UNBOUND, or -1 (unknown); item_name is the
+ * name the paid boxes print. Offline (content_check) they answer with placeholders so sizes and errors are checked. */
 struct MapKeyResolver {
     std::function<int(const std::string&)> item;
     std::function<int(const std::string&)> map_row;

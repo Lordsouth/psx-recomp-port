@@ -1191,12 +1191,17 @@ the repository.
   poop pile left on a freed row goes with it. Both files are read when the row is given (a folder whose `screen.map` or
   `screen.tfs` can no longer be read is not bound, and says why) and kept for the session.
   No free row is a loud error, `ERROR: map rows exhausted: <key> not bound` (`content.map.rows_exhausted`): the door or
-  exit leading there does nothing.
+  exit leading there does nothing, and so does a script's `warp` there (What a row holds, below); the rest of the screen,
+  and of its script, plays.
 - **What a row holds.** Its map-table row (the file name `PK<row>`, the TIM counts read from `screen.map`, the sound bank
   `bank`, no day and night light when `time_of_day = false`, map Digimon read, the area card `loading_name`) and its
   load section in the game's map header table (`[music]`: `variant` as pstat 0xF5, the `font` the screen plays, and
   each map-Digimon record of `screen.map` placed). Its script is `script.txt`, compiled with the values bound at that
-  moment each time the game asks for it.
+  moment each time the game asks for it. A statement naming a key that has no value at that moment (a `warp` to a
+  screen that got no row, a `reward` whose pack item cannot be bound) compiles to nothing: the warp does nothing, the
+  reward gives nothing and leaves its flag unset (so a later win pays it in full), a line says so each time the script
+  is served (`WARN: script <id>: <key>'s script.txt:<line>: ...`, `content.map.script_skipped`), and the rest of the
+  script plays.
 - **Serving.** The game reads `\MAP\MAP<n>\PK<row>.MAP` and `.TFS`, and gets `screen.map` and `screen.tfs`. Each warp
   slot an `[[exit]]` names leads to its target's row (a pack target bound then); arrival n is where warp slot n's spawn
   puts the player. A slot no exit names, or whose pack target has no row, has no target and its cells are wall. After a
@@ -1240,7 +1245,8 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 
 Every section ends with `end`; a section may appear once. Errors name the file, line and reason: an unknown item,
 map key or arrival name, an item named twice in one reward, a line over 28 characters, a fourth line, a character with no glyph, a talk section outside 5 to 12, a section
-with no `end`.
+with no `end`. In the game, a `warp` or `reward` naming a pack key that has no value at that moment (no free row, an
+item that cannot be bound) is skipped with a line and the rest serves (How a screen plays, above).
 
 The Hidden Glade's `script.txt`, which compiles to the bytes the glade shipped with before it was a folder:
 

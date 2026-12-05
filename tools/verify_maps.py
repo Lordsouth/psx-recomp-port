@@ -24,7 +24,9 @@ Pack screens on rotating rows (content/content_maps.h); each mode installs its p
                   after, walking out returns to MAYO03 and one load later the row is free. A write trace over MAPHEAD
                   from the field on sees nothing but the bind's own row (MAPHEAD is read once, at boot).
   rows_exhausted  three screens chained by exits with the factory and the market on (pool 239, 252): the third binding
-                  fails with the ERROR line and content.map.rows_exhausted, the second screen's exit is inert.
+                  fails with the ERROR line and content.map.rows_exhausted, the second screen's exit is inert. The
+                  second screen's talk says a line and warps to the third: the warp is skipped with its WARN line
+                  (content.map.script_skipped), the rest of the script is served and the line shows.
   bad_script      dw.test's screen with a script naming an unknown item: the report refuses it and says why, the pack
                   loads without it, the MAYO03 door is not applied.
   script_warp     screen a's talk says a line and warps to screen b, which no exit names: b's row survives a's
@@ -544,7 +546,7 @@ def serve(a):
 
 def chain_pack(tmp):
     """Pack x: screens s1 (the door on MAYO03 slot 4) -> s2 -> s3 -> MAYO03, each by warp slot 0, with the glade's built
-    files (install_packs copies them in)."""
+    files (install_packs copies them in). s2's talk says TALK and warps to s3."""
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
     door = good[good.index("# A door added"):good.index("# A card")]
     dest = os.path.join(tmp, "x")
@@ -560,7 +562,8 @@ def chain_pack(tmp):
         with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text if i == 1 else text.replace(door, ""))
         with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
-            fh.write("section arrival\nend\n")
+            fh.write("section arrival\nend\n" + ('\nsection talk 5\nsay "%s"\nwarp x:map/s3 start\nend\n' % TALK
+                                                  if i == 2 else ""))
     return dest
 
 
@@ -619,6 +622,26 @@ def rows_exhausted(a):
             check(line is not None and "refused: ERROR: map rows exhausted" in line
                   and counter(r, "content.map.rows_exhausted") == n + 1,
                   "`content map bind x:map/s3` is refused as exhausted (%s), counted once more" % line)
+            # s2's script warps to s3, which has no row: only that statement is skipped, the rest is served
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            skip = re.search(r"WARN: script \d+: x:map/s2's script\.txt:\d+: warp x:map/s3: the screen has no row "
+                             r"now.*", log)
+            check(skip is not None and counter(r, "content.map.script_skipped") >= 1,
+                  "s2's warp to s3 is skipped with its line (%s), content.map.script_skipped %d"
+                  % (skip.group(0) if skip else None, counter(r, "content.map.script_skipped")))
+            check(counter(r, "content.map.script_failed") == 0 and counter(r, "content.serve.map_script") >= 1,
+                  "s2's script was served, not dropped (script_failed %d)" % counter(r, "content.map.script_failed"))
+            g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+            f.open_talk(vec, spec["boss"]["at"], tuple(spec["meadow"][1]))
+            g.advance(30)
+            at = g.d.read(*TEXT_LINES).find(E.dialog_text([TALK]))
+            check(at >= 0, "s2's talk line is in the text box though its warp has no row (at byte %d)" % at)
+            r.shot("talk_line")
+            end = time.time() + 30
+            while time.time() < end and not (f.gstate() == 0 and f.i32(IS_SCRIPT_PAUSED) == 1):
+                g.route("4:cross,20:none")
+            check(f.screen() == v2 and f.gstate() == 0, "after the talk the field plays on s2 (row %d, game state %d)"
+                  % (f.screen(), f.gstate()))
         except Exception as e:
             check(False, "exception: %r" % (e,))
         return finish(r, "rows_exhausted")

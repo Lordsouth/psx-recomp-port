@@ -3266,6 +3266,9 @@ class MapScript(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(bytes.fromhex(out[0]).rstrip(b"\x00"),
                          G.boss_script([items[i] for i, _, _ in G.HAUL]).rstrip(b"\x00"))
+        # the old package's shipped assets/glade.dg, byte for byte
+        self.assertEqual(hashlib.sha256(bytes.fromhex(out[0])).hexdigest(),
+                         "1b5f642c1218e2de1751479ac64e8aeb565f407ca95fc25751bac3fac0181d30")
 
     def test_warp_compiles_to_4b_and_lists_the_key(self):
         code, out, _ = self.compile("section arrival\nwarp stock:map/MAYO03 0\nend\n")
@@ -3283,9 +3286,9 @@ class MapScript(unittest.TestCase):
                  "2: the character '_' has no glyph (use A-Z a-z 0-9 space . , ! ? ' -)"),
                 ("talk 13", "section talk 13\nend\n", "1: talk 13: a talk section is 5 to 12"),
                 ("talk 4", "section talk 4\nend\n", "1: talk 4: a talk section is 5 to 12"),
-                ("no end", "section arrival\nsay \"a\"\n", "1: section 254 has no end"),
+                ("no end", "section arrival\nsay \"a\"\n", "1: section arrival has no end"),
                 ("no end before next", "section arrival\nsection talk 5\nend\n",
-                 "2: section 254 (line 1) has no end before this section"),
+                 "2: section arrival (line 1) has no end before this section"),
                 ("outside", "say \"a\"\n", "1: `say` is outside a section (open one with `section`)"),
                 ("same section twice", "section talk 5\nend\nsection talk 5\nend\n",
                  "3: this section is also at line 1"),
@@ -3366,6 +3369,34 @@ class MapScript(unittest.TestCase):
                                           "c": "section arrival\nend\nsection talk 5\nwarp x:map/a west\nend\n"})
             code, out, _ = run(CHECK, "check", packs)
             self.assertEqual((code, out), (1, ['x/maps/c/script.txt: line 4: unknown arrival "west" of x:map/a']))
+
+    def test_a_known_key_with_no_value_now_compiles_to_nothing(self):
+        """At serve time a known key with no value now (a pack screen with no row, a pack item that cannot bind) skips
+        its statement, said with file:line, and the rest serves (content_check_test's script-unbound answers the named
+        keys as the game does). A key no pack defines still refuses."""
+        if not os.path.isfile(CHECK_TEST):
+            raise AssertionError("%s is not built" % CHECK_TEST)
+        script = ('section arrival\nend\n'
+                  'section talk 5\nsay "Hi"\nwarp x:map/gone start\nend\n'
+                  'section talk 6\nbattle\nreward flag 630 items x:item/gone 1 money 100\nend\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write(script)
+            code, out, err = run(CHECK_TEST, "script-unbound", tmp, "x:map/gone", "x:item/gone")
+            self.assertEqual((code, out), (0, [
+                # table: arrival at 0x10, talk 5 at 0x12, talk 6 at 0x20
+                "10 00 fe 00 10 00 05 00 12 00 06 00 20 00 ff ff"
+                " fe 00"                                         # arrival: END
+                " 1b 05 1a 00 82 67 82 89 0d 00 00 00 fe 00"     # talk 5: the line, no warp, END
+                " 27 00 67 00 01 00 66 00 fe 00",                # talk 6: the fight, no haul, END
+                "warp x:map/gone",
+                "skip script.txt:5: warp x:map/gone: the screen has no row now, so this warp does nothing",
+                "skip script.txt:9: reward: x:item/gone cannot be bound now, so this reward gives nothing and its "
+                "flag stays unset"]), err)
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write("section arrival\nwarp stock:map/NOPE 0\nend\n")
+            code, out, _ = run(CHECK_TEST, "script-unbound", tmp, "x:map/gone")
+            self.assertEqual((code, out), (1, ["script.txt:2: unknown map key stock:map/NOPE"]))
 
     def test_the_committed_test_screen_script_compiles(self):
         code, out, _ = run(CHECK, "script", os.path.join(ROOT, "packs", "dw.test", "maps", "screen"))

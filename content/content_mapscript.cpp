@@ -179,10 +179,18 @@ struct Stmt {
     int bits = 0;
     std::vector<std::vector<Bytes>> pages;
     int row = 0, exit = 0;                      /* WARP */
+    bool skip = false;                          /* names a key with no value now (MAP_KEY_UNBOUND): emits nothing */
 };
 struct Section { int id; int line; std::vector<Stmt> body; bool closed = false; };
 
-bool run(const std::string& text, const MapKeyResolver& keys, MapScriptOut* out, Fail* f) {
+/* "<file>:<line>: " as errors name a line ("line <n>: " for an empty file name) */
+std::string at_line(const std::string& file, int line) {
+    return (file.empty() ? "line " : file + ":") + std::to_string(line) + ": ";
+}
+
+std::string section_name(int id) { return id == ARRIVAL ? "arrival" : std::to_string(id); }
+
+bool run(const std::string& text, const std::string& file, const MapKeyResolver& keys, MapScriptOut* out, Fail* f) {
     std::vector<Section> sections;
     int n = 0;
     size_t at = 0;
@@ -202,7 +210,7 @@ bool run(const std::string& text, const MapKeyResolver& keys, MapScriptOut* out,
         long long v = 0;
         if (k == "section") {
             if (!sections.empty() && !sections.back().closed)
-                return *f = {"section " + std::to_string(sections.back().id) + " (line " + std::to_string(sections.back().line) +
+                return *f = {"section " + section_name(sections.back().id) + " (line " + std::to_string(sections.back().line) +
                                  ") has no end before this section", n}, false;
             int id;
             if (t.size() == 2 && t[1].s == "arrival") id = ARRIVAL;
@@ -243,8 +251,12 @@ bool run(const std::string& text, const MapKeyResolver& keys, MapScriptOut* out,
             const char* usage = "expected `warp <map key> <arrival>` (a stock exit number 0-255, or a pack screen's arrival name)";
             if (t.size() != 3 || t[1].quoted) return fail(usage);
             st.row = keys.map_row(t[1].s);
-            if (st.row < 0 || st.row > 255) return fail("unknown map key " + t[1].s);
-            if (t[1].s.compare(0, 6, "stock:") == 0) {
+            st.skip = st.row == MAP_KEY_UNBOUND;
+            if (!st.skip && (st.row < 0 || st.row > 255)) return fail("unknown map key " + t[1].s);
+            if (st.skip)  /* its arrival is not looked up: the screen has no row to read it from */
+                out->skipped.push_back(at_line(file, n) + "warp " + t[1].s +
+                                       ": the screen has no row now, so this warp does nothing");
+            else if (t[1].s.compare(0, 6, "stock:") == 0) {
                 if (!number(t[2].s, 0, 255, &v)) return fail(usage);
                 st.exit = (int)v;
             } else {
@@ -266,7 +278,11 @@ bool run(const std::string& text, const MapKeyResolver& keys, MapScriptOut* out,
             for (;;) {
                 if (i + 1 >= t.size() || t[i].quoted) return fail(usage);
                 const int id = keys.item(t[i].s);
-                if (id < 0 || id > 255) return fail("unknown item key " + t[i].s);
+                if (id == MAP_KEY_UNBOUND && !st.skip) {
+                    st.skip = true;
+                    out->skipped.push_back(at_line(file, n) + "reward: " + t[i].s + " cannot be bound now, so this "
+                                           "reward gives nothing and its flag stays unset");
+                } else if (id != MAP_KEY_UNBOUND && (id < 0 || id > 255)) return fail("unknown item key " + t[i].s);
                 if (std::find(item_keys.begin(), item_keys.end(), t[i].s) != item_keys.end())
                     return fail("item key " + t[i].s + " is named twice in one reward");
                 item_keys.push_back(t[i].s);
@@ -279,6 +295,10 @@ bool run(const std::string& text, const MapKeyResolver& keys, MapScriptOut* out,
             if (i + 2 != t.size() || t[i].s != "money" || !number(t[i + 1].s, 1, 999999, &v))
                 return fail("money is 1 to 999999 bits: " + std::string(usage));
             st.bits = (int)v;
+            if (st.skip) {  /* no paid boxes: item_name is never asked for a value it was not given */
+                sec.body.push_back(st);
+                continue;
+            }
             std::vector<std::string> lines;
             for (const auto& [id, amount] : st.items) lines.push_back("Got " + keys.item_name(id) + " x" + std::to_string(amount) + "!");
             lines.push_back("Got " + std::to_string(st.bits) + " bits!");
@@ -296,7 +316,7 @@ bool run(const std::string& text, const MapKeyResolver& keys, MapScriptOut* out,
         sec.body.push_back(st);
     }
     if (!sections.empty() && !sections.back().closed)
-        return *f = {"section " + std::to_string(sections.back().id) + " has no end", sections.back().line}, false;
+        return *f = {"section " + section_name(sections.back().id) + " has no end", sections.back().line}, false;
 
     /* the table: u16 first-body offset, {section, offset} pairs, 0xFFFF; then the bodies in order */
     Bytes b;
@@ -307,6 +327,7 @@ bool run(const std::string& text, const MapKeyResolver& keys, MapScriptOut* out,
     for (const Section& s : sections) {
         starts.push_back(table + bodies.size());
         for (const Stmt& st : s.body) {
+            if (st.skip) continue;
             switch (st.kind) {
                 case Stmt::SAY: cat(bodies, say(s.id == ARRIVAL ? ARRIVAL_OWNER : s.id, st.rows)); break;
                 case Stmt::BATTLE: for (uint8_t v : {0x27, 0x00, 0x67, 0x00, 0x01, 0x00, 0x66, 0x00}) bodies.push_back(v); break;
@@ -314,8 +335,9 @@ bool run(const std::string& text, const MapKeyResolver& keys, MapScriptOut* out,
                     for (uint8_t v : {(uint8_t)0x4B, (uint8_t)st.row, (uint8_t)st.exit, (uint8_t)0xFF}) bodies.push_back(v);
                     break;
                 case Stmt::REWARD: cat(bodies, haul_tail(table + bodies.size(), st.trigger, st.items, st.bits, st.pages)); break;
-                case Stmt::END:  /* every path of a reward has ended already */
-                    if (&st == &s.body[0] || (&st - 1)->kind != Stmt::REWARD) bodies.push_back(0xFE), bodies.push_back(0);
+                case Stmt::END:  /* every path of a reward emitted has ended already */
+                    if (&st == &s.body[0] || (&st - 1)->kind != Stmt::REWARD || (&st - 1)->skip)
+                        bodies.push_back(0xFE), bodies.push_back(0);
                     break;
             }
         }
@@ -336,10 +358,10 @@ bool content_mapscript_compile(const std::string& text, const std::string& file,
                                MapScriptOut* out, std::string* err) {
     *out = {};
     Fail f{"", 0};
-    if (run(text, keys, out, &f)) return true;
+    if (run(text, file, keys, out, &f)) return true;
     *out = {};
     if (f.line == 0) *err = (file.empty() ? "" : file + ": ") + f.why;
-    else *err = (file.empty() ? "line " : file + ":") + std::to_string(f.line) + ": " + f.why;
+    else *err = at_line(file, f.line) + f.why;
     return false;
 }
 

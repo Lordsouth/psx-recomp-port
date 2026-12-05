@@ -639,6 +639,33 @@ int main(int argc, char** argv) {
         disc = argv[argc - 1];
         argc -= 2;
     }
+#ifdef CONTENT_TEST_TYPES
+    /* script-unbound <folder> <key>...: `script` with each named key answering MAP_KEY_UNBOUND, as the game's resolver
+     * does for a known key with no value now; the statements compiled to nothing follow as "skip <why>" lines. */
+    if (argc >= 4 && std::string(argv[1]) == "script-unbound") {
+        StockCatalog stock;
+        std::string source;
+        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        std::ifstream in(fs::u8path(argv[2]) / "script.txt", std::ios::binary);
+        if (!in) return std::printf("script.txt: cannot be read\n"), 1;
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::vector<std::string> unbound(argv + 3, argv + argc);
+        const MapKeyResolver offline = content_mapscript_offline(&stock);
+        MapKeyResolver keys = offline;
+        const auto is = [&](const std::string& k) { return std::count(unbound.begin(), unbound.end(), k) > 0; };
+        keys.item = [&](const std::string& k) { return is(k) ? MAP_KEY_UNBOUND : offline.item(k); };
+        keys.map_row = [&](const std::string& k) { return is(k) ? MAP_KEY_UNBOUND : offline.map_row(k); };
+        keys.arrival = [&](const std::string& k, const std::string& n) { return is(k) ? -1 : offline.arrival(k, n); };
+        MapScriptOut out;
+        std::string err;
+        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err)) return std::printf("%s\n", err.c_str()), 1;
+        for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
+        std::printf("\n");
+        for (const std::string& k : out.map_keys) std::printf("warp %s\n", k.c_str());
+        for (const std::string& s : out.skipped) std::printf("skip %s\n", s.c_str());
+        return 0;
+    }
+#endif
     if ((argc == 3 || (argc == 5 && std::string(argv[3]) == "--packs")) && std::string(argv[1]) == "script") {
         StockCatalog stock;
         std::string source;

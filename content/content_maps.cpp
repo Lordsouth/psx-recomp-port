@@ -333,7 +333,9 @@ void serve_script_bytes(struct CPUState* cpu, uint16_t id, const std::vector<uin
 
 /* getScript (a filter hook): ids 241-251 are the pool rows' (content_maps.h), always answered here. A bound row's
  * script is compiled now; an unbound row's, or one that fails, is an empty section table (getScriptSection returns 0
- * for every section), said loudly: the stock body would read DG.SCN's table past its end. */
+ * for every section), said loudly: the stock body would read DG.SCN's table past its end. A key the session knows
+ * with no value now (a pack screen with no row, a pack item that cannot bind) answers MAP_KEY_UNBOUND: only its
+ * statement compiles to nothing, a WARN line each serve (content.map.script_skipped), and the rest is served. */
 int map_get_script(struct CPUState* cpu, uint32_t) try {
     const uint16_t id = (uint16_t)cpu->gpr[4];
     const int row = row_of_script(id);
@@ -346,10 +348,16 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
         MapKeyResolver keys = content_mapscript_offline(g_stock);
         const MapKeyResolver stock = keys;
         keys.item = [&](const std::string& k) {
+            if (!k.compare(0, 6, "stock:")) return stock.item(k);
             std::string w;
-            return k.compare(0, 6, "stock:") ? content_items_bind(k, &w) : stock.item(k);
+            const int v = content_items_bind(k, &w);
+            return v < 0 && content_items_known(k) ? MAP_KEY_UNBOUND : v;
         };
-        keys.map_row = [&](const std::string& k) { return k.compare(0, 6, "stock:") ? content_map_row(k) : stock.map_row(k); };
+        keys.map_row = [&](const std::string& k) {
+            if (!k.compare(0, 6, "stock:")) return stock.map_row(k);
+            const int r = content_map_row(k);
+            return r < 0 && entry_index(k) ? MAP_KEY_UNBOUND : r;
+        };
         keys.arrival = [&](const std::string& k, const std::string& name) {
             const int r = content_map_row(k);
             const ContentEntry* t = r >= 0 ? content_map_entry(r) : nullptr;
@@ -366,6 +374,10 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
         };
         if (content_mapscript_compile(std::string(src.begin(), src.end()), "script.txt", keys, &out, &why) &&
             out.bytes.size() <= SCRIPT_MAX) {
+            for (const std::string& s : out.skipped) {
+                psx_mod_counter_add("content.map.script_skipped", 1);
+                loud("WARN: script " + std::to_string(id) + ": " + e->key + "'s " + s);
+            }
             serve_script_bytes(cpu, id, &out.bytes);
             psx_mod_counter_add("content.serve.map_script", 1);
             return 1;
