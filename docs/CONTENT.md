@@ -1291,7 +1291,8 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `say "<line>" ["<line>" ...]` | one text box of 1 to 3 lines, each at most 28 characters of `A-Z a-z 0-9` space `. , ! ? ' -` |
 | `battle` | starts the fight with the talking Digimon |
 | `fight <character> [<character> [<character>]]` | starts a fight against up to three of the screen's `[[character]]`s, by name (Characters and fights, above) |
-| `reward flag <trigger> items <key> <n>[, <key> <n>...] money <bits>` | a one-time haul: it gives every item (1 to 99 each) and the bits, then sets the stock trigger; nothing is given if the bag, an item stack or the purse cannot take it all, and the box says which. The boxes name each item as the game does. Nothing may follow it but `end` |
+| `text paid\|full\|stack\|purse "<line>" ["<line>" ["<line>"]]` | the lines of the next `reward`'s boxes in this section (1 to 3 lines each, the `say` rules): `paid` is the box after a payout (repeat it for more boxes), `full` the bag-is-full box, `stack` and `purse` the too-much-of-one-item and purse-too-full boxes. `full`, `stack` and `purse` once each; a `full` line may hold `{free}`, which prints how many free bag slots the reward needs. Without `text`, the box lines are the defaults below. A `text` with no `reward` after it in its section is refused |
+| `reward flag <trigger> items <key> <n>[, <key> <n>...] [money <bits>] [speaker]` | a one-time reward: it gives every item (1 to 99 each) and, with `money`, the bits, then sets the stock trigger; nothing is given if the bag cannot take it all (with `money`, also an item stack or the purse), and a box says which. Without `money` only the bag is checked and `text stack`, `text purse` and `{free}` are refused. Default boxes: a line per item (`Got <name> x<n>!`, then `Got <bits> bits!`), three to a box; with `money` the refusals are the glade's fixed texts, without it `Your bag is full.` / `Make room and come back.`. The boxes are the narrator's, or with `speaker` the section's talking Digimon's (not in the arrival). Nothing may follow it but `end` |
 | `warp <map key> <arrival>` | goes to that screen. For a stock key the arrival is the stock exit number (0-255); for a pack screen it is the `name` of one of that screen's `[[arrival]]` tables (any pack's), which an unknown name refuses |
 | `set flag <name>`, `clear flag <name>` | sets or clears one of the pack's flags (below) |
 | `set trigger <n>`, `clear trigger <n>` | sets or clears the game's own trigger `n` (0-799, docs/GAME.md 4.8) |
@@ -1302,6 +1303,8 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `else` | ends the `if`'s branch and starts the one that runs otherwise (optional, once) |
 | `endif` | closes the `if`; ifs nest at most 8 deep |
 | `end` | closes the section |
+
+The arrival of a script with a `fight` clears pstat 0xFA before its `end` (a section added in front if the script had no arrival), so a fled or won predefined fight does not leave the screen's next arrival one. A script whose every `fight` is skipped (no one in it stands) is served as if it had no fight.
 
 Every section ends with `end`; a section may appear once, and every `if` closes with `endif` before its section's
 `end`. Errors name the file, line and reason: an unknown item, map key or arrival name, an item named twice in one

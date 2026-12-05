@@ -3738,15 +3738,147 @@ class MapCast(unittest.TestCase):
                 f.write(script)
             code, out, err = run(CHECK_TEST, "script-unbound", tmp, "a=5", "b", "c=7")
             self.assertEqual((code, out), (0, [
-                # table: arrival at 0x10, talk 5 at 0x12, talk 6 at 0x38
-                "10 00 fe 00 10 00 05 00 12 00 06 00 38 00 ff ff"
-                " fe 00"                                                                       # arrival: END
+                # table: arrival at 0x10, talk 5 at 0x16, talk 6 at 0x3C
+                "10 00 fe 00 10 00 05 00 16 00 06 00 3c 00 ff ff"
+                " 1e 00 fa 00 fe 00"                                                           # arrival: the clear, END
                 " 27 00 67 00 01 00 1e 00 fa 01 1e 00 fb 05 1e 00 fc 07 1e 00 fd ff 66 00"     # a and c, b left out
                 " 1e 00 fa 00 4b ef 00 ff"                                                     # the clear, the warp
                 " 1e 00 fa 00 fe 00"                                                           # the clear, END
                 " fe 00",                                                                      # talk 6: END alone
                 "warp x:map/a",
                 "skip script.txt:8: fight b: none of them stands now, so this fight does nothing"]), err)
+
+
+class MapRewards(unittest.TestCase):
+    """The reward and text forms (docs/CONTENT.md, "Map scripts"): `text paid|full|stack|purse`, `reward` with and
+    without `money`, `speaker`, `{free}`, and the arrival's clear of pstat 0xFA after a `fight`. The references are the
+    generators' own functions (tools/newmap_engine.py, gen_factory.py, gen_market.py), never copied bytes."""
+    compile, bytes_of, fails = MapScript.compile, MapScript.bytes_of, MapScript.fails
+    packs, CAST, AFAC = MapCast.packs, MapCast.CAST, MapCast.AFAC
+
+    @staticmethod
+    def key(item):
+        """stock:item/<key> of an item id: the game's name, lower-cased, every other character an underscore."""
+        table = read(os.path.join(ROOT, "content", "content_stock_names.inc")).split("STOCK_ITEMS[128] = {")[1]
+        name = re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M)[item]
+        return "stock:item/" + re.sub(r"[^a-z0-9]", "_", name.lower())
+
+    @staticmethod
+    def tools():
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_factory, gen_market, newmap_engine
+        return gen_factory, gen_market, newmap_engine
+
+    def table(self, section=5, at=8):
+        return struct.pack("<HHHH", at, section, at, 0xFFFF)
+
+    def test_reward_without_money(self):
+        """The factory's boss reward: one paid box, the engine's default full box, no purse and no stack check."""
+        F, M, E = self.tools()
+        items = ", ".join("%s 1" % self.key(i) for i in F.REWARD)
+        script = ('section talk 5\ntext paid "%s" "%s"\ntext full "Your bag is full." "Make room and come back."\n'
+                  'reward flag 629 items %s\nend\n' % (*F.paid_lines(F.REWARD_NAMES[0][1]), items))
+        want = self.table() + E.reward_tail(8, F.REWARD_TRIGGER, [(i, 1) for i in F.REWARD], F.paid_lines(F.REWARD_NAMES[0][1]))
+        self.assertEqual(self.bytes_of(script), want)
+        # without `text full` the engine's own default stands
+        self.assertEqual(self.bytes_of(script.replace('text full "Your bag is full." "Make room and come back."\n', "")), want)
+
+    def test_reward_without_text_pages_the_items(self):
+        """No `text paid`: a box line per item, three to a box, as the haul's."""
+        script = "section talk 5\nreward flag 629 items %s 1, %s 2\nend\n" % (self.key(0), self.key(1))
+        F, M, E = self.tools()
+        want = self.table() + E.reward_tail(8, 629, [(0, 1), (1, 2)], ("Got sm.recovery x1!", "Got med.recovery x2!"))
+        # the compiler draws every glyph the font has: '.' is the same glyph the engine's dialog_text writes
+        self.assertEqual(self.bytes_of(script), want)
+
+    def test_haul_with_text_and_speaker(self):
+        """The market boss's haul: gen_market's items, bits, pages and its three refusal boxes, every box in the boss's
+        voice (`speaker`: the section's own id). The market's generator counted the missing kinds in pstat 91, the
+        compiler counts in 90: the nine operands of the count and the `{free}` code are the only bytes that differ."""
+        F, M, E = self.tools()
+        items = ", ".join("%s %d" % (self.key(i), n) for i, n in M.HAUL_ITEMS)
+        quote = lambda lines: " ".join('"%s"' % l for l in lines)
+        script = "section talk 5\n"
+        for page in M.EXIT_PAGES:
+            script += "text paid %s\n" % quote(page)
+        script += 'text full "Your bag is stuffed kid." "Needs {free} free slots." "Clear room. Then beat me."\n'
+        script += "text stack %s\ntext purse %s\n" % (quote(M.STACK_LINES), quote(M.PURSE_LINES))
+        script += "reward flag %d items %s money %d speaker\nend\n" % (M.RECRUIT_TRIGGER, items, M.HAUL_BITS)
+        want = E.haul_tail(8, M.RECRUIT_TRIGGER, M.HAUL_ITEMS, M.HAUL_BITS, M.EXIT_PAGES, M.FULL_LINES, M.STACK_LINES,
+                           M.PURSE_LINES, M.HAUL_SCRATCH, owner=5)
+        self.assertEqual(M.HAUL_SCRATCH, 91)
+        # offsets from the haul's start: the count's first `1E 00 pstat 00`, each kind's `1F 00 pstat 01`, the box's `04 pstat`
+        differ = [528 + 18 * k for k in range(9)] + [741]
+        want = bytearray(want)
+        for o in differ:
+            self.assertEqual(want[o], 91, o)
+            want[o] = 90
+        got = self.bytes_of(script)
+        self.assertEqual(got[:8], self.table())
+        self.assertEqual(got[8:], bytes(want))
+
+    def test_default_lines_are_the_glades(self):
+        """A reward with money and no `text` is the v1 glade haul: owner 0xFF (the glade's sha is pinned in
+        MapScript.test_glade_script_is_the_generators_boss_script)."""
+        got = self.bytes_of("section talk 5\nreward flag 630 items %s 5 money 100\nend\n" % self.key(0))
+        F, M, E = self.tools()
+        self.assertEqual(got[0:2], bytes([8, 0]))
+        self.assertIn(b"\x04\x5a", got)   # Needs <90> free slots
+
+    def test_arrival_clear(self):
+        """A script with a `fight` clears 0xFA in its arrival before `FE 00`, adding the section if the script has none;
+        a script with no fight is unchanged. (A fight none of whose characters stands compiles to nothing and counts as
+        no fight.)"""
+        def compiled(script):
+            with tempfile.TemporaryDirectory() as tmp:
+                packs = self.packs(tmp, self.CAST, script)
+                code, out, err = run(CHECK, "script", os.path.join(packs, "x", "maps", "c"), "--packs", packs)
+            self.assertEqual(code, 0, out + [err])
+            return bytes.fromhex(out[0])
+        clear = bytes.fromhex("1e00 fa00 fe00")
+        fight = bytes.fromhex("2700 6700 0100 1e00 fa01 1e00 fb05 1e00 fcff 1e00 fdff 6600 1e00 fa00 fe00")
+        # no arrival: added in front, the table's first body is past its four entries
+        self.assertEqual(compiled("section talk 5\nfight guard_a\nend\n"),
+                         struct.pack("<HHHHHH", 12, 0xFE, 12, 5, 18, 0xFFFF) + clear + fight)
+        # an arrival of its own: the clear sits before its END, after what it says
+        got = compiled('section arrival\nsay "Hi."\nend\nsection talk 5\nfight guard_a\nend\n')
+        arrival = got[struct.unpack_from("<H", got, 4)[0]:struct.unpack_from("<H", got, 8)[0]]
+        self.assertTrue(arrival.startswith(bytes([0x1B, 0xFF])) and arrival.endswith(clear), arrival.hex(" "))
+        # no fight: no clear, no added section
+        self.assertEqual(compiled("section talk 5\nsay \"a\"\nend\n")[2:6], struct.pack("<HH", 5, 8))
+        self.assertEqual(compiled("section arrival\nend\n"), bytes.fromhex("0800 fe00 0800 ffff fe00"))
+
+    def test_free_outside_full(self):
+        for text, expect in (
+                ('section arrival\nsay "Needs {free}."\nend\n', "2: {free} is only for a `text full` line"),
+                ('section talk 5\ntext stack "{free}"\nreward flag 1 items %s 1 money 5\nend\n' % self.key(0),
+                 "2: {free} is only for a `text full` line"),
+                ('section talk 5\ntext paid "{free}"\nend\n', "2: {free} is only for a `text full` line"),
+                ('section talk 5\ntext full "Needs {free}."\nreward flag 1 items %s 1\nend\n' % self.key(0),
+                 "3: `text stack`, `text purse` and {free} belong to a reward with `money`")):
+            self.fails(text, expect)
+
+    def test_text_errors(self):
+        item = self.key(0)
+        for what, text, expect in (
+                ("no reward", 'section talk 5\ntext paid "a"\nend\n',
+                 "2: `text` lines are for the `reward` after them: there is none"),
+                ("twice", 'section talk 5\ntext full "a"\ntext full "b"\nreward flag 1 items %s 1 money 5\nend\n' % item,
+                 "3: `text full` is given twice for one reward"),
+                ("kind", 'section talk 5\ntext other "a"\nend\n', None),
+                ("speaker in the arrival", "section arrival\nreward flag 1 items %s 1 speaker\nend\n" % item,
+                 "2: `speaker` needs a talk section: the arrival has no one to speak"),
+                ("stack without money", 'section talk 5\ntext stack "a"\nreward flag 1 items %s 1\nend\n' % item,
+                 "3: `text stack`, `text purse` and {free} belong to a reward with `money`")):
+            code, out, _ = self.compile(text)
+            self.assertEqual(code, 1, what)
+            if expect:
+                self.assertEqual(out, ["script.txt:" + expect], what)
+
+    def test_speaker_is_the_section_id(self):
+        got = self.bytes_of("section talk 7\ntext paid \"a\"\nreward flag 1 items %s 1 speaker\nend\n" % self.key(0))
+        self.assertIn(bytes([0x1B, 7, 0x1A, 0]), got)
+        self.assertNotIn(bytes([0x1B, 0xFF, 0x1A, 0]), got)
 
 
 class VoiceField(unittest.TestCase):

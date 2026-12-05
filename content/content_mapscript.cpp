@@ -60,6 +60,21 @@ std::string row_bytes(const std::string& s, Bytes* out) {
     return "";
 }
 
+/* One line of a `say` or `text`: row_bytes, and in a `text full` line (allow_free) the token {free}, the control code 04
+ * with the scratch pstat, which prints how many free slots a haul needs. {free} counts as 2 characters of the 28. */
+std::string line_bytes(const std::string& s, bool allow_free, Bytes* out) {
+    const size_t at = s.find("{free}");
+    if (at == std::string::npos) return row_bytes(s, out);
+    if (!allow_free) return "{free} is only for a `text full` line";
+    if (s.find("{free}", at + 6) != std::string::npos) return "{free} may appear once in a line";
+    const std::string a = s.substr(0, at), b = s.substr(at + 6);
+    if (a.size() + b.size() + 2 > 28) return "a line is at most 28 characters ({free} counts as 2)";
+    std::string w = row_bytes(a, out);
+    if (!w.empty()) return w;
+    out->push_back(0x04), out->push_back(PSTAT_SCRATCH);
+    return row_bytes(b, out);
+}
+
 /* newmap_engine.dialog_text and say: rows joined by 0D 00, the box closed by 0D 00 00 00. */
 Bytes say(int owner, const std::vector<Bytes>& rows) {
     Bytes b = {0x1B, (uint8_t)owner, 0x1A, 0};
@@ -86,19 +101,24 @@ Bytes jump_if_set(unsigned t, unsigned to) { return if_not(1, t, to); }
 
 Bytes text_row(const char* s) { Bytes b; row_bytes(s, &b); return b; }
 
-/* newmap_engine.haul_tail with the glade's own FULL, STACK and PURSE lines (the fixed v1 texts), owner 0xFF. `at` is
- * the offset of the section's win path from the script's start. Every path ends with FE 00. */
+/* The boxes a reward shows when it refuses: a line list each. Empty: the default (glade's v1 texts for a haul, the
+ * factory's FULL_LINES for a reward without money). */
+struct Refusals { std::vector<Bytes> full, stack, purse; };
+
+/* newmap_engine.haul_tail. `at` is the offset of the section's win path from the script's start. Every path ends with
+ * FE 00. Every box is `owner`'s; a box with no lines of its own shows the glade's fixed v1 text. */
 Bytes haul_tail(size_t at, unsigned trigger, const std::vector<std::pair<int, int>>& items, int bits,
-                const std::vector<std::vector<Bytes>>& paid_pages) {
-    const int owner = 0xFF;
+                const std::vector<std::vector<Bytes>>& paid_pages, const Refusals& own, int owner) {
     Bytes needs = text_row("Needs ");
     needs.push_back(0x04), needs.push_back(PSTAT_SCRATCH);
     cat(needs, text_row(" free slots."));
-    const std::vector<Bytes> full_lines = {text_row("Not enough room in the bag."), needs, text_row("Then win again.")};
-    const std::vector<Bytes> stack_lines = {text_row("An item stack is too full."), text_row("Use some up."),
-                                            text_row("Then win again.")};
-    const std::vector<Bytes> purse_lines = {text_row("Your purse is too full."), text_row("Spend some bits first."),
-                                            text_row("Then win again.")};
+    const std::vector<Bytes> full_lines = !own.full.empty() ? own.full
+        : std::vector<Bytes>{text_row("Not enough room in the bag."), needs, text_row("Then win again.")};
+    const std::vector<Bytes> stack_lines = !own.stack.empty() ? own.stack
+        : std::vector<Bytes>{text_row("An item stack is too full."), text_row("Use some up."), text_row("Then win again.")};
+    const std::vector<Bytes> purse_lines = !own.purse.empty() ? own.purse
+        : std::vector<Bytes>{text_row("Your purse is too full."), text_row("Spend some bits first."),
+                             text_row("Then win again.")};
     const size_t K = items.size();
     const size_t purse_len = 2 + 8 + 4 + 2, count_len = 4 + K * 18, pre_len = 2 + 6 * K + 4 + 2;
     const size_t give_len = 4 + jump_if_set(0, 0).size();
@@ -144,6 +164,40 @@ Bytes haul_tail(size_t at, unsigned trigger, const std::vector<std::pair<int, in
     for (const Bytes* p : {&pre, &gives, &paid, &removes, &count, &full}) cat(s, *p);
     cat(s, say(owner, stack_lines)), s.push_back(0xFE), s.push_back(0);
     cat(s, say(owner, purse_lines)), s.push_back(0xFE), s.push_back(0);
+    return s;
+}
+
+/* newmap_engine.reward_tail: a reward of items alone, all or nothing. A failed give jumps to the rollback for that
+ * position, which takes back what went in (in the order given), shows the full box and ends with the flag clear. */
+Bytes reward_tail(size_t at, unsigned trigger, const std::vector<std::pair<int, int>>& items,
+                  const std::vector<std::vector<Bytes>>& paid_pages, const Refusals& own, int owner) {
+    const std::vector<Bytes> full_lines = !own.full.empty() ? own.full
+        : std::vector<Bytes>{text_row("Your bag is full."), text_row("Make room and come back.")};
+    Bytes paid = {0x1C, 0};
+    put16(paid, trigger);
+    for (const auto& page : paid_pages) cat(paid, say(owner, page));
+    paid.push_back(0xFE), paid.push_back(0);
+    const size_t K = items.size(), give_len = 4 + jump_if_set(0, 0).size();
+    std::vector<Bytes> rollback;
+    for (size_t k = 0; k < K; ++k) {
+        Bytes r;
+        for (size_t j = 0; j < k; ++j)
+            for (uint8_t v : {(uint8_t)0x29, (uint8_t)0, (uint8_t)items[j].first, (uint8_t)items[j].second}) r.push_back(v);
+        cat(r, say(owner, full_lines));
+        r.push_back(0xFE), r.push_back(0);
+        rollback.push_back(r);
+    }
+    const size_t end = at + jump_if_set(0, 0).size() + give_len * K + paid.size() - 2;
+    Bytes s = jump_if_set(trigger, end);
+    size_t to = end + 2;
+    std::vector<size_t> starts;
+    for (const Bytes& r : rollback) starts.push_back(to), to += r.size();
+    for (size_t k = 0; k < K; ++k) {
+        for (uint8_t v : {(uint8_t)0x28, (uint8_t)0, (uint8_t)items[k].first, (uint8_t)items[k].second}) s.push_back(v);
+        cat(s, jump_if_set(0, starts[k]));
+    }
+    cat(s, paid);
+    for (const Bytes& r : rollback) cat(s, r);
     return s;
 }
 
@@ -197,6 +251,8 @@ struct Stmt {
     unsigned trigger = 0;                       /* REWARD */
     std::vector<std::pair<int, int>> items;
     int bits = 0;
+    bool money = false, speaker = false;        /* REWARD: the haul form (with money); the owner is the section's */
+    Refusals own;                               /* REWARD: `text full|stack|purse` */
     std::vector<std::vector<Bytes>> pages;
     int row = 0, exit = 0;                      /* WARP */
     unsigned op = 0, id = 0;                    /* TRIGGER: 1C or 1D and the id; IF: the cond (0 set, 1 clear), id */
@@ -216,6 +272,7 @@ std::string section_name(int id) { return id == ARRIVAL ? "arrival" : std::to_st
 bool run(const std::string& text, const std::string& file, const MapKeyResolver& keys, MapScriptOut* out, Fail* f) {
     std::vector<Section> sections;
     std::vector<Block> blocks;  /* the open ifs of the section being read */
+    struct Pending { int line = 0; Refusals r; std::vector<std::vector<Bytes>> paid; bool free = false; } pend;  /* `text` lines waiting for their reward */
     int n = 0, labels = 0;
     size_t at = 0;
     const auto fail = [&](const std::string& why) { return *f = {why, n}, false; };
@@ -262,6 +319,7 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             } else return fail("expected `section arrival` or `section talk <5-12>`");
             for (const Section& s : sections)
                 if (s.id == id) return fail("this section is also at line " + std::to_string(s.line));
+            pend = {};
             sections.push_back({id, n, {}, false});
             continue;
         }
@@ -274,6 +332,7 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
         if (k == "end") {
             if (t.size() != 1) return fail("`end` takes nothing");
             if (!blocks.empty()) return *f = {"this `if` has no `endif`", blocks.back().line}, false;
+            if (pend.line) return *f = {"`text` lines are for the `reward` after them: there is none", pend.line}, false;
             sec.closed = true;
         } else if (k == "battle") {
             if (t.size() != 1) return fail("`battle` takes nothing");
@@ -295,6 +354,25 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             if (st.skip)
                 out->skipped.push_back(at_line(file, n) + "fight " + names + ": none of them stands now, so this "
                                                           "fight does nothing");
+        } else if (k == "text") {
+            const std::string what = t.size() > 1 ? t[1].s : "";
+            if (t.size() < 3 || t.size() > 5 || (what != "paid" && what != "full" && what != "stack" && what != "purse"))
+                return fail("expected `text paid|full|stack|purse \"<line>\" [\"<line>\" [\"<line>\"]]` (1 to 3 lines)");
+            std::vector<Bytes> rows;
+            for (size_t i = 2; i < t.size(); ++i) {
+                if (!t[i].quoted) return fail("a line is written in double quotes");
+                Bytes row;
+                const std::string w = line_bytes(t[i].s, what == "full", &row);
+                if (!w.empty()) return fail(w);
+                pend.free = pend.free || t[i].s.find("{free}") != std::string::npos;
+                rows.push_back(row);
+            }
+            std::vector<Bytes>* slot = what == "full" ? &pend.r.full : what == "stack" ? &pend.r.stack : &pend.r.purse;
+            if (what == "paid") pend.paid.push_back(rows);  /* one box each; repeat for more */
+            else if (!slot->empty()) return fail("`text " + what + "` is given twice for one reward");
+            else *slot = rows;
+            if (!pend.line) pend.line = n;
+            continue;
         } else if (k == "say") {
             st.kind = Stmt::SAY;
             if (t.size() < 2) return fail("`say` needs a quoted line");
@@ -302,7 +380,7 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             for (size_t i = 1; i < t.size(); ++i) {
                 if (!t[i].quoted) return fail("a line is written in double quotes");
                 Bytes row;
-                const std::string w = row_bytes(t[i].s, &row);
+                const std::string w = line_bytes(t[i].s, false, &row);
                 if (!w.empty()) return fail(w);
                 st.rows.push_back(row);
             }
@@ -328,10 +406,10 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                 out->map_keys.push_back(t[1].s);
         } else if (k == "reward") {
             st.kind = Stmt::REWARD;
-            const char* usage = "expected `reward flag <trigger> items <key> <n>[, <key> <n>...] money <bits>`";
+            const char* usage = "expected `reward flag <trigger> items <key> <n>[, <key> <n>...] [money <bits>] [speaker]`";
             size_t i = 1;
             std::vector<std::string> item_keys;
-            if (t.size() < 8 || t[i].s != "flag" || !number(t[i + 1].s, 0, 0xFFFF, &v)) return fail(usage);
+            if (t.size() < 6 || t[i].s != "flag" || !number(t[i + 1].s, 0, 0xFFFF, &v)) return fail(usage);
             st.trigger = (unsigned)v;
             i += 2;
             if (t[i++].s != "items") return fail(usage);
@@ -352,16 +430,28 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                 if (i < t.size() && t[i].s == ",") { ++i; continue; }
                 break;
             }
-            if (i + 2 != t.size() || t[i].s != "money" || !number(t[i + 1].s, 1, 999999, &v))
-                return fail("money is 1 to 999999 bits: " + std::string(usage));
-            st.bits = (int)v;
+            if (i < t.size() && t[i].s == "money") {
+                if (i + 1 >= t.size() || !number(t[i + 1].s, 1, 999999, &v))
+                    return fail("money is 1 to 999999 bits: " + std::string(usage));
+                st.money = true, st.bits = (int)v;
+                i += 2;
+            }
+            if (i < t.size() && t[i].s == "speaker") st.speaker = true, ++i;
+            if (i != t.size()) return fail(usage);
+            if (st.speaker && sec.id == ARRIVAL) return fail("`speaker` needs a talk section: the arrival has no one to speak");
+            if (!st.money && (!pend.r.stack.empty() || !pend.r.purse.empty() || pend.free))
+                return fail("`text stack`, `text purse` and {free} belong to a reward with `money`");
+            st.own = pend.r;
+            const auto paid = pend.paid;
+            pend = {};
             if (st.skip) {  /* no paid boxes: item_name is never asked for a value it was not given */
                 sec.body.push_back(st);
                 continue;
             }
             std::vector<std::string> lines;
             for (const auto& [id, amount] : st.items) lines.push_back("Got " + keys.item_name(id) + " x" + std::to_string(amount) + "!");
-            lines.push_back("Got " + std::to_string(st.bits) + " bits!");
+            if (st.money) lines.push_back("Got " + std::to_string(st.bits) + " bits!");
+            if (!paid.empty()) st.pages = paid, lines.clear();
             for (size_t p = 0; p < lines.size(); p += 3) {
                 std::vector<Bytes> page;
                 for (size_t j = p; j < lines.size() && j < p + 3; ++j) {
@@ -438,6 +528,16 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     if (!sections.empty() && !sections.back().closed)
         return *f = {"section " + section_name(sections.back().id) + " has no end", sections.back().line}, false;
 
+    /* A `fight` that stands now leaves pstat 0xFA at 1 for the script's next arrival (a fled or won fight returns here):
+     * the arrival clears it before it ends, and the script gets an arrival section if it had none. A fight skipped (no
+     * one in it stands) never sets it, so such a script is as if it had no fight. */
+    const auto fighting = [](const Section& x) {
+        return std::any_of(x.body.begin(), x.body.end(), [](const Stmt& y) { return y.kind == Stmt::FIGHT && !y.skip; });
+    };
+    const bool any_fight = std::any_of(sections.begin(), sections.end(), fighting);
+    if (any_fight && std::none_of(sections.begin(), sections.end(), [](const Section& x) { return x.id == ARRIVAL; }))
+        sections.insert(sections.begin(), Section{ARRIVAL, 0, {Stmt{Stmt::END, 0}}, true});
+
     /* the table: u16 first-body offset, {section, offset} pairs, 0xFFFF; then the bodies in order */
     Bytes b;
     const size_t table = 2 + 4 * sections.size() + 2;
@@ -450,8 +550,7 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
         starts.push_back(table + bodies.size());
         /* After a predefined fight a win comes back here with pstat 0xFA still 1 (docs/GAME.md 6.1): in a section
          * with a `fight`, `end`, `reward` and `warp` clear it first, as the factory's talks do. */
-        const bool fa = std::any_of(s.body.begin(), s.body.end(),
-                                    [](const Stmt& x) { return x.kind == Stmt::FIGHT && !x.skip; });
+        const bool fa = s.id == ARRIVAL ? any_fight : fighting(s);
         const Bytes clear_fa = {0x1E, 0x00, 0xFA, 0x00};
         for (const Stmt& st : s.body) {
             if (st.skip) continue;
@@ -471,7 +570,11 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                     break;
                 case Stmt::REWARD:  /* the clear first: haul_tail's jumps are offsets from where it starts */
                     if (fa) cat(bodies, clear_fa);
-                    cat(bodies, haul_tail(table + bodies.size(), st.trigger, st.items, st.bits, st.pages));
+                    {
+                        const int owner = st.speaker ? s.id : 0xFF;
+                        cat(bodies, st.money ? haul_tail(table + bodies.size(), st.trigger, st.items, st.bits, st.pages, st.own, owner)
+                                             : reward_tail(table + bodies.size(), st.trigger, st.items, st.pages, st.own, owner));
+                    }
                     break;
                 case Stmt::END:  /* every path of a reward emitted has ended already */
                     if (&st == &s.body[0] || (&st - 1)->kind != Stmt::REWARD || (&st - 1)->skip) {
