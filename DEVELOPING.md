@@ -167,10 +167,10 @@ only 1.5's changes, and is read at run time by the 1.5 Digimon toggle's converte
 (under a hidden, never-ticked feature, so it never patches the played disc). Beside it,
 `licenses/` carries the SIL OFL texts for the Ark Pixel and Cubic 11 glyphs the
 patch contains, which the OFL requires to travel with them. It also carries
-`mods/preloaded/packages/dw.newmaps/1.0.0/assets/glade.map`, `glade.tfs` and `glade.dg`, the
+`mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/` (`pack.toml` and the map folder `maps/glade/`), the
 Hidden Glade: this project's own map and art (`tools/gen_newmap.py`, from
 `art/newmaps/glade.png`), with no game art or data in them, as are the Abandoned Factory's and the
-Black Market's map files (`afac*`, `bm*`, `tools/gen_factory.py`, `gen_market.py`). Those 33 files are the
+Black Market's map files (`afac*`, `bm*`, `tools/gen_factory.py`, `gen_market.py`). Those 35 files are the
 only non-manifest files allowed under `mods/preloaded/packages`; the third gate
 below fails on anything else there, on a changed hash, or on one missing.
 

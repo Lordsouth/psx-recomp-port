@@ -599,8 +599,8 @@ place (below; retired in Part 6 Phase B, 4.4).
   folder, 3.2) stays unused.
   Each script is a section table: the arrival section 0xFE (`1E 00 FA 00 FE 00`, see the fights below), one talk section
   per fighter, and on AFAC4 the boss's. The MAPHEAD sections (bind the script, pstat 0xF5 = 0, `5D 16` as FACT01, the
-  screen's LOAD_DIGIMON and SET_DIGIMON ops, end; 150 B in all, of the 180 B budget) follow the glade's section at 0x6084,
-  read from the glade's manifest. The entrance is a new exit on `GIAS09` (GAME.md 3.1). Every patch's expected bytes are read from the
+  screen's LOAD_DIGIMON and SET_DIGIMON ops, end; 150 B in all, of the 180 B budget) start at 0x6084,
+  the constant `MH_AT` in `gen_factory.py` (where the glade's section ended when it was a disc patch). The entrance is a new exit on `GIAS09` (GAME.md 3.1). Every patch's expected bytes are read from the
   disc; the generator asserts the names are new, the MMM.DAT sectors and the MAPHEAD tail are zero, the rows and their
   MAPHEAD sections are stock, the script ids lie past DG.SCN's table (table[222] its size), the host slot is free, every spawn is
   floor, every strip reachable, and each gap exactly three cells wide and the only way on. `--check` rebuilds in memory

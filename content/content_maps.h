@@ -62,7 +62,7 @@ bool content_maps_stock_hash(int row, uint32_t* out);
  *     MAP's TIMs, flags = [music] bank | 0x40 unless time_of_day | 0x80 (records are read), loading_name;
  *   - its MAPHEAD section, `FB 00 <script id> <row>`, `1E 00 F5 <variant>`, `5D <font>`, one `46 <type>` per species and
  *     `47 <type> <slot> 00` per map-Digimon record of the built file (they stand as the old glade's did), `FE 00`, at
- *     MAPHEAD offset 0x6680 + 64 x the row's pool index (table entries 310-479: past the Black Market's sections at
+ *     MAPHEAD offset 0x6680 + 64 x the row's pool index (table entries 310-485: past the Black Market's sections at
  *     entries 256-304, never read by getScript, docs/GAME.md 4.1), and row's entry in MAPHEAD's section table
  *     repointed there. Script id 241 + (row - 239) for rows 239-246, 249 + (row - 250) for 250-252.
  *

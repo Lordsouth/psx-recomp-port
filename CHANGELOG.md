@@ -19,6 +19,15 @@ names Native Forest by the entrance, as before, and loads with the glade on or o
 on puts you back in the glade where you stood while it is ticked. Glade save states from before this change (save
 states made with Hidden Glade ticked) are refused, because the glade's mod settings changed.
 
+**New: content packs can add maps (the first step).** A pack's `maps/<name>/` folder (a built `screen.map` and
+`screen.tfs`, a `map.toml` and a `script.txt`) now makes a screen the game plays: a door added to a stock screen leads
+there, its exits lead on, and a small script language gives it a line of talk, a fight, a one-time reward and warps. A
+pack screen borrows one of the map table's empty rows while the game needs it (with the Abandoned Factory and the Black
+Market on, two are free); a screen past that is a loud error, and the door or warp leading there does nothing while the
+rest of the screen plays. A memory card never names a pack screen, so it loads with the pack or without it; the content
+record beside the card keeps where you stood on one (record format 6, a new `map` line). An older port refuses a whole
+record that holds a map line. `docs/CONTENT.md` has the folder format ("Maps").
+
 **Changed: Digimon World 1.5 is retired as a game of its own.** The 1.5 mod no longer
 exists in the launcher: its Digimon live on as the **1.5 Digimon** toggle (Roster), and
 the 1.5 editions of the Hidden Glade, the Abandoned Factory, the Black Market, Expanded

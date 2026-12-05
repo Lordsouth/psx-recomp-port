@@ -229,8 +229,9 @@ packs/<pack>/maps/<name>/
 ## Phases
 
 - **A. The folder, rows, serving, entrances, saves; the glade converted.** Map keys, the `map.toml` schema, the row
-  table, file and script serving, the entrance hook (proved first), the script compiler for what the glade needs, pack
-  flags, record format 6. Done when the glade plays from `dw.glade` exactly as it did.
+  table, file and script serving, the entrance hook (proved first), the script compiler for what the glade needs,
+  record format 6 (pack flags moved to Phase B, the plan's ruling). Done when the glade plays from `dw.glade` exactly
+  as it did.
 - **B. Multi-screen areas, scripts by key, services; the factory and the market converted.** Chains of screens, casts
   and fight teams by key, pack variables in scripts, the service interface with the market's evolution service.
 - **C. Chests, pickups, giveaways and shops by key; the public tool.** The rest of the language, shops on pack screens,
