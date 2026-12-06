@@ -805,10 +805,11 @@ Phase C). The port's debug command (`content var get|set|list`) and its tests re
   Setting a 33rd name for a pack, or a 129th in all, is refused and said so; a value can always be changed. The same
   limits are checked when a save loads (a record edited by hand to hold more loads the first ones and reports the
   rest). A pack's flags take no row and do not count (they have 4,096 bits of their own, Map scripts, above); the
-  variable names its scripts use are counted when the pack loads. If a pack update renames its variables (or turns a
-  flag into something else), the old names' rows still load from a player's record and count toward the pack's 32;
-  the load-time count sees only the current names, so renaming many can make `set var` fail at run time
-  (`content.flag.write_failed`). Keep names stable.
+  variable names its scripts use are counted when the pack loads. If a pack update renames or removes a variable, or
+  a flag that a player's save has set (a chest's default flag is named after its screen folder, so renaming the folder
+  renames its chests' flags), the old name loads from the record as a variable row and counts toward the pack's 32
+  (past 32, or 128 in all, the rest are dropped with a line). The load-time count sees only the current names, so
+  renaming many can make `set var` fail at run time (`content.flag.write_failed`). Keep names stable.
 - **Saved** in the content record with the save, loaded with it, cleared by a new game. Save states and rewind carry
   them.
 - **A removed pack's variables** are not loaded (the log names them), so the next save of that slot no longer holds
