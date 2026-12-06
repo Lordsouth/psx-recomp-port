@@ -448,11 +448,16 @@ def centre_backdrop(r, spec, tag):
     return best, float(win.mean())
 
 
+def maps_only(*keep):
+    """copytree's ignore for packs/dw.test: every maps folder but `keep` left out. The others belong to other modes
+    and commit no art, so a copy of one would be refused at load, a refusal no mode expects."""
+    return lambda d, names: [n for n in names if n not in keep] if os.path.basename(d) == "maps" else []
+
+
 def pack_copy(tmp, script=None):
-    """packs/dw.test copied into tmp without maps/flags (the flags mode's), its screen's script.txt replaced by
-    `script` when given."""
+    """packs/dw.test copied into tmp with maps/screen alone, its script.txt replaced by `script` when given."""
     dest = os.path.join(tmp, "dw.test")
-    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["flags"] if os.path.basename(d) == "maps" else [])
+    shutil.copytree(TEST_PACK, dest, ignore=maps_only("screen"))
     if script is not None:
         with open(os.path.join(dest, "maps", "screen", "script.txt"), "w", newline="\n") as fh:
             fh.write(script)
@@ -1186,7 +1191,7 @@ VAR_ROWS = (ARENA + L["CONTENT_OFF_PACK_VARS"], 128, 32)       # content_saves.h
 def flags_pack(tmp):
     """packs/dw.test with maps/screen left out and its door given to maps/flags (two folders on one spot are refused)."""
     dest = os.path.join(tmp, "dw.test")
-    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen"] if os.path.basename(d) == "maps" else [])
+    shutil.copytree(TEST_PACK, dest, ignore=maps_only("flags"))
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
     with open(os.path.join(dest, "maps", "flags", "map.toml"), "a", encoding="utf-8", newline="\n") as fh:
         fh.write("\n" + good[good.index("# A door added"):good.index("# A card")])
@@ -1491,7 +1496,7 @@ def cast_pack(tmp, wide=False):
     slot 0 spawn, the cast above, CAST_SCRIPT and AFAC2's built pair. `wide`: a 6-record map and WIDE_TOML instead
     (6 conditional records, an 80 B section), no CAST_SCRIPT talks."""
     dest = os.path.join(tmp, "dw.test")
-    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen", "flags"] if os.path.basename(d) == "maps" else [])
+    shutil.copytree(TEST_PACK, dest, ignore=maps_only())
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
     d = os.path.join(dest, "maps", "cast")
     os.makedirs(d)
@@ -1697,7 +1702,7 @@ def service_pack(tmp):
     """packs/dw.test without its screens, plus maps/service: dw.test's screen's map.toml (its door on MAYO03 slot 4)
     with the arrival at AFAC2's warp slot 0 spawn, SERVICE_TOML, SERVICE_SCRIPT and AFAC2's built pair."""
     dest = os.path.join(tmp, "dw.test")
-    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen", "flags"] if os.path.basename(d) == "maps" else [])
+    shutil.copytree(TEST_PACK, dest, ignore=maps_only())
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
     d = os.path.join(dest, "maps", "service")
     os.makedirs(d)
@@ -1879,7 +1884,7 @@ def chest_pack(tmp):
     """packs/dw.test without its other screens, maps/chests given maps/screen's door, stock Tokomon on AFAC2's five
     records (their talks 5-9 end) and AFAC2's built pair."""
     dest = os.path.join(tmp, "dw.test")
-    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen", "flags"] if os.path.basename(d) == "maps" else [])
+    shutil.copytree(TEST_PACK, dest, ignore=maps_only("chests"))
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
     d = os.path.join(dest, "maps", "chests")
     with open(os.path.join(d, "map.toml"), "a", encoding="utf-8", newline="\n") as fh:
@@ -2209,8 +2214,7 @@ def ops_pack(tmp):
     """packs/dw.test with maps/ops alone, given maps/screen's door, the keeper (record 2, talk 7, stock Koromon), idle
     Tokomon on the other records (their talks end) and AFAC2's built pair."""
     dest = os.path.join(tmp, "dw.test")
-    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: [n for n in names if n != "ops"]
-                    if os.path.basename(d) == "maps" else [])
+    shutil.copytree(TEST_PACK, dest, ignore=maps_only("ops"))
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
     d = os.path.join(dest, "maps", "ops")
     with open(os.path.join(d, "map.toml"), "a", encoding="utf-8", newline="\n") as fh:
