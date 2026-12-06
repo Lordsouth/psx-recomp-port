@@ -867,9 +867,17 @@ DLL package; on 1.5 its edition `market-15` ran in its place until 1.5 was retir
     to its pinned sha; each layout art fails the gate (`MIN_LIT`, not vacuously: at least 200 eroded trace pixels); the
     circuit art equals the layout art outside the band; `floor_bundle` and the constants are the market's. The five
     pairs of payload hashes in `MOD_PAYLOADS` (`verify_setup_package.py`) are refreshed.
-  - [run 2026-12-06: IN-GAME-EVIDENCE]
-  - *Follow-up.* `gen_market` should be folded onto `newmap_circuit` (its `trace`, `circuit` and gates) after Phase B
-    merges; it is left alone here because it imports `gen_factory` at the top and Phase B is changing it.
+  - *In game* [run 2026-12-06, on the branch merged with main `b1fb8bf`, seed `hdb-world`]: `verify_newmap.py run1`
+    PASS (port 8723: the glade's TFS resident, its grid live, the pond stops the tamer 300 units short, the bush drawn
+    over the tamer, the save names the glade, the warp back), backdrop NCC 0.80-0.97 at the four camera stops;
+    `verify_factory.py walk` PASS, 75 checks (port 8726: all four screens there and back, each TFS resident and grid
+    live). The first walk (port 8724) failed from AFAC1's worker check on: after the confirm the tamer stood pinned at
+    (-2350, -2746) by the worker and every later step failed from there; the lone rerun passed, and the grids are the
+    base's bytes, so it is the wandering worker, not the art [run]. The five screens' screenshots show the traces at 1x
+    [seen]. A worktree build needs main's `generated/` (a junction is enough) and `overlay_toolchain/`: without
+    `generated/` the exe links no static game code and boot dies at frame 205 on an unknown dispatch to 0x800EE800 [run].
+  - *Follow-up.* `gen_market` should be folded onto `newmap_circuit` (its `trace`, `circuit` and gates) now that Phase B
+    has merged; it was left alone here because it imports `gen_factory` at the top and Phase B was changing it.
 - **The proof screen**, row 250 `BMHD4`: since Task 3 the route's boss chamber (above); before it, the factory's hall
   (`gen_factory.hall(None)`) as a flat guide, flags 0xC8, Gear Savanna's arrival card and FACT01's music as stand-ins,
   reached by a debug warp.
