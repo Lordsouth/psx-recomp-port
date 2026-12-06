@@ -774,7 +774,7 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
                     "names");
     /* Chests (docs/CONTENT.md, "Chests and pickups"; docs/GAME.md 4.6): spawnChest walls the 4 x 4 cells x-2..x+1,
      * z-2..z+1 round its cell and opens from the cell 4 away on its facing, so those cells must be floor and the walls
-     * must not cover an arrival's spawn, a warp cell, a record's place or another chest's opening cell. */
+     * must not cover an arrival's spawn, a warp cell, a record's place or another chest's walls or opening cell. */
     const size_t before = problems.size();
     const std::vector<MapChest> chests = map_chests(data, key);
     struct Box { int tx, tz, ox, oz; };
@@ -832,6 +832,9 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
                     for (size_t j = 0; j < boxes.size() && why.empty(); ++j)
                         if (j != i && boxes[j].ox == x && boxes[j].oz == z)
                             why = "its walls cover chest[" + std::to_string(j) + "]'s opening cell " + cell_text(x, z);
+                    for (size_t j = 0; j < i && why.empty(); ++j)  /* reported once, on the later chest */
+                        if (x >= boxes[j].tx - 2 && x <= boxes[j].tx + 1 && z >= boxes[j].tz - 2 && z <= boxes[j].tz + 1)
+                            why = "its walls cover chest[" + std::to_string(j) + "]'s walls (cell " + cell_text(x, z) + ")";
                 }
         if (why.empty() && col[b.ox + b.oz * 100])
             why = "the cell it opens from, " + cell_text(b.ox, b.oz) + ", is not floor (collision " +

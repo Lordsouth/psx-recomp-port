@@ -1320,8 +1320,8 @@ flag = "cave_gem"              # optional: the pack flag set when it is opened; 
   default) is refused with `flag`; so is a flag a script uses as a variable.
 - **Where it can stand.** The chest walls the 4 x 4 cells round its own (its cell, 2 more toward -x and +z, 1 toward +x
   and -z) and opens from the cell 4 away on its facing. Those 16 cells and that one must be floor
-  (collision 0), and the walls must not cover an arrival's spawn, a warp cell, a record's place or another chest's
-  opening cell; each is refused with the cell: `chest[0]: its walls cover arrival[0]'s spawn (cell [48, 85])`,
+  (collision 0), and the walls must not cover an arrival's spawn, a warp cell, a record's place, or another chest's
+  walls or opening cell; each is refused with the cell: `chest[0]: its walls cover arrival[0]'s spawn (cell [48, 85])`,
   `chest[0]: the cell it opens from, [50, 54], is not floor (collision 128)`. Any other facing would open from inside
   its own walls and is refused. Two chests with one name or one flag are refused.
 - **A pack item that has no value now.** The item is bound when the screen loads (the pack items section, Slots). If

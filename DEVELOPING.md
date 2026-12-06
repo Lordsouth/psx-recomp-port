@@ -190,8 +190,9 @@ loads a pack item's icon, or ITEM.TIM's own words, into the VRAM cell pack icons
 (`verify_items.py icon`). `content map test-script <key> [<token>...]` serves a loaded pack screen a hand-assembled
 script in place of its script.txt, assembled at each serve from its tokens: a hex run is bytes as written,
 `flag:<name>` the pack flag's call id (u16), `item:<key>` the item's value (u8; a pack item bound then); no tokens
-clears it. It is how a script op is tried in the game before the compiler emits it (Part 8 Phase C's chests: the
-task's step 0 probe). The option is OFF by default and must stay off in anything shipped: build the debug build with it on
+clears it; a flag the screen's pack does not have, or a hex run that is not whole bytes, is refused and nothing is
+kept. It is how a script op is tried in the game before the compiler emits it (Part 8 Phase C's chests: the task's
+step 0 probe). The option is OFF by default and must stay off in anything shipped: build the debug build with it on
 (`cmake -S . -B build-debug -DDW_TEST_HOOKS=ON`), never `build-setup` or a release. `tools/verify_setup_package.py`
 fails a package whose `.exe` or `.dll` holds the text of `move test add`, `select test`, `item give <key>` or
 `item icon <key|stock>`, or `dw_move_add_test`.

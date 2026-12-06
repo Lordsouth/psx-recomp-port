@@ -663,6 +663,16 @@ std::string content_map_unbind_character_test(const std::string& key, const std:
 std::string content_map_test_script(const std::string& key, const std::string& tokens) {
     if (!entry_index(key)) return " refused: " + key + " is not a loaded pack screen";
     if (tokens.empty()) return g_test_scripts.erase(key), " cleared";
+    std::istringstream in(tokens);  /* what the serve cannot assemble is refused now, and nothing is kept */
+    for (std::string tok; in >> tok;) {
+        if (!tok.compare(0, 5, "flag:")) {
+            if (content_call_find(g_reg->calls, pack_of(*g_pool.entries[entry_index(key) - 1]), {CallKind::Flag, tok.substr(5)}) < 0)
+                return " refused: " + tok + ": " + key + "'s pack has no such flag";
+        } else if (tok.compare(0, 5, "item:") &&
+                   (tok.size() % 2 || tok.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)) {
+            return " refused: " + tok + ": not whole hex bytes";
+        }
+    }
     g_test_scripts[key] = tokens;
     return " ok";
 }

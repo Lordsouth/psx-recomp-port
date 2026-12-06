@@ -3820,6 +3820,8 @@ class MapChests(unittest.TestCase):
              W + ": the cell it opens from, [50, 54], is not floor (collision 128)"),
             ("another chest's opening cell", self.chest("a", meat, *self.at(50, 50)) + self.chest("b", meat, *self.at(50, 55)),
              None, "x/maps/c/map.toml:chest[1]: its walls cover chest[0]'s opening cell [50, 54]"),
+            ("another chest's walls", self.chest("a", meat, *self.at(50, 50)) + self.chest("b", meat, *self.at(53, 50)),
+             None, "x/maps/c/map.toml:chest[1]: its walls cover chest[0]'s walls (cell [51, 48])"),
         ]
         for label, chests, map_bytes, want in cases:
             self.assertEqual(self.refused(chests, map_bytes=map_bytes), [want], label)

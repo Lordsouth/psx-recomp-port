@@ -1965,6 +1965,14 @@ def chest(a):
             f.enter()
             g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
             f.set_bag([])
+            bad = []
+            for t in ("flag:nosuch", "75abc"):                # the replies come back through `content slot log`
+                r.cmd("map test-script %s %s" % (CHEST_KEY, t))
+                bad.append(slot_log_line(r, r"^map test-script \S+ (?:ok|refused: %s: .*)$" % t) or "")
+            check([b.split("refused: ")[-1] for b in bad] == ["flag:nosuch: %s's pack has no such flag" % CHEST_KEY,
+                                                             "75abc: not whole hex bytes"],
+                  "the test-script verb refuses an unknown flag and a part byte (%s); the chests below show it "
+                  "kept nothing" % bad)
             v = enter("walking in")
             if not check(v is not None, "walked into the chests screen (row %s)" % v):
                 return finish(r, "chest")
@@ -1987,18 +1995,20 @@ def chest(a):
             saved = [g.d.read(drops + (x - 128) * L["CONTENT_STRIDE_DIGIMON_DATA"] + 0x21, 1) for x in held]
             for x in held:                                    # a stock Digimon's drop names each: the sweep keeps it
                 g.d.write_bytes(bytes([x]), drops + (x - 128) * L["CONTENT_STRIDE_DIGIMON_DATA"] + 0x21)
-            n0, at = counter(r, "content.map.script_skipped"), len(open(r.log, encoding="utf-8", errors="replace").read())
-            enter("walking in, every slot held")
-            line = "'s map.toml: chest gem: dw.test:item/gem has no value now, so this chest is not placed"
-            warn = [ln for ln in open(r.log, encoding="utf-8", errors="replace").read()[at:].splitlines() if line in ln]
-            c = chest_list(g)
-            check(bool(warn) and re.search(r"WARN: script \d+: " + re.escape(CHEST_KEY + line), warn[0])
-                  and counter(r, "content.map.script_skipped") > n0, "the gem cannot bind: the WARN line (%s) and "
-                  "content.map.script_skipped %d -> %d" % (warn[:1], n0, counter(r, "content.map.script_skipped")))
-            check(set(c) == {"meat"} and c["meat"]["taken"] == 0, "the rest of the arrival plays: the meat chest stands "
-                  "alone (%s), screenshot %s" % (c, r.shot("unbound")))
-            for x, b in zip(held, saved):
-                g.d.write_bytes(b, drops + (x - 128) * L["CONTENT_STRIDE_DIGIMON_DATA"] + 0x21)
+            try:
+                n0, at = counter(r, "content.map.script_skipped"), len(open(r.log, encoding="utf-8", errors="replace").read())
+                enter("walking in, every slot held")
+                line = "'s map.toml: chest gem: dw.test:item/gem has no value now, so this chest is not placed"
+                warn = [ln for ln in open(r.log, encoding="utf-8", errors="replace").read()[at:].splitlines() if line in ln]
+                c = chest_list(g)
+                check(bool(warn) and re.search(r"WARN: script \d+: " + re.escape(CHEST_KEY + line), warn[0])
+                      and counter(r, "content.map.script_skipped") > n0, "the gem cannot bind: the WARN line (%s) and "
+                      "content.map.script_skipped %d -> %d" % (warn[:1], n0, counter(r, "content.map.script_skipped")))
+                check(set(c) == {"meat"} and c["meat"]["taken"] == 0, "the rest of the arrival plays: the meat chest stands "
+                      "alone (%s), screenshot %s" % (c, r.shot("unbound")))
+            finally:                                          # the stock drops back, whatever happened
+                for x, b in zip(held, saved):
+                    g.d.write_bytes(b, drops + (x - 128) * L["CONTENT_STRIDE_DIGIMON_DATA"] + 0x21)
             g.warp(HOST)                                      # the drops put back: this load frees the pins
             check(sum(1 for x in range(128, 255) if item_row(g, x)[0]) == 0, "a map load frees the pins")
             v = enter("walking in again")
@@ -2036,8 +2046,9 @@ def chest(a):
             before = bytes(f.bag())
             v = enter("walking in after the takes")
             c = chest_list(g)
-            check(set(c) == {"meat", "gem"} and all(x["taken"] == 1 and x["tray_z"] == -160 for x in c.values()),
-                  "both chests stand open (%s)" % c)
+            check(set(c) == {"meat", "gem"} and all(x["taken"] == 1 and x["tray_z"] == -160 and x["item"] == 0
+                                                    for x in c.values()),
+                  "both chests stand open, placed with item 0 (Review Focus 2) (%s)" % c)
             t = take_chest(r, "gem")
             check(t["state"] == 2 and bytes(f.bag()) == before, "reopening the gem says empty (take state %d) and "
                   "gives nothing" % t["state"])
