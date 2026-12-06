@@ -511,9 +511,11 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
         };
         const std::vector<MapChest> chests = content_map_chests(*e);
         const std::vector<MapPickup> pickups = content_map_pickups(*e);
+        const std::vector<MapShop> shops = content_map_shops(*e);
         MapSpawns spawns;
         spawns.chests = &chests;
         spawns.pickups = &pickups;
+        spawns.shops = &shops;
         if (content_mapscript_compile(std::string(src.begin(), src.end()), "script.txt", keys, &out, &why, spawns) &&
             out.bytes.size() <= SCRIPT_MAX) {
             for (const std::string& s : out.skipped) {
@@ -572,11 +574,12 @@ void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg
         const int pack = pack_of(*e);
         offline.call = [&](const CallUse& u) { return content_call_find(reg->calls, pack, u); };
         const std::vector<MapPickup> pickups = content_map_pickups(*e);
+        const std::vector<MapShop> shops = content_map_shops(*e);
         if (!file_bytes(content_map_files(*e).script_path, &src))
             err = "script.txt cannot be read";
         else if (const std::vector<MapChest> chests = content_map_chests(*e);
                  content_mapscript_compile(std::string(src.begin(), src.end()), "", offline, &out, &err,
-                                           MapSpawns{&chests, &pickups, nullptr}))
+                                           MapSpawns{&chests, &pickups, &shops}))
             for (const std::string& k : out.map_keys)
                 if (k.compare(0, 6, "stock:")) warps.push_back(k);
         if (!err.empty()) {  /* the load compiled it: a fault here is the port's, said loudly */

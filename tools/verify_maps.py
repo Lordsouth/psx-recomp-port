@@ -109,6 +109,11 @@ Script statements (Part 8 Phase C; the glade off), screen dw.test:map/ops on AFA
                   a talk that runs `music 12`: the font plays, the TFS is served again and is resident whole after
                   the talk, after a walk that scrolls the camera and after the clock passes 16:00, whose dusk palette
                   (VRAM row 480) is the served file's; no ERROR line.
+  shop            dw.test's shop screen (AFAC2's art, the keeper on record 2): the talk's `shop stall` lists exactly
+                  its three goods in order at their prices (a stock item's own, a stock item and the pack gem at set
+                  ones), the amount box and the purchase take the set price, a short purse greys the gem; closed, every
+                  listed price word is its own again; a save state taken in the shop keeps the set prices when loaded
+                  (the same process after a close, and a new process) and they are the items' own once it closes.
 
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
@@ -2214,13 +2219,13 @@ OPS_LINES = {"buy": "Here is your meat.", "poor": "Not enough bits.", "sell": "T
              "none": "You have no meat.", "toll": "A toll of 50 bits. Bye!"}   # dw.test/maps/ops/script.txt
 
 
-def ops_pack(tmp):
-    """packs/dw.test with maps/ops alone, given maps/screen's door, the keeper (record 2, talk 7, stock Koromon), idle
-    Tokomon on the other records (their talks end) and AFAC2's built pair."""
+def ops_pack(tmp, folder="ops"):
+    """packs/dw.test with maps/<folder> (ops or shop) alone, given maps/screen's door, the keeper (record 2, talk 7, stock
+    Koromon), idle Tokomon on the other records (their talks end) and AFAC2's built pair."""
     dest = os.path.join(tmp, "dw.test")
-    shutil.copytree(TEST_PACK, dest, ignore=maps_only("ops"))
+    shutil.copytree(TEST_PACK, dest, ignore=maps_only(folder))
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
-    d = os.path.join(dest, "maps", "ops")
+    d = os.path.join(dest, "maps", folder)
     with open(os.path.join(d, "map.toml"), "a", encoding="utf-8", newline="\n") as fh:
         fh.write("\n" + good[good.index("# A door added"):good.index("# A card")]
                  + SERVICE_TOML.replace('"seller"', '"keeper"'))
@@ -2412,11 +2417,170 @@ def music(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+SHOP_KEY, SHOP_STATE = "dw.test:map/shop", 7                # the save state slot
+SHOP_ITEM_PRICE = 0x80134F7C                              # i32: the amount box's unit price (createItemMenuAmountBox)
+STOCK_ITEM_PARA = 0x801269DC                              # the stock table in guest RAM: the registry's source price
+
+
+def shop(a):
+    """dw.test's shop screen (dw.test/maps/shop: `[[shop]] stall` sells med_recovery at its own price, meat at 30 and
+    dw.test:item/gem at 250, its own 100; talk 7 is `shop stall` then a box), the keeper on record 2, the glade off:
+      - the buy list is exactly med_recovery, meat, the gem's bound value, in order (not the `found` gate's item 0), each
+        arena price word the good's price (the list's column and `content shop open`, pstat 46 = 1), and the gem's
+        amount box takes 250 (SHOP_ITEM_PRICE): bought, the purse loses the unit price and the bag holds one gem;
+      - with 200 bits the gem's row is grey (flag 0) and refused, the others not;
+      - closed (the talk's box after it plays), pstat 46 is 0 and every listed price word is its own again;
+      - a save state taken with the list open; closed, then the state loaded in the same process: the list is up, the
+        words are the set prices, a meat bought costs 30; closed, the words are their own;
+      - a new process loads the state: pstat 46 = 1, the words the set prices, the amount box takes 250; closed, every
+        word is its own again."""
+    from field_drive import MONEY
+    import verify_items as I
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": ops_pack(tmp, "shop")})
+    table = open(os.path.join(ROOT, "content", "content_stock_names.inc"), encoding="utf-8").read().split("STOCK_ITEMS[128] = {")[1]
+    names = re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M)
+    med, meat = names.index("med.recovery"), names.index("Meat")
+    r = None
+    try:
+        r = Run(a, "maps_shop", STATE)
+        g, f, check = r.g, r.f, r.check
+        purse = lambda: f.i32(MONEY)
+        word = lambda v: struct.unpack("<i", g.d.read(ARENA + L["CONTENT_OFF_ITEM_PARA"] + 32 * v + 0x14, 4))[0]
+        stock_own = lambda v: struct.unpack("<i", g.d.read(STOCK_ITEM_PARA + 32 * v + 0x14, 4))[0]
+        set_purse = lambda bits: g.d.write_bytes(struct.pack("<i", bits), MONEY)
+        listed = {}                                       # value -> (set price, own price), filled at the first list
+
+        def open_list(label):
+            g.d.write_bytes(bytes([0xFF]), I.ITEM_MENU_TYPE)
+            f.open_talk(vec, (x, 0, z), (x, z - 700))
+            ok = I.routine_until(f, lambda: I.list_open(g, 0), choose=lambda: I.pick(g, 0))
+            g.advance(20)
+            rows = I.pane(g, I.ITEM_MENU_LEFT) or []
+            print("MEASURE %s: rows %s, words %s, pstat 46 %d, shop open: %s" % (
+                label, rows, [word(t) for t, _ in rows], f.pstat(46), r.cmd("shop open").strip().replace("\n", " | ")),
+                flush=True)
+            check(ok and rows, "%s: the buy list is open (%s), screenshot %s" % (label, rows, r.shot("shop_" + label)))
+            return rows
+
+        def words_are(which, label):
+            got = {v: word(v) for v in listed}
+            want = {v: p[0 if which == "set" else 1] for v, p in listed.items()}
+            return check(got == want, "%s: every listed price word is its %s price (%s, want %s)"
+                         % (label, "set" if which == "set" else "own", got, want))
+
+        def buy(row, label):
+            """Row `row` bought once: SHOP_ITEM_PRICE as the amount box took it, and the purse's loss."""
+            m0, took = purse(), None
+            if I.pane_to(g, I.ITEM_MENU_LEFT, row):
+                I.press(g, "cross", 30)
+                if check(f.wait_for(lambda: I.box_state(g, 3) == 1, 10), "%s: the amount box is up" % label):
+                    took = f.i32(SHOP_ITEM_PRICE)
+                    I.press(g, "cross", 30)
+                    f.wait_for(lambda: purse() != m0, 10)
+            return took, m0 - purse()
+
+        def close(label):
+            I.leave_routine(f)
+            g.advance(10)
+            check(f.i32(IS_SCRIPT_PAUSED) == 1 and f.pstat(46) == 0 and not f.trigger(0x180),
+                  "%s: closed, the talk is over, pstat 46 is 0 and trigger 0x180 clear" % label)
+
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "shop")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), SHOP_KEY)
+            if not check(v in POOL and walk_in(r, "walking in", target=v), "walked into the shop screen (row %s)" % v):
+                return finish(r, "shop")
+            g.advance(20)
+            n = f.npc(2)
+            if not check(bool(n) and n["script"] == 7 and n["type"] == KOROMON,
+                         "record 2 stands as the keeper: talk 7, Koromon (%s)" % n):
+                return finish(r, "shop")
+            x, z = n["pos"][0], n["pos"][2]
+            vec = f.calibrate()
+            f.set_bag([])
+            set_purse(10000)
+
+            rows = open_list("first")
+            gem = rows[2][0] if len(rows) == 3 else None
+            check([t for t, _ in rows] == [med, meat, gem] and gem is not None and 128 <= gem <= 254
+                  and I.item_row(g, gem)[0] == I.GEM_ENTRY and all(fl == 1 for _, fl in rows),
+                  "exactly the three goods in order, no item 0: med_recovery %d, meat %d, the gem's value %s, flag 1 "
+                  "each (%s)" % (med, meat, gem, rows))
+            if gem is None:
+                return finish(r, "shop")
+            listed.update({med: (stock_own(med), stock_own(med)), meat: (30, stock_own(meat)), gem: (250, 100)})
+            check(stock_own(meat) != 30, "meat's own price (%d) is not the set 30, so the swap shows" % stock_own(meat))
+            words_are("set", "the list")
+            check(f.pstat(46) == 1, "pstat 46 holds the shop's index + 1 (%d)" % f.pstat(46))
+            took, paid = buy(2, "the gem")
+            b = f.bag()
+            check(took == 250 and paid == I.unit_price(g, gem) and (b[0], b[30]) == (gem, 1),
+                  "the gem bought: the amount box took %s (want 250), the purse lost %d (unit %d), the bag holds %s x%d"
+                  % (took, paid, I.unit_price(g, gem), b[0], b[30]))
+            close("after the purchase")
+            words_are("own", "closed")
+
+            set_purse(200)
+            rows = open_list("short")
+            check(rows == [(med, 1 if stock_own(med) <= 200 else 0), (meat, 1), (gem, 0)],
+                  "with 200 bits the gem's row is grey (flag 0), the others not (%s)" % rows)
+            I.refused_press(r, I.ITEM_MENU_LEFT, 2, lambda: (bytes(f.bag()), purse()), "the short purse")
+            close("short")
+            words_are("own", "closed again")
+
+            set_purse(10000)
+            open_list("to save")
+            words_are("set", "before the save state")
+            g.savestate("save", SHOP_STATE)
+            close("after the save state")
+            words_are("own", "closed after the save state")
+            g.savestate("load", SHOP_STATE)
+            g.advance(60)
+            check(I.list_open(g, 0) and f.pstat(46) == 1, "the state loaded in the same process: the list is up, "
+                  "pstat 46 = %d" % f.pstat(46))
+            words_are("set", "the state loaded after a close")
+            took, paid = buy(1, "a meat after the load")
+            check(took == 30 and paid == I.unit_price(g, meat), "a meat bought after the load costs the set price: the "
+                  "amount box took %s, the purse lost %d (unit %d)" % (took, paid, I.unit_price(g, meat)))
+            close("the loaded shop")
+            words_are("own", "the loaded shop closed")
+        except Exception as e:
+            check(False, "session 1: exception: %r" % (e,))
+            return finish(r, "shop")
+
+        r = next_session(r, a, "maps_shop_new_process")
+        g, f, check = r.g, r.f, r.check
+        try:
+            check(r.wait_filled(), "session 2: dw.content filled the arena")
+            g.savestate("load", SHOP_STATE)
+            g.advance(90)
+            check(f.screen() == v and I.list_open(g, 0) and f.pstat(46) == 1, "a new process loaded the state: on the "
+                  "shop screen (row %d), the list up, pstat 46 = %d" % (f.screen(), f.pstat(46)))
+            words_are("set", "a new process's loaded state")
+            took, _ = buy(2, "the gem in the new process")
+            check(took == 250, "the gem's amount box takes 250 in the new process (%s)" % took)
+            close("the new process's shop")
+            words_are("own", "the new process's shop closed")
+            errors = re.findall(r"ERROR.*", open(r.log, encoding="utf-8", errors="replace").read())
+            check(not errors, "the log has no ERROR line (%s)" % errors[:3])
+        except Exception as e:
+            check(False, "session 2: exception: %r" % (e,))
+        return finish(r, "shop")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
          "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight,
-         "chest": chest, "pickup": pickup, "ops": ops, "music": music}
+         "chest": chest, "pickup": pickup, "ops": ops, "music": music, "shop": shop}
 
 
 def main():

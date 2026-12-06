@@ -4175,6 +4175,71 @@ class MapPickups(unittest.TestCase):
                                                             "so this pickup is not placed"])
 
 
+class MapShops(unittest.TestCase):
+    """Shops on pack screens (docs/CONTENT.md, "Shops on pack screens"): [[shop]] in map.toml, and `shop <name>` in a talk
+    section, which opens the stock buy shop (CALL_ROUTINE 8) with pstat 46 holding the shop's index + 1 and trigger 0x180
+    set for the `found` gate; dw.content's shopFillBuyItemList wrap lists the shop's goods. MapChests' packs."""
+    packs, compiled, refused = MapChests.packs, MapChests.compiled, MapChests.refused
+
+    @staticmethod
+    def shop(name, goods):
+        """[[shop]] `name` with goods [(item, price or None)]."""
+        return '\n[[shop]]\nname = "%s"\ngoods = [%s]\n' % (name, ", ".join(
+            '{ item = "%s"%s }' % (k, "" if p is None else ", price = %d" % p) for k, p in goods))
+
+    TWO = None
+
+    def setUp(self):
+        self.TWO = (self.shop("front", [("stock:item/meat", None)])
+                    + self.shop("corner", [("stock:item/meat", 5), ("stock:item/sm_recovery", None)]))
+
+    def test_shop_bytes(self):
+        b = self.compiled(self.TWO, 'section talk 6\nshop corner\nend\n')
+        self.assertEqual(b.hex(" "), "08 00 06 00 08 00 ff ff"
+                         " 1b 06 1e 00 2e 02 1c 00 80 01 1d 00 03 00 1e 00 fe 06 64 08 1d 00 80 01 1e 00 2e 00 fe 00")
+
+    def test_shop_refusals(self):
+        talk = 'section talk 6\nshop corner\nend\n'
+        meat = ("stock:item/meat", None)
+        S = "x/maps/c/script.txt: line 2: "
+        W = "x/maps/c/map.toml:shop"
+        for label, shops, script, want in (
+                ("the arrival", self.TWO, 'section arrival\nshop corner\nend\n',
+                 S + "`shop` needs a talk section: the arrival has no one to speak"),
+                ("an unknown shop", self.TWO, 'section talk 6\nshop back\nend\n',
+                 S + "unknown shop back (a [[shop]] name of this screen)"),
+                ("no name", self.TWO, 'section talk 6\nshop\nend\n', S + "expected `shop <name>`"),
+                ("33 goods", self.shop("corner", [("stock:item/meat", n + 1) for n in range(33)]), talk,
+                 W + "[0].goods: at most 32 entries (has 33)"),
+                ("no goods", self.shop("corner", []), talk, W + "[0].goods: at least 1 entry"),
+                ("5 shops", "".join(self.shop("s%d" % n, [meat]) for n in range(4)) + self.shop("corner", [meat]), talk,
+                 W + ": at most 4 entries (has 5)"),
+                ("price 0", self.shop("corner", [("stock:item/meat", 0)]), talk,
+                 W + "[0].goods[0].price: 0 is out of range 1..999999"),
+                ("an unknown good", self.shop("corner", [("x:item/nope", 9)]), talk,
+                 W + "[0].goods[0].item: unknown key 'x:item/nope'"),
+                ("a name twice", self.shop("corner", [meat]) + self.shop("corner", [meat]), talk,
+                 W + "[1].name: 'corner' is also shop[0]'s name"),
+                ("an item twice", self.shop("corner", [meat, ("stock:item/meat", 7)]), talk,
+                 W + "[0].goods[1].item: 'stock:item/meat' is also goods[0]'s: one item has one price a shop")):
+            with self.subTest(label):
+                self.assertEqual(self.refused(shops, script), [want])
+        with tempfile.TemporaryDirectory() as tmp:  # four shops of 32 goods load
+            sys.path.insert(0, os.path.join(ROOT, "tools"))
+            import stock_names
+            goods = [("stock:item/%s" % n, 1 + i) for i, n in enumerate(stock_names.keys("STOCK_ITEMS")[:32])]
+            code, out, err = run(CHECK, "check", self.packs(tmp, "".join(self.shop("s%d" % n, goods) for n in range(4)),
+                                                            'section talk 6\nshop s3\nend\n'))
+        self.assertEqual((code, out), (0, []), err)
+
+    def test_the_committed_shop_screen_compiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = committed_packs(tmp)
+            code, out, err = run(CHECK, "script", os.path.join(root, "dw.test", "maps", "shop"), "--packs", root)
+        self.assertEqual(code, 0, out + [err])
+        self.assertIn(bytes.fromhex("1e002e01 1c008001 1d000300"), bytes.fromhex(out[0]))
+
+
 class MapCast(unittest.TestCase):
     """Characters by key on a pack screen (docs/CONTENT.md, "Characters and fights"): `[[character]]` in map.toml, the
     row's MAPHEAD section `content_check map-section <packs> <key>` prints (the screen bound to row 239, MAPHEAD offset

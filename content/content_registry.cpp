@@ -714,6 +714,22 @@ std::vector<MapPickup> map_pickups(const ContentValue& data, const std::string& 
     return out;
 }
 
+/* A map.toml's [[shop]] tables: each good's price 0 when none is named (the item's own). */
+std::vector<MapShop> map_shops(const ContentValue& data) {
+    std::vector<MapShop> out;
+    const ContentValue* list = get(data, "shop");
+    for (size_t i = 0; list && i < list->as_array().size(); ++i) {
+        const ContentValue& t = list->as_array()[i];
+        MapShop s{get(t, "name")->as_string().str, {}};
+        for (const ContentValue& g : get(t, "goods")->as_array()) {
+            const ContentValue* price = get(g, "price");
+            s.goods.push_back({get(g, "item")->as_string().str, price ? (int)price->as_integer() : 0});
+        }
+        out.push_back(s);
+    }
+    return out;
+}
+
 /* A map folder (docs/CONTENT.md, "Maps"): its three files beside map.toml, the built MAP and TFS within what loadMap
  * reads them into (GENERAL_BUFFER, 0x78800 B), and the rules across map.toml's fields. map.toml itself is checked. */
 constexpr uintmax_t MAP_FILE_MAX = 0x78800;
@@ -842,6 +858,22 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
         else if (q.flag.size() > 24 || !content_name_valid(q.flag))
             bad(at + ".flag", quoted(q.flag) + (get(t, "flag") ? "" : " (<folder>_<name>: map.toml names no flag)") +
                                   " is not a flag name: 1 to 24 of a-z, 0-9 and _");
+    }
+    /* Shops: one name each, and an item once a shop (its arena price word holds one price while the list is open). */
+    const std::vector<MapShop> shops = map_shops(data);
+    for (size_t i = 0; i < shops.size(); ++i) {
+        const std::string at = "shop[" + std::to_string(i) + "]";
+        for (size_t j = 0; j < i; ++j)
+            if (shops[j].name == shops[i].name)
+                bad(at + ".name", quoted(shops[i].name) + " is also shop[" + std::to_string(j) + "]'s name");
+        const auto& g = shops[i].goods;
+        for (size_t k = 0; k < g.size(); ++k)
+            for (size_t j = 0; j < k; ++j)
+                if (g[j].first == g[k].first) {
+                    bad(at + ".goods[" + std::to_string(k) + "].item", quoted(g[k].first) + " is also goods[" +
+                                                                         std::to_string(j) + "]'s: one item has one price a shop");
+                    break;
+                }
     }
     if (!shaped || problems.size() != before) return;
     const uint8_t* col = built[0].data() + shape.collision;
@@ -1273,9 +1305,11 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                     * reference stage 4 resolves, never a script.txt one */
                                    std::vector<MapPickup> pickups = content_map_pickups(e);
                                    for (MapPickup& x : pickups) x.item = "stock:item/" + (stock ? stock->items.at(0) : "x");
+                                   const std::vector<MapShop> shops = content_map_shops(e);
                                    MapSpawns spawns;
                                    spawns.chests = &chests;
                                    spawns.pickups = &pickups;
+                                   spawns.shops = &shops;
                                    const bool ok = content_mapscript_compile(src, "", keys, &compiled, &p.message, spawns);
                                    named = nullptr;
                                    /* each [[character]]'s `when` flag, after the script's own and the chests' (line 0) */
@@ -1900,6 +1934,7 @@ std::vector<MapCharacter> content_map_characters(const ContentEntry& e) {
 
 std::vector<MapChest> content_map_chests(const ContentEntry& e) { return map_chests(e.data, e.key); }
 std::vector<MapPickup> content_map_pickups(const ContentEntry& e) { return map_pickups(e.data, e.key); }
+std::vector<MapShop> content_map_shops(const ContentEntry& e) { return map_shops(e.data); }
 
 int content_map_character_sid(const ContentEntry& e, const std::string& name) {
     for (const MapCharacter& c : content_map_characters(e)) {

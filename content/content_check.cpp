@@ -698,9 +698,10 @@ int main(int argc, char** argv) {
         };
         const std::vector<MapChest> chests = own ? content_map_chests(*own) : std::vector<MapChest>{};
         const std::vector<MapPickup> pickups = own ? content_map_pickups(*own) : std::vector<MapPickup>{};
+        const std::vector<MapShop> shops = own ? content_map_shops(*own) : std::vector<MapShop>{};
         MapScriptOut out;
         std::string err;
-        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err, MapSpawns{&chests, &pickups, nullptr}))
+        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err, MapSpawns{&chests, &pickups, &shops}))
             return std::printf("%s\n", err.c_str()), 1;
         for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
         std::printf("\n");
@@ -785,9 +786,10 @@ int main(int argc, char** argv) {
         keys.call = [&](const CallUse& u) { return content_call_intern(&calls, pack, u); };
         const std::vector<MapChest> chests = own ? content_map_chests(*own) : std::vector<MapChest>{};
         const std::vector<MapPickup> pickups = own ? content_map_pickups(*own) : std::vector<MapPickup>{};
+        const std::vector<MapShop> shops = own ? content_map_shops(*own) : std::vector<MapShop>{};
         MapScriptOut out;
         std::string err;
-        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err, MapSpawns{&chests, &pickups, nullptr}))
+        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err, MapSpawns{&chests, &pickups, &shops}))
             return std::printf("%s\n", err.c_str()), 1;
         for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
         std::printf("\n");

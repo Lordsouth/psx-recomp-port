@@ -192,7 +192,8 @@ script in place of its script.txt, assembled at each serve from its tokens: a he
 `flag:<name>` the pack flag's call id (u16), `item:<key>` the item's value (u8; a pack item bound then); no tokens
 clears it; a flag the screen's pack does not have, or a hex run that is not whole bytes, is refused and nothing is
 kept. It is how a script op is tried in the game before the compiler emits it (Part 8 Phase C's chests: the task's
-step 0 probe). The option is OFF by default and must stay off in anything shipped: build the debug build with it on
+step 0 probe). `content shop open` prints pstat 46 and, with a pack screen's shop open, each good's value, its arena
+price word and the registry's own price for it (`tools/verify_maps.py shop`). The option is OFF by default and must stay off in anything shipped: build the debug build with it on
 (`cmake -S . -B build-debug -DDW_TEST_HOOKS=ON`), never `build-setup` or a release. `tools/verify_setup_package.py`
 fails a package whose `.exe` or `.dll` holds the text of `move test add`, `select test`, `item give <key>` or
 `item icon <key|stock>`, or `dw_move_add_test`.

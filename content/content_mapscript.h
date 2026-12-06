@@ -103,10 +103,15 @@ inline std::pair<int, int> content_pickup_cell(int x, int z) {
     const auto floor100 = [](int v) { return v >= 0 ? v / 100 : -((99 - v) / 100); };
     return {floor100(x - 50) + 50, 50 - floor100(z + 50)};
 }
-struct MapShop {  /* Task 6: goods are (item key, price); price 0 = the item's own */
+struct MapShop {  /* goods are (item key, price); price 0 = the item's own */
     std::string name;
     std::vector<std::pair<std::string, int>> goods;
 };
+/* `shop <name>` opens the stock buy shop (CALL_ROUTINE 8, docs/GAME.md 17.11) with SHOP_PSTAT (free and not saved,
+ * docs/GAME.md 4.7) holding the shop's index + 1 and trigger SHOP_FOUND set for openShop's `found` gate; dw.content's
+ * shopFillBuyItemList wrap lists the goods of the shop SHOP_PSTAT names (content_items.cpp). */
+constexpr int SHOP_PSTAT = 46;
+constexpr int SHOP_FOUND = 0x180;
 struct MapSpawns {  /* null members: none */
     const std::vector<MapChest>* chests = nullptr;
     const std::vector<MapPickup>* pickups = nullptr;
@@ -114,7 +119,8 @@ struct MapSpawns {  /* null members: none */
 };
 
 /* True with *out filled; else false with *err "<file>:<line>: <reason>" ("line <n>: <reason>" for an empty file name,
- * and a bare reason for a fault of the whole script). A script over 0x4000 B (MAP_SCRIPT_BUFFER) is refused. spawns:
+ * and a bare reason for a fault of the whole script). A script over 0x4000 B (MAP_SCRIPT_BUFFER) is refused. A `shop`
+ * names one of spawns.shops (none: every name is unknown). spawns:
  * the screen's chests, each a SPAWN_CHEST at the start of the arrival (one is made when the script has none), its
  * flag's id from keys.call; a chest whose item answers MAP_KEY_UNBOUND (its flag clear) is not placed and is listed in
  * out->skipped as "map.toml: chest <name>: ...". Then the pickups, each a SPAWN_ITEM: a once pickup under an IF on its

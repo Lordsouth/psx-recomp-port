@@ -454,6 +454,15 @@ constexpr ContentField MAP_PICKUP[] = {
     SC("flag", false, 1, 24, is_name, "^[a-z0-9_]{1,24}$",
        "port-defined: the pack flag set when it is picked up (once only); omitted: <folder>_<name>"),
 };
+constexpr ContentField MAP_SHOP_GOOD[] = {
+    R("item", true, "item", 0, -1, "port-defined: what it sells, an item key (stock or pack), once a shop"),
+    I("price", false, 1, 999999, "port-defined: what one costs here; omitted: the item's own price"),
+};
+constexpr ContentField MAP_SHOP[] = {
+    SC("name", true, 1, 24, is_name, "^[a-z0-9_]+$", "port-defined: what the script's `shop` calls it, unique on the "
+                                                    "screen"),
+    L(T("goods", true, MAP_SHOP_GOOD, "port-defined: its buy list, in this order"), 1, 32),
+};
 constexpr ContentField MAP[] = {
     X("name", true, 1, 20, "port-defined: the screen's name, at most 20 bytes in the game's text"),
     I("loading_name", false, 0, 69, "MapEntry.loadingName: an index into MAP_NAME_PTR's 70 stock names, the area card's "
@@ -472,6 +481,7 @@ constexpr ContentField MAP[] = {
                                    "flag"), 0, 8),
     L(T("pickup", false, MAP_PICKUP, "port-defined: items lying on the floor, placed at each arrival (the game's 11 "
                                      "field slots are shared with battle drops)"), 0, 8),
+    L(T("shop", false, MAP_SHOP, "port-defined: buy shops a talk opens with `shop <name>`"), 0, 4),
 };
 
 #ifdef CONTENT_TEST_TYPES

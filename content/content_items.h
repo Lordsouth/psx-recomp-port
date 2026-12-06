@@ -87,6 +87,15 @@ std::string content_shop_key_now();
 /* ScriptState* (0x80134FB8) and where its pstats start (smth[212], cards[33], triggers[100]: include/dw/script.h:158-164). */
 constexpr uint32_t SCRIPT_STATE_PTR = 0x80134FB8u, PSTATS = 212 + 33 + 100;
 
+/* Shops on pack screens (docs/CONTENT.md, "Shops on pack screens"): with SHOP_PSTAT k + 1 on a pool row, the
+ * shop_buy wrap lists that screen's k-th [[shop]]'s goods instead of the stock rows, binding each pack good, and sets
+ * each listed value's arena price word to the good's price (no pack rows by sold_at there: a pool row has no shop
+ * key). content_shops_restore, while SHOP_PSTAT is 0 (dw.content's VBlank, map load and save-state load), writes every
+ * goods value's price word on the screen on view back from the price the registry writes it from (a bound pack item's
+ * `price`, a stock override's, the stock table's), never from guest memory, and binds nothing; a word already right is
+ * left alone. always: whatever SHOP_PSTAT holds (the map-load sweep: no shop is open across a load). */
+void content_shops_restore(bool always = false);
+
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */
 int content_items_bind(const std::string& key, std::string* why);
 /* The pack item value v holds now, or nullptr. */
@@ -117,4 +126,7 @@ std::string content_items_give(const std::string& key, int count);
  * the (bound) pack item's icon, or ITEM.TIM's words, and left there, so a stock Giga Hand draws them (verify_items.py
  * icon's field reference). Returns " -> loaded" or " refused: <why>". */
 std::string content_items_icon_test(const std::string& what);
+/* `content shop open` (test builds): "pstat 46 <n>", and with a pack shop open " shop <name> of <screen key>" and a line
+ * a good: "<key> value <v> price <the arena word> own <the registry's source price>". */
+std::string content_shop_open_text();
 #endif

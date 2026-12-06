@@ -259,7 +259,7 @@ bool whole(const std::string& s, int32_t* v) {
 }
 
 struct Stmt {
-    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF, FIGHT, SERVICE, GIVE, CHOICE, CASE, ENDCHOICE, MUSIC } kind;
+    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF, FIGHT, SERVICE, GIVE, CHOICE, CASE, ENDCHOICE, MUSIC, SHOP } kind;
     int line;
     std::vector<Bytes> rows;                    /* SAY, CHOICE */
     std::vector<int> team;                      /* FIGHT: the characters' talk script ids */
@@ -273,7 +273,8 @@ struct Stmt {
     int row = 0, exit = 0;                      /* WARP */
     unsigned op = 0, id = 0;                    /* TRIGGER: 1C or 1D and the id; IF: the cond (0 set, 1 clear) or the
                                                    game's compare op, the trigger or item; GIVE: 28-2B, the item;
-                                                   CASE: its number; MUSIC: the font (0xFF: resetBGM) */
+                                                   CASE: its number; MUSIC: the font (0xFF: resetBGM); SHOP: the
+                                                   shop's index */
     unsigned test = 0;                          /* IF: 0 a trigger, 0x24 an item count, 0x25 money */
     int ref = -1, place = -1;                   /* IF, ELSE, CASE, ENDCHOICE: the label jumped to (CHOICE: the first
                                                    case's, one a row); ELSE, ENDIF, CASE, ENDCHOICE: the label placed */
@@ -295,6 +296,16 @@ std::string music(const std::vector<Tok>& t, Stmt* st) {
     }
     st->kind = Stmt::MUSIC, st->id = font ? (unsigned)font : 0xFF, st->bits = (int)variant;
     return "";
+}
+
+/* `shop <name>` in section `section` into *st: the index of the screen's [[shop]] of that name. Empty string on
+ * success, else why not. */
+std::string shop(const std::vector<Tok>& t, const std::vector<MapShop>* shops, int section, Stmt* st) {
+    if (t.size() != 2 || t[1].quoted) return "expected `shop <name>`";
+    if (section == ARRIVAL) return "`shop` needs a talk section: the arrival has no one to speak";
+    for (size_t i = 0; shops && i < shops->size(); ++i)
+        if ((*shops)[i].name == t[1].s) return st->kind = Stmt::SHOP, st->id = (unsigned)i, "";
+    return "unknown shop " + t[1].s + " (a [[shop]] name of this screen)";
 }
 
 struct Section {
@@ -681,6 +692,9 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
         } else if (k == "music") {
             const std::string w = music(t, &st);
             if (!w.empty()) return fail(w);
+        } else if (k == "shop") {
+            const std::string w = shop(t, spawns.shops, sec.id, &st);
+            if (!w.empty()) return fail(w);
         } else return fail("unknown statement `" + k + "`");
         keep(st);
     }
@@ -851,6 +865,13 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                         break;
                     }
                     for (int v : {0x1E, 0x00, 0xF5, st.bits, 0x5D, (int)st.id, 0x64, 0x24}) bodies.push_back((uint8_t)v);
+                    break;
+                case Stmt::SHOP:  /* the owner, SHOP_PSTAT, the `found` gate, the buy shop (trigger 3 clear) with the
+                                   * section as its keeper, CALL_ROUTINE 8; after it closes both are cleared again */
+                    for (int v : {0x1B, s.id, 0x1E, 0x00, SHOP_PSTAT, (int)st.id + 1, 0x1C, 0x00, SHOP_FOUND & 0xFF,
+                                  SHOP_FOUND >> 8, 0x1D, 0x00, 0x03, 0x00, 0x1E, 0x00, 0xFE, s.id, 0x64, 0x08, 0x1D, 0x00,
+                                  SHOP_FOUND & 0xFF, SHOP_FOUND >> 8, 0x1E, 0x00, SHOP_PSTAT, 0x00})
+                        bodies.push_back((uint8_t)v);
                     break;
                 case Stmt::CASE:
                 case Stmt::ENDCHOICE:  /* the case before ends with a jump past endchoice: nothing falls through */

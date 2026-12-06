@@ -133,6 +133,9 @@ std::vector<MapCharacter> content_map_characters(const ContentEntry& e);
 std::vector<MapChest> content_map_chests(const ContentEntry& e);
 /* Its pickups likewise: its [[pickup]] tables in order, a once pickup's flag named as a chest's. */
 std::vector<MapPickup> content_map_pickups(const ContentEntry& e);
+/* Its shops (docs/CONTENT.md, "Shops on pack screens"): its [[shop]] tables in order, a good's price 0 when map.toml
+ * names none (the item's own). */
+std::vector<MapShop> content_map_shops(const ContentEntry& e);
 /* A character's talk script id: its record's scriptId in screen.map (read now), or -1 (no such name or record). */
 int content_map_character_sid(const ContentEntry& e, const std::string& name);
 

@@ -2975,7 +2975,7 @@ filled again after every purchase. The recycle shop never calls it.
 [disc]. So the triggers at `shopFillBuyItemList` time are exactly the open shop's stock, and nothing else tells the shop
 apart: the port keys a shop by the map row (`CURRENT_SCREEN_ID`, `0x80134FFE`) and, on row 217, by story value 24
 (`*SCRIPT_STATE_PTR + 345 + 24`). `CALL_ROUTINE 8` is in DG 126, 163, 176, 177 and 209 only (every DG.SCN script and
-MAPHEAD section decoded; a raw scan for the opcode found no other) [disc]. The port's own maps have none.
+MAPHEAD section decoded; a raw scan for the opcode found no other) [disc]. A pack screen opens one with `shop <name>` (below).
 
 | Shop key | Row | Stock (item ids) | Keeper / story value |
 |---|---|---|---|
@@ -3001,6 +3001,23 @@ use healed 700; the stack stayed bound across a map load; with a stack at 99 the
 nothing; with a full bag it was listed with flag 0 and refused; leaving unbought left the value bound until the next map
 load freed it; with all 127 item slots bound the list held the 7 stock rows and a stock row still sold, the log naming
 the skipped item].
+
+**A shop on a pack screen** (Part 8 Phase C). `CALL_ROUTINE 8` works from a pool row's script as from a stock one: a
+hand-assembled talk on row 239 doing `SET_PSTAT 46 1`, `SET_TRIGGER 0x180`, `UNSET_TRIGGER 3`, `SET_PSTAT 254 <talk>`,
+`CALL_ROUTINE 8`, then unsetting 0x180 and pstat 46, opened the buy list holding item 0 alone (the `found` gate, trigger
+0x180, is item 0's list trigger), one was bought (5000 to 4900 bits, the bag (0, 1)), and the talk ended with control back,
+0x180 clear [run 2026-12-06, Task 6 Step 0 probe, port 8851]. With no stock keeper the keeper's lines are MAPHEAD section
+0x4C4's: over the list it says "Shop." [run, same]. The script statement `shop <name>` emits exactly those bytes with
+pstat 46 = the shop's index + 1; the wrap, on a pool row with pstat 46 above 0, replaces the list with the screen's
+`[[shop]]` goods in order (flag rule as above) and writes each good's set price into the arena `ITEM_PARA` price word
+(+0x14); while pstat 46 is 0 (each vblank), at every map load and at a save-state load the words go back to the
+registry's own price, never one read from guest memory [run 2026-12-06, `verify_maps.py shop`, port 8852: the list was
+med_recovery 1, meat 38, the gem 128, flag 1 each; meat's word 30 against its own 50; the gem bought took 250; at 200
+bits the gem's row was flag 0 and a confirm opened nothing; every close put the words back (500, 50, 100); a save state
+taken with the list up and loaded after a close, and in a new process, came back with the list up and the set prices,
+a meat costing 30 and the gem's amount box 250]. Selling a listed good while the list is up pays half the shop's price
+[decomp: the sale reads the same word; not run]. A pack good no item slot can take is left out with a log line, and a
+list left empty that way is guarded by the tick's itemCount 0 check (`script_common.c`) [decomp; neither run].
 
 **The merit shop** [decomp unless tagged]. DG 135 section 0x51 on row 141 calls `CALL_ROUTINE 1` (`openMeritShop`,
 `0x8010BC10`) when trigger 122 is set; the section's other branches run when trigger 116 is set (the costume talk) or

@@ -1,0 +1,8 @@
+# dw.test:map/shop's script: the keeper's talk (record 2) opens the shop, and a box after it shows the talk goes on.
+section arrival
+end
+
+section talk 7
+shop stall
+say "Come again."
+end

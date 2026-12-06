@@ -890,7 +890,9 @@ key (`a shop lists at most 128 rows; the fullest stock shop has 19`).
 stock rows. A row is a pack item whose `sold_at` names the open shop, in pack item key order.
 - **Which shop is open.** The map row says (row 131 the market manager, rows 180-203 Betamon's, row 216 the item shop),
   and on row 217 the keeper does, by the story value 24 (0 Numemon, 1 Mojyamon, 2 Mamemon, 3 Devimon). Any other row,
-  the developer menu's shop (rows 204 and 218) included, gets no pack rows. The recycle shop is not a buy list.
+  the developer menu's shop (rows 204 and 218) included, gets no pack rows. The recycle shop is not a buy list. A pack
+  screen's row (239-246, 250-252) lists the goods of its own `[[shop]]` instead, at their own prices (Maps, "Shops on
+  pack screens"), and no `sold_at` rows.
 - **The price column and the greyed rows follow the stock rule.** A row is grey, and the amount box refuses it, when its
   `price` is more than your bits, when a stack of it already holds 99, or when the bag has no free slot and no stack of
   it to grow. Buying takes `amount * price` and gives the item as a stock one is given; it writes no trigger (a stock
@@ -1049,7 +1051,8 @@ bag by the game's own rule (an existing stack grows to 99; else the first free s
 ` -> <value> in bag slot <slot>, <amount>` or ` refused: <why>`, through `content slot log`. `content item icon
 <key|stock>` loads the icon into the cell the port draws icons through (below), for the test that compares it with a
 stock item's drawing. `content shop key` prints the shop key of the current map row (and pstat 24 on row 217), or
-`none`. None of the three exists in a release.
+`none`; `content shop open` prints pstat 46 and an open pack screen shop's goods with their price words (Maps, "Shops on
+pack screens"). None of them exists in a release.
 
 **Icons.** There is no free video memory for 127 icons, so a pack icon is drawn by borrowing, for the one primitive
 that draws it, the cell and colour row of a stock icon (Giga Hand's), and putting the stock pixels back right after.
@@ -1364,6 +1367,52 @@ flag = "cave_shell"            # optional, once only: the pack flag set when it 
   now, so this pickup is not placed`). A `once` pickup already picked up is not placed at all and its item is not
   bound.
 
+### Shops on pack screens — built in Part 8 Phase C
+
+A **`[[shop]]`** is a buy list a talking Digimon opens with `shop <name>` in its talk section:
+
+```toml
+[[shop]]                       # at most 4 a screen
+name = "stall"                 # a-z, 0-9, _, once per screen: what `shop` names
+goods = [                      # 1 to 32, listed in this order; an item once a shop
+  { item = "stock:item/med_recovery" },           # at its own price
+  { item = "stock:item/meat", price = 30 },       # at 30 bits here
+  { item = "my.pack:item/gem", price = 250 },     # price 1-999999; a stock or pack item key
+]
+```
+
+```
+section talk 7
+shop stall
+say "Come again."
+end
+```
+
+- **How it plays.** `shop` opens the game's own buy shop, spoken by the section's Digimon: its greeting, Buy, Sell and
+  Quit, the bits box, the amount box. The keeper's lines are the game's for a shop with no stock keeper (MAPHEAD
+  section 0x4C4; over the list it says "Shop."). The list is the shop's goods in order, each bought as a stock item is: a row
+  is grey, and refused, when its price is more than your bits, when a stack of it holds 99, or when the bag has no free
+  slot and no stack of it to grow. When the shop closes the script goes on after `shop`. Sell sells from the bag as any
+  shop does.
+- **Prices.** A good without `price` costs the item's own (`price` in its item.toml, or a stock item's, with any
+  `[override]`). With `price`, it costs that here: the list's price column, the amount box and the purchase all charge
+  it. While a shop is open its goods are priced as the shop says everywhere in the game, so selling one of them in that
+  shop, once Buy has drawn the list, pays half the shop's price. When the shop closes every good is priced as its own
+  again, and so it is after a map load or a save state loaded with no shop open; a save state taken in the shop comes
+  back with the shop's prices, until it closes.
+- **A pack item that has no value now** (every item slot held) is left off the list, with one line in the log each time
+  the list is drawn (`shop <name> of <screen key>: <item> not listed: <why>`); the rest of the list opens. A listed pack
+  item holds its slot as a `sold_at` row does (Items, "Shops").
+- **Checked at load.** More than 4 shops, a shop with no goods or more than 32, a price outside 1-999999, an unknown
+  item key, two shops with one name, or one item twice in a shop (`shop[0].goods[1].item: 'stock:item/meat' is also
+  goods[0]'s: one item has one price a shop`) refuses the folder. So does `shop` naming no shop of the screen
+  (`unknown shop back (a [[shop]] name of this screen)`) or standing in the arrival (no one is speaking).
+- **Under the hood** `shop <name>` stores the shop's place in the list, plus 1, in pstat 46 (free and not saved), sets
+  the game's trigger 384 (the first of the stock shops' item triggers, which the game checks before it opens a shop)
+  and calls the stock shop routine; after it, both are cleared. dw.content's wrap of the list's fill then lists the
+  goods, writing each good's price into the item table, and puts the items' own prices back while pstat 46 is 0
+  (docs/GAME.md 17.11). Test builds print the state with `content shop open`.
+
 ## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B; items, money, choices and music in Phase C
 
 `maps/<name>/script.txt` is compiled when the pack loads, and a script that does not compile refuses the folder, with
@@ -1395,7 +1444,8 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `choice "<row>" "<row>" ["<row>"]` | a box of 2 or 3 rows (the `say` rules) the player picks from, spoken by the tamer; each row runs its `case`, in order |
 | `case <n>` | starts what row `n` runs (every row has one, `case 1` first, straight after `choice`); a case ends at the next `case` or `endchoice`, and never runs into the next. Triangle runs the last case |
 | `endchoice` | closes the `choice`; a choice counts as one level of the 8 an `if` may nest |
-| `music <font 0-33> [variant <0-10>]` | plays music font 1-33 (the numbers of map.toml's `[music] font`), and the next screen loaded plays its own; `variant` is as `[music] variant` (default 0): 0 a day and a night track, 1 one track, 2-10 a forced stock font and track, so the font named does not play. `music 0` stops the music, with no variant |
+| `shop <name>` | opens the screen's `[[shop]]` of that name, spoken by the section's Digimon (Shops on pack screens, above); only in a talk section. The script goes on when the shop closes |
+| `music <font 0-33> [variant <0-10>]` | plays music font 1-33 (the numbers of map.toml's `[music] font`), and the next screen loaded plays its own (one whose `[music] font` is 0 keeps this one playing); `variant` is as `[music] variant` (default 0): 0 a day and a night track, 1 one track, 2-10 a forced stock font and track, so the font named does not play. `music 0` stops the music, with no variant |
 | `else` | ends the `if`'s branch and starts the one that runs otherwise (optional, once) |
 | `endif` | closes the `if`; ifs nest at most 8 deep |
 | `end` | closes the section |
@@ -1444,7 +1494,8 @@ with no `end`, an `if` with no `endif` (its line), an `else` or `endif` with no 
 outside 1-99 or bits outside 1-999999 (0-99 and 0-999999 in an `if`), a choice of 1 or of 4 rows (a box under a speaker
 draws 3), a statement between `choice` and `case 1`, a `case` out of order or past the rows, a missing `case`, a
 `case` or `endchoice` with no `choice` (or inside an `if` still open), a choice with no `endchoice` (its line), a
-choice as the ninth level, a music font past 33 or variant past 10, and a variant on `music 0`. A `reward` ends every
+choice as the ninth level, a music font past 33 or variant past 10, a variant on `music 0`, and a `shop` in the arrival
+or naming no `[[shop]]` of the screen. A `reward` ends every
 path of its branch, so only `else`, `endif`, `case`, `endchoice` or `end` may follow it. In the game, a `warp`,
 `reward`, `give item` or `take item` naming a pack key that has no value at that moment (no free row, an item that
 cannot be bound) is skipped with a line and the rest serves (How a screen plays, above). An `if item` on such an item
@@ -1526,7 +1577,8 @@ pstat 45 and jumps to script 252, which dw.content serves (docs/INTERNALS.md 3.5
 
 ## Items and maps — planned
 
-- **Maps (later in part 8):** chests and shops by key in `map.toml`.
+- **Maps:** chests, pickups and shops by key in `map.toml` are built (Maps, "Chests and pickups" and "Shops on pack
+  screens").
 
 ## Tools — built in Part 1
 

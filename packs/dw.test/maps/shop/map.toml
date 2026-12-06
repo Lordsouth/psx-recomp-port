@@ -1,0 +1,38 @@
+# dw.test:map/shop -- the test pack's shop screen (docs/CONTENT.md, "Shops on pack screens"): one shop with a stock item
+# at its own price, a stock item at a set price and the pack's gem at a set price. Like maps/screen it holds no game
+# data and has no door of its own: tools/verify_maps.py shop copies the factory's AFAC2 pair in, gives it maps/screen's
+# door and stands the keeper on record 2 (talk 7) with idle Tokomon on the others.
+format = 1
+name = "Shop screen"
+loading_name = 0
+time_of_day = true
+
+[music]
+font = 0
+bank = 0
+variant = 0
+
+[[arrival]]
+name = "start"
+x = 0
+y = 0
+z = -3500
+facing = 2048
+
+[[exit]]
+slot = 0
+to = "stock:map/MAYO03"
+arrival = "4"
+
+[save]
+host = "stock:map/MAYO03"
+exit = 0
+spawn = { x = 1350, y = 0, z = 2350, facing = 0 }
+
+[[shop]]
+name = "stall"
+goods = [
+  { item = "stock:item/med_recovery" },
+  { item = "stock:item/meat", price = 30 },
+  { item = "dw.test:item/gem", price = 250 },
+]
