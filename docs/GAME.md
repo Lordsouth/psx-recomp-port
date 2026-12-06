@@ -3010,12 +3010,16 @@ hand-assembled talk on row 239 doing `SET_PSTAT 46 1`, `SET_TRIGGER 0x180`, `UNS
 0x4C4's: over the list it says "Shop." [run, same]. The script statement `shop <name>` emits exactly those bytes with
 pstat 46 = the shop's index + 1; the wrap, on a pool row with pstat 46 above 0, replaces the list with the screen's
 `[[shop]]` goods in order (flag rule as above) and writes each good's set price into the arena `ITEM_PARA` price word
-(+0x14); while pstat 46 is 0 (each vblank), at every map load and at a save-state load the words go back to the
-registry's own price, never one read from guest memory [run 2026-12-06, `verify_maps.py shop`, port 8852: the list was
+(+0x14); while pstat 46 is 0 the words go back to the price the registry fills the row from (a pack item's `price`, a
+stock `[override]` price, else the stock source table the fill copies), never the arena word [run 2026-12-06,
+`verify_maps.py shop`, port 8852 (session 2: 8853): the list was
 med_recovery 1, meat 38, the gem 128, flag 1 each; meat's word 30 against its own 50; the gem bought took 250; at 200
 bits the gem's row was flag 0 and a confirm opened nothing; every close put the words back (500, 50, 100); a save state
 taken with the list up and loaded after a close, and in a new process, came back with the list up and the set prices,
-a meat costing 30 and the gem's amount box 250]. Selling a listed good while the list is up pays half the shop's price
+a meat costing 30 and the gem's amount box 250]. That runs each vblank (the run's restores); it runs too at every map
+load (whatever pstat 46 holds, for the screen on view then) and at a save-state load (with pstat 46 0) [code; neither
+restore was exercised: both loads in the run had the list up, and no load crossed swapped words], and an overridden
+stock price as the source is not run either. Selling a listed good while the list is up pays half the shop's price
 [decomp: the sale reads the same word; not run]. A pack good no item slot can take is left out with a log line, and a
 list left empty that way is guarded by the tick's itemCount 0 check (`script_common.c`) [decomp; neither run].
 
