@@ -14,8 +14,8 @@ over `guide`'s output, 768 x 640) the painting must pass the Black Market's circ
 ground where the scene has ground, and the traces showing. Geometry always comes from the layout, never the art: the
 collision is the scene's, a painted rock moves no wall, and nothing can be walked behind (no foreground sprites).
 
-Every build carries three palettes (day, and dusk and night tinted from it as the glade's), so the screen is right with
-`time_of_day` true or false; the skeleton says true. A map.toml already in the out folder is kept (it is the modder's).
+Every build carries three palettes (day, and dusk and night tinted from it as the glade's), so `time_of_day = true`, the
+skeleton's, has its dusk and night colours (with false the game loads only the day palette, docs/GAME.md 3.5). A map.toml already in the out folder is kept (it is the modder's).
 """
 import argparse
 import os

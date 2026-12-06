@@ -120,7 +120,7 @@ The public map tool (Part 8 Phase C; the glade off):
                   (tools/testdata/mapmaker/layout.toml, procedural art), its skeleton map.toml given maps/screen's door
                   and its door start's exit back to MAYO03 exit 4: walking in through the door lands at the layout's
                   slot 0 spawn, the served MAP's collision and the resident TFS are the built files', and walking south
-                  onto the door's strip leads back to MAYO03 at the door's back position.
+                  onto the door's strip leads back to MAYO03 at the door's back position. The spot stands as record 0.
 
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
@@ -2658,6 +2658,11 @@ def mapmaker_mode(a):
             p = f.pos(TAMER)
             check(p is not None and (p[0], p[2]) == (sx, sz), "arrived at the layout's slot 0 spawn (%d, %d): %s"
                   % (sx, sz, p))
+            sx0, sz0, _, talk, species = lay["spots"][0]
+            n = f.npc(0)
+            check(n is not None and n["type"] == species and n["script"] == talk and n["pos"] is not None
+                  and abs(n["pos"][0] - sx0) <= 50 and abs(n["pos"][2] - sz0) <= 50,
+                  "the layout's spot stands as record 0: species %d, talk %d at (%d, %d): %s" % (species, talk, sx0, sz0, n))
             check(g.d.read(MAP_COLLISION, 10000) == built["screen.map"][-10000:],
                   "the collision grid is the built screen.map's, screenshot %s" % r.shot("mapmaker_arrival"))
             tfs = built["screen.tfs"]

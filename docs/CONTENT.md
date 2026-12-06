@@ -1437,8 +1437,9 @@ python tools/mapmaker.py guide <layout.toml> <out.png>                    the pa
   as the game will show it, cut to 255 colours.
 - **The geometry is the layout's, never the art's.** Collision comes from the floor and the props; a rock you paint
   elsewhere moves no wall. Nothing can be walked behind: a cell from which a prop would hide the tamer is wall.
-- **Day and night.** Every build carries three palettes, day and a dusk and a night tinted from it, so the screen is
-  right with `time_of_day` true or false (`map.toml`; the skeleton says true).
+- **Day and night.** Every build carries three palettes, day and a dusk and a night tinted from it, as the Hidden
+  Glade's file does, so `time_of_day = true` (the skeleton's) gets its dusk and night colours. With `false` the game
+  loads only the day palette.
 - **The traces** are laid at random on the walkable floor from `[circuit]`'s seed. The same layout gives the same
   traces, and `build` and `guide` print the layout's trace id (`traces 9709e5b152a0a31d, numpy 2.4.4`): numpy's random
   stream may change between versions, so if your painting was made over another id, paint again over a new guide.
