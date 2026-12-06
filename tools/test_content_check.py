@@ -3770,6 +3770,28 @@ class MapScriptOps(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
 
+class MapScriptMusic(unittest.TestCase):
+    """`music <font 0-33> [variant <0-10>]` (docs/CONTENT.md, "Map scripts"): pstat 0xF5, SET_BGM, then CALL_ROUTINE
+    0x24 (readMapTFS), because the font load overwrites the resident TFS (docs/GAME.md 11.1). Font 0 is `5D FF`."""
+    compile, bytes_of, fails, TABLE = MapScriptOps.compile, MapScriptOps.bytes_of, MapScriptOps.fails, MapScriptOps.TABLE
+
+    def test_music_bytes(self):
+        for line, body in (("music 12 variant 1", "1e 00 f5 01 5d 0c 64 24"),
+                           ("music 12", "1e 00 f5 00 5d 0c 64 24"),
+                           ("music 33 variant 10", "1e 00 f5 0a 5d 21 64 24"),
+                           ("music 0", "5d ff")):
+            with self.subTest(line):
+                self.assertEqual(self.bytes_of("section talk 5\n%s\nend\n" % line).hex(" "),
+                                 self.TABLE + " " + body + " fe 00")
+        usage = "expected `music <font 0-33> [variant <0-10>]`"
+        for line, expect in (("music 34", "a music font is 0 to 33 (0 stops the music)"),
+                             ("music 12 variant 11", "a music variant is 0 to 10"),
+                             ("music 0 variant 1", "`music 0` stops the music: it takes no variant"),
+                             ("music", usage), ("music 12 1", usage), ('music "12"', usage)):
+            with self.subTest(line):
+                self.fails("section talk 5\n%s\nend\n" % line, "2: " + expect)
+
+
 def E_wide(text):
     """`text` as the compiler's fullwidth glyphs (newmap_engine.dialog_text)."""
     sys.path.insert(0, os.path.join(ROOT, "tools"))

@@ -1364,7 +1364,7 @@ flag = "cave_shell"            # optional, once only: the pack flag set when it 
   now, so this pickup is not placed`). A `once` pickup already picked up is not placed at all and its item is not
   bound.
 
-## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B; items, money and choices in Phase C
+## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B; items, money, choices and music in Phase C
 
 `maps/<name>/script.txt` is compiled when the pack loads, and a script that does not compile refuses the folder, with
 the line (`content_check check` prints it; `content_check script <folder>` prints the compiled bytes as hex, then a
@@ -1395,6 +1395,7 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `choice "<row>" "<row>" ["<row>"]` | a box of 2 or 3 rows (the `say` rules) the player picks from, spoken by the tamer; each row runs its `case`, in order |
 | `case <n>` | starts what row `n` runs (every row has one, `case 1` first, straight after `choice`); a case ends at the next `case` or `endchoice`, and never runs into the next. Triangle runs the last case |
 | `endchoice` | closes the `choice`; a choice counts as one level of the 8 an `if` may nest |
+| `music <font 0-33> [variant <0-10>]` | plays music font 1-33 (the numbers of map.toml's `[music] font`), and the next screen loaded plays its own; `variant` is as `[music] variant` (default 0): 0 a day and a night track, 1 one track, 2-10 a forced stock font and track, so the font named does not play. `music 0` stops the music, with no variant |
 | `else` | ends the `if`'s branch and starts the one that runs otherwise (optional, once) |
 | `endif` | closes the `if`; ifs nest at most 8 deep |
 | `end` | closes the section |
@@ -1402,6 +1403,11 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 **`give item` on a full bag gives nothing** and sets the game's trigger 0, as the game's own scripts do (`if trigger 0`
 reads it right after). `give item` then `set flag` can therefore drop the item for good; for anything that must not be
 lost, use `reward`, which gives all or nothing. A box after a `choice` is the section's own speaker's again.
+
+**`music` reads the screen's tile file again.** The game loads a music font into the buffer that holds the screen's
+`screen.tfs`, and the tiles scrolled into view and the day, dusk and night palettes are taken from that buffer. So
+after the font the statement has the game read `screen.tfs` again (docs/GAME.md 11.1). `music 0` loads nothing and
+reads nothing.
 
 ```
 section talk 7
@@ -1437,12 +1443,13 @@ with no `end`, an `if` with no `endif` (its line), an `else` or `endif` with no 
 `if`, a trigger past 799, a name that breaks the rule below, a number that is not a 32-bit whole number, an amount
 outside 1-99 or bits outside 1-999999 (0-99 and 0-999999 in an `if`), a choice of 1 or of 4 rows (a box under a speaker
 draws 3), a statement between `choice` and `case 1`, a `case` out of order or past the rows, a missing `case`, a
-`case` or `endchoice` with no `choice` (or inside an `if` still open), a choice with no `endchoice` (its line), and a
-choice as the ninth level. A `reward` ends every path of its branch, so only `else`, `endif`, `case`, `endchoice` or
-`end` may follow it. In the game, a `warp`, `reward`, `give item` or `take item` naming a pack key that has no value at
-that moment (no free row, an item that cannot be bound) is skipped with a line and the rest serves (How a screen plays,
-above). An `if item` on such an item counts 0: only the branch that holds then is served (`== 0`, `<= n`, and `< n`
-with n > 0, run the `if` branch; `>= 1` and `> n` the `else` branch), and what the other branch holds says nothing.
+`case` or `endchoice` with no `choice` (or inside an `if` still open), a choice with no `endchoice` (its line), a
+choice as the ninth level, a music font past 33 or variant past 10, and a variant on `music 0`. A `reward` ends every
+path of its branch, so only `else`, `endif`, `case`, `endchoice` or `end` may follow it. In the game, a `warp`,
+`reward`, `give item` or `take item` naming a pack key that has no value at that moment (no free row, an item that
+cannot be bound) is skipped with a line and the rest serves (How a screen plays, above). An `if item` on such an item
+counts 0: only the branch that holds then is served (`== 0`, `<= n`, and `< n` with n > 0, run the `if` branch; `>= 1`
+and `> n` the `else` branch), and what the other branch holds says nothing.
 
 **Pack flags and variables.** A flag is named per pack, by the rule for a pack variable (Pack variables, below), and
 reads clear until a script sets it. It has a bit of its own, not a variable's row. It is saved in the content record

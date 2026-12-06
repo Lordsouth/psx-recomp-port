@@ -259,25 +259,44 @@ bool whole(const std::string& s, int32_t* v) {
 }
 
 struct Stmt {
-    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF, FIGHT, SERVICE, GIVE, CHOICE, CASE, ENDCHOICE } kind;
+    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF, FIGHT, SERVICE, GIVE, CHOICE, CASE, ENDCHOICE, MUSIC } kind;
     int line;
     std::vector<Bytes> rows;                    /* SAY, CHOICE */
     std::vector<int> team;                      /* FIGHT: the characters' talk script ids */
     unsigned trigger = 0;                       /* REWARD */
     std::vector<std::pair<int, int>> items;
-    int bits = 0;                               /* REWARD; GIVE: the amount or bits; IF item, money: the operand */
+    int bits = 0;                               /* REWARD; GIVE: the amount or bits; IF item, money: the operand;
+                                                   MUSIC: the variant */
     bool money = false, speaker = false;        /* REWARD: the haul form (with money); the owner is the section's */
     Refusals own;                               /* REWARD: `text full|stack|purse` */
     std::vector<std::vector<Bytes>> pages;
     int row = 0, exit = 0;                      /* WARP */
     unsigned op = 0, id = 0;                    /* TRIGGER: 1C or 1D and the id; IF: the cond (0 set, 1 clear) or the
                                                    game's compare op, the trigger or item; GIVE: 28-2B, the item;
-                                                   CASE: its number */
+                                                   CASE: its number; MUSIC: the font (0xFF: resetBGM) */
     unsigned test = 0;                          /* IF: 0 a trigger, 0x24 an item count, 0x25 money */
     int ref = -1, place = -1;                   /* IF, ELSE, CASE, ENDCHOICE: the label jumped to (CHOICE: the first
                                                    case's, one a row); ELSE, ENDIF, CASE, ENDCHOICE: the label placed */
     bool skip = false;                          /* names a key with no value now (MAP_KEY_UNBOUND): emits nothing */
 };
+/* `music <font 0-33> [variant <0-10>]` into *st: the font (0 stops the music: 0xFF, resetBGM) and the variant,
+ * pstat 0xF5 (docs/GAME.md 11.1). Empty string on success, else why not. */
+std::string music(const std::vector<Tok>& t, Stmt* st) {
+    const char* usage = "expected `music <font 0-33> [variant <0-10>]`";
+    long long font = 0, variant = 0;
+    if ((t.size() != 2 && t.size() != 4) || t[1].quoted || (t.size() == 4 && (t[2].s != "variant" || t[3].quoted)) ||
+        !number(t[1].s, 0, 99999, &font))
+        return usage;
+    if (font > 33) return "a music font is 0 to 33 (0 stops the music)";
+    if (t.size() == 4) {
+        if (!font) return "`music 0` stops the music: it takes no variant";
+        if (!number(t[3].s, 0, 99999, &variant)) return usage;
+        if (variant > 10) return "a music variant is 0 to 10";
+    }
+    st->kind = Stmt::MUSIC, st->id = font ? (unsigned)font : 0xFF, st->bits = (int)variant;
+    return "";
+}
+
 struct Section {
     int id; int line; std::vector<Stmt> body; bool closed = false;
     Bytes head;                     /* before the body: the spawns */
@@ -659,6 +678,9 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             st.ref = b.end;
             if (c) st.kind = Stmt::CASE, st.id = (unsigned)v, st.place = b.no + (int)v - 1, ++b.next;
             else st.kind = Stmt::ENDCHOICE, st.place = b.end, blocks.pop_back();
+        } else if (k == "music") {
+            const std::string w = music(t, &st);
+            if (!w.empty()) return fail(w);
         } else return fail("unknown statement `" + k + "`");
         keep(st);
     }
@@ -821,6 +843,14 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                     }
                     for (int v : {0x0D, 0x00, 0x00, 0x00, 0x12, 0x00, 0x16, 0x00}) bodies.push_back((uint8_t)v);
                     fix.push_back({bodies.size(), st.ref + (int)st.rows.size() - 1}), put16(bodies, 0);  /* cancel: the last case */
+                    break;
+                case Stmt::MUSIC:  /* the font load overwrites the resident TFS: 64 24 (readMapTFS) reads it again,
+                                    * or tiles scrolled in and the time-of-day palettes come from the font (docs/GAME.md 11.1) */
+                    if (st.id == 0xFF) {
+                        bodies.push_back(0x5D), bodies.push_back(0xFF);
+                        break;
+                    }
+                    for (int v : {0x1E, 0x00, 0xF5, st.bits, 0x5D, (int)st.id, 0x64, 0x24}) bodies.push_back((uint8_t)v);
                     break;
                 case Stmt::CASE:
                 case Stmt::ENDCHOICE:  /* the case before ends with a jump past endchoice: nothing falls through */

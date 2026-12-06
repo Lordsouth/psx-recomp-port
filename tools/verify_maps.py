@@ -105,6 +105,10 @@ Script statements (Part 8 Phase C; the glade off), screen dw.test:map/ops on AFA
   ops             the keeper's `choice` (buy / sell / leave), spoken by the tamer: each row gives or takes meat and
                   bits behind `if money` and `if item` as its branch says, the toll past the purse leaves 0, and a
                   Triangle press runs the last case.
+  music           dw.test's screen on the glade's pair (3 palettes: AFAC2's has 1, so its dusk is never a palette),
+                  a talk that runs `music 12`: the font plays, the TFS is served again and is resident whole after
+                  the talk, after a walk that scrolls the camera and after the clock passes 16:00, whose dusk palette
+                  (VRAM row 480) is the served file's; no ERROR line.
 
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
@@ -2324,11 +2328,95 @@ def ops(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+MUSIC_SCRIPT = 'section arrival\nend\n\nsection talk 5\nsay "Music."\nmusic 12\nend\n'
+CURRENT_SEQ_FONT, ACTIVE_BGM_FONT, MAP_CLUTS = 0x80134D96, 0x80135006, 0x80150C70   # dw_decomp config/us/symbols.txt
+
+
+def music(a):
+    """dw.test's screen (the glade's built pair) with MUSIC_SCRIPT, the glade off. The talk's `music 12` loads font 12
+    into GENERAL_BUFFER over the resident TFS, and its `64 24` reads the TFS again (docs/GAME.md 11.1):
+      - before the talk the font is not 12 (so the talk loads one) and the TFS is resident;
+      - after it the playing font is 12, the TFS was served once more and GENERAL_BUFFER holds the served file whole;
+      - after a walk the camera crossed a tile boundary and the TFS is still whole;
+      - the clock rolled 15:58 -> 16:00: the dusk palette the time-of-day code loads (VRAM row 480, from MAP_CLUTS[1])
+        is the served file's palette 1, the TFS is still whole, and the log has no ERROR line."""
+    from field_drive import CURRENT_FRAME, ACTIVE_INSTRUCTION
+    spec = glade_spec(a)
+    boss, meadow = spec["boss"]["at"], [tuple(t) for t in spec["meadow"]]
+    tfs = open(os.path.join(GLADE_MAP, "screen.tfs"), "rb").read()
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": pack_copy(tmp, MUSIC_SCRIPT)})
+    r = None
+    try:
+        r = Run(a, "maps_music", STATE)
+        g, f, check = r.g, r.f, r.check
+        fonts = lambda: (struct.unpack("<h", g.d.read(CURRENT_SEQ_FONT, 2))[0], g.d.read(ACTIVE_BGM_FONT, 1)[0])
+
+        def whole(label):
+            got = b"".join(g.d.read(GENERAL_BUFFER + o, min(0x4000, len(tfs) - o)) for o in range(0, len(tfs), 0x4000))
+            first = next((i for i in range(len(tfs)) if got[i] != tfs[i]), None)
+            return check(first is None, "%s: GENERAL_BUFFER holds the served TFS whole (%d B; first differing byte %s)"
+                         % (label, len(tfs), first))
+
+        def clut():
+            h = "".join(g.d.cmd("vram_peek", x=x, y=480, w=128, h=1)["hex"] for x in (0, 128))
+            return [int(h[i:i + 4], 16) for i in range(0, 1024, 4)]
+
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "music")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), SCREEN_KEY)
+            if not check(v in POOL and walk_in(r, "walking in", target=v), "walked into the screen (row %s)" % v):
+                return finish(r, "music")
+            g.advance(60)
+            check(fonts()[0] != 12, "before the talk the font is %d, not 12, so the talk loads one" % fonts()[0])
+            whole("before the talk")
+            vec = f.calibrate()
+            f.open_talk(vec, boss, meadow[1])
+            served = counter(r, "content.serve.map_tfs")
+            f.wait_for(lambda: g.d.read(ACTIVE_INSTRUCTION, 1)[0] == 0x1A, 10)
+            g.route("4:cross,20:none")
+            f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1 and fonts()[0] == 12, 20)
+            g.advance(30)
+            check(fonts() == (12, 12), "after the talk the playing font is 12 (CURRENT_SEQ_FONT, ACTIVE_BGM_FONT %s)"
+                  % (fonts(),))
+            check(counter(r, "content.serve.map_tfs") == served + 1, "the talk's 64 24 served the TFS again (%d -> %d)"
+                  % (served, counter(r, "content.serve.map_tfs")))
+            whole("after the talk")
+            cam0 = struct.unpack("<2h", g.d.read(CAMERA, 4))
+            for leg in (meadow[1], meadow[0]):
+                f.go(leg, lambda: f.near(*leg), limit=30, vec=vec)
+            cam1 = struct.unpack("<2h", g.d.read(CAMERA, 4))
+            check(cam0[0] // 128 != cam1[0] // 128 or cam0[1] // 128 != cam1[1] // 128,
+                  "the walk scrolled the camera across a tile boundary (%s -> %s), screenshot %s"
+                  % (cam0, cam1, r.shot("music_walked")))
+            whole("after the walk")
+            g.d.write_bytes(struct.pack("<H", 15 * 1200 + 58 * 20 + 5), CURRENT_FRAME)   # 15:58 -> 16:00, the clock's way
+            g.d.write_bytes(struct.pack("<hh", 15, 58), HOUR)
+            dusk = list(struct.unpack_from("<256H", tfs, 8 + 512))
+            check(f.wait_for(lambda: clut() == dusk, 45) and struct.unpack("<I", g.d.read(MAP_CLUTS + 4, 4))[0]
+                  == GENERAL_BUFFER + 8 + 512, "past 16:00 the dusk palette (VRAM row 480, from MAP_CLUTS[1]) is the "
+                  "served file's palette 1 (hour %s), screenshot %s" % (struct.unpack("<hh", g.d.read(HOUR, 4)),
+                                                                       r.shot("music_dusk")))
+            whole("at dusk")
+            errors = re.findall(r"ERROR.*", open(r.log, encoding="utf-8", errors="replace").read())
+            check(not errors, "the log has no ERROR line (%s)" % errors[:3])
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "music")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
          "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight,
-         "chest": chest, "pickup": pickup, "ops": ops}
+         "chest": chest, "pickup": pickup, "ops": ops, "music": music}
 
 
 def main():

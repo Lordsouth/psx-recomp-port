@@ -1838,6 +1838,24 @@ Nine VAB slots with fixed SPU addresses and RAM headers (`src/main/sound.c:22-56
   at most 27,408 B ending by 30,524 B [M].
 - `playSound(vab, value)`: on slots 0, 1 and 8, program value/16 and note value%16 + 0x3C; on slots 3-7, program 0 and note value (`src/main/sound.c:641-648`). Effects take voices 10-23 (`src/main/sound.c:567-588`). An animation's sound instruction with bank 4 means the entity's own vab (`src/main/anim.c:339-345`). An oversized VAB body silently overwrites the next bank, and SPU RAM is full by design, about 27 KB slack in pieces, with reverb at `0x7B7C0` [Horizon].
 - `SET_BGM` (op 0x5D) takes a font, 1..0x21 (`src/main/sound.c:755`). A font holds several tracks: its SEQ block is copied to `SEQ_BUFFER`, the first word / 4 is the track count, and each word is a track's offset; a track past the end plays track 0 (`src/main/sound.c:480-485`). Fonts 0x1D-0x20 play some tracks once; the rest loop forever (`src/main/sound.c:496-503`).
+- **A new font mid-map overwrites the resident TFS.** `playMusic` loads a font only when it differs from
+  `CURRENT_SEQ_FONT` (0x80134D96), and `loadMusicFont` reads its 0x27 sectors (79,872 B) of FAALL.VHB into
+  `GENERAL_BUFFER` (`src/main/sound.c:738-770`), where the TFS stays resident (2.4). `MAP_CLUTS` (0x80150C70) point
+  into that TFS (`src/main/map.c:4236-4242`), the time-of-day code loads its palettes from them (`updateTimeOfDay`,
+  `:4301-4340`; the fade, `:4545-4602`), and a camera scroll uploads tiles from it [code]. The jukebox reads the TFS
+  again after its font (`src/shop/script_menu.c:964-966`), and so does routine 0x24 (`64 24`, `readMapTFS
+  (CURRENT_SCREEN_ID)`, `src/main/script_interp.c:1820-1822`) [code]. Stock DG sections set a font mid-map with no
+  re-read (DG 73 section 0x33, DG 140's arrival), and no DG script calls routine 0x24 [disc, Phase C recon §2].
+  A pack screen on the glade's 3-palette TFS, a talk running `1E 00 F5 01 5D 0C` with the font at 1 before it
+  [run 2026-12-06, ports 8830 and 8831]:
+  - with nothing after it, `GENERAL_BUFFER` differed from the served TFS from byte 0 to the 4 KiB block at 77,824,
+    after the talk, after a walk that scrolled the camera, and at dusk. Past 16:00 all 256 entries of VRAM row 480
+    differed from the served palette 1, and the screen drew as noise;
+  - with `64 24` after it, the TFS was served once more. `GENERAL_BUFFER` equalled the served file whole (417,792 B)
+    at each of those points, and the dusk palette in VRAM row 480 was the served palette 1.
+
+  So the map scripts' `music` statement emits `64 24` after `5D <font>` (docs/CONTENT.md, "Map scripts"), and
+  `verify_maps.py music` checks it the same way [run 2026-12-06, port 8834].
 - Pstat 245, set in the opening bytes of 224 of the 239 MAPHEAD row sections on our disc, picks the track (`src/main/script_interp.c:1584-1637`), and `updateBGM` applies it every clock tick (`src/main/clock.c:171`). Mode 0: track 0 at hours 6-20, else 1. Mode 1: track 0. Modes 2-4: fonts 6, 0x0B, 0x0F, track 2. Modes 5-10: fonts 0x15, 0x1A, 0x1B, tracks 0 and 1 in turn.
 - Battle music is font 0x21: track 3 if the first enemy is type 0x73; track 0 for a predefined fight (pstat 0xFA); `ENEMY_MUSIC_MAPPING[type-0x43]` for types 0x43..0x6F; else track 1 (`src/main/btl.c:95-102`, `:360-377`). The glade's boss, type 60 in an open battle, gets track 1. Which tune each track is: not checked.
 - All 33 font slots hold data, so a new font must replace one or hook `playMusic`. Decoded `SET_BGM` reaches fonts 1-28 and battle uses 33; fonts 29-32 have no proven caller beyond `seqPlay`'s one-shot rule [inferred]. Limits: 39 sectors per chunk, `SEQ_BUFFER` 0x5800, largest stock SEQ 0x55F8 (font 0x0B, read from FAALL.VHB on our disc). SEQ loops are CC99=20, CC6 count, CC99=30 [Horizon].
