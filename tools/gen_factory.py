@@ -620,7 +620,9 @@ def built(i, circuit=True):
         % (NAMES[i], sha, np.__version__)
     qmap, path = painted, CIRCUIT_ART % (i + 1)
     if circuit and painted is not None and os.path.exists(path):
-        crgb = np.asarray(Image.open(path).convert("RGB"), np.float32)[scr.crop:scr.crop + scr.bh]
+        cart = Image.open(path).convert("RGB")
+        assert cart.size == (scr.pbw, scr.pbh), "%s must be %dx%d (the paint frame)" % (path, scr.pbw, scr.pbh)
+        crgb = np.asarray(cart, np.float32)[scr.crop:scr.crop + scr.bh]
         gates = C.gates(scr, prims, traces, crgb)
         C.check_gates(path, gates)
         outside = ~C.band(scr, prims, traces, painted)

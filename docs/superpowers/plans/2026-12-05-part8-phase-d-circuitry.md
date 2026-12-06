@@ -158,3 +158,9 @@ Pipeline per screen, at the paint frame (768x640), with the trace pixels and the
 - [ ] `docs/GAME.md`: nothing (no new game knowledge).
 - [ ] `CHANGELOG.md` Unreleased: the glade and the factory now carry circuit-board traces in their floors; gameplay unchanged.
 - [ ] Commit with exact paths. Run a final whole-branch review (subagent) and fix what it finds.
+
+## Task 2 notes (AFAC4 spike: the fallback was used)
+
+- Qwen + masked Z (seeds 1:1, 2:2, 3:3, Z from step 4) all passed the gate (trace 71.2 / 59.1 / 69.2 %, lit 19.2 / 32.1 / 31.7 %, IoU 0.87), but repainted the floor inside the band in a darker, smoother concrete (a visible sleeve round every bundle), moved traces the band then clipped, and seed 2 made the pads glow.
+- A low-frequency match of the painting to the layout (sigma 3 or 5) before compositing barely hid the sleeve and cost lit (19.2 to 15.0-17.2 %): dropped.
+- Fallback, Z alone on the guide: from step 3 (seeds 1, 2) it redesigned the traces (lit 22.8 / 27.9 %); from step 5 (seeds 1-6) the floor keeps the layout's grain and the traces stay registered: trace 75-82 %, lit 56-67 %. Picked seed 6 (trace 81.5 %, lit 66.6 %, IoU 0.869): matte cream lines, round pads; seed 3 (lit 67.0 %) left two traces as dark dotted lines. `paint_circuit.py` keeps the Qwen pass (qwen seed > 0) and takes `qwen=0` as the fallback; `SEEDS["factory"][4] = qwen 0, z 6, z_start 5`. BAND stays 4.
