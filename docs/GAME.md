@@ -642,11 +642,30 @@ camera, warp. 0x5A-0x5F sound. 0x64-0x7E routines, battle, delay, movement, spaw
 | 47 | SET_DIGIMON | 3 | species, slot, autotalk |
 | 4E, 6C | ENTITY_WALK_TO, ENTITY_MOVE_TO | 7 | id, x, z, anim or duration in frames, u8 |
 | 56, 6A | PLAY_ANIMATION, SET_AUTOTALK | 3 | `_`, id, value |
-| 74, 75 | SPAWN_ITEM, SPAWN_CHEST | 5, 11 | item, x, z; item, 4 s16, u16 trigger |
+| 74, 75 | SPAWN_ITEM, SPAWN_CHEST | 5, 11 | item, s16 cell x, s16 cell z (0-99, not world units: `spawnItem` puts it at the cell's centre, `src/main/item.c:2437-2457`); item, x, y, z, rot (s16 world units), u16 trigger |
 | 5D, 66, 67 | SET_BGM, START_BATTLE, DELAY | 1, 1, 3 | font; u8; `_`, u16 frames |
 | 64, 49 | CALL_ROUTINE, CALL_DIGIMON_ROUTINE | 1 | Two number spaces (`src/main/script_interp.c:423-520,1661-1681`) |
 
 **The purse and bag tests, as a price check uses them** (the Black Market's `service_talk`, `tools/gen_market.py`). `19 00 25 00 00 05 <s32 price> 10 00 <to> 19 00` jumps when money < price, and `19 00 24 00 <item> 05 <u16 n> 10 00 <to> 19 00` when the bag holds fewer than n of that item: the compare is the operand byte's low 3 bits (`scriptCompareValue`), money is compared unsigned and an item count is the amount in the first slot holding it (`getItemCount`, `src/main/item.c:2549-2560`; `scriptCompareMoney`, `scriptCompareItemCount`, `src/main/script_value.c:342-386`). Checking every one before taking any, then `2B 00 <s32>` and `29 00 item n`, makes the payment all or nothing [run 2026-11-21: `verify_market.py market`, `short_by_one` and `stages`].
+
+**SPAWN_CHEST** (`75 item x y z rot trigger`, 12 bytes with the op; `src/main/script_interp.c:2122-2128`). `spawnChest`
+(0x800E1870, `src/main/map_object.c:841-907`) takes the first of `CHEST_ARRAY`'s 8 entries (0x80150F00, 56 B: location
++0, tray +16, trigger u16 +48, item u8 +50, isTaken +51, the opening cell +52, +53) whose item is 0xFF; a ninth is
+dropped silently. y is ignored and the chest snaps to its cell's centre (3.10). It walls the cells x-2..x+1, z-2..z+1
+round its own (`setImpassableSquare`, `src/main/map_collision.c:161-186`) and opens from the cell 4 away on its
+rotation: 0 z+4 (toward -z), 0x400 x-4, 0x800 z-4, 0xC00 x+4; any other rotation leaves that cell inside its walls.
+`isTriggerSet(trigger)` at the spawn stands it open (isTaken 1, the tray at z -160) or closed. Every `changeMap`
+empties the array (`emptyChests` from `unloadMap`), so the arrival places the chests again on each load; all 71 stock
+chests are in arrival sections, unconditional, on triggers 650-716 [code; disc]. The take (`tamerTickTakeChest`,
+0x800AA654, `src/main/tamer.c:1497-1600`; `TAKE_CHEST_STATE` 0x80134C94): an open chest draws the "empty" line (state
+2); a closed one draws the item's name, `ITEM_NAME(item)` (state 0), and on Cross tests the room with `giveItem(item,
+0)`: no room draws the full-bag line (state 1) and the tray closes with the trigger clear; room sets the trigger, and
+the last Cross gives one [code]. A pack item and a pack flag work here: the box named the arena row's "Test Gem", the
+bag gained value 128 and the band flag read 1; the chest stood open after re-entry and reopening gave nothing [run
+2026-12-06: Task 2 step 0 probe, a hand-assembled `75` served by `content map test-script`, ports 8866 (native code
+off) and 8867 (rebuilt)]. A full bag gave take state 1, the chest closed again with its flag clear and the bag as it
+was; with a slot free the same chest gave one; an open chest's take state was 2 and gave nothing; chests placed with
+stock item 0 on a set flag stood open [run 2026-12-06: `verify_maps.py chest`, port 8874].
 
 Softlocks: a turn of exactly 2048 never finishes, so `4A` on that slot hangs (`src/main/overworld.c:1484-1546`); `ENTITY_MOVE_TO` to a
 target ahead on the positive side by less than its duration never finishes, as the delta truncates to 0 (`src/main/tamer.c:1134-1175`).
@@ -710,6 +729,18 @@ past the 100 bytes, so a script naming one is only ever served by dw.content. [r
 showed the shut line, then the open line and the third; the band ids reached the override 4 times from `isTriggerSet`
 and 3 from `setTrigger`, from no other `$ra`; the 100 trigger bytes were unchanged; the flag and variable survived a
 save state, Save Anywhere and CONTINUE, and read 0 after NEW GAME and after CONTINUE on a card with no record entry]
+
+**The take path reaches the override only through the interpreter's resume check.** Until its page has a rebuilt shard,
+the chest take calls `setTrigger` from interpreted code: jal 0x800AA94C to 0x801065C0 (why that page is interpreted is not
+measured; a patch in it would do it). `setTrigger` is compiled; its own jal to `getTriggerOffset` is a CPS call that returns to the interpreter
+with the target as its published pc. Before psxrecomp `fix/override-on-resume` (a158dd01) the interpreter took that pc
+as a plain transfer and ran the stock body: the band id 0x8000's arithmetic set bit 0 of 0x801BEFCD (in
+`GLYPH_DRAWING_AREAS`, 0x1000 past the trigger bytes) and the flag stayed 0, so the chest stood closed and full again
+after re-entry [run 2026-12-06: Task 2 step 0 probe, port 8865: `xprobe` showed the jal, RES site 3 (`XRES_EC_PC`) with
+$ra 0x801065D4, then a branch to 0x80106CA8; `content.flag.set` 0]. The interpreter now consults the override tier on
+a compiled callee's published pc as `psx_dispatch_impl` does, and the same probe set the flag with 0x801BEFCD unchanged
+[run 2026-12-06: ports 8866 (native code off) and 8867 (rebuilt shards)]. A shard caller reaches it through the
+dispatcher either way.
 
 ### 4.9 Text
 `1A 00`, then pairs of bytes, high byte first: fullwidth Shift-JIS. The US font has 79 glyphs (`src/main/font.c:1391-1401`),

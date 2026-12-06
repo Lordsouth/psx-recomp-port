@@ -177,7 +177,8 @@ below fails on anything else there, on a changed hash, or on one missing.
 
 ### Test-only debug verbs (`DW_TEST_HOOKS`)
 
-`-DDW_TEST_HOOKS=ON` compiles in debug verbs that only tests use. Today there are four.
+`-DDW_TEST_HOOKS=ON` compiles in debug verbs that only tests use. Among them (the map verbs are in
+docs/CONTENT.md, Maps):
 `content move test add <key> <name>` adds a fake technique (name and icon only, no battle data) to the Tech
 screen's move list, so its pages 2+ can be driven (`tools/verify_moves.py --mode pages`).
 `content select test <package> <feature> <0|1>` ticks a feature in the selection as the launcher does and saves
@@ -186,7 +187,11 @@ screen's move list, so its pages 2+ can be driven (`tools/verify_moves.py --mode
 `content slot log`; `tools/verify_items.py` give, release, keeper, sell, save_strip, and `tools/verify_item_effects.py`,
 which gives every item it uses this way). `content item icon <key|stock>`
 loads a pack item's icon, or ITEM.TIM's own words, into the VRAM cell pack icons are drawn through
-(`verify_items.py icon`). The option is OFF by default and must stay off in anything shipped: build the debug build with it on
+(`verify_items.py icon`). `content map test-script <key> [<token>...]` serves a loaded pack screen a hand-assembled
+script in place of its script.txt, assembled at each serve from its tokens: a hex run is bytes as written,
+`flag:<name>` the pack flag's call id (u16), `item:<key>` the item's value (u8; a pack item bound then); no tokens
+clears it. It is how a script op is tried in the game before the compiler emits it (Part 8 Phase C's chests: the
+task's step 0 probe). The option is OFF by default and must stay off in anything shipped: build the debug build with it on
 (`cmake -S . -B build-debug -DDW_TEST_HOOKS=ON`), never `build-setup` or a release. `tools/verify_setup_package.py`
 fails a package whose `.exe` or `.dll` holds the text of `move test add`, `select test`, `item give <key>` or
 `item icon <key|stock>`, or `dw_move_add_test`.

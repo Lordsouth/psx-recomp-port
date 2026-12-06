@@ -1277,6 +1277,14 @@ void slot_queue_run() {
             out += key + content_map_unbind_character_test(k, name) + "\n";
             continue;
         }
+        if (!key.compare(0, 16, "map test-script ")) {  /* "map test-script <key> [<token>...]" (test builds) */
+            std::istringstream in(key.substr(16));
+            std::string k, tokens;
+            in >> k;
+            std::getline(in >> std::ws, tokens);
+            out += "map test-script " + k + content_map_test_script(k, tokens) + "\n";
+            continue;
+        }
         if (!key.compare(0, 9, "map bind ")) {  /* the `content map bind` verb (test builds) */
             const int v = content_map_bind(key.substr(9), &why);
             out += key + (v >= 0 ? " -> " + std::to_string(v) : " refused: " + why) + "\n";
@@ -1769,6 +1777,12 @@ int content_command(const char* args, char* reply, int cap) {
                 std::snprintf(reply, (size_t)cap, "%s", content_map_rows_text().c_str());
                 return 0;
             }
+            if (what == "test-script" && !rest.empty()) {  /* `map test-script <key> [<token>...]` */
+                std::lock_guard<std::mutex> slot_lock(g_slot_mu);
+                g_slot_queue.push_back("map test-script " + rest);
+                std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
+                return 0;
+            }
             if ((what != "entrance" && what != "bind" && what != "unbind-character") || rest.empty()) {
                 std::snprintf(reply, (size_t)cap, "usage: map rows | map bind <key> | map unbind-character <key> <name> | "
                               "map entrance <host row> <slot> "
@@ -1862,7 +1876,7 @@ int content_command(const char* args, char* reply, int cap) {
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
                   "save converted"
 #ifdef DW_TEST_HOOKS
-                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map rows | map bind <key> | map unbind-character <key> <name> | map entrance ... (test builds)"
+                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map rows | map bind <key> | map unbind-character <key> <name> | map test-script <key> [<token>...] | map entrance ... (test builds)"
 #endif
                   "\n";
         }

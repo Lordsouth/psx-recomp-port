@@ -1238,7 +1238,8 @@ the repository.
 - **Test builds.** `content map rows` prints each pool row (`row <n> <key|free|reserved> refs <r>`); `content map bind
   <key>` gives a screen a row now (its result in `content slot log`); `content map unbind-character <key> <name>` stops
   that character being placed for the session (a bound screen's load section is written again at once), to see the
-  no-slot path.
+  no-slot path; `content map test-script <key> [<token>...]` serves the screen a hand-assembled script
+  instead of its script.txt (DEVELOPING.md).
 
 ### Characters and fights — built in Part 8 Phase B
 
@@ -1292,6 +1293,42 @@ The game reads pstat 0xFA as "the next fight is predefined" until something clea
 clears it before its `end`, its `reward` and every `warp` (a warp leaves the section). A flee leaves the section
 unfinished: on the field with no script running, wherever the flee landed, stock screen or pack, the port clears it
 (`content.map.stale_fa_cleared`), so the next fight is not the old one.
+
+### Chests and pickups — chests built in Part 8 Phase C
+
+A **`[[chest]]`** puts a treasure chest on the screen. It is opened once, by the pack flag it sets:
+
+```toml
+[[chest]]                      # at most 8 (the game's chest slots)
+name = "gem"                   # a-z, 0-9, _, once per screen
+item = "my.pack:item/gem"      # what it holds, an item key, stock or pack
+x = 650                        # where it stands; the game puts it at the centre of its 100-unit cell
+z = -2850
+facing = 0                     # 0, 1024, 2048 or 3072: it opens from the cell 4 away that way (0: toward -z)
+flag = "cave_gem"              # optional: the pack flag set when it is opened; default <folder>_<name>
+```
+
+- **How it plays.** The screen's arrival places every chest each time the screen loads, before the script's own
+  `section arrival` (a script with none gets one). A chest whose flag is set stands open and empty; else it stands
+  closed with its item. Opening it shows the item's name; with room in the bag it gives one and sets the flag, and with
+  a full bag the partner says so, the chest closes again and nothing changes, so it can be opened once there is room.
+- **The flag** is one of the pack's flags (Map scripts, "Pack flags and variables"): a script can test it (`if flag
+  cave_gem`) or clear it (`clear flag cave_gem`, and the chest is full again from the next visit), a `[[character]]`
+  can stand on it, and the player's record keeps it. It counts toward the pack's flags like a script's. The default
+  name is the folder's name, `_`, and the chest's, so renaming either makes a new flag (an opened chest would be full
+  again); name the flag to keep it. A name that is not 1-24 of a-z, 0-9 and `_` (a long folder name makes a long
+  default) is refused with `flag`; so is a flag a script uses as a variable.
+- **Where it can stand.** The chest walls the 4 x 4 cells round its own (its cell, 2 more toward -x and +z, 1 toward +x
+  and -z) and opens from the cell 4 away on its facing. Those 16 cells and that one must be floor
+  (collision 0), and the walls must not cover an arrival's spawn, a warp cell, a record's place or another chest's
+  opening cell; each is refused with the cell: `chest[0]: its walls cover arrival[0]'s spawn (cell [48, 85])`,
+  `chest[0]: the cell it opens from, [50, 54], is not floor (collision 128)`. Any other facing would open from inside
+  its own walls and is refused. Two chests with one name or one flag are refused.
+- **A pack item that has no value now.** The item is bound when the screen loads (the pack items section, Slots). If
+  every item slot is held then, that chest is not placed, said each time: `WARN: script <id>: <key>'s map.toml: chest
+  <name>: <item> has no value now, so this chest is not placed` (`content.map.script_skipped`); the rest of the
+  arrival plays, and the chest is back once the item can bind. An opened chest needs no value: it is placed open with
+  nothing in it and its item is not bound.
 
 ## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B
 

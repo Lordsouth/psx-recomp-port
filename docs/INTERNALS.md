@@ -1589,7 +1589,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **How they run: function overrides, not replace hooks.** Each is a `psx_mod_register_function_override` under
   `dw.content` ("dw.content:fresh" and so on), armed whenever the plan selects `dw.core`. The dispatcher and the
   interpreter's jal resolution consult it before any backend runs the body (Task 4 bullet above, "THE INVARIANT still
-  holds for replace hooks"); `tickConditions`, the only caller, calls each by jal. Each override declines, so the
+  holds for replace hooks"); `tickConditions`, the only caller, calls each by jal. (The interpreter also consults it on
+  the pc a compiled callee publishes for its own jal, which it skipped before psxrecomp a158dd01; docs/GAME.md 4.8.) Each override declines, so the
   stock body runs, unless `dw_content_ready()` (the plugin filled the arena this session: never under 1.5) and the
   debug switch `dw_evo_native_off` is clear. A residency guard on the body's first four stock words declines it over
   any other code there too (1.5's `getFreshEvolutionTarget` opens with a jump to its own chooser).

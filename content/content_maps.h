@@ -112,6 +112,10 @@ void content_maps_species(void (*add)(uint32_t, const char*, bool));
 /* `content map unbind-character <key> <name>`: that character is never placed this session; a bound row's section is
  * written again now. " -> ..." or " refused: <why>". Emulation thread. */
 std::string content_map_unbind_character_test(const std::string& key, const std::string& name);
+/* `content map test-script <key> [<token>...]`: the pack screen's script is served as these bytes until cleared (no
+ * tokens), assembled at each serve: a hex run as bytes, `flag:<name>` its pack flag's call id (u16), `item:<key>` the
+ * item's value now (u8; a pack item bound then, as the compiler's resolver does). " ok", " cleared" or " refused". */
+std::string content_map_test_script(const std::string& key, const std::string& tokens);
 #endif
 /* A bound pack screen's MAP (written as above) or TFS for this readFile path; false for any other path. */
 bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out);

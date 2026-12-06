@@ -682,6 +682,21 @@ void check_stock_item(const std::string& key, const std::vector<ContentLeaf>& le
                                     (l.field == "icon" ? "icon" : "handler")});
 }
 
+/* A map.toml's [[chest]] tables (key: its map key, whose folder name makes a chest's default flag). */
+std::vector<MapChest> map_chests(const ContentValue& data, const std::string& key) {
+    std::vector<MapChest> out;
+    const ContentValue* list = get(data, "chest");
+    const std::string folder = key.substr(key.find(":map/") + 5);
+    for (size_t i = 0; list && i < list->as_array().size(); ++i) {
+        const ContentValue& t = list->as_array()[i];
+        const ContentValue* flag = get(t, "flag");
+        const std::string name = get(t, "name")->as_string().str;
+        out.push_back({name, get(t, "item")->as_string().str, flag ? flag->as_string().str : folder + "_" + name,
+                       (int)get(t, "x")->as_integer(), (int)get(t, "z")->as_integer(), (int)get(t, "facing")->as_integer()});
+    }
+    return out;
+}
+
 /* A map folder (docs/CONTENT.md, "Maps"): its three files beside map.toml, the built MAP and TFS within what loadMap
  * reads them into (GENERAL_BUFFER, 0x78800 B), and the rules across map.toml's fields. map.toml itself is checked. */
 constexpr uintmax_t MAP_FILE_MAX = 0x78800;
@@ -712,6 +727,7 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
     /* What the game reads of them (content_map_shape): a file that is not a built MAP or TFS is never served. */
     MapShape shape;
     std::string why;
+    const bool shaped = have[0] && content_map_shape(built[0].data(), built[0].size(), &shape).empty();
     if (have[0] && !(why = content_map_shape(built[0].data(), built[0].size(), &shape)).empty())
         problems.push_back({p.folder, dir + "screen.map", "", "not a built MAP: " + why});
     else if (have[0] && have[1] &&
@@ -756,6 +772,72 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
     if (!get(data, "save") && list("entrance").empty())
         bad("save", "missing: a screen with no [[entrance]] needs a [save], the stock screen a memory card made on it "
                     "names");
+    /* Chests (docs/CONTENT.md, "Chests and pickups"; docs/GAME.md 4.6): spawnChest walls the 4 x 4 cells x-2..x+1,
+     * z-2..z+1 round its cell and opens from the cell 4 away on its facing, so those cells must be floor and the walls
+     * must not cover an arrival's spawn, a warp cell, a record's place or another chest's opening cell. */
+    const size_t before = problems.size();
+    const std::vector<MapChest> chests = map_chests(data, key);
+    struct Box { int tx, tz, ox, oz; };
+    std::vector<Box> boxes;
+    for (size_t i = 0; i < chests.size(); ++i) {
+        const MapChest& c = chests[i];
+        const std::string at = "chest[" + std::to_string(i) + "]";
+        for (size_t j = 0; j < i; ++j) {
+            if (chests[j].name == c.name) bad(at + ".name", quoted(c.name) + " is also chest[" + std::to_string(j) + "]'s name");
+            else if (chests[j].flag == c.flag)
+                bad(at + ".flag", "flag " + quoted(c.flag) + " is also chest[" + std::to_string(j) + "]'s");
+        }
+        if (c.flag.size() > 24 || !content_name_valid(c.flag))
+            bad(at + ".flag", quoted(c.flag) + (get(list("chest")[i], "flag") ? "" : " (<folder>_<name>: map.toml names no flag)") +
+                                  " is not a flag name: 1 to 24 of a-z, 0-9 and _");
+        if (c.facing % 1024)
+            bad(at + ".facing", std::to_string(c.facing) + " is not 0, 1024, 2048 or 3072: the side it opens from would be "
+                                                           "inside its own walls");
+        const int tx = c.x / 100 + 50 - (c.x < 0), tz = 50 - c.z / 100 - (c.z > 0);  /* getModelTile (GAME.md 3.10) */
+        boxes.push_back({tx, tz, tx + (c.facing == 1024 ? -4 : c.facing == 3072 ? 4 : 0),
+                         tz + (c.facing == 0 ? 4 : c.facing == 2048 ? -4 : 0)});
+    }
+    if (!shaped || problems.size() != before) return;
+    const uint8_t* col = built[0].data() + shape.collision;
+    const auto cell_of = [](long long x, long long z) { return std::make_pair((int)(x / 100 + 50 - (x < 0)), (int)(50 - z / 100 - (z > 0))); };
+    const auto cell_text = [](int x, int z) { return "[" + std::to_string(x) + ", " + std::to_string(z) + "]"; };
+    std::map<std::pair<int, int>, std::string> keep;  /* cells the walls must not cover, and whose */
+    for (size_t i = 0; i < list("arrival").size(); ++i)
+        keep.emplace(cell_of(get(list("arrival")[i], "x")->as_integer(), get(list("arrival")[i], "z")->as_integer()),
+                     "arrival[" + std::to_string(i) + "]'s spawn");
+    for (size_t i = 0; i < shape.record_at.size(); ++i) {
+        const uint32_t r = shape.record_at[i];
+        keep.emplace(cell_of((int16_t)(built[0][r + 4] | built[0][r + 5] << 8), (int16_t)(built[0][r + 8] | built[0][r + 9] << 8)),
+                     "record " + std::to_string(i) + "'s place");
+    }
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        const Box& b = boxes[i];
+        const std::string at = "chest[" + std::to_string(i) + "]";
+        if (b.tx < 2 || b.tx > 98 || b.tz < 2 || b.tz > 98 || b.ox < 0 || b.ox > 99 || b.oz < 0 || b.oz > 99) {
+            bad(at, "its cells run off the 100 x 100 grid (cell " + cell_text(b.tx, b.tz) + ")");
+            continue;
+        }
+        std::string why;
+        for (int pass = 0; pass < 2; ++pass)  /* what the walls would cover first, then floor */
+            for (int z = b.tz - 2; z <= b.tz + 1 && why.empty(); ++z)
+                for (int x = b.tx - 2; x <= b.tx + 1 && why.empty(); ++x) {
+                    const int v = col[x + z * 100];
+                    const auto k = keep.find({x, z});
+                    if (pass && v)
+                        why = "its walls would cover cell " + cell_text(x, z) + ", which is not floor (collision " +
+                              std::to_string(v) + ")";
+                    else if (pass) continue;
+                    else if (k != keep.end()) why = "its walls cover " + k->second + " (cell " + cell_text(x, z) + ")";
+                    else if (v >= 110 && v <= 119) why = "its walls cover warp cell " + cell_text(x, z);
+                    for (size_t j = 0; j < boxes.size() && why.empty(); ++j)
+                        if (j != i && boxes[j].ox == x && boxes[j].oz == z)
+                            why = "its walls cover chest[" + std::to_string(j) + "]'s opening cell " + cell_text(x, z);
+                }
+        if (why.empty() && col[b.ox + b.oz * 100])
+            why = "the cell it opens from, " + cell_text(b.ox, b.oz) + ", is not floor (collision " +
+                  std::to_string(col[b.ox + b.oz * 100]) + ")";
+        if (!why.empty()) bad(at, why);
+    }
 }
 
 /* Conflicts between folders' entrances (both named): the same host and slot, cells on the same host. Refuses every
@@ -1004,16 +1086,16 @@ void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& 
             if (e.pack != p.id || std::strcmp(e.type->type, "map")) continue;
             auto mine = names;
             const std::string file = script_problem(e, "").path;
-            for (const CallUse& u : uses.at(e.key)) {  /* line 0: a [[character]]'s `when` */
+            for (const CallUse& u : uses.at(e.key)) {  /* line 0: map.toml's (a [[character]]'s `when`, a chest's flag) */
                 const bool flag = u.kind == CallKind::Flag;
                 const std::string where = u.line ? file + " line " + std::to_string(u.line)
-                                                 : entry_problem(e, "", "").path + " character.when";
+                                                 : entry_problem(e, "", "").path + " " + u.field;
                 const auto [it, fresh] = mine.emplace(u.var, std::make_pair(flag, where));
                 if (fresh || it->second.first == flag) continue;
                 const std::string m = "\"" + u.var + "\" is a " + (flag ? "flag" : "variable") + " here and a " +
                                       (flag ? "variable" : "flag") + " at " + it->second.second;
                 problems.push_back(u.line ? script_problem(e, "line " + std::to_string(u.line) + ": " + m)
-                                          : entry_problem(e, "character", m));
+                                          : entry_problem(e, u.field, m));
                 refused.insert(e.key);
                 break;
             }
@@ -1056,7 +1138,7 @@ void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& 
             const std::string m = "the packs' scripts name more than " + std::to_string(CALL_MAX) +
                                   " flags, variable tests and variable actions, so this map is refused";
             problems.push_back(u.line ? script_problem(e, "line " + std::to_string(u.line) + ": " + m)
-                                      : entry_problem(e, "character", m));
+                                      : entry_problem(e, u.field, m));
             refused.insert(e.key);
             break;
         }
@@ -1098,6 +1180,8 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
     };
     const ContentEntry* compiling = nullptr;  /* a `fight` names its own screen's characters */
     keys.character = [&](const std::string& name) { return content_map_character_sid(*compiling, name); };
+    /* a chest compiles as opened: its item is a map.toml reference stage 4 resolves, never a script.txt one */
+    keys.flag_set = [](const std::string&) { return true; };
     found.erase(std::remove_if(found.begin(), found.end(),
                                [&](const ContentEntry& e) {
                                    if (std::strcmp(e.type->type, "map")) return false;
@@ -1127,12 +1211,19 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                    named = &(*script_refs)[e.key];
                                    used = &uses[e.key];
                                    compiling = &e;
-                                   const bool ok = content_mapscript_compile(src, "", keys, &compiled, &p.message);
+                                   const std::vector<MapChest> chests = content_map_chests(e);
+                                   MapSpawns spawns;
+                                   spawns.chests = &chests;
+                                   const bool ok = content_mapscript_compile(src, "", keys, &compiled, &p.message, spawns);
                                    named = nullptr;
-                                   /* each [[character]]'s `when` flag, after the script's own (line 0) */
-                                   for (const MapCharacter& c : content_map_characters(e)) {
-                                       const size_t at = c.when.find("flag ");
-                                       if (at != std::string::npos) used->push_back({CallKind::Flag, c.when.substr(at + 5)});
+                                   /* each [[character]]'s `when` flag, after the script's own and the chests' (line 0) */
+                                   const std::vector<MapCharacter> cast = content_map_characters(e);
+                                   for (size_t i = 0; i < cast.size(); ++i) {
+                                       const size_t at = cast[i].when.find("flag ");
+                                       if (at == std::string::npos) continue;
+                                       CallUse u{CallKind::Flag, cast[i].when.substr(at + 5)};
+                                       u.field = "character[" + std::to_string(i) + "].when";
+                                       used->push_back(u);
                                    }
                                    if (ok) return false;
                                    problems.push_back(p);
@@ -1744,6 +1835,8 @@ std::vector<MapCharacter> content_map_characters(const ContentEntry& e) {
     }
     return out;
 }
+
+std::vector<MapChest> content_map_chests(const ContentEntry& e) { return map_chests(e.data, e.key); }
 
 int content_map_character_sid(const ContentEntry& e, const std::string& name) {
     for (const MapCharacter& c : content_map_characters(e)) {

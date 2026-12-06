@@ -32,6 +32,7 @@ struct CallUse {
     Cmp cmp = Cmp::Eq;   /* VarTest's; Eq for the others */
     int32_t value = 0;   /* VarTest's operand, the value VarSet sets or VarAdd adds; 0 for Flag */
     int line = 0;        /* where the script names it; not part of the entry */
+    std::string field;   /* line 0: the map.toml field naming it ("character[<n>].when", "chest[<n>].flag") */
 };
 struct CallEntry {
     int pack;  /* 1-based in the registry's load order, as the variable rows hold it */
@@ -78,12 +79,39 @@ struct MapKeyResolver {
      * standing now (the serve-time resolver: left out of its `fight`, which compiles to nothing when none stands), or
      * -1 (offline: -1, so a `fight` compiles only where the screen's map.toml is known) */
     std::function<int(const std::string&)> character;
+    /* a pack flag of the script's pack by name: set now (the serve-time resolver reads FLAG_BITS); null: clear. A chest
+     * whose flag is set is placed open with stock item 0 and its item is never asked for. */
+    std::function<bool(const std::string& flag)> flag_set;
+};
+
+/* What a pack screen's map.toml places (docs/CONTENT.md, "Chests and pickups"), compiled into its arrival. */
+struct MapChest {
+    std::string name, item, flag;  /* flag: its pack flag's name, `<folder>_<name>` when map.toml names none */
+    int x, z, facing;
+};
+struct MapPickup {  /* Task 3 */
+    std::string name, item, flag;
+    int x, z;
+    bool once;
+    int chance;
+};
+struct MapShop {  /* Task 6: goods are (item key, price); price 0 = the item's own */
+    std::string name;
+    std::vector<std::pair<std::string, int>> goods;
+};
+struct MapSpawns {  /* null members: none */
+    const std::vector<MapChest>* chests = nullptr;
+    const std::vector<MapPickup>* pickups = nullptr;
+    const std::vector<MapShop>* shops = nullptr;
 };
 
 /* True with *out filled; else false with *err "<file>:<line>: <reason>" ("line <n>: <reason>" for an empty file name,
- * and a bare reason for a fault of the whole script). A script over 0x4000 B (MAP_SCRIPT_BUFFER) is refused. */
+ * and a bare reason for a fault of the whole script). A script over 0x4000 B (MAP_SCRIPT_BUFFER) is refused. spawns:
+ * the screen's chests, each a SPAWN_CHEST at the start of the arrival (one is made when the script has none), its
+ * flag's id from keys.call; a chest whose item answers MAP_KEY_UNBOUND (its flag clear) is not placed and is listed in
+ * out->skipped as "map.toml: chest <name>: ...". */
 bool content_mapscript_compile(const std::string& text, const std::string& file, const MapKeyResolver& keys,
-                               MapScriptOut* out, std::string* err);
+                               MapScriptOut* out, std::string* err, const MapSpawns& spawns = {});
 
 struct StockCatalog;
 /* The resolver content_check and the load-time check use: a stock key answers with its stock id (item) or row (map),

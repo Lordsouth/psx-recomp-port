@@ -92,6 +92,12 @@ AFAC2's art, its door on MAYO03 slot 4: seller (record 2, talk 7, stock Koromon)
                   screen (verify_market.py's Spike drives the boxes). A second talk is served as 252 again; then an
                   idle Tokomon's talk 5 runs and ends, and content.serve.service stays 2.
 
+Chests by key (Part 8 Phase C; the glade off), screen dw.test:map/chests on AFAC2's art with maps/screen's door:
+  chest           two chests (a stock item, a pack item) placed by the arrival on their band flags; with every item slot
+                  held the pack chest is not placed (its WARN line) and the other still is; a full bag keeps the chest
+                  closed and its flag 0, a freed slot takes one; both open after re-entry, reopening says empty; the
+                  flags survive Save Anywhere and CONTINUE.
+
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
                   exit 0 at the glade's resume spot): CONTINUE lands there, the MAYO03 load binds the glade and applies
@@ -1852,10 +1858,221 @@ def stock_fight(a):
         return finish(r, "stock_fight")
 
 
+CHEST_KEY = "dw.test:map/chests"
+CHEST_ARRAY = 0x80150F00                                 # 8 x 56 B (docs/GAME.md 4.6)
+TAMER_STATE, TAMER_SUB_STATE = 0x80134C91, 0x80134C92    # 14: taking a chest
+TAKE_CHEST_STATE, TAKE_CHEST_ITEM = 0x80134C94, 0x80134C96   # 0 the item named, 1 the bag full, 2 empty
+CHEST_X = {"meat": -450, "gem": 650}                     # dw.test/maps/chests; both open 4 cells toward -z, at z -3250
+IDLE_TOML = "".join('\n[[character]]\nname = "idle_%d"\nrecord = %d\ndigimon = "stock:digimon/tokomon"\n' % (n, n)
+                    for n in range(5))
+
+
+def chest_pack(tmp):
+    """packs/dw.test without its other screens, maps/chests given maps/screen's door, stock Tokomon on AFAC2's five
+    records (their talks 5-9 end) and AFAC2's built pair."""
+    dest = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen", "flags"] if os.path.basename(d) == "maps" else [])
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    d = os.path.join(dest, "maps", "chests")
+    with open(os.path.join(d, "map.toml"), "a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n" + good[good.index("# A door added"):good.index("# A card")] + IDLE_TOML)
+    with open(os.path.join(d, "script.txt"), "a", newline="\n") as fh:
+        fh.write("".join("\nsection talk %d\nend\n" % n for n in range(5, 10)))
+    for built in ("screen.map", "screen.tfs"):
+        shutil.copyfile(os.path.join(AFAC, built), os.path.join(d, built))
+    return dest
+
+
+def chest_list(g):
+    """CHEST_ARRAY's placed chests by name (CHEST_X's x): {name: {item, trigger, taken, tray_z}}."""
+    b, out = g.d.read(CHEST_ARRAY, 8 * 56), {}
+    for i in range(8):
+        trig, item, taken = struct.unpack_from("<HBB", b, i * 56 + 48)
+        x = struct.unpack_from("<i", b, i * 56)[0]
+        if item != 0xFF:
+            out[next((n for n, cx in CHEST_X.items() if abs(cx - x) < 100), x)] = dict(
+                item=item, trigger=trig, taken=taken, tray_z=struct.unpack_from("<i", b, i * 56 + 24)[0])
+    return out
+
+
+def take_chest(r, name):
+    """Stand in front of the chest and press Cross through its boxes: the take state when its box is up (0 names the
+    item, 2 empty), the item shown, and the state at the end (1: the bag was full)."""
+    from verify_house import move, wait_idle
+    g, f = r.g, r.f
+    move(g, TAMER, CHEST_X[name], -3250)
+    g.advance(10)
+    for _ in range(6):
+        g.route("4:cross,20:none")
+        if g.d.read(TAMER_STATE, 1)[0] == 14:
+            break
+    up = f.wait_for(lambda: g.d.read(TAMER_STATE, 1)[0] == 14 and g.d.read(TAMER_SUB_STATE, 1)[0] in (2, 4), 15)
+    g.advance(20)
+    got = dict(up=bool(up), state=g.d.read(TAKE_CHEST_STATE, 1)[0], item=g.d.read(TAKE_CHEST_ITEM, 1)[0],
+               shot=r.shot("take_" + name))
+    got["idle"] = wait_idle(r)
+    got["end"] = g.d.read(TAKE_CHEST_STATE, 1)[0]
+    print("MEASURE take %s: %s" % (name, got), flush=True)
+    return got
+
+
+def item_name(g, v):
+    """Item value v's name as ITEM_NAME reads it: the arena's ITEM_PARA row, name first."""
+    row = g.d.read(ARENA + L["CONTENT_OFF_ITEM_PARA"] + v * L["CONTENT_STRIDE_ITEM_PARA"], 20)
+    return row.split(b"\0")[0].decode("latin-1")
+
+
+def chest(a):
+    """dw.test's chests screen (dw.test/maps/chests: chest meat, stock:item/meat; chest gem, dw.test:item/gem; flags
+    chests_meat and chests_gem by default) on AFAC2's art with maps/screen's door, the glade off:
+      - walked in, both chests stand closed: meat holds the stock id, gem a pack value 128-254, each trigger its flag's
+        band id, and `content flag` prints 0 for both;
+      - every item slot held (dw.xpins' 127 items bound, each named by a stock Digimon's drop so the sweep keeps it),
+        the gem cannot bind: walked in again, the log has the chest's WARN line and content.map.script_skipped rises,
+        and the arrival still places the meat chest alone; the drops put back, a map load frees the pins;
+      - a full bag: the gem's box names it (take state 0, the item the gem's value, its ITEM_PARA row "Test Gem"),
+        Cross says the bag is full (take state 1), the chest closes, its flag stays 0 and the bag is unchanged; a slot
+        freed, it gives one gem and its flag prints 1;
+      - the meat chest gives one meat and its flag prints 1;
+      - left and walked into again: both chests stand open (isTaken 1, the tray at z -160), and reopening the gem says
+        empty (take state 2) and gives nothing;
+      - Save Anywhere there, CONTINUE in a new session: back on the screen, both flags print 1 and both chests stand
+        open."""
+    from verify_content import bind
+    from verify_items import gem_pack, item_row
+    tmp = tempfile.mkdtemp()
+    pins_src = os.path.join(tmp, "pins")
+    pins = gem_pack(pins_src, "dw.xpins", 127)
+    cleanup = install_packs(a, {"dw.test": chest_pack(tmp), "dw.xpins": pins_src})
+    table = open(os.path.join(ROOT, "content", "content_stock_names.inc"), encoding="utf-8").read().split("STOCK_ITEMS[128] = {")[1]
+    meat = re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M).index("Meat")
+    drops = ARENA + L["CONTENT_OFF_DIGIMON_DATA"]
+    r = None
+    try:
+        r = Run(a, "maps_chest", STATE)
+        g, f, check = r.g, r.f, r.check
+
+        def enter(label):
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), CHEST_KEY)
+            ok = v in POOL and walk_in(r, label, target=v)
+            g.advance(30)
+            return v if ok else None
+
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "chest")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            f.set_bag([])
+            v = enter("walking in")
+            if not check(v is not None, "walked into the chests screen (row %s)" % v):
+                return finish(r, "chest")
+            c = chest_list(g)
+            print("MEASURE chests: %s" % c, flush=True)
+            gem = c.get("gem", {}).get("item")
+            check(set(c) == {"meat", "gem"} and c["meat"]["item"] == meat and 128 <= gem <= 254
+                  and all(x["taken"] == 0 for x in c.values()), "both chests stand closed: meat holds %d, gem the pack "
+                  "value %s" % (meat, gem))
+            ids = sorted(x["trigger"] for x in c.values())
+            check(len(set(ids)) == 2 and ids[0] >= 0x8000, "each chest's trigger is a band id (%s)" % ids)
+            check((flag(r, "chests_meat"), flag(r, "chests_gem")) == (0, 0), "both flags print 0")
+
+            # every item slot held: the gem cannot bind (Review Focus 2)
+            g.warp(HOST)                                      # off the screen: this load's sweep frees the gem
+            got = bind(r, pins)
+            held = [x for x in range(128, 255) if item_row(g, x)[0]]
+            check(len(held) == 127, "every item slot bound (%d; pins bound %d)" % (len(held), sum(isinstance(x, int)
+                                                                                                for x in got.values())))
+            saved = [g.d.read(drops + (x - 128) * L["CONTENT_STRIDE_DIGIMON_DATA"] + 0x21, 1) for x in held]
+            for x in held:                                    # a stock Digimon's drop names each: the sweep keeps it
+                g.d.write_bytes(bytes([x]), drops + (x - 128) * L["CONTENT_STRIDE_DIGIMON_DATA"] + 0x21)
+            n0, at = counter(r, "content.map.script_skipped"), len(open(r.log, encoding="utf-8", errors="replace").read())
+            enter("walking in, every slot held")
+            line = "'s map.toml: chest gem: dw.test:item/gem has no value now, so this chest is not placed"
+            warn = [ln for ln in open(r.log, encoding="utf-8", errors="replace").read()[at:].splitlines() if line in ln]
+            c = chest_list(g)
+            check(bool(warn) and re.search(r"WARN: script \d+: " + re.escape(CHEST_KEY + line), warn[0])
+                  and counter(r, "content.map.script_skipped") > n0, "the gem cannot bind: the WARN line (%s) and "
+                  "content.map.script_skipped %d -> %d" % (warn[:1], n0, counter(r, "content.map.script_skipped")))
+            check(set(c) == {"meat"} and c["meat"]["taken"] == 0, "the rest of the arrival plays: the meat chest stands "
+                  "alone (%s), screenshot %s" % (c, r.shot("unbound")))
+            for x, b in zip(held, saved):
+                g.d.write_bytes(b, drops + (x - 128) * L["CONTENT_STRIDE_DIGIMON_DATA"] + 0x21)
+            g.warp(HOST)                                      # the drops put back: this load frees the pins
+            check(sum(1 for x in range(128, 255) if item_row(g, x)[0]) == 0, "a map load frees the pins")
+            v = enter("walking in again")
+            c = chest_list(g)
+            gem = c.get("gem", {}).get("item")
+            check(set(c) == {"meat", "gem"} and gem is not None and gem >= 128, "both chests stand again (%s)" % c)
+
+            # a full bag (Review Focus 1), then a slot freed
+            size = f.bag()[90]
+            full = [(i, 1) for i in range(1, 64) if i != meat][:size]
+            f.set_bag(full)
+            before = bytes(f.bag())
+            t = take_chest(r, "gem")
+            check(t["up"] and t["state"] == 0 and t["item"] == gem and item_name(g, gem) == "Test Gem",
+                  "the gem's box names it: take state %d, item %d, ITEM_NAME %r, screenshot %s"
+                  % (t["state"], t["item"], item_name(g, gem), t["shot"]))
+            c = chest_list(g)
+            check(t["end"] == 1 and c["gem"]["taken"] == 0 and flag(r, "chests_gem") == 0 and bytes(f.bag()) == before,
+                  "a full bag: the bag is full (take state %d), the chest closed (isTaken %d), the flag %s, the bag "
+                  "unchanged" % (t["end"], c["gem"]["taken"], flag(r, "chests_gem")))
+            f.set_bag(full[:-1])
+            t = take_chest(r, "gem")
+            b = f.bag()
+            kinds = list(b[:size])
+            check(t["state"] == 0 and kinds.count(gem) == 1 and b[30 + kinds.index(gem)] == 1
+                  and flag(r, "chests_gem") == 1, "a slot freed: one gem in the bag and the flag prints 1 (%s)"
+                  % flag(r, "chests_gem"))
+            f.set_bag([])
+            t = take_chest(r, "meat")
+            b = f.bag()
+            check(t["state"] == 0 and t["item"] == meat and b[0] == meat and b[30] == 1 and flag(r, "chests_meat") == 1,
+                  "the meat chest gave one meat (bag %s x%d) and its flag prints 1" % (b[0], b[30]))
+
+            # left and walked into again
+            before = bytes(f.bag())
+            v = enter("walking in after the takes")
+            c = chest_list(g)
+            check(set(c) == {"meat", "gem"} and all(x["taken"] == 1 and x["tray_z"] == -160 for x in c.values()),
+                  "both chests stand open (%s)" % c)
+            t = take_chest(r, "gem")
+            check(t["state"] == 2 and bytes(f.bag()) == before, "reopening the gem says empty (take state %d) and "
+                  "gives nothing" % t["state"])
+
+            s0, _ = save_anywhere(r)
+            check(s0[0x49A] == HOST and f.screen() == v, "saved on the screen, the card naming MAYO03")
+        except Exception as e:
+            check(False, "session 1: exception: %r" % (e,))
+            return finish(r, "chest")
+
+        r = next_session(r, a, "maps_chest_continue")
+        g, f, check = r.g, r.f, r.check
+        try:
+            check(r.wait_filled(), "session 2: dw.content filled the arena")
+            f.enter()
+            g.advance(30)
+            v = row_of(map_rows(r), CHEST_KEY)
+            c = chest_list(g)
+            check(v in POOL and f.screen() == v, "CONTINUE put the tamer back on the chests screen (row %s)" % v)
+            check((flag(r, "chests_meat"), flag(r, "chests_gem")) == (1, 1) and set(c) == {"meat", "gem"}
+                  and all(x["taken"] == 1 for x in c.values()), "the flags held: both print 1 and both chests stand "
+                  "open (%s)" % c)
+        except Exception as e:
+            check(False, "session 2: exception: %r" % (e,))
+        return finish(r, "chest")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
-         "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight}
+         "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight,
+         "chest": chest}
 
 
 def main():

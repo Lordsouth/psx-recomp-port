@@ -1,0 +1,44 @@
+# dw.test:map/chests -- the test pack's chest screen (docs/CONTENT.md, "Chests and pickups"). Like maps/screen it holds
+# no game data: a test copies a built screen.map and screen.tfs in beside this file (tools/verify_maps.py chest uses
+# the factory's AFAC2 and gives it maps/screen's door). The chests take the flags chests_meat and chests_gem.
+format = 1
+name = "Chest screen"
+loading_name = 0
+time_of_day = true
+
+[music]
+font = 0
+bank = 0
+variant = 0
+
+[[arrival]]
+name = "start"
+x = 0
+y = 0
+z = -3500
+facing = 2048
+
+[[exit]]
+slot = 0
+to = "stock:map/MAYO03"
+arrival = "4"
+
+[save]
+host = "stock:map/MAYO03"
+exit = 0
+spawn = { x = 1350, y = 0, z = 2350, facing = 0 }
+
+# A stock item west of the path, a pack item east of it; both open from the camera side (facing 0: 4 cells toward -z).
+[[chest]]
+name = "meat"
+item = "stock:item/meat"
+x = -450
+z = -2850
+facing = 0
+
+[[chest]]
+name = "gem"
+item = "dw.test:item/gem"
+x = 650
+z = -2850
+facing = 0

@@ -433,6 +433,15 @@ constexpr ContentField MAP_CHARACTER[] = {
        "port-defined: placed only while this holds, tested at each entry: a pack flag of this pack, or a stock trigger "
        "0-799; omitted: always"),
 };
+constexpr ContentField MAP_CHEST[] = {
+    SC("name", true, 1, 24, is_name, "^[a-z0-9_]+$", "port-defined: the chest's name, unique on the screen"),
+    R("item", true, "item", 0, -1, "port-defined: what it holds, an item key (stock or pack)"),
+    I("x", true, -5000, 4999, "where it stands (MapWarps units); the game snaps it to its 100-unit cell's centre"),
+    I("z", true, -5000, 4999, "where it stands; snapped as x"),
+    I("facing", true, 0, 3072, "0, 1024, 2048 or 3072: the side it opens from is 4 cells that way (0: toward -z)"),
+    SC("flag", false, 1, 24, is_name, "^[a-z0-9_]{1,24}$",
+       "port-defined: the pack flag set when it is opened; omitted: <folder>_<name>"),
+};
 constexpr ContentField MAP[] = {
     X("name", true, 1, 20, "port-defined: the screen's name, at most 20 bytes in the game's text"),
     I("loading_name", false, 0, 69, "MapEntry.loadingName: an index into MAP_NAME_PTR's 70 stock names, the area card's "
@@ -447,6 +456,8 @@ constexpr ContentField MAP[] = {
                                 "host at its back, exit 0 (a screen with neither is refused)"),
     L(T("character", false, MAP_CHARACTER, "port-defined: a record of the built file stood by a Digimon named by key; a "
                                            "record no character names keeps its built species"), 0, 8),
+    L(T("chest", false, MAP_CHEST, "port-defined: treasure chests, placed at each arrival; opened once each, by its "
+                                   "flag"), 0, 8),
 };
 
 #ifdef CONTENT_TEST_TYPES

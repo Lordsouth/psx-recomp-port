@@ -261,7 +261,7 @@ struct Stmt {
     int ref = -1, place = -1;                   /* IF, ELSE: the label jumped to; ELSE, ENDIF: the label placed */
     bool skip = false;                          /* names a key with no value now (MAP_KEY_UNBOUND): emits nothing */
 };
-struct Section { int id; int line; std::vector<Stmt> body; bool closed = false; };
+struct Section { int id; int line; std::vector<Stmt> body; bool closed = false; Bytes head; /* before the body: the spawns */ };
 struct Block { int line; int no, end; bool has_else; };  /* an open `if`: its labels, past its branch and its end */
 
 /* "<file>:<line>: " as errors name a line ("line <n>: " for an empty file name) */
@@ -271,7 +271,8 @@ std::string at_line(const std::string& file, int line) {
 
 std::string section_name(int id) { return id == ARRIVAL ? "arrival" : std::to_string(id); }
 
-bool run(const std::string& text, const std::string& file, const MapKeyResolver& keys, MapScriptOut* out, Fail* f) {
+bool run(const std::string& text, const std::string& file, const MapKeyResolver& keys, const MapSpawns& spawns,
+         MapScriptOut* out, Fail* f) {
     std::vector<Section> sections;
     std::vector<Block> blocks;  /* the open ifs of the section being read */
     struct Pending { int line = 0; Refusals r; std::vector<std::vector<Bytes>> paid; bool free = false; } pend;  /* `text` lines waiting for their reward */
@@ -546,6 +547,34 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     if (any_fight && std::none_of(sections.begin(), sections.end(), [](const Section& x) { return x.id == ARRIVAL; }))
         sections.insert(sections.begin(), Section{ARRIVAL, 0, {Stmt{Stmt::END, 0}}, true});
 
+    /* map.toml's chests: SPAWN_CHEST (75 item x y z rot trigger, docs/GAME.md 4.6) at the start of the arrival, as
+     * every stock chest is. spawnChest reads the flag: set, the chest stands open and its item is never given, so an
+     * opened chest holds stock item 0 and its pack item is not bound for it. */
+    Bytes spawn;
+    for (size_t i = 0; spawns.chests && i < spawns.chests->size(); ++i) {
+        const MapChest& c = (*spawns.chests)[i];
+        const std::string at = "map.toml: chest " + c.name + ": ";
+        CallUse use{CallKind::Flag, c.flag};
+        use.field = "chest[" + std::to_string(i) + "].flag";
+        const int id = keys.call ? keys.call(use) : -1;
+        if (id < CALL_BAND || id >= CALL_BAND + (int)CALL_MAX)
+            return *f = {at + "no call id for flag " + c.flag + ": the script is compiled without its pack's call table", 0}, false;
+        const int item = keys.flag_set && keys.flag_set(c.flag) ? 0 : keys.item(c.item);
+        if (item == MAP_KEY_UNBOUND) {
+            out->skipped.push_back(at + c.item + " has no value now, so this chest is not placed");
+            continue;
+        }
+        if (item < 0 || item > 254) return *f = {at + "unknown item key " + c.item, 0}, false;
+        spawn.push_back(0x75), spawn.push_back((uint8_t)item);
+        for (int v : {c.x, 0, c.z, c.facing, id}) put16(spawn, (unsigned)v & 0xFFFF);
+    }
+    if (!spawn.empty()) {
+        auto arrival = std::find_if(sections.begin(), sections.end(), [](const Section& x) { return x.id == ARRIVAL; });
+        if (arrival == sections.end())
+            arrival = sections.insert(sections.begin(), Section{ARRIVAL, 0, {Stmt{Stmt::END, 0}}, true});
+        arrival->head = std::move(spawn);
+    }
+
     /* the table: u16 first-body offset, {section, offset} pairs, 0xFFFF; then the bodies in order */
     Bytes b;
     const size_t table = 2 + 4 * sections.size() + 2;
@@ -556,6 +585,7 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     std::vector<std::pair<size_t, int>> fix;  /* (where in bodies, label) */
     for (const Section& s : sections) {
         starts.push_back(table + bodies.size());
+        cat(bodies, s.head);
         /* After a predefined fight a win comes back here with pstat 0xFA still 1 (docs/GAME.md 6.1): in a section
          * with a `fight`, `end`, `reward` and `warp` clear it first, as the factory's talks do. */
         const bool fa = s.id == ARRIVAL ? any_fight : fighting(s);
@@ -683,10 +713,10 @@ RecordFlags content_record_flags(const std::vector<CallEntry>& table, const std:
 }
 
 bool content_mapscript_compile(const std::string& text, const std::string& file, const MapKeyResolver& keys,
-                               MapScriptOut* out, std::string* err) {
+                               MapScriptOut* out, std::string* err, const MapSpawns& spawns) {
     *out = {};
     Fail f{"", 0};
-    if (run(text, file, keys, out, &f)) return true;
+    if (run(text, file, keys, spawns, out, &f)) return true;
     *out = {};
     if (f.line == 0) *err = (file.empty() ? "" : file + ": ") + f.why;
     else *err = at_line(file, f.line) + f.why;

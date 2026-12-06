@@ -3699,6 +3699,176 @@ class FlagBits(unittest.TestCase):
         self.assertEqual(self.record_flags([e]), ["slot 0", "set 1", "var a coins 3"])
 
 
+class MapChests(unittest.TestCase):
+    """Chests by key (docs/CONTENT.md, "Chests and pickups"): [[chest]] in map.toml, each a SPAWN_CHEST (75 item x y z
+    rot trigger, docs/GAME.md 4.6) at the start of the arrival (one is made for a script with none), its flag a pack
+    flag (`<folder>_<name>` when none is named), and the load-time placement rules. screen.map is tiny_map (all floor)
+    with the cells a case needs set, or one record added."""
+    BAND = 0x8000
+    SCRIPT = 'section arrival\nsay "Hi"\nend\n'
+
+    @staticmethod
+    def chest(name, item, x, z, facing=0, flag=None):
+        return ('\n[[chest]]\nname = "%s"\nitem = "%s"\nx = %d\nz = %d\nfacing = %d\n' % (name, item, x, z, facing)
+                + ('flag = "%s"\n' % flag if flag else ""))
+
+    @staticmethod
+    def at(tx, tz):
+        """x, z of cell (tx, tz)'s centre (docs/GAME.md 3.10)."""
+        return (tx - 50) * 100 + 50, (50 - tz) * 100 - 50
+
+    @staticmethod
+    def stock_id(name):
+        table = read(os.path.join(ROOT, "content", "content_stock_names.inc")).split("STOCK_ITEMS[128] = {")[1]
+        return re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M).index(name)
+
+    @staticmethod
+    def screen(cells=None, record=None):
+        """tiny_map with collision bytes {(x, z): value}, and with record=(x, z) one map-Digimon record standing there."""
+        b = bytearray(tiny_map())
+        if record:
+            col = len(b) - 10000
+            rec = bytearray(84)
+            struct.pack_into("<hhhh", rec, 0, 0, 12, record[0], 0)
+            struct.pack_into("<h", rec, 8, record[1])
+            b[col - 2:col] = struct.pack("<h", 1) + bytes(rec)   # the count after the 120 B of warps, then the record
+            words = struct.unpack_from("<I", b)[0] // 4
+            struct.pack_into("<I", b, 4 * (words - 1), col + 84)
+        col = len(b) - 10000
+        for (x, z), v in (cells or {}).items():
+            b[col + x + z * 100] = v
+        return bytes(b)
+
+    def packs(self, tmp, chests, script=None, folder="c", map_bytes=None):
+        root = os.path.join(tmp, "packs")
+        d = os.path.join(root, "x", "maps", folder)
+        os.makedirs(d)
+        with open(os.path.join(root, "x", "pack.toml"), "w", newline="\n") as f:
+            f.write(pack_toml("x"))
+        for n, b in {"map.toml": (Maps.GOOD + chests).encode(), "script.txt": (script or self.SCRIPT).encode(),
+                     "screen.map": map_bytes or tiny_map(), "screen.tfs": tiny_tfs()}.items():
+            with open(os.path.join(d, n), "wb") as f:
+                f.write(b)
+        return root
+
+    def compiled(self, chests, script=None, folder="c"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.packs(tmp, chests, script, folder)
+            code, out, err = run(CHECK, "script", os.path.join(root, "x", "maps", folder), "--packs", root)
+        self.assertEqual(code, 0, out + [err])
+        return bytes.fromhex(out[0])
+
+    def refused(self, chests, script=None, folder="c", map_bytes=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(CHECK, "check", self.packs(tmp, chests, script, folder, map_bytes))
+        self.assertEqual(code, 1, out)
+        return out
+
+    def plain(self, text):
+        """text compiled with no map.toml: no chests."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write(text)
+            code, out, err = run(CHECK, "script", tmp)
+        self.assertEqual(code, 0, out + [err])
+        return bytes.fromhex(out[0])
+
+    def test_chest_bytes(self):
+        meat = self.stock_id("Meat")
+        b = self.compiled(self.chest("meat", "stock:item/meat", 350, -850, 1024, "c1"))
+        first = struct.unpack_from("<H", b)[0]
+        self.assertEqual(struct.unpack_from("<HH", b, 2), (0xFE, first))         # the arrival is the first section
+        op = b[first:first + 12]
+        flag = struct.unpack_from("<H", op, 10)[0]
+        self.assertGreaterEqual(flag, self.BAND)
+        self.assertEqual(op, bytes([0x75, meat, 0x5E, 0x01, 0x00, 0x00, 0xAE, 0xFC, 0x00, 0x04]) + struct.pack("<H", flag))
+        self.assertEqual(b[first + 12:], self.plain(self.SCRIPT)[first:])          # then the script's own arrival
+        # a script with no arrival gets one: the chest, then END
+        b = self.compiled(self.chest("meat", "stock:item/meat", 350, -850, 1024, "c1"), 'section talk 5\nsay "Hi"\nend\n')
+        self.assertEqual(struct.unpack_from("<HHHHHH", b), (12, 0xFE, 12, 5, 26, 0xFFFF))
+        self.assertEqual(b[12:26], op + b"\xfe\x00")
+
+    def test_auto_flag(self):
+        if not os.path.isfile(CHECK_TEST):
+            raise AssertionError("%s is not built" % CHECK_TEST)
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(CHECK_TEST, "flag-bits", self.packs(tmp, self.chest("gem", "stock:item/meat", 50, -50),
+                                                                     folder="chests"))
+        self.assertEqual((code, out), (0, ["x chests_gem 0"]), err)
+        long = "a" * 21                                                             # 21 + "_gem" is 25: one past 24
+        self.assertEqual(self.refused(self.chest("gem", "stock:item/meat", 50, -50), folder=long),
+                         ["x/maps/%s/map.toml:chest[0].flag: '%s_gem' (<folder>_<name>: map.toml names no flag) is not "
+                          "a flag name: 1 to 24 of a-z, 0-9 and _" % (long, long)])
+
+    def test_limits(self):
+        meat = "stock:item/meat"
+        nine = "".join(self.chest("c%d" % i, meat, *self.at(10 + 9 * i, 20)) for i in range(9))
+        self.assertEqual(self.refused(nine), ["x/maps/c/map.toml:chest: at most 8 entries (has 9)"])   # NUM_CHESTS
+        W = "x/maps/c/map.toml:chest[0]"
+        cases = [
+            ("facing 512", self.chest("a", meat, *self.at(50, 50), 512), None,
+             W + ".facing: 512 is not 0, 1024, 2048 or 3072: the side it opens from would be inside its own walls"),
+            ("a wall cell", self.chest("a", meat, *self.at(50, 50)), self.screen({(49, 49): 0x80}),
+             W + ": its walls would cover cell [49, 49], which is not floor (collision 128)"),
+            ("the arrival", self.chest("a", meat, -150, -3450), None,   # the arrival stands at (-100, -3500): cell [48, 85]
+             W + ": its walls cover arrival[0]'s spawn (cell [48, 85])"),
+            ("a warp cell", self.chest("a", meat, *self.at(60, 60)), self.screen({(61, 61): 110, (58, 58): 0x80}),
+             W + ": its walls cover warp cell [61, 61]"),
+            ("a record", self.chest("a", meat, *self.at(50, 50)), self.screen({(48, 48): 0x80}, record=self.at(49, 51)),
+             W + ": its walls cover record 0's place (cell [49, 51])"),
+            ("the opening cell", self.chest("a", meat, *self.at(50, 50)), self.screen({(50, 54): 0x80}),
+             W + ": the cell it opens from, [50, 54], is not floor (collision 128)"),
+            ("another chest's opening cell", self.chest("a", meat, *self.at(50, 50)) + self.chest("b", meat, *self.at(50, 55)),
+             None, "x/maps/c/map.toml:chest[1]: its walls cover chest[0]'s opening cell [50, 54]"),
+        ]
+        for label, chests, map_bytes, want in cases:
+            self.assertEqual(self.refused(chests, map_bytes=map_bytes), [want], label)
+        # the same chest on clear floor loads
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(CHECK, "check", self.packs(tmp, self.chest("a", meat, *self.at(50, 50))))
+        self.assertEqual((code, out), (0, []), err)
+
+    def test_flag_shared(self):
+        b = self.compiled(self.chest("meat", "stock:item/meat", 50, -50, 0, "c1"),
+                          'section arrival\nend\nsection talk 5\nif flag c1\nsay "A"\nendif\nend\n')
+        flag = struct.unpack_from("<H", b, struct.unpack_from("<H", b)[0] + 10)[0]
+        texts = [t for _, t, _ in MapScriptFlags.ops(b)]
+        self.assertTrue(any(t.startswith("IF trigger %d set " % flag) for t in texts), texts)
+        self.assertEqual(self.refused(self.chest("meat", "stock:item/meat", 50, -50, 0, "talks"),
+                                      'section arrival\nend\nsection talk 5\nadd var talks 1\nend\n'),
+                         ['x/maps/c/map.toml:chest[0].flag: "talks" is a flag here and a variable at '
+                          'maps/c/script.txt line 4'])
+
+    def test_opened_chest_binds_nothing(self):
+        """At serve time (content_check_test's script-unbound with --packs: `set:<flag>` a flag set now) an opened
+        chest carries stock item 0 and its item is never asked for: the item named unbound gives no skip line. With the
+        flag clear the same unbound item is not placed, said with the chest's name."""
+        if not os.path.isfile(CHECK_TEST):
+            raise AssertionError("%s is not built" % CHECK_TEST)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.packs(tmp, self.chest("meat", "stock:item/meat", 350, -850, 1024, "c1"))
+            folder = os.path.join(root, "x", "maps", "c")
+            code, out, err = run(CHECK_TEST, "script-unbound", folder, "--packs", root, "stock:item/meat", "set:c1")
+            self.assertEqual(code, 0, out + [err])
+            b = bytes.fromhex(out[0])
+            self.assertEqual(b[8:18], bytes([0x75, 0, 0x5E, 0x01, 0, 0, 0xAE, 0xFC, 0, 0x04]))
+            self.assertGreaterEqual(struct.unpack_from("<H", b, 18)[0], self.BAND)
+            self.assertEqual(out[1:], [])
+            code, out, err = run(CHECK_TEST, "script-unbound", folder, "--packs", root, "stock:item/meat")
+            self.assertEqual((code, out[1:]), (0, ["skip map.toml: chest meat: stock:item/meat has no value now, so this "
+                                                   "chest is not placed"]), err)
+            self.assertEqual(bytes.fromhex(out[0]), self.plain(self.SCRIPT))
+
+    def test_the_committed_chests_screen_compiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = committed_packs(tmp)
+            code, out, err = run(CHECK, "script", os.path.join(root, "dw.test", "maps", "chests"), "--packs", root)
+        self.assertEqual(code, 0, out + [err])
+        b = bytes.fromhex(out[0])
+        first = struct.unpack_from("<H", b)[0]
+        self.assertEqual((b[first], b[first + 12]), (0x75, 0x75))                  # two chests open the arrival
+
+
 class MapCast(unittest.TestCase):
     """Characters by key on a pack screen (docs/CONTENT.md, "Characters and fights"): `[[character]]` in map.toml, the
     row's MAPHEAD section `content_check map-section <packs> <key>` prints (the screen bound to row 239, MAPHEAD offset

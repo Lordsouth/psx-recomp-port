@@ -651,9 +651,11 @@ int main(int argc, char** argv) {
         argc -= 2;
     }
 #ifdef CONTENT_TEST_TYPES
-    /* script-unbound <folder> <key>...: `script` with each named key answering MAP_KEY_UNBOUND, as the game's resolver
-     * does for a known key with no value now; the statements compiled to nothing follow as "skip <why>" lines. A
-     * `<name>=<script id>` argument is a [[character]] standing, a bare `<name>` one not standing (MAP_KEY_UNBOUND). */
+    /* script-unbound <folder> [--packs <dir>] <key>...: `script` with each named key answering MAP_KEY_UNBOUND, as the
+     * game's resolver does for a known key with no value now; the statements compiled to nothing follow as "skip <why>"
+     * lines. A `<name>=<script id>` argument is a [[character]] standing, a bare `<name>` one not standing
+     * (MAP_KEY_UNBOUND). With --packs, the folder's map entry there gives its chests and its pack's call table, and a
+     * `set:<flag>` argument is that pack flag set now. */
     if (argc >= 4 && std::string(argv[1]) == "script-unbound") {
         StockCatalog stock;
         std::string source;
@@ -661,9 +663,28 @@ int main(int argc, char** argv) {
         std::ifstream in(fs::u8path(argv[2]) / "script.txt", std::ios::binary);
         if (!in) return std::printf("script.txt: cannot be read\n"), 1;
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        const std::vector<std::string> unbound(argv + 3, argv + argc);
+        std::vector<std::string> unbound(argv + 3, argv + argc);
+        ContentRegistry reg;
+        const ContentEntry* own = nullptr;
+        int pack = 0;
+        if (const auto at = std::find(unbound.begin(), unbound.end(), "--packs"); at != unbound.end() && at + 1 != unbound.end()) {
+            ContentReport report;
+            const auto dir = fs::u8path(at[1]).u8string();
+            content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, {});
+            unbound.erase(at, at + 2);
+            std::error_code ec;
+            for (const auto& [key, e] : reg.entries)
+                if (std::string(e.type->type) == "map" &&
+                    fs::equivalent(fs::u8path(content_map_files(e).script_path), fs::u8path(argv[2]) / "script.txt", ec)) {
+                    own = &e;
+                    for (size_t i = 0; i < reg.packs.size(); ++i)
+                        if (reg.packs[i].id == e.pack) pack = (int)i + 1;
+                }
+        }
         const MapKeyResolver offline = content_mapscript_offline(&stock);
         MapKeyResolver keys = offline;
+        keys.call = [&](const CallUse& u) { return content_call_find(reg.calls, pack, u); };
+        keys.flag_set = [&](const std::string& n) { return std::count(unbound.begin(), unbound.end(), "set:" + n) > 0; };
         const auto is = [&](const std::string& k) { return std::count(unbound.begin(), unbound.end(), k) > 0; };
         keys.item = [&](const std::string& k) { return is(k) ? MAP_KEY_UNBOUND : offline.item(k); };
         keys.map_row = [&](const std::string& k) { return is(k) ? MAP_KEY_UNBOUND : offline.map_row(k); };
@@ -675,9 +696,11 @@ int main(int argc, char** argv) {
                 else if (!a.compare(0, n.size() + 1, n + "=")) return std::atoi(a.c_str() + n.size() + 1);
             return -1;
         };
+        const std::vector<MapChest> chests = own ? content_map_chests(*own) : std::vector<MapChest>{};
         MapScriptOut out;
         std::string err;
-        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err)) return std::printf("%s\n", err.c_str()), 1;
+        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err, MapSpawns{&chests, nullptr, nullptr}))
+            return std::printf("%s\n", err.c_str()), 1;
         for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
         std::printf("\n");
         for (const std::string& k : out.map_keys) std::printf("warp %s\n", k.c_str());
@@ -759,9 +782,11 @@ int main(int argc, char** argv) {
         if (own) keys.character = [&](const std::string& n) { return content_map_character_sid(*own, n); };
         std::vector<CallEntry> calls = reg.calls;
         keys.call = [&](const CallUse& u) { return content_call_intern(&calls, pack, u); };
+        const std::vector<MapChest> chests = own ? content_map_chests(*own) : std::vector<MapChest>{};
         MapScriptOut out;
         std::string err;
-        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err)) return std::printf("%s\n", err.c_str()), 1;
+        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err, MapSpawns{&chests, nullptr, nullptr}))
+            return std::printf("%s\n", err.c_str()), 1;
         for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
         std::printf("\n");
         for (const std::string& k : out.map_keys) std::printf("warp %s\n", k.c_str());

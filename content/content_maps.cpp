@@ -1,6 +1,7 @@
 /* Entrances into stock screens at run time, and pack screens on rotating rows (content_maps.h; docs/GAME.md 3.1-3.9,
  * 4.1). */
 #include "content_maps.h"
+#include "content_flags.h"
 #include "content_items.h"
 #include "content_mapscript.h"
 #include "content_record.h"  /* content_fnv */
@@ -22,6 +23,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <sstream>
 
 int dw_content_key_value(const std::string& key);                  /* dw_content.cpp */
 int dw_content_bind_key(const std::string& key, std::string* why);  /* dw_content.cpp */
@@ -182,6 +184,9 @@ const StockCatalog* g_stock;
 const ContentRegistry* g_reg;
 SlotTable g_pool;
 bool g_filled;                                          /* the pool was reset this session: binds may run */
+#ifdef DW_TEST_HOOKS
+std::map<std::string, std::string> g_test_scripts;      /* `content map test-script`: pack screen key -> its tokens */
+#endif
 std::vector<std::vector<std::string>> g_warp_keys;      /* by entry index - 1: the pack screens its script warps to */
 
 bool pool_row(uint32_t v) { return (v >= 239 && v <= 246) || (v >= 250 && v <= 252); }
@@ -435,6 +440,30 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
     const int row = row_of_script(id);
     if (row < 0) return 0;
     const ContentEntry* e = g_filled ? content_map_entry(row) : nullptr;
+#ifdef DW_TEST_HOOKS
+    if (e && g_test_scripts.count(e->key)) {  /* `content map test-script`: the tokens assembled now, at the serve */
+        std::vector<uint8_t> b;
+        std::string w, tok;
+        std::istringstream in(g_test_scripts[e->key]);
+        while (in >> tok) {
+            if (!tok.compare(0, 5, "flag:")) {
+                const int f = content_call_find(g_reg->calls, pack_of(*e), {CallKind::Flag, tok.substr(5)});
+                b.push_back((uint8_t)f), b.push_back((uint8_t)(f >> 8));
+            } else if (!tok.compare(0, 5, "item:")) {
+                const std::string k = tok.substr(5);
+                b.push_back((uint8_t)(!k.compare(0, 6, "stock:") ? content_mapscript_offline(g_stock).item(k)
+                                                                 : content_items_bind(k, &w)));
+            } else {
+                for (size_t i = 0; i + 1 < tok.size(); i += 2) b.push_back((uint8_t)std::stoul(tok.substr(i, 2), nullptr, 16));
+            }
+        }
+        std::string hex;
+        for (uint8_t c : b) hex += "0123456789abcdef"[c >> 4], hex += "0123456789abcdef"[c & 15];
+        loud("script " + std::to_string(id) + ": test script served for " + e->key + ": " + hex);
+        serve_script_bytes(cpu, id, &b);
+        return 1;
+    }
+#endif
     std::string why = "row " + std::to_string(row) + " is not bound";
     MapScriptOut out;
     std::vector<uint8_t> src;
@@ -470,6 +499,7 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
             return MAP_KEY_UNBOUND;
         };
         keys.call = [&](const CallUse& u) { return content_call_find(g_reg->calls, pack, u); };
+        keys.flag_set = [&](const std::string& n) { return content_flag_get(content_flag_bit(pack, n)); };
         keys.item_name = [&](int v) {  /* as the game prints it: the arena's ITEM_PARA row, name first */
             std::string n;
             for (uint32_t i = 0; i < 20; ++i) {
@@ -479,7 +509,10 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
             }
             return n;
         };
-        if (content_mapscript_compile(std::string(src.begin(), src.end()), "script.txt", keys, &out, &why) &&
+        const std::vector<MapChest> chests = content_map_chests(*e);
+        MapSpawns spawns;
+        spawns.chests = &chests;
+        if (content_mapscript_compile(std::string(src.begin(), src.end()), "script.txt", keys, &out, &why, spawns) &&
             out.bytes.size() <= SCRIPT_MAX) {
             for (const std::string& s : out.skipped) {
                 psx_mod_counter_add("content.map.script_skipped", 1);
@@ -538,7 +571,9 @@ void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg
         offline.call = [&](const CallUse& u) { return content_call_find(reg->calls, pack, u); };
         if (!file_bytes(content_map_files(*e).script_path, &src))
             err = "script.txt cannot be read";
-        else if (content_mapscript_compile(std::string(src.begin(), src.end()), "", offline, &out, &err))
+        else if (const std::vector<MapChest> chests = content_map_chests(*e);
+                 content_mapscript_compile(std::string(src.begin(), src.end()), "", offline, &out, &err,
+                                           MapSpawns{&chests, nullptr, nullptr}))
             for (const std::string& k : out.map_keys)
                 if (k.compare(0, 6, "stock:")) warps.push_back(k);
         if (!err.empty()) {  /* the load compiled it: a fault here is the port's, said loudly */
@@ -623,6 +658,13 @@ std::string content_map_unbind_character_test(const std::string& key, const std:
     std::string why;
     if (v >= 0 && !fill_row((uint32_t)v, *g_pool.entries[i - 1], &why)) return " refused: " + why;
     return v >= 0 ? " -> row " + std::to_string(v) + " refilled" : " -> at its bind";
+}
+
+std::string content_map_test_script(const std::string& key, const std::string& tokens) {
+    if (!entry_index(key)) return " refused: " + key + " is not a loaded pack screen";
+    if (tokens.empty()) return g_test_scripts.erase(key), " cleared";
+    g_test_scripts[key] = tokens;
+    return " ok";
 }
 #endif
 

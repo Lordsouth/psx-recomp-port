@@ -128,6 +128,9 @@ struct MapCharacter {
     int autotalk = 0;
 };
 std::vector<MapCharacter> content_map_characters(const ContentEntry& e);
+/* A pack screen's chests (docs/CONTENT.md, "Chests and pickups"): its [[chest]] tables in order, each flag named
+ * (`<folder>_<name>` when map.toml names none). */
+std::vector<MapChest> content_map_chests(const ContentEntry& e);
 /* A character's talk script id: its record's scriptId in screen.map (read now), or -1 (no such name or record). */
 int content_map_character_sid(const ContentEntry& e, const std::string& name);
 
