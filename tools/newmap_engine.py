@@ -25,13 +25,6 @@ CHAR_SAMPLES = [(dx, y, dz) for dx in np.arange(-50, 51, 12.5) for y in np.arang
 DEFAULT_SUN = np.array([0.35, 1.0, -0.55]) / np.linalg.norm([0.35, 1.0, -0.55])   # +Y down: from behind-left
 
 
-def assert_in_k_maps(src, plugin, first_row, last_row, host_row, host_exit, stock_exit):
-    """dw_newmaps.c's k_maps must hold this map's entry, the one its save remap reads."""
-    entry = '{"%s", %d, %d, %d, %d, %s}' % (plugin, first_row, last_row, host_row, host_exit, stock_exit)
-    flat = re.sub(r"\s+", " ", src)
-    assert entry in flat, "dw_newmaps.c k_maps disagrees on " + plugin
-
-
 def dialog_text(lines):
     """`1A`'s text (docs/GAME.md 4.9): fullwidth Shift-JIS rows joined by 0D 00, without the end code. The font has
     no glyph behind other symbols (they draw a triangle), and Shift-JIS has no fullwidth apostrophe."""

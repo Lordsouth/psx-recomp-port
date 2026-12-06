@@ -127,7 +127,6 @@ Thirteen plugins live here:
 | `dw_ws_world.c` | keeps a field frame wide through a synchronous tile reload (§5.0c) |
 | `dw_ws_weather.c` | copies snow and mist into the reveals (§5.0d) |
 | `dw_cheats.c` | the cheat list as launcher toggles; the codes stay in `cheats.txt` (§6) |
-| `dw_newmaps.c` | keeps a new map out of a memory card's screen bytes: a save made there names its host map (§3.2) |
 | `dw_smooth60.c` | Smooth 60 FPS: redraws the field and battles between the 20 Hz ticks with render passes, from `VSync` entry (PENDING, no added delay). Passes restore the RAM kept at `renderObjects` entry, blend camera, bones, the HUD and battle command menu slides and the 2D emitters' arguments (sprites, effects, damage numbers, fades, the text and menu box zoom through `drawLine3P` from `renderUIBoxAnim`, the battle command shout through `GsSortSprite`), and skip `startSound` and off-rect `LoadImage`/`ClearImage`. Field passes cover everything `gameLoop` draws, the evolution (EVL) included; battle passes run in `GAME_STATE` 1 and 2 (the fight, intro and ending). Tournament (STD) and VS loops keep stock frames. Its 12 `game.toml` hooks are owned in `check_dw15_compat.py` (removed in Part 6 Phase B), plus a share of `GsSortSprite` (`docs/investigations/2026-11-13-60fps.md` §6d, §8) |
 
 `codegen_setup.c` is glue for the launcher build, not a plugin.
@@ -191,7 +190,8 @@ Kuwagamon → Off/MP/Brain).
 `MAP_ENTRIES` (`0x801292D4`, 255 × 16: `filename[10]`, n8bpp, n4bpp, flags,
 doorsId, toiletId, loadingName) has 11 rows that are empty on the stock disc: 239–246 and 250–252. A
 screen id is a u8, so these 11 are all the empty rows the stock engine offers
-without a hook layer. The factory and the Black Market patch 240–246, 250 and 251; every row still empty when
+without a hook layer. The Black Market patches 244–246, 250 and 251 (the factory patched 240–243 until it became a map
+folder, §3.4); every row still empty when
 `dw.content` activates is its pool for pack screens (§3.6, `content/content_maps.h`), which is where the Hidden Glade
 plays now (§3.2). `docs/GAME.md` 3.1 has the current table. Rows 50 and 61 name files not on the disc and row 65 names
 row 232's file. No warp reaches those three, so they may be reusable, though two
@@ -395,9 +395,9 @@ shipped (the same sha256 in `verify_setup_package.py`). The TFS must still stay 
 The disc-patch delivery it replaced (Part 3 to Part 8 Phase A) laid the MAP and TFS over MGEN17's sectors with two
 `disc_user` overlays, the script at MMM.DAT sector 1015 (id 231, served by `dw_newmaps.c`'s `getScript` filter), and
 patched the row, the two `FILE_OFFSET_TABLE` entries, the ISO directory records (the 21:9 sliver reads the TFS through
-them), the MAPHEAD section (at `0x6070`) and MAYO03's slot 4 and cells. The factory's MAPHEAD sections still start
-where that section ended (`0x6084`, `gen_factory.py MH_AT`), and sector 1015 stays unused, so their manifests did not
-change. Its 1.5 edition `glade-15` was retired with Digimon World 1.5 in Part 6 Phase B (§4.4).
+them), the MAPHEAD section (at `0x6070`) and MAYO03's slot 4 and cells. The factory's MAPHEAD sections, then still a
+DLL package's, started where that section ended (`0x6084`, `gen_factory.py MH_AT`), and sector 1015 stayed unused, so
+the factory's and the market's manifests did not change. Its 1.5 edition `glade-15` was retired with Digimon World 1.5 in Part 6 Phase B (§4.4).
 
 **The secret fight.** The MAP's entity block has one record, H-Kabuterimon, which
 the game places nowhere, at the end of the dirt path: HP 8800, MP 16000, Off 820,
@@ -510,45 +510,54 @@ is up from the script pointer, so the test knows which box and in what order.
 - foreground sprites for the rocks, stump and log (their collision comes from
   the painting, so a sprite would need the painted footprint)
 
-### 3.3 Map files and scripts from MMM.DAT (verified in game, 2026-11-11)
+### 3.3 Map files and scripts from MMM.DAT (verified in game, 2026-11-11; retired in Part 8 Phase B)
 
-New maps beyond the stock file table need no table rows and no overlay patches.
+New maps beyond the stock file table needed no table rows and no overlay patches. **Retired:** no package serves a file
+or a script from MMM.DAT since Part 8 Phase B, when the Black Market, its last user, became the map folder `dw.market`
+(3.5). `dw_newmaps.c`, `dw_newmaps_files.{c,h,inc}`, `dw_newmaps_scripts.inc`, the market's `dw_market_files.inc` and
+`dw_market_scripts.inc`, the sliver's sector fallback and `tools/verify_newmap_files.py` were deleted with it; the
+`lookupFileTable` hook stays declared in `game.toml` with no plugin filtering it. A pack screen's files and script are
+served by `dw.content` from its folder on the pool row it is bound to (3.6). What the route did and showed:
 
-- **Files by name.** `dw_newmaps.c` replaces `lookupFileTable` (0x800A31F8, `src/main/file.c:16`) for plans that include a
-  plugin in its `DW_FILE_PLUGINS` (today `dw.newmaps.factory` and `dw.newmaps.market`), and is inert otherwise. For a name listed in `dw_newmaps_files.inc` (`{"NAME.EXT", lba, size}`,
-  searched by `dw_newmaps_files.c`) it writes the `FileLookup` (the CdlLOC of the LBA, the size) and returns 1; any other
-  name runs the stock body. `readFile` then reads whole sectors from the LBA, so a file in MMM.DAT (LBA 148668+) loads like
-  any other. The .inc holds the factory's eight rows; `tools/gen_factory.py` writes it.
-- **The sliver.** The 21:9 backdrop reads the TFS through the ISO directory, which a served name does not have. When
-  that misses, `dw_ws_sliver.c` looks the name up in the same table and reads the TFS by sector (through a bounce buffer
-  when the destination is smaller than the whole sectors).
-- **Scripts by id.** `dw_newmaps.c` also filters `getScript` (0x80106218, `src/main/script_interp.c:647`) for plans that
-  include `dw.newmaps.factory` or `dw.newmaps.market` (the glade's id 231 was served here until it became a map
-  folder, 3.2). For an id listed in `dw_newmaps_scripts.inc` (`{id, lba, size}`, whole sectors) and not
-  already `ACTIVE_MAP_SCRIPT`, it reads the sectors with `psx_mod_read_disc_sectors`, copies them into the buffer
-  `MAP_SCRIPT_PTR` names, sets `ACTIVE_MAP_SCRIPT` and returns the buffer; a cached id and any other id run the stock
-  body. A failed read fails closed: the stock body would read DG.SCN's table past its end, so the hook writes an empty
-  section table (`04 00 FF FF`) at the buffer's start, so that `getScriptSection` finds no section and the previous
-  screen's script cannot run, sets `ACTIVE_MAP_SCRIPT` to 0xFFFF (nothing cached) so no id is served the emptied buffer and the next call reads again, and returns the
-  buffer. No DG.SCN table row is written (GAME.md 2.3, 4.1). The map's MAPHEAD section names the id in its
-  `FB` op. A DG table row 223+ pointing into MMM.DAT also runs on stock code, but no package uses that route now: on 1.5
-  no row can reach MMM.DAT.
+- **Files by name.** `dw_newmaps.c` replaced `lookupFileTable` (0x800A31F8, `src/main/file.c:16`) for plans that
+  included a plugin in its `DW_FILE_PLUGINS` (`dw.newmaps.market`; `dw.newmaps.factory` until the factory became a map
+  folder), and was inert otherwise. For a name listed in `dw_newmaps_files.inc` (`{"NAME.EXT", lba, size}`, searched by
+  `dw_newmaps_files.c`) it wrote the `FileLookup` (the CdlLOC of the LBA, the size) and returned 1; any other name ran
+  the stock body. `readFile` then read whole sectors from the LBA, so a file in MMM.DAT (LBA 148668+) loaded like any
+  other.
+- **The sliver.** The 21:9 backdrop reads the TFS through the ISO directory, which a served name did not have. When
+  that missed, `dw_ws_sliver.c` looked the name up in the same table and read the TFS by sector (through a bounce buffer
+  when the destination was smaller than the whole sectors). It now reads the disc's own file or a bound pack row's
+  `screen.tfs` only.
+- **Scripts by id.** `dw_newmaps.c` also filtered `getScript` (0x80106218, `src/main/script_interp.c:647`) for plans
+  that included `dw.newmaps.market` (the factory's ids 227-230 and the glade's id 231 were served here until each became
+  a map folder, 3.4 and 3.2; the market's 232-236 until it did). For an id listed in `dw_newmaps_scripts.inc` (`{id,
+  lba, size}`, whole sectors) and not already `ACTIVE_MAP_SCRIPT`, it read the sectors with
+  `psx_mod_read_disc_sectors`, copied them into the buffer `MAP_SCRIPT_PTR` names, set `ACTIVE_MAP_SCRIPT` and returned
+  the buffer; a cached id and any other id ran the stock body. A failed read failed closed: the stock body would read
+  DG.SCN's table past its end, so the hook wrote an empty section table (`04 00 FF FF`) at the buffer's start, so that
+  `getScriptSection` found no section and the previous screen's script could not run, set `ACTIVE_MAP_SCRIPT` to 0xFFFF
+  (nothing cached) so no id was served the emptied buffer and the next call read again, and returned the buffer
+  (`dw_house.cpp` keeps that rule for its own ids). No DG.SCN table row was written (GAME.md 2.3, 4.1). A DG table row
+  223+ pointing into MMM.DAT also runs on stock code, but no package uses that route: on 1.5 no row can reach MMM.DAT.
 - **The proof, retired.** Plan 1 proved the route with a local-only package (row 240 `FACT0`, the glade's own files and
   script in MMM.DAT, DG row 223). The Abandoned Factory (3.4) took over its rows, its .inc and its job; the generator and
   the `--proof` half of `verify_newmap_files.py` are gone. What it showed [run 2026-11-11]:
   - `verify_newmap_files.py --proof`: row 240 names FACT0, the TFS and collision are resident after a warp, a savestate
     saved on 240 and loaded from map 2 restores onto 240 (a savestate restores RAM wholesale, so this does not show the files being reloaded through the hook), confirm by the boss starts a battle (DG row 223
-    ran), and with an empty `state.toml` row 240 is empty. At 21:9 the arrival screenshots on row 240 and on the glade's row 239 (same art) matched in both slivers (NCC 0.99 and 1.00), which exercised the sliver's sector fallback. `verify_newmap_files.py` keeps the stock-behaviour half.
+    ran), and with an empty `state.toml` row 240 is empty. At 21:9 the arrival screenshots on row 240 and on the glade's row 239 (same art) matched in both slivers (NCC 0.99 and 1.00), which exercised the sliver's sector fallback. `verify_newmap_files.py`'s stock-behaviour half went with the rest
+    in Part 8 Phase B.
   - `verify_newmap.py run1 --map proof` and `fight --map proof --wide`: the glade's checks on row 240 (files, camera, palette,
     pond, bush, boss, win, save). The proof has no entrance in the host, so it is reached by warp and runs no walk out,
     flee or lose; a card save on 240 is not remapped (the save remap in `dw_newmaps.c` is for row 239 only).
-- **Limits.** A name must be listed in the .inc to be served. The hook changes a lookup only: the file must still fit its
-  RAM window (GAME.md 2.4).
+- **Limits.** A name had to be listed in the .inc to be served. The hook changed a lookup only: the file still had to fit
+  its RAM window (GAME.md 2.4).
 
 ### 3.4 The Abandoned Factory (verified in game, 2026-11-12)
 
-Four screens on rows 240-243, walked in a line, built by `tools/gen_factory.py` into `mods/preloaded/packages/dw.newmaps.factory`
-(feature `factory`, plugin `dw.newmaps.factory`). On 1.5 its edition `factory-15` ran in its
+Four screens walked in a line, built by `tools/gen_factory.py` into `mods/preloaded/packages/dw.newmaps.factory`
+(feature `factory`) as the map folder `dw.factory` (Part 8 Phase B; below, "Delivery"). They played on rows 240-243
+while the factory was a DLL package (Part 3 to Part 8 Phase A). On 1.5 its edition `factory-15` ran in its
 place (below; retired in Part 6 Phase B, 4.4).
 
 - **Scenes.** Each screen is a scene of boxes, cylinders and ellipsoids that `newmap_engine.py` turns into the guide, the
@@ -594,17 +603,33 @@ place (below; retired in Part 6 Phase B, 4.4).
   (AFAC1: the host's slot 1). Slot 1 is the host gate's spawn, where a save will resume (no cell 111). Slot 2 is the
   arrival walking back, two rows in front of the doorway, and cell 112 leads on to the next screen's exit 0. AFAC4 has no
   slot 2. Arrivals stay two cells off their strips.
-- **Disc layout.** MMM.DAT from sector 0: AFAC1.MAP, AFAC1.TFS, ... AFAC4.TFS, then the DG scripts, one sector each at
-  sectors 1011-1014, served as ids 227-230 by the `getScript` hook (3.3); sector 1015 (the glade's script before it became a map
-  folder, 3.2) stays unused.
-  Each script is a section table: the arrival section 0xFE (`1E 00 FA 00 FE 00`, see the fights below), one talk section
-  per fighter, and on AFAC4 the boss's. The MAPHEAD sections (bind the script, pstat 0xF5 = 0, `5D 16` as FACT01, the
-  screen's LOAD_DIGIMON and SET_DIGIMON ops, end; 150 B in all, of the 180 B budget) start at 0x6084,
-  the constant `MH_AT` in `gen_factory.py` (where the glade's section ended when it was a disc patch). The entrance is a new exit on `GIAS09` (GAME.md 3.1). Every patch's expected bytes are read from the
-  disc; the generator asserts the names are new, the MMM.DAT sectors and the MAPHEAD tail are zero, the rows and their
-  MAPHEAD sections are stock, the script ids lie past DG.SCN's table (table[222] its size), the host slot is free, every spawn is
-  floor, every strip reachable, and each gap exactly three cells wide and the only way on. `--check` rebuilds in memory
-  and compares the package, `dw_newmaps_files.inc` and `dw_newmaps_scripts.inc`.
+- **Delivery** (Part 8 Phase B). The package carries the pack `dw.factory` as a `[[resource]]` (`id = "pack"`, `format =
+  "directory"`, `default = "factory-pack"`, `identity = "contents"`, `hidden`, `required`), as the glade does (3.2), and
+  has no overlay, patch or plugin. `factory-pack/maps/afac1..afac4/` each hold `map.toml`, `screen.map`, `screen.tfs`
+  and `script.txt`; `dw_content.cpp` loads the folder through `psx_mod_resource_path("dw.newmaps.factory", "factory",
+  "pack")`. Each `map.toml`: loading name 30, `time_of_day = false`, music font 22, bank 8, variant 0 (the `5D 16` the DLL
+  sections wrote), arrivals `forward` (slot 0), `resume` (slot 1) and `back` (slot 2; AFAC4 has none, no door leads back
+  into it), the cast by stock key, AFAC2's guardian `when = "not trigger 627"` and AFAC3's `"not trigger 628"`, and a
+  `[save]` of `stock:map/GIAS09` exit 0 at the gate's spawn (50, 0, 1750, 1024). AFAC1's `[[entrance]]` is the GIAS09
+  door: warp slot 1, cells rows 30-35 x columns 53-54, `back` at the gate's spawn (GAME.md 3.1). Each screen binds a pool
+  row when the screen before it (or the GIAS09 load) names it, never a fixed one (3.6). `screen.map` and `screen.tfs` are
+  byte for byte the files the DLL package served from MMM.DAT. The row sections dw.content builds are the DLL's MAPHEAD
+  sections rebased (`tools/test_content_check.py FactoryFolder`). The scripts compile (`fight`, `set trigger`, `reward`
+  without money, with the shipped paid and full lines) to the shipped scripts with one allowed difference: the compiler
+  writes the arrival's 0xFA clear (`1E 00 FA 00`) only in a script that has a `fight`, so AFAC1 (workers) and AFAC4
+  (the boss is a `battle`) arrive with a bare `FE 00`, 4 bytes shorter. A flee can still land on either (on AFAC1
+  from AFAC2, on AFAC4 from AFAC3 after walking back from AFAC4); the generic stale-0xFA clear in `dw_content.cpp`,
+  which runs on any screen, clears it there (`verify_factory.py fights` flees onto both). The
+  generator still checks the disc (loading name, music, the host slot, strip and spawn, the cast, the reward items,
+  the disc hash); `--check` rebuilds in memory and compares the manifest and the folder (the two `.inc` files it wrote,
+  a single comment each, went with `dw_newmaps.c` when the market became a folder, 3.5). A card saved inside by the DLL package names GIAS09 exit 0 at the gate's spawn and continues
+  there (`verify_factory.py old_card`). A savestate made with the DLL package ticked is refused, because the package's
+  plan (its fingerprint) changed [inferred: not run].
+- **Disc layout, retired with the DLL package.** MMM.DAT from sector 0: AFAC1.MAP, AFAC1.TFS, ... AFAC4.TFS, then the DG
+  scripts, one sector each at sectors 1011-1014, served as ids 227-230 by the `getScript` hook (3.3); sector 1015 stayed
+  unused. The MAPHEAD sections (bind the script, pstat 0xF5 = 0, `5D 16` as FACT01, the screen's LOAD_DIGIMON and
+  SET_DIGIMON ops, end; 150 B of the 180 B budget) started at 0x6084, `MH_AT` in `gen_factory.py`. The Black Market's
+  files started at sector 1016 until it became a map folder too (3.5), so its layout did not move.
 - **The cast** (`CAST` in `gen_factory.py`, records as GAME.md 3.8). AFAC1: two Hagurumon and a Tinmon, workers that walk
   a loop and never fire (autotalk 2). AFAC2: two Guardromon pairs and the guardian Giromon (41). AFAC3: two Mamemon pairs
   and the guardian Megadramon (172). AFAC4: Machinedramon (115). The brief preferred a Tankmon pair on AFAC2 and a second
@@ -615,16 +640,19 @@ place (below; retired in Part 6 Phase B, 4.4).
   estimate (regulars 100 %, guardians 79.5 % and 83.0 %, the boss 62.0 %, against the glade boss's 80.8 %).
 - **Fights** (GAME.md 6, 6.1). Every regular and guardian fight is fleeable (trigger 1 clear) and predefined: the talk
   section writes pstat 0xFA = 1 and the group's script ids to 0xFB..0xFD, so only that group fights. A flee never returns
-  to the talk section, so every screen's arrival section clears 0xFA first. Each guardian stands on the middle column of
+  to the talk section, so every screen's arrival section cleared 0xFA first. Since the folder (Delivery, above) AFAC1's
+  and AFAC4's arrivals do not (neither has a `fight`); a flee lands on either, and the port's generic stale-0xFA
+  clear, which runs on any screen, covers both. Each guardian stands on the middle column of
   the gap in its machinery wall and holds the way until beaten; its win sets 627 or 628, and the row section's `46`/`47`
   IF then keeps it from loading. The tests read the enemy list only up to `ENEMY_COUNT`, since entries past it are stale.
 - **Machinedramon and the reward** (GAME.md 6.2). The boss is not predefined and is fleeable, and it comes back on every
   visit. Its win path gives Metalbanana and the six chips once, all or nothing: each give is tested by trigger 0, a
   failure takes back what went in and says so, and 629 is set only after the seventh. The dialogue is narrated with `1B FF`,
   28 characters a line. The ids are asserted against the disc's item table and, when there is a checkout, `dw_decomp`.
-- **Saves.** The package registers its own entry callback in `dw_newmaps.c`'s `k_maps[]` (rows 240-243, host row 78,
-  warp slot 1, stock exit 0), so a card saved inside the factory names the gate on Gear Savanna and loads on the stock
-  game (GAME.md 9.3).
+- **Saves.** Each screen's `[save]` makes a card saved inside the factory name the gate on Gear Savanna (GIAS09 exit 0
+  at the gate's spawn), so it loads on the stock game (content/content_saves.h, GAME.md 9.3); with the factory ticked,
+  the content record beside the card puts the tamer back on the screen where he stood (GAME.md 9.5). The DLL package did the
+  same through its own entry in `dw_newmaps.c`'s `k_maps[]` (rows 240-243), which is gone.
 - **What ran** [run 2026-11-12]: `verify_factory.py walk` warps to the host, walks east through the gate and checks on each
   screen that it is `CURRENT_SCREEN`, that its served MAP and TFS (LBA and size from the .inc) are the ones in memory, the
   camera, grid and palette; walks three floor spots and the forward strip (through the gap's middle column); then walks
@@ -659,7 +687,7 @@ place (below; retired in Part 6 Phase B, 4.4).
   four row pointers move with them. AFAC4's script is `afac4_15.dg`, whose paid line names item 127 as 1.5 does, "Glimpup
   Gem" (GAME.md 6.2). There is no DG.SCN write on either disc: the `getScript` hook serves ids 227-230 (3.3), and 1.5's
   DG.SCN lies past MMM.DAT. The files, the cast and the entrance are the same. `check_dw15_compat.py` (removed in Part 6 Phase B) reports the factory
-  as `edition`, and `factory-15` co-owns the three `dw_newmaps.c` hooks.
+  as `edition`, and `factory-15` co-owned the three `dw_newmaps.c` hooks.
 - **What ran on 1.5** [run 2026-11-13, ports 6632-6640]: `verify_factory.py walk --dw15`, `walk --dw15 --wide`, `saves
   --dw15`, `off --dw15`, `fights --dw15` and `boss --dw15` PASS, the runtime logging `factory-15` "activated implicitly
   (required by dw.newmaps.factory/factory)". The first `walk --dw15 --wide` failed both AFAC2 edges (NCC 0.74 and 0.78,
@@ -673,21 +701,46 @@ place (below; retired in Part 6 Phase B, 4.4).
 
 ### 3.5 The Black Market (screens, fights and service, verified in game, 2026-11-21; full sweep 2026-11-22)
 
-MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-235) and his File City back room (row
-251, `BMBR1`, id 236), built by `tools/gen_market.py` into `mods/preloaded/packages/dw.newmaps.market` (feature
-`market`, plugin `dw.newmaps.market`; on 1.5 its edition `market-15` runs in its place, below). Built in plan
+MetalEtemon's hideout (`BMHD1`-`BMHD4`) and his File City back room (`BMBR1`), built by `tools/gen_market.py` into
+`mods/preloaded/packages/dw.newmaps.market` (feature `market`) as the map folder `dw.market` (Part 8 Phase B; below,
+"Delivery"). They played on rows 244-246, 250 and 251 (files from MMM.DAT, script ids 232-236) while the market was a
+DLL package; on 1.5 its edition `market-15` ran in its place until 1.5 was retired (below). Built in plan
 `2026-11-21-black-market.md`: the proof screen (Task 1), the service spike (Task 2), the route (Task 3), its painted art
 (Task 4), the fights, haul and recruit (Task 5), the full service (Task 6) and the 1.5 edition (Task 7).
 
-- **Row sections in the DG table's tail.** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
+- **Delivery** (Part 8 Phase B). The package carries the pack `dw.market` as a `[[resource]]` (`id = "pack"`, `format =
+  "directory"`, `default = "market-pack"`, `identity = "contents"`, `hidden`, `required`), as the factory does (3.4),
+  and has no overlay, patch or plugin. `market-pack/maps/bmhd1..bmhd4, bmbr1/` each hold `map.toml`, `screen.map`,
+  `screen.tfs` and `script.txt`; `dw_content.cpp` loads the folder through `psx_mod_resource_path("dw.newmaps.market",
+  "market", "pack")`. The hideout's `map.toml`s: loading name 24, music font 8, bank 6, variant 1; the back room's:
+  loading name 49, font 28, bank 12, variant 0 (the `5D`/`1E 00 F5` the DLL sections wrote); arrivals `forward`,
+  `resume` and `back` (BMHD4 and BMBR1 have no `back`: no door leads back into them), the cast by stock key, BMBR1's
+  goon `when = "not trigger 631"` and its MetalEtemon `"trigger 631"`. BMHD1's `[[entrance]]` is the GCAN07 rock fall
+  (warp slot 2, cells rows 47-52 x columns 76-77, `back` (2350, 0, -150, 1024)) and BMBR1's the ROOM07 door (slot 1,
+  rows 42-47 x columns 43-44, `back` (-250, 0, 350, 3072)); each screen's `[save]` names its host's stock exit 0 at
+  that spawn. Each screen binds a pool row when its host's load or the screen before names it, never a fixed one
+  (3.6). `screen.map` and `screen.tfs` are byte for byte the files the DLL package served from MMM.DAT, and the row
+  sections dw.content builds are its sections rebased (`tools/test_content_check.py MarketFolder`). The scripts
+  compile to the shipped ones (BMHD1-3 byte for byte) with three allowed differences: BMHD4's haul counts in scratch
+  pstat 90, the compiler's, where `gen_market.py` used 91 (ten operand bytes; both unsaved and free, GAME.md 4.7);
+  BMBR1 has no `fight`, so its arrival has no `1E 00 FA 00` (the generic stale-0xFA clear in `dw_content.cpp` covers
+  it); and BMBR1's talk 6 is `service market_evolution`, a jump to script 252, where the shipped bytes held the service
+  talk itself, which dw.content serves as 252 now. The generator still checks the disc (music, banks and loading
+  names, the host slots, strips and spawns, the casts and their heaps, the haul's items, the GCAN07 0xFA fact, the disc
+  hash) and writes `content/content_services.inc`; `--check` compares the manifest, the folder and that include. A card
+  saved in the back room by the DLL package (ROOM07 exit 0 at the door's spawn) continues there with the folder, and
+  BMBR1 shows MetalEtemon alone when it carries trigger 631 (`verify_market.py old_card`). A savestate made with the
+  DLL package ticked is refused, because the package's plan (its fingerprint) changed [inferred: not run for the market, nor for the factory (3.4)]. With the market gone from
+  `MMM.DAT`, `dw_newmaps.c` and its tables were deleted (3.3).
+- **Row sections in the DG table's tail (retired with the DLL package).** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
   on 1.5), so they live in `SCRIPT_OFFSET_TABLE` entries 256-511, from MAPHEAD offset `SECTION_BASE` 0x65A8 (GAME.md 4.1).
   The writes are one guarded patch of DG.SCN at file offset 0x400 (its expected bytes are the stale ASCII read from the
   disc) and one MAPHEAD row pointer per row. The generator asserts the sections end before entry 512, every offset fits
   a u16, no table entry from 227 up is an offset into DG.SCN, and the rows are empty and hold the stock filler. A section
   that jumps is built knowing its offset, as the factory's guardians are: rows 250 and 251 jump (the recruit IFs below).
-- **Files and scripts** in MMM.DAT from sector 1016, sector-aligned: the MAP/TFS pairs, then the scripts. `dw_newmaps.c`
-  serves them from `dw_market_files.inc` and `dw_market_scripts.inc`, included after the factory's tables, and lists
-  the plugin in `DW_FILE_PLUGINS` and the `getScript` registrations. Order from sector 1016: BMHD1..BMHD4 and BMBR1's
+- **Files and scripts (retired with the DLL package)** in MMM.DAT from sector 1016, sector-aligned: the MAP/TFS pairs,
+  then the scripts. `dw_newmaps.c` served them from `dw_market_files.inc` and `dw_market_scripts.inc`, included after
+  the factory's tables, and listed the plugin in `DW_FILE_PLUGINS` and the `getScript` registrations. Order from sector 1016: BMHD1..BMHD4 and BMBR1's
   MAP/TFS pairs (sectors 1016-2175), then their scripts as ids 232-236 (2176-2183; BMBR1's service talk takes four).
 - **The route** (Task 3). Five flat guides, each the factory's hall (`gen_factory.hall`, its pipes relabelled `wall`)
   on the glade's camera and a 6x4 grid: BMHD1 a vault entrance (racks down the left wall, loot crates, doorway back
@@ -710,7 +763,7 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
   exits leave by script, so it need only hold a stock spawn; and every stock record of a
   host kept out of contact with the return spawn (GAME.md 3.1). Music and sound bank: Ogre Fortress's (OGRE00) for the
   hideout, the Secret Item Shop's for the back room, each asserted to be the one `SET_PSTAT 245` and `SET_BGM` its row
-  sets. `dw_newmaps.c` has three `k_maps` entries for the package and one callback over every entry of its plugin (GAME.md 9.3), and
+  sets. `dw_newmaps.c` had three `k_maps` entries for the package and one callback over every entry of its plugin (GAME.md 9.3), and
   `check_dw15_compat.py` (removed in Part 6 Phase B) lists the market as an owner of the `createSavegameChecksum` hook. `verify_market.py walk`,
   `saves` and `off` are the factory's modes for these five screens; at a host the pad is calibrated with 9-frame steps,
   since the strip is three cells away. [run 2026-11-21, ports 7102-7110: market `walk`, `saves`, `off` and `walk
@@ -807,7 +860,8 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
   - `proof` mode is retired into `boss`, which checks the table tail first; the box_size path (pstat 99) is gone.
   [run 2026-11-21: market `fights` (7504) and `boss` (7505; with the chips added, 7516) PASS; in the boss fight battle font 0x21, track 0,
   `IS_PREDEFINED_BATTLE` 1, enemies exactly his slot; a flee from BMHD4 left 0xFA 0 on BMHD3.]
-- **The service hand-over** (`dw_market.c`, plugin `dw.newmaps.market`, Tasks 2 and 6). The script and the plugin talk through
+- **The service hand-over** (`content/content_services.cpp` since Part 8 Phase B; before it `dw_market.c`, plugin
+  `dw.newmaps.market`, Tasks 2 and 6). The script and the responder talk through
   unsaved pstats (the plan's table: 92 request, 93 result, 94 stage, 95.. the page, 98 the pick), so a reset clears a
   half-done request and nothing needs savestate care: even the page cursor is found again from pstat 95.
   - Requests 1 (open), 2 (next page) and 4 (check the pick) are answered at VBlank; the script polls with `67 00 01 00`
@@ -815,7 +869,8 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     `next_level_list(level + 1)` for the partner now, else 1 and the script refuses ("Nothing for ya. Scram.") unpaid.
     The talk also starts with an IF on 92 == 3: a paid request still waiting for the hook (one of its guards holds it,
     game time stopped, say) gets "Patience. Already on it." and the end, so request 1 never overwrites it. The hook's
-    own re-check stays and counts a dropped pick as `market.paid_pick_dropped` (`mod_counters`).
+    own re-check stays and counts a dropped pick as `market.paid_pick_dropped` (`mod_counters`; since Phase B
+    `content.service.paid_pick_dropped`).
   - Request 3 (evolve) is answered by an entry hook on `tickConditions` (0x800A8F38, in `game.toml`'s
     `mod_function_entry_funcs`, so `generated/` had to be regenerated). It acts only once the script is over
     (`IS_SCRIPT_PAUSED` 1), with partner state 1 and tamer state 0, and does what natural evolution does: clears
@@ -825,12 +880,42 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     partner state 13 and leave the target alone. Since Task 6 it also keeps `tickConditions`' own guards (`GAME_STATE`
     0, `IS_GAMETIME_RUNNING`, `FADE_PROTECTION` not 1; `partner_impl.c:2072-2074`), clears 92 first and evolves only if
     the pick is in `next_level_list(level + 1)` for the partner it sees then, so a stale or poked pick is dropped.
+  - *Part 8 Phase B moved it into dw.content* (Task 5), so a pack screen reaches it by name and it never waits on a
+    feature that is off. A script's `service market_evolution` (`content_mapscript.cpp`) compiles to `1E 00 2D <talk>`
+    (pstat 45, `SERVICE_OWNER_PSTAT`, the owner) and `17 00 FC 00 <talk> 00`, `JUMP_TO_FILE` 252 at the talk's own
+    section number; `JUMP_TO_FILE` calls `getScript` itself (`script_interp.c`), so dw.content's filter
+    (`map_get_script`, `content_maps.cpp`) serves 252 first, before any row lookup: `content_service_script(owner)`, the
+    generator's one-section script (`gen_market.service_script`: section `owner` at offset 8, `service_talk` with every
+    `1B` speaker byte `owner`; the generator finds those bytes by diffing two owners, so the picker's `1B FF` stays),
+    counted as `content.serve.service` and logged `script 252: service market_evolution served for talk section N`.
+    The responder is the same code: requests 1, 2 and 4 from `content_vblank` whenever pstat 92 holds one, request 3
+    from dw.content's own `tickConditions` entry hook (`evo_tick`, before the evolution items' work) behind the same
+    guards; its counter is now `content.service.paid_pick_dropped`. The bound and deny list are in
+    `content/content_services.inc` (`SERVICE_STOCK_BOUND`, `k_service_allow`, `k_service_deny`, `SERVICE_PAGE`, the
+    roster gate, the script bytes and owner offsets), which `gen_market.py` writes in place of `dw_market.inc`.
+    `dw_market.c`'s clear of a stale 0xFA on GCAN07 (row 42) is gone: dw.content's generic clear does it (GAME.md 6.1).
+    The market package kept its manifest: its `[[plugin]]` entry listed no hooks, and `DW_FILE_PLUGINS` in
+    `dw_newmaps.c` keyed the market's files, scripts and checksum entry on the plugin id `dw.newmaps.market` until the
+    market became a folder (Task 6, Delivery above). `content_check` builds `content_services.cpp` with `CONTENT_OFFLINE`, which
+    leaves out the responder, so `content_check service-script <talk>` prints the served bytes offline.
+    Tests: `test_content_check.py` `Services` (the compiled bytes, the refusals, the served script equal to the
+    generator's but for the owner bytes); `verify_maps.py service` (a dw.test screen with the factory and the market
+    off: talk 7's `service market_evolution` is served as 252, every box is talk 7's, the responder answers, the
+    purchase is exact, the partner evolves, and a second talk is served as 252 again: a talk start
+    asks `getScript` for the screen's own id, which the filter always serves); `verify_market.py boss` now also flees MetalEtemon's fight entered
+    straight from GCAN07 and reads 0xFA 0 there with `content.map.stale_fa_cleared` bumped. `Spike.evolved` waits 3,600
+    game frames rather than 120 s: on a slow host (CONTINUE about 130 s) the 1,600-frame scene ran past the wall budget.
+    [run 2026-12-05: `verify_maps.py service` without the responder wired (8601: served as 252, owner 7, the open
+    unanswered, RED), with it 8608 PASS; `verify_market.py market` 8605, `spike` 8609, `boss` 8614; `verify_factory.py
+    walk` 8611; `verify_maps.py serve` 8612 and `cast` 8613; with the second talk, `service` 8615; `verify_market.py
+    fights` 8616 (a goon's flee onto GCAN07 by the route, 0xFA 0), `spike --roster` 8617; `verify_content.py hooks`
+    8618; all PASS.]
   - 1.5 changes only two words of `tickConditions`, the lui/addiu of `&DIGIMON_DATA[0].level` (0x800A9150), so it runs
     interpreted there and the entry hook still fires; `tamerSetState` and `partnerSetState` are identical. The plugin
     reads `DIGIMON_DATA` from that same lui/addiu (0x8012CEB4 stock, 0x801F4300 on 1.5).
   - `next_level_list(level, out, max)`: the species with `DIGIMON_DATA` level == level, in id order, below the running
-    setup's bound and not in the deny list (`dw_market.inc`, generated: ids only). The bound is `MARKET_STOCK_BOUND` 63
-    plus `k_market_allow` (64, 65) with the roster off, and every id below 0xB4 once its relocation is live, detected as
+    setup's bound and not in the deny list (`content_services.inc` since Phase B, `dw_market.inc` before; generated: ids only). The bound is
+    `SERVICE_STOCK_BOUND` (was `MARKET_STOCK_BOUND`) 63 plus `k_service_allow` (64, 65) with the roster off, and every id below 0xB4 once its relocation is live, detected as
     `dw_roster.c` does (the word at `ROSTER_DETECT_VADDR` 0x8011D364, `MMD_NAMES[114]`, which only the roster rewrites,
     holds `ROSTER_DETECT_WORD` 0x80133EDC; the generator asserts both; until Task 9's Ruling V it was the versus select
     site's lui). Why 63 and not Task 2's 61: a partner's type indexes `EVO_PATHS_DATA` (62 rows, [type - 1], read
@@ -875,8 +960,8 @@ MetalEtemon's hideout (rows 244-246, 250, files `BMHD1`-`BMHD4`, script ids 232-
     the roster's ids without roster-15, 115-179 but Veemon, and the Angewomon copies 217-219. The generator asserts no
     roster species is denied with roster-15, every natural target of a species sold is sold and below 0xFF, and every
     id sold is below `PICK_TOP` 241, which the talk's setter switch covers (BMBR1.DG 6,838 B, four sectors).
-  - The script (`gen_market.service_talk`, a small label assembler `asm`) shows `PAGE` names (3; `MARKET_PAGE` in the
-    plugin, asserted equal) and "More" under owner 0xFF: a box holds 4 entries without a speaker (GAME.md 4.5). A short
+  - The script (`gen_market.service_talk`, a small label assembler `asm`) shows `PAGE` names (3; `SERVICE_PAGE` in
+    `content_services.inc`, written from it; `MARKET_PAGE` in the plugin before) and "More" under owner 0xFF: a box holds 4 entries without a speaker (GAME.md 4.5). A short
     page takes a 2- or 1-name box, chosen by IFs on pstats 96 and 97 == 0xFF, so `07` never names an empty entry. A pick
     copies its pstat into 98 through a `18` switch per slot sharing one setter per id below `PICK_TOP` (241; higher ids, 0xFF among them, go to the end). Triangle
     cancels any box (its cancel code jumps to his "Your loss" and the end); the yes/no and confirm boxes also have a No,
@@ -1396,10 +1481,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   their original type from Task 8's override instead; the ceiling word stays stock.
 - **The roster's gate moved** to the versus select site 0x800F9124, whose first word only the roster rewrites
   (`lui at,0x9F00`). The old gate, an EVO_REQ lui at 0x800E2610, was a core retarget that read 0x9F00 whenever
-  the core was on, roster or not; Task 6 excluded it with the rest of `getInTrainingEvolutionTarget`. `dw_roster_flags.c`, `dw_market.c` and the verify tools
+  the core was on, roster or not; Task 6 excluded it with the rest of `getInTrainingEvolutionTarget`. `dw_roster_flags.c`, `dw_market.c` (now `content_services.cpp`) and the verify tools
   follow `ROSTER_DETECT_LUI_VADDR`. Since Task 9 (Ruling V) dw.core owns the versus select site's words, so the gate
   is `MMD_NAMES[114]` (0x8011D364, `ROSTER_DETECT_VADDR`/`ROSTER_DETECT_WORD`), the roster's 114 model pointer:
-  `dw_roster.c` reads it, `dw_roster_flags.c` calls `dw_roster_active()`, `dw_market.c` and the verify tools compare
+  `dw_roster.c` reads it, `dw_roster_flags.c` calls `dw_roster_active()`, `content_services.cpp` and the verify tools compare
   the word; `gen_roster_mod.py` asserts dw.core patches none of it.
 - **Core patches in hooked functions.** Core patches fall in five functions a `game.toml` entry hook names:
   `loadMMD`, `loadMMDAsync` and `getEntityModelComponent` (the roster's 114→115 remap), `loadSavegame` (roster
@@ -1466,7 +1551,7 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   moved to the probe, and every VBlank the plugin carries a change of that word into the live row.
 - **Debug command** `content`: `report [from]` (activation and fill text, paged by byte offset: replies stop at 1 KiB),
   `keys [from]` (count and FNV-1a of the stock key set, or the list), `get <key>`.
-- **Readers of the old table** decode the live base: `dw_market.c` accepts the arena's level base as stock,
+- **Readers of the old table** decode the live base: `content_services.cpp` (`dw_market.c` until Part 8 Phase B) accepts the arena's level base as stock,
   `dw_roster_saves.c` decodes tickConditions' lui/addiu for the stock edition, `dw_evolution.c` gates on the probe,
   `dwgame.Game.digimon_base()` and `field_drive.Field.species` decode the same site. `dw_smooth60.c` already decoded
   `startAnimation`'s pair, a core retarget, and is unchanged; `dw_evoguide.c`'s 1.5 message still reads 0x800ED2A0,
@@ -2748,7 +2833,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   house, row 218, and the grown house's back room, 206). Spec: `docs/superpowers/specs/2026-12-01-house-guide-transport-
   design.md`.
 - **Trampolines.** The package's three patches are each house row's MAPHEAD `FB` script operand (178 -> 237, 165 ->
-  238, 166 -> 239). The plugin filters `getScript` (0x80106218, as `dw_newmaps.c` does, under its own plugin name) and
+  238, 166 -> 239). The plugin filters `getScript` (0x80106218, as `dw_newmaps.c` did until Part 8 Phase B, under its own plugin name) and
   serves those ids: a section table with every stock section id (`dw_house_sections.inc`, read from the disc by the
   generator), each body `JUMP_TO_FILE <stock script> <section>`, so no stock bytecode is copied or moved (GAME.md
   4.11). In 237 and 239 the Botamon record's section (7, 5) is the guide's menu instead.
@@ -3482,7 +3567,7 @@ Geremon's, ン from the "MON" suffix and ドラモン from Megadramon's, each as
 **Cup eligibility.** Every roster species can register for cups (`tools/roster_cups.py`, data from both generators,
 the work in `dw_roster.c`). The lists are in DG.SCN scripts 213 (File City's arena) and 102 (the yearly cup on map
 106), reached through u16 offsets from the script's start, packed with no room after them. Nothing is patched on disc
-and no stock list is in the package: a filter hook on `getScript` (0x80106218, beside `dw_newmaps.c`'s, whose ids are
+and no stock list is in the package: a filter hook on `getScript` (0x80106218, beside `dw_house.cpp`'s and dw.content's, whose ids are
 disjoint) serves a load of 213 or 102 itself, as the stock body would (the offset table row, whole sectors from
 DG.SCN's cached start sector, read through the disc view so sector mods and 1.5's delta apply), checks the slot's
 FNV-1a hash against the generator's, writes it to the buffer and rebuilds the list area there: stock lists
@@ -3544,7 +3629,7 @@ wild-poop state (7) with the tamer locked (state 6) and never left it (50 s and 
 with Gotsumon (68) walked for a minute but still read its raise, evolution and gains rows from past the stock tables.
 
 So a card never names a roster species. At the two save calls of `createSavegameChecksum` (filtered by return
-address, as `dw_newmaps.c`) the plugin writes the true values into the payload's spare bytes (`unknown4E1`, GAME.md
+address, as dw.content's save remap) the plugin writes the true values into the payload's spare bytes (`unknown4E1`, GAME.md
 9.1), with a hash, and rewrites what the stock game would read as a species: the partner becomes its **stand-in**, a
 stock partner of the same level from `k_save_stand_in` (`dw_roster_saves.inc`, written by `gen_roster_mod.py`'s
 `save_stand_ins`, ids only); pstat 5 (the form Sukamon's cure evolves into, whatever the partner is now) and pstat 4 (a
@@ -3593,7 +3678,7 @@ byte what the roster save wrote, so nothing newer can be overwritten. Versus mod
 without `loadSavegame`; an entry hook on `countRegisteredDigimon`, called right after they are copied to the VS buffer,
 restores the 114s there when the buffer matches a validated copy. A stock save rewrites the payload from the live game
 (playtime, clock, the partner) and carries the block over untouched, so the hash fails and what the player then had
-stays. The hash leaves out the spare block, the checksum and what `dw_newmaps.c` rewrites at the same call
+stays. The hash leaves out the spare block, the checksum and what dw.content's save remap rewrites at the same call
 (positions, poop piles, screens, waypoint tail), so the hooks may run in either order; any new rewrite of the save
 buffer at that call must stay inside those excluded ranges or update `covered()`. A stock partner saved with the roster
 on is written exactly as stock writes it, except that a stale block from an earlier roster save is cleared (27 bytes
@@ -4788,7 +4873,7 @@ different executables.
 | `gen_content_core.py` | `dw.core` (the species-table relocation at 255 rows, and the four item tables at 255 rows, §3.6 Part 7 Phase A) + `content/dw_content_layout.inc` (needs the 1.5 image for the shard bound, and numpy through `gen_market.py`; `--check`) |
 | `gen_roster_mod.py` | `dw.vanilla.roster` + the plugin's data include, against the core's layout (`--check`) |
 | `gen_stock_keys.py` | `content/content_stock_names.inc`, the committed USA name list (Digimon, moves, items) `content_check` falls back to and CONTENT.md's appendix (§3.6; `--check`) |
-| `gen_market.py`, `gen_factory.py` | the Black Market and Abandoned Factory packages and their includes (§3.5, §3.4; need cv2/numpy; `--check`) |
+| `gen_market.py`, `gen_factory.py` | the Black Market package with its map folder `dw.market` and `content/content_services.inc`, and the Abandoned Factory package with its map folder `dw.factory` (§3.5, §3.4; need cv2/numpy; `--check`) |
 | `gen_overlay_map.py`, `gen_aot_captures.py` | `overlay_map.jsonl`, then `aot_captures.json`, play-free overlay captures (untracked dev outputs; `gen_aot_captures.py --check` needs the map and the extracted overlay blobs in `overlays/`) |
 | `gen_trainer.py` | `dw.vanilla.trainer` |
 | `gen_qol_mods.py`, `gen_gameplay_mods.py` | the QoL and gameplay packages |

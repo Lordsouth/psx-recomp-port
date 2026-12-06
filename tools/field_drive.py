@@ -606,18 +606,27 @@ class Field:
     def flee(self, host_row, host_at):
         """Back to the host's side of the entrance, as any fled battle goes back where it came from."""
         g, check = self.g, self.check
-        self.partner(999, 9999)
-        end = time.time() + 30
-        while time.time() < end and g.d.read(HOVERED_COMMAND, 1)[0] != 1:
-            g.route("6:left,12:none")
-        check(g.d.read(HOVERED_COMMAND, 1)[0] == 1, "cursor on Flee")
-        end = time.time() + 30
-        while time.time() < end and g.d.read(CURRENT_COMMAND, 1)[0] != 1:
-            g.route("6:cross,12:none")
-        check(g.d.read(CURRENT_COMMAND, 1)[0] == 1, "the tamer runs")
+        self.partner(998, 9999)   # Brains 999 would earn medal 7: the tamer then waits on its announcement
         arrived = lambda: (self.screen() == host_row and self.gstate() == 0 and g.tamer_state == 0
                            and self.i32(IS_SCRIPT_PAUSED) == 1)
-        ok = self.wait_for(arrived, 120)
+        hovered = ran = False
+        end = time.time() + 150
+        while time.time() < end and not arrived():  # the command bytes keep the last battle's values: act while in battle
+            if self.gstate() == 1:
+                on = g.d.read(HOVERED_COMMAND, 1)[0] == 1
+                hovered = hovered or on
+                if on:
+                    g.route("6:cross,12:none")
+                    ran = ran or g.d.read(CURRENT_COMMAND, 1)[0] == 1
+                else:
+                    g.route("6:left,12:none")
+            elif g.tamer_state == 20 and self.gstate() == 0:   # an announcement (a medal, a level) waits for a button
+                g.route("4:cross,20:none")
+            else:
+                g.advance(5)
+        check(hovered, "cursor on Flee")
+        check(ran, "the tamer runs")
+        ok = arrived()
         g.advance(120)                                 # the arrival settles
         check(ok and arrived() and self.near(*host_at, r=400),
               "fled to the entrance on map %d %s (arrived in time %s; now tamer %d, game %d, script idle %s)"

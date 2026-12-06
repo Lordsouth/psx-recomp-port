@@ -225,7 +225,7 @@ static void roster_npc_slot_hook(struct CPUState* cpu, uint32_t address) {
  * match the generator's whole-slot hash, so a different disc is left untouched
  * (counter roster.cups.unknown) and its cups simply keep the stock lists.
  * A savestate restores whatever the buffer held: rebuilt stays rebuilt (probe),
- * stock is rebuilt on the next call. Ids are disjoint from dw_newmaps.c's own
+ * stock is rebuilt on the next call. Ids are disjoint from dw_house.cpp's own
  * getScript filter, which declines these. */
 #define CUP_GET_SCRIPT 0x80106218u
 #define CUP_ACTIVE_MAP_SCRIPT 0x80134FC2u   /* u16 */

@@ -103,7 +103,7 @@ void remap(uint8_t* at, const uint8_t* from, const uint8_t* to, bool fin_too) {
 }
 
 /* roster-15's 'RS' block hash (dw_roster_saves.c payload_hash): the payload but the spare block, the checksum and
- * what dw_newmaps.c rewrites. */
+ * what the save remap rewrites (content_saves.cpp). */
 uint32_t rs_hash(const uint8_t* p) {
     uint32_t h = 2166136261u;
     for (uint32_t o = 0; o < PAYLOAD; ++o)

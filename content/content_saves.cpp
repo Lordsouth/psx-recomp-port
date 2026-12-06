@@ -407,9 +407,9 @@ struct Pending {
 Pending g_pending;
 
 /* ---- pack screens (docs/GAME.md 9.3, 9.5) --------------------------------------------------------------------------
- * A card never names a pack row: a save there names its folder's [save] (content_map_save_spot), as dw_newmaps.c does
- * for its fixed rows, and the record's map line says where the tamer stood. Only the payload fields dw_newmaps.c
- * rewrites are written (+04..+1C, worldPoop, +49A..+49D, +4DA..+4E0), which the roster's payload hash leaves out
+ * A card never names a pack row: a save there names its folder's [save] (content_map_save_spot), as dw_newmaps.c did
+ * for its fixed rows until Part 8, and the record's map line says where the tamer stood. Only the payload fields it
+ * rewrote are written (+04..+1C, worldPoop, +49A..+49D, +4DA..+4E0), which the roster's payload hash leaves out
  * (GAME.md 9.4), so its hash holds whichever hook runs first. */
 constexpr uint32_t P_POS = 0x04u, P_PARTNER_POS = 0x14u, P_POOP = 0x24u, P_TILES = 0x4DAu;
 constexpr uint32_t P_SCREEN = 0x49Au, P_PREV_SCREEN = 0x49Bu, P_EXIT = 0x49Cu, P_PREV_EXIT = 0x49Du;
@@ -446,7 +446,7 @@ bool folder_there(const std::string& key) {
     return false;
 }
 
-/* The save's remap (dw_newmaps.c remap, its rows any bound pack row): piles on pack rows freed; a save on one names
+/* The save's remap (the old dw_newmaps.c remap, its rows any bound pack row): piles on pack rows freed; a save on one names
  * its host, exit and spawn and leaves the map line in *line; a previous screen that is one becomes the screen; a host
  * named by an entrance's slot names stock exit 0 instead (the stock file has no such exit). */
 void remap_map(std::string* line) {

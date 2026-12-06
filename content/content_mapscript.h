@@ -20,6 +20,32 @@ struct MapScriptOut {
  * serve-time resolver answers it: offline every well-formed key has a placeholder, so an unknown key still refuses. */
 constexpr int MAP_KEY_UNBOUND = -2;
 
+/* A pack flag or variable a script names (docs/CONTENT.md, "Map scripts"). The call table (built at registry load from
+ * every pack script, in pack load order, then folder, then source order) holds one entry per flag name, serving test,
+ * set and clear, and one per distinct variable test or action; entry i is trigger id CALL_BAND + i, which the script's
+ * SET_TRIGGER, UNSET_TRIGGER and IF name and dw.content's getTriggerOffset override answers (content_flags.h). */
+enum class CallKind : uint8_t { Flag, VarTest, VarSet, VarAdd };
+enum class Cmp : uint8_t { Eq, Ne, Lt, Le, Gt, Ge };
+struct CallUse {
+    CallKind kind = CallKind::Flag;
+    std::string var;     /* the flag's or variable's name, a pack variable's rules (content_saves.h) */
+    Cmp cmp = Cmp::Eq;   /* VarTest's; Eq for the others */
+    int32_t value = 0;   /* VarTest's operand, the value VarSet sets or VarAdd adds; 0 for Flag */
+    int line = 0;        /* where the script names it; not part of the entry */
+};
+struct CallEntry {
+    int pack;  /* 1-based in the registry's load order, as the variable rows hold it */
+    CallKind kind;
+    std::string var;
+    Cmp cmp;
+    int32_t value;
+};
+constexpr int CALL_BAND = 0x8000;    /* the first call id: ids below it are the stock triggers' (docs/GAME.md 4.8) */
+constexpr size_t CALL_MAX = 0x7FFF;  /* ids 0x8000-0xFFFE: 0xFFFF is the game's "none" (dw_decomp/src/main/utils2.c:561) */
+/* The id of pack's use in the table, or -1. intern: the same, appending a new entry (-1 once CALL_MAX are held). */
+int content_call_find(const std::vector<CallEntry>& table, int pack, const CallUse& use);
+int content_call_intern(std::vector<CallEntry>* table, int pack, const CallUse& use);
+
 /* How keys become numbers. item and map_row return the bound value, MAP_KEY_UNBOUND, or -1 (unknown); item_name is the
  * name the paid boxes print. Offline (content_check) they answer with placeholders so sizes and errors are checked. */
 struct MapKeyResolver {
@@ -28,6 +54,13 @@ struct MapKeyResolver {
     /* a pack screen's arrival by name: its 0-based index in that screen's [[arrival]] list, or -1 */
     std::function<int(const std::string& key, const std::string& arrival)> arrival;
     std::function<std::string(int)> item_name;
+    /* a flag or variable use: its call id (CALL_BAND up), or -1 when the table has none (content_mapscript_offline's
+     * answers -1: a resolver that compiles flag scripts binds its pack's table) */
+    std::function<int(const CallUse&)> call;
+    /* a [[character]] of the screen by name: its record's talk script id (0-254), MAP_KEY_UNBOUND for one not
+     * standing now (the serve-time resolver: left out of its `fight`, which compiles to nothing when none stands), or
+     * -1 (offline: -1, so a `fight` compiles only where the screen's map.toml is known) */
+    std::function<int(const std::string&)> character;
 };
 
 /* True with *out filled; else false with *err "<file>:<line>: <reason>" ("line <n>: <reason>" for an empty file name,

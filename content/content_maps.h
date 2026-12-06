@@ -61,9 +61,10 @@ bool content_maps_stock_hash(int row, uint32_t* out);
  *   - MAP_ENTRIES[row]: file "PK<row>" (never a disc name: its reads are answered here), n8 and n4 from the built
  *     MAP's TIMs, flags = [music] bank | 0x40 unless time_of_day | 0x80 (records are read), loading_name;
  *   - its MAPHEAD section, `FB 00 <script id> <row>`, `1E 00 F5 <variant>`, `5D <font>`, one `46 <type>` per species and
- *     `47 <type> <slot> 00` per map-Digimon record of the built file (they stand as the old glade's did), `FE 00`, at
- *     MAPHEAD offset 0x6680 + 64 x the row's pool index (table entries 310-485: past the Black Market's sections at
- *     entries 256-304, never read by getScript, docs/GAME.md 4.1), and row's entry in MAPHEAD's section table
+ *     `47 <type> <slot> <autotalk>` per record placed always, then each conditional record's IF (content_map_section,
+ *     content_registry.h), `FE 00`, at
+ *     MAPHEAD offset 0x65A8 + 93 x the row's pool index (table entries 256-511, which the Black Market's DLL package
+ *     used until Part 8 Phase B; never read by getScript, docs/GAME.md 4.1), and row's entry in MAPHEAD's section table
  *     repointed there. Script id 241 + (row - 239) for rows 239-246, 249 + (row - 250) for 250-252.
  *
  * WHAT BINDS: the entrance patch, the screen its door leads to (before it writes targetMap); serving a pack screen's
@@ -72,7 +73,10 @@ bool content_maps_stock_hash(int row, uint32_t* out);
  * (the sweep at every map load, content_maps_map_loaded): CURRENT_SCREEN_ID (the row loading: CURRENT_SCREEN is still
  * the last one at loadMapCollisionData), CURRENT_SCREEN, PREVIOUS_SCREEN,
  * TARGET_MAP and the live MAP_WARPS' targetMap, all strict. A freed row's MAP_ENTRIES row is zeroed and the poop piles
- * on it removed (WORLD_POOP, as dw_newmaps.c does at a save).
+ * on it removed (WORLD_POOP, as the save remap does at a save). A bind during a MAP read that finds no free row
+ * reclaims first (content.map.rows_reclaimed): a sweep holding the rows above but MAP_WARPS (still the screen being
+ * left's) and, in their place, what the loading row names (a host's entrance targets, a pack screen's [[exit]]s and
+ * script warps), so a screen's exits are not refused for rows only the screen being left holds.
  *
  * SERVING (dw.content's file overrides, content_assets.cpp): \MAP\MAP<n>\PK<row>.MAP and .TFS of a bound row are the
  * folder's screen.map and screen.tfs. The MAP is written first: warp slot i's spawn from [[arrival]] i; each
@@ -95,8 +99,20 @@ struct StockCatalog;
 void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg, std::vector<std::string>* log);
 /* At the arena fill: the pool's rows cleared and the reserved ones marked. Returns the report line. */
 std::string content_maps_fill();
-/* At every map load: the sweep. One line per freed row and per broken reference. */
+/* At every map load: the sweep. One line per freed row and per broken reference. Run before the Digimon sweep, so a
+ * freed row's characters are released by that same load. */
 std::vector<std::string> content_maps_map_loaded();
+/* CHARACTERS (docs/CONTENT.md, "Characters and fights"). A [[character]]'s Digimon binds when its row binds (a stock key
+ * is its stock id); one with no slot is not placed (ERROR "map <key>: character <name> (<digimon>) not placed: no
+ * slot", content.map.character_unbound), the rest of the screen binds. The section's SET_DIGIMON types are the cast:
+ * serving the MAP writes each record's typeId from them (-1 for a record not placed), and content_maps_species adds
+ * them to the Digimon sweep's references (strict) while the row stays bound. */
+void content_maps_species(void (*add)(uint32_t, const char*, bool));
+#ifdef DW_TEST_HOOKS
+/* `content map unbind-character <key> <name>`: that character is never placed this session; a bound row's section is
+ * written again now. " -> ..." or " refused: <why>". Emulation thread. */
+std::string content_map_unbind_character_test(const std::string& key, const std::string& name);
+#endif
 /* A bound pack screen's MAP (written as above) or TFS for this readFile path; false for any other path. */
 bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out);
 

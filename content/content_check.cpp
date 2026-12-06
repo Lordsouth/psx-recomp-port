@@ -6,8 +6,12 @@
  *   content_check new <dir> <pack-id>    a template pack with one complete Digimon and one item
  *   content_check script <folder> [--packs <packs-dir>]
  *                                        <folder>/script.txt compiled as a map script (content_mapscript.h): the
- *                                        bytes as hex, or the error and exit 1
- *   content_check stock-keys             every stock key: docs/CONTENT.md's appendix
+ *                                        bytes as hex, or the error and exit 1. Its flag and variable ids come from
+ *                                        the packs' call table (its own pack's, when <folder> is a map folder there),
+ *                                        its other uses after them as one more pack's
+ *   content_check service-script <owner>  the script dw.content serves for a `service market_evolution` in talk
+ *                                        section <owner> (content_services.h), as hex
+ *   content_check stock-keys            every stock key: docs/CONTENT.md's appendix
  *   content_check convert-dw15 <out-dir> --disc <stock.bin> --dw15 <1.5.bin>
  *                                        the Digimon World 1.5 Digimon as pack dw15 in <out-dir> (dw15_convert.h):
  *                                        "fresh" or "built <n> Digimon", else the error and exit 1
@@ -46,6 +50,7 @@
 #include "content_effects.h"
 #include "content_icons.h"
 #include "content_mapscript.h"
+#include "content_services.h"
 #include "content_record.h"
 #include "content_registry.h"
 #include "content_text.h"
@@ -643,7 +648,8 @@ int main(int argc, char** argv) {
     }
 #ifdef CONTENT_TEST_TYPES
     /* script-unbound <folder> <key>...: `script` with each named key answering MAP_KEY_UNBOUND, as the game's resolver
-     * does for a known key with no value now; the statements compiled to nothing follow as "skip <why>" lines. */
+     * does for a known key with no value now; the statements compiled to nothing follow as "skip <why>" lines. A
+     * `<name>=<script id>` argument is a [[character]] standing, a bare `<name>` one not standing (MAP_KEY_UNBOUND). */
     if (argc >= 4 && std::string(argv[1]) == "script-unbound") {
         StockCatalog stock;
         std::string source;
@@ -659,6 +665,12 @@ int main(int argc, char** argv) {
         keys.map_row = [&](const std::string& k) { return is(k) ? MAP_KEY_UNBOUND : offline.map_row(k); };
         keys.arrival = [&](const std::string& k, const std::string& n) { return is(k) ? -1 : offline.arrival(k, n); };
         keys.item_name = [&](int v) { return v < 0 ? std::string("_") : offline.item_name(v); };  /* no glyph: refused */
+        keys.character = [&](const std::string& n) {
+            for (const std::string& a : unbound)
+                if (a == n && a.find(':') == std::string::npos) return MAP_KEY_UNBOUND;
+                else if (!a.compare(0, n.size() + 1, n + "=")) return std::atoi(a.c_str() + n.size() + 1);
+            return -1;
+        };
         MapScriptOut out;
         std::string err;
         if (!content_mapscript_compile(text, "script.txt", keys, &out, &err)) return std::printf("%s\n", err.c_str()), 1;
@@ -677,24 +689,79 @@ int main(int argc, char** argv) {
         if (!in) return std::printf("script.txt: cannot be read\n"), 1;
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         std::map<std::string, std::vector<std::string>> arrivals;  /* with --packs: the pack screens a warp may name */
+        ContentRegistry reg;
+        int pack = 1;  /* the script's pack, 1-based in load order: one after the packs, unless it is a map of theirs */
+        const ContentEntry* own = nullptr;  /* that map: a `fight` names its characters */
         if (argc == 5) {
-            ContentRegistry reg;
             ContentReport report;
             const auto dir = fs::u8path(argv[4]).u8string();
             content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, {});
-            for (const auto& [key, e] : reg.entries)
-                if (std::string(e.type->type) == "map") arrivals[key] = content_map_arrivals(e);
+            pack = (int)reg.packs.size() + 1;
+            for (const auto& [key, e] : reg.entries) {
+                if (std::string(e.type->type) != "map") continue;
+                arrivals[key] = content_map_arrivals(e);
+                std::error_code ec;
+                if (fs::equivalent(fs::u8path(content_map_files(e).script_path), fs::u8path(argv[2]) / "script.txt", ec)) {
+                    own = &e;
+                    for (size_t i = 0; i < reg.packs.size(); ++i)
+                        if (reg.packs[i].id == e.pack) pack = (int)i + 1;
+                }
+            }
         }
+        MapKeyResolver keys = content_mapscript_offline(&stock, argc == 5 ? &arrivals : nullptr);
+        if (own) keys.character = [&](const std::string& n) { return content_map_character_sid(*own, n); };
+        std::vector<CallEntry> calls = reg.calls;
+        keys.call = [&](const CallUse& u) { return content_call_intern(&calls, pack, u); };
         MapScriptOut out;
         std::string err;
-        if (!content_mapscript_compile(text, "script.txt", content_mapscript_offline(&stock, argc == 5 ? &arrivals : nullptr),
-                                       &out, &err))
-            return std::printf("%s\n", err.c_str()), 1;
+        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err)) return std::printf("%s\n", err.c_str()), 1;
         for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
         std::printf("\n");
         for (const std::string& k : out.map_keys) std::printf("warp %s\n", k.c_str());
         return 0;
     }
+    /* map-section <packs-dir> <key>: the MAPHEAD section the pack screen gets bound to row 239 (script 241, offset
+     * 0x65A8; content_maps.h), as hex: a stock Digimon as its id, a pack Digimon as ff (the game binds its slot), a
+     * `when` flag by the registry's call table. */
+    if (argc == 4 && std::string(argv[1]) == "map-section") {
+        StockCatalog stock;
+        std::string source, why;
+        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        ContentRegistry reg;
+        ContentReport report;
+        const auto dir = fs::u8path(argv[2]).u8string();
+        content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, {});
+        const ContentEntry* e = content_find(&reg, argv[3]);
+        if (!e || std::string(e->type->type) != "map") {
+            for (const ContentProblem& p : report.problems) std::printf("%s\n", content_problem_text(p).c_str());
+            return std::printf("%s: not a loaded map\n", argv[3]), 1;
+        }
+        std::ifstream in(fs::u8path(content_map_files(*e).map_path), std::ios::binary);
+        const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        MapShape shape;
+        content_map_shape(b.data(), b.size(), &shape);
+        int pack = 0;
+        for (size_t i = 0; i < reg.packs.size(); ++i)
+            if (reg.packs[i].id == e->pack) pack = (int)i + 1;
+        const auto value = [&](const MapCharacter& c) {
+            const auto it = std::find(stock.digimon.begin(), stock.digimon.end(), c.digimon.substr(14));
+            return c.digimon.compare(0, 14, "stock:digimon/") || it == stock.digimon.end() ? 0xFF
+                                                                                          : (int)(it - stock.digimon.begin());
+        };
+        const auto flag = [&](const std::string& n) { return content_call_find(reg.calls, pack, {CallKind::Flag, n}); };
+        const auto music = [&](const char* k) {
+            const auto m = e->data.as_table().find("music");
+            if (m == e->data.as_table().end() || !m->second.as_table().count(k)) return 0;
+            return (int)m->second.as_table().at(k).as_integer();
+        };
+        std::vector<uint8_t> sec;
+        const std::vector<MapPlace> recs = content_map_places(*e, shape, value, flag, &why);
+        if (why.empty()) why = content_map_section(239, 241, 0x65A8, music("variant"), music("font"), recs, &sec);
+        if (!why.empty()) return std::printf("%s\n", why.c_str()), 1;
+        return std::printf("%s\n", hex_of(sec).c_str()), 0;
+    }
+    if (argc == 3 && std::string(argv[1]) == "service-script")
+        return std::printf("%s\n", hex_of(content_service_script(std::atoi(argv[2]))).c_str()), 0;
     if (argc == 2 && std::string(argv[1]) == "stock-keys") return stock_keys(disc, argv[0]);
     if (argc < 3) return usage();
     const std::string cmd = argv[1];

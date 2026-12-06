@@ -1,6 +1,7 @@
 /* The pack loader and the content registry (docs/CONTENT.md; docs/INTERNALS.md 3.6). content_check and the dw.content
  * plugin link the same code. Nothing here prints, exits or lets an exception out, and there is no global state. */
 #pragma once
+#include "content_mapscript.h"
 #include "content_schema.h"
 #include "content_stock.h"
 
@@ -53,6 +54,9 @@ struct ContentRegistry {
     std::vector<ContentPack> packs;               /* the loaded packs, in load order */
     std::map<std::string, ContentEntry> entries;  /* by key: every loaded entry, and stock content with overrides */
     StockCatalog stock;  /* the catalog content_load was given (empty without one), for the chart layout; not hashed */
+    /* The call table (content_mapscript.h): every loaded map script's flag and variable uses, in pack load order, then
+     * folder, then source order. Host memory, the same for the same pack set, so it is not hashed either. */
+    std::vector<CallEntry> calls;
 };
 
 struct ContentPackReport {
@@ -107,11 +111,46 @@ MapFiles content_map_files(const ContentEntry& e);
 struct MapShape {
     uint32_t n8 = 0, n4 = 0, entities = 0, collision = 0, tiles = 0;
     std::vector<int16_t> record_types;
+    std::vector<uint32_t> record_at;  /* each record's file offset: typeId at +0, scriptId at +0x14 (docs/GAME.md 3.8) */
 };
 std::string content_map_shape(const uint8_t* b, size_t n, MapShape* out);
 std::string content_tfs_problem(const uint8_t* b, size_t n, uint32_t tiles);
 /* A loaded `map` entry's [[arrival]] names in order (a script's `warp` names one; its index is what the port uses). */
 std::vector<std::string> content_map_arrivals(const ContentEntry& e);
+
+/* A pack screen's characters (docs/CONTENT.md, "Characters and fights"): its [[character]] tables in order. */
+struct MapCharacter {
+    std::string name;
+    int record;
+    std::string digimon;  /* a Digimon key */
+    std::string when;     /* "", "flag <name>", "not flag <name>", "trigger <n>" or "not trigger <n>" */
+    int autotalk = 0;
+};
+std::vector<MapCharacter> content_map_characters(const ContentEntry& e);
+/* A character's talk script id: its record's scriptId in screen.map (read now), or -1 (no such name or record). */
+int content_map_character_sid(const ContentEntry& e, const std::string& name);
+
+/* One record as the row's MAPHEAD section places it: type -1 is not placed; cond -1 always, else placed while trigger
+ * id is set (0) or clear (1), the IF of docs/GAME.md 4.5 around its LOAD_DIGIMON and SET_DIGIMON. */
+struct MapPlace {
+    int type = -1;
+    int autotalk = 0;
+    int cond = -1;
+    unsigned id = 0;
+};
+/* Each record of e's built file (shape) as placed: a record no character names keeps its built type, autotalk 0,
+ * always; a character's type is value(character) (-1: not placed) and its `when` resolves through flag_id (a pack
+ * flag's call id, -1 when it has none). Empty with *why when a `when` cannot be resolved. */
+std::vector<MapPlace> content_map_places(const ContentEntry& e, const MapShape& shape,
+                                         const std::function<int(const MapCharacter&)>& value,
+                                         const std::function<int(const std::string&)>& flag_id, std::string* why);
+/* The section of a pack screen on `row` with script `sid`, at MAPHEAD offset `at` (content_maps.h, BINDING A ROW):
+ * FB 00 sid row, 1E 00 F5 variant, 5D font, then a LOAD_DIGIMON per species and a SET_DIGIMON per record placed
+ * always, then one IF per run of consecutive records on one condition (the species only it places loaded inside),
+ * FE 00. "" with *out, else why: over CONTENT_MAP_SECTION_MAX bytes. */
+#define CONTENT_MAP_SECTION_MAX 93u
+std::string content_map_section(unsigned row, unsigned sid, unsigned at, int variant, int font,
+                                const std::vector<MapPlace>& recs, std::vector<uint8_t>* out);
 /* The absolute folder (root + "/" + folder) a file asset `field` of e is read from: the overriding pack's folder when
  * another pack's override set it (its paths are from that pack's root), else the entry's own folder. "" when none. */
 std::string content_asset_folder(const ContentRegistry& reg, const ContentEntry& e, const char* field);

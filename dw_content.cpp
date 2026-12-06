@@ -27,11 +27,13 @@
 #include "content/content_assets.h"
 #include "content/content_chart.h"
 #include "content/content_finisher.h"
+#include "content/content_flags.h"
 #include "content/content_icons.h"
 #include "content/content_items.h"
 #include "content/content_maps.h"
 #include "content/content_registry.h"
 #include "content/content_saves.h"
+#include "content/content_services.h"
 #include "content/content_slots.h"
 #include "content/content_starter.h"
 #include "content/content_egg.h"
@@ -601,6 +603,7 @@ void scan_refs(void (*add)(uint32_t, const char*, bool)) {
         if (p >= 0x80000000u && p < 0x80200000u) add(psx_mod_read_word(p), "an entity on the map or in battle", true);
     }
     for (uint32_t i = 0; i < 8; ++i) add(psx_mod_read_word(LOADED_MODELS + i * 4), "a script-loaded model", true);
+    content_maps_species(add);  /* the cast of every bound pack screen, on screen or not */
     if (psx_mod_read_byte(A + CONTENT_OFF_EGG_STATE + 2) == 1)  /* a picked pack egg, until it hatches (content_egg) */
         add(psx_mod_read_byte(A + CONTENT_OFF_EGG_STATE + 3), "a picked egg", true);
     /* The pstats that keep a species byte: 4 the tournament entry (script_interp.c:1811), 5 Sukamon's backup, which
@@ -937,6 +940,7 @@ void content_activate() {
     std::memset(g_hash, 0, sizeof g_hash);
     content_slots_set_digimon(nullptr);
     content_saves_activate(nullptr, nullptr, nullptr);
+    content_flags_activate(nullptr);
     content_finisher_activate(nullptr, nullptr);
     content_starter_activate(nullptr, nullptr);
     content_egg_activate(nullptr, nullptr);
@@ -987,14 +991,21 @@ void content_activate() {
         psx_mod_current_resource_path("packs", path, sizeof path);
         ContentReport rep;
         /* The pack folders launcher toggles carry, each hashed after the packs, when their feature is in the committed
-         * plan: the 1.5 Digimon toggle's (content/dw15_prepare.cpp fills it at Play) and the Hidden Glade's, the map
-         * folder dw.glade inside the dw.newmaps package (tools/gen_newmap.py). */
+         * plan: the 1.5 Digimon toggle's (content/dw15_prepare.cpp fills it at Play), the Hidden Glade's, the map
+         * folder dw.glade inside the dw.newmaps package (tools/gen_newmap.py), the Abandoned Factory's, the map
+         * folder dw.factory inside the dw.newmaps.factory package (tools/gen_factory.py), and the Black Market's, the
+         * map folder dw.market inside the dw.newmaps.market package (tools/gen_market.py). */
         std::vector<std::string> extras;
         char generated[1024] = {0};
         if (psx_mod_resource_path("dw.dw15digimon", "dw15-digimon", "generated", generated, sizeof generated))
             extras.push_back(generated);
         char glade[1024] = {0};
         if (psx_mod_resource_path("dw.newmaps", "glade", "pack", glade, sizeof glade)) extras.push_back(glade);
+        char factory[1024] = {0};
+        if (psx_mod_resource_path("dw.newmaps.factory", "factory", "pack", factory, sizeof factory))
+            extras.push_back(factory);
+        char market[1024] = {0};
+        if (psx_mod_resource_path("dw.newmaps.market", "market", "pack", market, sizeof market)) extras.push_back(market);
         content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep, extras);
         rep.stock_source = source;  /* after the load, which starts the report afresh */
         std::string edges;
@@ -1017,6 +1028,7 @@ void content_activate() {
         }
         g_packs_dir = path;
         content_saves_activate(&g_reg, bind_key, plan_log);
+        content_flags_activate(&g_reg);
         uint8_t folder[32];
         folder_sha256(path, folder);
         const uint64_t h = content_registry_hash(&g_reg);
@@ -1131,10 +1143,10 @@ int ov_map_loaded(struct CPUState*) {
     if (!g_active || !g_filled) return 0;
     house_guide_place();
     content_assets_map_loaded();
+    for (const std::string& l : content_maps_map_loaded()) plan_log(l);  /* first: a freed row's cast is let go below */
     if (g_slots_ready)
         for (const std::string& l : slot_sweep(g_slots)) plan_log(l);
     content_items_map_loaded();
-    for (const std::string& l : content_maps_map_loaded()) plan_log(l);
     return 0;
 }
 
@@ -1256,6 +1268,13 @@ void slot_queue_run() {
         }
         if (!key.compare(0, 13, "map entrance ")) {  /* the `content map entrance` verb (test builds) */
             out += key + map_entrance_test(key.substr(13)) + "\n";
+            continue;
+        }
+        if (!key.compare(0, 21, "map unbind-character ")) {  /* "map unbind-character <key> <name>" (test builds) */
+            std::istringstream in(key.substr(21));
+            std::string k, name;
+            in >> k >> name;
+            out += key + content_map_unbind_character_test(k, name) + "\n";
             continue;
         }
         if (!key.compare(0, 9, "map bind ")) {  /* the `content map bind` verb (test builds) */
@@ -1416,6 +1435,17 @@ void content_vblank() {
         return;
     }
     slot_queue_run();
+    /* A flee from a pack screen's `fight` leaves pstat 0xFA set (its section never reaches the clear at its end,
+     * docs/CONTENT.md "Characters and fights"): on the field with no script running it is stale wherever the flee
+     * landed, stock screen or pack, so the next fight is not made predefined. Every predefined fight sets it inside a
+     * running script and is in battle before the script ends. */
+    constexpr uint32_t PSTAT_PREDEFINED = 0x801BE031u + 0xFA, IS_SCRIPT_PAUSED = 0x80134FF4u, GAME_STATE = 0x80134F0Au;
+    if (psx_mod_read_byte(PSTAT_PREDEFINED) == 1 && psx_mod_read_word(IS_SCRIPT_PAUSED) == 1 &&
+        !psx_mod_read_byte(GAME_STATE)) {  /* on the field: never while a battle loads or runs */
+        psx_mod_write_byte(PSTAT_PREDEFINED, 0);
+        psx_mod_counter_add("content.map.stale_fa_cleared", 1);
+    }
+    content_service_vblank();  /* the market's evolution service: requests 1, 2 and 4 (content_services.h) */
     content_starter_vblank();
     content_egg_vblank();
     /* cheats.txt's "Shrink your own collision box" writes the old copy's DIGIMON_DATA[0].radius, which nothing reads
@@ -1546,6 +1576,7 @@ void unlay_stock_rows(Laid* l) {
 void evo_tick(struct CPUState* cpu, uint32_t) {
     if (!g_active || !g_filled) return;
     DW_HOOK_COUNT("content.hook.tickConditions");  /* which backend runs tickConditions (verify_content.py) */
+    content_service_tick(cpu);  /* the market's evolution service: request 3, behind tickConditions' guards */
     dw_moves_tick(cpu);  /* `content moves oracle`, when queued */
     std::vector<uint8_t> q;
     {
@@ -1674,6 +1705,14 @@ int content_command(const char* args, char* reply, int cap) {
             std::snprintf(reply, (size_t)cap, "%s", var_command(in).c_str());
             return 0;
         }
+        if (verb == "flag") {  /* `flag <pack> <name>`: the pack flag, 1 or 0 (a missing row reads 0; content_flags.h) */
+            std::string pack, name;
+            in >> pack >> name;
+            int32_t v = 0;
+            content_var_get(pack, name, &v);
+            std::snprintf(reply, (size_t)cap, "%s", name.empty() ? "usage: flag <pack> <name>\n" : v ? "1\n" : "0\n");
+            return 0;
+        }
 #ifdef DW_TEST_HOOKS
         if (verb == "move") {  /* `move test add <key> <name>` (test builds only): queued like a bind, logged likewise */
             std::string test, add, key, name;
@@ -1727,8 +1766,9 @@ int content_command(const char* args, char* reply, int cap) {
                 std::snprintf(reply, (size_t)cap, "%s", content_map_rows_text().c_str());
                 return 0;
             }
-            if ((what != "entrance" && what != "bind") || rest.empty()) {
-                std::snprintf(reply, (size_t)cap, "usage: map rows | map bind <key> | map entrance <host row> <slot> "
+            if ((what != "entrance" && what != "bind" && what != "unbind-character") || rest.empty()) {
+                std::snprintf(reply, (size_t)cap, "usage: map rows | map bind <key> | map unbind-character <key> <name> | "
+                              "map entrance <host row> <slot> "
                               "<row,col;...> <target row> <target exit> [<back x> <back z> <facing>] [hash=<hex>]\n");
                 return 0;
             }
@@ -1819,7 +1859,7 @@ int content_command(const char* args, char* reply, int cap) {
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
                   "save converted"
 #ifdef DW_TEST_HOOKS
-                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map rows | map bind <key> | map entrance ... (test builds)"
+                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map rows | map bind <key> | map unbind-character <key> <name> | map entrance ... (test builds)"
 #endif
                   "\n";
         }
@@ -1847,13 +1887,9 @@ int content_command(const char* args, char* reply, int cap) {
  * map fields: +04..+1C, worldPoop, +49A..+49D, +4DA..+4E0), then the stand-ins:
  *   - roster on: dw_roster_saves.c's hook calls content_save_remap, then hashes the payload; save_entry stands aside.
  *     The map fields are outside the roster's covered() ranges, so its hash holds whatever touches them after it;
- *   - roster off: save_entry runs content_save_remap;
- *   - dw_newmaps.c's hooks (the factory, the market; the glade is a map folder now, its saves this remap's) run only
- *     with their features on and act only on their fixed rows (240-246, 250, 251) and those rows' hosts. A row a package patches is reserved, never a pool row
- *     (content_maps_fill), so the two remaps never move the same screen byte. On a shared host the only bytes both
- *     may write are its exits: an entrance on the exact slot a package adds (GIAS09 slot 1, GCAN07 slot 2, ROOM07
- *     slot 1: content_registry.cpp's shipped spots) is refused, other slots of those hosts are not, and each remap
- *     only turns its own slot's exit into stock exit 0, so either order leaves the same bytes.
+ *   - roster off: save_entry runs content_save_remap.
+ * The glade, the factory and the market are map folders (Part 8), their saves this remap's; no package remaps a save
+ * of its own any more (dw_newmaps.c is gone).
  * The record (content_save_record, at the MemCardSync after the write) hashes the payload after all of them. */
 namespace {
 #define CONTENT_SAVE_CHECKSUM 0x80112D34u   /* createSavegameChecksum */
@@ -2115,6 +2151,7 @@ PSX_MOD_CONSTRUCTOR(dw_content_register) {
     psx_mod_register_function_override("dw.content:load_check", CONTENT_SAVE_CHECKSUM, ov_load_check, g_checksum, 4, 0);
     psx_mod_register_function_override("dw.content:save_sync", CONTENT_MEMCARD_SYNC, ov_save_sync, g_sync, 4, 0);
     psx_mod_register_function_override("dw.content:load_error", CONTENT_CARD_ERROR, ov_load_error, g_card_error, 3, 0);
+    content_flags_install();  /* getTriggerOffset: pack flags and the scripts' call ids */
     psx_mod_register_function_entry_plugin("dw.content", CONTENT_SAVE_CHECKSUM, save_entry);
     psx_mod_register_function_entry_plugin("dw.content", CONTENT_LOAD_SAVEGAME, load_entry);
     psx_mod_register_function_entry_plugin("dw.content", CONTENT_COUNT_REGS, versus_entry);

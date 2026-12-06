@@ -103,6 +103,8 @@ REST = [
     #                                   tied to the stamp: u32 x3 the stamp's words, u32 n, then 128 {u8 index, u8 count}
     ("MAP_SLOT_TABLE", 8, N_MAP_SLOTS),  # Part 8 Phase A (content_maps.cpp): the map-row slot table, MAP_ENTRIES rows
     #                                   239-252 (247-249 always reserved: rows the stock disc uses)
+    ("FLAG_SCRATCH", 4, 1),           # Part 8 Phase B (content_flags.cpp): the word getTriggerOffset returns for a call
+    #                                   id; a test's answer is its bit 0
 ]
 N_ITEM_STOCK = 128
 N_ITEM_SLOTS = N_ROWS - N_ITEM_STOCK
@@ -207,23 +209,20 @@ HOOK_OWNER = {
     0x800FF7F8: ROSTER,  # dw_roster_flags.c setDigimonRaised
     0x800FF824: ROSTER,  # dw_roster_flags.c hasDigimonRaised
     0x800E2544: "dw.vanilla.evolution/native-evolution",  # dw_evolution.c
-    # createSavegameChecksum: an entry hook per map package, for the save remap (dw_newmaps.c k_maps), and the
-    # roster's (dw_roster_saves.c: a roster partner is saved as its stock stand-in)
-    0x80112D34: ("dw.newmaps.factory/factory", "dw.newmaps.market/market",
-                 ROSTER),  # createSavegameChecksum (entry)
+    # createSavegameChecksum: the roster's entry hook (dw_roster_saves.c: a roster partner is saved as its stock
+    # stand-in). The market's, for its save remap, went with dw_newmaps.c in Part 8 Phase B
+    0x80112D34: ROSTER,  # createSavegameChecksum (entry)
     0x80112D84: ROSTER,  # dw_roster_saves.c loadSavegame: the true roster partner back from the card
     0x800EB980: ROSTER,  # dw_roster_saves.c MemCardSync (exit): roster registrations back after the write
     0x8011341C: ROSTER,  # dw_roster_saves.c countRegisteredDigimon: roster registrations back in Versus
-    # lookupFileTable: a filter hook serving the new map names in dw_newmaps_files.inc (gen_factory.py) and
-    # dw_market_files.inc (gen_market.py)
-    0x800A31F8: ("dw.newmaps.factory/factory", "dw.newmaps.market/market"),  # dw_newmaps.c  lookupFileTable (filter)
-    # getScript: a filter hook serving the factory's and the market's script ids (dw_newmaps_scripts.inc, dw_market_scripts.inc),
-    # and the roster's filter rebuilding the cup lists of scripts 213/102 in the buffer (dw_roster.c, roster_cups.py)
-    0x80106218: ("dw.newmaps.factory/factory", "dw.newmaps.market/market",
-                 "dw.vanilla.roster/roster", "dw.house/house"),  # dw_newmaps.c, dw_roster.c, dw_house.cpp  getScript (filter)
-    0x800A8F38: ("dw.newmaps.market/market",  # dw_market.c  tickConditions (entry):
-                 "dw.core/core"),                    # starts a bought evolution; dw_content.cpp:
-                                                     # verify_content.py chooser_parity's harness
+    # lookupFileTable: no plugin since Part 8 Phase B, when dw_newmaps.c (the market's map names in MMM.DAT) went;
+    # the hook stays in game.toml
+    0x800A31F8: (),
+    # getScript: the roster's filter rebuilding the cup lists of scripts 213/102 in the buffer (dw_roster.c,
+    # roster_cups.py) and the house's (dw_house.cpp); dw_newmaps.c's, the market's ids, went in Part 8 Phase B
+    0x80106218: ("dw.vanilla.roster/roster", "dw.house/house"),  # getScript (filter)
+    0x800A8F38: "dw.core/core",  # dw_content.cpp tickConditions (entry): verify_content.py chooser_parity's harness,
+                                 # and content_services.cpp starts the market service's bought evolution
     # Smooth 60 FPS (dw_smooth60.c): entry hooks and filters only
     0x80091CA8: "dw.smooth60/smooth60",  # VSync (pass point)
     0x800A315C: "dw.smooth60/smooth60",  # renderObjects (pre-render snapshot)

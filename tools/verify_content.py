@@ -6,8 +6,8 @@
              the roster authors aside), the in-game stock keys equal content_check's, and with the old DIGIMON_DATA
              scribbled over after the fill the world, the partner and a battle still start, no resident code
              materialises the old table's address, and no entity has a type of 180 or more.
-  hooks      roster and market on: each of the five entry hooks on a function with a core patch inside (loadMMD,
-             loadMMDAsync, getEntityModelComponent, loadSavegame, tickConditions) fires with native overlay code
+  hooks      roster on: each of the five entry hooks on a function with a core patch inside (loadMMD, loadMMDAsync,
+             getEntityModelComponent, loadSavegame, dw.content's tickConditions) fires with native overlay code
              off (interpreted) and again once the rebuilt code runs (its interpreter count stays flat).
   overrides  a debug pack (written to build/mods/packs/dw.verify and removed after): a radius and a name with a
              two-byte glyph applied to Agumon, a 16-move override on Greymon (who keeps his finisher) refused whole;
@@ -125,7 +125,7 @@ BATTLE_ROOM = 166                    # wild Digimon roam here (verify_roster_bat
 HOOKS = ["loadMMD", "loadMMDAsync", "getEntityModelComponent", "loadSavegame", "tickConditions"]
 COUNTER = {"loadMMD": "roster.hook.loadMMD", "loadMMDAsync": "roster.hook.loadMMDAsync",
            "getEntityModelComponent": "roster.hook.getEntityModelComponent",
-           "loadSavegame": "roster.hook.loadSavegame", "tickConditions": "market.hook.tickConditions"}
+           "loadSavegame": "roster.hook.loadSavegame", "tickConditions": "content.hook.tickConditions"}
 AGUMON, GREYMON = 3, 5
 
 
@@ -379,7 +379,7 @@ def parity_checks(r, a, disc):
 def hooks(a):
     """Each hook counts its calls by the backend running the hooked function (dw_hook_count.h, psx_exec_phase):
     .interp, .shard (the rebuilt code), .static (the compiled body, stale once a patch is inside: never allowed)."""
-    r = Run(a, "hooks", ROSTER_STATE.split("\n", 1)[1] + PKG("dw.newmaps.market", "market"))
+    r = Run(a, "hooks", ROSTER_STATE.split("\n", 1)[1])
     g, f, check = r.g, r.f, r.check
     rows_ = []
 

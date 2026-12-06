@@ -23,10 +23,15 @@ Pack screens on rotating rows (content/content_maps.h); each mode installs its p
                   line shows, the TFS is served again after the battle, the 21:9 edges are its backdrop before and
                   after, walking out returns to MAYO03 and one load later the row is free. A write trace over MAPHEAD
                   from the field on sees nothing but the bind's own row (MAPHEAD is read once, at boot).
-  rows_exhausted  three screens chained by exits with the factory and the market on (pool 239, 252): the third binding
-                  fails with the ERROR line and content.map.rows_exhausted, the second screen's exit is inert. The
-                  second screen's talk says a line and warps to the third: the warp is skipped with its WARN line
-                  (content.map.script_skipped), the rest of the script is served and the line shows.
+  rows_exhausted  the glade, the factory and the market on, and pack x's two chains of doorless screens (the first of
+                  each bound by `content map bind`, entered by a warp). s2's exits name the nine port screens, then
+                  s3: walking on from s1, serving s2 holds all 11 pool rows (s1, s2, the nine), so binding s3 fails
+                  with the ERROR line and content.map.rows_exhausted, s2's exit is inert and the verb is refused too.
+                  s2's talk says a line and warps to s3: the warp is skipped with its WARN line
+                  (content.map.script_skipped), the rest of the script is served and the line shows. Then t1 names
+                  t2 and the nine, filling the pool with rows only it names: walking on to t2 reclaims them
+                  (content.map.rows_reclaimed), binds t3, t2's live warp slot 0 leads there and the tamer walks
+                  through it.
   bad_script      dw.test's screen with a script naming an unknown item: the report refuses it and says why, the pack
                   loads without it, the MAYO03 door is not applied.
   script_warp     screen a's talk says a line and warps to screen b, which no exit names: b's row survives a's
@@ -43,6 +48,49 @@ east:
                   screen and for the screen before (the entrance's exit 4 is not on the stock map).
   save_missing    the same card with dw.test's maps folder removed (the pack stays), then with the whole pack removed:
                   each CONTINUE puts the tamer on MAYO03 at the [save] spawn, the log line naming the reason exactly.
+
+Pack flags and variables (Part 8 Phase B; the factory and market off as well):
+  flags           dw.test's flags screen given maps/screen's door (maps/screen left out): two talks show the shut
+                  line, then the open line and a third once `talks >= 2`, the flag reading 0 then 1 by `content flag`,
+                  the 100 trigger bytes unchanged and every band id reaching getTriggerOffset from isTriggerSet or
+                  setTrigger; a save state carries the variable; the flag holds over Save Anywhere and CONTINUE, where
+                  a third talk's `clear flag` clears it by unsetTrigger; it reads 0 after NEW GAME and on a card with no
+                  record (each set at the title first).
+
+Characters and fights by key (Part 8 Phase B; the factory and market off as well), screen dw.test:map/cast on AFAC2's
+art (copied from the factory package at test time), its door on MAYO03 slot 4: guard_a (record 0, stock Koromon),
+tester (record 2, dw.test's Digimon, autotalk 1), tester_b and tester_c (records 1 and 3, the same key), giro (record
+4, stock Koromon, `when = "flag cast_open"`). Two species, 134,176 B by the heap estimate: the tester's borrowed Agumon
+model on three records beside a Guardromon and AFAC2's Giromon is 221,632 B, over the 177,574 B cap (the load refuses
+it); Koromon beside them is not.
+  cast            walking in: the served MAP's record 2 holds the tester's bound slot before the section's
+                  SET_DIGIMON places it (a write trace: MAP_DIGIMON_TABLE[2] first, then ENTITY_TABLE[4]); records
+                  0-3 stand (Koromon, then the tester's slot), record 4 does not; the slot table holds the tester.
+                  Talk 5 (guard_a) sets the flag and fights: pstat 0xFA is 1 in the battle, a flee lands on MAYO03,
+                  where the stale 0xFA is cleared (content.map.stale_fa_cleared) and the tester's slot is still held.
+                  Walking in again record 4 stands. `content map unbind-character` the tester, walking in a third
+                  time: the ERROR line, content.map.character_unbound, record 2 empty, the rest placed, and talk 8's
+                  `fight tester` skipped with its WARN line. Talk 5 also warps to dw.test:map/cast2 (no door): on
+                  arrival its row is bound and held. Last, cast2, then the cast screen from it, the fight again and a
+                  flee onto cast2: the stale 0xFA is cleared on a pack screen too.
+  cast_wide       the room for larger casts (Part 8 Phase B): AFAC2's art with a sixth record and six Koromon on three `when`s
+                  (not flag wide_a, flag wide_b, not flag wide_c), two each: the row's section is 80 B, past the first 64 B
+                  pool's limit, and walking in stands records 0, 1, 4 and 5 (the last IF is read from beyond byte 64).
+
+A stock predefined fight (Part 8 Phase B; the always-on stale-0xFA clear must leave it alone):
+  stock_fight     stock GCAN05 (row 40), warped to: talk 5 of its Agumon sets 0xFA and starts the battle; 0xFA is 1
+                  with fighters named, the Agumon is the enemy, and content.map.stale_fa_cleared did not rise from
+                  the talk to the fight.
+
+The market's evolution service (Part 8 Phase B; the factory and market off as well), screen dw.test:map/service on
+AFAC2's art, its door on MAYO03 slot 4: seller (record 2, talk 7, stock Koromon) and four stock Tokomon on records 0, 1,
+3 and 4. Talk 7 is `service market_evolution`; the others end.
+  service         talking to the seller serves script 252 (its log line, content.serve.service): the first box is
+                  spoken by talk 7 (CURRENT_DIALOGUE_OWNER 7). With the price of the partner's stage in the purse and
+                  bag (tools/gen_market.py's spec.json), Deal shows the first page of what the partner may buy, the
+                  first entry and Do it take exactly the price, and the partner evolves into it, control back on the
+                  screen (verify_market.py's Spike drives the boxes). A second talk is served as 252 again; then an
+                  idle Tokomon's talk 5 runs and ends, and content.serve.service stays 2.
 
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
@@ -65,14 +113,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from dwgame import kept_state                                        # noqa: E402
 from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
-                         GENERAL_BUFFER, HOUR, CAMERA)
+                         GENERAL_BUFFER, HOUR, CAMERA, HOVERED_COMMAND, CURRENT_COMMAND, PREVIOUS_SCREEN)
 from verify_content import (Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_MAP, save_log,  # noqa: E402
-                            newest_entry)
+                            newest_entry, var_set, var_get, RECORD)
 import newmap_engine as E                                            # noqa: E402
+from verify_starters import blank_cards                              # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 MAP_WARPS, MAP_COLLISION = 0x80138730, 0x801AF398       # GAME.md 3.7, 3.9
 SKIP_MAP_FILE_READ, CURRENT_SCREEN, TARGET_MAP, CURRENT_SCREEN_ID = 0x80134DA0, 0x80134DA8, 0x80134DE0, 0x80134FFE
+GCAN05 = 40                                               # stock row of Great Canyon's Agumon screen
 HOST, SLOT, TARGET, TARGET_EXIT = 2, 4, 1, 0             # MAYO03 slot 4 -> row 1 exit 0
 CELLS = [(r, c) for r in (22, 23) for c in range(62, 68)]
 BACK = (1350, 2350, 0)                                   # x, z, facing: the glade's return spawn
@@ -347,7 +397,7 @@ WIDE = ('\n[[package]]\nid = "psx.enhancement.widescreen"\nversion = "1.0.0"\n\n
         '[feature.values]\naspect = "21:9"\n')
 FACTORY_MARKET = PKG("dw.newmaps.factory", "factory") + PKG("dw.newmaps.market", "market")
 POOL = list(range(239, 247)) + [250, 251, 252]
-MAPHEAD, SECTIONS, MAP_ENTRIES = 0x801B1D30, 0x6680, 0x801292D4      # content_maps.h, docs/GAME.md 4.1
+MAPHEAD, SECTIONS, SECTION_MAX, MAP_ENTRIES = 0x801B1D30, 0x65A8, 93, 0x801292D4      # content_maps.h, docs/GAME.md 4.1
 TEXT_LINES = (0x801BE174, 0x540)                                      # TEXTBOX_LINES_BUFFER
 SCREEN_KEY, TALK = "dw.test:map/screen", "Hello from a file."
 CENTRE_NCC = 0.5      # the 4:3 view's middle against the backdrop under the live camera; figures stand in it
@@ -385,9 +435,10 @@ def centre_backdrop(r, spec, tag):
 
 
 def pack_copy(tmp, script=None):
-    """packs/dw.test copied into tmp, its screen's script.txt replaced by `script` when given."""
+    """packs/dw.test copied into tmp without maps/flags (the flags mode's), its screen's script.txt replaced by
+    `script` when given."""
     dest = os.path.join(tmp, "dw.test")
-    shutil.copytree(TEST_PACK, dest)
+    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["flags"] if os.path.basename(d) == "maps" else [])
     if script is not None:
         with open(os.path.join(dest, "maps", "screen", "script.txt"), "w", newline="\n") as fh:
             fh.write(script)
@@ -419,7 +470,7 @@ def section_ok(r, v, label):
     at = struct.unpack("<H", g.d.read(MAPHEAD + 4 + 4 * v, 2))[0]
     sec = g.d.read(MAPHEAD + at, 6)
     sid = 241 + v - 239 if v <= 246 else 249 + v - 250
-    return r.check(at == SECTIONS + 64 * pool_index(v) and sec == bytes([0xFB, 0, sid, 0, v, 0]),
+    return r.check(at == SECTIONS + SECTION_MAX * pool_index(v) and sec == bytes([0xFB, 0, sid, 0, v, 0]),
                    "%s: MAPHEAD row %d's section is at %#x and starts %s" % (label, v, at, sec.hex(" ")))
 
 
@@ -434,7 +485,7 @@ def tfs_resident(r, label):
 def arm_maphead_trace(g):
     g.d.cmd("wtrace_disarm_all")
     g.d.cmd("wtrace_reset")
-    g.d.cmd("wtrace_arm", lo="0x%08X" % MAPHEAD, hi="0x%08X" % (MAPHEAD + SECTIONS + 64 * 11))
+    g.d.cmd("wtrace_arm", lo="0x%08X" % MAPHEAD, hi="0x%08X" % (MAPHEAD + SECTIONS + SECTION_MAX * 11))
 
 
 def maphead_writes(g, v):
@@ -442,7 +493,7 @@ def maphead_writes(g, v):
     pointer and section, which the bind writes."""
     es = g.d.cmd("wtrace_dump", count=4096)["entries"]
     mine = (MAPHEAD + 4 + 4 * v, MAPHEAD + 6 + 4 * v)
-    sec = (MAPHEAD + SECTIONS + 64 * pool_index(v), MAPHEAD + SECTIONS + 64 * (pool_index(v) + 1))
+    sec = (MAPHEAD + SECTIONS + SECTION_MAX * pool_index(v), MAPHEAD + SECTIONS + SECTION_MAX * (pool_index(v) + 1))
     other = []
     for e in es:
         at = int(e["addr"], 16) | 0x80000000
@@ -544,26 +595,41 @@ def serve(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# The nine port screens, each with an arrival: the glade's, the factory's and the market's hideout's.
+PORT_SCREENS = [("dw.glade:map/glade", "start")] + [("dw.factory:map/afac%d" % k, "forward") for k in (1, 2, 3, 4)] \
+    + [("dw.market:map/bmhd%d" % k, "forward") for k in (1, 2, 3, 4)]
+
+
 def chain_pack(tmp):
-    """Pack x: screens s1 (the door on MAYO03 slot 4) -> s2 -> s3 -> MAYO03, each by warp slot 0, with the glade's built
-    files (install_packs copies them in). s2's talk says TALK and warps to s3."""
+    """Pack x, two chains of doorless screens, each by warp slot 0, with the glade's built files (install_packs copies
+    them in); a chain's first screen is reached by `content map bind` and a warp.
+    s1 -> s2 -> s3 -> MAYO03: s2's exits name the nine PORT_SCREENS (slots 1-9), then s3 (slot 0) last, so serving s2
+    needs s1, s2 and the nine, every pool row, and s3 finds none. s2's talk says TALK and warps to s3.
+    t1 -> t2 -> t3 -> MAYO03: t1's exits name t2 and the nine, so serving t1 fills the pool with rows only t1 names;
+    serving t2 must reclaim them for t3."""
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
     door = good[good.index("# A door added"):good.index("# A card")]
+    block = '[[exit]]\nslot = 0\nto = "stock:map/MAYO03"\narrival = "4"\n'
     dest = os.path.join(tmp, "x")
     os.makedirs(dest)
     with open(os.path.join(dest, "pack.toml"), "w", newline="\n") as fh:
         fh.write('format = 1\nid = "x"\nname = "Chain"\nversion = "1.0.0"\nauthor = "test"\ncontent_system = "1.0"\n'
                  'load_after = []\n')
-    for i, to in ((1, 'to = "x:map/s2"\narrival = "start"'), (2, 'to = "x:map/s3"\narrival = "start"'),
-                  (3, 'to = "stock:map/MAYO03"\narrival = "4"')):
-        d = os.path.join(dest, "maps", "s%d" % i)
+
+    def exit_(slot, to, arrival):
+        return '[[exit]]\nslot = %d\nto = "%s"\narrival = "%s"\n\n' % (slot, to, arrival)
+    port = "".join(exit_(k + 1, key, arr) for k, (key, arr) in enumerate(PORT_SCREENS))
+    screens = {"s1": exit_(0, "x:map/s2", "start"), "s2": port + exit_(0, "x:map/s3", "start"), "s3": block,
+               "t1": exit_(0, "x:map/t2", "start") + port, "t2": exit_(0, "x:map/t3", "start"), "t3": block}
+    for name, exits in screens.items():
+        d = os.path.join(dest, "maps", name)
         os.makedirs(d)
-        text = good.replace('to = "stock:map/MAYO03"\narrival = "4"', to).replace('"Test screen"', '"Chain %d"' % i)
+        text = good.replace(block, exits).replace('"Test screen"', '"Chain %s"' % name)
         with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text if i == 1 else text.replace(door, ""))
+            fh.write(text.replace(door, ""))
         with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
             fh.write("section arrival\nend\n" + ('\nsection talk 5\nsay "%s"\nwarp x:map/s3 start\nend\n' % TALK
-                                                  if i == 2 else ""))
+                                                  if name == "s2" else ""))
     return dest
 
 
@@ -574,41 +640,64 @@ def walk_south(r, v, vec, spawn, strip_z, seconds=6):
     return f.wait_for(lambda: f.screen() != v and g.tamer_state == 0, 20)
 
 
+def enter_chain(r, key):
+    """`content map bind` the chain's doorless first screen, warp onto it, wait for its arrival: its row, or None."""
+    g, f, check = r.g, r.f, r.check
+    got = r.cmd("map bind %s" % key)
+    check(got.startswith("queued"), "the map bind verb is queued (%s)" % got.strip())
+    f.wait_for(lambda: row_of(map_rows(r), key) is not None, 30)
+    v = row_of(map_rows(r), key)
+    if not check(v in POOL, "`content map bind %s` bound it to row %s" % (key, v)):
+        return None
+    g.warp(v, 0)
+    check(f.wait_for(lambda: f.screen() == v and g.tamer_state == 0, 120), "warped onto %s (row %d)" % (key, f.screen()))
+    f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
+    g.advance(60)
+    return v
+
+
 def rows_exhausted(a):
     spec = glade_spec(a)
     spawn, strip_z = spec["spawn"], spec["strip_z"]
     tmp = tempfile.mkdtemp()
     cleanup = install_packs(a, {"x": chain_pack(tmp)})
     try:
-        r = Run(a, "maps_rows_exhausted", STATE + FACTORY_MARKET)
+        r = Run(a, "maps_rows_exhausted", PKG("dw.newmaps", "glade") + PKG("dw.vanilla.qol", "save-anywhere")
+                + FACTORY_MARKET)
         g, f, check = r.g, r.f, r.check
+        full = lambda rows: [v for v, (k, _) in rows.items() if k == "free"] == []  # noqa: E731
         try:
             if not check(r.wait_filled(), "dw.content filled the arena"):
                 return finish(r, "rows_exhausted")
+            rep = r.report()
+            keys = ["x:map/%s" % n for n in ("s1", "s2", "s3", "t1", "t2", "t3")] + [k for k, _ in PORT_SCREENS]
+            check(all("  %s\n" % k in rep for k in keys) and " 0 problem(s)" in rep,
+                  "the content report lists pack x's six screens and the nine port screens, no problem")
             rows = map_rows(r)
-            free = [v for v, (k, _) in rows.items() if k == "free"]
-            check(free == [239, 252], "with the factory and the market the pool is rows 239 and 252 (%s)" % rows)
+            check([v for v, (k, _) in rows.items() if k == "free"] == POOL,
+                  "nothing is bound before the field: the pool %s is free (%s)" % (POOL, rows))
             f.enter()
-            g.warp(HOST, SLOT)
-            v1 = row_of(map_rows(r), "x:map/s1")
-            check(v1 in (239, 252), "the MAYO03 load bound s1 to row %s" % v1)
-            if not walk_in(r, "into s1", target=v1):
+            # part 1: s2 names s1's row (the screen before), its own and nine port screens: s3 is refused honestly
+            v1 = enter_chain(r, "x:map/s1")
+            if v1 is None:
                 return finish(r, "rows_exhausted")
-            g.advance(20)
-            rows = map_rows(r)
-            v2 = row_of(rows, "x:map/s2")
-            check(v2 in (239, 252) and v2 != v1, "s1's served MAP bound its exit's s2 to row %s (%s)" % (v2, rows))
+            v2 = row_of(map_rows(r), "x:map/s2")
+            check(v2 in POOL and v2 != v1, "s1's served MAP bound its exit's s2 to row %s" % v2)
             vec = f.calibrate()
             if not check(walk_south(r, v1, vec, spawn, strip_z) and f.screen() == v2, "s1's exit leads to s2 (row %d)"
                          % f.screen()):
                 return finish(r, "rows_exhausted")
             g.advance(20)
+            rows = map_rows(r)
+            check(full(rows) and row_of(rows, "x:map/s3") is None and row_of(rows, "x:map/s1") == v1
+                  and all(row_of(rows, k) in POOL for k, _ in PORT_SCREENS),
+                  "serving s2 holds every pool row: s1, s2 and its nine port screens, and s3 has none (%s)" % rows)
             check(counter(r, "content.map.rows_exhausted") >= 1, "binding s3 found no row: content.map.rows_exhausted "
                   "%d" % counter(r, "content.map.rows_exhausted"))
             log = open(r.log, encoding="utf-8", errors="replace").read()
             check("ERROR: map rows exhausted: x:map/s3 not bound" in log, "the log has the ERROR line")
             f6 = slot_fields(g, 0)
-            check(f6[4] == -1, "s2's warp slot 0 has no target (%s)" % f6)
+            check(f6[4] == -1, "s2's warp slot 0 has no target ([%s])" % f6)
             moved = walk_south(r, v2, vec, spawn, strip_z)
             check(not moved and f.screen() == v2, "s2's exit is inert: walking onto its strip stays on row %d" % f.screen())
             r.shot("inert_exit")
@@ -642,6 +731,35 @@ def rows_exhausted(a):
                 g.route("4:cross,20:none")
             check(f.screen() == v2 and f.gstate() == 0, "after the talk the field plays on s2 (row %d, game state %d)"
                   % (f.screen(), f.gstate()))
+            # part 2: rows held only by the screen being left are reclaimed when the next screen's MAP needs one
+            for row in (HOST, TARGET):                              # two loads away: the pool empties
+                g.warp(row, 0)
+                check(f.wait_for(lambda: f.screen() == row and g.tamer_state == 0, 120), "warped to stock row %d" % row)
+            rows = map_rows(r)
+            check([v for v, (k, _) in rows.items() if k == "free"] == POOL, "two loads later the pool is free (%s)" % rows)
+            w1 = enter_chain(r, "x:map/t1")
+            if w1 is None:
+                return finish(r, "rows_exhausted")
+            rows = map_rows(r)
+            w2 = row_of(rows, "x:map/t2")
+            check(full(rows) and w2 in POOL and all(row_of(rows, k) in POOL for k, _ in PORT_SCREENS),
+                  "serving t1 holds every pool row: t1, t2 and its nine port screens (%s)" % rows)
+            n = counter(r, "content.map.rows_reclaimed")
+            if not check(walk_south(r, w1, vec, spawn, strip_z) and f.screen() == w2, "t1's exit leads to t2 (row %d)"
+                         % f.screen()):
+                return finish(r, "rows_exhausted")
+            g.advance(20)
+            rows = map_rows(r)
+            w3 = row_of(rows, "x:map/t3")
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            check(w3 in POOL and counter(r, "content.map.rows_reclaimed") > n and "reclaim for x:map/t3: freed" in log,
+                  "serving t2 reclaimed the rows only t1 named and bound t3 to row %s (content.map.rows_reclaimed %d, "
+                  "rows %s)" % (w3, counter(r, "content.map.rows_reclaimed"), rows))
+            f6 = slot_fields(g, 0)
+            check(f6[4] == w3, "t2's live warp slot 0 leads to t3's row %s (MAP_WARPS %s)" % (w3, f6))
+            check(walk_south(r, w2, vec, spawn, strip_z) and f.screen() == w3, "t2's exit leads to t3 (row %d)"
+                  % f.screen())
+            r.shot("reclaimed_exit")
         except Exception as e:
             check(False, "exception: %r" % (e,))
         return finish(r, "rows_exhausted")
@@ -968,28 +1086,34 @@ GLADE_KEY = "dw.glade:map/glade"
 OLD_RESUME = (1350, 0, 2350, 0)          # the old dw_newmaps.c's glade resume (its warp slot 1): MAYO03 exit 0, here
 
 
-def old_glade_card(seed, cards):
-    """The seed's card with slot 0 rewritten as the old dw.newmaps package wrote a save made in the glade
-    (dw_newmaps.c move_save_to_host before this change): MAYO03 exit 0, the tamer at the resume spot, the partner 200
-    on along its facing (0: +z), the waypoint tiles of that spot; previous screen MAYO03 exit 0 (it came in from MAYO03,
-    whose entrance exit 4 a card never names). Both payload copies, the checksum recomputed. No record beside it."""
+def old_dll_card(seed, cards, host, at, triggers=()):
+    """The seed's card with slot 0 rewritten as an old map DLL package wrote a save made on its screens (dw_newmaps.c
+    move_save_to_host before the map became a folder): `host` exit 0, the tamer at `at` (x, y, z, facing: the screen's
+    resume slot), the partner 200 on along that facing, the waypoint tiles of that spot; previous screen `host` exit 0
+    (its remap turned a previous screen on the map, or the host's new exit, into those). `triggers` set (the map's
+    progress, which the card's trigger area carries). Both payload copies, the checksum recomputed. No record beside it.
+    Returns the tiles."""
     from verify_roster_training import seed_cards
     from dw15_cards import BLOCK, PAYLOAD, checksum, saves
+    from gen_factory import partner_at
     if not seed_cards(seed, cards):
         raise SystemExit("No memory card to seed from at %s" % seed)
     path = os.path.join(cards, "card1.mcd")
     card = bytearray(open(path, "rb").read())
     block = next(b for s, b, _ in saves(bytes(card)) if s == 0)
     p = bytearray(card[block * BLOCK + PAYLOAD[0]:block * BLOCK + PAYLOAD[0] + 0xF00])
-    x, y, z, _ = OLD_RESUME
-    tx, ty = x // 100 + 50, 50 - z // 100 - 1                                   # getModelTile, x and z > 0
-    p[0x49A:0x49E] = bytes([HOST, HOST, 0, 0])                                   # screen, previous, exit, previous exit
+    x, y, z, rot = at
+    px, pz = partner_at(x, z, rot)                                               # tamer.c loadMapEntities
+    tx, ty = E.tile_of(x, z)                                                     # getModelTile (C truncation)
+    p[0x49A:0x49E] = bytes([host, host, 0, 0])                                   # screen, previous, exit, previous exit
     struct.pack_into("<3i", p, 0x04, x, y, z)
-    struct.pack_into("<3i", p, 0x14, x, y, z + 200)
+    struct.pack_into("<3i", p, 0x14, px, y, pz)
     p[0x4DA:0x4E1] = bytes([tx, ty, 0, 0, tx, ty, 0])
+    for t in triggers:
+        p[0x385 + t // 8] |= 1 << (t % 8)
     struct.pack_into("<I", p, 0x4FC, checksum(p))
-    for at in PAYLOAD:
-        card[block * BLOCK + at:block * BLOCK + at + 0xF00] = p
+    for o in PAYLOAD:
+        card[block * BLOCK + o:block * BLOCK + o + 0xF00] = p
     open(path, "wb").write(card)
     return tx, ty
 
@@ -1000,7 +1124,7 @@ def old_card(a):
     back position, to that row's arrival 0; the 12 cells), and walking north through it reaches the glade at its
     arrival. Nothing in mods/packs: dw.test's screen holds the same slot."""
     cards = os.path.join(a.build, "verify_content", "maps_old_card_cards")
-    tiles = old_glade_card(a.seed, cards)
+    tiles = old_dll_card(a.seed, cards, HOST, OLD_RESUME)
     print("MEASURE the old card: MAYO03 exit 0 at %s, tiles %s" % (OLD_RESUME[:3], tiles), flush=True)
     packs = os.path.join(a.build, "mods", "packs")
     if os.path.isdir(packs) and os.listdir(packs):
@@ -1035,9 +1159,624 @@ def old_card(a):
     return finish(r, "old_card")
 
 
+# ---- pack flags and variables (Part 8 Phase B Task 1) ----------------------------------------------------------------
+FLAGS_KEY = "dw.test:map/flags"
+SHUT, OPEN, TWICE, CLOSES = ("The gate is shut.", "The gate is open.", "Talked twice or more.",  # dw.test/maps/flags
+                             "The gate closes.")
+TRIGGERS = (0x801BDFCD, 100)                                                           # docs/GAME.md 4.8
+FLAG_STATE = 6                                                                         # the savestate slot
+
+
+def flags_pack(tmp):
+    """packs/dw.test with maps/screen left out and its door given to maps/flags (two folders on one spot are refused)."""
+    dest = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen"] if os.path.basename(d) == "maps" else [])
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    with open(os.path.join(dest, "maps", "flags", "map.toml"), "a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n" + good[good.index("# A door added"):good.index("# A card")])
+    return dest
+
+
+def flag(r, name="gate"):
+    got = r.cmd("flag dw.test %s" % name).strip()
+    return int(got) if got in ("0", "1") else got
+
+
+def flag_talk(r, vec, spec):
+    """Talk to the screen's figure, a press on each box until the script is idle: the lines shown, in order."""
+    g, f = r.g, r.f
+    g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+    f.open_talk(vec, spec["boss"]["at"], tuple(spec["meadow"][1]))
+    seen, end = [], time.time() + 40
+    while time.time() < end and f.i32(IS_SCRIPT_PAUSED) != 1:
+        g.advance(30)
+        text = g.d.read(*TEXT_LINES)
+        seen += [t for t in (SHUT, OPEN, TWICE, CLOSES) if t not in seen and text.find(E.dialog_text([t])) >= 0]
+        g.route("4:cross,20:none")
+    g.advance(30)
+    print("MEASURE talk: %s" % seen, flush=True)
+    return seen
+
+
+def flags(a):
+    """dw.test's flags screen (its talk: `if flag gate` the open line, else the shut line and `set flag gate`; then
+    `add var talks 1`, `if var talks >= 2` a third line, `if var talks >= 3` `clear flag gate` and a fourth), with the
+    glade, factory and market off:
+      - talk twice: the shut line, then the open line and the third; `content flag` reads 0, then 1; the variable
+        reads 1, then 2; the 100 trigger bytes are as before; every getTriggerOffset call with a band id came from
+        isTriggerSet, setTrigger or unsetTrigger (no other $ra), from the interpreter or a shard, never the stale
+        static body;
+      - a save state, the variable set to 9, the state loaded: the variable is 2 again;
+      - Save Anywhere there; CONTINUE in a new session: the flag holds; a third talk shows the open line, the third
+        and the fourth, and clears the flag: it reads 0, by unsetTrigger once, the trigger bytes as before;
+      - a new session, the flag set at the title, NEW GAME: it reads 0;
+      - a new session on the card with its record removed, the flag set at the title, CONTINUE: it reads 0."""
+    spec = glade_spec(a)
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": flags_pack(tmp)})
+    r = None
+    try:
+        r = Run(a, "maps_flags", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "flags")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), FLAGS_KEY)
+            if not check(v in POOL and walk_in(r, "walking in", target=v), "walked into the flags screen on row %s" % v):
+                return finish(r, "flags")
+            g.advance(20)
+            vec = f.calibrate()
+            check(flag(r) == 0 and var_get(r, "dw.test", "talks") == "unset", "before the talks the flag reads 0 and "
+                  "the variable is unset (%s, %s)" % (flag(r), var_get(r, "dw.test", "talks")))
+            trig, c0 = g.d.read(*TRIGGERS), r.counters()
+            check(flag_talk(r, vec, spec) == [SHUT], "the first talk shows the shut line only")
+            check((flag(r), var_get(r, "dw.test", "talks")) == (1, 1), "then the flag reads 1 and talks is 1 (%s, %s)"
+                  % (flag(r), var_get(r, "dw.test", "talks")))
+            check(flag_talk(r, vec, spec) == [OPEN, TWICE], "the second talk shows the open line, then the third")
+            check((flag(r), var_get(r, "dw.test", "talks")) == (1, 2), "the flag still reads 1 and talks is 2 (%s, %s)"
+                  % (flag(r), var_get(r, "dw.test", "talks")))
+            now = g.d.read(*TRIGGERS)
+            check(now == trig, "the 100 trigger bytes at 0x801BDFCD are as before the talks (changed at %s)"
+                  % [i for i in range(100) if now[i] != trig[i]])
+            c1 = r.counters()
+            d = {k[len("content."):]: c1.get(k, 0) - c0.get(k, 0) for k in set(c1) | set(c0)
+                 if k.startswith("content.flag.")}
+            print("MEASURE getTriggerOffset with band ids: %s" % json.dumps(d, sort_keys=True), flush=True)
+            # talk 1: test gate, set gate, set talks, test talks twice; talk 2: test gate, set talks, test talks twice
+            check(d.get("flag.test", 0) == 6 and d.get("flag.set", 0) == 3 and not d.get("flag.unset")
+                  and not d.get("flag.other") and not d.get("flag.unknown") and not d.get("flag.write_failed"),
+                  "the override answered every band id: isTriggerSet 6 times and setTrigger 3 times, no other caller")
+            # a save state carries the variables (guest memory)
+            g.savestate("save", FLAG_STATE)
+            var_set(r, "dw.test", "talks", 9)
+            check(var_get(r, "dw.test", "talks") == 9, "talks set to 9 after the save state")
+            g.savestate("load", FLAG_STATE)
+            g.settle()
+            check(var_get(r, "dw.test", "talks") == 2 and flag(r) == 1, "the state loaded: talks is 2 again and the "
+                  "flag 1 (%s, %s)" % (var_get(r, "dw.test", "talks"), flag(r)))
+            s0, _ = save_anywhere(r)
+            check(s0[0x49A] == HOST and f.screen() == v, "saved on the screen, the card naming MAYO03")
+            check("dw.test gate 1" in newest_entry(r.cards).get("vars", []), "the record's entry holds the flag (%s)"
+                  % newest_entry(r.cards).get("vars"))
+        except Exception as e:
+            check(False, "session 1: exception: %r" % (e,))
+            return finish(r, "flags")
+
+        r = next_session(r, a, "maps_flags_continue")
+        g, f, check = r.g, r.f, r.check
+        try:
+            check(r.wait_filled(), "session 2: dw.content filled the arena")
+            f.enter()
+            v = row_of(map_rows(r), FLAGS_KEY)
+            check(v in POOL and f.screen() == v, "CONTINUE put the tamer back on the flags screen (row %s)" % v)
+            check(flag(r) == 1, "after CONTINUE the flag reads 1 (%s)" % flag(r))
+            g.advance(20)
+            # session 1's pad directions: the screen's camera is fixed, and a calibration this soon after CONTINUE
+            # measured a wrong north (run 2026-12-05, port 8432: the walk at the figure ran off to x 1750)
+            trig, c0 = g.d.read(*TRIGGERS), r.counters()
+            check(flag_talk(r, vec, spec) == [OPEN, TWICE, CLOSES], "the third talk shows the open line, the third "
+                  "and the fourth")
+            check((flag(r), var_get(r, "dw.test", "talks")) == (0, 3), "`clear flag gate` cleared it: the flag reads 0 "
+                  "and talks is 3 (%s, %s)" % (flag(r), var_get(r, "dw.test", "talks")))
+            now, c1 = g.d.read(*TRIGGERS), r.counters()
+            check(now == trig, "the 100 trigger bytes are as before the talk (changed at %s)"
+                  % [i for i in range(100) if now[i] != trig[i]])
+            d = {k[len("content."):]: c1.get(k, 0) - c0.get(k, 0) for k in set(c1) | set(c0)
+                 if k.startswith("content.flag.")}
+            print("MEASURE getTriggerOffset with band ids: %s" % json.dumps(d, sort_keys=True), flush=True)
+            # test gate, set talks, test talks twice, clear gate
+            check(d.get("flag.test", 0) == 3 and d.get("flag.set", 0) == 1 and d.get("flag.unset", 0) == 1
+                  and not d.get("flag.other") and not d.get("flag.unknown") and not d.get("flag.write_failed"),
+                  "the clear came by unsetTrigger once (isTriggerSet 3, setTrigger 1), no other caller")
+        except Exception as e:
+            check(False, "session 2: exception: %r" % (e,))
+
+        # NEW GAME on blank cards: the saved card's slot list would take the title's crosses (verify_starters)
+        cards = r.cards
+        r.g.shutdown()
+        a.port += 1
+        r2 = Run(a, "maps_flags_new_game", STATE, cards=blank_cards(a, "maps_flags_new_game"))
+        r2.fails[:0] = r.fails
+        r = r2
+        g, f, check = r.g, r.f, r.check
+        try:
+            check(r.wait_filled(), "session 3: dw.content filled the arena")
+            check(var_set(r, "dw.test", "gate", 1) == "ok" and flag(r) == 1, "at the title the flag is set")
+            f.new_game()
+            check(flag(r) == 0 and var_get(r, "dw.test", "talks") == "unset", "after NEW GAME the flag reads 0 and "
+                  "talks is unset (%s, %s)" % (flag(r), var_get(r, "dw.test", "talks")))
+        except Exception as e:
+            check(False, "session 3: exception: %r" % (e,))
+
+        r.g.shutdown()
+        for n in (RECORD, RECORD + ".bak"):                 # the card's save has no record entry now
+            if os.path.exists(os.path.join(cards, n)):
+                os.remove(os.path.join(cards, n))
+        a.port += 1
+        r2 = Run(a, "maps_flags_no_entry", STATE, cards=cards)
+        r2.fails[:0] = r.fails
+        r = r2
+        g, f, check = r.g, r.f, r.check
+        try:
+            check(r.wait_filled(), "session 4: dw.content filled the arena")
+            check(var_set(r, "dw.test", "gate", 1) == "ok" and flag(r) == 1, "at the title the flag is set")
+            f.enter()
+            check(flag(r) == 0, "CONTINUE on the card with no record entry: the flag reads 0 (%s)" % flag(r))
+            check(f.screen() == HOST, "it loaded on MAYO03, the card's screen (row %d)" % f.screen())
+        except Exception as e:
+            check(False, "session 4: exception: %r" % (e,))
+        return finish(r, "flags")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+CAST_KEY, TESTER = "dw.test:map/cast", "dw.test:digimon/tester"
+AFAC = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "factory-pack", "maps", "afac2")
+GUARD_A = (-2000, 0, -2700)                    # AFAC2 record 0 (a Guardromon in the art, script id 5)
+KOROMON = 2
+MAP_DIGIMON_TABLE, ENTITY_TABLE = 0x8013CB50, 0x8012F344
+CAST_TALK = "Halt, intruder."
+CAST_TOML = """
+[[character]]
+name = "guard_a"
+record = 0
+digimon = "stock:digimon/koromon"
+
+[[character]]
+name = "tester"
+record = 2
+digimon = "%s"
+autotalk = 1
+
+[[character]]
+name = "tester_b"
+record = 1
+digimon = "%s"
+
+[[character]]
+name = "tester_c"
+record = 3
+digimon = "%s"
+
+[[character]]
+name = "giro"
+record = 4
+digimon = "stock:digimon/koromon"
+when = "flag cast_open"
+""" % (TESTER, TESTER, TESTER)
+CAST2_KEY = "dw.test:map/cast2"
+CAST_SCRIPT = ('section arrival\nend\n\nsection talk 5\nsay "%s"\nset flag cast_open\nfight guard_a\n'
+               'warp %s start\nend\n' % (CAST_TALK, CAST2_KEY)
+               + "".join("\nsection talk %d\nend\n" % n for n in (6, 7, 9)) + "\nsection talk 8\nfight tester\nend\n")
+
+
+WIDE_TOML = "".join('\n[[character]]\nname = "w%d"\nrecord = %d\ndigimon = "stock:digimon/koromon"\nwhen = "%s"\n'
+                    % (i, i, ("not flag wide_a", "flag wide_b", "not flag wide_c")[i // 2]) for i in range(6))
+
+
+def six_records(built):
+    """AFAC2's screen.map with its last record copied up to 6 records (the largest cast section needs more than 5)."""
+    b = bytearray(built)
+    words = struct.unpack_from("<I", b)[0] // 4
+    off = struct.unpack_from("<%dI" % words, b)
+    at = off[-2] + 122
+    for _ in range(struct.unpack_from("<h", b, off[-2] + 120)[0] - 1):
+        at += 84 + 6 * struct.unpack_from("<h", b, at + 0x42)[0]
+    rec = bytes(b[at:off[-1]])
+    b[off[-1]:off[-1]] = rec
+    struct.pack_into("<h", b, off[-2] + 120, struct.unpack_from("<h", b, off[-2] + 120)[0] + 1)
+    struct.pack_into("<I", b, 4 * (words - 1), off[-1] + len(rec))
+    return bytes(b)
+
+
+def cast_pack(tmp, wide=False):
+    """packs/dw.test without its screens, plus maps/cast: dw.test's screen's map.toml with the arrival at AFAC2's warp
+    slot 0 spawn, the cast above, CAST_SCRIPT and AFAC2's built pair. `wide`: a 6-record map and WIDE_TOML instead
+    (6 conditional records, an 80 B section), no CAST_SCRIPT talks."""
+    dest = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen", "flags"] if os.path.basename(d) == "maps" else [])
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    d = os.path.join(dest, "maps", "cast")
+    os.makedirs(d)
+    with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(good.replace('name = "Test screen"', 'name = "Cast screen"').replace("x = -100\n", "x = 0\n", 1)
+                 + (WIDE_TOML if wide else CAST_TOML))
+    with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
+        fh.write("section arrival\nend\n" if wide else CAST_SCRIPT)
+    for built in ("screen.map", "screen.tfs"):
+        shutil.copyfile(os.path.join(AFAC, built), os.path.join(d, built))
+    if wide:
+        with open(os.path.join(d, "screen.map"), "wb") as fh:
+            fh.write(six_records(open(os.path.join(AFAC, "screen.map"), "rb").read()))
+    d = os.path.join(dest, "maps", "cast2")  # no door: only cast's warp leads here (install_packs adds the glade's pair)
+    os.makedirs(d)
+    with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(good[:good.index("# A door added")].replace('name = "Test screen"', 'name = "Cast hall"')
+                 + good[good.index("# A card"):])
+    with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
+        fh.write("section arrival\nend\n")
+    return dest
+
+
+def flee_to(r, row):
+    """f.flee, landing on `row` wherever the game puts the tamer there."""
+    g, f = r.g, r.f
+    f.partner(998, 9999)   # Brains 999 would earn medal 7: the tamer then waits on its announcement
+    arrived = lambda: (f.screen() == row and f.gstate() == 0 and g.tamer_state == 0 and f.i32(IS_SCRIPT_PAUSED) == 1)
+    end = time.time() + 120
+    while time.time() < end and not arrived():  # the command bytes keep the last battle's values: act while in battle
+        if f.gstate() == 1:
+            g.route("6:left,12:none" if g.d.read(HOVERED_COMMAND, 1)[0] != 1 else "6:cross,12:none")
+        elif g.tamer_state == 20 and f.gstate() == 0:   # an announcement (a medal, a level) waits for a button
+            g.route("4:cross,20:none")
+        else:
+            g.advance(5)
+    ok = arrived()
+    g.advance(120)
+    return r.check(ok, "fled to row %d (now row %d, game %d, tamer %d)" % (row, f.screen(), f.gstate(), g.tamer_state))
+
+
+def cast_npcs(f):
+    """{record: type} for the placed map NPCs (ENTITY_TABLE[record + 2] set)."""
+    return {s: n["type"] for s, n in ((s, f.npc(s)) for s in range(8)) if n}
+
+
+def slot_log_line(r, pattern, timeout=30):
+    end = time.time() + timeout
+    while time.time() < end:
+        m = re.findall(pattern, r.slot_log(), re.M)
+        if m:
+            return m[-1]
+        time.sleep(0.1)
+    return None
+
+
+def cast(a, wide=False):
+    from verify_content import slot_table
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": cast_pack(tmp, wide)})
+    try:
+        r = Run(a, "maps_cast", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "cast")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), CAST_KEY)
+            if not check(v in POOL, "the MAYO03 load bound %s to pool row %s" % (CAST_KEY, v)):
+                return finish(r, "cast")
+            sec = g.d.read(MAPHEAD + SECTIONS + SECTION_MAX * pool_index(v), SECTION_MAX)
+            if wide:   # 6 conditional records on 3 conditions: 14 + 3 x (12 + 2 x 4 + 2) = 80 B, past the old 64
+                end = sec.index(b"\xfe\x00", 12) + 2
+                print("MEASURE row %d wide section: %s" % (v, sec.hex(" ")), flush=True)
+                check(end == 80 and sec[:2] == bytes([0xFB, 0]), "the 6-record section is 80 B (> 64, <= %d): %d"
+                      % (SECTION_MAX, end))
+                if not walk_in(r, "walking in", target=v):
+                    return finish(r, "cast")
+                g.advance(20)
+                npcs = cast_npcs(f)
+                check(npcs == {0: KOROMON, 1: KOROMON, 4: KOROMON, 5: KOROMON}, "records 0, 1, 4, 5 stand (the flag "
+                      "conditions of the last IF are read past byte 64), 2 and 3 do not (%s)" % npcs)
+                return finish(r, "cast")
+            tester = next((sec[i + 1] for i in range(12, 60) if sec[i] == 0x47 and sec[i + 2] == 2), None)
+            print("MEASURE row %d section: %s" % (v, sec.hex(" ")), flush=True)
+            check(tester is not None and tester >= 180 and bytes([0x47, tester, 2, 1]) in sec,
+                  "the bind bound the tester (slot %s) and its section places it on record 2 with autotalk 1" % tester)
+            g.d.cmd("wtrace_disarm_all")
+            g.d.cmd("wtrace_reset")
+            rec2, ent4 = MAP_DIGIMON_TABLE + 2 * 0xC4, ENTITY_TABLE + 4 * 4
+            g.d.cmd("wtrace_arm", lo="0x%08X" % rec2, hi="0x%08X" % (rec2 + 2))
+            g.d.cmd("wtrace_arm", lo="0x%08X" % ent4, hi="0x%08X" % (ent4 + 4))
+            if not walk_in(r, "walking in", target=v):
+                return finish(r, "cast")
+            g.advance(20)
+            es = g.d.cmd("wtrace_dump", count=4096)["entries"]
+            for e in es:
+                print("TRACE seq %s frame %s addr %s old %s new %s ra %s" % (e["seq"], e["frame"], e["addr"], e["old"],
+                      e["new"], e["ra"]), flush=True)
+            typed = [int(e["seq"]) for e in es if int(e["addr"], 16) | 0x80000000 == rec2
+                     and int(e["new"], 16) & 0xFFFF == tester]
+            placed = [int(e["seq"]) for e in es if int(e["addr"], 16) | 0x80000000 == ent4 and int(e["new"], 16)]
+            check(typed and placed and typed[0] < placed[0], "the served MAP gave record 2 the tester's slot (seq %s) "
+                  "before SET_DIGIMON placed it (seq %s)" % (typed[:1], placed[:1]))
+            npcs = cast_npcs(f)
+            check(npcs == {0: KOROMON, 1: tester, 2: tester, 3: tester}, "on arrival records 0-3 stand as Koromon "
+                  "and the tester's slot, record 4 does not (%s)" % npcs)
+            held = {val: (ix, refs) for val, ix, refs, _ in slot_table(g)}
+            check(held.get(tester, (0, 0))[0] and held[tester][1] >= 1, "the slot table holds the tester: slot %d "
+                  "entry %s refs %s" % (tester, *held.get(tester, (0, 0))))
+            rows = map_rows(r)
+            v2 = row_of(rows, CAST2_KEY)
+            check(v2 in POOL and rows[v2][1] >= 1, "the script with a `fight` still binds the screen its `warp` names "
+                  "at its serve, and holds it (%s on row %s, %s)" % (CAST2_KEY, v2, rows.get(v2)))
+            vec = f.calibrate()
+            f.open_talk(vec, GUARD_A, (GUARD_A[0], GUARD_A[2] - 700))
+            end = time.time() + 30
+            while time.time() < end and f.gstate() not in BATTLE:
+                g.route("4:cross,20:none")
+            if not check(f.gstate() in BATTLE, "talk 5's `fight guard_a` started a battle"):
+                return finish(r, "cast")
+            check(f.pstat(0xFA) == 1, "pstat 0xFA is 1 in the battle (predefined)")
+            f.wait_for(lambda: f.gstate() == 1, 60)
+            f.flee(HOST, (BACK[0], BACK[1]))
+            g.advance(30)
+            check(f.pstat(0xFA) == 0 and counter(r, "content.map.stale_fa_cleared") >= 1,
+                  "back on MAYO03 the stale 0xFA is cleared (%d, content.map.stale_fa_cleared %d)"
+                  % (f.pstat(0xFA), counter(r, "content.map.stale_fa_cleared")))
+            check(flag(r, "cast_open") == 1, "talk 5 set the flag cast_open")
+            held = {val: (ix, refs) for val, ix, refs, _ in slot_table(g)}
+            check(map_rows(r).get(v, ("",))[0] == CAST_KEY and held.get(tester, (0, 0))[0] and held[tester][1] >= 1,
+                  "on MAYO03 the row is still bound and the tester's slot still held (entry %s refs %s)"
+                  % held.get(tester, (0, 0)))
+            if not walk_in(r, "walking in again", target=v):
+                return finish(r, "cast")
+            g.advance(20)
+            npcs = cast_npcs(f)
+            check(npcs == {0: KOROMON, 1: tester, 2: tester, 3: tester, 4: KOROMON}, "with the flag set record 4 stands "
+                  "too (%s)" % npcs)
+            skip = re.compile(r"WARN: script \d+: %s's script\.txt:\d+: fight tester: none of them stands now" % CAST_KEY)
+            check(not skip.search(open(r.log, encoding="utf-8", errors="replace").read()),
+                  "while the tester stands, talk 8's `fight tester` is served whole (no skip line)")
+            g.warp(HOST, SLOT)
+            got = r.cmd("map unbind-character %s tester" % CAST_KEY)
+            check(got.startswith("queued"), "the unbind verb is queued (%s)" % got.strip())
+            line = slot_log_line(r, r"^map unbind-character .*$")
+            check(line is not None and "refilled" in line, "the bound row's section was written again: %s" % line)
+            if not walk_in(r, "walking in a third time", target=v):
+                return finish(r, "cast")
+            g.advance(20)
+            npcs = cast_npcs(f)
+            check(npcs == {0: KOROMON, 1: tester, 3: tester, 4: KOROMON}, "the character tester is not placed, the rest "
+                  "are (%s)" % npcs)
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            want = "ERROR: map %s: character tester (%s) not placed: no slot" % (CAST_KEY, TESTER)
+            check(want in log and counter(r, "content.map.character_unbound") >= 1,
+                  "the log has %r and content.map.character_unbound is %d" % (want, counter(r,
+                  "content.map.character_unbound")))
+            m = skip.search(log)
+            check(m is not None and counter(r, "content.map.script_skipped") >= 1, "with the tester not standing, talk "
+                  "8's `fight tester` compiles to nothing: %s (content.map.script_skipped %d)"
+                  % (m.group(0) if m else None, counter(r, "content.map.script_skipped")))
+            # a flee from a pack screen onto a pack screen: cast2, then cast from it, fight, flee back to cast2
+            v2 = row_of(map_rows(r), CAST2_KEY)
+            g.warp(v2, 0)
+            g.warp(v, 0)
+            here = (f.screen(), g.d.read(PREVIOUS_SCREEN, 1)[0])
+            if not check(here == (v, v2), "on the cast screen from cast2 (row %d, the screen before %d)" % here):
+                return finish(r, "cast")
+            n0 = counter(r, "content.map.stale_fa_cleared")
+            f.open_talk(vec, GUARD_A, (GUARD_A[0], GUARD_A[2] - 700))
+            end = time.time() + 30
+            while time.time() < end and f.gstate() not in BATTLE:
+                g.route("4:cross,20:none")
+            if not check(f.gstate() in BATTLE and f.pstat(0xFA) == 1, "the second `fight guard_a` is predefined"):
+                return finish(r, "cast")
+            f.wait_for(lambda: f.gstate() == 1, 60)
+            if flee_to(r, v2):
+                g.advance(30)
+                check(f.pstat(0xFA) == 0 and counter(r, "content.map.stale_fa_cleared") > n0,
+                      "fled onto the pack screen cast2, the stale 0xFA is cleared there too (%d, stale_fa_cleared %d "
+                      "-> %d)" % (f.pstat(0xFA), n0, counter(r, "content.map.stale_fa_cleared")))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "cast")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+SERVICE_KEY, DIALOG_OWNER = "dw.test:map/service", 0x80134FE6     # CURRENT_DIALOGUE_OWNER (verify_house.py)
+TALKED_TO_ENTITY = 0x80134C9C           # u8: the talked-to entity, NPC slot + 2 (verify_house.py)
+SERVICE_TOML = ('\n[[character]]\nname = "seller"\nrecord = 2\ndigimon = "stock:digimon/koromon"\n'
+                + "".join('\n[[character]]\nname = "idle_%d"\nrecord = %d\ndigimon = "stock:digimon/tokomon"\n' % (n, n)
+                          for n in (0, 1, 3, 4)))
+SERVICE_SCRIPT = ("section arrival\nend\n" + "".join("\nsection talk %d\nend\n" % n for n in (5, 6, 8, 9))
+                  + "\nsection talk 7\nservice market_evolution\nend\n")
+
+
+def service_pack(tmp):
+    """packs/dw.test without its screens, plus maps/service: dw.test's screen's map.toml (its door on MAYO03 slot 4)
+    with the arrival at AFAC2's warp slot 0 spawn, SERVICE_TOML, SERVICE_SCRIPT and AFAC2's built pair."""
+    dest = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen", "flags"] if os.path.basename(d) == "maps" else [])
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    d = os.path.join(dest, "maps", "service")
+    os.makedirs(d)
+    with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(good.replace('name = "Test screen"', 'name = "Service screen"').replace("x = -100\n", "x = 0\n", 1)
+                 + SERVICE_TOML)
+    with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
+        fh.write(SERVICE_SCRIPT)
+    for built in ("screen.map", "screen.tfs"):
+        shutil.copyfile(os.path.join(AFAC, built), os.path.join(d, built))
+    return dest
+
+
+def service(a):
+    import verify_market as M
+    from field_drive import ACTIVE_INSTRUCTION, MONEY
+    spec_path = os.path.join(a.build, "newmap", "market", "spec.json")
+    if not os.path.exists(spec_path):
+        raise SystemExit("run tools/gen_market.py first: it writes %s (the prices and lists)" % spec_path)
+    spec = json.load(open(spec_path))
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": service_pack(tmp)})
+    try:
+        r = Run(a, "maps_service", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "service")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), SERVICE_KEY)
+            if not check(v in POOL, "the MAYO03 load bound %s to pool row %s" % (SERVICE_KEY, v)):
+                return finish(r, "service")
+            if not walk_in(r, "walking in", target=v):
+                return finish(r, "service")
+            g.advance(20)
+            n = f.npc(2)
+            if not check(bool(n) and n["script"] == 7 and n["type"] == KOROMON and n["on_map"] == 1,
+                         "record 2 stands as the seller: talk 7, Koromon (%s)" % n):
+                return finish(r, "service")
+            a.roster = False
+            seller = dict(at=[n["pos"][0], n["pos"][2]], slot=2, species=KOROMON)
+            s = M.Spike(a, g, f, check, r.shot, dict(spec, row=v, name="service", cast=[seller]), lambda when: None,
+                        f.calibrate(), None)
+            cur = s.cur()
+            level = s.level(cur)
+            if not check(1 <= level <= 4 and cur != 0x27, "the partner (%d) can buy: level %d" % (cur, level)):
+                return finish(r, "service")
+            s.stock_up(level)
+            s.talk()
+            served = f.wait_for(lambda: s.u8(ACTIVE_INSTRUCTION) == 0x1A, 20)
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            line = "script 252: service market_evolution served for talk section 7"
+            check(served and line in log and counter(r, "content.serve.service") >= 1,
+                  "talk 7 jumped to script 252, served by the getScript filter: a box shows, the log has %r, "
+                  "content.serve.service %d" % (line, counter(r, "content.serve.service")))
+            check(g.d.read(DIALOG_OWNER, 1)[0] == 7, "the first box is spoken by talk 7 (CURRENT_DIALOGUE_OWNER %d), "
+                  "screenshot %s" % (g.d.read(DIALOG_OWNER, 1)[0], r.shot("first_box")))
+            ok = s.until(s.box(spec["lines"]["deal"]))
+            check(ok and s.pstat(93) == 0 and s.pstat(94) == level and s.said(spec["lines"]["head"]),
+                  "the responder answered the open (result %d, stage %d, want %d) and the price is named"
+                  % (s.pstat(93), s.pstat(94), level))
+            check(g.d.read(DIALOG_OWNER, 1)[0] == 7, "the Deal box is talk 7's too (%d)" % g.d.read(DIALOG_OWNER, 1)[0])
+            s.choose(0)
+            page = s.at_page()
+            check(page == s.lst(level + 1)[:spec["page"]], "the first page is what a level %d partner may buy: %s (want %s)"
+                  % (level, page, s.lst(level + 1)[:spec["page"]]))
+            target = s.pick_at(0, 0)
+            s.confirm(target, 0, wait=False)
+            s.evolved(target)
+            price, items = spec["prices"][str(level)]
+            check(f.i32(MONEY) == 0 and s.counts() == {**{t: 1 for t, _ in items}, M.FILLER: 1},
+                  "the purchase took exactly the price, %d bits and %s (purse %d, bag %s)" % (price, items, f.i32(MONEY),
+                                                                                           s.counts()))
+            # 252 was the active script; a talk start asks getScript for the screen's own id again, so talk 7 is back
+            s.stock_up(s.level(s.cur()))
+            s.talk()
+            check(s.until(s.box(spec["lines"]["deal"])) and counter(r, "content.serve.service") == 2 and
+                  g.d.read(DIALOG_OWNER, 1)[0] == 7, "a second talk runs the screen's talk 7 again: served as 252 a "
+                  "second time (content.serve.service %d), the box talk 7's" % counter(r, "content.serve.service"))
+            g.route("4:triangle,20:none")
+            check(s.over(), "Triangle at the yes/no box ends the talk")
+            # an idle Tokomon (record 0, talk 5: an empty section) runs the screen's own talk, never the service
+            idle = f.npc(0)
+            check(bool(idle) and idle["script"] == 5 and idle["on_map"] == 1, "record 0 stands idle: talk 5 (%s)" % idle)
+            # talk 5 is empty: no box, so CURRENT_DIALOGUE_OWNER stays talk 7's; the talk shows in TALKED_TO_ENTITY
+            x, z = idle["pos"][0], idle["pos"][2]
+            check(f.go((x, z - 700), lambda: f.near(x, z - 700, r=200), limit=60, vec=s.vec),
+                  "below the idle Tokomon %s" % (f.pos(TAMER),))
+            g.d.write_bytes(bytes([0]), TALKED_TO_ENTITY)
+            north = max(s.vec, key=lambda d: s.vec[d][1])  # walk at it until it stops us, as Field.open_talk does
+            f.pad(north)
+            last = None
+            for _ in range(30):
+                time.sleep(0.15)
+                if f.pos(TAMER) == last:
+                    break
+                last = f.pos(TAMER)
+            f.pad(0)
+            time.sleep(1)
+            for _ in range(5):                             # a fresh confirm while no script runs (GAME.md 5.1)
+                g.route("4:cross,20:none")
+                if g.d.read(TALKED_TO_ENTITY, 1)[0] == 2:
+                    break
+            g.advance(60)
+            who = g.d.read(TALKED_TO_ENTITY, 1)[0]
+            check(who == 2 and f.gstate() == 0 and f.i32(IS_SCRIPT_PAUSED) == 1
+                  and counter(r, "content.serve.service") == 2,
+                  "talk 5 to the idle Tokomon (record 0) ran (TALKED_TO_ENTITY %d, want 2) and ended, play in "
+                  "control; content.serve.service stays 2 (%d), screenshot %s"
+                  % (who, counter(r, "content.serve.service"), r.shot("idle_talk")))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "service")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def stock_fight(a):
+    """A stock predefined fight against dw.content's always-on stale-0xFA clear: stock GCAN05 (row 40), talk 5 of its
+    Agumon (NPC slot 0) sets pstat 0xFA and starts the battle inside the script. The tamer talks to it; the battle
+    starts with 0xFA = 1 and the fighter list set, and content.map.stale_fa_cleared has not risen from the talk to
+    the fight's intro (the clear waits for no script running, on the field)."""
+    r = Run(a, "maps_stock_fight", STATE)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return finish(r, "stock_fight")
+        f.enter()
+        g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+        g.warp(GCAN05, 0)
+        g.advance(30)
+        n = f.npc(0)
+        if not check(f.screen() == GCAN05 and bool(n) and n["script"] == 5 and n["on_map"] == 1,
+                     "on stock GCAN05, NPC 0 stands with talk 5 (%s)" % (n,)):
+            return finish(r, "stock_fight")
+        n0 = counter(r, "content.map.stale_fa_cleared")
+        check(f.pstat(0xFA) == 0, "pstat 0xFA is 0 before the talk")
+        vec = f.calibrate()
+        x, z = n["pos"][0], n["pos"][2]
+        f.open_talk(vec, n["pos"], (x, z - 700))
+        seen = []
+        end = time.time() + 60
+        while time.time() < end and f.gstate() not in BATTLE:
+            seen.append(counter(r, "content.map.stale_fa_cleared"))
+            g.route("4:cross,20:none")
+        if not check(f.gstate() in BATTLE, "the talk starts a battle"):
+            return finish(r, "stock_fight")
+        fa, fighters = f.pstat(0xFA), [f.pstat(k) for k in (0xFB, 0xFC, 0xFD)]
+        check(fa == 1 and fighters[0] != 0xFF, "pstat 0xFA is 1 and fighters %s are named (predefined)" % fighters)
+        check(f.wait_for(lambda: f.gstate() == 1, 90), "the fight is on")
+        en = f.enemies()
+        npcs = [f.npc(s) for s in en]
+        check(bool(en) and all(npcs) and any(m["type"] == n["type"] for m in npcs),
+              "the predefined fighters appear: NPC slots %s, types %s" % (en, [m and m["type"] for m in npcs]))
+        stale = counter(r, "content.map.stale_fa_cleared")
+        check(stale == n0 and all(c == n0 for c in seen),
+              "content.map.stale_fa_cleared did not rise from the talk to the fight (%d before, %d in the fight, "
+              "%d samples)" % (n0, stale, len(seen)))
+        check(f.pstat(0xFA) == 1, "pstat 0xFA is still 1 in the fight")
+        return finish(r, "stock_fight")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        return finish(r, "stock_fight")
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
-         "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card}
+         "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
+         "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight}
 
 
 def main():

@@ -18,7 +18,6 @@ Every other required field is packs/dw.test's tester's; name is "T<type>". The i
 """
 import argparse
 import os
-import re
 import shutil
 import struct
 import sys
@@ -28,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from dw15_image import RELOCATED, Disc, Exe, load_manifests, sha256   # noqa: E402
+import stock_names  # noqa: E402
 
 DW15_BIN = os.path.normpath(os.path.join(ROOT, "..", "dw15-release", "patched", "digimon_world_1_5_test1.bin"))
 TESTER = os.path.join(ROOT, "packs", "dw.test", "digimon", "tester", "digimon.toml")
@@ -45,17 +45,8 @@ SPECIALS = ["fire", "battle", "air", "earth", "ice", "mech", "filth"]
 
 def stock_keys():
     """stock:digimon/<name> by id: content_stock_names.inc's names, lowercased, every character outside a-z and 0-9
-    made '_', a name taken by a lower id (or empty) given "_<id>" (content_stock.cpp key_names)."""
-    inc = open(os.path.join(ROOT, "content", "content_stock_names.inc"), encoding="utf-8").read()
-    body = inc[inc.index("STOCK_DIGIMON"):]
-    names, out, taken = re.findall(r'^\s*"((?:[^"\\]|\\.)*)",?$', body[:body.index("};")], re.M), [], set()
-    for i, n in enumerate(names):
-        k = re.sub(r"[^a-z0-9]", "_", n.lower())
-        if not k or k in taken:
-            k += "_%d" % i
-        taken.add(k)
-        out.append("stock:digimon/" + k)
-    return out
+    made '_', a name taken by a lower id (or empty) given "_<id>" (content_stock.cpp key_names, tools/stock_names.py)."""
+    return ["stock:digimon/" + k for k in stock_names.keys("STOCK_DIGIMON")]
 
 
 def tim_length(b):

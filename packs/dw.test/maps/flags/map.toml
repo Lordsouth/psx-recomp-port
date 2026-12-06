@@ -1,0 +1,29 @@
+# dw.test:map/flags -- the test pack's flag screen (docs/CONTENT.md, "Map scripts"). Like maps/screen it holds no game
+# data: a test copies a built screen.map and screen.tfs in beside this file. It has no door of its own (two folders on
+# one host slot are refused): tools/verify_maps.py flags gives it maps/screen's door and leaves maps/screen out.
+format = 1
+name = "Flag screen"
+loading_name = 0
+time_of_day = true
+
+[music]
+font = 0
+bank = 0
+variant = 0
+
+[[arrival]]
+name = "start"
+x = -100
+y = 0
+z = -3500
+facing = 2048
+
+[[exit]]
+slot = 0
+to = "stock:map/MAYO03"
+arrival = "4"
+
+[save]
+host = "stock:map/MAYO03"
+exit = 0
+spawn = { x = 1350, y = 0, z = 2350, facing = 0 }

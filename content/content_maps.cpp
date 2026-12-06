@@ -5,6 +5,7 @@
 #include "content_mapscript.h"
 #include "content_record.h"  /* content_fnv */
 #include "content_registry.h"
+#include "content_services.h"
 #include "content_slots.h"
 
 #include "cpu_state.h"
@@ -20,6 +21,10 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
+
+int dw_content_key_value(const std::string& key);                  /* dw_content.cpp */
+int dw_content_bind_key(const std::string& key, std::string* why);  /* dw_content.cpp */
 
 namespace {
 
@@ -29,6 +34,14 @@ constexpr int ROWS = 255;
 constexpr uint32_t WARPS_SIZE = 120, COLLISION_SIZE = 10000;  /* GAME.md 3.7, 3.9 */
 
 std::vector<MapEntrance> g_entrances;
+
+/* The row whose MAP is being read and written (a stock host's entrances, a pack screen's exits and warps), else -1:
+ * a bind that finds the pool full then reclaims first (content_map_bind). */
+int g_loading = -1;
+struct Loading {
+    explicit Loading(int row) { g_loading = row; }
+    ~Loading() { g_loading = -1; }
+};
 
 std::string file_of(int row) {
     std::string s;
@@ -92,6 +105,7 @@ bool content_maps_stock_hash(int row, uint32_t* out) {
 bool content_maps_patch_host(uint32_t path_ptr, uint32_t buffer, uint32_t size, std::string* log) {
     const int row = psx_mod_read_half(CURRENT_SCREEN_ID);
     if (guest_str(path_ptr, 48) != content_maps_path(row)) return false;
+    const Loading loading(row);
     std::vector<uint8_t> b(size);
     for (uint32_t i = 0; i < size; ++i) b[i] = psx_mod_read_byte(buffer + i);
     const uint32_t hash = content_fnv(b.data(), size);
@@ -152,8 +166,9 @@ namespace fs = std::filesystem;
 constexpr uint32_t A = CONTENT_ARENA_BASE;
 constexpr uint32_t FIRST = CONTENT_MAP_FIRST, COUNT = CONTENT_N_MAP_SLOTS;  /* values 239-252 */
 constexpr uint32_t MAPHEAD = 0x801B1D30u;     /* MAPHEAD_SCRIPT_BUFFER (docs/GAME.md 4.1) */
-constexpr uint32_t SECTIONS = 0x6680u;        /* MAPHEAD offset of pool index 0's section: table entry 310 */
-constexpr uint32_t SECTION_MAX = 64u;         /* 11 x 64 B end at 0x6940, before entry 512 (0x69A8) */
+constexpr uint32_t SECTIONS = 0x65A8u;        /* MAPHEAD offset of pool index 0's section: table entry 256 */
+constexpr uint32_t SECTION_MAX = CONTENT_MAP_SECTION_MAX;  /* the registry's limit: one place to change it */
+static_assert(SECTIONS + 11 * SECTION_MAX <= 0x69A8u, "the 11 pool sections end within table entries 256-511 (0x65A8-0x69A7), before entry 512");
 constexpr uint32_t CURRENT_SCREEN = 0x80134DA8u, PREVIOUS_SCREEN = 0x80134DA9u, TARGET_MAP = 0x80134DE0u;
 constexpr uint32_t MAP_WARPS = 0x80138730u;   /* live: six i16[10], targetMap at +0x50 (GAME.md 3.7) */
 constexpr uint32_t WORLD_POOP = 0x80138504u;  /* 100 x {u8 map, x, y; i8 size} (GAME.md 8.5) */
@@ -161,6 +176,7 @@ constexpr uint32_t POOP_FREE = 0x00FFFFFFu;   /* the save default: map, x, y 0xF
 constexpr uint32_t GET_SCRIPT = 0x80106218u;  /* getScript(u16 id) (src/main/script_interp.c:647-668) */
 constexpr uint32_t ACTIVE_MAP_SCRIPT = 0x80134FC2u, MAP_SCRIPT_PTR = 0x80134FB4u;
 constexpr uint32_t SCRIPT_MAX = 0x4000u;
+constexpr uint32_t ENTITY_TABLE = 0x8012F344u, NPC_ENTITIES = 0x80155828u;  /* [2..9] map NPCs; 0x68 B, scriptId +0x65 */
 
 const StockCatalog* g_stock;
 const ContentRegistry* g_reg;
@@ -243,7 +259,34 @@ std::pair<int, int> exit_target(const ContentValue& x, bool bind) {
     return {row, t ? arrival_of(*t, arrival) : -1};
 }
 
-/* SlotTable::fill: MAP_ENTRIES[v] and v's MAPHEAD section (content_maps.h). */
+/* e's pack, 1-based in load order, as the call table names it (0: none). */
+int pack_of(const ContentEntry& e) {
+    for (size_t i = 0; i < g_reg->packs.size(); ++i)
+        if (g_reg->packs[i].id == e.pack) return (int)i + 1;
+    return 0;
+}
+
+/* The (screen key, character name) pairs `content map unbind-character` forces unplaced (test builds; else empty). */
+std::set<std::pair<std::string, std::string>> g_unplaced;
+
+/* Each record's placed type as row v's MAPHEAD section says (its SET_DIGIMONs, those inside an IF too), -1 for a
+ * record it never places: guest memory, so a savestate's binding serves its own cast. */
+std::vector<int> section_types(uint32_t v, size_t records) {
+    std::vector<int> out(records, -1);
+    const uint32_t sec = MAPHEAD + SECTIONS + SECTION_MAX * pool_index(v);
+    for (uint32_t o = 0; o < SECTION_MAX;) {
+        const uint8_t op = psx_mod_read_byte(sec + o);
+        const uint32_t len = op == 0xFB ? 6 : op == 0x1E || op == 0x47 ? 4 : op == 0x5D || op == 0x46 ? 2 : op == 0x19 ? 12 : 0;
+        if (!len) break;  /* FE 00, or a byte fill_row never writes */
+        const uint8_t slot = psx_mod_read_byte(sec + o + 2);
+        if (op == 0x47 && slot < records) out[slot] = psx_mod_read_byte(sec + o + 1);
+        o += len;
+    }
+    return out;
+}
+
+/* SlotTable::fill: MAP_ENTRIES[v] and v's MAPHEAD section (content_maps.h). A character's Digimon binds here (a stock
+ * key is its stock id); one that cannot is not placed, loudly, and the rest of the screen still binds. */
 bool fill_row(uint32_t v, const ContentEntry& e, std::string* why) {
     std::vector<uint8_t> b;
     MapShape shape;
@@ -262,18 +305,23 @@ bool fill_row(uint32_t v, const ContentEntry& e, std::string* why) {
     const ContentValue* music = get(d, "music");
     const ContentValue none{ContentValue::table_type{}};
     const ContentValue& m = music ? *music : none;
-    const uint32_t sid = script_id(v);
-    std::vector<uint8_t> s = {0xFB, 0x00, (uint8_t)sid, (uint8_t)(sid >> 8), (uint8_t)v, 0x00,  /* FB 00 script row */
-                              0x1E, 0x00, 0xF5, (uint8_t)num(m, "variant", 0),                  /* pstat 0xF5 */
-                              0x5D, (uint8_t)num(m, "font", 0)};                                /* SET_BGM font */
-    std::vector<int16_t> loaded;
-    for (int16_t t : shape.record_types)  /* LOAD_DIGIMON once per species (they share a model slot) */
-        if (std::find(loaded.begin(), loaded.end(), t) == loaded.end()) loaded.push_back(t), s.push_back(0x46), s.push_back((uint8_t)t);
-    for (size_t i = 0; i < shape.record_types.size(); ++i)  /* SET_DIGIMON type slot autotalk 0 (GAME.md 3.8) */
-        s.insert(s.end(), {0x47, (uint8_t)shape.record_types[i], (uint8_t)i, 0x00});
-    s.insert(s.end(), {0xFE, 0x00});
-    if (s.size() > SECTION_MAX) return *why = e.key + ": its MAPHEAD section is over 64 bytes", false;
+    const int pack = pack_of(e);
+    const auto value = [&](const MapCharacter& c) {
+        std::string w;
+        int t = g_unplaced.count({e.key, c.name}) ? -1 : dw_content_key_value(c.digimon);
+        if (t < 0 && !g_unplaced.count({e.key, c.name})) t = dw_content_bind_key(c.digimon, &w);
+        if (t < 0) {
+            psx_mod_counter_add("content.map.character_unbound", 1);
+            loud("ERROR: map " + e.key + ": character " + c.name + " (" + c.digimon + ") not placed: no slot");
+        }
+        return t;
+    };
+    const auto flag = [&](const std::string& n) { return content_call_find(g_reg->calls, pack, {CallKind::Flag, n}); };
+    const std::vector<MapPlace> recs = content_map_places(e, shape, value, flag, &bad);
     const uint32_t at = SECTIONS + SECTION_MAX * pool_index(v);
+    std::vector<uint8_t> s;
+    if (bad.empty()) bad = content_map_section(v, script_id(v), at, (int)num(m, "variant", 0), (int)num(m, "font", 0), recs, &s);
+    if (!bad.empty()) return *why = e.key + ": " + bad, false;
     for (size_t i = 0; i < s.size(); ++i) psx_mod_write_byte(MAPHEAD + at + (uint32_t)i, s[i]);
     psx_mod_write_half(MAPHEAD + 4 + 4 * v, (uint16_t)at);
     const uint32_t row = MAP_ENTRIES + 16 * v;  /* GAME.md 3.1 */
@@ -314,6 +362,42 @@ void scan_rows(void (*add)(uint32_t, const char*, bool)) {
     }
 }
 
+/* The reclaim's holds (content_map_bind): what scan_rows holds but the live MAP_WARPS, which at a MAP read are still
+ * the screen being left's, and in their place what the loading row names: its entrances' targets on a stock host,
+ * its [[exit]]s and its script's warps for a pack screen. */
+void scan_loading(void (*add)(uint32_t, const char*, bool)) {
+    g_add = add;
+    hold((uint32_t)g_loading, "the row loading");
+    hold(psx_mod_read_half(CURRENT_SCREEN_ID), "the row loading (CURRENT_SCREEN_ID)");
+    hold(psx_mod_read_byte(CURRENT_SCREEN), "CURRENT_SCREEN");
+    hold(psx_mod_read_byte(PREVIOUS_SCREEN), "PREVIOUS_SCREEN");
+    hold(psx_mod_read_byte(TARGET_MAP), "TARGET_MAP");
+    const auto held = [](const std::string& k, const char* where) {
+        const int r = slot_of(g_pool, entry_index(k));
+        if (r >= 0) hold((uint32_t)r, where);
+    };
+    for (const MapEntrance& e : g_entrances)
+        if (e.host_row == g_loading && !e.target_key.empty()) held(e.target_key, "an entrance of the host loading");
+    const ContentEntry* here = g_loading >= 0 ? slot_entry(g_pool, (uint32_t)g_loading) : nullptr;
+    if (!here) return;
+    for (const ContentValue& x : list(here->data, "exit")) held(text(x, "to"), "an exit of the screen loading");
+    for (const std::string& k : g_warp_keys[entry_index(here->key) - 1]) held(k, "a warp of the loading screen's script");
+}
+
+/* A sweep over t, then every freed row's MAP_ENTRIES row zeroed and its poop piles removed. */
+std::vector<std::string> sweep(const SlotTable& t) {
+    std::vector<uint32_t> before(COUNT);
+    for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) before[v - FIRST] = psx_mod_read_word(slot_row_at(v));
+    std::vector<std::string> lines = slot_sweep(t);
+    for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) {
+        if (!before[v - FIRST] || psx_mod_read_word(slot_row_at(v))) continue;
+        for (uint32_t i = 0; i < 16; ++i) psx_mod_write_byte(MAP_ENTRIES + 16 * v + i, 0);  /* freed: the row is empty */
+        for (uint32_t i = 0; i < 100; ++i)
+            if (psx_mod_read_byte(WORLD_POOP + 4 * i) == v) psx_mod_write_word(WORLD_POOP + 4 * i, POOP_FREE);
+    }
+    return lines;
+}
+
 /* The script id's row, or -1. */
 int row_of_script(uint32_t id) {
     if (id >= 241 && id <= 248) return (int)id - 2;
@@ -331,13 +415,23 @@ void serve_script_bytes(struct CPUState* cpu, uint16_t id, const std::vector<uin
     cpu->gpr[2] = dst;
 }
 
-/* getScript (a filter hook): ids 241-251 are the pool rows' (content_maps.h), always answered here. A bound row's
+/* getScript (a filter hook): SERVICE_SCRIPT_ID is the service talk (content_services.h), served afresh for the owner a
+ * `service` left in SERVICE_OWNER_PSTAT, even while the id is active (the owner may differ from the last talk's).
+ * Ids 241-251 are the pool rows' (content_maps.h), always answered here. A bound row's
  * script is compiled now; an unbound row's, or one that fails, is an empty section table (getScriptSection returns 0
  * for every section), said loudly: the stock body would read DG.SCN's table past its end. A key the session knows
  * with no value now (a pack screen with no row, a pack item that cannot bind) answers MAP_KEY_UNBOUND: only its
  * statement compiles to nothing, a WARN line each serve (content.map.script_skipped), and the rest is served. */
 int map_get_script(struct CPUState* cpu, uint32_t) try {
     const uint16_t id = (uint16_t)cpu->gpr[4];
+    if (id == SERVICE_SCRIPT_ID) {
+        const int owner = psx_mod_read_byte(0x801BE031u + SERVICE_OWNER_PSTAT);  /* PSTATS (docs/GAME.md 4.7) */
+        const std::vector<uint8_t> b = content_service_script(owner);
+        serve_script_bytes(cpu, id, &b);
+        psx_mod_counter_add("content.serve.service", 1);
+        loud("script " + std::to_string(id) + ": service market_evolution served for talk section " + std::to_string(owner));
+        return 1;
+    }
     const int row = row_of_script(id);
     if (row < 0) return 0;
     const ContentEntry* e = g_filled ? content_map_entry(row) : nullptr;
@@ -363,6 +457,19 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
             const ContentEntry* t = r >= 0 ? content_map_entry(r) : nullptr;
             return t ? arrival_of(*t, name) : -1;
         };
+        const int pack = pack_of(*e);
+        /* a character not standing now (no slot, its `when` false at the load, or gone) answers MAP_KEY_UNBOUND, as
+         * scriptIdToEntityId finds fighters only among the Digimon placed (src/main/script_value.c:143-146); for a row
+         * not on view (none is asked for so far) the record's script id stands */
+        keys.character = [&](const std::string& n) {
+            const int sid = content_map_character_sid(*e, n);
+            if (sid < 0 || psx_mod_read_half(CURRENT_SCREEN_ID) != (uint32_t)row) return sid;
+            for (uint32_t i = 0; i < 8; ++i)
+                if (psx_mod_read_word(ENTITY_TABLE + 8 + 4 * i) && psx_mod_read_byte(NPC_ENTITIES + 0x68 * i + 0x65) == sid)
+                    return sid;
+            return MAP_KEY_UNBOUND;
+        };
+        keys.call = [&](const CallUse& u) { return content_call_find(g_reg->calls, pack, u); };
         keys.item_name = [&](int v) {  /* as the game prints it: the arena's ITEM_PARA row, name first */
             std::string n;
             for (uint32_t i = 0; i < 20; ++i) {
@@ -390,7 +497,7 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
     serve_script_bytes(cpu, id, nullptr);
     return 1;
 } catch (...) {
-    if (row_of_script((uint16_t)cpu->gpr[4]) < 0) return 0;
+    if ((uint16_t)cpu->gpr[4] != SERVICE_SCRIPT_ID && row_of_script((uint16_t)cpu->gpr[4]) < 0) return 0;
     psx_mod_counter_add("content.map.script_failed", 1);
     loud("ERROR: script " + std::to_string((uint16_t)cpu->gpr[4]) + ": an exception while compiling it; an empty "
          "script is served");
@@ -410,6 +517,7 @@ void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg
     }
     g_pool = SlotTable{"map row", A + CONTENT_OFF_MAP_SLOT_TABLE, FIRST, COUNT, {}, fill_row, scan_rows};
     g_warp_keys.clear();
+    g_unplaced.clear();
     std::vector<MapEntrance> doors;
     if (!reg) return content_maps_set_entrances({});
     std::map<std::string, std::vector<std::string>> arrivals;
@@ -418,16 +526,26 @@ void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg
             g_pool.entries.push_back(&e);
             arrivals[key] = content_map_arrivals(e);
         }
-    const MapKeyResolver offline = content_mapscript_offline(stock, &arrivals);
+    MapKeyResolver offline = content_mapscript_offline(stock, &arrivals);
     for (const ContentEntry* e : g_pool.entries) {
         std::vector<uint8_t> src;
         MapScriptOut out;
         std::string err;
         std::vector<std::string> warps;
-        if (file_bytes(content_map_files(*e).script_path, &src) &&
-            content_mapscript_compile(std::string(src.begin(), src.end()), "", offline, &out, &err))
+        /* as getScript compiles it, but for the values bound (placeholders here): its characters and its pack's flags */
+        offline.character = [&](const std::string& n) { return content_map_character_sid(*e, n); };
+        const int pack = pack_of(*e);
+        offline.call = [&](const CallUse& u) { return content_call_find(reg->calls, pack, u); };
+        if (!file_bytes(content_map_files(*e).script_path, &src))
+            err = "script.txt cannot be read";
+        else if (content_mapscript_compile(std::string(src.begin(), src.end()), "", offline, &out, &err))
             for (const std::string& k : out.map_keys)
                 if (k.compare(0, 6, "stock:")) warps.push_back(k);
+        if (!err.empty()) {  /* the load compiled it: a fault here is the port's, said loudly */
+            log->push_back("map " + e->key + ": its script does not compile at activation (" + err + "): the screens "
+                           "it warps to are not bound ahead of it");
+            psx_mod_counter_add("content.map.activation_script_failed", 1);
+        }
         g_warp_keys.push_back(warps);
         const auto& ents = list(e->data, "entrance");
         for (size_t i = 0; i < ents.size(); ++i) {
@@ -483,19 +601,30 @@ std::string content_maps_fill() {
            " pack screens" + (reserved.empty() ? "" : "; held by packages:" + reserved);
 }
 
-std::vector<std::string> content_maps_map_loaded() {
-    if (!g_filled) return {};
-    std::vector<uint32_t> before(COUNT);
-    for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) before[v - FIRST] = psx_mod_read_word(slot_row_at(v));
-    std::vector<std::string> lines = slot_sweep(g_pool);
-    for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) {
-        if (!before[v - FIRST] || psx_mod_read_word(slot_row_at(v))) continue;
-        for (uint32_t i = 0; i < 16; ++i) psx_mod_write_byte(MAP_ENTRIES + 16 * v + i, 0);  /* freed: the row is empty */
-        for (uint32_t i = 0; i < 100; ++i)
-            if (psx_mod_read_byte(WORLD_POOP + 4 * i) == v) psx_mod_write_word(WORLD_POOP + 4 * i, POOP_FREE);
-    }
-    return lines;
+std::vector<std::string> content_maps_map_loaded() { return g_filled ? sweep(g_pool) : std::vector<std::string>{}; }
+
+void content_maps_species(void (*add)(uint32_t, const char*, bool)) {
+    if (!g_filled) return;
+    for (uint32_t v = FIRST; v < FIRST + COUNT; ++v)
+        if (pool_row(v) && psx_mod_read_word(slot_row_at(v)) && !(psx_mod_read_byte(slot_row_at(v) + 6) & CONTENT_SLOT_RESERVED))
+            for (int t : section_types(v, 8))
+                if (t >= 0) add((uint32_t)t, "a character of a bound pack screen", true);
 }
+
+#ifdef DW_TEST_HOOKS
+std::string content_map_unbind_character_test(const std::string& key, const std::string& name) {
+    const uint32_t i = entry_index(key);
+    if (!i) return " refused: " + key + " is not a loaded pack screen";
+    const std::vector<MapCharacter> cast = content_map_characters(*g_pool.entries[i - 1]);
+    if (std::none_of(cast.begin(), cast.end(), [&](const MapCharacter& c) { return c.name == name; }))
+        return " refused: " + key + " has no character " + name;
+    g_unplaced.insert({key, name});
+    const int v = content_map_row(key);  /* a bound row's section is written again now; else at its bind */
+    std::string why;
+    if (v >= 0 && !fill_row((uint32_t)v, *g_pool.entries[i - 1], &why)) return " refused: " + why;
+    return v >= 0 ? " -> row " + std::to_string(v) + " refilled" : " -> at its bind";
+}
+#endif
 
 int content_map_row(const std::string& key) {
     if (!g_filled) return -1;
@@ -516,9 +645,22 @@ int content_map_bind(const std::string& key, std::string* why) {
     if (!i) return *why = key + " is not a loaded pack screen", -1;
     const int bound = slot_of(g_pool, i);
     if (bound >= 0) return bound;
-    bool any = false;  /* a free row: else the loud error, without reusing one */
-    for (uint32_t v = FIRST; v < FIRST + COUNT && !any; ++v)
-        any = !psx_mod_read_word(slot_row_at(v)) && !(psx_mod_read_byte(slot_row_at(v) + 6) & CONTENT_SLOT_RESERVED);
+    const auto free_row = [] {
+        for (uint32_t v = FIRST; v < FIRST + COUNT; ++v)
+            if (!psx_mod_read_word(slot_row_at(v)) && !(psx_mod_read_byte(slot_row_at(v) + 6) & CONTENT_SLOT_RESERVED))
+                return true;
+        return false;
+    };
+    bool any = free_row();  /* a free row: else the loud error, without reusing one */
+    if (!any && g_loading >= 0) {
+        /* A MAP read binds before the map-load sweep, while rows are still held by the screen being left (its exits,
+         * its script's warps): sweep now holding what the loading row names instead, so its exits get rows. */
+        SlotTable t = g_pool;
+        t.scan = scan_loading;
+        for (const std::string& l : sweep(t)) loud("reclaim for " + key + ": " + l);
+        psx_mod_counter_add("content.map.rows_reclaimed", 1);
+        any = free_row();
+    }
     if (!any) {
         *why = "ERROR: map rows exhausted: " + key + " not bound";
         loud(*why);
@@ -601,6 +743,7 @@ bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out) {
     if (!e || p != "\\MAP\\MAP" + std::to_string(row / 15 + 1) + "\\PK" + std::to_string(row) + ext) return false;
     if (ext != ".MAP" && ext != ".TFS") return false;
     std::string why;
+    const Loading loading(row);
     try {
         if (serve_bound(*e, ext, out, &why)) return true;
     } catch (const std::exception& x) {
@@ -626,6 +769,11 @@ bool serve_bound(const ContentEntry& entry, const std::string& ext, std::vector<
     MapShape shape;
     if (!(*why = content_map_shape(out->data(), out->size(), &shape)).empty()) return *why = "not a built MAP: " + *why, false;
     uint8_t* b = out->data();
+    /* each record's type as the row's section places it (bound at the row's bind, never here: SET_DIGIMON needs the
+     * record's type to match, GAME.md 3.2), -1 for a record it does not place */
+    const std::vector<int> types = section_types((uint32_t)content_map_row(e->key), shape.record_at.size());
+    for (size_t i = 0; i < types.size(); ++i)
+        b[shape.record_at[i]] = (uint8_t)types[i], b[shape.record_at[i] + 1] = (uint8_t)(types[i] >> 8);
     const auto put = [&](uint32_t field, uint32_t slot, int v) {  /* MapWarps field k of slot n (GAME.md 3.7) */
         b[shape.entities + field * 0x14 + slot * 2] = (uint8_t)v;
         b[shape.entities + field * 0x14 + slot * 2 + 1] = (uint8_t)(v >> 8);

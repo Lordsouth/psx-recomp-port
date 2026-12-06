@@ -5,6 +5,7 @@
 #include "content_effects.h"
 #include "content_icons.h"
 #include "content_mapscript.h"
+#include "content_saves.h"
 #include "content_text.h"
 
 #include <algorithm>
@@ -756,14 +757,9 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
                     "names");
 }
 
-/* Entrance spots a shipped package patches into its host (docs/GAME.md 3.1): a pack's entrance there would find the
- * slot taken. ponytail: this table grows when a package's patches change; a host's slot cannot be read here. */
-const struct { const char* host; int slot; const char* package; } SHIPPED_SPOTS[] = {
-    {"stock:map/GIAS09", 1, "the factory"}, {"stock:map/GCAN07", 2, "the market"}, {"stock:map/ROOM07", 1, "the market"}};
-
-/* Conflicts between folders' entrances (both named): the same host and slot, cells on the same host, a shipped
- * package's spot. Refuses every folder holding one, whole, before keys are checked (its referrers then fall with it).
- * Linear in the cells: a map of the first owner of each slot and cell. */
+/* Conflicts between folders' entrances (both named): the same host and slot, cells on the same host. Refuses every
+ * folder holding one, whole, before keys are checked (its referrers then fall with it). Linear in the cells: a map of
+ * the first owner of each slot and cell. */
 void refuse_entrance_conflicts(std::vector<ContentEntry>& found, std::vector<ContentProblem>& problems) {
     using Spot = std::pair<size_t, size_t>;  /* entry, entrance */
     std::map<std::pair<std::string, long long>, Spot> slot_owner, cell_owner;  /* (host, slot), (host, cell) */
@@ -783,10 +779,6 @@ void refuse_entrance_conflicts(std::vector<ContentEntry>& found, std::vector<Con
             const Spot me{n, i};
             const std::string host = get(e, "host")->as_string().str;
             const long long slot = get(e, "slot")->as_integer();
-            for (const auto& s : SHIPPED_SPOTS)
-                if (host == s.host && slot == s.slot)
-                    why[me].push_back(std::string("slot ") + std::to_string(slot) + " of " + host + " is where " + s.package +
-                                      " package adds its door");
             const auto owner = slot_owner.emplace(std::make_pair(host, slot), me);
             if (!owner.second) clash(owner.first->second, me, "slot " + std::to_string(slot) + " of " + host + " is also taken by");
             for (const ContentValue& c : get(e, "cells")->as_array()) {
@@ -809,14 +801,271 @@ void refuse_entrance_conflicts(std::vector<ContentEntry>& found, std::vector<Con
                 found.end());
 }
 
+/* A Digimon's model file size and bone count, as the heap estimate weighs them (tools/gen_factory.py heap_estimate),
+ * the way check_sleep_anim resolves a model: false when unknown (no disc, or a key not found). */
+/* The rung run in game: row 250's MetalEtemon and two Fugamon, 38,296 B of the heap left free (docs/GAME.md 3.11). Not
+ * Vice's 152,000, gen_factory.py's HEAP_BUDGET for the factory's own art. */
+constexpr uint32_t CAST_HEAP_MAX = 177574;
+bool model_weight(const std::string& key, const std::vector<ContentEntry>& found, const StockCatalog* st,
+                  uint64_t* bytes, int* bones) {
+    if (!st || st->model_extents.size() != st->models.size() || st->digimon_bones.empty()) return false;
+    const std::string DIGI = "stock:digimon/", MODEL = "stock:model/";
+    int di = -1, mi = -1;
+    if (!key.compare(0, DIGI.size(), DIGI)) {
+        const auto it = std::find(st->digimon.begin(), st->digimon.end(), key.substr(DIGI.size()));
+        di = it == st->digimon.end() ? -1 : (int)(it - st->digimon.begin());
+        mi = di >= 0 && (size_t)di < st->digimon_model.size() ? st->digimon_model[di] : -1;
+    } else {
+        const auto e = std::find_if(found.begin(), found.end(), [&](const ContentEntry& x) { return x.key == key; });
+        if (e == found.end()) return false;
+        const ContentFields f = content_fields(*e);
+        const ContentValue* m = content_field(f, "model");
+        if (!m || !m->is_string()) return false;
+        const std::string rel = m->as_string().str;
+        if (rel.compare(0, MODEL.size(), MODEL)) {  /* its own file: fill_slot's bone count */
+            std::error_code ec;
+            *bytes = fs::file_size(fs::u8path(e->root + "/" + e->folder) / fs::u8path(rel), ec);
+            const ContentValue* sk = content_field(f, "skeleton");
+            *bones = sk && sk->is_array() ? (int)std::min<size_t>(sk->as_array().size(), 34) : 0;
+            return !ec;
+        }
+        const auto it = std::find(st->models.begin(), st->models.end(), rel.substr(MODEL.size()));
+        mi = it == st->models.end() ? -1 : (int)(it - st->models.begin());
+        for (size_t i = 0; mi >= 0 && i < st->digimon_model.size() && di < 0; ++i)  /* its lender */
+            if (st->digimon_model[i] == mi) di = (int)i;
+    }
+    if (mi < 0 || di < 0 || (size_t)di >= st->digimon_bones.size()) return false;
+    *bytes = st->model_extents[(size_t)mi].second;
+    *bones = st->digimon_bones[(size_t)di];
+    return true;
+}
+
+/* Casts (docs/CONTENT.md, "Characters and fights"), once every pack's entries are read so a character may name any
+ * pack's Digimon: each [[character]]'s name and record once, its record in screen.map, at most 4 species among the
+ * records, the row's MAPHEAD section within CONTENT_MAP_SECTION_MAX, and the model heap estimate of what can stand
+ * together within CAST_HEAP_MAX (needs the disc: without it a screen with characters is warned about, not refused). A
+ * key that resolves nowhere is stage 4's (its `digimon` is a reference). Refuses the folder whole, before its script's
+ * uses reach the call table. */
+void refuse_casts(std::vector<ContentEntry>& found, const StockCatalog* st, std::vector<ContentProblem>& problems,
+                  std::vector<ContentProblem>& warnings) {
+    std::set<std::string> refused;
+    for (const ContentEntry& e : found) {
+        if (std::strcmp(e.type->type, "map")) continue;
+        const std::vector<MapCharacter> chars = content_map_characters(e);
+        std::ifstream in(fs::u8path(content_map_files(e).map_path), std::ios::binary);
+        const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        MapShape shape;
+        if (!content_map_shape(b.data(), b.size(), &shape).empty()) continue;  /* check_map refused it */
+        const size_t before = problems.size();
+        const auto bad = [&](const std::string& field, const std::string& m) {
+            problems.push_back(entry_problem(e, field, m));
+        };
+        std::vector<std::string> keys;  /* each record's Digimon */
+        for (int16_t t : shape.record_types)
+            keys.push_back(t >= 0 && (size_t)t < (st ? st->digimon.size() : 0) ? "stock:digimon/" + st->digimon[(size_t)t]
+                                                                                 : "stock type " + std::to_string(t));
+        for (size_t i = 0; i < chars.size(); ++i) {
+            const std::string at = "character[" + std::to_string(i) + "]";
+            for (size_t j = 0; j < i; ++j) {
+                if (chars[j].name == chars[i].name)
+                    bad(at + ".name", quoted(chars[i].name) + " is also character[" + std::to_string(j) + "]'s name");
+                if (chars[j].record == chars[i].record)
+                    bad(at + ".record", "record " + std::to_string(chars[i].record) + " is also character[" +
+                                            std::to_string(j) + "]'s");
+            }
+            if ((size_t)chars[i].record >= keys.size())
+                bad(at + ".record", "screen.map has no record " + std::to_string(chars[i].record) + " (it has " +
+                                        std::to_string(keys.size()) +
+                                        (keys.empty() ? ")" : ", 0-" + std::to_string(keys.size() - 1) + ")"));
+            else
+                keys[(size_t)chars[i].record] = chars[i].digimon;
+        }
+        if (problems.size() == before) {
+            std::vector<std::string> species;
+            for (const std::string& k : keys)
+                if (std::find(species.begin(), species.end(), k) == species.end()) species.push_back(k);
+            std::string why;
+            std::vector<uint8_t> sec;
+            const auto value = [&](const MapCharacter& c) {  /* one number per key: only the sizes matter here */
+                return (int)(std::find(species.begin(), species.end(), c.digimon) - species.begin()) + 1000;
+            };
+            std::vector<std::string> flags;  /* one id per flag name: the IFs group by condition, so sizes depend on it */
+            const auto flag_id = [&](const std::string& n) {
+                if (std::find(flags.begin(), flags.end(), n) == flags.end()) flags.push_back(n);
+                return CALL_BAND + (int)(std::find(flags.begin(), flags.end(), n) - flags.begin());
+            };
+            const std::vector<MapPlace> recs = content_map_places(e, shape, value, flag_id, &why);
+            if (species.size() > 4)
+                bad("character", "the cast has " + std::to_string(species.size()) +
+                                     " species: at most 4 share a screen (docs/GAME.md 5.5)");
+            else if (!why.empty() || !(why = content_map_section(239, 241, 0x65A8, 0, 0, recs, &sec)).empty())
+                bad("character", why);
+            /* What can stand together: each distinct `when` condition (flag <name>, trigger <n>) is one boolean and
+             * `not` its negation; the estimate is the heaviest over every assignment (at most 2^8: 8 records). */
+            std::vector<std::string> conds(keys.size());  /* per record: "" always, else its `when` */
+            for (const MapCharacter& c : chars)
+                if ((size_t)c.record < keys.size()) conds[(size_t)c.record] = c.when;
+            const auto base = [](const std::string& w) { return w.compare(0, 4, "not ") ? w : w.substr(4); };
+            std::vector<std::string> vars;
+            for (const std::string& w : conds)
+                if (!w.empty() && std::find(vars.begin(), vars.end(), base(w)) == vars.end()) vars.push_back(base(w));
+            std::vector<uint64_t> sizes(keys.size());
+            std::vector<int> boneses(keys.size());
+            bool known = true;       /* false: a key stage 4 refuses */
+            for (size_t i = 0; i < keys.size() && known; ++i)
+                known = model_weight(keys[i], found, st, &sizes[i], &boneses[i]);
+            uint64_t heap = 0;
+            for (uint32_t mask = 0; known && mask < (1u << vars.size()); ++mask) {
+                uint64_t h = 0x4800;  /* the texture buffer loading takes (model.c:3299) */
+                std::vector<std::string> loaded;
+                for (size_t i = 0; i < keys.size(); ++i) {
+                    if (!conds[i].empty()) {
+                        const size_t v = (size_t)(std::find(vars.begin(), vars.end(), base(conds[i])) - vars.begin());
+                        if ((((mask >> v) & 1) != 0) == (conds[i] != base(conds[i]))) continue;  /* not standing */
+                    }
+                    h += (uint64_t)boneses[i] * (0x88 + 0x52);  /* per placed Digimon (model.c:2815, 2829-2830) */
+                    if (std::find(loaded.begin(), loaded.end(), keys[i]) == loaded.end()) {
+                        loaded.push_back(keys[i]);
+                        h += (sizes[i] + 2047) / 2048 * 2048;  /* each species' model in whole sectors (model.c:3409) */
+                    }
+                }
+                heap = std::max(heap, h);
+            }
+            const bool disc = st && !st->digimon_bones.empty() && st->model_extents.size() == st->models.size();
+            if (problems.size() == before && disc && known && heap > CAST_HEAP_MAX)
+                bad("character", "the cast's model heap estimate is " + std::to_string(heap) + " B: at most " +
+                                     std::to_string(CAST_HEAP_MAX) + " (docs/GAME.md 3.11)");
+            if (problems.size() == before && !disc && !chars.empty())
+                warnings.push_back(entry_problem(e, "character", "the model heap estimate needs the disc: not checked"));
+        }
+        if (problems.size() != before) refused.insert(e.key);
+    }
+    found.erase(std::remove_if(found.begin(), found.end(), [&](const ContentEntry& e) { return refused.count(e.key) > 0; }),
+                found.end());
+}
+
+/* A problem of a map folder's script.txt. */
+ContentProblem script_problem(const ContentEntry& e, const std::string& message) {
+    ContentProblem p = entry_problem(e, "", message);
+    p.path = p.path.substr(0, p.path.rfind('/') + 1) + "script.txt";
+    return p;
+}
+
+/* The names an [[effect]] list's set_var effects set, each with where it is ("<where> effect[<n>]"); a table its own
+ * check refuses names none. */
+void set_var_names(const ContentValue* list, const std::string& where,
+                   std::vector<std::pair<std::string, std::string>>* out) {
+    if (!list || !list->is_array()) return;
+    for (size_t i = 0; i < list->as_array().size(); ++i) {
+        const ContentValue& t = list->as_array()[i];
+        std::vector<std::string> bad;
+        if (!t.is_table()) continue;
+        content_effect_check(t, i, &bad);
+        if (bad.empty() && t.as_table().at("type").as_string().str == "set_var")
+            out->push_back({t.as_table().at("name").as_string().str, where + " effect[" + std::to_string(i) + "]"});
+    }
+}
+
+/* Pack flags and variables (docs/CONTENT.md, "Pack variables"), checked here so a script's `set flag` always finds a
+ * row. Rows are taken first come in play, so every pack's item set_var names (its own and its overrides', at most
+ * CONTENT_VAR_PER_PACK a pack) are counted first, whatever the load order; then, per pack in load order, the names its
+ * scripts add. A name used as a flag and as a variable refuses the folder whose script names it second, both places
+ * named. A pack whose scripts and items use more than CONTENT_VAR_PER_PACK names, or whose scripts' names would take
+ * the count past CONTENT_VAR_ROWS, has its maps refused (its items stay). Then the call table, from the scripts left in
+ * load order (a map that would take it past CALL_MAX entries is refused). uses: each compiled map's. */
+void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& admitted,
+                    const std::map<std::string, std::vector<CallUse>>& uses, std::vector<ContentProblem>& problems,
+                    std::vector<CallEntry>* calls) {
+    std::set<std::string> refused;  /* map keys */
+    std::vector<std::vector<std::pair<std::string, std::string>>> vars(admitted.size());  /* items': (name, where) */
+    size_t total = 0;
+    for (size_t pi = 0; pi < admitted.size(); ++pi) {
+        const Pack& p = *admitted[pi];
+        for (const ContentEntry& e : found)
+            if (e.pack == p.id && !std::strcmp(e.type->type, "item"))
+                set_var_names(get(e.data, "effect"), entry_problem(e, "", "").path, &vars[pi]);
+        if (const ContentValue* ov = get(p.root, "override"); ov && ov->is_table())
+            for (const auto& [key, t] : ov->as_table())
+                if (t.is_table()) set_var_names(get(t, "effect"), "pack.toml override.\"" + key + "\"", &vars[pi]);
+        std::set<std::string> distinct;
+        for (const auto& v : vars[pi]) distinct.insert(v.first);
+        total += std::min<size_t>(distinct.size(), CONTENT_VAR_PER_PACK);
+    }
+    for (size_t pi = 0; pi < admitted.size(); ++pi) {
+        const Pack& p = *admitted[pi];
+        std::map<std::string, std::pair<bool, std::string>> names;  /* name -> (a flag, where it is first named) */
+        for (const auto& [name, where] : vars[pi]) names.emplace(name, std::make_pair(false, where));
+        const size_t item_names = names.size();
+        bool scripted = false;
+        for (const ContentEntry& e : found) {
+            if (e.pack != p.id || std::strcmp(e.type->type, "map")) continue;
+            auto mine = names;
+            const std::string file = script_problem(e, "").path;
+            for (const CallUse& u : uses.at(e.key)) {  /* line 0: a [[character]]'s `when` */
+                const bool flag = u.kind == CallKind::Flag;
+                const std::string where = u.line ? file + " line " + std::to_string(u.line)
+                                                 : entry_problem(e, "", "").path + " character.when";
+                const auto [it, fresh] = mine.emplace(u.var, std::make_pair(flag, where));
+                if (fresh || it->second.first == flag) continue;
+                const std::string m = "\"" + u.var + "\" is a " + (flag ? "flag" : "variable") + " here and a " +
+                                      (flag ? "variable" : "flag") + " at " + it->second.second;
+                problems.push_back(u.line ? script_problem(e, "line " + std::to_string(u.line) + ": " + m)
+                                          : entry_problem(e, "character", m));
+                refused.insert(e.key);
+                break;
+            }
+            if (refused.count(e.key)) continue;
+            names = std::move(mine);
+            scripted = scripted || !uses.at(e.key).empty();
+        }
+        const size_t n = names.size(), more = n - item_names;  /* more: the scripts' own names */
+        std::string why;
+        if (scripted && n > CONTENT_VAR_PER_PACK)
+            why = "the pack's scripts and items use " + std::to_string(n) + " flag and variable names: a pack has at most " +
+                  std::to_string(CONTENT_VAR_PER_PACK) + ", so its maps are refused";
+        else if (scripted && total + more > CONTENT_VAR_ROWS)
+            why = "every pack's items and the scripts loaded before it use " + std::to_string(total) +
+                  " flag and variable names, and its scripts' " + std::to_string(more) + " more would make " +
+                  std::to_string(total + more) + ": at most " + std::to_string(CONTENT_VAR_ROWS) +
+                  " in all, so its maps are refused";
+        if (why.empty()) {
+            total += more;
+            continue;
+        }
+        problems.push_back({p.folder, "maps", "", why});
+        for (const ContentEntry& e : found)
+            if (e.pack == p.id && !std::strcmp(e.type->type, "map")) refused.insert(e.key);
+    }
+    std::map<std::string, int> index;  /* pack id -> 1-based load order, as the variable rows hold it */
+    for (size_t i = 0; i < admitted.size(); ++i) index[admitted[i]->id] = (int)i + 1;
+    for (const ContentEntry& e : found) {
+        if (std::strcmp(e.type->type, "map") || refused.count(e.key)) continue;
+        const size_t before = calls->size();
+        for (const CallUse& u : uses.at(e.key)) {
+            if (content_call_intern(calls, index[e.pack], u) >= 0) continue;
+            calls->resize(before);
+            const std::string m = "the packs' scripts name more than " + std::to_string(CALL_MAX) +
+                                  " flags, variable tests and variable actions, so this map is refused";
+            problems.push_back(u.line ? script_problem(e, "line " + std::to_string(u.line) + ": " + m)
+                                      : entry_problem(e, "character", m));
+            refused.insert(e.key);
+            break;
+        }
+    }
+    found.erase(std::remove_if(found.begin(), found.end(), [&](const ContentEntry& e) { return refused.count(e.key) > 0; }),
+                found.end());
+}
+
 /* Every map's script.txt compiled (content_mapscript.h), now that every folder's arrivals are known: a script that does not
  * compile refuses its folder, with the line. A pack screen's `warp` names an arrival of that screen, from any pack, and
  * so must an [[exit]] to another pack's screen. The pack keys a script names (its items and warps), compiled here with
  * placeholder values, go to stage 4 in *script_refs as references of their folder ("script.txt", key): a key that does
  * not resolve, or names a folder refused, refuses the folder there, so the game never serves a script naming one. The
- * game compiles the script again to serve it, with the values bound then. */
+ * game compiles the script again to serve it, with the values bound then. The flag and variable uses each script
+ * names go to refuse_storage, which builds *calls. */
 void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* stock, std::vector<ContentProblem>& problems,
-                        std::map<std::string, std::vector<std::pair<std::string, std::string>>>* script_refs) {
+                        std::map<std::string, std::vector<std::pair<std::string, std::string>>>* script_refs,
+                        const std::vector<Pack*>& admitted, std::vector<CallEntry>* calls) {
     std::map<std::string, std::vector<std::string>> arrivals;
     for (const ContentEntry& e : found)
         if (!std::strcmp(e.type->type, "map")) arrivals[e.key] = content_map_arrivals(e);
@@ -832,10 +1081,18 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
         if (pack(key) && named) named->push_back({"script.txt", key});
         return offline.map_row(key);
     };
+    std::map<std::string, std::vector<CallUse>> uses;  /* map key -> its script's flag and variable uses */
+    std::vector<CallUse>* used = nullptr;
+    keys.call = [&](const CallUse& u) {  /* recorded for refuse_storage; the ids come from the table it builds */
+        used->push_back(u);
+        return CALL_BAND;
+    };
+    const ContentEntry* compiling = nullptr;  /* a `fight` names its own screen's characters */
+    keys.character = [&](const std::string& name) { return content_map_character_sid(*compiling, name); };
     found.erase(std::remove_if(found.begin(), found.end(),
                                [&](const ContentEntry& e) {
                                    if (std::strcmp(e.type->type, "map")) return false;
-                                   ContentProblem p = entry_problem(e, "", "");
+                                   ContentProblem p = script_problem(e, "");
                                    const ContentValue* exits = get(e.data, "exit");
                                    for (size_t i = 0; exits && i < exits->as_array().size(); ++i) {
                                        const ContentValue& x = exits->as_array()[i];
@@ -849,7 +1106,6 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                                                         quoted(name) + " is not an arrival of " + to));
                                        return true;
                                    }
-                                   p.path = p.path.substr(0, p.path.rfind('/') + 1) + "script.txt";
                                    std::ifstream in(fs::u8path(content_map_files(e).script_path), std::ios::binary);
                                    if (!in) {
                                        p.message = "cannot be read";
@@ -860,13 +1116,21 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                                          std::istreambuf_iterator<char>());
                                    MapScriptOut compiled;
                                    named = &(*script_refs)[e.key];
+                                   used = &uses[e.key];
+                                   compiling = &e;
                                    const bool ok = content_mapscript_compile(src, "", keys, &compiled, &p.message);
                                    named = nullptr;
+                                   /* each [[character]]'s `when` flag, after the script's own (line 0) */
+                                   for (const MapCharacter& c : content_map_characters(e)) {
+                                       const size_t at = c.when.find("flag ");
+                                       if (at != std::string::npos) used->push_back({CallKind::Flag, c.when.substr(at + 5)});
+                                   }
                                    if (ok) return false;
                                    problems.push_back(p);
                                    return true;
                                }),
                 found.end());
+    refuse_storage(found, admitted, uses, problems, calls);
 }
 
 /* Stage 3 for one admitted pack: every content folder <dir>/<name>/<file>. */
@@ -1119,8 +1383,9 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
     }
 
     refuse_entrance_conflicts(found, problems);
+    refuse_casts(found, stock, problems, report->warnings);
     std::map<std::string, std::vector<std::pair<std::string, std::string>>> script_refs;  /* map key -> its script's */
-    refuse_bad_scripts(found, stock, problems, &script_refs);
+    refuse_bad_scripts(found, stock, problems, &script_refs, admitted, &out->calls);
 
     /* Stage 4, keys: a key that does not resolve refuses the folder holding it, and a refused folder's referrers are
      * checked again (a worklist over a reverse index: each reference is looked at a bounded number of times). */
@@ -1430,6 +1695,7 @@ std::string content_map_shape(const uint8_t* b, size_t n, MapShape* out) {
         const int16_t points = half(at + 0x42);
         if (points < 0 || points > 8) return "record " + std::to_string(i) + " has " + std::to_string(points) + " waypoints";
         out->record_types.push_back(half(at));
+        out->record_at.push_back(at);
         at += 84 + 6u * (uint32_t)points;
         if (at > out->collision) return "record " + std::to_string(i) + " runs into the collision block";
     }
@@ -1452,6 +1718,97 @@ std::vector<std::string> content_map_arrivals(const ContentEntry& e) {
     const ContentValue* list = get(e.data, "arrival");
     for (size_t i = 0; list && i < list->as_array().size(); ++i) names.push_back(get(list->as_array()[i], "name")->as_string().str);
     return names;
+}
+
+std::vector<MapCharacter> content_map_characters(const ContentEntry& e) {
+    std::vector<MapCharacter> out;
+    const ContentValue* list = get(e.data, "character");
+    for (size_t i = 0; list && i < list->as_array().size(); ++i) {
+        const ContentValue& t = list->as_array()[i];
+        const ContentValue *when = get(t, "when"), *talk = get(t, "autotalk");
+        out.push_back({get(t, "name")->as_string().str, (int)get(t, "record")->as_integer(),
+                       get(t, "digimon")->as_string().str, when ? when->as_string().str : "",
+                       talk ? (int)talk->as_integer() : 0});
+    }
+    return out;
+}
+
+int content_map_character_sid(const ContentEntry& e, const std::string& name) {
+    for (const MapCharacter& c : content_map_characters(e)) {
+        if (c.name != name) continue;
+        /* ponytail: reads screen.map at each call (a talk's compile); cache it if fights get many members */
+        std::ifstream in(fs::u8path(content_map_files(e).map_path), std::ios::binary);
+        const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        MapShape shape;
+        if (!content_map_shape(b.data(), b.size(), &shape).empty() || (size_t)c.record >= shape.record_at.size())
+            return -1;
+        return b[shape.record_at[(size_t)c.record] + 0x14];
+    }
+    return -1;
+}
+
+std::vector<MapPlace> content_map_places(const ContentEntry& e, const MapShape& shape,
+                                         const std::function<int(const MapCharacter&)>& value,
+                                         const std::function<int(const std::string&)>& flag_id, std::string* why) {
+    std::vector<MapPlace> recs;
+    for (int16_t t : shape.record_types) recs.push_back({t, 0, -1, 0});
+    for (const MapCharacter& c : content_map_characters(e)) {
+        if ((size_t)c.record >= recs.size()) return *why = "character " + c.name + ": no record " + std::to_string(c.record), std::vector<MapPlace>{};
+        MapPlace& p = recs[(size_t)c.record];
+        p = {value(c), c.autotalk, -1, 0};
+        if (c.when.empty()) continue;
+        const bool neg = !c.when.compare(0, 4, "not ");
+        const std::string what = c.when.substr(neg ? 4 : 0);
+        p.cond = neg ? 1 : 0;
+        if (!what.compare(0, 8, "trigger ")) {
+            p.id = (unsigned)std::atoi(what.c_str() + 8);
+        } else {
+            const int id = flag_id(what.substr(5));
+            if (id < 0) return *why = "character " + c.name + ": no call id for " + what, std::vector<MapPlace>{};
+            p.id = (unsigned)id;
+        }
+    }
+    return recs;
+}
+
+std::string content_map_section(unsigned row, unsigned sid, unsigned at, int variant, int font,
+                                const std::vector<MapPlace>& recs, std::vector<uint8_t>* out) {
+    std::vector<uint8_t> s = {0xFB, 0x00, (uint8_t)sid, (uint8_t)(sid >> 8), (uint8_t)row, (uint8_t)(row >> 8),
+                              0x1E, 0x00, 0xF5, (uint8_t)variant, 0x5D, (uint8_t)font};
+    std::vector<int> loaded;  /* LOAD_DIGIMON once per species placed always: they share a model slot */
+    for (const MapPlace& p : recs)
+        if (p.type >= 0 && p.cond < 0 && std::find(loaded.begin(), loaded.end(), p.type) == loaded.end())
+            loaded.push_back(p.type), s.push_back(0x46), s.push_back((uint8_t)p.type);
+    for (size_t i = 0; i < recs.size(); ++i)  /* SET_DIGIMON type slot autotalk (GAME.md 3.8) */
+        if (recs[i].type >= 0 && recs[i].cond < 0)
+            s.insert(s.end(), {0x47, (uint8_t)recs[i].type, (uint8_t)i, (uint8_t)recs[i].autotalk});
+    /* Then the records with a `when`, in record order: each run of consecutive records on one condition under one
+     * IF, as factory rows 241/242 (the IF jumps to an absolute offset); the species only that run places load inside. */
+    std::vector<size_t> cond;
+    for (size_t i = 0; i < recs.size(); ++i)
+        if (recs[i].type >= 0 && recs[i].cond >= 0) cond.push_back(i);
+    for (size_t k = 0; k < cond.size();) {
+        const MapPlace& head = recs[cond[k]];
+        std::vector<uint8_t> inner;
+        std::vector<int> here = loaded;
+        for (const size_t first = k; k < cond.size() && cond[k] == cond[first] + (k - first) &&
+                                     recs[cond[k]].cond == head.cond && recs[cond[k]].id == head.id; ++k) {
+            const MapPlace& p = recs[cond[k]];
+            if (std::find(here.begin(), here.end(), p.type) == here.end())
+                here.push_back(p.type), inner.insert(inner.end(), {0x46, (uint8_t)p.type});
+            inner.insert(inner.end(), {0x47, (uint8_t)p.type, (uint8_t)cond[k], (uint8_t)p.autotalk});
+        }
+        const size_t skip = at + s.size() + 12 + inner.size();
+        s.insert(s.end(), {0x19, 0x00, (uint8_t)head.cond, 0x00, (uint8_t)head.id, (uint8_t)(head.id >> 8), 0x18, 0x00,
+                           (uint8_t)skip, (uint8_t)(skip >> 8), 0x19, 0x00});
+        s.insert(s.end(), inner.begin(), inner.end());
+    }
+    s.insert(s.end(), {0xFE, 0x00});
+    if (s.size() > CONTENT_MAP_SECTION_MAX)
+        return "the screen's MAPHEAD section would be " + std::to_string(s.size()) + " bytes: at most " +
+               std::to_string(CONTENT_MAP_SECTION_MAX);
+    *out = std::move(s);
+    return "";
 }
 
 const ContentEntry* content_find(const ContentRegistry* reg, const char* key) {

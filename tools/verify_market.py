@@ -1,24 +1,28 @@
 #!/usr/bin/env python3
-"""Does the Black Market (tools/gen_market.py) load, fight and sell? Plan Tasks 1-5.
+"""Does the Black Market, the folder dw.market (tools/gen_market.py, docs/CONTENT.md "Maps") the `market` feature loads
+as a pack, load, fight and sell? Plan Tasks 1-5.
+
+Each screen plays on whichever pool row dw.content binds it to (content/content_maps.h): the GCAN07 and ROOM07 loads
+bind BMHD1 and BMBR1 (their doors), a served screen binds the screens its exits name, and a direct warp binds its target
+first (`content map bind`). Every mode reads a screen's row from `content map rows` when it needs it, never a fixed one.
 
     The fights (Task 5), on a fresh sandbox card, HP poked as verify_factory.py's fights:
     fights models_loaded: on every screen each record its row places is on the map, at home, with its model loaded
            (the free heap logged). BMHD2's first pair: confirm starts a fight of exactly the pair with Run offered; won
            (bits paid, both run off), back after walking out and in; fled (BMHD1's spawn 2, pstat 0xFA 0:
            flee_clears_predefined); lost (row 205 or 218). BMHD1's first pair, entered from the host: fled onto the host,
-           GCAN07, whose arrival leaves 0xFA alone: 0xFA reads 0 there all the same (dw_market.c clears it).
-    boss   the row sections in the DG table's tail (the buffers 0x61A8 apart, the sections at 0x65A8, row 250's
-           pointer; what proof mode checked). Into BMHD4 from BMHD3: its files and models, the heap. Confirm by
+           GCAN07, whose arrival leaves 0xFA alone: 0xFA reads 0 there all the same (dw.content clears it).
+    boss   into BMHD4 from BMHD3: its folder's files and models, the heap. Confirm by
            MetalEtemon starts a fight with him alone, Run offered, battle music font 0x21 track 0; fled (BMHD3's spawn 2,
            0xFA 0). haul_bag_full: with one free bag slot a win leaves the bag as it was, the purse up by his battle bits
            only, trigger 631 clear, and he is back on row 250 after walking out and in. The slots freed, a win: the bag
-           gains the haul, the purse the haul's bits and his, 631 set. Then row 250 places no MetalEtemon (his model
+           gains the haul, the purse the haul's bits and his, 631 set. Then BMHD4 places no MetalEtemon (his model
            unloaded) and the back room shows him without its goon.
     measure  a real fight against MetalEtemon (docs/GAME.md 7.18): the partner evolved and set to --stats, nothing poked
            but --heal. Prints MEASURE lines and judges nothing.
 
-    The service (Tasks 2 and 6; dw_market.c answers his talk), in the back room (row 251), MetalEtemon recruited
-    (trigger 631 set). A purchase: the purse and bag hold the stage's price (PRICES) and a little more; his talk names
+    The service (Tasks 2 and 6; dw.content's content/content_services.cpp answers his talk), in the back room (BMBR1,
+    `service market_evolution` in its script), MetalEtemon recruited (trigger 631 set). A purchase: the purse and bag hold the stage's price (PRICES) and a little more; his talk names
     the price (rows read back from the text buffer), Deal opens the picker (pstats 95.. against the setup's list from
     gen_market.py, the names and More read back against DIGIMON_DATA), a name, then Do it.
     market     each case from the same start (a savestate taken on arrival), --case picks one:
@@ -41,8 +45,9 @@
                  the backups are the Rookie and its stats, the bar 0; cured as partner.c:1154 does (target pstat 5,
                  partner state 13), it is that Rookie with EVL_scaleBaseStats' stats from those backups.
     item_ultimates  (stock, roster off, save-anywhere) --species 64, 65 or 63 started as natural evolution starts one,
-               a Champion aged to evoTimer 150, then a fight on BMHD2, a save, and Continue on a second launch: the
-               partner is that species, idle, and walks.
+               a Champion aged to evoTimer 150, then a fight on BMHD2, a save, and Continue on a second launch: it
+               resumes on BMHD2 where the save was made (the record's map line), the partner is that species, idle,
+               and walks.
     The Task 2 cases below buy through the same talk:
     spike                 the card's Rookie buys the first entry: the stats of EVL_applyEvolution's formula against
                           EVOLUTION_STATS_GAINS[target], HAS_USED_EVOITEM 0, control back on the row with MetalEtemon's
@@ -54,21 +59,28 @@
                           an evolution started as natural evolution starts it gets its gains too. evo-item-fix is unticked
                           (stock and --roster).
     largest_targets       the largest-MMD species of each level 2..5 the setup sells (build/tables/species.csv),
-                          each started as natural evolution starts one (dw_market.c drops a pick the partner may not
+                          each started as natural evolution starts one (the responder drops a pick the partner may not
                           buy): each scene completes and every model stays loaded; logs the heap.
     --roster also ticks the Expanded Roster. --with-factory ticks the Abandoned Factory too.
 
     The route (Task 3), on a fresh sandbox card:
-    walk   warp to the hideout's host (GCAN07) and walk through the rock fall. On each of BMHD1..BMHD4: the row is
-           CURRENT_SCREEN, the game runs on its served MAP and TFS, the tamer arrived at spawn 0; walk three floor spots,
+    walk   warp to the hideout's host (GCAN07) and walk through the rock fall. On each of BMHD1..BMHD4: its pool row
+           is CURRENT_SCREEN (bound by the door or the screen before's exit), the game runs on the folder's screen.map
+           and screen.tfs (memory and VRAM), the tamer arrived at spawn 0; walk three floor spots,
            then take the forward strip. From BMHD4 walk back through every screen to the host, landing at each previous
            screen's spawn 2 and at the host's return spawn. Then warp to the back room's host (ROOM07), walk through its
            door onto BMBR1 (the same checks) and back out to its return spawn. --wide does it at 21:9 with each screen's
            edges checked against its backdrop (Field.slivers).
     saves  Save Anywhere on: walk in and save on BMHD1, save on BMHD2..BMBR1. Each card names the host row (ROOM07 for
-           the back room), its save exit and its return spawn, and no market row. The back room's card is kept as
+           the back room), its save exit and its return spawn, and no pool row. The back room's card is kept as
            market-inside; then out into ROOM07 and a save there names no market row as the previous screen either.
-    off    the market OFF, on the stock game: Continue from market-inside lands on ROOM07 and the player walks.
+    off    the market OFF, on the stock game: Continue from market-inside lands on ROOM07 (no pool row holds a market
+           screen) and the player walks.
+    old_card  a card saved in the hideout by the old DLL package (made from the seed by its rule: GCAN07 exit 0 at the
+           rock fall's spawn) with MetalEtemon recruited (trigger 631): CONTINUE resumes there with 631 set and BMHD1
+           bound; through ROOM07's door, BMBR1 shows MetalEtemon without his goon, and his talk 6 is the service
+           (served as 252, the price named, the picker open). old_card_room: the same from a card saved in the back
+           room (ROOM07 exit 0 at the door's spawn).
     At a host the tamer stands three cells from the new strip, so the pad is calibrated there with short steps.
 
     py -3.12 tools/gen_market.py
@@ -78,7 +90,7 @@
     py -3.12 -I tools/verify_market.py market --seed <card dir> [--case C] [--port N] [--roster]
     py -3.12 -I tools/verify_market.py item_ultimates --seed <card dir> --species 64|65|63 [--port N]
     py -3.12 -I tools/verify_market.py spike --seed <card dir> [--port N] [--roster]
-    py -3.12 -I tools/verify_market.py walk|saves|off --seed <card dir> [--port N] [--wide]
+    py -3.12 -I tools/verify_market.py walk|saves|off|old_card --seed <card dir> [--port N] [--wide]
 
 The seed is any card dir whose slot 1 holds a Digimon World file. It writes build/mods/state.toml. Verdicts are
 guest-memory reads.
@@ -92,7 +104,6 @@ import shutil
 import struct
 import sys
 import time
-import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import BOX_STATES, Dead, Game, Wedge  # noqa: E402
@@ -100,18 +111,20 @@ from dwgame import kept_state  # noqa: E402
 from field_drive import (Field, IS_SCRIPT_PAUSED, PARTNER, PSTAT_BASE, ACTIVE_INSTRUCTION, TAMER, UP, RIGHT, DOWN,  # noqa: E402
                          LEFT, PREVIOUS_SCREEN, PARTNER_LIVES, MONEY)
 from gen_qol_mods import BUGFIXES  # noqa: E402  Evolution Item Fix's write, to read back
+from gen_market import FOLDER, PACK_ID  # noqa: E402
 from gen_roster_mod import ARENA, OFF_EVO_GAINS, OFF_EVO_PATHS  # noqa: E402
+from verify_evoguide import named  # noqa: E402
 
 PACKAGE, FEATURE = "dw.newmaps.market", "market"
 PKG = lambda pid, fid: '\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n[[feature]]\npackage_id = "%s"\nid = "%s"\nenabled = true\n' \
     % (pid, pid, fid)
-MAPHEAD_SCRIPT_PTR, SCRIPT_OFFSET_PTR = 0x80134FAC, 0x80134FB0   # the buffers boot read MAPHEAD and DG's table into
-TABLE_GAP = 0x61A8                                               # MAPHEAD's buffer: the table follows it
+POOL = list(range(239, 247)) + [250, 251, 252]    # the rows a pack screen binds (content/content_maps.h)
 SPIKE = ("market", "spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets")
-ROUTE = ("walk", "saves", "off", "fights", "boss", "measure", "item_ultimates")
+ROUTE = ("walk", "saves", "off", "old_card", "old_card_room", "fights", "boss", "measure", "item_ultimates")
 CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "pending_paid", "sukamon_backup")
-GAMETIME_RUNNING = 0x80134E20               # i8 IS_GAMETIME_RUNNING: 0 holds dw_market.c's hook (stopGameTime)
+GAMETIME_RUNNING = 0x80134E20               # i8 IS_GAMETIME_RUNNING: 0 holds the responder's evolve (stopGameTime)
 SEQ_FONT, SEQ_TRACK, PREDEFINED = 0x80134D96, 0x80134D98, 0x80134E84   # CURRENT_SEQ_FONT, _TRACK (i16); IS_PREDEFINED_BATTLE
+GCAN07_EXIT0 = (434, 2306)                                         # GCAN07's spawn for exit 0 (x, z) [run 2026-12-05, port 8610]
 MAP_SCRIPT_BUFFER = 0x801B9ED8              # the screen's DG script, 0x4000 B (docs/GAME.md 4.1)
 TEXT_LINES = (0x801BE174, 0x540)            # TEXTBOX_LINES_BUFFER: the boxes' rows, 64 B each
 GAINS = {"stock": 0x8012B2D0, "roster": ARENA + OFF_EVO_GAINS}     # EVOLUTION_STATS_GAINS, 14 B
@@ -131,6 +144,28 @@ SPECIES_CSV = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 
 class Stop(Exception):
     pass
+
+
+def map_rows(g):
+    """`content map rows`: {row: key, or "free" / "reserved"}."""
+    reply = named(g, "mod_cmd", name="content", args="map rows")["reply"]
+    return {int(w[1]): w[2] for w in (l.split() for l in reply.splitlines()) if len(w) >= 3 and w[0] == "row"}
+
+
+def bound(g, sc):
+    """The row screen sc (a spec screen, by its key) is on now, None when it has none. Never cached: a row the game no
+    longer holds is freed at the next map load."""
+    return next((v for v, k in map_rows(g).items() if k == sc["key"]), None)
+
+
+def bind(g, f, check, sc):
+    """Screen sc's pool row for a direct warp, bound now (`content map bind`) if it has none."""
+    if bound(g, sc) is None:
+        named(g, "mod_cmd", name="content", args="map bind " + sc["key"])
+        f.wait_for(lambda: bound(g, sc) is not None, 30)
+    v = bound(g, sc)
+    check(v in POOL and g.map_record(v)["file"] == "PK%d" % v, "%s is bound to pool row %s" % (sc["key"], v))
+    return v
 
 
 def wide(text):
@@ -297,7 +332,7 @@ class Spike:
         ok = self.until(lambda: self.rows([self.name(t) for t in self.page()] + [wide(lines["more"])]) is not None)
         page = self.page()
         self.check(ok and page and all(self.name(t) for t in page), "the picker shows %s then More (pstats 95-97 %s), "
-                   "screenshot %s" % ([self.name(t).decode("ascii", "replace") for t in page],
+                   "screenshot %s" % ([self.name(t).decode("ascii", "backslashreplace") for t in page],
                                       [self.pstat(self.spec["name_pstat"] + i) for i in range(3)],
                                       self.shot("page_%s" % "_".join(map(str, page)))))
         return page
@@ -329,7 +364,7 @@ class Spike:
         lines = self.spec["lines"]
         ok = self.until(self.box(lines["do_it"]))
         self.check(ok and self.pstat(self.spec["pick_pstat"]) == target and self.said(self.name(target)),
-                   "the confirm box names %s (pstat 98 %d)" % (self.name(target).decode("ascii", "replace"), self.pstat(self.spec["pick_pstat"])))
+                   "the confirm box names %s (pstat 98 %d)" % (self.name(target).decode("ascii", "backslashreplace"), self.pstat(self.spec["pick_pstat"])))
         self.choose(k, wait)
 
     def over(self):
@@ -404,8 +439,10 @@ class Spike:
             check(ended is not None and started - ended <= 10, "it starts %s frames after the script ended (at most 10)"
                   % (None if ended is None else started - ended))
         done = lambda: self.cur() == target and g.partner_state == 1 and g.tamer_state == 0
-        end = time.time() + 120
-        while time.time() < end and not done():
+        # game frames, not seconds: the scene is about 1,600 frames, and a slow host (CONTINUE ~130 s) runs it at a
+        # third of the speed, past a 120 s wall budget
+        end, wall = g.d.frame() + 3600, time.time() + 600
+        while g.d.frame() < end and time.time() < wall and not done():
             if evl is not None:
                 b = struct.unpack("<2I", g.d.read(EVL_SITE - 4, 8))
                 if b[0] == EVL_BRANCH:
@@ -425,7 +462,8 @@ class Spike:
               and bool(n) and n["on_map"] == 1 and n["type"] == self.boss["species"] and None not in models.values(),
               "control is back on row %d (screen %d) with every model loaded: MetalEtemon %s, models %s"
               % (self.spec["row"], f.screen(), n, models))
-        f.loaded_files(self.spec, self.assets, self.spec["name"].lower())
+        if self.assets:                                 # the back room's folder (None: verify_maps service's screen)
+            f.loaded_files(self.spec, self.assets, "screen")
         self.heap("after the evolution to %d" % target)
 
     def gains_arrived(self, target, before):
@@ -712,7 +750,7 @@ class Spike:
         mmd = {int(r["id"]): int(r["mmd_bytes"]) for r in rows}
         for level in (2, 3, 4, 5):
             t = max(self.lst(level), key=lambda s: mmd[115 if s == 114 else s])   # 114 is 115's record (roster)
-            print("LARGEST level %d: %d (%s, %d B of MMD)" % (level, t, self.name(t).decode("ascii", "replace"), mmd[115 if t == 114 else t]),
+            print("LARGEST level %d: %d (%s, %d B of MMD)" % (level, t, self.name(t).decode("ascii", "backslashreplace"), mmd[115 if t == 114 else t]),
                   flush=True)
             self.force(t)
 
@@ -720,12 +758,17 @@ class Spike:
 class Route:
     """The route's modes (plan Task 3): walk, saves, off. Steps check through `check`, which stops the mode on a FAIL."""
 
-    def __init__(self, a, g, f, check, shot, spec, out, cards, card_dir, src, inc, overlays):
+    def __init__(self, a, g, f, check, shot, spec, out, cards, card_dir, src):
         self.a, self.g, self.f, self.check, self.shot, self.spec = a, g, f, check, shot, spec
-        self.out, self.cards, self.card_dir, self.src, self.inc, self.overlays = out, cards, card_dir, src, inc, overlays
+        self.out, self.cards, self.card_dir, self.src = out, cards, card_dir, src
         self.host, self.town, self.screens = spec["host"], spec["town"], spec["screens"]
-        self.rows = {sc["row"] for sc in self.screens}
         self.vec = {}
+
+    def bound(self, sc):
+        return bound(self.g, sc)
+
+    def row(self, sc):
+        return bind(self.g, self.f, self.check, sc)
 
     def run(self):
         getattr(self, self.a.mode)()
@@ -738,14 +781,14 @@ class Route:
         ok = f.wait_for(lambda: f.screen() == row and g.tamer_state == 0, 120)
         g.advance(20)
         p = self.pos()
-        self.check(ok and p is not None and (p[0], p[2]) == (at[0], at[2]), "%s: on map %d at %s (now %s)" % (what, row, at, p))
+        self.check(ok and p is not None and (p[0], p[2]) == (at[0], at[2]), "%s: on map %s at %s (now %s)" % (what, row, at, p))
 
     def settled_on(self, row):
         f, g = self.f, self.g
         ok = f.wait_for(lambda: f.screen() == row and g.tamer_state == 0, 120)
         f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
         g.advance(120)                                 # the field menu takes input once the arrival has settled
-        self.check(ok, "on map %d, in control" % row)
+        self.check(ok, "on map %s, in control" % row)
 
     def short_calibrate(self):
         """Field.calibrate's pad -> world (dx, dz), from 9-frame steps scaled to its 21: at a host the new strip is three
@@ -760,10 +803,13 @@ class Route:
         return vec
 
     def leave(self, target, row_to, what, vec=None):
+        """Walk onto the strip at `target`, to map `row_to`: a market screen's row the screen it leaves (or the host's
+        load, for a door) bound already."""
         f, g = self.f, self.g
+        self.check(row_to is not None, "%s: the map ahead is bound before the walk" % what)
         ok = f.go(tuple(target), lambda: f.screen() == row_to or g.tamer_state == 5, vec=vec or self.vec)
         self.check(ok and f.wait_for(lambda: f.screen() == row_to and g.tamer_state == 0, 120),
-                   "%s: walked onto map %d" % (what, row_to))
+                   "%s: walked onto map %s" % (what, row_to))
 
     def through(self, who, row_to):
         """From a host's return spawn onto its new strip, the pad calibrated there with short steps."""
@@ -771,19 +817,13 @@ class Route:
         self.leave(who["strip"], row_to, "through the new way on %s" % who["file"], self.short_calibrate())
 
     def files(self, sc):
-        """The game runs on this screen's served files: the .inc rows match the package, and memory holds them."""
-        for ext in ("MAP", "TFS"):
-            name = "assets/%s.%s" % (sc["name"].lower(), ext.lower())
-            lba, size = self.inc.get((sc["name"], ext), (None, None))
-            self.check(lba is not None and self.overlays.get(name) == lba * 2048
-                       and os.path.getsize(os.path.join(self.src, name)) == size,
-                       "%s.%s is served from LBA %s, %s bytes, as the package lays it out" % (sc["name"], ext, lba, size))
-        self.f.loaded_files(sc, os.path.join(self.src, "assets"), sc["name"].lower())
+        """The game runs on this screen's folder files (screen.map, screen.tfs; the staged copy is checked equal)."""
+        self.f.loaded_files(sc, os.path.join(self.src, FOLDER, "maps", sc["name"].lower()), "screen")
 
     def screen_checks(self, sc):
         """Arrived at spawn 0: the files, the backdrop (or the 21:9 edges), the three floor spots."""
         f = self.f
-        self.arrived(sc["row"], sc["spawn"][0], "%s, walking in" % sc["name"])
+        self.arrived(self.bound(sc), sc["spawn"][0], "%s, walking in" % sc["name"])
         self.files(sc)
         if self.a.wide:
             self.g.advance(60)
@@ -793,25 +833,27 @@ class Route:
         if not self.vec:                               # one camera for all five screens
             self.vec.update(f.calibrate())
         for t in sc["walk"]:
-            self.check(f.go(tuple(t), lambda: f.near(*t), limit=60, vec=self.vec) and f.screen() == sc["row"],
+            self.check(f.go(tuple(t), lambda: f.near(*t), limit=60, vec=self.vec) and f.screen() == self.bound(sc),
                        "%s: walked to %s (at %s)" % (sc["name"], t, self.pos()))
 
     def walk(self):
         g, f, scs = self.g, self.f, self.screens
-        for sc in scs:
-            self.check(g.map_record(sc["row"])["file"] == sc["name"], "row %d holds %s" % (sc["row"], sc["name"]))
+        listed = map_rows(g)
+        self.check(sorted(listed) == POOL, "`content map rows` lists the pool %s (is %s enabled?)" % (sorted(listed), PACKAGE))
         g.warp(self.host["row"], self.host["exit"])
-        self.through(self.host, scs[0]["row"])
+        self.check(self.bound(scs[0]) in POOL, "the %s load bound %s to pool row %s (its door)"
+                   % (self.host["file"], scs[0]["key"], self.bound(scs[0])))
+        self.through(self.host, self.bound(scs[0]))
         hideout = scs[:4]
         for i, sc in enumerate(hideout):
             self.screen_checks(sc)
             if sc["strip_fwd"]:
-                self.leave(sc["strip_fwd"], hideout[i + 1]["row"], "%s, the forward strip" % sc["name"])
+                self.leave(sc["strip_fwd"], self.bound(hideout[i + 1]), "%s, the forward strip" % sc["name"])
         for i in range(len(hideout) - 1, -1, -1):      # and all the way back
             sc = hideout[i]
             at = sc["spawn"][0]
             f.go((at[0], at[2]), lambda: f.near(at[0], at[2]), limit=60, vec=self.vec)
-            row_to = hideout[i - 1]["row"] if i else self.host["row"]
+            row_to = self.bound(hideout[i - 1]) if i else self.host["row"]
             self.leave(sc["strip_back"], row_to, "%s, the strip back" % sc["name"])
             if i:
                 self.arrived(row_to, hideout[i - 1]["spawn"][2], "%s, walking back" % hideout[i - 1]["name"])
@@ -821,19 +863,20 @@ class Route:
         print("SHOT out at the host: %s" % shot_out, flush=True)
         room = scs[4]
         g.warp(self.town["row"], self.town["exit"])
-        self.through(self.town, room["row"])
+        self.check(self.bound(room) in POOL, "the %s load bound %s to pool row %s (its door)"
+                   % (self.town["file"], room["key"], self.bound(room)))
+        self.through(self.town, self.bound(room))
         self.screen_checks(room)
         self.leave(room["strip_back"], self.town["row"], "%s, the way back" % room["name"])
         self.arrived(self.town["row"], self.town["spawn"], "out at the door on %s" % self.town["file"])
         self.shot("town")
 
     def save(self, what, who, hour=12):
-        """Save Anywhere here; the card must name `who`'s row, save exit and return spawn, and no market row."""
+        """Save Anywhere here; the card must name `who`'s row, save exit and return spawn, and no pool row."""
         def judge(s0, main_state, at):
-            market = any(s0[i] in self.rows for i in (0x49A, 0x49B)) or \
-                any(s0[i] in self.rows for i in range(0x24, 0x24 + 0x190, 4))
-            self.check(main_state == 1 and s0[0x49A] == who["row"] and s0[0x49C] == who["save_exit"] and not market,
-                       "%s: card names map %d exit %d (before: map %d exit %d), no market row"
+            pool = any(s0[i] in POOL for i in (0x49A, 0x49B)) or any(s0[i] in POOL for i in range(0x24, 0x24 + 0x190, 4))
+            self.check(main_state == 1 and s0[0x49A] == who["row"] and s0[0x49C] == who["save_exit"] and not pool,
+                       "%s: card names map %d exit %d (before: map %d exit %d), no pool row"
                        % (what, s0[0x49A], s0[0x49C], s0[0x49B], s0[0x49D]))
             self.check(tuple(at) == tuple(who["spawn"][:3]), "%s: card position %s is %s's return spawn"
                        % (what, tuple(at), who["file"]))
@@ -842,20 +885,21 @@ class Route:
     def saves(self):
         g, f, scs = self.g, self.f, self.screens
         g.warp(self.host["row"], self.host["exit"])
-        self.through(self.host, scs[0]["row"])
+        self.through(self.host, self.bound(scs[0]))
         for i, sc in enumerate(scs):
             if i:
-                g.warp(sc["row"], 0)                   # the walk test covers the way through
-            self.settled_on(sc["row"])
+                g.warp(self.row(sc), 0)                # the walk test covers the way through
+            self.settled_on(self.bound(sc))
             self.save("saved inside %s" % sc["name"], self.town if i == 4 else self.host)
-            self.check(f.screen() == sc["row"], "%s: play stays on map %d after the save" % (sc["name"], sc["row"]))
+            self.check(f.screen() == self.bound(sc), "%s: play stays on map %s after the save" % (sc["name"], self.bound(sc)))
         f.keep_card("market-inside", self.cards, self.out)
-        room = scs[4]                                  # out through the door: the live previous screen is row 251
+        room = scs[4]                                  # out through the door: the live previous screen is its row
         self.vec.update(f.calibrate())
         self.leave(room["strip_back"], self.town["row"], "%s, the way back" % room["name"])
         self.settled_on(self.town["row"])
         live = g.d.read(PREVIOUS_SCREEN, 1)[0]
-        self.check(live == room["row"], "next door, the live game names the back room: previous screen %d" % live)
+        self.check(live in POOL and live == self.bound(room), "next door, the live game names the back room: previous "
+                   "screen %d" % live)
         self.save("saved out in %s" % self.town["file"], self.town)
 
     def off(self):
@@ -863,8 +907,10 @@ class Route:
         saved = json.load(open(os.path.join(self.out, "saved_pos_market-inside.json")))
         p = self.pos()
         self.shot("off")
-        self.check(g.map_record(self.screens[4]["row"])["file"] == "", "the market is off: row %d is empty"
-                   % self.screens[4]["row"])
+        listed = map_rows(g)
+        held = [k for k in listed.values() if k.startswith(PACK_ID + ":")]
+        self.check(sorted(listed) == POOL and not held, "the market is off: `content map rows` lists the pool %s and no "
+                   "row holds a market screen (%s)" % (sorted(listed), held))
         self.check(f.screen() == self.town["row"], "Continue lands on the stock map %d" % self.town["row"])
         self.check(p is not None and abs(p[0] - saved[0]) < 60 and abs(p[2] - saved[2]) < 60,
                    "at the saved position %s (now %s)" % (saved, p))
@@ -875,8 +921,56 @@ class Route:
         self.check(f.screen() == self.town["row"] and f.gstate() == 0 and q is not None and (q[0], q[2]) != (p[0], p[2]),
                    "the player walks, on the stock map (now %s)" % (q,))
         f0 = g.d.frame()
-        time.sleep(2)
-        self.check(g.d.frame() > f0 + 60, "game running")
+        time.sleep(5)                                  # a liveness check: a slow host runs well under 60 fps
+        f1 = g.d.frame()
+        self.check(f1 > f0 + 60, "game running (%d frames in 5 s, game state %d, tamer state %d)"
+                   % (f1 - f0, f.gstate(), g.tamer_state))
+
+    def old_card(self):
+        """A card the old package wrote, MetalEtemon recruited (631 set). old_card: saved in the hideout, so it names
+        GCAN07 exit 0 at the rock fall's spawn; CONTINUE resumes there, the GCAN07 load bound BMHD1. old_card_room: saved
+        in the back room, ROOM07 exit 0 at the door's spawn. Either way the back room shows MetalEtemon without his goon,
+        and his talk 6 is the service: served as script 252, the responder names the price and the picker opens."""
+        f, g, room, trig = self.f, self.g, self.screens[4], self.spec["haul"]["trigger"]
+        at = self.town if self.a.mode == "old_card_room" else self.host
+        self.settled_on(at["row"])
+        p = self.pos()
+        self.check(p is not None and abs(p[0] - at["spawn"][0]) <= 100 and abs(p[2] - at["spawn"][2]) <= 100,
+                   "CONTINUE put the tamer on map %d at the save's spawn %s (%s)" % (at["row"], at["spawn"], p))
+        self.check(f.trigger(trig), "the card's trigger %d carried over" % trig)
+        if at is self.host:
+            self.check(self.bound(self.screens[0]) in POOL, "the GCAN07 load bound %s to pool row %s (its rock fall)"
+                       % (self.screens[0]["key"], self.bound(self.screens[0])))
+            g.warp(self.town["row"], self.town["exit"])
+            self.through(self.town, self.bound(room))
+        else:
+            self.check(self.bound(room) in POOL, "the %s load bound %s to pool row %s (its door)"
+                       % (self.town["file"], room["key"], self.bound(room)))
+            self.leave(self.town["strip"], self.bound(room), "through the door on %s" % self.town["file"],
+                       self.short_calibrate())
+        self.arrived(self.bound(room), room["spawn"][0], "%s, walking in" % room["name"])
+        self.settled_on(self.bound(room))
+        self.shot("bmbr1")
+        self.models_loaded(4)
+        boss = [r for r in room["cast"] if r["role"] == "boss"]
+        self.check([m["species"] for m in self.placed(4)] == [r["species"] for r in boss],
+                   "the back room shows MetalEtemon alone: %s" % [m["species"] for m in self.placed(4)])
+        folder = os.path.join(self.src, FOLDER, "maps", room["name"].lower())
+        s = Spike(self.a, g, f, self.check, self.shot, dict(self.spec, row=self.bound(room), name=room["name"],
+                                                             cast=boss), lambda when: None, f.calibrate(), folder)
+        level = s.level(s.cur())
+        self.check(1 <= level <= 4, "the card's partner (%d) can buy: level %d" % (s.cur(), level))
+        served = lambda: {c["name"]: c["count"] for c in g.d.cmd("mod_counters")["counters"]}.get(  # noqa: E731
+            "content.serve.service", 0)
+        n = served()
+        s.stock_up(level)
+        page = s.to_picker(level)                      # the responder answered the open, the price, Deal: the picker
+        self.check(served() > n and page, "his talk 6 is the service: content.serve.service %d -> %d, the picker shows %s"
+                   % (n, served(), page))
+        g.route("4:triangle,20:none")
+        self.check(s.over(), "Triangle leaves the picker and ends the talk, play in control")
+
+    old_card_room = old_card
 
     # ---- the fights (Task 5)
     def placed(self, i):
@@ -912,13 +1006,13 @@ class Route:
         g, scs = self.g, self.screens
         if i == 0:
             g.warp(self.host["row"], self.host["exit"])
-            self.through(self.host, scs[0]["row"])
+            self.through(self.host, self.bound(scs[0]))
         else:
-            g.warp(scs[i - 1]["row"], 2)
-            self.settled_on(scs[i - 1]["row"])
-            self.leave(scs[i - 1]["strip_fwd"], scs[i]["row"], "%s, the forward strip" % scs[i - 1]["name"])
-        self.arrived(scs[i]["row"], scs[i]["spawn"][0], "%s, walking in" % scs[i]["name"])
-        self.settled_on(scs[i]["row"])
+            g.warp(self.row(scs[i - 1]), 2)
+            self.settled_on(self.bound(scs[i - 1]))
+            self.leave(scs[i - 1]["strip_fwd"], self.bound(scs[i]), "%s, the forward strip" % scs[i - 1]["name"])
+        self.arrived(self.bound(scs[i]), scs[i]["spawn"][0], "%s, walking in" % scs[i]["name"])
+        self.settled_on(self.bound(scs[i]))
 
     def talk(self, i, r):
         """Up to fighter r from below and confirm (Field.talk: standing there starts nothing, Run is offered): the fight
@@ -935,21 +1029,21 @@ class Route:
     def back_at(self, i, what):
         """A flee from screen i lands where the tamer came from (the screen before's spawn 2, the host's return spawn
         for BMHD1), with the predefined fight cleared."""
-        row, at = (self.host["row"], self.host["spawn"]) if i == 0 else (self.screens[i - 1]["row"], self.screens[i - 1]["spawn"][2])
+        row, at = (self.host["row"], self.host["spawn"]) if i == 0 else (self.bound(self.screens[i - 1]), self.screens[i - 1]["spawn"][2])
         self.f.flee(row, (at[0], at[2]))
-        self.check(self.f.pstat(0xFA) == 0, "flee_clears_predefined: %s, pstat 0xFA reads %d on map %d"
+        self.check(self.f.pstat(0xFA) == 0, "flee_clears_predefined: %s, pstat 0xFA reads %d on map %s"
                    % (what, self.f.pstat(0xFA), row))
         self.settled_on(row)
 
     def lose(self, i):
         self.g.d.write_bytes(bytes([3]), PARTNER_LIVES)    # a loss costs a life; the last one would end in death
-        self.f.lose(self.screens[i]["row"])
+        self.f.lose(self.bound(self.screens[i]))
 
     def fights(self):
         g, f, scs = self.g, self.f, self.screens
         for i, sc in enumerate(scs):
-            g.warp(sc["row"], 0)
-            self.settled_on(sc["row"])
+            g.warp(self.row(sc), 0)
+            self.settled_on(self.bound(sc))
             if not self.vec:
                 self.vec.update(f.calibrate())
             self.models_loaded(i)
@@ -957,20 +1051,20 @@ class Route:
         self.check(len(pair) == 2, "BMHD2 has a regular pair: %s" % [r["slot"] for r in pair])
         self.come_in(1)
         self.talk(1, pair[0])
-        f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), scs[1]["row"])
-        self.leave(scs[1]["strip_back"], scs[0]["row"], "BMHD2, the strip back")
-        self.arrived(scs[0]["row"], scs[0]["spawn"][2], "BMHD1, walking back")
-        self.settled_on(scs[0]["row"])
-        self.leave(scs[0]["strip_fwd"], scs[1]["row"], "BMHD1, the forward strip")
-        self.settled_on(scs[1]["row"])
+        f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), self.bound(scs[1]))
+        self.leave(scs[1]["strip_back"], self.bound(scs[0]), "BMHD2, the strip back")
+        self.arrived(self.bound(scs[0]), scs[0]["spawn"][2], "BMHD1, walking back")
+        self.settled_on(self.bound(scs[0]))
+        self.leave(scs[0]["strip_fwd"], self.bound(scs[1]), "BMHD1, the forward strip")
+        self.settled_on(self.bound(scs[1]))
         for m in pair:
             n = f.npc(m["slot"])
             self.check(bool(n) and n["on_map"] == 1 and n["hp"] == m["hp"], "BMHD2: the pair is back after walking out "
                        "and in (slot %d: %s)" % (m["slot"], n))
         self.talk(1, pair[0])
         self.back_at(1, "BMHD2's pair")
-        self.leave(scs[0]["strip_fwd"], scs[1]["row"], "BMHD1, back to BMHD2")
-        self.settled_on(scs[1]["row"])
+        self.leave(scs[0]["strip_fwd"], self.bound(scs[1]), "BMHD1, back to BMHD2")
+        self.settled_on(self.bound(scs[1]))
         self.talk(1, pair[0])
         self.lose(1)
         self.come_in(0)                                # BMHD1's flee goes back to the stock host
@@ -979,20 +1073,10 @@ class Route:
 
     def boss(self):
         g, f, scs, spec = self.g, self.f, self.screens, self.spec
-        # what proof mode checked: where boot put MAPHEAD and DG's table, and what the table's tail holds
-        mh, tab = struct.unpack("<2I", g.d.read(MAPHEAD_SCRIPT_PTR, 8))
-        self.check(tab - mh == TABLE_GAP, "SCRIPT_OFFSET_TABLE (%#x) sits right after MAPHEAD's buffer (%#x)" % (tab, mh))
-        want = bytes.fromhex(spec["sections"])
-        self.check(g.d.read(mh + spec["section_base"], len(want)) == want,
-                   "the table's tail holds the row sections at MAPHEAD offset %#x" % spec["section_base"])
-        ptrs = g.d.read(mh + 2, 0x464)
-        at = next(struct.unpack_from("<H", ptrs, p + 2)[0] for p in range(0, len(ptrs), 4)
-                  if struct.unpack_from("<H", ptrs, p)[0] == spec["row"])
-        self.check(at == spec["section_at"], "row %d's MAPHEAD pointer names %#x (%#x)" % (spec["row"], spec["section_at"], at))
-        haul, sc = spec.get("haul", dict(items=[], trigger=631)), scs[3]
-        r = next(m for m in sc.get("cast", spec["cast"]) if m["role"] == "boss")
-        g.warp(scs[0]["row"], 0)
-        self.settled_on(scs[0]["row"])
+        haul, sc = spec["haul"], scs[3]
+        r = next(m for m in sc["cast"] if m["role"] == "boss")
+        g.warp(self.row(scs[0]), 0)
+        self.settled_on(self.bound(scs[0]))
         self.vec.update(f.calibrate())
         self.come_in(3)
         self.files(sc)
@@ -1008,8 +1092,28 @@ class Route:
         self.check((h(SEQ_FONT), h(SEQ_TRACK)) == (0x21, 0) and g.d.read(PREDEFINED, 1)[0] == 1,
                    "the boss fight is predefined and plays battle font 0x21 track 0 (stock's scripted-fight track)")
         self.back_at(3, "MetalEtemon")
-        self.leave(scs[2]["strip_fwd"], sc["row"], "BMHD3, back to BMHD4")
-        self.settled_on(sc["row"])
+        # into BMHD4 straight from the host, so his fled fight lands on stock GCAN07, whose arrival leaves 0xFA alone:
+        # dw.content's generic stale-0xFA clear (no script running, on the field) clears it there
+        stale = lambda: next((c.get("count", 0) for c in g.d.cmd("mod_counters").get("counters", [])
+                              if c.get("name") == "content.map.stale_fa_cleared"), 0)
+        g.warp(self.host["row"], self.host["exit"])
+        self.settled_on(self.host["row"])
+        g.warp(self.row(sc), 0)
+        self.settled_on(self.bound(sc))
+        self.check(g.d.read(PREVIOUS_SCREEN, 1)[0] == self.host["row"], "on BMHD4 straight from %s (the screen before "
+                   "%d)" % (self.host["file"], g.d.read(PREVIOUS_SCREEN, 1)[0]))
+        n0 = stale()
+        self.talk(3, r)
+        # the flee lands on GCAN07's spawn for the exit the warp in used (0), not on the hideout's return spawn
+        self.f.flee(self.host["row"], GCAN07_EXIT0)
+        self.check(self.f.pstat(0xFA) == 0, "flee_clears_predefined: MetalEtemon, onto %s, pstat 0xFA reads %d"
+                   % (self.host["file"], self.f.pstat(0xFA)))
+        self.settled_on(self.host["row"])
+        self.check(stale() > n0, "the generic clear did it: content.map.stale_fa_cleared %d -> %d" % (n0, stale()))
+        g.warp(self.row(scs[2]), 2)
+        self.settled_on(self.bound(scs[2]))
+        self.leave(scs[2]["strip_fwd"], self.bound(sc), "BMHD3, back to BMHD4")
+        self.settled_on(self.bound(sc))
         self.check(bool(haul["items"]), "spec.json names the haul: %s" % haul)
         items = {t for t, _ in haul["items"]}
         fillers = [(t, 1) for t in range(128) if t not in items][:size - len(items) + 1]
@@ -1021,7 +1125,7 @@ class Route:
             f.set_bag(bag)
             before = f.bag()
             self.talk(3, r)
-            f.win_group([r["slot"]], paid, sc["row"])
+            f.win_group([r["slot"]], paid, self.bound(sc))
             return before, f.bag()
 
         before, after = win(fillers, r["bits"])             # a slot short: the last give fails, his battle bits only
@@ -1029,13 +1133,13 @@ class Route:
                    "leaves the bag as it was (%s) and trigger %d clear" % (size - len(fillers), len(items),
                                                                           "same" if after == before else counts(after),
                                                                           haul["trigger"]))
-        self.leave(sc["strip_back"], scs[2]["row"], "BMHD4, the strip back")
-        self.settled_on(scs[2]["row"])
-        self.leave(scs[2]["strip_fwd"], sc["row"], "BMHD3, the forward strip")
-        self.settled_on(sc["row"])
+        self.leave(sc["strip_back"], self.bound(scs[2]), "BMHD4, the strip back")
+        self.settled_on(self.bound(scs[2]))
+        self.leave(scs[2]["strip_fwd"], self.bound(sc), "BMHD3, the forward strip")
+        self.settled_on(self.bound(sc))
         n = f.npc(r["slot"])
         self.check(bool(n) and n["on_map"] == 1 and n["type"] == r["species"], "haul_bag_full: MetalEtemon is back on "
-                   "row %d after walking out and in (%s)" % (sc["row"], n))
+                   "row %s after walking out and in (%s)" % (self.bound(sc), n))
         before, after = win(fillers[:-1], r["bits"] + haul["bits"])
         want = dict(counts(before))
         for t, k in haul["items"]:
@@ -1044,17 +1148,17 @@ class Route:
                    "(now %s), trigger %d set" % (haul["items"], counts(after), haul["trigger"]))
         self.check(wide(haul["exit"]) in g.d.read(MAP_SCRIPT_BUFFER, 0x4000), "his exit line %r is in the script BMHD4 "
                    "ran" % haul["exit"])
-        self.leave(sc["strip_back"], scs[2]["row"], "BMHD4, the strip back")
-        self.settled_on(scs[2]["row"])
-        self.leave(scs[2]["strip_fwd"], sc["row"], "BMHD3, the forward strip")
-        self.settled_on(sc["row"])
+        self.leave(sc["strip_back"], self.bound(scs[2]), "BMHD4, the strip back")
+        self.settled_on(self.bound(scs[2]))
+        self.leave(scs[2]["strip_fwd"], self.bound(sc), "BMHD3, the forward strip")
+        self.settled_on(self.bound(sc))
         self.models_loaded(3)                              # 631 set: no MetalEtemon, his model not loaded
         self.shot("recruited_bmhd4")
         room = scs[4]
         g.warp(self.town["row"], self.town["exit"])
-        self.through(self.town, room["row"])
-        self.arrived(room["row"], room["spawn"][0], "%s, walking in" % room["name"])
-        self.settled_on(room["row"])
+        self.through(self.town, self.bound(room))
+        self.arrived(self.bound(room), room["spawn"][0], "%s, walking in" % room["name"])
+        self.settled_on(self.bound(room))
         self.models_loaded(4)
         self.check([m["species"] for m in self.placed(4)] == [r["species"]], "the back room shows MetalEtemon alone: %s"
                    % [m["species"] for m in self.placed(4)])
@@ -1099,13 +1203,14 @@ class Route:
             now = f.i32(PARTNER)
             check(now == t, "a %d at evoTimer 150 stays itself (now %d, level %d)" % (t, now, lv(now)))
         sc = self.screens[1]
-        g.warp(sc["row"], 0)
-        self.settled_on(sc["row"])
+        g.warp(self.row(sc), 0)
+        self.settled_on(self.bound(sc))
         self.vec.update(f.calibrate())
         pair = [r for r in self.placed(1) if r["role"] == "regular" and r["group"] == 1]
         self.talk(1, pair[0])
-        f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), sc["row"])
-        self.settled_on(sc["row"])
+        f.win_group([m["slot"] for m in pair], sum(m["bits"] for m in pair), self.bound(sc))
+        self.settled_on(self.bound(sc))
+        at = self.pos()
         check(f.i32(PARTNER) == t, "after the fight the partner is %d (%d)" % (t, f.i32(PARTNER)))
         wake = struct.unpack("<h", g.d.read(PARA + 8, 2))[0]     # PARTNER_PARA.wakeupHour: noon can be its bedtime
         self.save("saved on %s with %d" % (sc["name"], t), self.host, hour=(wake + 1) % 24)
@@ -1122,17 +1227,21 @@ class Route:
             f = self.f = Field(g, check, self.shot)
             f.enter()
             g.settle(timeout_frames=1800)
-            self.settled_on(self.host["row"])
-            vec = self.short_calibrate()
+            v = self.bound(sc)                          # the record's map line: back on BMHD2, where the save was made
+            check(v in POOL, "Continue bound %s to pool row %s" % (sc["key"], v))
+            self.settled_on(v)
             p = self.pos()
-            f.walk(min(vec, key=lambda d: vec[d][0]), 1.0)     # west, away from the rock fall
-            q = self.pos()
+            check(p is not None and abs(p[0] - at[0]) <= 100 and abs(p[2] - at[2]) <= 100,
+                  "Continue resumes on %s where the save was made (%s, now %s)" % (sc["name"], at, p))
+            vec = f.calibrate()                         # walks the four ways
             f0 = g.d.frame()
-            time.sleep(2)
+            time.sleep(5)                               # a liveness check: a slow host runs well under 60 fps
             self.shot("continue_%d" % t)
-            check(f.i32(PARTNER) == t and g.partner_state in (1, 11) and f.screen() == self.host["row"] and q != p
-                  and g.d.frame() > f0 + 60, "Continue: the partner is %d (%d, state %d: 1 normal, 11 idle) on map %d, the tamer walks "
-                  "(%s -> %s), the game runs" % (t, f.i32(PARTNER), g.partner_state, f.screen(), p, q))
+            check(f.i32(PARTNER) == t and g.partner_state in (1, 11) and f.screen() == v
+                  and any(dx or dz for dx, dz in vec.values())
+                  and g.d.frame() > f0 + 60, "Continue: the partner is %d (%d, state %d: 1 normal, 11 idle) on map %d, the "
+                  "tamer walks (calibrate's steps %s), the game runs" % (t, f.i32(PARTNER), g.partner_state, f.screen(),
+                                                                         sorted(vec.values())))
         finally:
             g.shutdown()
 
@@ -1141,8 +1250,8 @@ class Route:
         r = next(m for m in sc["cast"] if m["role"] == "boss")
 
         def enter():
-            self.g.warp(sc["row"], 0)
-            self.settled_on(sc["row"])
+            self.g.warp(self.row(sc), 0)
+            self.settled_on(self.bound(sc))
             self.vec.update(self.f.calibrate())
             x, z = r["at"]
             self.f.talk(self.vec, (x, 0, z), (x, z - 700))
@@ -1195,7 +1304,8 @@ def _run(a):
 
     try:
         check(os.path.exists(os.path.join(pkg, "manifest.toml")), "the market package is staged in %s" % pkg)
-        staged = ["manifest.toml"] + [os.path.join("assets", n) for n in os.listdir(os.path.join(src, "assets"))]
+        staged = ["manifest.toml"] + [os.path.relpath(os.path.join(d, n), src) for d, _, ns in
+                                      os.walk(os.path.join(src, FOLDER)) for n in ns]
         stale = [n for n in staged if not os.path.exists(os.path.join(pkg, n))
                  or open(os.path.join(src, n), "rb").read() != open(os.path.join(pkg, n), "rb").read()]
         check(not stale, "the staged package is what gen_market.py wrote (stale: %s)" % stale)
@@ -1204,12 +1314,16 @@ def _run(a):
             check(all(k in spec for k in ("host", "town", "screens")), "spec.json has the route (host, town, screens)")
     except Stop:
         return result()
-    inc = {(n, ext): (int(lba), int(size)) for n, ext, lba, size in
-           re.findall(r'\{"(\w+)\.(MAP|TFS)", (\d+), (\d+)\}', open(os.path.join(root, "dw_market_files.inc")).read())}
-    overlays = {o["file"]: o["offset"] for o in tomllib.load(open(os.path.join(src, "manifest.toml"), "rb"))["overlay"]}
     shutil.rmtree(cards, ignore_errors=True)
     if a.mode == "off":                                # a copy of the card the back room's save left
         shutil.copytree(os.path.join(out, "cards_market-inside"), cards)
+    elif a.mode in ("old_card", "old_card_room"):      # the old package's save, MetalEtemon recruited
+        from verify_maps import old_dll_card
+        where, trig = spec["town" if a.mode == "old_card_room" else "host"], spec["haul"]["trigger"]
+        at = tuple(where["spawn"][:3]) + ((3072,) if a.mode == "old_card_room" else (1024,))  # the [save] spawns' facing
+        tiles = old_dll_card(a.seed, cards, where["row"], at, triggers=(trig,))
+        print("MEASURE the old card: map %d exit 0 at %s, tiles %s, trigger %d set" % (where["row"], at[:3], tiles, trig),
+              flush=True)
     else:
         os.makedirs(card_dir)
         for name in ("card1.mcd", "card2.mcd"):
@@ -1247,29 +1361,29 @@ def _run(a):
         f.enter()
         g.settle(timeout_frames=1800)
         if a.mode in ROUTE:
-            Route(a, g, f, check, shot, spec, out, cards, card_dir, src, inc, overlays).run()
+            Route(a, g, f, check, shot, spec, out, cards, card_dir, src).run()
             raise Stop("done")
         # the spike: in the back room with MetalEtemon recruited, his talk the spike talk
         f.set_trigger(spec["haul"]["trigger"])
         boss = next(r for r in room["cast"] if r["when"] == [spec["haul"]["trigger"], True])
-        check(g.map_record(room["row"])["file"] == room["name"], "row %d holds %s (is %s enabled?)"
-              % (room["row"], room["name"], PACKAGE))
+        v = bind(g, f, check, room)                    # is the market enabled? its screens bind only if it loaded
         try:
-            g.warp(room["row"], 0)
+            g.warp(v, 0)
         except (Dead, Wedge) as e:
-            check(False, "the warp to row %d completed (%s)" % (room["row"], e))
-        check(f.wait_for(lambda: f.screen() == room["row"] and g.tamer_state == 0, 120), "on row %d (CURRENT_SCREEN %d)"
-              % (room["row"], f.screen()))
+            check(False, "the warp to row %d completed (%s)" % (v, e))
+        check(f.wait_for(lambda: f.screen() == v and g.tamer_state == 0, 120), "on row %d (CURRENT_SCREEN %d)"
+              % (v, f.screen()))
         f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
         g.advance(120)
         shot("arrived")
-        f.loaded_files(room, os.path.join(src, "assets"), room["name"].lower())
+        folder = os.path.join(src, FOLDER, "maps", room["name"].lower())
+        f.loaded_files(room, folder, "screen")
         n = f.npc(boss["slot"])
         check(bool(n) and n["on_map"] == 1 and n["type"] == boss["species"] and f.model(boss["species"]) is not None,
               "slot %d, MetalEtemon: placed %s, model k %s" % (boss["slot"], n, f.model(boss["species"])))
-        heap("on row %d, MetalEtemon recruited" % room["row"])
-        sspec = dict(spec, row=room["row"], name=room["name"], cast=[boss], **({"fg": room["fg"]} if "fg" in room else {}))
-        Spike(a, g, f, check, shot, sspec, heap, f.calibrate(), os.path.join(src, "assets")).run()
+        heap("on row %d, MetalEtemon recruited" % v)
+        sspec = dict(spec, row=v, name=room["name"], cast=[boss], **({"fg": room["fg"]} if "fg" in room else {}))
+        Spike(a, g, f, check, shot, sspec, heap, f.calibrate(), folder).run()
     except Stop:
         pass
     except (Dead, Wedge, AssertionError, RuntimeError) as e:

@@ -87,13 +87,15 @@ TINY = {"screen.map": tiny_map(), "screen.tfs": tiny_tfs()}
 
 
 def committed_packs(tmp):
-    """A copy of the repo's packs/ in tmp/packs. packs/dw.test/maps/screen commits only map.toml and script.txt (game
+    """A copy of the repo's packs/ in tmp/packs. packs/dw.test/maps/<screen> commits only map.toml and script.txt (game
     data never goes under packs), so the copy gets the stand-ins tiny_map and tiny_tfs beside them."""
     dest = os.path.join(tmp, "packs")
     shutil.copytree(os.path.join(ROOT, "packs"), dest)
-    for name, b in TINY.items():
-        with open(os.path.join(dest, "dw.test", "maps", "screen", name), "wb") as f:
-            f.write(b)
+    maps = os.path.join(dest, "dw.test", "maps")
+    for screen in os.listdir(maps):
+        for name, b in TINY.items():
+            with open(os.path.join(maps, screen, name), "wb") as f:
+                f.write(b)
     return dest
 
 
@@ -1523,6 +1525,7 @@ class FileModel(unittest.TestCase):
         sys.dont_write_bytecode = True  # dw_tables is imported from tools/: leave no __pycache__
         from dw_tables import Disc
         d = Disc(DISC)
+        self.addCleanup(d.f.close)
         skel_ptrs, names_at, data_at = 0x8011CE60, 0x8011D19C, 0x8012CEB4  # DIGIMON_SKELETONS, MMD names, DIGIMON_DATA
         first = {}
         for t in range(180):
@@ -3183,18 +3186,6 @@ class Maps(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out[-1], "z/maps/c/map.toml:exit[0].to: unknown key 'y:map/b'")
 
-    def test_shipped_package_spots_are_refused(self):
-        for host, slot in (("GIAS09", 1), ("GCAN07", 2), ("ROOM07", 1)):
-            text = self.GOOD.replace(self.DOOR, 'host = "stock:map/%s"\nslot = %d\n' % (host, slot))
-            code, out, _ = self.one(text)
-            self.assertEqual(code, 1, host)
-            self.assertEqual(len(out), 1, out)
-            self.assertTrue(out[0].startswith(self.W + "entrance[0]: slot %d of stock:map/%s is where the " % (slot, host)), out)
-            self.assertTrue(out[0].endswith(" package adds its door"), out)
-        for host, slot in (("GIAS09", 2), ("GCAN07", 1), ("ROOM07", 2)):  # the same hosts, other slots
-            text = self.GOOD.replace(self.DOOR, 'host = "stock:map/%s"\nslot = %d\n' % (host, slot))
-            self.assertEqual(self.one(text)[:2], (0, []), host)
-
     def test_map_content_is_not_overridden(self):
         code, out, _ = self.check({"x": {"a": self.GOOD}}, pack_extra='[override."x:map/a"]\nname = "Other"\n')
         self.assertEqual((code, out), (1, ['x/pack.toml:override."x:map/a": map content cannot be overridden yet']))
@@ -3399,8 +3390,860 @@ class MapScript(unittest.TestCase):
             self.assertEqual((code, out), (1, ["script.txt:2: unknown map key stock:map/NOPE"]))
 
     def test_the_committed_test_screen_script_compiles(self):
-        code, out, _ = run(CHECK, "script", os.path.join(ROOT, "packs", "dw.test", "maps", "screen"))
+        for screen in ("screen", "flags"):
+            code, out, _ = run(CHECK, "script", os.path.join(ROOT, "packs", "dw.test", "maps", screen))
+            self.assertEqual(code, 0, out)
+
+
+class MapScriptFlags(unittest.TestCase):
+    """Pack flags, pack variables and branches in map scripts (docs/CONTENT.md, "Map scripts"): ids from the call
+    table the registry builds at load (0x8000 up, in pack load order, then folder, then source order), stock triggers
+    by number, if/else/endif, and the load-time refusals (a name used as a flag and a variable, the storage caps)."""
+    BAND = 0x8000
+
+    @staticmethod
+    def ops(b):
+        """The script's first body as (offset, text, targets) per op, decoded straight through (tools/dis_script.py)."""
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import dis_script as D
+        p, out = struct.unpack_from("<H", b, 0)[0], []
+        while p < len(b):
+            text, nxt, targets = D.decode(b, p)
+            out.append((p, text, targets))
+            p = nxt if nxt is not None else p + (4 if b[p] == 0x16 else 2)   # past a JUMP_TO or an END_SECTION
+        return out
+
+    def compile(self, text, folder=None, packs=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = folder or tmp
+            if text is not None:
+                with open(os.path.join(folder, "script.txt"), "w", newline="\n") as f:
+                    f.write(text)
+            return run(CHECK, "script", folder, *(["--packs", packs] if packs else []))
+
+    def bytes_of(self, text, **kw):
+        code, out, err = self.compile(text, **kw)
+        self.assertEqual(code, 0, out + [err])
+        return bytes.fromhex(out[0])
+
+    @staticmethod
+    def packs(tmp, maps, items=None):
+        """A packs folder: maps {pack: {folder: script}} (map.toml: the dw.test screen with no door), items {pack:
+        [set_var names, one item each]}. Returns its path."""
+        root = os.path.join(tmp, "packs")
+        good = Maps.GOOD[:Maps.GOOD.index("# A door added")] + Maps.GOOD[Maps.GOOD.index("# A card"):]
+        for pid in set(maps) | set(items or {}):
+            os.makedirs(os.path.join(root, pid), exist_ok=True)
+            with open(os.path.join(root, pid, "pack.toml"), "w", newline="\n") as f:
+                f.write(pack_toml(pid))
+            for name, script in maps.get(pid, {}).items():
+                d = os.path.join(root, pid, "maps", name)
+                os.makedirs(d)
+                for n, b in dict(TINY, **{"map.toml": good.encode(), "script.txt": script.encode()}).items():
+                    with open(os.path.join(d, n), "wb") as f:
+                        f.write(b)
+            for i, var in enumerate((items or {}).get(pid, [])):
+                d = os.path.join(root, pid, "items", "i%d" % i)
+                os.makedirs(d)
+                with open(os.path.join(d, "item.toml"), "w", newline="\n") as f:
+                    f.write(Items.item(use='"field"') + '[[effect]]\ntype = "set_var"\nname = "%s"\nadd = 1\n' % var)
+                with open(os.path.join(d, "icon.tim"), "wb") as f:
+                    f.write(icon_tim())
+        return root
+
+    FLAG_SCRIPT = ('section talk 5\nset flag gate\nif flag gate\nsay "A"\nelse\nsay "B"\nendif\nend\n')
+
+    def test_set_and_test_a_flag(self):
+        b = self.bytes_of(self.FLAG_SCRIPT)
+        ops = self.ops(b)
+        (_, set_, _), (_, if_, (to_b,)), (_, say_a, _), _, (_, jump, (to_end,)), (at_b, say_b, _), _, \
+            (at_end, end, _) = ops
+        flag = int(re.fullmatch(r"SET_TRIGGER (\d+)", set_).group(1))
+        self.assertGreaterEqual(flag, self.BAND)
+        self.assertEqual(b[ops[0][0]:ops[0][0] + 4], b"\x1c\x00" + struct.pack("<H", flag))
+        self.assertEqual(if_, "IF trigger %d set else->%04x" % (flag, to_b))
+        self.assertEqual((say_a, say_b), ("SET_DIALOG_OWNER 5", "SET_DIALOG_OWNER 5"))
+        self.assertEqual((to_b, jump), (at_b, "JUMP_TO ->%04x" % at_end))   # else: the "B" box; then: past endif
+        self.assertEqual(b[at_b + 2:at_b + 6], bytes.fromhex("1a00 8261"))   # 1A 00 'B'
+        self.assertEqual((to_end, end), (at_end, "END_SECTION"))
+
+    def test_ids_are_stable(self):
+        """The same script compiles to the same ids twice, and after a pack later in load order adds its own."""
+        script = ('section talk 5\nset var coins 2\nif var coins >= 3\nsay "A"\nendif\nset flag gate\nend\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, {"a": {"m": 'section talk 6\nset flag first\nend\n', "n": script}})
+            folder = os.path.join(packs, "a", "maps", "n")
+            one, two = (self.bytes_of(None, folder=folder, packs=packs) for _ in range(2))
+            self.packs(tmp, {"z": {"m": 'section talk 5\nset flag zed\nadd var coins 1\nend\n'}})
+            three = self.bytes_of(None, folder=folder, packs=packs)
+        self.assertEqual(one, two)
+        self.assertEqual(one, three)
+        # a's m holds the first entry (first), so n's are the next three: coins = 2, coins >= 3, gate
+        ids = [int(t.split()[-1]) for _, t, _ in self.ops(one) if t.startswith("SET_TRIGGER")]
+        self.assertEqual(ids, [self.BAND + 1, self.BAND + 3])
+        self.assertIn("IF trigger %d set" % (self.BAND + 2), " ".join(t for _, t, _ in self.ops(one)))
+
+    def test_var_compare(self):
+        b = self.bytes_of('section talk 5\nadd var coins 1\nif var coins >= 3\nsay "A"\nendif\n'
+                          'if var coins >= 3\nsay "B"\nendif\nif var coins < 3\nsay "C"\nendif\nset var coins -7\nend\n')
+        trig = [int(re.search(r"(\d+)", t).group(1)) for _, t, _ in self.ops(b) if t.startswith(("SET_TRIGGER", "IF"))]
+        add, ge, ge2, lt, set_ = trig
+        self.assertEqual(ge, ge2)
+        self.assertEqual(len({add, ge, lt, set_}), 4)
+        self.assertTrue(all(t >= self.BAND for t in trig))
+
+    def test_clear_flag(self):
+        """`clear flag` is CLEAR_TRIGGER (1D 00) on the flag's own id: the id `set flag` and `if flag` use."""
+        b = self.bytes_of('section talk 5\nset flag gate\nclear flag gate\nif not flag gate\nsay "A"\nendif\nend\n')
+        flag = struct.unpack_from("<H", b, self.ops(b)[0][0] + 2)[0]
+        self.assertGreaterEqual(flag, self.BAND)
+        self.assertIn(b"\x1c\x00" + struct.pack("<H", flag) + b"\x1d\x00" + struct.pack("<H", flag) +
+                      b"\x19\x00\x01\x00" + struct.pack("<H", flag), b)
+
+    def test_stock_trigger(self):
+        b = self.bytes_of('section talk 5\nset trigger 627\nclear trigger 628\nif not trigger 629\nsay "A"\nendif\nend\n')
+        self.assertIn(bytes.fromhex("1c00 7302 1d00 7402 1900 0100 7502 1800"), b)
+        code, out, _ = self.compile('section talk 5\nset trigger 800\nend\n')
+        self.assertEqual((code, out), (1, ["script.txt:2: a stock trigger is 0 to 799"]))
+
+    def test_errors_name_the_line(self):
+        for what, text, expect in (
+                ("bad name", "section talk 5\nset flag Gate\nend\n",
+                 "2: a flag or variable name is 1 to 24 of a-z, 0-9 and _"),
+                ("bad compare", "section talk 5\nif var c => 3\nendif\nend\n",
+                 "2: expected `if var <name> <op> <whole number>`, <op> one of == != < <= > >="),
+                ("bad number", "section talk 5\nset var c 2147483648\nend\n",
+                 "2: expected `set var <name> <whole number>` (a 32-bit whole number)"),
+                ("else alone", "section talk 5\nelse\nend\n", "2: `else` has no `if`"),
+                ("endif alone", "section talk 5\nendif\nend\n", "2: `endif` has no `if`"),
+                ("two elses", 'section talk 5\nif flag a\nelse\nelse\nendif\nend\n',
+                 "4: the `if` at line 2 already has an `else`"),
+                ("nine deep", "section talk 5\n" + "if flag a\n" * 9 + "endif\n" * 9 + "end\n",
+                 "10: ifs nest at most 8 deep")):
+            with self.subTest(what):
+                code, out, _ = self.compile(text)
+                self.assertEqual((code, out), (1, ["script.txt:" + expect]))
+        self.bytes_of("section talk 5\n" + "if flag a\n" * 8 + "endif\n" * 8 + "end\n")
+
+    def test_unclosed_if(self):
+        code, out, _ = self.compile('section talk 5\nsay "A"\nif flag gate\nsay "B"\nend\n')
+        self.assertEqual((code, out), (1, ["script.txt:3: this `if` has no `endif`"]))
+
+    def test_reward_inside_an_if(self):
+        """A reward ends every path of its branch: the `else` and `endif` after it are fine, and the `end` after
+        `endif` ends the other path."""
+        b = self.bytes_of('section talk 5\nif flag a\nreward flag 630 items stock:item/hp_chip 1 money 10\n'
+                          'else\nsay "B"\nendif\nend\n')
+        self.assertEqual(b[-2:], b"\xfe\x00")
+
+    def test_name_clash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, {"x": {"a": 'section talk 5\nset flag x\nset var x 1\nend\n'}})
+            code, out, _ = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ['x/maps/a/script.txt: line 3: "x" is a variable here and a flag at '
+                                           'maps/a/script.txt line 2']))
+        with tempfile.TemporaryDirectory() as tmp:  # an item's set_var name is a variable too
+            packs = self.packs(tmp, {"x": {"a": 'section talk 5\nif flag x\nendif\nend\n'}}, {"x": ["x"]})
+            code, out, _ = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ['x/maps/a/script.txt: line 2: "x" is a flag here and a variable at '
+                                           'items/i0/item.toml effect[0]']))
+
+    def test_storage_caps(self):
+        names = lambda pre, n: "section talk 5\n" + "".join("set var %s%d 1\n" % (pre, i) for i in range(n)) + "end\n"
+        with tempfile.TemporaryDirectory() as tmp:  # 32 in the script and one item: 33
+            packs = self.packs(tmp, {"x": {"a": names("v", 32)}}, {"x": ["v31", "w"]})
+            code, out, _ = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ["x/maps: the pack's scripts and items use 33 flag and variable names: a "
+                                           "pack has at most 32, so its maps are refused"]))
+        with tempfile.TemporaryDirectory() as tmp:  # 4 x 32 fill the 128; e's one name is the 129th
+            packs = self.packs(tmp, dict({p: {"a": names(p, 32)} for p in "abcd"}, e={"a": names("e", 1)}))
+            code, out, err = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ["e/maps: every pack's items and the scripts loaded before it use 128 flag "
+                                           "and variable names, and its scripts' 1 more would make 129: at most 128 "
+                                           "in all, so its maps are refused"]))
+        self.assertIn("  d:map/a\n", err)
+        with tempfile.TemporaryDirectory() as tmp:  # e loads last with items only: its row is counted before d's
+            packs = self.packs(tmp, {p: {"a": names(p, 32)} for p in "abcd"}, {"e": ["e0"]})
+            code, out, err = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ["d/maps: every pack's items and the scripts loaded before it use 97 flag "
+                                           "and variable names, and its scripts' 32 more would make 129: at most 128 "
+                                           "in all, so its maps are refused"]))
+        self.assertIn("  c:map/a\n", err)
+        self.assertIn("  e:item/i0\n", err)
+        self.assertNotIn("  d:map/a\n", err)
+
+
+class MapCast(unittest.TestCase):
+    """Characters by key on a pack screen (docs/CONTENT.md, "Characters and fights"): `[[character]]` in map.toml, the
+    row's MAPHEAD section `content_check map-section <packs> <key>` prints (the screen bound to row 239, MAPHEAD offset
+    0x65A8, a pack Digimon as ff), the load-time cast limits, and `fight`. The built files are the factory's AFAC2
+    (records 0-3 Guardromon, script ids 5-8; record 4 Giromon, 9), read from its folder in the source tree, never copied
+    under packs/."""
+    AFAC = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "factory-pack", "maps", "afac2")
+    GUARDROMON, GIROMON = 92, 41
+
+    @staticmethod
+    def char(name, record, digimon, **extra):
+        t = '\n[[character]]\nname = "%s"\nrecord = %d\ndigimon = "%s"\n' % (name, record, digimon)
+        return t + "".join("%s = %s\n" % (k, json.dumps(v)) for k, v in extra.items())
+
+    CAST = (char.__func__("guard_a", 0, "stock:digimon/guardromon")
+            + char.__func__("guard_b", 1, "stock:digimon/guardromon", autotalk=2)
+            + char.__func__("giro", 4, "stock:digimon/giromon", when="not trigger 627"))
+
+    @classmethod
+    def more_records(cls, n):
+        """AFAC2's screen.map with its last record copied up to n records (the section tests need more than 5)."""
+        b = bytearray(raw(os.path.join(cls.AFAC, "screen.map")))
+        words = struct.unpack_from("<I", b)[0] // 4
+        off = struct.unpack_from("<%dI" % words, b)
+        count = struct.unpack_from("<h", b, off[-2] + 120)[0]
+        at = off[-2] + 122
+        for _ in range(count - 1):
+            at += 84 + 6 * struct.unpack_from("<h", b, at + 0x42)[0]
+        rec = bytes(b[at:off[-1]])
+        b[off[-1]:off[-1]] = rec * (n - count)
+        struct.pack_into("<h", b, off[-2] + 120, n)
+        struct.pack_into("<I", b, 4 * (words - 1), off[-1] + len(rec) * (n - count))
+        return bytes(b)
+
+    def packs(self, tmp, cast, script="section arrival\nend\n", map_bytes=None):
+        """Pack x with map c: the dw.test screen's map.toml plus `cast`, AFAC2's built pair (or `map_bytes`), `script`."""
+        root = os.path.join(tmp, "packs")
+        d = os.path.join(root, "x", "maps", "c")
+        os.makedirs(d)
+        with open(os.path.join(root, "x", "pack.toml"), "w", newline="\n") as f:
+            f.write(pack_toml("x"))
+        for n, b in {"map.toml": (Maps.GOOD + cast).encode(), "script.txt": script.encode(),
+                     "screen.map": map_bytes or raw(os.path.join(self.AFAC, "screen.map")),
+                     "screen.tfs": raw(os.path.join(self.AFAC, "screen.tfs"))}.items():
+            with open(os.path.join(d, n), "wb") as f:
+                f.write(b)
+        return root
+
+    def section(self, cast, map_bytes=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(CHECK, "map-section", self.packs(tmp, cast, map_bytes=map_bytes), "x:map/c")
+        self.assertEqual(code, 0, out + [err])
+        return bytes.fromhex(out[0])
+
+    def refused(self, cast, map_bytes=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(CHECK, "check", self.packs(tmp, cast, map_bytes=map_bytes))
+        self.assertEqual(code, 1, out)
+        return out
+
+    def test_section_bytes(self):
+        """Factory row 241's shape: the base LOAD_DIGIMON per species and SET_DIGIMON per record (record 1 with autotalk
+        2), then the IF on trigger 627 clear that jumps past Giromon's LOAD and SET to the section's END, at its
+        absolute MAPHEAD offset (docs/GAME.md 4.5)."""
+        G, R = self.GUARDROMON, self.GIROMON
+        head = bytes([0xFB, 0, 241, 0, 239, 0, 0x1E, 0, 0xF5, 0, 0x5D, 0])
+        base = bytes([0x46, G, 0x47, G, 0, 0, 0x47, G, 1, 2, 0x47, G, 2, 0, 0x47, G, 3, 0])
+        inner = bytes([0x46, R, 0x47, R, 4, 0])
+        end = 0x65A8 + len(head) + len(base) + 12 + len(inner)
+        expect = lambda cond, t: (head + base + b"\x19\x00" + bytes([cond, 0]) + struct.pack("<H", t) + b"\x18\x00"
+                                  + struct.pack("<H", end) + b"\x19\x00" + inner + b"\xfe\x00")
+        self.assertEqual(self.section(self.CAST), expect(1, 627))
+        # a pack flag: the call table holds it (the script names none, so it is the first id), tested set
+        self.assertEqual(self.section(self.CAST.replace("not trigger 627", "flag open")), expect(0, 0x8000))
+        # no [[character]]: every record as built, autotalk 0 (the Phase A section)
+        self.assertEqual(self.section(""), head + bytes([0x46, G, 0x46, R]) +
+                         b"".join(bytes([0x47, t, i, 0]) for i, t in enumerate([G] * 4 + [R])) + b"\xfe\x00")
+
+    def test_limits(self):
+        species = ["agumon", "guardromon", "giromon", "tankmon", "megadramon"]
+        five = "".join(self.char("c%d" % i, i, "stock:digimon/" + s) for i, s in enumerate(species))
+        out = self.refused(five)
+        self.assertEqual(out, ["x/maps/c/map.toml:character: the cast has 5 species: at most 4 share a screen "
+                               "(docs/GAME.md 5.5)"])
+        nine = "".join(self.char("c%d" % i, i % 5, "stock:digimon/guardromon") for i in range(9))
+        self.assertEqual(self.refused(nine), ["x/maps/c/map.toml:character: at most 8 entries (has 9)"])
+        for what, cast, expect in (
+                ("no such record", self.char("a", 5, "stock:digimon/guardromon"),
+                 "character[0].record: screen.map has no record 5 (it has 5, 0-4)"),
+                ("record twice", self.char("a", 1, "stock:digimon/guardromon") + self.char("b", 1, "stock:digimon/agumon"),
+                 "character[1].record: record 1 is also character[0]'s"),
+                ("name twice", self.char("a", 1, "stock:digimon/guardromon") + self.char("a", 2, "stock:digimon/agumon"),
+                 "character[1].name: 'a' is also character[0]'s name"),
+                ("bad when", self.char("a", 1, "stock:digimon/guardromon", when="trigger 800"),
+                 "character[0].when: 'trigger 800' does not match ^(not )?(flag [a-z0-9_]{1,24}|trigger "
+                 "([0-9]|[1-9][0-9]|[1-7][0-9][0-9]))$")):
+            with self.subTest(what):
+                self.assertEqual(self.refused(cast), ["x/maps/c/map.toml:" + expect])
+        if os.path.isfile(DISC):  # the model sizes and bone counts come from the disc
+            big = "".join(self.char("c%d" % i, i, "stock:digimon/" + s) for i, s in
+                          enumerate(["machinedramon", "megadramon", "skullgreymon", "giromon", "giromon"]))
+            out = self.refused(big)
+            self.assertEqual(len(out), 1, out)
+            m = re.fullmatch(r"x/maps/c/map\.toml:character: the cast's model heap estimate is (\d+) B: at most "
+                             r"177574 \(docs/GAME\.md 3\.11\)", out[0])
+            self.assertTrue(m and int(m.group(1)) > 177574, out)
+
+    disc = None                                   # one Disc for the class's weights, closed after it
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.disc:
+            cls.disc.f.close()
+            cls.disc = None
+
+    @classmethod
+    def weight(cls, *names):
+        """GAME.md 3.11's estimate of these records standing (stock keys, one per record): 0x4800, each species' MMD in
+        whole sectors once, bones x (0x88 + 0x52) per record. From the disc."""
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import stock_names
+        from dw_tables import Disc
+        if cls.disc is None:
+            cls.disc = Disc(DISC)
+        d, keys = cls.disc, stock_names.keys("STOCK_DIGIMON")
+        sp = [d.species(keys.index(n)) for n in names]
+        return 0x4800 + sum(-(-d.files[s["code"].upper() + ".MMD"][1] // 2048) * 2048 for s in
+                            {s["code"]: s for s in sp}.values()) + sum(s["bones"] * (0x88 + 0x52) for s in sp)
+
+    def test_heap_counts_what_can_stand_together(self):
+        """The estimate is the heaviest over every truth assignment of the screen's `when` conditions: records on one
+        condition are summed, a record with no `when` counts in every assignment, and records on opposite sides of one
+        condition never together (the market's back room: its goon before trigger 631, MetalEtemon after)."""
+        if not os.path.isfile(DISC):
+            self.skipTest("the model sizes and bone counts come from the disc")
+        k = lambda n: "stock:digimon/" + n
+        koro = "".join(self.char("k%d" % i, i, k("koromon")) for i in (2, 3, 4))
+        back_room = (self.char("goon", 0, k("goburimon"), when="not trigger 631")
+                     + self.char("boss", 1, k("metaletemon"), when="trigger 631"))
+        both = self.weight("goburimon", "metaletemon", "koromon", "koromon", "koromon")
+        heavier = self.weight("metaletemon", "koromon", "koromon", "koromon")
+        self.assertTrue(heavier <= 177574 < both, (heavier, both))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run(CHECK, "check", self.packs(tmp, back_room + koro))
+        self.assertEqual((code, out), (0, []), err)
+        estimate = lambda cast: int(re.fullmatch(r".*heap estimate is (\d+) B: at most 177574 .*", self.refused(cast)[0])
+                                    .group(1))
+        same = "".join(self.char("b%d" % i, i, k("metaletemon"), when="trigger 631") for i in (0, 1))
+        same += self.char("s", 2, k("skullgreymon"), when="trigger 631") + self.char("k3", 3, k("koromon"))
+        same += self.char("k4", 4, k("koromon"))
+        self.assertEqual(estimate(same), self.weight("metaletemon", "metaletemon", "skullgreymon", "koromon", "koromon"))
+        always = (self.char("m", 0, k("machinedramon")) + self.char("e", 1, k("metaletemon"), when="flag a")
+                  + self.char("s", 2, k("skullgreymon"), when="not flag a")
+                  + "".join(self.char("m%d" % i, i, k("machinedramon")) for i in (3, 4)))   # one load: 64 B
+        self.assertEqual(estimate(always), max(self.weight("machinedramon", n, "machinedramon", "machinedramon")
+                                               for n in ("metaletemon", "skullgreymon")))
+
+    def test_unknown_key(self):
+        self.assertEqual(self.refused(self.char("a", 0, "x:digimon/nobody")),
+                         ["x/maps/c/map.toml:character[0].digimon: unknown key 'x:digimon/nobody'"])
+
+    def test_fight_bytes(self):
+        """`fight` names characters by name: their records' script ids in 0xFB-0xFD, 0xFF padded, between the box's
+        close and START_BATTLE; `end` in that section clears 0xFA first. The factory's shipped AFAC2 talk 5 (the first
+        Guardromon pair, script ids 5 and 6) ends with the same bytes."""
+        script = 'section arrival\nend\n\nsection talk 5\nsay "Intruder."\nfight guard_a guard_b\nend\n'
+        fight = bytes.fromhex("2700 6700 0100 1e00 fa01 1e00 fb05 1e00 fc06 1e00 fdff 6600")
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, self.CAST, script)
+            folder = os.path.join(packs, "x", "maps", "c")
+            code, out, err = run(CHECK, "script", folder, "--packs", packs)
+            self.assertEqual(code, 0, out + [err])
+            self.assertTrue(bytes.fromhex(out[0]).endswith(fight + bytes.fromhex("1e00 fa00 fe00")), out[0])
+            for bad, expect in (("fight guard_a nobody", "unknown character nobody (a [[character]] name)"),
+                                ("fight guard_a guard_a", "guard_a is named twice in one fight"),
+                                ("fight", "expected `fight <character> [<character> [<character>]]`")):
+                with open(os.path.join(folder, "script.txt"), "w", newline="\n") as f:
+                    f.write(script.replace("fight guard_a guard_b", bad))
+                code, out, _ = run(CHECK, "check", packs)   # the load refuses the folder, naming the line
+                self.assertEqual((code, out), (1, ["x/maps/c/script.txt: line 6: " + expect]), bad)
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_factory
+        dg = gen_factory.dg_script(1)        # the DLL package's afac2.dg (FactoryFolder pins its hash)
+        table = dict(struct.unpack_from("<HH", dg, 2 + 4 * i) for i in range((struct.unpack_from("<H", dg)[0] - 4) // 4))
+        talk = dg[table[5]:min(o for o in list(table.values()) + [len(dg)] if o > table[5])]
+        self.assertTrue(talk.endswith(fight + bytes.fromhex("1e00 fa00 fe00")), talk.hex(" "))
+
+    def test_section_too_long(self):
+        """Five records, each on a condition other than its neighbour's: five IFs, each loading Guardromon inside."""
+        five = "".join(self.char("c%d" % i, i, "stock:digimon/guardromon", when="flag " + "ab"[i % 2]) for i in range(5))
+        self.assertEqual(self.refused(five), ["x/maps/c/map.toml:character: the screen's MAPHEAD section would be 104 "
+                                              "bytes: at most 93"])
+
+    def test_section_fits_93(self):
+        """Six records on three `when`s, two to each: three IFs, each loading Koromon inside, is 14 + 3 x (12 + 2 x 4 +
+        2) = 80 bytes, over the Phase A pool's 64 and within 93."""
+        six = "".join(self.char("c%d" % i, i, "stock:digimon/koromon", when="flag " + "abc"[i // 2]) for i in range(6))
+        sec = self.section(six, map_bytes=self.more_records(6))
+        self.assertEqual(len(sec), 80, sec.hex(" "))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(CHECK, "check", self.packs(tmp, six, map_bytes=self.more_records(6)))
         self.assertEqual(code, 0, out)
+
+    def test_section_groups_one_condition(self):
+        """Consecutive records on one `when` share one IF, and a species only they place (Giromon here) loads once
+        inside it; records on one `when` with another record between them get an IF each."""
+        G, R = self.GUARDROMON, self.GIROMON
+        head = bytes([0xFB, 0, 241, 0, 239, 0, 0x1E, 0, 0xF5, 0, 0x5D, 0])
+        def guarded(pre, inner, t=0x8000):
+            end = 0x65A8 + len(head) + len(pre) + 12 + len(inner)
+            return pre + bytes([0x19, 0, 0, 0]) + struct.pack("<H", t) + bytes([0x18, 0]) + struct.pack("<H", end) + bytes([0x19, 0]) + inner
+        giro = lambda name, rec: self.char(name, rec, "stock:digimon/giromon", when="flag a")
+        base = bytes([0x46, G, 0x47, G, 0, 0, 0x47, G, 1, 0, 0x47, G, 2, 0])
+        self.assertEqual(self.section(giro("a", 3) + giro("b", 4)),
+                         head + guarded(base, bytes([0x46, R, 0x47, R, 3, 0, 0x47, R, 4, 0])) + bytes([0xFE, 0]))
+        base = bytes([0x46, G, 0x47, G, 0, 0, 0x47, G, 1, 0, 0x47, G, 3, 0])
+        first = guarded(base, bytes([0x46, R, 0x47, R, 2, 0]))
+        self.assertEqual(self.section(giro("a", 2) + giro("b", 4)),
+                         head + guarded(first, bytes([0x46, R, 0x47, R, 4, 0])) + bytes([0xFE, 0]))
+
+    def test_fight_with_characters_not_standing(self):
+        """At serve time a character not standing (content_check_test's script-unbound: a bare name) is left out of its
+        fight, the rest moving up; a fight none of whose characters stands compiles to nothing, with a skip line. In a
+        section with a fight, a `warp` clears 0xFA first (WARP_TO leaves the section before its `end`)."""
+        if not os.path.isfile(CHECK_TEST):
+            raise AssertionError("%s is not built" % CHECK_TEST)
+        script = ("section arrival\nend\nsection talk 5\nfight a b c\nwarp x:map/a start\nend\n"
+                  "section talk 6\nfight b\nend\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write(script)
+            code, out, err = run(CHECK_TEST, "script-unbound", tmp, "a=5", "b", "c=7")
+            self.assertEqual((code, out), (0, [
+                # table: arrival at 0x10, talk 5 at 0x16, talk 6 at 0x3C
+                "10 00 fe 00 10 00 05 00 16 00 06 00 3c 00 ff ff"
+                " 1e 00 fa 00 fe 00"                                                           # arrival: the clear, END
+                " 27 00 67 00 01 00 1e 00 fa 01 1e 00 fb 05 1e 00 fc 07 1e 00 fd ff 66 00"     # a and c, b left out
+                " 1e 00 fa 00 4b ef 00 ff"                                                     # the clear, the warp
+                " 1e 00 fa 00 fe 00"                                                           # the clear, END
+                " fe 00",                                                                      # talk 6: END alone
+                "warp x:map/a",
+                "skip script.txt:8: fight b: none of them stands now, so this fight does nothing"]), err)
+
+
+class MapRewards(unittest.TestCase):
+    """The reward and text forms (docs/CONTENT.md, "Map scripts"): `text paid|full|stack|purse`, `reward` with and
+    without `money`, `speaker`, `{free}`, and the arrival's clear of pstat 0xFA after a `fight`. The references are the
+    generators' own functions (tools/newmap_engine.py, gen_factory.py, gen_market.py), never copied bytes."""
+    compile, bytes_of, fails = MapScript.compile, MapScript.bytes_of, MapScript.fails
+    packs, CAST, AFAC = MapCast.packs, MapCast.CAST, MapCast.AFAC
+
+    @staticmethod
+    def key(item):
+        """stock:item/<key> of an item id: the game's name, lower-cased, every other character an underscore."""
+        table = read(os.path.join(ROOT, "content", "content_stock_names.inc")).split("STOCK_ITEMS[128] = {")[1]
+        name = re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M)[item]
+        return "stock:item/" + re.sub(r"[^a-z0-9]", "_", name.lower())
+
+    @staticmethod
+    def tools():
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_factory, gen_market, newmap_engine
+        return gen_factory, gen_market, newmap_engine
+
+    def table(self, section=5, at=8):
+        return struct.pack("<HHHH", at, section, at, 0xFFFF)
+
+    def test_reward_without_money(self):
+        """The factory's boss reward: one paid box, the engine's default full box, no purse and no stack check."""
+        F, M, E = self.tools()
+        items = ", ".join("%s 1" % self.key(i) for i in F.REWARD)
+        script = ('section talk 5\ntext paid "%s" "%s"\ntext full "Your bag is full." "Make room and come back."\n'
+                  'reward flag 629 items %s\nend\n' % (*F.paid_lines(F.REWARD_NAMES[0][1]), items))
+        want = self.table() + E.reward_tail(8, F.REWARD_TRIGGER, [(i, 1) for i in F.REWARD], F.paid_lines(F.REWARD_NAMES[0][1]))
+        self.assertEqual(self.bytes_of(script), want)
+        # without `text full` the engine's own default stands
+        self.assertEqual(self.bytes_of(script.replace('text full "Your bag is full." "Make room and come back."\n', "")), want)
+
+    def test_reward_without_text_pages_the_items(self):
+        """No `text paid`: a box line per item, three to a box, as the haul's."""
+        script = "section talk 5\nreward flag 629 items %s 1, %s 2\nend\n" % (self.key(0), self.key(1))
+        F, M, E = self.tools()
+        want = self.table() + E.reward_tail(8, 629, [(0, 1), (1, 2)], ("Got sm.recovery x1!", "Got med.recovery x2!"))
+        # the compiler draws every glyph the font has: '.' is the same glyph the engine's dialog_text writes
+        self.assertEqual(self.bytes_of(script), want)
+
+    def test_haul_with_text_and_speaker(self):
+        """The market boss's haul: gen_market's items, bits, pages and its three refusal boxes, every box in the boss's
+        voice (`speaker`: the section's own id). The market's generator counted the missing kinds in pstat 91, the
+        compiler counts in 90: the nine operands of the count and the `{free}` code are the only bytes that differ."""
+        F, M, E = self.tools()
+        items = ", ".join("%s %d" % (self.key(i), n) for i, n in M.HAUL_ITEMS)
+        quote = lambda lines: " ".join('"%s"' % l for l in lines)
+        script = "section talk 5\n"
+        for page in M.EXIT_PAGES:
+            script += "text paid %s\n" % quote(page)
+        script += 'text full "Your bag is stuffed kid." "Needs {free} free slots." "Clear room. Then beat me."\n'
+        script += "text stack %s\ntext purse %s\n" % (quote(M.STACK_LINES), quote(M.PURSE_LINES))
+        script += "reward flag %d items %s money %d speaker\nend\n" % (M.RECRUIT_TRIGGER, items, M.HAUL_BITS)
+        want = E.haul_tail(8, M.RECRUIT_TRIGGER, M.HAUL_ITEMS, M.HAUL_BITS, M.EXIT_PAGES, M.FULL_LINES, M.STACK_LINES,
+                           M.PURSE_LINES, M.HAUL_SCRATCH, owner=5)
+        self.assertEqual(M.HAUL_SCRATCH, 91)
+        # offsets from the haul's start: the count's first `1E 00 pstat 00`, each kind's `1F 00 pstat 01`, the box's `04 pstat`
+        differ = [528 + 18 * k for k in range(9)] + [741]
+        want = bytearray(want)
+        for o in differ:
+            self.assertEqual(want[o], 91, o)
+            want[o] = 90
+        got = self.bytes_of(script)
+        self.assertEqual(got[:8], self.table())
+        self.assertEqual(got[8:], bytes(want))
+
+    def test_default_lines_are_the_glades(self):
+        """A reward with money and no `text` is the v1 glade haul: owner 0xFF (the glade's sha is pinned in
+        MapScript.test_glade_script_is_the_generators_boss_script)."""
+        got = self.bytes_of("section talk 5\nreward flag 630 items %s 5 money 100\nend\n" % self.key(0))
+        F, M, E = self.tools()
+        self.assertEqual(got[0:2], bytes([8, 0]))
+        self.assertIn(b"\x04\x5a", got)   # Needs <90> free slots
+
+    def test_arrival_clear(self):
+        """A script with a `fight` clears 0xFA in its arrival before `FE 00`, adding the section if the script has none;
+        a script with no fight is unchanged. (A fight none of whose characters stands compiles to nothing and counts as
+        no fight.)"""
+        def compiled(script):
+            with tempfile.TemporaryDirectory() as tmp:
+                packs = self.packs(tmp, self.CAST, script)
+                code, out, err = run(CHECK, "script", os.path.join(packs, "x", "maps", "c"), "--packs", packs)
+            self.assertEqual(code, 0, out + [err])
+            return bytes.fromhex(out[0])
+        clear = bytes.fromhex("1e00 fa00 fe00")
+        fight = bytes.fromhex("2700 6700 0100 1e00 fa01 1e00 fb05 1e00 fcff 1e00 fdff 6600 1e00 fa00 fe00")
+        # no arrival: added in front, the table's first body is past its four entries
+        self.assertEqual(compiled("section talk 5\nfight guard_a\nend\n"),
+                         struct.pack("<HHHHHH", 12, 0xFE, 12, 5, 18, 0xFFFF) + clear + fight)
+        # an arrival of its own: the clear sits before its END, after what it says
+        got = compiled('section arrival\nsay "Hi."\nend\nsection talk 5\nfight guard_a\nend\n')
+        arrival = got[struct.unpack_from("<H", got, 4)[0]:struct.unpack_from("<H", got, 8)[0]]
+        self.assertTrue(arrival.startswith(bytes([0x1B, 0xFF])) and arrival.endswith(clear), arrival.hex(" "))
+        # no fight: no clear, no added section
+        self.assertEqual(compiled("section talk 5\nsay \"a\"\nend\n")[2:6], struct.pack("<HH", 5, 8))
+        self.assertEqual(compiled("section arrival\nend\n"), bytes.fromhex("0800 fe00 0800 ffff fe00"))
+
+    def test_free_outside_full(self):
+        for text, expect in (
+                ('section arrival\nsay "Needs {free}."\nend\n', "2: {free} is only for a `text full` line"),
+                ('section talk 5\ntext stack "{free}"\nreward flag 1 items %s 1 money 5\nend\n' % self.key(0),
+                 "2: {free} is only for a `text full` line"),
+                ('section talk 5\ntext paid "{free}"\nend\n', "2: {free} is only for a `text full` line"),
+                ('section talk 5\ntext full "Needs {free}."\nreward flag 1 items %s 1\nend\n' % self.key(0),
+                 "3: `text stack`, `text purse` and {free} belong to a reward with `money`")):
+            self.fails(text, expect)
+
+    def test_text_errors(self):
+        item = self.key(0)
+        for what, text, expect in (
+                ("no reward", 'section talk 5\ntext paid "a"\nend\n',
+                 "2: `text` lines are for the `reward` after them: there is none"),
+                ("twice", 'section talk 5\ntext full "a"\ntext full "b"\nreward flag 1 items %s 1 money 5\nend\n' % item,
+                 "3: `text full` is given twice for one reward"),
+                ("kind", 'section talk 5\ntext other "a"\nend\n', None),
+                ("speaker in the arrival", "section arrival\nreward flag 1 items %s 1 speaker\nend\n" % item,
+                 "2: `speaker` needs a talk section: the arrival has no one to speak"),
+                ("stack without money", 'section talk 5\ntext stack "a"\nreward flag 1 items %s 1\nend\n' % item,
+                 "3: `text stack`, `text purse` and {free} belong to a reward with `money`")):
+            code, out, _ = self.compile(text)
+            self.assertEqual(code, 1, what)
+            if expect:
+                self.assertEqual(out, ["script.txt:" + expect], what)
+
+    def test_speaker_is_the_section_id(self):
+        got = self.bytes_of("section talk 7\ntext paid \"a\"\nreward flag 1 items %s 1 speaker\nend\n" % self.key(0))
+        self.assertIn(bytes([0x1B, 7, 0x1A, 0]), got)
+        self.assertNotIn(bytes([0x1B, 0xFF, 0x1A, 0]), got)
+
+    def test_reward_flag_is_a_stock_trigger(self):
+        """A reward's flag is a trigger 0-799, like `set trigger`: 800+ would write past the 100 trigger bytes into
+        PSTATS, and 0x8000+ into the pack call table."""
+        for n in (800, 40000):
+            code, out, _ = self.compile("section talk 5\nreward flag %d items %s 1\nend\n" % (n, self.key(0)))
+            self.assertEqual((code, out), (1, ["script.txt:2: a stock trigger is 0 to 799"]), n)
+        code, out, _ = self.compile("section talk 5\nreward flag 799 items %s 1\nend\n" % self.key(0))
+        self.assertEqual(code, 0, out)
+
+
+class FactoryFolder(unittest.TestCase):
+    """The Abandoned Factory as the map folder dw.factory (docs/CONTENT.md, "Maps"), in the dw.newmaps.factory package's
+    factory-pack/, written by tools/gen_factory.py. The references are the generator's own functions that built the DLL
+    package's bytes, held to that package by the hashes it shipped: each script.txt compiles to its dg_script, and each
+    row section content_check map-section prints is its MAPHEAD section, rebased to where the pool puts it. Never
+    skipped: a missing folder fails."""
+    PACK = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "factory-pack")
+    KEYS = ["dw.factory:map/afac%d" % n for n in (1, 2, 3, 4)]
+    # The DLL package's assets/afac<n>.dg (verify_setup_package.py MOD_PAYLOADS until the folder) and its MAPHEAD patch,
+    # the four row sections back to back from 0x6084.
+    SHIPPED_DG = ("d44ac74bff958a97676622a75a540fcb7a4038c73f86cba18db129389410f6b6",
+                  "0974540f274f910dcd4fe4ce48a546b25c89a71fbc29efe348abafbf1ca2db94",
+                  "0d484d61b726f18a591011400ca87e08787eebfc36ba1cc4cb964c4d39a6ed38",
+                  "a54111a978138819fbf4af793c3c491d18ecd45a8477f0ea3239364249f3d49b")
+    SHIPPED_SECTIONS = "c819ee095ff0c4d8cfc8fbe7982994b663fe74a81df91d2f5a9ea09f0afcc8be"
+    # The allowed script differences, by offset in the shipped .dg: the arrival section's `1E 00 FA 00` before its
+    # `FE 00`, on the screens with no `fight`. The compiler clears pstat 0xFA in the arrival of a script with a fight
+    # only; AFAC1 (workers, who never fight) and AFAC4 (the boss's plain, not predefined `battle`) have none, so their
+    # arrival is the bare END and everything after it sits 4 bytes earlier (the table's offsets, AFAC4's reward jumps).
+    # A flee can still land on either: on AFAC1 from AFAC2, on AFAC4 from AFAC3 after walking back from AFAC4. What
+    # covers both is the generic stale-0xFA clear in dw_content.cpp, which runs on any screen once no script runs
+    # (content.map.stale_fa_cleared); verify_factory.py fights reads 0xFA clear after flees onto AFAC1 and AFAC4.
+    NO_ARRIVAL_CLEAR = {0: 20, 3: 12}
+
+    @staticmethod
+    def gen():
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_factory
+        return gen_factory
+
+    def packs(self, tmp):
+        """tmp/packs holding the folder as dw.factory."""
+        self.assertTrue(os.path.isfile(os.path.join(self.PACK, "pack.toml")), "no factory folder at %s" % self.PACK)
+        shutil.copytree(self.PACK, os.path.join(tmp, "packs", "dw.factory"))
+        return os.path.join(tmp, "packs")
+
+    def test_the_generator_builds_what_the_dll_package_shipped(self):
+        F = self.gen()
+        for i in range(4):
+            self.assertEqual(hashlib.sha256(F.dg_script(i)).hexdigest(), self.SHIPPED_DG[i], F.NAMES[i])
+        self.assertEqual(hashlib.sha256(b"".join(b for _, b in F.mh_sections(F.MH_AT))).hexdigest(), self.SHIPPED_SECTIONS)
+
+    def test_the_folder_loads_beside_the_glade(self):
+        """The folder loads clean, alone and with the glade's (no entrance clash, every cast within its limits)."""
+        glade = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "glade-pack")
+        self.assertTrue(os.path.isfile(os.path.join(self.PACK, "pack.toml")), "no factory folder at %s" % self.PACK)
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "packs"))
+            for extra in ([self.PACK], [self.PACK, glade]):
+                args = [a for p in extra for a in ("--pack", p)]
+                code, out, err = run(CHECK, "check", os.path.join(tmp, "packs"), *args)
+                self.assertEqual((code, out), (0, []), err)
+
+    def test_scripts_compile_to_the_shipped_scripts(self):
+        F = self.gen()
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp)
+            for i, key in enumerate(self.KEYS):
+                with self.subTest(key):
+                    code, out, err = run(CHECK, "script", os.path.join(packs, "dw.factory", "maps", F.NAMES[i].lower()),
+                                         "--packs", packs)
+                    self.assertEqual(code, 0, out + [err])
+                    shipped, want = F.dg_script(i), F.dg_script(i)
+                    if i in self.NO_ARRIVAL_CLEAR:
+                        at = self.NO_ARRIVAL_CLEAR[i]
+                        self.assertEqual(shipped[at:at + 6], bytes.fromhex("1e00 fa00 fe00"))
+                        want = F.dg_script(i, arrival=b"\xfe\x00")
+                        self.assertEqual((len(want), want[at:at + 2]), (len(shipped) - 4, b"\xfe\x00"))
+                    self.assertEqual(bytes.fromhex(out[0]), want)
+
+    def test_row_sections_are_the_shipped_sections(self):
+        """content_check map-section binds the screen to row 239, script 241, MAPHEAD offset 0x65A8: the shipped section
+        with its FB operands (script id, row) and its IF's absolute jump target moved there, and nothing else."""
+        F = self.gen()
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp)
+            for i, ((at, shipped), key) in enumerate(zip(F.mh_sections(F.MH_AT), self.KEYS)):
+                with self.subTest(key):
+                    code, out, err = run(CHECK, "map-section", packs, key)
+                    self.assertEqual(code, 0, out + [err])
+                    want, ifs = rebased_section(shipped, at, F.SCRIPTS[i], F.ROWS[i])
+                    self.assertEqual(ifs, 1 if i in (1, 2) else 0)
+                    self.assertEqual(bytes.fromhex(out[0]), want)
+
+
+def rebased_section(shipped, at, sid, row):
+    """A DLL package's MAPHEAD row section (at MAPHEAD offset `at`, FB operands sid and row) as content_check
+    map-section prints it: bound to row 239, script 241, at 0x65A8, each IF's absolute jump target moved by the same.
+    Returns (bytes, the number of IFs)."""
+    want = bytearray(shipped)
+    assert struct.unpack_from("<HH", want, 2) == (sid, row), (struct.unpack_from("<HH", want, 2), sid, row)
+    struct.pack_into("<HH", want, 2, 241, 239)
+    o, ifs = 0, 0
+    while want[o] != 0xFE:                         # the ops a row section holds (docs/GAME.md 4.3, 4.5)
+        if want[o] == 0x19:                        # 19 00 c 00 id 18 00 <target> 19 00
+            struct.pack_into("<H", want, o + 8, struct.unpack_from("<H", want, o + 8)[0] - at + 0x65A8)
+            ifs += 1
+        o += {0xFB: 6, 0x1E: 4, 0x5D: 2, 0x46: 2, 0x47: 4, 0x19: 12}[want[o]]
+    return bytes(want), ifs
+
+
+def script_sections(dg):
+    """{section id: its bytes} of a DG script (u16 first-body offset, {id, offset} pairs, 0xFFFF; bodies in order)."""
+    pairs = [struct.unpack_from("<HH", dg, 2 + 4 * i) for i in range((struct.unpack_from("<H", dg)[0] - 4) // 4)]
+    ends = [o for _, o in pairs[1:]] + [len(dg)]
+    return {sid: dg[o:end] for (sid, o), end in zip(pairs, ends)}
+
+
+class MarketFolder(unittest.TestCase):
+    """The Black Market as the map folder dw.market (docs/CONTENT.md, "Maps"), in the dw.newmaps.market package's
+    market-pack/, written by tools/gen_market.py. The references are the generator's own functions that built the DLL
+    package's bytes, held to that package by the hashes it shipped (its manifest at 1cfe00f: the assets' overlay sha256
+    and the DG.SCN patch of the five row sections): each script.txt compiles to its dg_script but for the differences
+    listed below, and each row section content_check map-section prints is its MAPHEAD section, rebased. Never skipped:
+    a missing folder fails."""
+    PACK = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.market", "1.0.0", "market-pack")
+    NAMES = ("bmhd1", "bmhd2", "bmhd3", "bmhd4", "bmbr1")
+    KEYS = ["dw.market:map/" + n for n in NAMES]
+    SHIPPED_DG = ("0efa8bb17ef67cce6c37932fd3e71cdf37665915d3f2a871dbf559dcdc985d22",
+                  "9d9cd2d5e49cb081707e4c732d83d5094288d05fc09b1313adf9a56ca44273ce",
+                  "5ae6cc910eb926fc596cfbe73c10ff1452ba2728ac89621b4cfad82e66a68e2f",
+                  "d7d4b23b0d0db989ef9006f4ba6a36ea67d8bba059f5c41cb9abf62cdc8501dc",
+                  "8737560915df7368440d47096e949241c9d3378520dbc741c8e566bbbacda1a6")
+    SHIPPED_SCREENS = (("a451b8a5abb1f17e22133520c3267995ae7746d50ec95634a48048cd008521f5",
+                        "22ea56dd77e8cc9d91c70daa9bedea686b7528ce1550e2e69eb2eb0cd5ac560e"),
+                       ("1ecad2bf6adeeabbc83d774e250f352541941ff9f71a14fd4e8a1b36ebceba56",
+                        "cdcc8850764bdb07aa8c24c6c9516becc263efbf12b19539dddac4af024b8a13"),
+                       ("f007461987a106a21a2c2a55eae5d26b195f165913fe9253a6bee5db87920560",
+                        "cbc69cd59d3d6629787d395451b3aa19a82437377c4738d636c76ef4f1892911"),
+                       ("246785cf2bb996239e51d9c6c01692a53f7bde5088d8f3cc788b7e1e810a2fe2",
+                        "de4eb2f056333b25fcede0a9d5be7a93360eb22dd0b5548b4c193d80619ea311"),
+                       ("3b3f0ceec8c163c9d5c645a328a6a9e245c159b7a00164d76927f616f3f9e462",
+                        "84a10f07d6226465af3579d9c9282d8103f089da5ce5b719451b939ab1759656"))
+    SHIPPED_SECTIONS = "8ee043dd1a3a13c59eeb9408e39d2b728aa936d020686660c537fea22c2b142c"   # 194 B from MAPHEAD 0x65A8
+    # The allowed script differences:
+    # - BMHD4's haul counts the kinds the bag lacks in scratch pstat 90 (the compiler's), where gen_market used 91: the
+    #   count's nine `1E 00 pstat 00` / `1F 00 pstat 01` operands and the full box's `04 pstat`, at these offsets from
+    #   the haul's start (MapRewards.test_haul_with_text_and_speaker). Both are unsaved and free (docs/GAME.md 4.7).
+    HAUL_SCRATCH_AT = [528 + 18 * k for k in range(9)] + [741]
+    # - BMBR1 has no `fight`, so the compiler gives its arrival no `1E 00 FA 00` before its `FE 00` (the shipped one
+    #   had it): nothing on BMBR1 sets 0xFA, and a stale one is cleared by the generic stale-0xFA clear in
+    #   dw_content.cpp, which runs on any screen once no script runs (content.map.stale_fa_cleared).
+    # - BMBR1's talk 6, MetalEtemon's, is `service market_evolution`: the owner into pstat 45, then JUMP_TO_FILE 252
+    #   (Services); the shipped bytes held the service talk itself, which dw.content now serves as script 252.
+    SERVICE_JUMP = bytes.fromhex("1e00 2d06 1700 fc00 0600")
+
+    @staticmethod
+    def gen():
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_market
+        return gen_market
+
+    def folder(self):
+        self.assertTrue(os.path.isfile(os.path.join(self.PACK, "pack.toml")), "no market folder at %s" % self.PACK)
+        return self.PACK
+
+    def packs(self, tmp):
+        """tmp/packs holding the folder as dw.market."""
+        shutil.copytree(self.folder(), os.path.join(tmp, "packs", "dw.market"))
+        return os.path.join(tmp, "packs")
+
+    def test_the_generator_builds_what_the_dll_package_shipped(self):
+        M = self.gen()
+        for i in range(5):
+            self.assertEqual(hashlib.sha256(M.dg_script(i)).hexdigest(), self.SHIPPED_DG[i], M.NAMES[i])
+        self.assertEqual(M.SECTION_BASE, 0x65A8)
+        self.assertEqual(hashlib.sha256(b"".join(b for _, b in M.mh_sections(M.SECTION_BASE))).hexdigest(),
+                         self.SHIPPED_SECTIONS)
+
+    def test_the_screen_files_are_the_shipped_ones(self):
+        for name, shas in zip(self.NAMES, self.SHIPPED_SCREENS):
+            for ext, sha in zip(("map", "tfs"), shas):
+                self.assertEqual(hashlib.sha256(raw(os.path.join(self.folder(), "maps", name, "screen." + ext)))
+                                 .hexdigest(), sha, "%s screen.%s" % (name, ext))
+
+    def test_the_folder_loads_beside_the_glade_and_the_factory(self):
+        """The folder loads clean alone and with the glade's and the factory's (no entrance clash, every cast within
+        its limits: BMHD4's MetalEtemon and Fugamon pair at the 177,574 B cap, BMBR1's goon and MetalEtemon apart)."""
+        pkgs = os.path.join(ROOT, "mods", "preloaded", "packages")
+        others = [os.path.join(pkgs, "dw.newmaps", "1.0.0", "glade-pack"),
+                  os.path.join(pkgs, "dw.newmaps.factory", "1.0.0", "factory-pack")]
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "packs"))
+            for extra in ([self.folder()], [self.folder()] + others):
+                args = [a for p in extra for a in ("--pack", p)]
+                code, out, err = run(CHECK, "check", os.path.join(tmp, "packs"), *args)
+                self.assertEqual((code, out), (0, []), err)
+
+    def test_scripts_compile_to_the_shipped_scripts(self):
+        M = self.gen()
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp)
+            for i, key in enumerate(self.KEYS):
+                with self.subTest(key):
+                    code, out, err = run(CHECK, "script", os.path.join(packs, "dw.market", "maps", self.NAMES[i]),
+                                         "--packs", packs)
+                    self.assertEqual(code, 0, out + [err])
+                    got, shipped = bytes.fromhex(out[0]), M.dg_script(i)
+                    if i < 3:                                   # the goon pairs: identical
+                        self.assertEqual(got, shipped)
+                    elif i == M.PROOF:                          # the boss: the scratch pstat only
+                        row, recs = M.ROWS[i], M.CAST[M.ROWS[i]]
+                        boss = next(r for r in recs if r.role == "boss")
+                        talk = dict(struct.unpack_from("<HH", shipped, 2 + 4 * k) for k in range(len(recs) + 1))[5]
+                        haul = talk + len(M.F.talk_section(row, boss, recs, M.BOSS_LINES)) - 2
+                        want = bytearray(shipped)
+                        for o in self.HAUL_SCRATCH_AT:
+                            self.assertEqual(want[haul + o], M.HAUL_SCRATCH, o)
+                            want[haul + o] = 90
+                        self.assertEqual(got, bytes(want))
+                    else:                                       # the back room, section by section
+                        g, s = script_sections(got), script_sections(shipped)
+                        self.assertEqual(list(g), [0xFE, 5, 6])
+                        self.assertEqual((s[0xFE], g[0xFE]), (bytes.fromhex("1e00 fa00 fe00"), b"\xfe\x00"))
+                        self.assertEqual(g[5], s[5])
+                        self.assertEqual(g[6], self.SERVICE_JUMP)
+
+    def test_row_sections_are_the_shipped_sections(self):
+        """content_check map-section binds the screen to row 239, script 241, MAPHEAD offset 0x65A8: the shipped section
+        with its FB operands and its IFs' absolute jump targets moved there, and nothing else; each within the 64 B a
+        pool row's section has."""
+        M = self.gen()
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp)
+            for i, ((at, shipped), key) in enumerate(zip(M.mh_sections(M.SECTION_BASE), self.KEYS)):
+                with self.subTest(key):
+                    code, out, err = run(CHECK, "map-section", packs, key)
+                    self.assertEqual(code, 0, out + [err])
+                    want, ifs = rebased_section(shipped, at, M.SCRIPTS[i], M.ROWS[i])
+                    self.assertEqual(ifs, {3: 1, 4: 2}.get(i, 0))
+                    self.assertEqual(bytes.fromhex(out[0]), want)
+                    self.assertLessEqual(len(want), 64)
+
+
+class Services(unittest.TestCase):
+    """Port services (docs/CONTENT.md, "Services"): `service market_evolution` stores the talk's section number (its
+    owner) in pstat 45 and jumps to script 252, which dw.content serves as the market's evolution talk with that section
+    number and speaker. `content_check service-script <owner>` prints the served bytes as hex."""
+    OWNER_PSTAT = 45    # the lowest free, unsaved pstat past 80-85 and 90-98 (docs/GAME.md 4.7)
+    compile = MapScript.compile
+    bytes_of = MapScript.bytes_of
+    fails = MapScript.fails
+    packs, CAST, AFAC = MapCast.packs, MapCast.CAST, MapCast.AFAC
+
+    def test_service_stores_the_owner_and_jumps_to_252(self):
+        b = self.bytes_of("section talk 7\nservice market_evolution\nend\n")
+        table = struct.pack("<HHHH", 8, 7, 8, 0xFFFF)
+        self.assertEqual(b, table + bytes([0x1E, 0, self.OWNER_PSTAT, 7]) + bytes([0x17, 0, 252, 0, 7, 0]))
+
+    def test_fight_then_service_clears_0xfa_first(self):
+        """In a talk with a `fight`, a won fight comes back with pstat 0xFA still 1: the clear `1E 00 FA 00` comes
+        right before the service's `1E 00 2D <owner>`, as before an `end` (JUMP_TO_FILE leaves before the section's end)."""
+        script = "section arrival\nend\n\nsection talk 5\nfight guard_a\nservice market_evolution\nend\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, self.CAST, script)
+            code, out, err = run(CHECK, "script", os.path.join(packs, "x", "maps", "c"), "--packs", packs)
+        self.assertEqual(code, 0, out + [err])
+        talk = script_sections(bytes.fromhex(out[0]))[5]
+        self.assertEqual(talk, bytes.fromhex("2700 6700 0100 1e00 fa01 1e00 fb05 1e00 fcff 1e00 fdff 6600")
+                         + bytes.fromhex("1e00 fa00") + bytes([0x1E, 0, self.OWNER_PSTAT, 5, 0x17, 0, 252, 0, 5, 0]))
+
+    def test_unknown_service_is_refused(self):
+        self.fails("section talk 7\nservice nope\nend\n", "2: unknown service nope (the one service is market_evolution)")
+        self.fails("section talk 7\nservice\nend\n", "2: expected `service <name>`")
+
+    def test_service_needs_a_talk_and_ends_the_path(self):
+        self.fails("section arrival\nservice market_evolution\nend\n",
+                   "2: `service` needs a talk section: the arrival has no one to speak")
+        self.fails('section talk 7\nservice market_evolution\nsay "Hi."\nend\n',
+                   "3: `say` can never run: a `service` leaves the script")
+
+    def test_served_script_is_the_generators(self):
+        """For owners 7 and 9: gen_market.service_script, the generator's service talk with every speaker byte and the
+        section number set to the owner."""
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_market as M
+        for owner in (7, 9):
+            code, out, err = run(CHECK, "service-script", str(owner))
+            self.assertEqual(code, 0, out + [err])
+            want = M.service_script(owner)
+            self.assertEqual(struct.unpack_from("<HHHH", want), (8, owner, 8, 0xFFFF))
+            self.assertEqual(bytes.fromhex(out[0]), want)
+        a, b = M.service_script(7), M.service_script(9)
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        self.assertTrue(len(diff) > 10 and all(a[i] == 7 and b[i] == 9 for i in diff))
+        self.assertTrue(all(i == 2 or a[i - 1] == 0x1B for i in diff), "only the section number and 1B speakers differ")
 
 
 class VoiceField(unittest.TestCase):
@@ -3785,6 +4628,31 @@ class TestTypes(unittest.TestCase):
         json.loads("\n".join(out))
         code, _, _ = run(CHECK, "schema", "test_widget")
         self.assertNotEqual(code, 0)
+
+
+class StockNames(unittest.TestCase):
+    """tools/stock_names.py is the one Python copy of content_stock.cpp key_names (gen_factory, dw15_scratch use it)."""
+
+    def test_the_tables_match_content_check(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import stock_names
+        _, out, _ = run(CHECK, "stock-keys")
+        text = "\n".join(out)
+        for table, title, kind in (("STOCK_DIGIMON", "Digimon", "digimon"), ("STOCK_MOVES", "Moves", "move"),
+                                   ("STOCK_ITEMS", "Items", "item")):
+            part = text.split("### " + title)[1].split("###")[0]
+            rows = re.findall(r"(?m)^\| (\d+) \| `stock:%s/([^`]+)` \|$" % kind, part)
+            self.assertEqual(stock_names.keys(table), [k for _, k in rows], table)
+            self.assertEqual([int(r) for r, _ in rows], list(range(len(rows))), table)
+
+    def test_the_suffixed_name_is_taken(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import stock_names
+        # key_names inserts the suffixed key: the fourth "a_b_1" meets the second's suffix and is suffixed again.
+        # (Adding the base key instead would hand out "a_b_1" twice.) Bytes, as the C++ sees them: a quote escaped in
+        # the .inc, and each byte of a UTF-8 letter, become '_'.
+        self.assertEqual(stock_names.key_names([b"A b", b"a_b", b"a.b", b"a_b_1", b"", b'X"Y', "é".encode()]),
+                         ["a_b", "a_b_1", "a_b_2", "a_b_1_3", "_4", "x_y", "__"])
 
 
 if __name__ == "__main__":

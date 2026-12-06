@@ -411,6 +411,28 @@ constexpr ContentField MAP_SAVE[] = {
     I("exit", true, 0, 9, "the host's stock exit number the card names"),
     T("spawn", true, MAP_SPOT, "port-defined: where the tamer stands in the host after loading"),
 };
+/* `when`: ^(not )?(flag [a-z0-9_]{1,24}|trigger <0-799>)$ (a flag name is a pack variable's, CONTENT_VAR_NAME_MAX) */
+bool is_when(const std::string& s) {
+    size_t i = s.compare(0, 4, "not ") ? 0 : 4;
+    if (!s.compare(i, 5, "flag ")) return s.size() - i - 5 <= 24 && name_span(s, i + 5, s.size());
+    if (s.compare(i, 8, "trigger ")) return false;
+    const std::string d = s.substr(i + 8);
+    return !d.empty() && d.size() <= 3 && std::all_of(d.begin(), d.end(), digit) && (d.size() == 1 || d[0] != '0') &&
+           std::stoi(d) < 800;
+}
+constexpr ContentField MAP_CHARACTER[] = {
+    SC("name", true, 1, 32, is_name, "^[a-z0-9_]+$", "port-defined: what the script's `fight` calls this character"),
+    I("record", true, 0, 7, "the built file's map-Digimon record it stands as, an index into its entity block "
+                            "(docs/GAME.md 3.8): its place, talk section and stats stay the record's"),
+    R("digimon", true, "digimon", 0, -1, "port-defined: who stands there, a Digimon key (stock or pack): the record's "
+                                         "typeId and its LOAD_DIGIMON / SET_DIGIMON species, bound when the row binds"),
+    I("autotalk", false, 0, 255, "SET_DIGIMON's third operand (src/main/script_interp.c:1315-1319, a u8 stored as "
+                                 "NPC_ENTITIES[slot].autotalk, src/main/overworld.c:1109): 1 talks on contact, 0 on a "
+                                 "press while touching, any other value never (docs/GAME.md 3.8); omitted: 0"),
+    SC("when", false, 1, 34, is_when, "^(not )?(flag [a-z0-9_]{1,24}|trigger ([0-9]|[1-9][0-9]|[1-7][0-9][0-9]))$",
+       "port-defined: placed only while this holds, tested at each entry: a pack flag of this pack, or a stock trigger "
+       "0-799; omitted: always"),
+};
 constexpr ContentField MAP[] = {
     X("name", true, 1, 20, "port-defined: the screen's name, at most 20 bytes in the game's text"),
     I("loading_name", false, 0, 69, "MapEntry.loadingName: an index into MAP_NAME_PTR's 70 stock names, the area card's "
@@ -423,6 +445,8 @@ constexpr ContentField MAP[] = {
     L(T("entrance", false, MAP_ENTRANCE, "port-defined: doors added to stock screens at run time"), 0, 10),
     T("save", false, MAP_SAVE, "port-defined: where a card made here puts the tamer; omitted: the first [[entrance]]'s "
                                 "host at its back, exit 0 (a screen with neither is refused)"),
+    L(T("character", false, MAP_CHARACTER, "port-defined: a record of the built file stood by a Digimon named by key; a "
+                                           "record no character names keeps its built species"), 0, 8),
 };
 
 #ifdef CONTENT_TEST_TYPES

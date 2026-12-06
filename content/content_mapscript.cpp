@@ -2,6 +2,8 @@
  * checked, each error naming its line), then emitted with the section table in front. */
 #include "content_mapscript.h"
 
+#include "content_schema.h"
+#include "content_services.h"
 #include "content_stock.h"
 
 #include <algorithm>
@@ -16,6 +18,9 @@ constexpr size_t SCRIPT_MAX = 0x4000;  /* MAP_SCRIPT_BUFFER (docs/GAME.md 4.1) *
 constexpr int PSTAT_SCRATCH = 90;      /* free and not saved (docs/GAME.md 4.7): the haul counts there the kinds the bag lacks */
 constexpr int ARRIVAL = 0xFE;
 constexpr int ARRIVAL_OWNER = 0xFF;    /* the narrator */
+constexpr size_t NAME_MAX = 24;        /* CONTENT_VAR_NAME_MAX: a flag is a pack variable */
+constexpr int STOCK_TRIGGERS = 800;    /* docs/GAME.md 4.8 */
+constexpr size_t NEST_MAX = 8;
 
 struct Fail { std::string why; int line; };
 
@@ -56,6 +61,21 @@ std::string row_bytes(const std::string& s, Bytes* out) {
     return "";
 }
 
+/* One line of a `say` or `text`: row_bytes, and in a `text full` line (allow_free) the token {free}, the control code 04
+ * with the scratch pstat, which prints how many free slots a haul needs. {free} counts as 2 characters of the 28. */
+std::string line_bytes(const std::string& s, bool allow_free, Bytes* out) {
+    const size_t at = s.find("{free}");
+    if (at == std::string::npos) return row_bytes(s, out);
+    if (!allow_free) return "{free} is only for a `text full` line";
+    if (s.find("{free}", at + 6) != std::string::npos) return "{free} may appear once in a line";
+    const std::string a = s.substr(0, at), b = s.substr(at + 6);
+    if (a.size() + b.size() + 2 > 28) return "a line is at most 28 characters ({free} counts as 2)";
+    std::string w = row_bytes(a, out);
+    if (!w.empty()) return w;
+    out->push_back(0x04), out->push_back(PSTAT_SCRATCH);
+    return row_bytes(b, out);
+}
+
 /* newmap_engine.dialog_text and say: rows joined by 0D 00, the box closed by 0D 00 00 00. */
 Bytes say(int owner, const std::vector<Bytes>& rows) {
     Bytes b = {0x1B, (uint8_t)owner, 0x1A, 0};
@@ -67,29 +87,39 @@ Bytes say(int owner, const std::vector<Bytes>& rows) {
     return b;
 }
 
-/* The IF of docs/GAME.md 4.5: jump to `to` when trigger `t` is set. */
-Bytes jump_if_set(unsigned t, unsigned to) {
-    Bytes b = {0x19, 0, 0x01, 0};
+/* The IF of docs/GAME.md 4.5 with one test, of trigger `t` (cond 0: set, 1: clear), jumping to `to` when it fails.
+ * The jump's u16 is at byte IF_TO. */
+constexpr size_t IF_TO = 8;
+Bytes if_not(unsigned cond, unsigned t, unsigned to) {
+    Bytes b = {0x19, 0, (uint8_t)cond, 0};
     put16(b, t), put16(b, 0x18), put16(b, to);
     b.push_back(0x19), b.push_back(0);
     return b;
 }
 
+/* Jump to `to` when trigger `t` is set. */
+Bytes jump_if_set(unsigned t, unsigned to) { return if_not(1, t, to); }
+
 Bytes text_row(const char* s) { Bytes b; row_bytes(s, &b); return b; }
 
-/* newmap_engine.haul_tail with the glade's own FULL, STACK and PURSE lines (the fixed v1 texts), owner 0xFF. `at` is
- * the offset of the section's win path from the script's start. Every path ends with FE 00. */
+/* The boxes a reward shows when it refuses: a line list each. Empty: the default (glade's v1 texts for a haul, the
+ * factory's FULL_LINES for a reward without money). */
+struct Refusals { std::vector<Bytes> full, stack, purse; };
+
+/* newmap_engine.haul_tail. `at` is the offset of the section's win path from the script's start. Every path ends with
+ * FE 00. Every box is `owner`'s; a box with no lines of its own shows the glade's fixed v1 text. */
 Bytes haul_tail(size_t at, unsigned trigger, const std::vector<std::pair<int, int>>& items, int bits,
-                const std::vector<std::vector<Bytes>>& paid_pages) {
-    const int owner = 0xFF;
+                const std::vector<std::vector<Bytes>>& paid_pages, const Refusals& own, int owner) {
     Bytes needs = text_row("Needs ");
     needs.push_back(0x04), needs.push_back(PSTAT_SCRATCH);
     cat(needs, text_row(" free slots."));
-    const std::vector<Bytes> full_lines = {text_row("Not enough room in the bag."), needs, text_row("Then win again.")};
-    const std::vector<Bytes> stack_lines = {text_row("An item stack is too full."), text_row("Use some up."),
-                                            text_row("Then win again.")};
-    const std::vector<Bytes> purse_lines = {text_row("Your purse is too full."), text_row("Spend some bits first."),
-                                            text_row("Then win again.")};
+    const std::vector<Bytes> full_lines = !own.full.empty() ? own.full
+        : std::vector<Bytes>{text_row("Not enough room in the bag."), needs, text_row("Then win again.")};
+    const std::vector<Bytes> stack_lines = !own.stack.empty() ? own.stack
+        : std::vector<Bytes>{text_row("An item stack is too full."), text_row("Use some up."), text_row("Then win again.")};
+    const std::vector<Bytes> purse_lines = !own.purse.empty() ? own.purse
+        : std::vector<Bytes>{text_row("Your purse is too full."), text_row("Spend some bits first."),
+                             text_row("Then win again.")};
     const size_t K = items.size();
     const size_t purse_len = 2 + 8 + 4 + 2, count_len = 4 + K * 18, pre_len = 2 + 6 * K + 4 + 2;
     const size_t give_len = 4 + jump_if_set(0, 0).size();
@@ -138,6 +168,40 @@ Bytes haul_tail(size_t at, unsigned trigger, const std::vector<std::pair<int, in
     return s;
 }
 
+/* newmap_engine.reward_tail: a reward of items alone, all or nothing. A failed give jumps to the rollback for that
+ * position, which takes back what went in (in the order given), shows the full box and ends with the flag clear. */
+Bytes reward_tail(size_t at, unsigned trigger, const std::vector<std::pair<int, int>>& items,
+                  const std::vector<std::vector<Bytes>>& paid_pages, const Refusals& own, int owner) {
+    const std::vector<Bytes> full_lines = !own.full.empty() ? own.full
+        : std::vector<Bytes>{text_row("Your bag is full."), text_row("Make room and come back.")};
+    Bytes paid = {0x1C, 0};
+    put16(paid, trigger);
+    for (const auto& page : paid_pages) cat(paid, say(owner, page));
+    paid.push_back(0xFE), paid.push_back(0);
+    const size_t K = items.size(), give_len = 4 + jump_if_set(0, 0).size();
+    std::vector<Bytes> rollback;
+    for (size_t k = 0; k < K; ++k) {
+        Bytes r;
+        for (size_t j = 0; j < k; ++j)
+            for (uint8_t v : {(uint8_t)0x29, (uint8_t)0, (uint8_t)items[j].first, (uint8_t)items[j].second}) r.push_back(v);
+        cat(r, say(owner, full_lines));
+        r.push_back(0xFE), r.push_back(0);
+        rollback.push_back(r);
+    }
+    const size_t end = at + jump_if_set(0, 0).size() + give_len * K + paid.size() - 2;
+    Bytes s = jump_if_set(trigger, end);
+    size_t to = end + 2;
+    std::vector<size_t> starts;
+    for (const Bytes& r : rollback) starts.push_back(to), to += r.size();
+    for (size_t k = 0; k < K; ++k) {
+        for (uint8_t v : {(uint8_t)0x28, (uint8_t)0, (uint8_t)items[k].first, (uint8_t)items[k].second}) s.push_back(v);
+        cat(s, jump_if_set(0, starts[k]));
+    }
+    cat(s, paid);
+    for (const Bytes& r : rollback) cat(s, r);
+    return s;
+}
+
 /* ---- parsing ---- */
 struct Tok { std::string s; bool quoted; };
 
@@ -170,18 +234,34 @@ bool number(const std::string& s, long long lo, long long hi, long long* v) {
     return *v >= lo && *v <= hi;
 }
 
+/* A 32-bit whole number, a minus sign allowed. */
+bool whole(const std::string& s, int32_t* v) {
+    const size_t neg = !s.empty() && s[0] == '-';
+    if (s.size() == neg || s.size() - neg > 10) return false;
+    for (size_t i = neg; i < s.size(); ++i) if (s[i] < '0' || s[i] > '9') return false;
+    const long long n = std::stoll(s);
+    if (n < INT32_MIN || n > INT32_MAX) return false;
+    return *v = (int32_t)n, true;
+}
+
 struct Stmt {
-    enum Kind { SAY, BATTLE, REWARD, WARP, END } kind;
+    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF, FIGHT, SERVICE } kind;
     int line;
     std::vector<Bytes> rows;                    /* SAY */
+    std::vector<int> team;                      /* FIGHT: the characters' talk script ids */
     unsigned trigger = 0;                       /* REWARD */
     std::vector<std::pair<int, int>> items;
     int bits = 0;
+    bool money = false, speaker = false;        /* REWARD: the haul form (with money); the owner is the section's */
+    Refusals own;                               /* REWARD: `text full|stack|purse` */
     std::vector<std::vector<Bytes>> pages;
     int row = 0, exit = 0;                      /* WARP */
+    unsigned op = 0, id = 0;                    /* TRIGGER: 1C or 1D and the id; IF: the cond (0 set, 1 clear), id */
+    int ref = -1, place = -1;                   /* IF, ELSE: the label jumped to; ELSE, ENDIF: the label placed */
     bool skip = false;                          /* names a key with no value now (MAP_KEY_UNBOUND): emits nothing */
 };
 struct Section { int id; int line; std::vector<Stmt> body; bool closed = false; };
+struct Block { int line; int no, end; bool has_else; };  /* an open `if`: its labels, past its branch and its end */
 
 /* "<file>:<line>: " as errors name a line ("line <n>: " for an empty file name) */
 std::string at_line(const std::string& file, int line) {
@@ -192,9 +272,28 @@ std::string section_name(int id) { return id == ARRIVAL ? "arrival" : std::to_st
 
 bool run(const std::string& text, const std::string& file, const MapKeyResolver& keys, MapScriptOut* out, Fail* f) {
     std::vector<Section> sections;
-    int n = 0;
+    std::vector<Block> blocks;  /* the open ifs of the section being read */
+    struct Pending { int line = 0; Refusals r; std::vector<std::vector<Bytes>> paid; bool free = false; } pend;  /* `text` lines waiting for their reward */
+    int n = 0, labels = 0;
     size_t at = 0;
     const auto fail = [&](const std::string& why) { return *f = {why, n}, false; };
+    /* A use's call id, *id; else false with the error. */
+    const auto call_id = [&](CallUse use, unsigned* id) {
+        use.line = n;
+        if (use.var.empty() || use.var.size() > NAME_MAX || !content_name_valid(use.var))
+            return fail("a flag or variable name is 1 to " + std::to_string(NAME_MAX) + " of a-z, 0-9 and _");
+        const int v = keys.call ? keys.call(use) : -1;
+        if (v < CALL_BAND || v >= CALL_BAND + (int)CALL_MAX)
+            return fail("no call id for " + std::string(use.kind == CallKind::Flag ? "flag " : "variable ") + use.var +
+                        ": the script is compiled without its pack's call table");
+        return *id = (unsigned)v, true;
+    };
+    const auto trigger_no = [&](const std::string& s, const char* usage, unsigned* id) {
+        long long v = 0;
+        if (!number(s, 0, 99999, &v)) return fail(usage);
+        if (v >= STOCK_TRIGGERS) return fail("a stock trigger is 0 to " + std::to_string(STOCK_TRIGGERS - 1));
+        return *id = (unsigned)v, true;
+    };
     while (at < text.size()) {
         size_t e = text.find('\n', at);
         if (e == std::string::npos) e = text.size();
@@ -221,20 +320,61 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             } else return fail("expected `section arrival` or `section talk <5-12>`");
             for (const Section& s : sections)
                 if (s.id == id) return fail("this section is also at line " + std::to_string(s.line));
+            pend = {};
             sections.push_back({id, n, {}, false});
             continue;
         }
         if (sections.empty() || sections.back().closed) return fail("`" + k + "` is outside a section (open one with `section`)");
         Section& sec = sections.back();
         Stmt st{Stmt::END, n};
-        const bool after_reward = !sec.body.empty() && sec.body.back().kind == Stmt::REWARD;
-        if (after_reward && k != "end") return fail("`" + k + "` can never run: every path of a reward ends the script");
+        const Stmt::Kind last = sec.body.empty() ? Stmt::END : sec.body.back().kind;
+        if ((last == Stmt::REWARD || last == Stmt::SERVICE) && k != "end" && k != "else" && k != "endif")
+            return fail("`" + k + "` can never run: " +
+                        (last == Stmt::REWARD ? "every path of a reward ends the script" : "a `service` leaves the script"));
         if (k == "end") {
             if (t.size() != 1) return fail("`end` takes nothing");
+            if (!blocks.empty()) return *f = {"this `if` has no `endif`", blocks.back().line}, false;
+            if (pend.line) return *f = {"`text` lines are for the `reward` after them: there is none", pend.line}, false;
             sec.closed = true;
         } else if (k == "battle") {
             if (t.size() != 1) return fail("`battle` takes nothing");
             st.kind = Stmt::BATTLE;
+        } else if (k == "fight") {
+            st.kind = Stmt::FIGHT;
+            if (t.size() < 2 || t.size() > 4) return fail("expected `fight <character> [<character> [<character>]]`");
+            std::string names;
+            for (size_t i = 1; i < t.size(); ++i) {
+                const int sid = t[i].quoted || !keys.character ? -1 : keys.character(t[i].s);
+                if (sid != MAP_KEY_UNBOUND && (sid < 0 || sid > 0xFE))
+                    return fail("unknown character " + t[i].s + " (a [[character]] name)");
+                for (size_t j = 1; j < i; ++j)
+                    if (t[j].s == t[i].s) return fail(t[i].s + " is named twice in one fight");
+                names += (i > 1 ? ", " : "") + t[i].s;
+                if (sid != MAP_KEY_UNBOUND) st.team.push_back(sid);  /* one not standing now is left out */
+            }
+            st.skip = st.team.empty();
+            if (st.skip)
+                out->skipped.push_back(at_line(file, n) + "fight " + names + ": none of them stands now, so this "
+                                                          "fight does nothing");
+        } else if (k == "text") {
+            const std::string what = t.size() > 1 ? t[1].s : "";
+            if (t.size() < 3 || t.size() > 5 || (what != "paid" && what != "full" && what != "stack" && what != "purse"))
+                return fail("expected `text paid|full|stack|purse \"<line>\" [\"<line>\" [\"<line>\"]]` (1 to 3 lines)");
+            std::vector<Bytes> rows;
+            for (size_t i = 2; i < t.size(); ++i) {
+                if (!t[i].quoted) return fail("a line is written in double quotes");
+                Bytes row;
+                const std::string w = line_bytes(t[i].s, what == "full", &row);
+                if (!w.empty()) return fail(w);
+                pend.free = pend.free || t[i].s.find("{free}") != std::string::npos;
+                rows.push_back(row);
+            }
+            std::vector<Bytes>* slot = what == "full" ? &pend.r.full : what == "stack" ? &pend.r.stack : &pend.r.purse;
+            if (what == "paid") pend.paid.push_back(rows);  /* one box each; repeat for more */
+            else if (!slot->empty()) return fail("`text " + what + "` is given twice for one reward");
+            else *slot = rows;
+            if (!pend.line) pend.line = n;
+            continue;
         } else if (k == "say") {
             st.kind = Stmt::SAY;
             if (t.size() < 2) return fail("`say` needs a quoted line");
@@ -242,7 +382,7 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             for (size_t i = 1; i < t.size(); ++i) {
                 if (!t[i].quoted) return fail("a line is written in double quotes");
                 Bytes row;
-                const std::string w = row_bytes(t[i].s, &row);
+                const std::string w = line_bytes(t[i].s, false, &row);
                 if (!w.empty()) return fail(w);
                 st.rows.push_back(row);
             }
@@ -268,11 +408,11 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                 out->map_keys.push_back(t[1].s);
         } else if (k == "reward") {
             st.kind = Stmt::REWARD;
-            const char* usage = "expected `reward flag <trigger> items <key> <n>[, <key> <n>...] money <bits>`";
+            const char* usage = "expected `reward flag <trigger> items <key> <n>[, <key> <n>...] [money <bits>] [speaker]`";
             size_t i = 1;
             std::vector<std::string> item_keys;
-            if (t.size() < 8 || t[i].s != "flag" || !number(t[i + 1].s, 0, 0xFFFF, &v)) return fail(usage);
-            st.trigger = (unsigned)v;
+            if (t.size() < 6 || t[i].s != "flag") return fail(usage);
+            if (!trigger_no(t[i + 1].s, usage, &st.trigger)) return false;
             i += 2;
             if (t[i++].s != "items") return fail(usage);
             for (;;) {
@@ -292,16 +432,28 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                 if (i < t.size() && t[i].s == ",") { ++i; continue; }
                 break;
             }
-            if (i + 2 != t.size() || t[i].s != "money" || !number(t[i + 1].s, 1, 999999, &v))
-                return fail("money is 1 to 999999 bits: " + std::string(usage));
-            st.bits = (int)v;
+            if (i < t.size() && t[i].s == "money") {
+                if (i + 1 >= t.size() || !number(t[i + 1].s, 1, 999999, &v))
+                    return fail("money is 1 to 999999 bits: " + std::string(usage));
+                st.money = true, st.bits = (int)v;
+                i += 2;
+            }
+            if (i < t.size() && t[i].s == "speaker") st.speaker = true, ++i;
+            if (i != t.size()) return fail(usage);
+            if (st.speaker && sec.id == ARRIVAL) return fail("`speaker` needs a talk section: the arrival has no one to speak");
+            if (!st.money && (!pend.r.stack.empty() || !pend.r.purse.empty() || pend.free))
+                return fail("`text stack`, `text purse` and {free} belong to a reward with `money`");
+            st.own = pend.r;
+            const auto paid = pend.paid;
+            pend = {};
             if (st.skip) {  /* no paid boxes: item_name is never asked for a value it was not given */
                 sec.body.push_back(st);
                 continue;
             }
             std::vector<std::string> lines;
             for (const auto& [id, amount] : st.items) lines.push_back("Got " + keys.item_name(id) + " x" + std::to_string(amount) + "!");
-            lines.push_back("Got " + std::to_string(st.bits) + " bits!");
+            if (st.money) lines.push_back("Got " + std::to_string(st.bits) + " bits!");
+            if (!paid.empty()) st.pages = paid, lines.clear();
             for (size_t p = 0; p < lines.size(); p += 3) {
                 std::vector<Bytes> page;
                 for (size_t j = p; j < lines.size() && j < p + 3; ++j) {
@@ -312,36 +464,154 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                 }
                 st.pages.push_back(page);
             }
+        } else if (k == "service") {
+            st.kind = Stmt::SERVICE;
+            if (t.size() != 2 || t[1].quoted) return fail("expected `service <name>`");
+            if (!content_service_known(t[1].s)) return fail("unknown service " + t[1].s + " (the one service is market_evolution)");
+            if (sec.id == ARRIVAL) return fail("`service` needs a talk section: the arrival has no one to speak");
+        } else if (k == "set" || k == "clear" || k == "add") {
+            st.kind = Stmt::TRIGGER;
+            st.op = k == "clear" ? 0x1D : 0x1C;
+            const std::string what = t.size() > 1 ? t[1].s : "";
+            const std::string var_usage = "expected `" + k + " var <name> <whole number>` (a 32-bit whole number)";
+            const char* trigger_usage = k == "set" ? "expected `set trigger <0-799>`" : "expected `clear trigger <0-799>`";
+            if (k != "add" && what == "trigger") {
+                if (t.size() != 3) return fail(trigger_usage);
+                if (!trigger_no(t[2].s, trigger_usage, &st.id)) return false;
+            } else if (k != "add" && what == "flag") {
+                if (t.size() != 3) return fail("expected `" + k + " flag <name>`");
+                if (!call_id({CallKind::Flag, t[2].s}, &st.id)) return false;
+            } else if (k != "clear" && what == "var") {
+                CallUse use{k == "set" ? CallKind::VarSet : CallKind::VarAdd, t.size() > 2 ? t[2].s : ""};
+                if (t.size() != 4 || !whole(t[3].s, &use.value)) return fail(var_usage);
+                if (!call_id(use, &st.id)) return false;
+            } else
+                return fail(k == "set"     ? "expected `set flag <name>`, `set trigger <0-799>` or `set var <name> <whole number>`"
+                            : k == "clear" ? "expected `clear flag <name>` or `clear trigger <0-799>`"
+                                           : var_usage);
+        } else if (k == "if") {
+            st.kind = Stmt::IF;
+            const bool neg = t.size() > 1 && t[1].s == "not";
+            const size_t i = neg ? 2 : 1;
+            const std::string what = t.size() > i ? t[i].s : "";
+            const char* usage = "expected `if [not] flag <name>`, `if [not] trigger <0-799>` or `if var <name> <op> <whole number>`";
+            st.op = neg;
+            if (what == "trigger") {
+                if (t.size() != i + 2) return fail(usage);
+                if (!trigger_no(t[i + 1].s, "expected `if [not] trigger <0-799>`", &st.id)) return false;
+            } else if (what == "flag") {
+                if (t.size() != i + 2) return fail(usage);
+                if (!call_id({CallKind::Flag, t[i + 1].s}, &st.id)) return false;
+            } else if (what == "var" && !neg) {
+                static const char* const OPS[] = {"==", "!=", "<", "<=", ">", ">="};  /* Cmp's order */
+                CallUse use{CallKind::VarTest, t.size() > 2 ? t[2].s : ""};
+                const auto op = t.size() == 5 ? std::find(std::begin(OPS), std::end(OPS), t[3].s) : std::end(OPS);
+                if (op == std::end(OPS) || !whole(t[4].s, &use.value))
+                    return fail("expected `if var <name> <op> <whole number>`, <op> one of == != < <= > >=");
+                use.cmp = (Cmp)(op - std::begin(OPS));
+                if (!call_id(use, &st.id)) return false;
+            } else
+                return fail(usage);
+            if (blocks.size() == NEST_MAX) return fail("ifs nest at most " + std::to_string(NEST_MAX) + " deep");
+            blocks.push_back({n, labels, labels + 1, false});
+            labels += 2;
+            st.ref = blocks.back().no;
+        } else if (k == "else" || k == "endif") {
+            if (t.size() != 1) return fail("`" + k + "` takes nothing");
+            if (blocks.empty()) return fail("`" + k + "` has no `if`");
+            Block& b = blocks.back();
+            if (k == "else") {
+                if (b.has_else) return fail("the `if` at line " + std::to_string(b.line) + " already has an `else`");
+                b.has_else = true;
+                st.kind = Stmt::ELSE, st.ref = b.end, st.place = b.no;
+            } else {
+                st.kind = Stmt::ENDIF, st.place = b.has_else ? b.end : b.no;
+                blocks.pop_back();
+            }
         } else return fail("unknown statement `" + k + "`");
         sec.body.push_back(st);
     }
+    if (!blocks.empty()) return *f = {"this `if` has no `endif`", blocks.back().line}, false;
     if (!sections.empty() && !sections.back().closed)
         return *f = {"section " + section_name(sections.back().id) + " has no end", sections.back().line}, false;
+
+    /* A `fight` that stands now leaves pstat 0xFA at 1 for the script's next arrival (a fled or won fight returns here):
+     * the arrival clears it before it ends, and the script gets an arrival section if it had none. A fight skipped (no
+     * one in it stands) never sets it, so such a script is as if it had no fight. */
+    const auto fighting = [](const Section& x) {
+        return std::any_of(x.body.begin(), x.body.end(), [](const Stmt& y) { return y.kind == Stmt::FIGHT && !y.skip; });
+    };
+    const bool any_fight = std::any_of(sections.begin(), sections.end(), fighting);
+    if (any_fight && std::none_of(sections.begin(), sections.end(), [](const Section& x) { return x.id == ARRIVAL; }))
+        sections.insert(sections.begin(), Section{ARRIVAL, 0, {Stmt{Stmt::END, 0}}, true});
 
     /* the table: u16 first-body offset, {section, offset} pairs, 0xFFFF; then the bodies in order */
     Bytes b;
     const size_t table = 2 + 4 * sections.size() + 2;
     std::vector<size_t> starts;
-    // bodies are emitted after the table, so offsets are known as we go
+    // bodies are emitted after the table, so offsets are known as we go; a jump to a label later on is fixed up after
     Bytes bodies;
+    std::vector<size_t> label((size_t)labels);
+    std::vector<std::pair<size_t, int>> fix;  /* (where in bodies, label) */
     for (const Section& s : sections) {
         starts.push_back(table + bodies.size());
+        /* After a predefined fight a win comes back here with pstat 0xFA still 1 (docs/GAME.md 6.1): in a section
+         * with a `fight`, `end`, `reward` and `warp` clear it first, as the factory's talks do. */
+        const bool fa = s.id == ARRIVAL ? any_fight : fighting(s);
+        const Bytes clear_fa = {0x1E, 0x00, 0xFA, 0x00};
         for (const Stmt& st : s.body) {
             if (st.skip) continue;
             switch (st.kind) {
                 case Stmt::SAY: cat(bodies, say(s.id == ARRIVAL ? ARRIVAL_OWNER : s.id, st.rows)); break;
                 case Stmt::BATTLE: for (uint8_t v : {0x27, 0x00, 0x67, 0x00, 0x01, 0x00, 0x66, 0x00}) bodies.push_back(v); break;
-                case Stmt::WARP:
+                case Stmt::FIGHT:  /* FADEOUT_HUD, a frame, 0xFA 1, the team in 0xFB-0xFD (0xFF none), START_BATTLE */
+                    for (uint8_t v : {0x27, 0x00, 0x67, 0x00, 0x01, 0x00, 0x1E, 0x00, 0xFA, 0x01}) bodies.push_back(v);
+                    for (size_t k = 0; k < 3; ++k)
+                        for (uint8_t v : {0x1E, 0x00, (int)(0xFB + k), k < st.team.size() ? st.team[k] : 0xFF})
+                            bodies.push_back(v);
+                    bodies.push_back(0x66), bodies.push_back(0);
+                    break;
+                case Stmt::WARP:  /* WARP_TO leaves the section: the clear `end` makes is never reached */
+                    if (fa) cat(bodies, clear_fa);
                     for (uint8_t v : {(uint8_t)0x4B, (uint8_t)st.row, (uint8_t)st.exit, (uint8_t)0xFF}) bodies.push_back(v);
                     break;
-                case Stmt::REWARD: cat(bodies, haul_tail(table + bodies.size(), st.trigger, st.items, st.bits, st.pages)); break;
-                case Stmt::END:  /* every path of a reward emitted has ended already */
-                    if (&st == &s.body[0] || (&st - 1)->kind != Stmt::REWARD || (&st - 1)->skip)
-                        bodies.push_back(0xFE), bodies.push_back(0);
+                case Stmt::REWARD:  /* the clear first: haul_tail's jumps are offsets from where it starts */
+                    if (fa) cat(bodies, clear_fa);
+                    {
+                        const int owner = st.speaker ? s.id : 0xFF;
+                        cat(bodies, st.money ? haul_tail(table + bodies.size(), st.trigger, st.items, st.bits, st.pages, st.own, owner)
+                                             : reward_tail(table + bodies.size(), st.trigger, st.items, st.pages, st.own, owner));
+                    }
                     break;
+                case Stmt::SERVICE:  /* the owner for the served script, then JUMP_TO_FILE: the section's end never runs */
+                    if (fa) cat(bodies, clear_fa);
+                    for (int v : {0x1E, 0x00, SERVICE_OWNER_PSTAT, s.id, 0x17, 0x00, SERVICE_SCRIPT_ID & 0xFF,
+                                  SERVICE_SCRIPT_ID >> 8, s.id, 0x00})
+                        bodies.push_back((uint8_t)v);
+                    break;
+                case Stmt::END:  /* every path of a reward or a service emitted has ended already */
+                    if (&st == &s.body[0] || ((&st - 1)->kind != Stmt::REWARD && (&st - 1)->kind != Stmt::SERVICE) ||
+                        (&st - 1)->skip) {
+                        if (fa) cat(bodies, clear_fa);
+                        bodies.push_back(0xFE), bodies.push_back(0);
+                    }
+                    break;
+                case Stmt::TRIGGER: bodies.push_back((uint8_t)st.op), bodies.push_back(0), put16(bodies, st.id); break;
+                case Stmt::IF:
+                    fix.push_back({bodies.size() + IF_TO, st.ref});
+                    cat(bodies, if_not(st.op, st.id, 0));
+                    break;
+                case Stmt::ELSE:  /* the branch before jumps past the end; the `else` branch starts here */
+                    bodies.push_back(0x16), bodies.push_back(0);  /* JUMP_TO */
+                    fix.push_back({bodies.size(), st.ref}), put16(bodies, 0);
+                    label[(size_t)st.place] = table + bodies.size();
+                    break;
+                case Stmt::ENDIF: label[(size_t)st.place] = table + bodies.size(); break;
             }
         }
     }
+    for (const auto& [where, l] : fix)
+        bodies[where] = (uint8_t)label[(size_t)l], bodies[where + 1] = (uint8_t)(label[(size_t)l] >> 8);
     put16(b, (unsigned)table);
     for (size_t i = 0; i < sections.size(); ++i) put16(b, sections[i].id), put16(b, (unsigned)starts[i]);
     put16(b, 0xFFFF);
@@ -353,6 +623,22 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     return true;
 }
 }  // namespace
+
+int content_call_find(const std::vector<CallEntry>& table, int pack, const CallUse& u) {
+    for (size_t i = 0; i < table.size(); ++i) {
+        const CallEntry& e = table[i];
+        if (e.pack == pack && e.kind == u.kind && e.var == u.var && e.cmp == u.cmp && e.value == u.value)
+            return CALL_BAND + (int)i;
+    }
+    return -1;
+}
+
+int content_call_intern(std::vector<CallEntry>* table, int pack, const CallUse& u) {
+    const int id = content_call_find(*table, pack, u);
+    if (id >= 0 || table->size() >= CALL_MAX) return id;
+    table->push_back({pack, u.kind, u.var, u.cmp, u.value});
+    return CALL_BAND + (int)table->size() - 1;
+}
 
 bool content_mapscript_compile(const std::string& text, const std::string& file, const MapKeyResolver& keys,
                                MapScriptOut* out, std::string* err) {
@@ -402,5 +688,7 @@ MapKeyResolver content_mapscript_offline(const StockCatalog* stock,
     r.item_name = [=](int id) {
         return stock && id >= 0 && (size_t)id < stock->item_names.size() ? stock->item_names[id] : std::string("Pack item");
     };
+    r.call = [](const CallUse&) { return -1; };
+    r.character = [](const std::string&) { return -1; };
     return r;
 }

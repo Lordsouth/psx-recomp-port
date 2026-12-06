@@ -42,9 +42,6 @@ set(_dw_codegen_setup
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_roster_flags.c"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_roster_saves.c"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_cheats.c"
-                          "${CMAKE_CURRENT_SOURCE_DIR}/dw_newmaps.c"
-                          "${CMAKE_CURRENT_SOURCE_DIR}/dw_newmaps_files.c"
-                          "${CMAKE_CURRENT_SOURCE_DIR}/dw_market.c"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_house.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_smooth60.c"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_content.cpp"
@@ -52,7 +49,9 @@ set(_dw_codegen_setup
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_moves.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_assets.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_maps.cpp"
+                          "${CMAKE_CURRENT_SOURCE_DIR}/content/content_flags.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_mapscript.cpp"
+                          "${CMAKE_CURRENT_SOURCE_DIR}/content/content_services.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_chart.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_finisher.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/content/content_voice.cpp"
@@ -133,6 +132,7 @@ foreach(_content_check content_check content_check_test)
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_effects.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_icons.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_mapscript.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/content/content_services.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_schema.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_registry.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/content/content_record.cpp"
@@ -146,5 +146,6 @@ foreach(_content_check content_check content_check_test)
     target_include_directories(${_content_check} PRIVATE "${PSXRECOMP_ROOT}/recompiler/lib/toml11")
     psxrecomp_sha256_file(${_content_check})  # psx_sha256_file (convert-dw15) and the runtime's include folder
     target_compile_features(${_content_check} PRIVATE cxx_std_17)
+    target_compile_definitions(${_content_check} PRIVATE CONTENT_OFFLINE)  # content_services.cpp: no responder
 endforeach()
 target_compile_definitions(content_check_test PRIVATE CONTENT_TEST_TYPES)
