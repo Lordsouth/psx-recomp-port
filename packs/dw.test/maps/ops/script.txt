@@ -1,0 +1,27 @@
+# dw.test:map/ops's script: the keeper's talk (record 2) buys and sells meat; leaving (or Triangle) costs a toll.
+section arrival
+end
+
+section talk 7
+choice "Buy meat for 500" "Sell meat for 300" "Leave"
+case 1
+if money < 500
+say "Not enough bits."
+else
+take money 500
+give item stock:item/meat 1
+say "Here is your meat."
+endif
+case 2
+if item stock:item/meat == 0
+say "You have no meat."
+else
+take item stock:item/meat 1
+give money 300
+say "Thanks for the meat."
+endif
+case 3
+take money 50
+say "A toll of 50 bits. Bye!"
+endchoice
+end

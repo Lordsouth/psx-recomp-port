@@ -3609,6 +3609,174 @@ class MapScriptFlags(unittest.TestCase):
         self.assertNotIn("  d:map/a\n", err)
 
 
+class MapScriptOps(unittest.TestCase):
+    """give/take item and money, `if item`/`if money`, and `choice` (docs/CONTENT.md, "Map scripts"): the bytes of
+    docs/GAME.md 4.5-4.6, each IF form's own jump offset, the selection's jumps and cancel, and the refusals."""
+    TABLE = "08 00 05 00 08 00 ff ff"   # one talk 5 section, its body at 8
+
+    @classmethod
+    def setUpClass(cls):
+        table = read(os.path.join(ROOT, "content", "content_stock_names.inc")).split("STOCK_ITEMS[128] = {")[1]
+        cls.MEAT = re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M).index("Meat")
+
+    def compile(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write(text)
+            return run(CHECK, "script", tmp)
+
+    def bytes_of(self, text):
+        code, out, err = self.compile(text)
+        self.assertEqual(code, 0, out + [err])
+        return bytes.fromhex(out[0])
+
+    def fails(self, text, expect):
+        code, out, _ = self.compile(text)
+        self.assertEqual((code, out), (1, ["script.txt:" + expect]), text)
+
+    @staticmethod
+    def ops(b):
+        return {p: (t, targets) for p, t, targets in MapScriptFlags.ops(b)}
+
+    def test_give_take_bytes(self):
+        m = "%02x" % self.MEAT
+        b = self.bytes_of("section talk 5\ngive item stock:item/meat 3\ntake item stock:item/meat 99\n"
+                          "give money 1500\ntake money 999999\nend\n")
+        self.assertEqual(b.hex(" "), self.TABLE + " 28 00 %s 03 29 00 %s 63 2a 00 dc 05 00 00 2b 00 3f 42 0f 00 fe 00"
+                         % (m, m))
+        for line, expect in (("give item stock:item/meat 0", "an amount is 1 to 99 (the stack limit)"),
+                             ("take item stock:item/meat 100", "an amount is 1 to 99 (the stack limit)"),
+                             ("give money 0", "money is 1 to 999999 bits"),
+                             ("take money 1000000", "money is 1 to 999999 bits"),
+                             ("give item stock:item/nothing 1", "unknown item key stock:item/nothing"),
+                             ("give meat 1", "expected `give item <key> <1-99>` or `give money <1-999999>`"),
+                             ("take item stock:item/meat", "expected `take item <key> <1-99>` or `take money <1-999999>`")):
+            with self.subTest(line):
+                self.fails("section talk 5\n%s\nend\n" % line, "2: " + expect)
+
+    def test_if_item_offset(self):
+        """The item form is 14 B with its jump at +10, the money form 16 B with its jump at +12 (the trigger form's is
+        +8): each lands on the `else` branch's box."""
+        for test, head, size in (("item stock:item/meat >= 3", "19 00 24 00 %02x 02 03 00 18 00" % self.MEAT, 14),
+                                 ("money < 500", "19 00 25 00 00 05 f4 01 00 00 18 00", 16)):
+            with self.subTest(test):
+                b = self.bytes_of('section talk 5\nif %s\nsay "A"\nelse\nsay "B"\nendif\nend\n' % test)
+                ops = self.ops(b)
+                at = 8
+                self.assertTrue(ops[at][0].startswith("IF "), ops)
+                self.assertEqual(b[at:at + size - 4].hex(" "), head)
+                self.assertEqual(b[at + size - 2:at + size], b"\x19\x00")
+                to = struct.unpack_from("<H", b, at + size - 4)[0]
+                self.assertEqual(ops[at][1], [to])
+                self.assertEqual(ops[at + size][0], "SET_DIALOG_OWNER 5")              # the "A" box follows the IF
+                self.assertEqual(b[to:to + 6], bytes.fromhex("1b05 1a00 8261"))         # the jump: the "B" box
+                self.assertTrue(ops[to - 4][0].startswith("JUMP_TO"))                   # after "A"'s jump past endif
+
+    def test_ops_map(self):
+        for op, code in (("==", 0), ("!=", 1), ("<", 5), ("<=", 3), (">", 4), (">=", 2)):
+            with self.subTest(op):
+                b = self.bytes_of("section talk 5\nif money %s 7\nendif\nif item stock:item/meat %s 7\nendif\nend\n"
+                                  % (op, op))
+                self.assertEqual((b[8 + 5], b[8 + 16 + 5]), (code, code))
+
+    CHOICE = ('section talk 5\nchoice "One" "Two" "Three"\ncase 1\nsay "A"\ncase 2\nsay "B"\ncase 3\nsay "C"\n'
+              'endchoice\nend\n')
+
+    def test_choice_jumps(self):
+        """Each row lands on its case's body, Triangle's code (after `12 00`) jumps to the last case, and every case
+        ends with a jump past `endchoice`, so nothing falls through."""
+        b = self.bytes_of(self.CHOICE)
+        ops = self.ops(b)
+        self.assertEqual(ops[8][0], "SET_DIALOG_OWNER 253")
+        sel, rows = ops[10]
+        self.assertRegex(sel, r'^SET_SELECTION ->\w+ ->\w+ ->\w+ cancel ->\w+ "One/Two/Three"$')
+        cancel = int(re.search(r"cancel ->(\w+)", sel).group(1), 16)
+        self.assertEqual(b[cancel - 2:cancel], b"\x12\x00")
+        self.assertEqual(ops[cancel], ("JUMP_TO ->%04x" % rows[2], [rows[2]]))
+        end = len(b) - 2
+        self.assertEqual(ops[end][0], "END_SECTION")
+        for to, letter in zip(rows, "ABC"):
+            self.assertEqual(b[to:to + 6], bytes.fromhex("1b05 1a00") + E_wide(letter))
+            jump = to + 10                                                       # past the one-line box
+            self.assertEqual(ops[jump], ("JUMP_TO ->%04x" % end, [end]), letter)
+        self.assertEqual(rows, [cancel + 4, cancel + 18, cancel + 32])          # the cases in order, back to back
+
+    def test_choice_owner(self):
+        """`1B FD` (the tamer) before every selection; the box after it is the section's own again."""
+        b = self.bytes_of('section talk 5\nsay "Hi"\nchoice "Yes" "No"\ncase 1\ncase 2\nendchoice\nsay "Z"\nend\n'
+                          'section arrival\nchoice "Yes" "No"\ncase 1\ncase 2\nendchoice\nsay "Z"\nend\n')
+        sels = [p for p in range(len(b) - 1) if b[p] == 0x10 and b[p + 1] == 2 and b[p - 2:p] == b"\x1b\xfd"]
+        self.assertEqual(len(sels), 2)
+        z = E_wide("Z")
+        self.assertIn(b"\x1b\x05\x1a\x00" + z, b)
+        self.assertIn(b"\x1b\xff\x1a\x00" + z, b)
+
+    def test_choice_limits(self):
+        ok = 'section talk 5\nchoice "A" "B"\ncase 1\ncase 2\nendchoice\nend\n'
+        self.bytes_of(ok)
+        self.bytes_of("section talk 5\n" + "if flag a\n" * 7 + 'choice "A" "B"\ncase 1\ncase 2\nendchoice\n'
+                      + "endif\n" * 7 + "end\n")
+        for what, text, expect in (
+                ("1 row", 'section talk 5\nchoice "A"\ncase 1\nendchoice\nend\n',
+                 '2: a choice has 2 or 3 rows (this one has 1)'),
+                ("4 rows", 'section talk 5\nchoice "A" "B" "C" "D"\nend\n', '2: a choice has 2 or 3 rows (this one has 4)'),
+                ("row rules", 'section talk 5\nchoice "A" "%s"\nend\n' % ("b" * 29),
+                 "2: a line is at most 28 characters (this one has 29)"),
+                ("missing case", 'section talk 5\nchoice "A" "B" "C"\ncase 1\ncase 2\nendchoice\nend\n',
+                 "5: the choice at line 2 has 3 rows: `case 3` is missing"),
+                ("out of order", 'section talk 5\nchoice "A" "B"\ncase 2\ncase 1\nendchoice\nend\n',
+                 "3: `case 2` is out of order: the next is `case 1`"),
+                ("past the rows", 'section talk 5\nchoice "A" "B"\ncase 1\ncase 2\ncase 3\nendchoice\nend\n',
+                 "5: the choice at line 2 has 2 rows: there is no `case 3`"),
+                ("before case 1", 'section talk 5\nchoice "A" "B"\nsay "x"\ncase 1\ncase 2\nendchoice\nend\n',
+                 "3: after `choice` comes `case 1`"),
+                ("case alone", "section talk 5\ncase 1\nend\n", "2: `case` has no `choice`"),
+                ("endchoice alone", "section talk 5\nendchoice\nend\n", "2: `endchoice` has no `choice`"),
+                ("case in an if", 'section talk 5\nchoice "A" "B"\ncase 1\nif flag a\ncase 2\n',
+                 "5: the `if` at line 4 has no `endif` before this `case`"),
+                ("endif in a choice", 'section talk 5\nchoice "A" "B"\ncase 1\nendif\n', "4: `endif` has no `if`"),
+                ("no endchoice", 'section talk 5\nchoice "A" "B"\ncase 1\ncase 2\nend\n',
+                 "2: this `choice` has no `endchoice`"),
+                ("nine deep", "section talk 5\n" + "if flag a\n" * 8 + 'choice "A" "B"\n',
+                 "10: a choice counts as an if: ifs nest at most 8 deep")):
+            with self.subTest(what):
+                self.fails(text, expect)
+
+    def test_choice_case_may_end_in_a_reward(self):
+        """A reward ends its case's paths: the next `case` and `endchoice` may follow it."""
+        b = self.bytes_of('section talk 5\nchoice "A" "B"\ncase 1\nreward flag 630 items stock:item/meat 1\ncase 2\n'
+                          'say "B"\nendchoice\nend\n')
+        self.assertEqual(b[-2:], b"\xfe\x00")
+
+    def test_unbound_item_test(self):
+        """An unbound pack item counts 0 at compile time: only the branch that holds is emitted, and a give or take
+        of it is skipped with its line (none for one inside a branch not emitted)."""
+        if not os.path.isfile(CHECK_TEST):
+            raise AssertionError("%s is not built" % CHECK_TEST)
+        script = ('section talk 5\nif item x:item/gone == 0\nsay "A"\nelse\nsay "B"\nendif\n'
+                  'if item x:item/gone >= 1\nsay "C"\ngive item x:item/gone 1\nelse\nsay "D"\nendif\n'
+                  'give item x:item/gone 1\ntake item x:item/gone 2\nend\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "script.txt"), "w", newline="\n") as f:
+                f.write(script)
+            code, out, err = run(CHECK_TEST, "script-unbound", tmp, "x:item/gone")
+        self.assertEqual((code, out), (0, [
+            self.TABLE + " 1b 05 1a 00 82 60 0d 00 00 00 1b 05 1a 00 82 63 0d 00 00 00 fe 00",   # "A", "D", END
+            "skip script.txt:13: give item x:item/gone: it cannot be bound now, so this gives nothing",
+            "skip script.txt:14: take item x:item/gone: it cannot be bound now, so this takes nothing"]), err)
+
+    def test_the_committed_ops_screen_compiles(self):
+        code, out, _ = run(CHECK, "script", os.path.join(ROOT, "packs", "dw.test", "maps", "ops"))
+        self.assertEqual(code, 0, out)
+
+
+def E_wide(text):
+    """`text` as the compiler's fullwidth glyphs (newmap_engine.dialog_text)."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import newmap_engine as E
+    return E.dialog_text([text])
+
+
 class FlagBits(unittest.TestCase):
     """Pack flags in the arena's FLAG_BITS (Part 8 Phase C Task 1): one bit per flag name, 4,096 across all packs, given
     in the call table's order (load order, then folder, then line); content_check_test flag-bits prints them as

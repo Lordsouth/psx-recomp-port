@@ -614,15 +614,26 @@ result: bit 0x80 ANDs, 0x40 ORs, neither replaces (`:917-998`). `cond & 0x38` pi
 - 0x10, u16 offset: jump if the result is true. 0x18, u16 offset: jump if false; keep the low bits 0, since 0x19 ends the block.
 - 0x20, by low bits (`src/main/script_value.c:183-386`): 0 stat, 1 card, 4 item: u8 id, u8 compare, u16. 2 move, 3 condition:
   u8, u8 negate. 5 money: pad, u8 compare, s32. Stat ids are in `include/dw/script.h:128-150`.
+- One test and one jump, as dw.content's map scripts compile `if`: the trigger form `19 00 cc 00 tt tt 18 00 oo oo 19 00`
+  is 12 B with the jump's u16 at +8; the item count `19 00 24 00 item op nn nn 18 00 oo oo 19 00` is 14 B, jump at +10;
+  money `19 00 25 00 00 op s32 18 00 oo oo 19 00` is 16 B, jump at +12 [code; offline: `test_content_check.py
+  MapScriptOps`]. The compare byte is `scriptCompareValue`'s: == 0, != 1, >= 2, <= 3, > 4, < 5.
 
 **SET_SELECTION** is `10 nn`, nn u16 offsets, `1A 00`, text, `12 00`, cancel code. Nothing falls through: confirm jumps to
 the chosen offset, and Triangle jumps to the end of the text plus 2 bytes unless trigger 0x31 is set
-(`src/main/script_textbox.c:243-258,1040-1041`). Without the filler Triangle lands inside the next op.
+(`src/main/script_textbox.c:243-258,1040-1041`). Without the filler Triangle lands inside the next op. Stock puts a
+`16 00` JUMP_TO there (DG 126 section 0x52: `0594 SET_SELECTION ->0614 ->0658 ->0664 cancel ->0610`, `0610 JUMP_TO
+->0664`) [disc], and so does dw.content's `choice`, to its last case. A `choice` of 3 rows under `1B FD` took each
+row to its case, and Triangle ran the last case (trigger 0x31 clear); the item and money forms above branched both
+ways, `2B` past the purse left 0 [run 2026-12-06: `verify_maps.py ops`, port 8811].
 - **One entry per row, 4 rows a box.** Box 0 is registered with 4 rows (`src/main/script_textbox.c:926`), and a named owner
   takes row 0 for the name (`cursorOffsetY` 13, `:1043-1047`). So a box draws 4 entries under owner 0xFF and 3 under a named
   speaker. A 5th or 6th entry is not drawn, yet the cursor still moves to it and confirm takes it: boxes of 3-6 entries each
   returned their last index under both owners, and the screenshots show rows 1-4 (no speaker) or the name and rows 1-3
-  [run 2026-11-21: `verify_market.py box_size`]. Stock agrees: it has 327 distinct selections (338 counted once per section that reaches one), 194 with 2 entries, 130 with 3 and 3 with 4, all three of those in script 209 under owner 0xFF [stock decode 2026-11-21: `dis_script.disassemble` over every section of DG scripts 0-221].
+  [run 2026-11-21: `verify_market.py box_size`]. The tamer as owner (`1B FD`, the speaker stock sets before its
+  selections) is a named speaker too: his name on row 0, a box of 3 entries drawn whole, and of 4 entries rows 1-3
+  drawn while the cursor on the 4th sat below the box and confirm still took index 3 [run 2026-12-06: Part 8 Phase C
+  Task 4 step 0, a hand-assembled talk served by `content map test-script`, port 8810]. Stock agrees: it has 327 distinct selections (338 counted once per section that reaches one), 194 with 2 entries, 130 with 3 and 3 with 4, all three of those in script 209 under owner 0xFF [stock decode 2026-11-21: `dis_script.disassemble` over every section of DG scripts 0-221].
 - **`07` works inside a selection.** The rows go through the same `showTextbox` as `1A`, so `07 pp` prints the name of the
   species in pstat pp from `DIGIMON_DATA` (`:1124-1133`; 1.5 reads its own moved table), and the cursor width counts its
   glyphs. `07 5F`, `07 60` rows showed Greymon and Devimon, read back from `TEXTBOX_LINES_BUFFER` (0x801BE174) [run

@@ -1364,7 +1364,7 @@ flag = "cave_shell"            # optional, once only: the pack flag set when it 
   now, so this pickup is not placed`). A `once` pickup already picked up is not placed at all and its item is not
   bound.
 
-## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B
+## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B; items, money and choices in Phase C
 
 `maps/<name>/script.txt` is compiled when the pack loads, and a script that does not compile refuses the folder, with
 the line (`content_check check` prints it; `content_check script <folder>` prints the compiled bytes as hex, then a
@@ -1388,9 +1388,45 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `if flag <name>`, `if not flag <name>` | runs what follows while the pack flag is set (or clear) |
 | `if trigger <n>`, `if not trigger <n>` | the same for the game's trigger `n` (0-799) |
 | `if var <name> <op> <n>` | the same while the variable compares true; `<op>` is one of `== != < <= > >=` |
+| `if item <key> <op> <0-99>` | the same while the bag's count of that item compares true (the game counts the first bag slot holding it) |
+| `if money <op> <0-999999>` | the same while the purse compares true |
+| `give item <key> <1-99>`, `take item <key> <1-99>` | puts that many of the item in the bag, or takes them out (a take of more than the bag holds takes all it holds) |
+| `give money <1-999999>`, `take money <1-999999>` | adds bits to the purse (it stops at 999,999), or takes them (it stops at 0) |
+| `choice "<row>" "<row>" ["<row>"]` | a box of 2 or 3 rows (the `say` rules) the player picks from, spoken by the tamer; each row runs its `case`, in order |
+| `case <n>` | starts what row `n` runs (every row has one, `case 1` first, straight after `choice`); a case ends at the next `case` or `endchoice`, and never runs into the next. Triangle runs the last case |
+| `endchoice` | closes the `choice`; a choice counts as one level of the 8 an `if` may nest |
 | `else` | ends the `if`'s branch and starts the one that runs otherwise (optional, once) |
 | `endif` | closes the `if`; ifs nest at most 8 deep |
 | `end` | closes the section |
+
+**`give item` on a full bag gives nothing** and sets the game's trigger 0, as the game's own scripts do (`if trigger 0`
+reads it right after). `give item` then `set flag` can therefore drop the item for good; for anything that must not be
+lost, use `reward`, which gives all or nothing. A box after a `choice` is the section's own speaker's again.
+
+```
+section talk 7
+choice "Buy meat for 500" "Sell meat for 300" "Leave"
+case 1
+if money < 500
+say "Not enough bits."
+else
+take money 500
+give item stock:item/meat 1
+say "Here is your meat."
+endif
+case 2
+if item stock:item/meat == 0
+say "You have no meat."
+else
+take item stock:item/meat 1
+give money 300
+say "Thanks for the meat."
+endif
+case 3
+say "Bye!"
+endchoice
+end
+```
 
 The arrival of a script with a `fight` clears pstat 0xFA before its `end` (a section added in front if the script had no arrival), so a fled or won predefined fight does not leave the screen's next arrival one. A script whose every `fight` is skipped (no one in it stands) is served as if it had no fight.
 
@@ -1398,10 +1434,15 @@ Every section ends with `end`; a section may appear once, and every `if` closes 
 `end`. Errors name the file, line and reason: an unknown item, map key or arrival name, an item named twice in one
 reward, a line over 28 characters, a fourth line, a character with no glyph, a talk section outside 5 to 12, a section
 with no `end`, an `if` with no `endif` (its line), an `else` or `endif` with no `if`, a second `else`, a ninth nested
-`if`, a trigger past 799, a name that breaks the rule below, a number that is not a 32-bit whole number. A `reward`
-ends every path of its branch, so only `else`, `endif` or `end` may follow it. In the game, a `warp` or `reward` naming
-a pack key that has no value at that moment (no free row, an item that cannot be bound) is skipped with a line and the
-rest serves (How a screen plays, above).
+`if`, a trigger past 799, a name that breaks the rule below, a number that is not a 32-bit whole number, an amount
+outside 1-99 or bits outside 1-999999 (0-99 and 0-999999 in an `if`), a choice of 1 or of 4 rows (a box under a speaker
+draws 3), a statement between `choice` and `case 1`, a `case` out of order or past the rows, a missing `case`, a
+`case` or `endchoice` with no `choice` (or inside an `if` still open), a choice with no `endchoice` (its line), and a
+choice as the ninth level. A `reward` ends every path of its branch, so only `else`, `endif`, `case`, `endchoice` or
+`end` may follow it. In the game, a `warp`, `reward`, `give item` or `take item` naming a pack key that has no value at
+that moment (no free row, an item that cannot be bound) is skipped with a line and the rest serves (How a screen plays,
+above). An `if item` on such an item counts 0: only the branch that holds then is served (`== 0`, `<= n`, and `< n`
+with n > 0, run the `if` branch; `>= 1` and `> n` the `else` branch), and what the other branch holds says nothing.
 
 **Pack flags and variables.** A flag is named per pack, by the rule for a pack variable (Pack variables, below), and
 reads clear until a script sets it. It has a bit of its own, not a variable's row. It is saved in the content record

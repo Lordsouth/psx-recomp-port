@@ -1,0 +1,30 @@
+# dw.test:map/ops -- the test pack's shop-talk screen (docs/CONTENT.md, "Map scripts"): a choice that gives and takes
+# an item and money behind `if money` and `if item`. Like maps/screen it holds no game data and has no door of its own:
+# tools/verify_maps.py ops copies the factory's AFAC2 pair in, gives it maps/screen's door and stands a keeper on
+# record 2 (talk 7) with idle Tokomon on the others.
+format = 1
+name = "Ops screen"
+loading_name = 0
+time_of_day = true
+
+[music]
+font = 0
+bank = 0
+variant = 0
+
+[[arrival]]
+name = "start"
+x = 0
+y = 0
+z = -3500
+facing = 2048
+
+[[exit]]
+slot = 0
+to = "stock:map/MAYO03"
+arrival = "4"
+
+[save]
+host = "stock:map/MAYO03"
+exit = 0
+spawn = { x = 1350, y = 0, z = 2350, facing = 0 }

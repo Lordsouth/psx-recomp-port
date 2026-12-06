@@ -101,6 +101,11 @@ Chests by key (Part 8 Phase C; the glade off), screen dw.test:map/chests on AFAC
                   bag leaves the once one on the field and its flag 0, a freed slot takes it (bag +1, flag 1, through
                   the dw.content:pickup_item wrap); after re-entry it is gone and the other lies there again.
 
+Script statements (Part 8 Phase C; the glade off), screen dw.test:map/ops on AFAC2's art with maps/screen's door:
+  ops             the keeper's `choice` (buy / sell / leave), spoken by the tamer: each row gives or takes meat and
+                  bits behind `if money` and `if item` as its branch says, the toll past the purse leaves 0, and a
+                  Triangle press runs the last case.
+
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
                   exit 0 at the glade's resume spot): CONTINUE lands there, the MAYO03 load binds the glade and applies
@@ -2195,11 +2200,131 @@ def pickup(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+OPS_KEY = "dw.test:map/ops"
+OPS_LINES = {"buy": "Here is your meat.", "poor": "Not enough bits.", "sell": "Thanks for the meat.",
+             "none": "You have no meat.", "toll": "A toll of 50 bits. Bye!"}   # dw.test/maps/ops/script.txt
+
+
+def ops_pack(tmp):
+    """packs/dw.test with maps/ops alone, given maps/screen's door, the keeper (record 2, talk 7, stock Koromon), idle
+    Tokomon on the other records (their talks end) and AFAC2's built pair."""
+    dest = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: [n for n in names if n != "ops"]
+                    if os.path.basename(d) == "maps" else [])
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    d = os.path.join(dest, "maps", "ops")
+    with open(os.path.join(d, "map.toml"), "a", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n" + good[good.index("# A door added"):good.index("# A card")]
+                 + SERVICE_TOML.replace('"seller"', '"keeper"'))
+    with open(os.path.join(d, "script.txt"), "a", newline="\n") as fh:
+        fh.write("".join("\nsection talk %d\nend\n" % n for n in (5, 6, 8, 9)))
+    for built in ("screen.map", "screen.tfs"):
+        shutil.copyfile(os.path.join(AFAC, built), os.path.join(d, built))
+    return dest
+
+
+def ops(a):
+    """dw.test's ops screen (dw.test/maps/ops: the keeper's talk 7 is `choice "Buy meat for 500" "Sell meat for 300"
+    "Leave"`; buy is `if money < 500` else take 500 bits and give a meat, sell `if item meat == 0` else take the meat and
+    give 300 bits, leave takes a 50-bit toll), the glade off. Each talk: the selection is up with the tamer speaking
+    (owner 0xFD), the row is picked, and the boxes go by to the script's end:
+      - Buy with 1000 bits: 500 bits and one meat; with 400 bits: "Not enough bits.", nothing changes;
+      - Sell with one meat: no meat and 700 bits; with none: "You have no meat.", nothing changes;
+      - Leave with 30 bits: the toll leaves 0 (take money past the purse);
+      - Triangle at the selection (trigger 49 clear) runs the last case: 1000 bits become 950."""
+    from field_drive import MONEY, ACTIVE_INSTRUCTION
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": ops_pack(tmp)})
+    table = open(os.path.join(ROOT, "content", "content_stock_names.inc"), encoding="utf-8").read().split("STOCK_ITEMS[128] = {")[1]
+    meat = re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M).index("Meat")
+    r = None
+    try:
+        r = Run(a, "maps_ops", STATE)
+        g, f, check = r.g, r.f, r.check
+        purse = lambda: f.i32(MONEY)
+        meats = lambda: sum(f.bag()[30 + i] for i in range(30) if f.bag()[i] == meat)
+
+        def talk(pick, label):
+            """Talk to the keeper, pick row `pick` (or press Triangle: None) and go through the boxes to the end: the
+            OPS_LINES keys shown."""
+            g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+            f.open_talk(vec, (x, 0, z), (x, z - 700))
+            up = f.wait_for(lambda: g.d.read(ACTIVE_INSTRUCTION, 1)[0] == 0x10, 20)
+            g.advance(20)
+            check(up and g.d.read(DIALOG_OWNER, 1)[0] == 0xFD and g.d.read(*TEXT_LINES).find(E.dialog_text(["Leave"])) >= 0,
+                  "%s: the selection is up, the tamer speaking (owner %d), screenshot %s"
+                  % (label, g.d.read(DIALOG_OWNER, 1)[0], r.shot("ops_" + label)))
+            if pick is None:
+                check(not f.trigger(49), "%s: trigger 49 is clear, so Triangle may cancel" % label)
+                g.route("4:triangle,20:none")
+            else:
+                g.route(",".join(["4:down,16:none"] * pick + ["4:cross,20:none"]))
+            seen, end = [], time.time() + 40
+            while time.time() < end and f.i32(IS_SCRIPT_PAUSED) != 1:
+                text = g.d.read(*TEXT_LINES)
+                seen += [k for k, t in OPS_LINES.items() if k not in seen and text.find(E.dialog_text([t])) >= 0]
+                if g.d.read(ACTIVE_INSTRUCTION, 1)[0] == 0x1A:
+                    g.route("4:cross,20:none")
+                time.sleep(0.2)
+            g.advance(60)
+            print("MEASURE %s: lines %s, purse %d, meat %d" % (label, seen, purse(), meats()), flush=True)
+            return seen
+
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "ops")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), OPS_KEY)
+            if not check(v in POOL and walk_in(r, "walking in", target=v), "walked into the ops screen (row %s)" % v):
+                return finish(r, "ops")
+            g.advance(20)
+            n = f.npc(2)
+            if not check(bool(n) and n["script"] == 7 and n["type"] == KOROMON,
+                         "record 2 stands as the keeper: talk 7, Koromon (%s)" % n):
+                return finish(r, "ops")
+            x, z = n["pos"][0], n["pos"][2]
+            vec = f.calibrate()
+            set_purse = lambda bits: g.d.write_bytes(struct.pack("<i", bits), MONEY)
+
+            set_purse(1000)
+            f.set_bag([])
+            seen = talk(0, "buy")
+            check(seen == ["buy"] and purse() == 500 and meats() == 1, "Buy with 1000 bits: %s, purse %d (want 500), "
+                  "meat %d (want 1)" % (seen, purse(), meats()))
+            set_purse(400)
+            seen = talk(0, "buy_poor")
+            check(seen == ["poor"] and purse() == 400 and meats() == 1, "Buy with 400 bits (`if money < 500`): %s, purse "
+                  "%d, meat %d, unchanged" % (seen, purse(), meats()))
+            f.set_bag([(meat, 1)])
+            seen = talk(1, "sell")
+            check(seen == ["sell"] and purse() == 700 and meats() == 0, "Sell one meat: %s, purse %d (want 700), meat %d "
+                  "(want 0)" % (seen, purse(), meats()))
+            seen = talk(1, "sell_none")
+            check(seen == ["none"] and purse() == 700 and meats() == 0, "Sell with no meat (`if item meat == 0`): %s, "
+                  "purse %d, meat %d, unchanged" % (seen, purse(), meats()))
+            set_purse(30)
+            seen = talk(2, "leave")
+            check(seen == ["toll"] and purse() == 0, "Leave with 30 bits: %s, the 50-bit toll leaves %d (want 0)"
+                  % (seen, purse()))
+            set_purse(1000)
+            seen = talk(None, "triangle")
+            check(seen == ["toll"] and purse() == 950 and meats() == 0, "Triangle runs the last case: %s, purse %d "
+                  "(want 950), meat %d" % (seen, purse(), meats()))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "ops")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
          "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight,
-         "chest": chest, "pickup": pickup}
+         "chest": chest, "pickup": pickup, "ops": ops}
 
 
 def main():

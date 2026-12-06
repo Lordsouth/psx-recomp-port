@@ -16,7 +16,9 @@ struct MapScriptOut {
 
 /* A resolver's answer for a key the registry knows that has no value right now: a pack screen with no row, a pack item
  * that cannot bind. The statement naming it compiles to nothing (a `warp` does nothing; a `reward` gives nothing and
- * leaves its flag unset, so a later win pays it) and is listed in MapScriptOut::skipped; the rest compiles. Only the
+ * leaves its flag unset, so a later win pays it; a `give item` or `take item` does nothing) and is listed in
+ * MapScriptOut::skipped; the rest compiles. An `if item` on such an item is not skipped but folded: it counts 0, only
+ * the branch that then holds is emitted, and nothing in the other branch is listed. Only the
  * serve-time resolver answers it: offline every well-formed key has a placeholder, so an unknown key still refuses. */
 constexpr int MAP_KEY_UNBOUND = -2;
 
