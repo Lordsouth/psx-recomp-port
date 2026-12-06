@@ -2,10 +2,10 @@
  * beside a memory card, <card>.content.toml. Host code only (no guest memory), so content_check_test round-trips it
  * offline (tools/test_content_check.py). Nothing here throws.
  *
- *   format = 6                   written only when an entry has a map line, else 5 when one has items, else 4 when
- *                                one has learned moves, else 3 when one has raised keys, else 2, so an older port still
- *                                reads the card; 2 to 5 read as entries with none of what they lack; other formats do
- *                                not
+ *   format = 7                   written only when an entry has pack flags, else 6 when one has a map line, else 5 when
+ *                                one has items, else 4 when one has learned moves, else 3 when one has raised keys,
+ *                                else 2, so an older port still reads the card; 2 to 6 read as entries with none of
+ *                                what they lack; other formats do not
  *   [[save]]                     one entry per save, at most CONTENT_RECORD_PER_SLOT per slot
  *   slot = <0-14>                the card file's slot digit
  *   checksum = <u32>             the checksum word the game stored in the payload (+4FC)
@@ -16,9 +16,8 @@
  *   pstat4 = { key, stand_in }   pstat5 = { key, stand_in }
  *   registrations = ["<index> <key> <stand-in> <3 slots hex> <hash hex>"]
  *   vars = ["<pack> <name> <value>"]
- *                                the pack variables, then each set pack flag as a line holding 1 (flags have bits in
- *                                the arena since Part 8 Phase C, but the line is the same, so a card from before
- *                                loads); at most CONTENT_RECORD_VARS_MAX, past the pack files' list caps
+ *                                the pack variables (before format 7 a set pack flag was a line here holding 1; a
+ *                                load still takes such a line to the flag's bit)
  *   raised = ["<pack> <name> <name> ...", "stock <name> ..."]
  *                                the Digimon the save has raised, one string per pack (<pack>:digimon/<name>; stock
  *                                63-65 as "stock"), no cap on keys; a missing pack's string is carried as it is
@@ -29,13 +28,18 @@
  *                                the pack item stacks the save's bag held (<pack>:item/<name>, slot 0-29, count 1-99),
  *                                which the card holds as empty slots; at most CONTENT_RECORD_ITEMS_MAX, a missing pack's
  *                                kept the same way
+ *   flags = ["<pack> <name> <name> ..."]
+ *                                the pack flags the save has set, one string per pack (Part 8 Phase C); a missing
+ *                                pack's string is carried as it is, a loaded pack's name that is no longer one of its
+ *                                flags is dropped at the load
  *   map = "<key> <arrival|-> <x> <z> <facing>"
  *                                a save made on a pack screen (<pack>:map/<name>): the card names the folder's [save]
  *                                host, this line where the tamer stood (the arrival he came by, or -; x and z i16,
  *                                facing 0-4095); a load puts him back there when the screen can be bound
  *
  * THE CAPS. Fifteen slots of CONTENT_RECORD_PER_SLOT worst-case entries (64 packs of 64-character ids, a partner and two
- * pstats with 128-character keys, 40 registrations, 128 variables and 4,096 set flags, every entry a launch can load raised or learned: a
+ * pstats with 128-character keys, 40 registrations, 128 variables, all 4,096 pack flags set (64 packs of 64 24-character
+ * names), every entry a launch can load raised or learned: a
  * pack folder is one Digimon or one move, so the registry's maximum, 64 packs of 256 folders, is shared by the two
  * lists, at most bytes with every pack in both, 48-character names, plus stock; and CONTENT_RECORD_ITEMS_MAX item
  * lines of 128-character keys, and a map line of a 128-character key and a 32-character arrival) fit both caps
@@ -48,11 +52,10 @@
 #include <string>
 #include <vector>
 
-#define CONTENT_RECORD_FORMAT 6
+#define CONTENT_RECORD_FORMAT 7
 #define CONTENT_RECORD_PER_SLOT 4                /* the newest save and the three before it */
-#define CONTENT_RECORD_MAX_BYTES (72 * 1024 * 1024)  /* the worst full card is 74,705,767 B, nearly all names */
-#define CONTENT_RECORD_FILE_ITEMS 278528             /* the worst full card is 276,601 */
-#define CONTENT_RECORD_VARS_MAX 4224                 /* lines of one vars list: 128 variable rows and 4,096 flags */
+#define CONTENT_RECORD_MAX_BYTES (56 * 1024 * 1024)  /* the worst full card is 57,764,227 B, nearly all names */
+#define CONTENT_RECORD_FILE_ITEMS 36864              /* the worst full card is 34,741 */
 #define CONTENT_RECORD_RAISED_MAX CONTENT_TOML_ITEMS  /* 256 pack strings a list (raised, moves_learned): the most one
                                                        * TOML list may hold */
 #define CONTENT_RECORD_ITEMS_MAX 128                  /* item lines an entry: a bag's 30 stacks and carried ones */
@@ -77,10 +80,11 @@ struct RecordEntry {
     std::vector<std::string> raised;  /* "<pack> <name>..." strings, as written */
     std::vector<std::string> moves_learned;  /* the same, for moves past the card's 64 bits */
     std::vector<std::string> items;          /* "<bag slot> <key> <count>" lines, as written */
+    std::vector<std::string> flags;          /* "<pack> <name>..." strings of the set pack flags, as written */
     std::string map;                         /* "<key> <arrival|-> <x> <z> <facing>", as written; empty: none */
     bool empty() const {
         return partner.key.empty() && pstat4.key.empty() && pstat5.key.empty() && regs.empty() && vars.empty() &&
-               raised.empty() && moves_learned.empty() && items.empty() && map.empty();
+               raised.empty() && moves_learned.empty() && items.empty() && map.empty() && flags.empty();
     }
 };
 

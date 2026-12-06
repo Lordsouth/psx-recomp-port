@@ -33,7 +33,7 @@ constexpr uint32_t VARS = A + CONTENT_OFF_PACK_VARS;
 static_assert(CONTENT_VAR_ROWS * CONTENT_VAR_ROW == CONTENT_ROWS_PACK_VARS * CONTENT_STRIDE_PACK_VARS,
               "the variable rows fill the layout's variable area exactly");
 static_assert(CONTENT_VAR_NAME_MAX + 8 == CONTENT_VAR_ROW, "a row is 8 bytes of header and the name");
-static_assert(CONTENT_RECORD_VARS_MAX == CONTENT_VAR_ROWS + CONTENT_FLAG_MAX, "an entry's vars: every row, every flag");
+static_assert(CONTENT_VAR_ROWS <= CONTENT_TOML_ITEMS, "an entry's vars list holds every row (flags have their own list)");
 
 /* SAVE_FILE (docs/GAME.md 9.1): saves[0] and saves[1], 0xF00 each; payload offsets. */
 constexpr uint32_t S0 = 0x80131B2Cu, S1 = S0 + 0xF00u;
@@ -640,9 +640,13 @@ void content_save_record(uint32_t ra) {
             e.vars.push_back(g_reg->packs[p - 1].id + " " + var_name(i) + " " +
                              std::to_string((int32_t)psx_mod_read_word(var_row(i) + 4)));
     }
-    for (const CallEntry& c : g_reg->calls)  /* a set flag: a variable line holding 1, as before flags had bits */
-        if (c.kind == CallKind::Flag && content_flag_get(c.bit))
-            e.vars.push_back(g_reg->packs[(size_t)c.pack - 1].id + " " + c.var + " 1");
+    std::map<std::string, std::string> flags;  /* the set pack flags, one "<pack> <name>..." string per pack */
+    for (const CallEntry& c : g_reg->calls)
+        if (c.kind == CallKind::Flag && content_flag_get(c.bit)) {
+            const std::string& pack = g_reg->packs[(size_t)c.pack - 1].id;
+            std::string& s = flags[pack];
+            s += (s.empty() ? pack : std::string()) + " " + c.var;
+        }
     const int card = card_now();
     const std::string path = record_path(card);
     const Record rec = read_record(path);
@@ -662,6 +666,9 @@ void content_save_record(uint32_t ra) {
         if (rec.ok) {
             carry(&raised, st.raised);
             carry(&learned, st.moves_learned);
+            /* flags: only a pack not loaded is carried (a loaded pack's clear flag must stay clear, a stale name gone) */
+            for (const std::string& s : st.flags)
+                if (!pack_index(s.substr(0, s.find(' ')))) flags.emplace(s.substr(0, s.find(' ')), s);
         }
         if (tied && st.slot >= 0) carried = kept_lines(st);
         else if (tied) kept_lost = std::min<uint32_t>(psx_mod_read_word(KEPT + 12), CONTENT_RECORD_ITEMS_MAX);
@@ -678,6 +685,7 @@ void content_save_record(uint32_t ra) {
     }
     e.raised = capped(raised, e.slot, "raised Digimon", "content.save.raised_over_limit");
     e.moves_learned = capped(learned, e.slot, "learned moves", "content.save.learned_over_limit");
+    e.flags = capped(flags, e.slot, "pack flags", "content.save.flags_over_limit");
     /* The bag's 30 at most: carried ones go, the oldest first. Each save writes its bag's lines, then the carried ones,
      * and a load keeps lines in record order, so the newest kept lines lead the carried ones and the oldest end them. */
     if (e.items.size() + carried.size() > CONTENT_RECORD_ITEMS_MAX) {
@@ -725,7 +733,8 @@ void content_save_record(uint32_t ra) {
     if (!e.pstat5.key.empty()) what += " pstat 5 " + e.pstat5.key + ";";
     if (!e.regs.empty()) what += " " + std::to_string(e.regs.size()) + " registrations;";
     what += " " + std::to_string(e.vars.size()) + " variables; raised of " + std::to_string(e.raised.size()) +
-            " packs; learned moves of " + std::to_string(e.moves_learned.size()) + " packs; " +
+            " packs; learned moves of " + std::to_string(e.moves_learned.size()) + " packs; flags of " +
+            std::to_string(e.flags.size()) + " packs; " +
             std::to_string(e.items.size()) + " items (" + std::to_string(carried.size()) + " carried)";
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)e.checksum);
@@ -880,9 +889,26 @@ void content_load_restore(uint32_t p) {
                 psx_mod_write_byte(p + P_MOVES + (uint32_t)i, (uint8_t)e->partner.moves[i]);
     put(e->pstat4, p + P_PSTAT4, 1, "pstat 4");
     put(e->pstat5, p + P_PSTAT5, 1, "pstat 5");
+    /* Flags: each set name to its bit, a vars line naming a current flag included (a card from before record format 7).
+     * A loaded pack's name that is no longer one of its flags is dropped; a pack not loaded is carried by the next save
+     * (its string in this entry, the stamp). */
+    std::vector<std::string> ids;
+    for (const ContentPack& pk : g_reg->packs) ids.push_back(pk.id);
+    const RecordFlags rf = content_record_flags(g_reg->calls, ids, e->flags, e->vars);
+    for (const int b : rf.set) content_flag_put(b, true);
+    if (!rf.dropped.empty()) {
+        std::string names;
+        for (const std::string& d : rf.dropped) names += (names.empty() ? "" : ", ") + d;
+        say("WARNING: " + std::to_string(rf.dropped.size()) + " flags are forgotten: no loaded script names them as "
+            "flags any more (" + names.substr(0, 400) + (names.size() > 400 ? " ..." : "") + ")");
+        psx_mod_counter_add("content.save.flag_dropped", (uint32_t)rf.dropped.size());
+    }
+    if (!rf.unloaded.empty())
+        say("WARNING: the flags of " + std::to_string(rf.unloaded.size()) + " packs that are not installed are not set; "
+            "carried into the next save");
     /* Variables: the limits asserted (a hand-edited record could hold more); a pack that is not loaded keeps none. */
     uint32_t n = 0, dropped = 0;
-    for (const std::string& v : e->vars) {
+    for (const std::string& v : rf.vars) {
         std::istringstream in(v);
         std::string pack, name;
         long long value = 0;
@@ -967,7 +993,7 @@ void content_load_restore(uint32_t p) {
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)checksum);
     say("loaded slot " + std::to_string(slot) + " (checksum " + cs +
         (from_bak ? "; its entry from the record's backup" : "") + "):" + done + " " + std::to_string(n) +
-        " variables; " + std::to_string(raised) + " raised (" + std::to_string(kept) + " kept); " +
+        " variables; " + std::to_string(rf.set.size()) + " flags; " + std::to_string(raised) + " raised (" + std::to_string(kept) + " kept); " +
         std::to_string(learned) + " learned moves (" + std::to_string(learned_kept) + " kept); " +
         std::to_string(items) + " items (" + std::to_string(in_part) + " in part; " +
         std::to_string(items_kept.size()) + " lines kept); " +

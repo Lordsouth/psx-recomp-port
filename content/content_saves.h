@@ -37,9 +37,11 @@
  * PACK VARIABLES live in the arena's variable area (4,096 B): 128 rows of 32 B, at most 32 per pack. A row: u8 pack
  * (1-based in the registry's load order, which is fixed for the session), u8 name length, u16 0, i32 value, char
  * name[24] ([a-z0-9_], 1-24 bytes). Guest memory only: savestates and rewind carry them. Pack flags take no row: they
- * are bits (content_flags.h), and get and set route a flag's name there. The record keeps each set flag as a variable
- * line holding 1 after the rows, so a card from before flags had bits loads; a load and a New Game clear the bits with
- * the rows, and a savestate load moves any row named for a flag (a Phase B state) to its bit.
+ * are bits (content_flags.h), and get and set route a flag's name there. The record keeps the set flags in the entry's
+ * `flags` strings, one per pack (format 7; content_record.h): a name no loaded script flags any more is dropped at the
+ * load (said, content.save.flag_dropped), a pack not loaded is carried by the next save, and a vars line naming a
+ * current flag (a card from before format 7) goes to the bit. A load and a New Game clear the bits with the rows, and a
+ * savestate load moves any row named for a flag (a Phase B state) to its bit.
  *
  * Host state: the session's registry (immutable) and, from a save's checksum call to its sync in the same menu tick,
  * the keys it wrote stand-ins for (as dw_roster_saves.c holds its pending edition). Nothing here throws. */

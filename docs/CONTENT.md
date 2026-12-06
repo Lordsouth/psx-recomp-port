@@ -769,6 +769,8 @@ number, only keys.
   record, and `content.save.items_lost` counts them.
 - **A save made on a pack screen** writes a stock screen to the card and keeps the screen's key and position in the
   record, `map = "<key> - <x> <z> <facing>"`; a record holding one is `format = 6` (Maps, "Saves").
+- **Set pack flags** are kept by name, `flags = ["<pack> <name> ..."]`; a record holding one is `format = 7` (Map
+  scripts, "Pack flags and variables").
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each
@@ -805,11 +807,11 @@ Phase C). The port's debug command (`content var get|set|list`) and its tests re
   Setting a 33rd name for a pack, or a 129th in all, is refused and said so; a value can always be changed. The same
   limits are checked when a save loads (a record edited by hand to hold more loads the first ones and reports the
   rest). A pack's flags take no row and do not count (they have 4,096 bits of their own, Map scripts, above); the
-  variable names its scripts use are counted when the pack loads. If a pack update renames or removes a variable, or
-  a flag that a player's save has set (a chest's default flag is named after its screen folder, so renaming the folder
-  renames its chests' flags), the old name loads from the record as a variable row and counts toward the pack's 32
-  (past 32, or 128 in all, the rest are dropped with a line). The load-time count sees only the current names, so
-  renaming many can make `set var` fail at run time (`content.flag.write_failed`). Keep names stable.
+  variable names its scripts use are counted when the pack loads. If a pack update renames or removes a variable, the
+  old name still loads from a player's record as a row and counts toward the pack's 32 (past 32, or 128 in all, the
+  rest are dropped with a line). The load-time count sees only the current names, so renaming many can make `set var`
+  fail at run time (`content.flag.write_failed`). Keep names stable. (A renamed flag is forgotten instead: Map
+  scripts, above.)
 - **Saved** in the content record with the save, loaded with it, cleared by a new game. Save states and rewind carry
   them.
 - **A removed pack's variables** are not loaded (the log names them), so the next save of that slot no longer holds
@@ -1331,10 +1333,15 @@ a pack key that has no value at that moment (no free row, an item that cannot be
 rest serves (How a screen plays, above).
 
 **Pack flags and variables.** A flag is named per pack, by the rule for a pack variable (Pack variables, below), and
-reads clear until a script sets it. It has a bit of its own, not a variable's row, but it is saved in the content
-record with the save the same way (a set flag is a variable line holding 1, so a card saved by an older port loads
-with its flags), loaded with it, and cleared by a New Game or by a save that has no record entry; a pack sees only its
-own. A record line whose name no loaded script uses as a flag any more loads as a variable. One name cannot be both a
+reads clear until a script sets it. It has a bit of its own, not a variable's row. It is saved in the content record
+with the save, by name (`flags = ["<pack> <name> <name> ..."]`, one string per pack; a record holding one is
+`format = 7`, and a card saved by an older port, which kept a set flag as a variable line holding 1, loads with its
+flags), loaded with it, and cleared by a New Game or by a save that has no record entry; a pack sees only its own.
+**Renaming a flag forgets it:** at the load, a name that no loaded script of its pack uses as a flag any more is
+dropped, with a line (`content.save.flag_dropped`). So is renaming what a flag's default name comes from, such as a
+chest's screen folder or name, once chests default their flag name from them. The flags of a pack that is not installed
+are kept and written again by the next save. A save state made with another pack set treats the flag bits as it treats
+the variable rows: content the current packs lack is not restored. One name cannot be both a
 flag and a variable in one pack: the folder whose script names it second is refused, with both places (`"x" is a
 variable here and a flag at maps/a/script.txt line 2`; an item's `set_var` counts as a variable). The game's own
 triggers stay usable by number, so the shipped screens keep theirs.

@@ -26,7 +26,7 @@ CHECK = os.path.join(BIN, "content_check" + EXE)
 CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
 # content_check reads stock names from this disc (../disc/ from its folder), or the committed list without it
 DISC = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
-RECORD_CAP = 72 * 1024 * 1024  # CONTENT_RECORD_MAX_BYTES
+RECORD_CAP = 56 * 1024 * 1024  # CONTENT_RECORD_MAX_BYTES
 
 # A model file with neither skeleton nor effect_type: two warnings, in this order (content_registry.cpp check_asset).
 def model_warns(where, rel):
@@ -927,7 +927,8 @@ def record_text(entries):
     t = ("# The content record of the memory card beside it, written by the port (docs/CONTENT.md, Saves).\n"
          "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
          "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\nformat = %d\n"
-         % (6 if any(e.get("map") for e in entries) else 5 if any(e.get("items") for e in entries)
+         % (7 if any(e.get("flags") for e in entries) else 6 if any(e.get("map") for e in entries)
+            else 5 if any(e.get("items") for e in entries)
             else 4 if any(e.get("moves_learned") for e in entries) else 3 if any(e.get("raised") for e in entries)
             else 2))
     for e in entries:
@@ -949,6 +950,8 @@ def record_text(entries):
             t += "moves_learned = [%s]\n" % ", ".join(q(k) for k in e["moves_learned"])
         if e.get("items"):
             t += "items = [%s]\n" % ", ".join(q(k) for k in e["items"])
+        if e.get("flags"):
+            t += "flags = [%s]\n" % ", ".join(q(k) for k in e["flags"])
         if e.get("map"):
             t += "map = %s\n" % q(e["map"])
     return t
@@ -972,8 +975,8 @@ class Record(unittest.TestCase):
     def worst_card(self):
         """Fifteen slots of four entries each (CONTENT_RECORD_PER_SLOT), every field at its cap: 64 packs with 64-character ids and the longest
         versions, 128-character keys, 40 registrations, 128 variables with 64-character pack ids and 24-character
-        names, the largest values, and every pack flag set (4,096 more variable lines holding 1), and every entry a
-        launch can load raised or learned. A pack folder is one Digimon
+        names, the largest values, every pack flag set (4,096 names of 24 characters, one string per pack), and every
+        entry a launch can load raised or learned. A pack folder is one Digimon
         or one move, so the registry's maximum (64 packs of 256 folders) is shared by the two lists: the most bytes
         are every pack in both, 255 Digimon and one move each, 48-character names, and the three stock Digimon. Each
         entry also holds CONTENT_RECORD_ITEMS_MAX (128) item lines of 128-character keys, two-digit slots and 99."""
@@ -983,8 +986,9 @@ class Record(unittest.TestCase):
         raised.append("stock gigadramon metaletemon panjyamon")
         learned = ["%s %s" % (pid(p), ("m255" + "z" * 48)[:48]) for p in range(64)]
         items = ["%d %s 99" % (10 + n % 20, (pid(n % 64) + ":item/" + "i%03d" % n + "w" * 128)[:128]) for n in range(128)]
-        # every pack flag set (Part 8 Phase C): 4,096 lines "<pack> <name> 1" beside the 128 variable rows
-        flags = ["%s %s 1" % (pid(i % 64), ("f%04d" % i + "z" * 24)[:24]) for i in range(4096)]
+        # every pack flag set (Part 8 Phase C): 4,096 24-character names, 64 to each of the 64 packs' strings
+        flags = ["%s %s" % (pid(p), " ".join(("f%04d" % (p * 64 + n) + "z" * 24)[:24] for n in range(64)))
+                 for p in range(64)]
         out = []
         for slot in range(15):
             for gen in range(4):
@@ -994,8 +998,8 @@ class Record(unittest.TestCase):
                     partner=dict(key=key(1), stand_in=255, moves=[0x2E, 0x3D, 0xFF, 0x3A]),
                     pstat4=dict(key=key(2), stand_in=61), pstat5=dict(key=key(3), stand_in=3),
                     regs=[(i, key(i + 4), 255, "2e3dff", 0xFFFFFFFF - i) for i in range(40)],
-                    vars=["%s %s %d" % (pid(i % 64), ("v%03d" % i + "z" * 24)[:24], -2147483648) for i in range(128)]
-                    + flags,
+                    vars=["%s %s %d" % (pid(i % 64), ("v%03d" % i + "z" * 24)[:24], -2147483648) for i in range(128)],
+                    flags=flags,
                     raised=raised, moves_learned=learned, items=items,
                     map=("%s:map/" % pid(slot) + "s" * 128)[:128] + " " + "a" * 32 + " -32768 32767 4095"))
         return out
@@ -1108,13 +1112,40 @@ class Record(unittest.TestCase):
         only = dict(slot=1, checksum=9, payload=0xf, packs=[], map="dw.gone:map/cave start 0 0 0")
         self.assertEqual(self.roundtrip(record_text([only]))[:3], (0, ["entries 1"], record_text([only])))
 
+    def test_flags_round_trip(self):
+        """An entry's set pack flags (Part 8 Phase C), one string per pack ("<pack> <name>..."), read and are written
+        back as they were, format 7; with none the record stays format 6 or older, so older ports read it, and a format
+        6 record still reads. A string of a pack the record cannot know is installed is kept as it is when another save
+        is recorded beside it."""
+        e = dict(slot=0, checksum=103672, payload=0x1234abcd, packs=["dw.test 1.0.0"], vars=["dw.test talks 2"],
+                 flags=["dw.gone old_gate", "dw.test gate chest_a"], map="dw.test:map/screen - -1234 2050 1024")
+        text = record_text([e])
+        self.assertIn("format = 7\n", text)
+        self.assertIn('flags = ["dw.gone old_gate", "dw.test gate chest_a"]\n', text)
+        self.assertEqual(self.roundtrip(text)[:3], (0, ["entries 1"], text))
+        six = record_text([dict(e, flags=[])])
+        self.assertIn("format = 6\n", six)
+        self.assertEqual(self.roundtrip(six)[:3], (0, ["entries 1"], six))
+        only = dict(slot=1, checksum=9, payload=0xf, packs=["dw.gone 2.0.0"], flags=["dw.gone ghost spook"])
+        self.assertEqual(self.roundtrip(record_text([only]))[:3], (0, ["entries 1"], record_text([only])))
+        with tempfile.TemporaryDirectory() as d:
+            rec = os.path.join(d, "card1.content.toml")
+            with open(rec, "w", encoding="utf-8", newline="\n") as f:
+                f.write(record_text([only]))
+            self.assertEqual(run(CHECK_TEST, "record-add", rec, "0", "1", "a")[:2], (0, ["saved 2"]))
+            self.assertIn('packs = ["dw.gone 2.0.0"]\nflags = ["dw.gone ghost spook"]\n', read(rec))
+
     def test_unreadable_records_are_refused_whole(self):
         good = record_text(self.worst_card()[:2])
         m = ("m255" + "z" * 48)[:48]
         cases = {
             "not TOML": "this is [not toml\n",
-            "an older format": good.replace("format = 6", "format = 1"),
-            "a newer format": good.replace("format = 6", "format = 7"),
+            "an older format": good.replace("format = 7", "format = 1"),
+            "a newer format": good.replace("format = 7", "format = 8"),
+            "a flags pack that is not a pack": good.replace('flags = ["', 'flags = ["Bad.Pack x", "', 1),
+            "a flags string of stock": good.replace('flags = ["', 'flags = ["stock x", "', 1),
+            "a flag name past 24 characters": good.replace("f0000zzzzzzzzzzzzzzzzzzz", "f0000zzzzzzzzzzzzzzzzzzzz", 1),
+            "a flags pack with no name": good.replace('flags = ["', 'flags = ["dw.test", "', 1),
             "a map line of another type's key": good.replace(':map/sss', ':item/sss', 1),
             "a map line with no facing": good.replace(' 4095"', '"', 1),
             "a map line with more": good.replace(' 4095"', ' 4095 1"', 1),
@@ -3626,6 +3657,34 @@ class FlagBits(unittest.TestCase):
         self.assertEqual(one, two)
         self.assertEqual(one, ["a first 0", "a gate 1", "a other 2"])
         self.assertEqual(three, one + ["z zed 3", "z gate 4"])   # z's gate is its own flag, not a's
+
+    def record_flags(self, entries):
+        """content_check_test record-flags over packs a (flags first and gate, a variable coins) and a record."""
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, {"a": {"m": 'section talk 6\nset flag first\nset flag gate\nset var coins 1\n'
+                                                'end\n'}})
+            rec = os.path.join(tmp, "card1.content.toml")
+            with open(rec, "w", encoding="utf-8", newline="\n") as f:
+                f.write(record_text(entries))
+            code, out, err = run(CHECK_TEST, "record-flags", packs, rec)
+        self.assertEqual(code, 0, out + [err])
+        return out
+
+    def test_record_flags(self):
+        """A format 7 entry: each name to its bit; a name that is no longer one of its loaded pack's flags is dropped
+        (never a variable row); a pack not loaded is left for the next save to carry, as written."""
+        e = dict(slot=2, checksum=1, payload=2, packs=["a 1.0.0"], vars=["a coins 3"],
+                 flags=["a gate renamed first", "dw.gone x y"])
+        self.assertEqual(self.record_flags([e]), ["slot 2", "set 1", "set 0", "dropped a renamed",
+                                                  "unloaded dw.gone x y", "var a coins 3"])
+
+    def test_phase_b_vars_line(self):
+        """A card from before format 7 (Phase B) kept a set flag as a vars line holding 1: it goes to the bit, a line
+        holding 0 sets nothing, and the real variable stays a variable."""
+        e = dict(slot=0, checksum=1, payload=2, packs=["a 1.0.0"], vars=["a gate 1", "a first 0", "a coins 3"],
+                 map="a:map/m - 0 0 0")
+        self.assertIn("format = 6\n", record_text([e]))
+        self.assertEqual(self.record_flags([e]), ["slot 0", "set 1", "var a coins 3"])
 
 
 class MapCast(unittest.TestCase):

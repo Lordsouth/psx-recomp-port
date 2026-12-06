@@ -32,6 +32,8 @@
  *                               script-unbound <folder> <key>...  `script` with each named key answering
  *                                 MAP_KEY_UNBOUND (its arrival -1), then a "skip <why>" line per statement skipped
  *                               flag-bits <packs-dir>  each pack flag's FLAG_BITS bit: "<pack> <name> <bit>"
+ *                               record-flags <packs-dir> <record>  each entry's flags as a load takes them: "slot <n>",
+ *                                 then "set <bit>", "dropped <pack> <name>", "unloaded <string>", "var <line>"
  *                               chart-layout <packs-dir> [--roster] [--raised <key>,...] [--disc-art <id>,...]
  *                                 [--disc <bin>]  content_chart_layout: "page column row key icon" per box, then
  *                                 the load's and the chart's warnings (--disc-art: the species the disc art
@@ -692,6 +694,32 @@ int main(int argc, char** argv) {
         content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, {});
         for (const CallEntry& c : reg.calls)
             if (c.kind == CallKind::Flag) std::printf("%s %s %d\n", reg.packs[(size_t)c.pack - 1].id.c_str(), c.var.c_str(), c.bit);
+        return 0;
+    }
+    /* record-flags <packs-dir> <record>: each entry's flags as a load takes them (content_record_flags): "slot <n>",
+     * then "set <bit>", "dropped <pack> <name>", "unloaded <string>" and "var <line>" lines */
+    if (argc == 4 && std::string(argv[1]) == "record-flags") {
+        StockCatalog stock;
+        std::string source, err;
+        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        ContentRegistry reg;
+        ContentReport report;
+        const auto dir = fs::u8path(argv[2]).u8string();
+        content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, {});
+        std::ifstream in(fs::u8path(argv[3]), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::vector<RecordEntry> entries;
+        if (!content_record_parse(text, &entries, &err)) return std::printf("unreadable: %s\n", err.c_str()), 1;
+        std::vector<std::string> ids;
+        for (const ContentPack& p : reg.packs) ids.push_back(p.id);
+        for (const RecordEntry& e : entries) {
+            const RecordFlags r = content_record_flags(reg.calls, ids, e.flags, e.vars);
+            std::printf("slot %d\n", e.slot);
+            for (const int b : r.set) std::printf("set %d\n", b);
+            for (const std::string& s : r.dropped) std::printf("dropped %s\n", s.c_str());
+            for (const std::string& s : r.unloaded) std::printf("unloaded %s\n", s.c_str());
+            for (const std::string& s : r.vars) std::printf("var %s\n", s.c_str());
+        }
         return 0;
     }
 #endif

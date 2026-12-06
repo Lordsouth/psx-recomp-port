@@ -115,7 +115,7 @@ from dwgame import kept_state                                        # noqa: E40
 from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
                          GENERAL_BUFFER, HOUR, CAMERA, HOVERED_COMMAND, CURRENT_COMMAND, PREVIOUS_SCREEN)
 from verify_content import (Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_MAP, save_log,  # noqa: E402
-                            newest_entry, var_set, var_get, RECORD, L, ARENA)
+                            newest_entry, var_set, var_get, RECORD, L, ARENA, read_record)
 import newmap_engine as E                                            # noqa: E402
 from verify_starters import blank_cards                              # noqa: E402
 
@@ -1195,17 +1195,30 @@ def var_rows(r):
     return out
 
 
-def phase_b_vars(cards):
-    """The newest record entry's vars rewritten as the Phase B build wrote them, the flag a variable row holding 1
-    (rows in the order made: gate at the first talk, then talks): the fixture of a card saved by that build."""
+def record_list(e, key):
+    return "%s = [%s]\n" % (key, ", ".join('"%s"' % v for v in e[key]))
+
+
+def edit_newest(cards, old, new):
+    """The record with the newest entry's line old (as the build wrote it) replaced by new; format 6 again when no
+    entry has flags left, as the Phase B build wrote it, and 7 when one has."""
     p = os.path.join(cards, RECORD)
     text = open(p, encoding="utf-8").read()
-    line = "vars = [%s]" % ", ".join('"%s"' % v for v in newest_entry(cards)["vars"])
-    at = text.rindex(line)                    # the newest entry's line, as the new build wrote it
-    text = text[:at] + 'vars = ["dw.test gate 1", "dw.test talks 2"]' + text[at + len(line):]
+    at = text.rindex(old)
+    text = text[:at] + new + text[at + len(old):]
+    text = re.sub(r"(?m)^format = \d+$", "format = %d" % (7 if "\nflags = [" in text else 6), text, 1)
     with open(p, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
-    return newest_entry(cards).get("vars")
+    return newest_entry(cards)
+
+
+def phase_b_vars(cards):
+    """The newest record entry rewritten as the Phase B build wrote it: no flags key, the flag a variable line holding
+    1 (rows in the order made: gate at the first talk, then talks), format 6. The fixture of a card saved by that
+    build."""
+    e = newest_entry(cards)
+    edit_newest(cards, record_list(e, "flags"), "")
+    return edit_newest(cards, record_list(e, "vars"), 'vars = ["dw.test gate 1", "dw.test talks 2"]\n')
 
 
 def flag_talk(r, vec, spec):
@@ -1237,10 +1250,11 @@ def flags(a):
         the flag 1;
       - a Phase B save state (the flag cleared, a gate variable row holding 1 written into the arena, saved, loaded):
         the row is gone and the flag reads 1;
-      - Save Anywhere there: the record holds the flag as a variable line holding 1; the entry rewritten as the Phase B
-        build wrote it (phase_b_vars); CONTINUE in a new session: the flag holds, with no row; a third talk shows the
-        open line, the third and the fourth, and clears the flag: it reads 0, by unsetTrigger once, the trigger bytes
-        as before;
+      - Save Anywhere there: the record entry holds the flag in its flags key (format 7); the entry rewritten as the
+        Phase B build wrote it (phase_b_vars: format 6, the flag a vars line holding 1); CONTINUE in a new session: the
+        flag holds, with no row; a third talk shows the open line, the third and the fourth, and clears the flag: it
+        reads 0, by unsetTrigger once, the trigger bytes as before; the loaded entry given a flags string of a pack not
+        installed, Save Anywhere again: the new entry carries it and has no gate;
       - a new session, the flag set at the title, NEW GAME: it reads 0;
       - a new session on the card with its record removed, the flag set at the title, CONTINUE: it reads 0."""
     spec = glade_spec(a)
@@ -1309,10 +1323,13 @@ def flags(a):
                   "the flag's bit (flag %s, rows %s, moved %d)" % (flag(r), var_rows(r), moved))
             s0, _ = save_anywhere(r)
             check(s0[0x49A] == HOST and f.screen() == v, "saved on the screen, the card naming MAYO03")
-            check("dw.test gate 1" in newest_entry(r.cards).get("vars", []), "the record's entry holds the flag (%s)"
-                  % newest_entry(r.cards).get("vars"))
-            check(phase_b_vars(r.cards) == ["dw.test gate 1", "dw.test talks 2"],
-                  "the entry rewritten as the Phase B build wrote it")
+            e = newest_entry(r.cards)
+            check(e.get("flags") == ["dw.test gate"] and e.get("vars") == ["dw.test talks 2"]
+                  and read_record(r.cards).get("format") == 7, "the record's entry holds the flag in its flags key, "
+                  "format 7, and talks alone in vars (%s, %s)" % (e.get("flags"), e.get("vars")))
+            e = phase_b_vars(r.cards)
+            check(e.get("vars") == ["dw.test gate 1", "dw.test talks 2"] and "flags" not in e
+                  and read_record(r.cards).get("format") == 6, "the entry rewritten as the Phase B build wrote it")
         except Exception as e:
             check(False, "session 1: exception: %r" % (e,))
             return finish(r, "flags")
@@ -1344,6 +1361,15 @@ def flags(a):
             check(d.get("flag.test", 0) == 3 and d.get("flag.set", 0) == 1 and d.get("flag.unset", 0) == 1
                   and not d.get("flag.other") and not d.get("flag.unknown") and not d.get("flag.write_failed"),
                   "the clear came by unsetTrigger once (isTriggerSet 3, setTrigger 1), no other caller")
+            # the entry this game came from (the stamp) given a pack that is not installed: the next save carries its
+            # string as it is, and the cleared gate is not written
+            e = newest_entry(r.cards)
+            edit_newest(r.cards, record_list(e, "vars"), record_list(e, "vars") + 'flags = ["dw.gone x y"]\n')
+            save_anywhere(r)
+            e = newest_entry(r.cards)
+            check(e.get("flags") == ["dw.gone x y"] and e.get("vars") == ["dw.test talks 3"],
+                  "a second save carries dw.gone's flags string and writes no gate (%s, %s)"
+                  % (e.get("flags"), e.get("vars")))
         except Exception as e:
             check(False, "session 2: exception: %r" % (e,))
 

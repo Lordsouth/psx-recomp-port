@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <sstream>
 #include <utility>
 
 namespace {
@@ -641,6 +642,42 @@ int content_call_intern(std::vector<CallEntry>* table, int pack, const CallUse& 
         bit = (int)std::count_if(table->begin(), table->end(), [](const CallEntry& e) { return e.kind == CallKind::Flag; });
     table->push_back({pack, u.kind, u.var, u.cmp, u.value, bit});
     return CALL_BAND + (int)table->size() - 1;
+}
+
+RecordFlags content_record_flags(const std::vector<CallEntry>& table, const std::vector<std::string>& pack_ids,
+                                 const std::vector<std::string>& flags, const std::vector<std::string>& vars) {
+    RecordFlags r;
+    const auto bit = [&](int pack, const std::string& name) {
+        const int id = content_call_find(table, pack, {CallKind::Flag, name});
+        return id < 0 ? -1 : table[(size_t)(id - CALL_BAND)].bit;
+    };
+    const auto pack_of = [&](const std::string& id) {
+        const auto it = std::find(pack_ids.begin(), pack_ids.end(), id);
+        return it == pack_ids.end() ? 0 : (int)(it - pack_ids.begin()) + 1;
+    };
+    for (const std::string& s : flags) {
+        std::istringstream in(s);
+        std::string pack, name;
+        in >> pack;
+        const int p = pack_of(pack);
+        if (!p) {
+            r.unloaded.push_back(s);
+            continue;
+        }
+        while (in >> name)
+            if (const int b = bit(p, name); b >= 0) r.set.push_back(b);
+            else r.dropped.push_back(pack + " " + name);
+    }
+    for (const std::string& v : vars) {
+        std::istringstream in(v);
+        std::string pack, name;
+        long long value = 0;
+        const int p = (in >> pack >> name >> value) ? pack_of(pack) : 0;
+        const int b = p ? bit(p, name) : -1;
+        if (b < 0) r.vars.push_back(v);
+        else if (value) r.set.push_back(b);
+    }
+    return r;
 }
 
 bool content_mapscript_compile(const std::string& text, const std::string& file, const MapKeyResolver& keys,

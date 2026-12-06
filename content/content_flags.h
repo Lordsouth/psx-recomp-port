@@ -13,8 +13,8 @@
  * A flag is one bit of the arena's FLAG_BITS (512 B: CONTENT_FLAG_MAX across all packs), numbered at registry load in
  * the call table's order (CallEntry::bit), so the same packs give the same bits. It takes no variable row: the
  * registry counts variables toward their 32 / 128 rows and flags toward CONTENT_FLAG_MAX, refusing the maps of the pack
- * that passes either. Guest memory only, so save states and rewind carry the bits. The record keeps a set flag as a
- * variable line holding 1, by name (content_saves.h), and routes it back to its bit at a load. */
+ * that passes either. Guest memory only, so save states and rewind carry the bits. The record keeps the set flags by
+ * name (content_saves.h), and a load routes each back to its bit. */
 #pragma once
 #include "content_registry.h"
 
