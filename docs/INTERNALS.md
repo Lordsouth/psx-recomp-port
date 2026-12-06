@@ -816,6 +816,69 @@ DLL package; on 1.5 its edition `market-15` ran in its place until 1.5 was retir
   (port 7401; now also each screen's foreground sprites as map objects and their texels in VRAM) and `walk --wide`
   PASS (7403; every edge NCC 1.000, 0% left out). `walk --wide` needs cv2, so it runs on the ComfyUI venv's Python:
   on the retcomm one it stopped at the first edge (7402).]
+- **Circuitry for the glade and the factory (Part 8 Phase D).** The Hidden Glade (1 screen) and AFAC1-4 carry the market's
+  circuit-board traces in their floors, as art only: walls, exits, characters and scripts are the pre-Phase-D bytes.
+  Code: `tools/newmap_circuit.py` (the market's trace builder, gates and the band), `tools/paint_circuit.py` (the
+  painter), the `circuit` path of `gen_factory.built` and `gen_newmap.build_screen`; art in
+  `art/newmaps/{glade,factory_1..4}_circuit.png` (+ `.json`: seeds, passes, band, gate numbers).
+  - *Two arts, and why.* Each screen keeps its layout art (`glade.png`, `factory_<n>.png`) and gains a circuit art.
+    Both generators fit the collision grid, the foreground sprites and the object block to the classified layout art, so a
+    whole-screen repaint, as the market's, would move all three. Geometry therefore stays on the layout art; the circuit
+    art only supplies the backdrop pixels (so the palette and the sprites' texels too).
+  - *The band.* `newmap_circuit.band` is the scene's trace pixels grown by `BAND` (4 px, a 9 px dilation), inside the
+    layout's painted ground shrunk 2 px, so it never reaches a prop or sprite pixel (the rows outside the backdrop crop,
+    in the factory and the glade, use the trace pixels dilated with a `2*BAND+1` square on scene ground,
+    `paint_circuit.paint_band`). The painter changes only the band; `paint_circuit.main` and the generators
+    assert the circuit art is identical to the layout art outside it, and `test_circuitry` re-checks it per screen.
+  - *The market's gates, unchanged.* `gates` is the market's `painted_map` on a gate-only copy of the `Screen` with
+    `trace` appended as label 6 (`dataclasses.replace`; never on the screen's own labels, because `foreground_pixels`
+    reads labels 1 and 2 and the classify fits must not move): ground IoU >= 0.75, `MIN_TRACE` 3%, `MIN_LIT` 15% at
+    `TRACE_LIFT` 20 over the 15 px median, the trace eroded 3 px. `test_circuitry` asserts every constant and
+    `floor_bundle` equal `gen_market`'s (and `paint_market.TRACE_LAB`). Only the floor's traces are laid (no wall plates:
+    they would widen the band onto walls). The factory lays 30 bundles a screen on label-0 floor the layout grid leaves
+    walkable and not under a grate (seed screen + 1); the glade 14 (`gen_newmap.CIRCUIT`, seed 1) on the cells its layout
+    grid leaves walkable, grass, earth and path alike, so the pond stays clear. Each layout is pinned by sha
+    (`CIRCUIT_SHA`), as the market's.
+  - *Palette quota.* `quantise` gets the layout's painted map with the trace pixels set to label 6, so the thin traces
+    keep a share of the screen's one 255-colour palette and do not dither away.
+  - *The painter.* Z-Image-Turbo alone on the guide (the layout art with the traces flat-coloured `FLAT_TRACE`), entering
+    at step 5 of 8 (`--sweep 0:N:5`), at 1152x960, under a mask of the band grown 11 px (about two latent cells:
+    `SetLatentNoiseMask` works at 1/8 resolution); then composited as `layout*(1-w) + painted*w` with `w` the
+    band blurred 1 px, the traces' Lab a and b toned to `TRACE_LAB` (the market's rule), and everything outside the band
+    put back to the layout's. The first recipe, as the market's and the factory's (Qwen-Image-Edit, then Z from step 4),
+    passed the gate on AFAC4 but Qwen repainted the band's floor, leaving a darker, smoother sleeve round every bundle
+    (trace share 59-71%, lit 19-32%); a low-frequency match to the layout barely reduced it and lost the lit share, so
+    the Qwen pass was dropped (the path is kept, `qwen > 0`). Z alone sees the layout's own floor and keeps its grain
+    and tone in the band: AFAC4 lit 56-67% over the step-5 seeds against 19-32%. Faint sleeves and a few lost traces
+    remain (plan, Task 2 and 3 notes).
+  - *The picks* (seeds 1-4 per screen, AFAC3 1-8, AFAC4 1-6; `paint_circuit.SEEDS`, `z`, with `qwen` 0 and `z_start` 5):
+    glade 3, AFAC1 3, AFAC2 2, AFAC3 3, AFAC4 6. Gates (ground IoU / trace share / lit): glade 0.798 / 87.2% / 71.8%,
+    AFAC1 0.832 / 78.8% / 71.6%, AFAC2 0.870 / 85.8% / 74.8%, AFAC3 0.831 / 88.7% / 80.2%, AFAC4 0.869 / 81.5% /
+    66.6%. The layout arts on the same gate score lit 0.0 (AFAC4: IoU 0.868, trace 47.4%), and a flat paste of the
+    traces on the glade scores IoU 0.742, under the floor: the painted glade candidates reach 0.789-0.799, so no lever
+    (`CIRCUIT`, `CIRCUIT_SHA`) moved. Seeds were rejected by eye at 1x and zoomed: gold or coin pads, dotted or beaded
+    or hatched lines, white smears, dark specks, invented red dots, trace bundles redrawn at 45 degrees, tile grout
+    erased in the band. Re-running the painter from `SEEDS` reproduces each pick byte for byte (numpy 2.4.4, recorded
+    in each JSON). On the glade's night CLUT the traces read as pale blue-grey lines [seen, `build-debug`'s
+    `backdrop_night.png`; no metric].
+  - *The offline proof* (`tools/test_circuitry.py`, 6 tests): the base build (`circuit` off) of all five screens still
+    hashes to the pre-Phase-D `screen.map` and `screen.tfs` shas (`BASE_SHA`); the shipped MAP and TFS differ from the
+    base build only in the TIM art (`map_skeleton`, `tfs_skeleton`: the header, collision, object block and sprite order
+    equal), `map.toml`, `script.txt` and the packs' manifests are the base's bytes, and the glade's script still compiles
+    to its pinned sha; each layout art fails the gate (`MIN_LIT`, not vacuously: at least 200 eroded trace pixels); the
+    circuit art equals the layout art outside the band; `floor_bundle` and the constants are the market's. The five
+    pairs of payload hashes in `MOD_PAYLOADS` (`verify_setup_package.py`) are refreshed.
+  - *In game* [run 2026-12-06, on the branch merged with main `b1fb8bf`, seed `hdb-world`]: `verify_newmap.py run1`
+    PASS (port 8723: the glade's TFS resident, its grid live, the pond stops the tamer 300 units short, the bush drawn
+    over the tamer, the save names the glade, the warp back), backdrop NCC 0.80-0.97 at the four camera stops;
+    `verify_factory.py walk` PASS, 75 checks (port 8726: all four screens there and back, each TFS resident and grid
+    live). The first walk (port 8724) failed from AFAC1's worker check on: after the confirm the tamer stood pinned at
+    (-2350, -2746) by the worker and every later step failed from there; the lone rerun passed, and the grids are the
+    base's bytes, so it is the wandering worker, not the art [run]. The five screens' screenshots show the traces at 1x
+    [seen]. A worktree build needs main's `generated/` (a junction is enough) and `overlay_toolchain/`: without
+    `generated/` the exe links no static game code and boot dies at frame 205 on an unknown dispatch to 0x800EE800 [run].
+  - *Follow-up.* `gen_market` should be folded onto `newmap_circuit` (its `trace`, `circuit` and gates) now that Phase B
+    has merged; it was left alone here because it imports `gen_factory` at the top and Phase B was changing it.
 - **The proof screen**, row 250 `BMHD4`: since Task 3 the route's boss chamber (above); before it, the factory's hall
   (`gen_factory.hall(None)`) as a flat guide, flags 0xC8, Gear Savanna's arrival card and FACT01's music as stand-ins,
   reached by a debug warp.
