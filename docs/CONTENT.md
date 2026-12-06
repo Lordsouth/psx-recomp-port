@@ -1082,9 +1082,15 @@ maps/<name>/script.txt     the screen's script
 
 **Circuitry.** The port's own maps (the Hidden Glade, the Abandoned Factory, the Black Market) carry circuit-board
 traces in their floors, and each painting is judged by the Black Market's gate: the floor shows the traces. A screen
-you paint can follow the same rule: your art plus a circuit layer, gated; the public tool (Phase C) will check it.
+you build follows the same rule: `tools/mapmaker.py` lays the circuit layer and refuses art that fails the gate
+(Building a screen, below).
 
-**The example folder** is the Hidden Glade, `dw.glade:map/glade`: in the source tree at
+**The example pack** is `examples/maps/` in the source tree: one screen built with `tools/mapmaker.py` (a door on a
+stock screen and the way back, a character who talks, a choice, a shop, two chests, a pickup, money and music), with
+its layout and a README that says how to play and rebuild it. Copy `examples/maps/example.workshop/` into
+`mods/packs/` to try it.
+
+**The port's own example** is the Hidden Glade, `dw.glade:map/glade`: in the source tree at
 `mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/` (`pack.toml` and `maps/glade/` with the four files), written by
 `tools/gen_newmap.py`. The game loads it as one more pack while the `dw.newmaps` package's `glade` feature is ticked
 (the package carries the folder as a `[[resource]]`; a player's own screens go in `mods/packs/` instead). Its
@@ -1264,7 +1270,7 @@ when = "not flag guard_beaten" # optional: placed only while this holds
 
 - **`when`** is `flag <name>`, `trigger <n>` (0-799), or either after `not `. The test is made each time the screen
   loads, so a flag a talk sets shows on the next visit. A `flag` here is one of the pack's flags (Pack flags and
-  variables, below) and counts toward its 32 names like a script's. Characters on consecutive records with the same
+  variables, below) and counts toward the 4,096 flags like a script's. Characters on consecutive records with the same
   `when` share one test (one IF in the load section, as the factory's guards do).
 - **What stays the record's.** Its position, facing, path, stats, moves and talk script id (the `section talk <n>` it
   runs) are the built file's; a character changes only who stands there.
@@ -1517,7 +1523,8 @@ density = 14                   # bundles of traces, 4-40 (default 14; the Hidden
 
 A spot's record stands still and turns to face you; in a `fight` it has 1000 HP, 2000 MP, 200 offense, defense and
 speed, 300 brains, pays 300 bits and uses its first move. `tools/testdata/mapmaker/layout.toml` is a complete layout
-(two doors, an arrival, three props and a spot).
+(two doors, an arrival, three props and a spot), and `examples/maps/` a complete pack built from one (its
+`layout.toml` and the folder `build` wrote, then filled in).
 
 ## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B; items, money, choices and music in Phase C
 
@@ -1680,11 +1687,6 @@ the arrival (no one is speaking), and any statement after it (`a service leaves 
 the port's (`content_check service-script <talk>` prints it as hex); its text comes from the player's disc through the
 game's own name codes, so a pack ships none of it. Under the hood the statement stores the talk section's number in
 pstat 45 and jumps to script 252, which dw.content serves (docs/INTERNALS.md 3.5).
-
-## Items and maps — planned
-
-- **Maps:** chests, pickups and shops by key in `map.toml` are built (Maps, "Chests and pickups" and "Shops on pack
-  screens").
 
 ## Tools — built in Part 1
 

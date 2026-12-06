@@ -198,6 +198,27 @@ price word and the registry's own price for it (`tools/verify_maps.py shop`). Th
 fails a package whose `.exe` or `.dll` holds the text of `move test add`, `select test`, `item give <key>` or
 `item icon <key|stock>`, or `dw_move_add_test`.
 
+### The map tool and the example pack
+
+`tools/mapmaker.py` (`build`, `check`, `guide`) makes a pack screen's four files from a layout file; docs/CONTENT.md
+("Building a screen") is its manual. It needs numpy, Pillow and OpenCV, and no image model. Its offline tests are
+`python tools/test_mapmaker.py` (about 50 s), on the made-up fixture `tools/testdata/mapmaker/layout.toml`.
+
+`examples/maps/` is the public example: `layout.toml` and the pack `example.workshop/`, whose `screen.map` and
+`screen.tfs` are mapmaker's own procedural output (no game data) and are committed, so the folder installs as it is.
+Its README says how to play and rebuild it. After a change to mapmaker, `newmap_engine.py` or `newmap_circuit.py`,
+rebuild it with the README's command (it keeps `map.toml` and `script.txt`): `git status` shows whether the pair
+changed, and `content_check check examples/maps` must still print `0 problem(s)`. The cog's `icon.tim` is a synthetic
+16 x 16 icon, the one shape `tools/check_tracked_assets.py` allows in an example pack's item folder, as in the test
+pack's. The setup package command above stages `docs/` but not `examples/`: the example is in the source tree only.
+
+The game modes of Part 8 Phase C are in `tools/verify_maps.py` (its docstring says what each one checks), all on a
+`DW_TEST_HOOKS` build with `--seed` and an absolute `--build`: `chest`, `pickup`, `ops`, `music` and `shop` serve
+`packs/dw.test` screens with a port map's built pair copied in at test time; `mapmaker` builds its fixture at test
+time and walks through it; `example` installs `examples/maps/example.workshop` as committed, with the Hidden Glade,
+the Abandoned Factory and the Black Market on, and plays it through (both doors on the village, the chests, the
+pickup, the keeper's choice and shop, the exit).
+
 ### When a test run dies
 
 `Dead(...)` from `tools/dwdbg.py` says that the socket closed. It does not say that the game died. Three causes

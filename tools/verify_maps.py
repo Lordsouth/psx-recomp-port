@@ -123,6 +123,13 @@ The public map tool (Part 8 Phase C; the glade off):
                   slot 0 spawn, the served MAP's collision and the resident TFS are the built files', and walking south
                   onto the door's strip leads back to MAYO03 at the door's back position. The spot stands as record 0.
 
+The example map pack (Part 8 Phase C; the glade, the factory and the market on):
+  example         examples/maps/example.workshop installed as committed (its built pair included): MAYO03 holds the
+                  glade's door (slot 4) and the example's (slot 5) together; in by the example's door, both chests
+                  opened (a stock item, the pack's cog) and their flags set, the once pickup taken, the keeper's choice
+                  run (row 1 `shop stall`: the cog bought at its set 150; row 2 `if money < 100` then `give money 100`,
+                  with 50 bits and with 150; row 3 `music 12`), and out by the exit to the entrance's back spot.
+
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
                   exit 0 at the glade's resume spot): CONTINUE lands there, the MAYO03 load binds the glade and applies
@@ -1913,24 +1920,25 @@ def chest_pack(tmp):
     return dest
 
 
-def chest_list(g):
-    """CHEST_ARRAY's placed chests by name (CHEST_X's x): {name: {item, trigger, taken, tray_z}}."""
+def chest_list(g, xs=CHEST_X):
+    """CHEST_ARRAY's placed chests by name (xs's x, CHEST_X by default): {name: {item, trigger, taken, tray_z}}."""
     b, out = g.d.read(CHEST_ARRAY, 8 * 56), {}
     for i in range(8):
         trig, item, taken = struct.unpack_from("<HBB", b, i * 56 + 48)
         x = struct.unpack_from("<i", b, i * 56)[0]
         if item != 0xFF:
-            out[next((n for n, cx in CHEST_X.items() if abs(cx - x) < 100), x)] = dict(
+            out[next((n for n, cx in xs.items() if abs(cx - x) < 100), x)] = dict(
                 item=item, trigger=trig, taken=taken, tray_z=struct.unpack_from("<i", b, i * 56 + 24)[0])
     return out
 
 
-def take_chest(r, name):
-    """Stand in front of the chest and press Cross through its boxes: the take state when its box is up (0 names the
-    item, 2 empty), the item shown, and the state at the end (1: the bag was full)."""
+def take_chest(r, name, at=None):
+    """Stand in front of the chest (at its opening cell `at`, x and z; default CHEST_X's x at z -3250) and press Cross
+    through its boxes: the take state when its box is up (0 names the item, 2 empty), the item shown, and the state at
+    the end (1: the bag was full)."""
     from verify_house import move, wait_idle
     g, f = r.g, r.f
-    move(g, TAMER, CHEST_X[name], -3250)
+    move(g, TAMER, *(at or (CHEST_X[name], -3250)))
     g.advance(10)
     for _ in range(6):
         g.route("4:cross,20:none")
@@ -2123,22 +2131,22 @@ def field_items(g):
     return out
 
 
-def take_pickup(r, name):
-    """Stand on the pickup's cell and press Cross through its boxes, starting from the arrival (the offer latches until
-    the tamer leaves its reach): whether its box came up, the item it named, and the take state at the end (1: the bag
-    was full)."""
+def take_pickup(r, name, cell=None, home=(0, -3500)):
+    """Stand on the pickup's cell (`cell`, default PICKUP_CELL's) and press Cross through its boxes, starting from the
+    arrival `home` (the offer latches until the tamer leaves its reach): whether its box came up, the item it named, and
+    the take state at the end (1: the bag was full)."""
     from verify_house import move, wait_idle
     g, f = r.g, r.f
-    move(g, TAMER, 0, -3500)
+    move(g, TAMER, *home)
     g.advance(10)
-    cx, cy = PICKUP_CELL[name]
+    cx, cy = cell or PICKUP_CELL[name]
     move(g, TAMER, (cx - 50) * 100 + 50, (50 - cy) * 100 - 50)
     up = f.wait_for(lambda: g.d.read(TAMER_STATE, 1)[0] == 7 and g.d.read(TAMER_SUB_STATE, 1)[0] == 2, 15)
     g.advance(15)
     got = dict(up=bool(up), item=g.d.read(TAKE_CHEST_ITEM, 1)[0], shot=r.shot("pickup_" + name))
     got["idle"] = wait_idle(r)
     got["end"] = g.d.read(TAKE_CHEST_STATE, 1)[0]
-    move(g, TAMER, 0, -3500)
+    move(g, TAMER, *home)
     g.advance(10)
     print("MEASURE take %s: %s" % (name, got), flush=True)
     return got
@@ -2681,12 +2689,232 @@ def mapmaker_mode(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+EXAMPLE = os.path.join(ROOT, "examples", "maps", "example.workshop")
+EXAMPLE_LAYOUT = os.path.join(ROOT, "examples", "maps", "layout.toml")
+EXAMPLE_KEY, EXAMPLE_PACK = "example.workshop:map/workshop", "example.workshop"
+EXAMPLE_LINES = {"shop": "Come again.", "gift": "take 100 bits.", "rich": "You have bits enough.",
+                 "tune": "tune."}    # examples/maps/.../script.txt, cut where E.dialog_text has no glyph (, and ')
+
+
+def example(a):
+    """examples/maps/example.workshop installed as committed (its built pair included), with the port's maps on (the
+    glade, the factory and the market, so MAYO03 holds the glade's door on slot 4 beside the example's on slot 5).
+    Places come from its map.toml:
+      - on MAYO03 both doors are in place (MAP_WARPS slots 4 and 5 and their cells); arriving by exit 5 the tamer
+        stands at the entrance's back spot, and walking south into the cells reaches the workshop's row, at door start's
+        spawn;
+      - both chests stand closed (cog a pack value 128-254); each opened gives its item and sets its flag, and both
+        then stand open;
+      - the once pickup (a stock item) lies on its cell; standing on it gives the MP Floppy, it leaves the field and its
+        flag is 1;
+      - the keeper (record 0, talk 5, Guardromon) talks, and his choice is spoken by the tamer: row 1 opens `shop stall`,
+        the list is its three goods in order and the cog bought takes 150 from the purse (SHOP_ITEM_PRICE) and is in the
+        bag; row 2 with 50 bits gives 100 (`if money < 100`), with 150 says so and gives nothing; row 3 plays font 12;
+      - walking onto door start's strip leads back to MAYO03 at the entrance's back spot; no ERROR line in the log."""
+    import tomllib
+    import mapmaker
+    from field_drive import MONEY, ACTIVE_INSTRUCTION
+    from verify_house import move, PARTNER
+    import verify_items as I
+    toml = tomllib.load(open(os.path.join(EXAMPLE, "maps", "workshop", "map.toml"), "rb"))
+    ent, start, door = toml["entrance"][0], toml["arrival"][0], toml["exit"][0]
+    back, slot = ent["back"], ent["slot"]
+    chests = {c["name"]: c for c in toml["chest"]}
+    pick = toml["pickup"][0]
+    lay = mapmaker.load(EXAMPLE_LAYOUT)
+    strip_z = E.cell_centre(0, min(rr for rr, _ in lay["spawns"][0][5]))[1] + 50       # door start's strip, north edge
+    keeper = lay["spots"][0][4]
+    pick_cell = ((pick["x"] - 50) // 100 + 50, 50 - (pick["z"] + 50) // 100)       # docs/CONTENT.md, "Chests and pickups"
+    table = open(os.path.join(ROOT, "content", "content_stock_names.inc"), encoding="utf-8").read().split("STOCK_ITEMS[128] = {")[1]
+    names = re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M)
+    med, meat, floppy = names.index("med.recovery"), names.index("Meat"), names.index("MP Floppy")
+    cleanup = install_packs(a, {EXAMPLE_PACK: EXAMPLE})
+    r = None
+    try:
+        r = Run(a, "maps_example", PKG("dw.newmaps", "glade") + FACTORY_MARKET)
+        g, f, check = r.g, r.f, r.check
+        flag_of = lambda name: r.cmd("flag %s %s" % (EXAMPLE_PACK, name)).strip()
+        purse = lambda: f.i32(MONEY)
+        set_purse = lambda bits: g.d.write_bytes(struct.pack("<i", bits), MONEY)
+        fonts = lambda: (struct.unpack("<h", g.d.read(CURRENT_SEQ_FONT, 2))[0], g.d.read(ACTIVE_BGM_FONT, 1)[0])
+
+        def talk(row, label):
+            """Talk to the keeper, through his first box to the choice, and pick `row` (0-2). He stands in the open, so
+            a walk at him slides round him (open_talk's way): as verify_house.talk does, the partner is put aside, the
+            tamer 300 south of him, the pad held into him until the tamer stops, then Cross."""
+            g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+            g.d.write_bytes(bytes([0xFF]), I.ITEM_MENU_TYPE)
+            north = max(vec, key=lambda d: vec[d][1])
+            for _ in range(3):
+                move(g, PARTNER, kx + 700, kz - 700)
+                move(g, TAMER, kx, kz - 300)
+                g.advance(20)
+                f.pad(north)
+                last = None
+                for _ in range(30):
+                    g.advance(3)
+                    if f.pos(TAMER) == last:
+                        break
+                    last = f.pos(TAMER)
+                f.pad(0)
+                g.advance(4)
+                g.route("4:cross,2:none")
+                if f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) != 1, 3):
+                    break
+            end = time.time() + 20
+            while time.time() < end and g.d.read(ACTIVE_INSTRUCTION, 1)[0] != 0x10:
+                if g.d.read(ACTIVE_INSTRUCTION, 1)[0] == 0x1A:
+                    g.route("4:cross,20:none")
+                time.sleep(0.2)
+            g.advance(20)
+            check(g.d.read(ACTIVE_INSTRUCTION, 1)[0] == 0x10 and g.d.read(DIALOG_OWNER, 1)[0] == 0xFD,
+                  "%s: the choice is up, the tamer speaking (owner %d), screenshot %s"
+                  % (label, g.d.read(DIALOG_OWNER, 1)[0], r.shot("example_" + label)))
+            g.route(",".join(["4:down,16:none"] * row + ["4:cross,20:none"]))
+
+        def to_end(label):
+            """Through the boxes to the talk's end: the EXAMPLE_LINES keys shown."""
+            seen, end = [], time.time() + 40
+            while time.time() < end and f.i32(IS_SCRIPT_PAUSED) != 1:
+                text = g.d.read(*TEXT_LINES)
+                seen += [k for k, t in EXAMPLE_LINES.items() if k not in seen and text.find(E.dialog_text([t])) >= 0]
+                if g.d.read(ACTIVE_INSTRUCTION, 1)[0] == 0x1A:
+                    g.route("4:cross,20:none")
+                time.sleep(0.2)
+            g.advance(60)
+            print("MEASURE %s: lines %s, purse %d" % (label, seen, purse()), flush=True)
+            return seen
+
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "example")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            f.set_bag([])
+            g.warp(HOST, slot)
+            g.advance(30)
+            v = row_of(map_rows(r), EXAMPLE_KEY)
+            glade = row_of(map_rows(r), GLADE_KEY)
+            f4, f5 = slot_fields(g, 4), slot_fields(g, slot)
+            grid = g.d.read(MAP_COLLISION, 10000)
+            check(f4[:4] == [1350, 0, 2350, 0] and f4[4] == glade and glade in POOL and grid[22 * 100 + 62] == 114,
+                  "MAYO03 holds the glade's door: slot 4 %s (glade row %s), cell [22, 62] = %d"
+                  % (f4, glade, grid[22 * 100 + 62]))
+            check(f5 == [back["x"], back["y"], back["z"], back["facing"], v, 0] and v in POOL
+                  and all(grid[rr * 100 + cc] == 110 + slot for rr, cc in ent["cells"]),
+                  "MAYO03 holds the example's door beside it: slot %d %s (workshop row %s), its %d cells %d"
+                  % (slot, f5, v, len(ent["cells"]), 110 + slot))
+            p = f.pos(TAMER)
+            check(f.screen() == HOST and p is not None and abs(p[0] - back["x"]) <= 100 and abs(p[2] - back["z"]) <= 100,
+                  "arrived by exit %d at the entrance's back spot (%s), screenshot %s" % (slot, p, r.shot("village_door")))
+            f.pad(DOWN)                                   # pad DOWN is -z on MAYO03 (south_vec): into the cells
+            f.wait_for(lambda: f.screen() == v or g.tamer_state == 5, 10)
+            f.pad(0)
+            ok = f.wait_for(lambda: f.screen() == v and g.tamer_state == 0, 30)
+            g.advance(30)
+            p = f.pos(TAMER)
+            if not check(ok and p is not None and (p[0], p[2]) == (start["x"], start["z"]),
+                         "walking south into the door reaches the workshop (row %d, CURRENT_SCREEN %d) at door start's "
+                         "spawn %s, screenshot %s" % (v, f.screen(), p, r.shot("workshop_arrival"))):
+                return finish(r, "example")
+
+            # the chests, opened from their opening cells (facing 0: 4 cells toward -z), the tamer facing +z from the arrival
+            c = chest_list(g, {n: x["x"] for n, x in chests.items()})
+            cog = c.get("cog", {}).get("item")
+            check(set(c) == set(chests) and c["parts"]["item"] == med and cog is not None and 128 <= cog <= 254
+                  and all(x["taken"] == 0 for x in c.values()),
+                  "both chests stand closed: parts holds med.recovery %d, cog the pack value %s (%s)" % (med, cog, c))
+            check((flag_of("workshop_parts"), flag_of("workshop_cog")) == ("0", "0"), "both chest flags print 0")
+            for n in ("parts", "cog"):
+                t = take_chest(r, n, (chests[n]["x"], chests[n]["z"] - 400))
+                check(t["state"] == 0 and t["end"] == 0 and flag_of("workshop_" + n) == "1",
+                      "chest %s opened: its box named item %d, it gave it and its flag prints %s"
+                      % (n, t["item"], flag_of("workshop_" + n)))
+            b = f.bag()
+            held = {b[i]: b[30 + i] for i in range(b[90]) if b[i] != 0xFF}
+            check(held == {med: 1, cog: 1}, "the bag holds one med.recovery and one cog (%s)" % held)
+            c = chest_list(g, {n: x["x"] for n, x in chests.items()})
+            check(all(x["taken"] == 1 for x in c.values()), "both chests stand open (%s)" % c)
+
+            # the once pickup
+            items = field_items(g)
+            check(items.get(pick_cell) == floppy and flag_of("workshop_floppy") == "0",
+                  "the pickup lies on cell %s holding the MP Floppy %d (%s); its flag prints 0" % (pick_cell, floppy, items))
+            t = take_pickup(r, "floppy", pick_cell, (start["x"], start["z"]))
+            b = f.bag()
+            held = {b[i]: b[30 + i] for i in range(b[90]) if b[i] != 0xFF}
+            check(t["up"] and t["end"] == 0 and held.get(floppy) == 1 and pick_cell not in field_items(g)
+                  and flag_of("workshop_floppy") == "1", "picked up: one MP Floppy in the bag, off the field, its flag "
+                  "prints %s (%s)" % (flag_of("workshop_floppy"), held))
+
+            # the keeper's choice
+            n = f.npc(0)
+            if not check(bool(n) and n["script"] == 5 and n["type"] == keeper,
+                         "record 0 stands as the keeper: talk 5, the layout's Guardromon %d (%s)" % (keeper, n)):
+                return finish(r, "example")
+            kx, kz = n["pos"][0], n["pos"][2]
+            move(g, TAMER, kx, kz - 1500)
+            g.advance(10)
+            vec = f.calibrate()
+            set_purse(1000)
+            talk(0, "shop")
+            ok = I.routine_until(f, lambda: I.list_open(g, 0), choose=lambda: I.pick(g, 0))
+            g.advance(20)
+            rows = I.pane(g, I.ITEM_MENU_LEFT) or []
+            check(ok and [t for t, _ in rows][:2] == [meat, med] and len(rows) == 3 and rows[2][0] == cog,
+                  "row 1 opens the stall: meat, med.recovery and the cog in order (%s), screenshot %s"
+                  % (rows, r.shot("example_list")))
+            m0, took, unit = purse(), None, None
+            if I.pane_to(g, I.ITEM_MENU_LEFT, 2):
+                I.press(g, "cross", 30)
+                if check(f.wait_for(lambda: I.box_state(g, 3) == 1, 10), "the cog's amount box is up"):
+                    took, unit = f.i32(SHOP_ITEM_PRICE), I.unit_price(g, cog)
+                    I.press(g, "cross", 30)
+                    f.wait_for(lambda: purse() != m0, 10)
+            b = f.bag()
+            held = {b[i]: b[30 + i] for i in range(b[90]) if b[i] != 0xFF}
+            check(took == 150 and m0 - purse() == unit and held.get(cog) == 2,
+                  "the cog bought: the amount box took %s (want 150), the purse lost %d, the bag holds %s cogs"
+                  % (took, m0 - purse(), held.get(cog)))
+            I.leave_routine(f)
+            g.advance(10)
+            check(f.i32(IS_SCRIPT_PAUSED) == 1 and f.pstat(46) == 0, "the shop closed and the talk ended (pstat 46 %d)"
+                  % f.pstat(46))
+
+            set_purse(50)
+            talk(1, "gift")
+            seen = to_end("gift")
+            check(seen == ["gift"] and purse() == 150, "row 2 with 50 bits: %s, the purse %d (want 150)" % (seen, purse()))
+            talk(1, "rich")
+            seen = to_end("rich")
+            check(seen == ["rich"] and purse() == 150, "row 2 with 150 bits: %s, the purse unchanged (%d)" % (seen, purse()))
+            talk(2, "tune")
+            seen = to_end("tune")
+            check(seen == ["tune"] and fonts() == (12, 12), "row 3 plays font 12: %s, fonts %s" % (seen, fonts()))
+
+            # out by the exit
+            move(g, TAMER, start["x"], start["z"])
+            g.advance(20)
+            check(door["slot"] == 0 and walk_south(r, v, vec, (start["x"], 0, start["z"]), strip_z)
+                  and f.screen() == HOST, "walking onto door start's strip leads back to MAYO03 (row %d)" % f.screen())
+            p = f.pos(TAMER)
+            check(p is not None and abs(p[0] - back["x"]) <= 100 and abs(p[2] - back["z"]) <= 100,
+                  "out: the tamer stands on MAYO03 at the entrance's back spot (%s)" % (p,))
+            errors = re.findall(r"ERROR.*", open(r.log, encoding="utf-8", errors="replace").read())
+            check(not errors, "the log has no ERROR line (%s)" % errors[:3])
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "example")
+    finally:
+        cleanup()
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
          "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight,
          "chest": chest, "pickup": pickup, "ops": ops, "music": music, "shop": shop,
-         "mapmaker": mapmaker_mode}
+         "mapmaker": mapmaker_mode, "example": example}
 
 
 def main():

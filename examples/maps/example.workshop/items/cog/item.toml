@@ -1,0 +1,10 @@
+# example.workshop:item/cog -- the pack's own item, in a chest and in the shop. Its icon is a synthetic 16 x 16 TIM.
+format = 1
+name = "Brass Cog"                # at most 19 bytes and 96 px
+description = "A cog from the workshop."   # at most 47 bytes and 244 px
+price = 200
+merit_price = 0
+use = "none"
+droppable = true
+sort = "misc"
+icon = "icon.tim"

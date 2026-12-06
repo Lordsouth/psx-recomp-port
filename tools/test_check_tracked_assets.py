@@ -71,9 +71,10 @@ class Case(unittest.TestCase):
                 bytes((i * 7) & 0xFF for i in range(w * h * 2)))
 
     def test_synthetic_item_icon_allowed(self):
-        """A 16 x 16 4-bit item icon in a test pack item folder or under tests/content is a synthetic test icon."""
+        """A 16 x 16 4-bit item icon in a test pack item folder, an example pack's item folder or under tests/content is
+        a synthetic test icon."""
         for rel in ("packs/dw.test/items/gem/icon.tim", "tests/content/good/example/items/example/icon.tim",
-                    "tests/content/x/i.tim"):
+                    "tests/content/x/i.tim", "examples/maps/example.workshop/items/cog/icon.tim"):
             self.add(rel, self.icon())
         code, out = self.run_tool()
         self.assertEqual(code, 0, out)
@@ -87,7 +88,10 @@ class Case(unittest.TestCase):
                           ("art/icon.tim", self.icon()),
                           ("packs/dw.test/items/gem/sub/icon.tim", self.icon()),
                           ("packs/other/items/gem/icon.tim", self.icon()),
-                          ("tests/other/icon.tim", self.icon())):
+                          ("tests/other/icon.tim", self.icon()),
+                          ("examples/maps/icon.tim", self.icon()),
+                          ("examples/maps/example.workshop/items/cog/sub/icon.tim", self.icon()),
+                          ("examples/maps/example.workshop/items/cog/icon.tim", self.icon(w=8, h=32))):
             self.add(rel, data)
             code, out = self.run_tool()
             self.assertEqual(code, 1, (rel, out))

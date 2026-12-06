@@ -1,0 +1,24 @@
+# example.workshop:map/workshop's script (docs/CONTENT.md, "Map scripts"). The chests and the pickup need no
+# lines here: the screen's arrival places them before its own body.
+section arrival
+end
+
+# record 0: the keeper ([[character]] keeper). He offers three things; Triangle at the choice runs the last.
+section talk 5
+say "Welcome to the workshop."
+choice "Open the shop" "Spare any bits?" "Play a tune"
+case 1
+shop stall
+say "Come again."
+case 2
+if money < 100
+give money 100
+say "Here, take 100 bits."
+else
+say "You have bits enough."
+endif
+case 3
+music 12
+say "The workshop's tune."
+endchoice
+end
