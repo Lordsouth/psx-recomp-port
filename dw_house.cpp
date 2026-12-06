@@ -6,7 +6,7 @@
  * trampoline script: for every section of the row's stock script, a body `JUMP_TO_FILE <stock script> <section>`, so
  * a talk, a step cell, an arrival or a loss continuation runs the stock section unchanged (the jump loads the stock
  * script over the one buffer; the next callScriptSection reloads ours). getScript (script_interp.c:647-668) is
- * filtered here as dw_newmaps.c filters it: an id already active is the buffer's (decline), else the script is written
+ * filtered here as dw_newmaps.c filtered it until Part 8: an id already active is the buffer's (decline), else the script is written
  * into the buffer MAP_SCRIPT_PTR names and made active.
  *
  * The guide: in 237 and 239 the Botamon record's talk section (scriptId 7 in the small house, 5 in the back room) is
@@ -418,7 +418,7 @@ std::vector<uint8_t> advice_script() {
     return script({0}, {s});
 }
 
-/* Fail closed (as dw_newmaps.c): a script whose only section 0 is END, nothing cached, so the stock body never reads
+/* Fail closed (as dw_newmaps.c did): a script whose only section 0 is END, nothing cached, so the stock body never reads
  * DG.SCN's table past 222 for one of our ids (GAME.md 4.1) and a jump to section 0 ends quietly. */
 void serve_empty(struct CPUState* cpu) {
     static const uint8_t k_empty[] = {0x08, 0, 0, 0, 0x08, 0, 0xFF, 0xFF, 0xFF, 0};  /* first body 8, {0, 8}, end, END */

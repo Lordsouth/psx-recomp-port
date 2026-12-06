@@ -1,8 +1,7 @@
 # Hashed by tools/verify_setup_package.py: keep these byte-exact on every checkout.
 mods/preloaded/packages/*/*/licenses/* -text
-# and a package's map folder (its hashes, and the plan's identity of the folder's contents)
-mods/preloaded/packages/*/*/glade-pack/** -text
-mods/preloaded/packages/*/*/factory-pack/** -text
+# and a package's map folders (the glade's, the factory's, the market's: their hashes, and the plan's identity of the folder's contents)
+mods/preloaded/packages/*/*/*-pack/** -text
 
 # content_check compares fixture bytes with what `content_check new` writes.
 tests/content/** -text

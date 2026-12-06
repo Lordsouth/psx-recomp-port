@@ -25,7 +25,8 @@ def key_names(names):
 
 def table(name):
     """The names of one of content_stock_names.inc's tables (STOCK_DIGIMON, STOCK_MOVES, STOCK_ITEMS), as bytes."""
-    body = open(INC, "rb").read().split(name.encode() + b"[")[1].split(b"};")[0]
+    with open(INC, "rb") as fh:
+        body = fh.read().split(name.encode() + b"[")[1].split(b"};")[0]
     return [codecs.escape_decode(m)[0] for m in re.findall(rb'^\s*"((?:[^"\\]|\\.)*)",?\s*$', body, re.M)]
 
 

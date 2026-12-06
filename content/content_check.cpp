@@ -721,7 +721,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     /* map-section <packs-dir> <key>: the MAPHEAD section the pack screen gets bound to row 239 (script 241, offset
-     * 0x6680; content_maps.h), as hex: a stock Digimon as its id, a pack Digimon as ff (the game binds its slot), a
+     * 0x65A8; content_maps.h), as hex: a stock Digimon as its id, a pack Digimon as ff (the game binds its slot), a
      * `when` flag by the registry's call table. */
     if (argc == 4 && std::string(argv[1]) == "map-section") {
         StockCatalog stock;
@@ -756,7 +756,7 @@ int main(int argc, char** argv) {
         };
         std::vector<uint8_t> sec;
         const std::vector<MapPlace> recs = content_map_places(*e, shape, value, flag, &why);
-        if (why.empty()) why = content_map_section(239, 241, 0x6680, music("variant"), music("font"), recs, &sec);
+        if (why.empty()) why = content_map_section(239, 241, 0x65A8, music("variant"), music("font"), recs, &sec);
         if (!why.empty()) return std::printf("%s\n", why.c_str()), 1;
         return std::printf("%s\n", hex_of(sec).c_str()), 0;
     }

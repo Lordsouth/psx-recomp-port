@@ -42,8 +42,6 @@ set(_dw_codegen_setup
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_roster_flags.c"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_roster_saves.c"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_cheats.c"
-                          "${CMAKE_CURRENT_SOURCE_DIR}/dw_newmaps.c"
-                          "${CMAKE_CURRENT_SOURCE_DIR}/dw_newmaps_files.c"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_house.cpp"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_smooth60.c"
                           "${CMAKE_CURRENT_SOURCE_DIR}/dw_content.cpp"

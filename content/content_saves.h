@@ -4,8 +4,8 @@
  * THE CARD. A memory card never names a slot value. At the save (createSavegameChecksum's entry, the two save calls) a
  * pack Digimon in the partner, pstat 4, pstat 5 or a Battle Mode registration is written as a stock stand-in of its
  * level, its equipped moves translated into the stand-in's list, so the stock game loads the card as written. Nor a
- * pack screen's row: a save on one names its folder's [save] (host, stock exit, spawn) in the fields dw_newmaps.c
- * rewrites (docs/GAME.md 9.3-9.5), a previous screen on one becomes the screen, piles on one are freed, and the
+ * pack screen's row: a save on one names its folder's [save] (host, stock exit, spawn) in the fields the old
+ * dw_newmaps.c rewrote (docs/GAME.md 9.3-9.5), a previous screen on one becomes the screen, piles on one are freed, and the
  * record entry's map line keeps the screen's key and where the tamer stood.
  *
  * THE RECORD sits beside the card, <card>.content.toml (card1.mcd -> card1.content.toml; its format and caps:

@@ -27,13 +27,24 @@ the same: the same gate on Gear Savanna, the same four screens, guardians, boss 
 not affected: a card saved in the factory still names the gate on Gear Savanna and loads with the factory on or off,
 and a guardian you beat stays beaten; a card saved in the factory from now on puts you back in the factory where you
 stood while it is ticked. Factory save states from before this change (save states made with Abandoned
-Factory ticked) are refused, because the factory's mod settings changed.
+Factory ticked) are refused, because the factory's mod settings changed (not yet run).
+
+**Changed: the Black Market is now a map folder.** The market is the third map built that way (`dw.market`, inside its
+package), loaded while **Black Market** is ticked, instead of files and patches on the disc. It plays the same: the
+same rock fall on Great Canyon and door in the Secret Item Shop, the same five screens, fights, haul and evolution
+service. Memory cards are not affected: a card saved in the market still names Great Canyon or the Secret Item Shop and
+loads with the market on or off, and MetalEtemon stays recruited; a card saved in the market from now on puts you back
+in the market where you stood while it is ticked. Black Market save states from before this change (save states made
+with Black Market ticked) are refused, because the market's mod settings changed (not yet run).
+
+**Changed: a map's cast has more room.** The list of who stands on a pack screen, with their conditions, can now be up to 93 bytes
+(it was 64): six characters on three different conditions fit where five on alternating ones already did not.
 
 **New: content packs can add maps (the first step).** A pack's `maps/<name>/` folder (a built `screen.map` and
 `screen.tfs`, a `map.toml` and a `script.txt`) now makes a screen the game plays: a door added to a stock screen leads
 there, its exits lead on, and a small script language gives it a line of talk, a fight, a one-time reward and warps. A
-pack screen borrows one of the map table's empty rows while the game needs it (with the Black Market on, six are free,
-and the Abandoned Factory's screens borrow from them too); a screen past that is a loud error, and the door or warp leading there does nothing while the
+pack screen borrows one of the map table's 11 empty rows while the game needs it (the Hidden Glade's, the Abandoned
+Factory's and the Black Market's screens borrow from them too); a screen past that is a loud error, and the door or warp leading there does nothing while the
 rest of the screen plays. A memory card never names a pack screen, so it loads with the pack or without it; the content
 record beside the card keeps where you stood on one (record format 6, a new `map` line). An older port refuses a whole
 record that holds a map line. `docs/CONTENT.md` has the folder format ("Maps").

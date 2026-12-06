@@ -992,8 +992,9 @@ void content_activate() {
         ContentReport rep;
         /* The pack folders launcher toggles carry, each hashed after the packs, when their feature is in the committed
          * plan: the 1.5 Digimon toggle's (content/dw15_prepare.cpp fills it at Play), the Hidden Glade's, the map
-         * folder dw.glade inside the dw.newmaps package (tools/gen_newmap.py), and the Abandoned Factory's, the map
-         * folder dw.factory inside the dw.newmaps.factory package (tools/gen_factory.py). */
+         * folder dw.glade inside the dw.newmaps package (tools/gen_newmap.py), the Abandoned Factory's, the map
+         * folder dw.factory inside the dw.newmaps.factory package (tools/gen_factory.py), and the Black Market's, the
+         * map folder dw.market inside the dw.newmaps.market package (tools/gen_market.py). */
         std::vector<std::string> extras;
         char generated[1024] = {0};
         if (psx_mod_resource_path("dw.dw15digimon", "dw15-digimon", "generated", generated, sizeof generated))
@@ -1003,6 +1004,8 @@ void content_activate() {
         char factory[1024] = {0};
         if (psx_mod_resource_path("dw.newmaps.factory", "factory", "pack", factory, sizeof factory))
             extras.push_back(factory);
+        char market[1024] = {0};
+        if (psx_mod_resource_path("dw.newmaps.market", "market", "pack", market, sizeof market)) extras.push_back(market);
         content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep, extras);
         rep.stock_source = source;  /* after the load, which starts the report afresh */
         std::string edges;
@@ -1884,13 +1887,9 @@ int content_command(const char* args, char* reply, int cap) {
  * map fields: +04..+1C, worldPoop, +49A..+49D, +4DA..+4E0), then the stand-ins:
  *   - roster on: dw_roster_saves.c's hook calls content_save_remap, then hashes the payload; save_entry stands aside.
  *     The map fields are outside the roster's covered() ranges, so its hash holds whatever touches them after it;
- *   - roster off: save_entry runs content_save_remap;
- *   - dw_newmaps.c's hook (the market; the glade and the factory are map folders now, their saves this remap's) runs
- *     only with its feature on and acts only on its fixed rows (244-246, 250, 251) and those rows' hosts. A row a package patches is reserved, never a pool row
- *     (content_maps_fill), so the two remaps never move the same screen byte. On a shared host the only bytes both
- *     may write are its exits: an entrance on the exact slot the package adds (GCAN07 slot 2, ROOM07 slot 1:
- *     content_registry.cpp's shipped spots) is refused, other slots of those hosts are not, and each remap only
- *     turns its own slot's exit into stock exit 0, so either order leaves the same bytes.
+ *   - roster off: save_entry runs content_save_remap.
+ * The glade, the factory and the market are map folders (Part 8), their saves this remap's; no package remaps a save
+ * of its own any more (dw_newmaps.c is gone).
  * The record (content_save_record, at the MemCardSync after the write) hashes the payload after all of them. */
 namespace {
 #define CONTENT_SAVE_CHECKSUM 0x80112D34u   /* createSavegameChecksum */

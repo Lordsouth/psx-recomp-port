@@ -13,7 +13,7 @@ Digimon is given a slot, drawn, evolved into and out of, fought with and saved (
 end). Part 2 is built too: the evolution chart's pages with every Digimon on them, hiding a Digimon from the chart and
 the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves on
 the Tech screen). Part 8 Phase A has begun: a `maps/<name>/` folder is defined, checked and played (Maps), and the Hidden Glade is
-the first one the port ships (the pack `dw.glade`); the Abandoned Factory (`dw.factory`) is the second (Phase B). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
+the first one the port ships (the pack `dw.glade`); the Abandoned Factory (`dw.factory`) is the second and the Black Market (`dw.market`) the third (Phase B). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
 name, icon and description, sell, save and are used, with effects; they are bought at the stock shops and the merit
 shop and dropped by Digimon, and a pack can override items (Items). `content_check
 check` runs the game's own pack loader, so today it checks:
@@ -194,7 +194,8 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
   A stock item (ids 0-127) is named like a move, by its name in `ITEM_PARA`: `stock:item/sm_recovery`.
 - The port's own packs use ids that begin with `dw.`: `dw.roster` when the Expanded Roster becomes a pack, and
   `dw.glade` (the Hidden Glade, a map folder since Part 8), `dw.factory` (the Abandoned Factory, a map folder since
-  Part 8 Phase B, keys `dw.factory:map/afac1`..`afac4`), and `dw.market` when part 8 converts it.
+  Part 8 Phase B, keys `dw.factory:map/afac1`..`afac4`) and `dw.market` (the Black Market, a map folder since Part 8
+  Phase B, keys `dw.market:map/bmhd1`..`bmhd4` and `dw.market:map/bmbr1`).
 
 ## How the folder is read — built in Part 1
 
@@ -804,7 +805,9 @@ port's debug command (`content var get|set|list`) and its tests reach them too.
   Setting a 33rd name for a pack, or a 129th in all, is refused and said so; a value can always be changed. The same
   limits are checked when a save loads (a record edited by hand to hold more loads the first ones and reports the
   rest). A pack's flags are variables and share these limits, and the names its scripts use are counted when the pack
-  loads (Map scripts, above).
+  loads (Map scripts, above). If a pack update renames its flags or variables, the old names' rows still load from a
+  player's record and count toward the pack's 32; the load-time count sees only the current names, so renaming many can
+  make `set flag` fail at run time (`content.flag.write_failed`). Keep names stable.
 - **Saved** in the content record with the save, loaded with it, cleared by a new game. Save states and rewind carry
   them.
 - **A removed pack's variables** are not loaded (the log names them), so the next save of that slot no longer holds
@@ -1132,11 +1135,11 @@ spawn = { x = 1350, y = 0, z = 2350, facing = 0 }
   warp slot (0-9), `cells` the host's floor cells (`[row, column]`, each 0-99) that become the door (warp cell 110 +
   slot), `back` where the player stands in the host on the way back, and `to` this screen's arrival the door leads to.
   The port adds it while the host loads, only if the host file is the stock file and the slot is empty. Refused when
-  the folder loads (every folder holding one is named): two entrances on the same host and slot, two entrances sharing a
-  door cell on one host, and the slots the port's own packages already use: **GCAN07 slot 2** and **ROOM07 slot 1**
-  (the market). GIAS09 slot 1 left the list when the factory became a folder: its door is `dw.factory:map/afac1`'s
-  `[[entrance]]`, so with the factory on a second pack entrance there is refused as two entrances on the same host and
-  slot.
+  the folder loads (every folder holding one is named): two entrances on the same host and slot, and two entrances
+  sharing a door cell on one host. The port's own map folders are folders like any other here: the factory's door is
+  GIAS09 slot 1, the market's GCAN07 slot 2 and ROOM07 slot 1, the glade's MAYO03 slot 4, so with one of them on a pack
+  entrance on the same slot or cells is refused as two entrances on the same host and slot, and with it off the slot is
+  free.
 - **Exits** are the warps in the built file: `slot` (0-9), `to` (a map key, stock or pack) and `arrival`: an arrival name
   of a pack screen (this one's or another's: an unknown name is refused, `exit[0].arrival: 'east' is not an arrival of
   x:map/b`), or the exit number (0-9) of a stock screen.
@@ -1188,14 +1191,16 @@ the repository.
 ### How a screen plays
 
 - **Rows.** A pack screen plays on one of the map table's empty rows, **239-246 and 250-252**, while the game needs it,
-  like a Digimon's slot. Rows 247-249 are never used, and a row a package of the port fills (the market's 244-246, 250
-  and 251) is not free: with it on, six rows are left, which the factory's screens borrow from too. The row is given when something leads to the screen:
+  like a Digimon's slot. Rows 247-249 are never used. The port's own map folders (the glade, the factory and the
+  market: 10 screens) borrow from the same 11 rows. The row is given when something leads to the screen:
   the host of its `[[entrance]]` loading (before the door is written), or a screen being served whose `[[exit]]` or
   script `warp` names it. It is kept while the game holds it (the screen loaded or loading, the screen before, a warp
   target, a live warp slot, a screen the loaded screen's script warps to) and freed at the first map load after that; a
   poop pile left on a freed row goes with it. Both files are read when the row is given (a folder whose `screen.map` or
   `screen.tfs` can no longer be read is not bound, and says why) and kept for the session.
-  No free row is a loud error, `ERROR: map rows exhausted: <key> not bound` (`content.map.rows_exhausted`): the door or
+  A screen loading that needs a row when none is free first frees the rows only the screen being left still holds (its
+  exits and warps), keeping what the loading screen names (`content.map.rows_reclaimed`): a chain of screens never
+  runs out of rows just because the screen before named many. No free row after that is a loud error, `ERROR: map rows exhausted: <key> not bound` (`content.map.rows_exhausted`): the door or
   exit leading there does nothing, and so does a script's `warp` there (What a row holds, below); the rest of the screen,
   and of its script, plays.
 - **What a row holds.** Its map-table row (the file name `PK<row>`, the TIM counts read from `screen.map`, the sound bank
@@ -1258,15 +1263,20 @@ when = "not flag guard_beaten" # optional: placed only while this holds
   character <name> (<digimon>) not placed: no slot` (`content.map.character_unbound`); the rest of the screen plays.
 - **Limits, checked when the folder loads.** At most **4 species** on one screen (the records that keep their built
   Digimon count too; they share the game's model slots, docs/GAME.md 5.5): `the cast has 5 species: at most 4 share a
-  screen`. The load section holds at most **64 bytes**: 14 fixed, 2 per species placed always and 4 per record placed
+  screen`. The load section holds at most **93 bytes**: 14 fixed, 2 per species placed always and 4 per record placed
   always; then each run of consecutive records on one `when` takes 12 for its test, 4 per record and 2 per species no
   record placed always has. 8 records placed always fit (at most 54 bytes), and so do 5 records on one `when` (at most
-  54); 5 records whose `when`s alternate do not (104). Past it the folder is refused with the size (`the screen's
-  MAPHEAD section would be 104 bytes: at most 64`). The
-  models must fit the game's heap: their files plus their bones per record placed, at most **152,000 B** by the formula
-  of docs/GAME.md 3.11 (`the cast's model heap estimate is 170868 B: at most 152000`); with no disc to read the models
-  from, `content_check` cannot add them up and warns instead. A Digimon borrowing a large model is heavy: the test pack's
-  Rookie (Agumon's model) fits beside Koromon on the factory's second screen, not beside its Guardromon. A name used
+  54) and 6 records on three `when`s, two each (80); 5 records whose `when`s alternate do not (104). Past it the folder
+  is refused with the size (`the screen's MAPHEAD section would be 104 bytes: at most 93`). The
+  models must fit the game's heap: their files plus their bones per record placed, at most **177,574 B** by the formula
+  of docs/GAME.md 3.11, the most a screen was run with in game (`the cast's model heap estimate is 335058 B: at most
+  177574`). Only what can stand together is added up: the estimate is the heaviest over every way the screen's `when`
+  conditions can be set, so a record on `trigger 631` and one on `not trigger 631` never count together, records on one
+  condition and records with no `when` always do. With no disc to read the models
+  from, `content_check` cannot add them up and warns instead. A Digimon borrowing a large model is heavy: three records
+  of the test pack's Rookie (Agumon's model) on the factory's second screen come to 134,176 B beside two Koromon and
+  172,176 B beside two of its Guardromon, both under the cap, but 198,278 B beside two Guardromon and a Koromon and
+  221,632 B beside a Guardromon and its Giromon, both refused. A name used
   twice, a record used twice, a record the file does not have, or an unknown key is refused with its field.
 
 `fight <character> [<character> [<character>]]` in a script (the table above) starts a fight against up to three of
@@ -1296,7 +1306,7 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `battle` | starts the fight with the talking Digimon |
 | `fight <character> [<character> [<character>]]` | starts a fight against up to three of the screen's `[[character]]`s, by name (Characters and fights, above) |
 | `text paid\|full\|stack\|purse "<line>" ["<line>" ["<line>"]]` | the lines of the next `reward`'s boxes in this section (1 to 3 lines each, the `say` rules): `paid` is the box after a payout (repeat it for more boxes), `full` the bag-is-full box, `stack` and `purse` the too-much-of-one-item and purse-too-full boxes. `full`, `stack` and `purse` once each; a `full` line may hold `{free}`, which prints how many free bag slots the reward needs. Without `text`, the box lines are the defaults below. A `text` with no `reward` after it in its section is refused |
-| `reward flag <trigger> items <key> <n>[, <key> <n>...] [money <bits>] [speaker]` | a one-time reward: it gives every item (1 to 99 each) and, with `money`, the bits, then sets the stock trigger; nothing is given if the bag cannot take it all (with `money`, also an item stack or the purse), and a box says which. Without `money` only the bag is checked and `text stack`, `text purse` and `{free}` are refused. Default boxes: a line per item (`Got <name> x<n>!`, then `Got <bits> bits!`), three to a box; with `money` the refusals are the glade's fixed texts, without it `Your bag is full.` / `Make room and come back.`. The boxes are the narrator's, or with `speaker` the section's talking Digimon's (not in the arrival). Nothing may follow it but `end` |
+| `reward flag <trigger> items <key> <n>[, <key> <n>...] [money <bits>] [speaker]` | a one-time reward: it gives every item (1 to 99 each) and, with `money`, the bits, then sets the stock trigger (0-799, as `set trigger`); nothing is given if the bag cannot take it all (with `money`, also an item stack or the purse), and a box says which. Without `money` only the bag is checked and `text stack`, `text purse` and `{free}` are refused. Default boxes: a line per item (`Got <name> x<n>!`, then `Got <bits> bits!`), three to a box; with `money` the refusals are the glade's fixed texts, without it `Your bag is full.` / `Make room and come back.`. The boxes are the narrator's, or with `speaker` the section's talking Digimon's (not in the arrival). Nothing may follow it but `end` |
 | `service <name>` | hands the talk to a service the port ships (Services, below); only in a talk section, and nothing may follow it but `end` |
 | `warp <map key> <arrival>` | goes to that screen. For a stock key the arrival is the stock exit number (0-255); for a pack screen it is the `name` of one of that screen's `[[arrival]]` tables (any pack's), which an unknown name refuses |
 | `set flag <name>`, `clear flag <name>` | sets or clears one of the pack's flags (below) |
@@ -1383,7 +1393,7 @@ pstat 45 and jumps to script 252, which dw.content serves (docs/INTERNALS.md 3.5
 
 ## Items and maps — planned
 
-- **Maps (later in part 8):** chests and shops by key in `map.toml`, and the screens the Black Market becomes.
+- **Maps (later in part 8):** chests and shops by key in `map.toml`.
 
 ## Tools — built in Part 1
 

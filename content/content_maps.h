@@ -63,8 +63,8 @@ bool content_maps_stock_hash(int row, uint32_t* out);
  *   - its MAPHEAD section, `FB 00 <script id> <row>`, `1E 00 F5 <variant>`, `5D <font>`, one `46 <type>` per species and
  *     `47 <type> <slot> <autotalk>` per record placed always, then each conditional record's IF (content_map_section,
  *     content_registry.h), `FE 00`, at
- *     MAPHEAD offset 0x6680 + 64 x the row's pool index (table entries 310-485: past the Black Market's sections at
- *     entries 256-304, never read by getScript, docs/GAME.md 4.1), and row's entry in MAPHEAD's section table
+ *     MAPHEAD offset 0x65A8 + 93 x the row's pool index (table entries 256-511, which the Black Market's DLL package
+ *     used until Part 8 Phase B; never read by getScript, docs/GAME.md 4.1), and row's entry in MAPHEAD's section table
  *     repointed there. Script id 241 + (row - 239) for rows 239-246, 249 + (row - 250) for 250-252.
  *
  * WHAT BINDS: the entrance patch, the screen its door leads to (before it writes targetMap); serving a pack screen's
@@ -73,7 +73,10 @@ bool content_maps_stock_hash(int row, uint32_t* out);
  * (the sweep at every map load, content_maps_map_loaded): CURRENT_SCREEN_ID (the row loading: CURRENT_SCREEN is still
  * the last one at loadMapCollisionData), CURRENT_SCREEN, PREVIOUS_SCREEN,
  * TARGET_MAP and the live MAP_WARPS' targetMap, all strict. A freed row's MAP_ENTRIES row is zeroed and the poop piles
- * on it removed (WORLD_POOP, as dw_newmaps.c does at a save).
+ * on it removed (WORLD_POOP, as the save remap does at a save). A bind during a MAP read that finds no free row
+ * reclaims first (content.map.rows_reclaimed): a sweep holding the rows above but MAP_WARPS (still the screen being
+ * left's) and, in their place, what the loading row names (a host's entrance targets, a pack screen's [[exit]]s and
+ * script warps), so a screen's exits are not refused for rows only the screen being left holds.
  *
  * SERVING (dw.content's file overrides, content_assets.cpp): \MAP\MAP<n>\PK<row>.MAP and .TFS of a bound row are the
  * folder's screen.map and screen.tfs. The MAP is written first: warp slot i's spawn from [[arrival]] i; each

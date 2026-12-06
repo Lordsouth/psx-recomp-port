@@ -24,7 +24,7 @@
  * value, i.e. it is byte for byte what this hook wrote. A stock save after that rewrites the payload from the live
  * game (playtime, clock, the partner...), so the hash no longer matches and what the player then had stays; the
  * stale block is never applied, and the next roster save overwrites or clears it. If the payload is unchanged,
- * restoring is exactly right, whatever happened in between. The location fields dw_newmaps.c rewrites at the same
+ * restoring is exactly right, whatever happened in between. The location fields dw.content's save remap rewrites at the same
  * checksum call (positions, poop piles, screens, waypoint tail) are left out of the hash, so the order of the two
  * entry hooks does not matter. Any new rewrite of the save buffer at that call must stay inside covered()'s
  * excluded ranges, or update it.
@@ -59,7 +59,7 @@
  * trigger 0x2CD+) is generic data the stock game reads correctly or never reads, and is left alone.
  *
  * WHEN.
- *   Save: an entry hook on createSavegameChecksum filtered to the two save calls (as dw_newmaps.c), so the rewritten
+ *   Save: an entry hook on createSavegameChecksum filtered to the two save calls (as dw.content's), so the rewritten
  *   bytes are summed, copied to saves[1] and written. Play goes on with the live roster partner.
  *   After the write: an exit hook on MemCardSync, filtered to the sync after each save's MemCardWriteFile, puts the
  *   114 registrations back in both copies in SAVE_FILE. Registrations live only there (writeSavegame never writes
@@ -122,7 +122,7 @@ typedef struct {
 static const Edition k_stock = {0x8012CEB4u, 0x8012623Cu};
 
 /* DIGIMON_DATA is wherever the executable reads it: the content system's arena copy with dw.core
- * on (docs/INTERNALS.md 3.6). Decoded from tickConditions' lui/addiu of &DIGIMON_DATA[0].level, as dw_market.c does. */
+ * on (docs/INTERNALS.md 3.6). Decoded from tickConditions' lui/addiu of &DIGIMON_DATA[0].level, as content_services.cpp does. */
 #define LEVEL_SITE 0x800A9150u
 static uint32_t ddata(const Edition* e) {
     const uint32_t hi = psx_mod_read_word(LEVEL_SITE), lo = psx_mod_read_word(LEVEL_SITE + 4);
@@ -139,7 +139,7 @@ static uint8_t stand_in(const Edition* e, uint32_t type) {
 }
 
 /* The stock-visible bytes the hash covers: all of the payload but the spare block, the checksum, and what
- * dw_newmaps.c may rewrite (tamer/partner position and poop piles +04..+1B3, screens and exits +49A..+49D,
+ * the save remap may rewrite (tamer/partner position and poop piles +04..+1B3, screens and exits +49A..+49D,
  * waypoint tail +4DA..+4E0). */
 static int covered(uint32_t o) {
     return !((o >= 0x04 && o < 0x1B4) || (o >= 0x49A && o < 0x49E) || (o >= 0x4DA && o < 0x500));

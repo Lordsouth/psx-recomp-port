@@ -144,15 +144,15 @@ mod_function_replace_funcs = ["0x800E2544", "0x800D7F68", "0x800FF7F8", "0x800FF
 # that lies exactly on the 4:3 frame edge out to the presented width.
 # 0x800A31F8 = lookupFileTable: the name -> disc sector/size lookup every file read
 # goes through (it strips the path to the name after the last backslash and
-# strcmp's the game's FILE_OFFSET_TABLE). dw_newmaps.c answers for the names in
-# dw_newmaps_files.inc, which live in the unused MMM.DAT area, and returns 0 (the
-# stock body runs) for every other name. It is a FILTER hook (mod_function_entry_funcs,
-# not replace): the framework runs filters only for plugins in the plan, and on interpreted
-# calls, which a replace hook never sees (Digimon World 1.5 rewrites this function).
-# 0x80106218 = getScript: a map's DG script by id. dw_newmaps.c serves the ids in
-# dw_newmaps_scripts.inc from the unused MMM.DAT area, so no DG.SCN table row is
-# written, and returns 0 (the stock body runs) for every other id. A filter hook, as above.
-# 0x800A8F38 = tickConditions: the partner's tick in state 1. dw_market.c starts a bought
+# strcmp's the game's FILE_OFFSET_TABLE). No plugin filters it since Part 8 Phase B
+# (dw_newmaps.c answered there for map files in the unused MMM.DAT area). It is a FILTER
+# hook (mod_function_entry_funcs, not replace): the framework runs filters only for plugins
+# in the plan, and on interpreted calls, which a replace hook never sees (Digimon World 1.5
+# rewrites this function).
+# 0x80106218 = getScript: a map's DG script by id. dw_roster.c, dw_house.cpp and
+# dw.content (content_maps.cpp, a pack screen's script) serve their ids into the script buffer and return 0 (the stock body runs) for every other id.
+# A filter hook, as above.
+# 0x800A8F38 = tickConditions: the partner's tick in state 1. content_services.cpp starts a bought
 # evolution from its entry, the way natural evolution does (an entry hook; 1.5 changes only
 # its DIGIMON_DATA lui, so it runs interpreted there and the entry hook still fires).
 # Smooth 60 FPS (dw_smooth60.c):
