@@ -142,11 +142,12 @@ class Circuitry(unittest.TestCase):
             with open(os.path.join(ROOT, PKGS + p), "rb") as fh:
                 self.assertEqual(fh.read(), at_base(PKGS + p), p)
         import test_content_check as TCC             # the glade script as compiled (the old package's glade.dg), where
-        if os.path.isfile(TCC.CHECK):                # content_check runs; the script.txt bytes are pinned above anyway
-            code, out, _ = TCC.run(TCC.CHECK, "script", os.path.join(ROOT, PKGS + FOLDERS[4]))
-            if code in (0, 1):                       # else it did not start (0xC0000135: a DLL it needs is not found)
-                self.assertEqual(code, 0, out)
-                self.assertEqual(sha(bytes.fromhex(out[0])), GLADE_SCRIPT_SHA)
+        if not os.path.isfile(TCC.CHECK):            # content_check runs; the script.txt bytes are pinned above anyway
+            self.skipTest("the glade script compile check needs content_check, which is not built (%s)" % TCC.CHECK)
+        code, out, _ = TCC.run(TCC.CHECK, "script", os.path.join(ROOT, PKGS + FOLDERS[4]))
+        self.assertEqual(code, 0, "content_check failed or did not start (exit %s; 0xC0000135: a DLL it needs is not "
+                         "found): %s" % (code, out))
+        self.assertEqual(sha(bytes.fromhex(out[0])), GLADE_SCRIPT_SHA)
 
     def test_layout_art_fails_the_gate(self):
         """The layout art has no traces: gated on each screen's traces it must fail MIN_LIT, and not vacuously (classify

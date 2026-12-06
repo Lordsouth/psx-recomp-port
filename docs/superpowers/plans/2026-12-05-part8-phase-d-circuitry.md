@@ -54,7 +54,7 @@
 - **Trace label.** `trace` is *appended* as label 6 on a gate-only copy of each `Screen` (`dataclasses.replace`). It is never added to the screen's own labels, because `foreground_pixels` hardcodes labels 1 and 2, and the classify fits must not move.
 - **Where traces go:**
   - factory: label-0 floor that the layout grid makes walkable (`grid == 0`, not under a grate), 30 bundles per screen;
-  - glade: grass and earth that the layout grid makes walkable, 14 bundles (a quiet natural screen; the pond and the path are excluded by the walkable mask);
+  - glade: grass and earth that the layout grid makes walkable, 14 bundles (a quiet natural screen; the walkable mask, `grid == 0`, includes the path);
   - the layout is seeded and pinned by sha, as the market's `CIRCUIT_SHA` is.
 - **Palette quota.** `quantise` gets the layout's painted map with the trace pixels set to label 6, so the traces get their own palette quota and don't dither away in game.
 - **`.gitattributes`.** One line, `mods/preloaded/packages/*/*/factory-pack/** -text`. Without it a Windows checkout turns `factory-pack`'s text files to CRLF and `gen_factory.py --check` fails before any change (found in setup). Phase B may add the same line; the conflict is trivial.

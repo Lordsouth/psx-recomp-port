@@ -613,12 +613,12 @@ def built(i, circuit=True):
     grid, order = E.collision(scr, prims, painted, fg)
     flat = E.collision(scr, prims)[0] if painted is not None else None
     traces = C.lay((grid == 0) & (scr.floor_label(*E.cell_grid()) == 0), seed=i + 1, count=CIRCUIT)
-    sha = C.layout_sha(traces)
-    assert sha == CIRCUIT_SHA[i], "%s: newmap_circuit.lay laid different traces (%s): numpy's random stream or the " \
-        "layout art's collision changed (numpy %s; laid with 2.4.4). Repaint the circuit art or pin the layout" \
-        % (NAMES[i], sha, np.__version__)
     qmap, path = painted, CIRCUIT_ART % (i + 1)
     if circuit and painted is not None and os.path.exists(path):
+        sha = C.layout_sha(traces)               # pinned only where the circuit art is used
+        assert sha == CIRCUIT_SHA[i], "%s: newmap_circuit.lay laid different traces (%s): numpy's random stream or " \
+            "the layout art's collision changed (numpy %s; laid with 2.4.4). Repaint the circuit art or pin the " \
+            "layout" % (NAMES[i], sha, np.__version__)
         cart = Image.open(path).convert("RGB")
         assert cart.size == (scr.pbw, scr.pbh), "%s must be %dx%d (the paint frame)" % (path, scr.pbw, scr.pbh)
         crgb = np.asarray(cart, np.float32)[scr.crop:scr.crop + scr.bh]

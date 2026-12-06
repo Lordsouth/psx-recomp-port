@@ -6,15 +6,15 @@ circuit painting only if it equals the layout art outside newmap_circuit.band, a
 painter repaints that band and nothing else. Per screen, in the paint frame (768x640):
 
   1. the guide is the layout art with the traces pasted flat (FLAT_TRACE, the market's guide colour) at their pixels;
-  2. Qwen-Image-Edit 2511 at paint_newmap.WORK, 4 steps, turns the pasted lines into traces inlaid in the floor;
-  3. Z-Image-Turbo enters at step 4 of 8 with the market's trace wording, masked (paint_newmap.masked) to the band
-     grown by MASK_GROW: SetLatentNoiseMask works on the 8x smaller latent, where the band alone is under a cell.
-     Qwen seed 0 drops pass 2: Z starts from the guide itself (and a seed's z_start may differ from 4);
-  4. composite: out = layout * (1 - w) + painted * w, w = GaussianBlur(band, 1) * band, so outside the band out is the
+  2. Z-Image-Turbo alone (qwen seed 0, no Qwen pass) starts from the guide itself at step 5 of 8 (a seed's z_start)
+     with the market's trace wording, masked (paint_newmap.masked) to the band grown by MASK_GROW:
+     SetLatentNoiseMask works on the 8x smaller latent, where the band alone is under a cell. The Qwen-Image-Edit
+     2511 pass (a nonzero qwen seed, 4 steps, then Z at step 4) is kept in the code but no shipped pick uses it;
+  3. composite: out = layout * (1 - w) + painted * w, w = GaussianBlur(band, 1) * band, so outside the band out is the
      layout art exactly (and is set to it again after the tone step, whose Lab round trip is not lossless);
-  5. the traces as painted (paint_market.painted_traces' rule, on the band) get their Lab a and b moved to TRACE_LAB,
+  4. the traces as painted (paint_market.painted_traces' rule, on the band) get their Lab a and b moved to TRACE_LAB,
      the plaza's cream, as the market's are;
-  6. the market's gates (newmap_circuit.gates) on the backdrop crop: ground IoU, trace share, lit trace share.
+  5. the market's gates (newmap_circuit.gates) on the backdrop crop: ground IoU, trace share, lit trace share.
 
 The band inside the backdrop crop is newmap_circuit.band exactly; the paint frame's rows above and below the crop are
 never shipped, and there it is the traces grown BAND px on scene ground. The glade's layout art already carries its
@@ -148,9 +148,13 @@ def main():
     a = ap.parse_args()
     sys.path.insert(0, a.comfy)
     import comfy
+    todo = ([a.screen] if a.screen else sorted(SEEDS["factory"])) if a.map == "factory" else [1]
+    for n in todo:
+        if not a.sweep and n not in SEEDS[a.map]:
+            raise SystemExit("%s screen %d has no SEEDS entry: sweep it (--sweep) and pick first" % (a.map, n))
     comfy.start()
     cache = {}
-    for n in ([a.screen] if a.screen else sorted(SEEDS["factory"])) if a.map == "factory" else [1]:
+    for n in todo:
         scr, prims, traces, layout, painted, lab_map, art_path, name = screen(a.map, n)
         work = os.path.join(a.build, "newmap", "circuit", a.map, str(n))
         os.makedirs(work, exist_ok=True)
@@ -163,8 +167,6 @@ def main():
         mask = cv2.dilate(band.astype(np.uint8) * 255, np.ones((grow, grow), np.uint8))
         Image.fromarray(np.stack([cv2.resize(mask, P.WORK, interpolation=cv2.INTER_NEAREST)] * 3, -1)).save(mask_path)
         guide_name, mask_name = comfy.upload(guide_path), comfy.upload(mask_path)
-        if not a.sweep and n not in SEEDS[a.map]:
-            raise SystemExit("%s screen %d has no SEEDS entry: sweep it (--sweep) and pick first" % (a.map, n))
         runs = [dict(zip(("qwen", "z", "z_start"), map(int, s.split(":")))) for s in a.sweep.split(",")] \
             if a.sweep else [SEEDS[a.map][n]]
         for seeds in runs:

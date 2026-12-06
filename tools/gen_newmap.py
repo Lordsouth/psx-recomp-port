@@ -353,12 +353,12 @@ def build_screen(art, circuit_art):
     assert grid[50 - int(sz / 100) - (sz > 0), int(sx / 100) + 50 - (sx < 0)] == 0, "spawn must be floor"
     assert (grid == 110).any(), "the warp strip back to the host must be reachable floor"
     traces = C.lay(grid == 0, seed=1, count=CIRCUIT)
-    sha = C.layout_sha(traces)
-    assert sha == CIRCUIT_SHA, "glade: newmap_circuit.lay laid different traces (%s): numpy's random stream or the " \
-        "layout art's collision changed (numpy %s; laid with 2.4.4). Repaint the circuit art or pin the layout" \
-        % (sha, np.__version__)
     qmap = painted
     if circuit_art and painted is not None and os.path.exists(circuit_art):
+        sha = C.layout_sha(traces)               # pinned only where the circuit art is used
+        assert sha == CIRCUIT_SHA, "glade: newmap_circuit.lay laid different traces (%s): numpy's random stream or " \
+            "the layout art's collision changed (numpy %s; laid with 2.4.4). Repaint the circuit art or pin the " \
+            "layout" % (sha, np.__version__)
         img = Image.open(circuit_art).convert("RGB")
         assert img.size == (PBW, PBH), "the circuit art must be %dx%d (the paint frame)" % (PBW, PBH)
         crgb = np.asarray(img, np.float32)[CROP:CROP + BH]
@@ -409,7 +409,7 @@ def main():
     pal = lambda c: np.stack([(c & 31) << 3, ((c >> 5) & 31) << 3, ((c >> 10) & 31) << 3], -1).astype(np.uint8)
 
     Image.fromarray(E.guide(GLADE, scene(), frame=PAINT).astype(np.uint8)).save(os.path.join(prev, "guide.png"))
-    built = build_screen(a.art, CIRCUIT_ART)
+    built = build_screen(a.art, CIRCUIT_ART if a.art == ART else None)   # the circuit art is laid on ART's collision
     grid, idx, cluts, rects, order, fg = (built[k] for k in ("grid", "idx", "cluts", "rects", "order", "fg"))
     day = cluts[0]
     for name, c in zip(("day", "dusk", "night"), cluts):

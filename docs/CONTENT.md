@@ -1073,7 +1073,9 @@ maps/<name>/screen.tfs     the built TFS file (art)
 maps/<name>/script.txt     the screen's script
 ```
 
-**Circuitry.** The port's own maps (the Hidden Glade, the Abandoned Factory, the Black Market) carry circuit-board traces in their floors, and each painting is judged by the Black Market's gate: the floor shows the traces. A screen you paint can follow the same rule: your art plus a circuit layer, gated; the public tool (Phase C) will check it.
+**Circuitry.** The port's own maps (the Hidden Glade, the Abandoned Factory, the Black Market) carry circuit-board
+traces in their floors, and each painting is judged by the Black Market's gate: the floor shows the traces. A screen
+you paint can follow the same rule: your art plus a circuit layer, gated; the public tool (Phase C) will check it.
 
 **The example folder** is the Hidden Glade, `dw.glade:map/glade`: in the source tree at
 `mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/` (`pack.toml` and `maps/glade/` with the four files), written by

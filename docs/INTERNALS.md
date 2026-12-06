@@ -826,8 +826,9 @@ DLL package; on 1.5 its edition `market-15` ran in its place until 1.5 was retir
     whole-screen repaint, as the market's, would move all three. Geometry therefore stays on the layout art; the circuit
     art only supplies the backdrop pixels (so the palette and the sprites' texels too).
   - *The band.* `newmap_circuit.band` is the scene's trace pixels grown by `BAND` (4 px, a 9 px dilation), inside the
-    layout's painted ground shrunk 2 px, so it never reaches a prop or sprite pixel (the factory's rows outside the backdrop
-    crop use the trace pixels dilated with a `2*BAND+1` square on scene ground, `paint_circuit.paint_band`). The painter changes only the band; `paint_circuit.main` and the generators
+    layout's painted ground shrunk 2 px, so it never reaches a prop or sprite pixel (the rows outside the backdrop crop,
+    in the factory and the glade, use the trace pixels dilated with a `2*BAND+1` square on scene ground,
+    `paint_circuit.paint_band`). The painter changes only the band; `paint_circuit.main` and the generators
     assert the circuit art is identical to the layout art outside it, and `test_circuitry` re-checks it per screen.
   - *The market's gates, unchanged.* `gates` is the market's `painted_map` on a gate-only copy of the `Screen` with
     `trace` appended as label 6 (`dataclasses.replace`; never on the screen's own labels, because `foreground_pixels`
@@ -841,7 +842,7 @@ DLL package; on 1.5 its edition `market-15` ran in its place until 1.5 was retir
   - *Palette quota.* `quantise` gets the layout's painted map with the trace pixels set to label 6, so the thin traces
     keep a share of the screen's one 255-colour palette and do not dither away.
   - *The painter.* Z-Image-Turbo alone on the guide (the layout art with the traces flat-coloured `FLAT_TRACE`), entering
-    at step 5 of 8 (`--sweep 0:N:5`), at 1152x960, under a mask of the band grown 11 px (about a latent cell and a half:
+    at step 5 of 8 (`--sweep 0:N:5`), at 1152x960, under a mask of the band grown 11 px (about two latent cells:
     `SetLatentNoiseMask` works at 1/8 resolution); then composited as `layout*(1-w) + painted*w` with `w` the
     band blurred 1 px, the traces' Lab a and b toned to `TRACE_LAB` (the market's rule), and everything outside the band
     put back to the layout's. The first recipe, as the market's and the factory's (Qwen-Image-Edit, then Z from step 4),
