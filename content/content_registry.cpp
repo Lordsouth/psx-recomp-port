@@ -1604,6 +1604,9 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
         if (e.pack != "stock") reports[e.pack].contents.push_back(key);
     for (Pack* p : admitted) {
         out->packs.push_back({p->id, p->version, p->folder, p->base});
+        for (const auto& [key, has] : p->folders)
+            if (!std::strcmp(key.first->type, "map") && !entries.count(p->id + ":map/" + key.second))
+                out->packs.back().maps_refused = true;
         report->packs.push_back(reports[p->id]);
     }
     for (const auto& [folder, p] : packs)

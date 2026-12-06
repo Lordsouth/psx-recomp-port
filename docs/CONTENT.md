@@ -1340,7 +1340,8 @@ flags), loaded with it, and cleared by a New Game or by a save that has no recor
 **Renaming a flag forgets it:** at the load, a name that no loaded script of its pack uses as a flag any more is
 dropped, with a line (`content.save.flag_dropped`). So is renaming what a flag's default name comes from, such as a
 chest's screen folder or name, once chests default their flag name from them. The flags of a pack that is not installed
-are kept and written again by the next save. A save state made with another pack set treats the flag bits as it treats
+are kept and written again by the next save, and so are those of a pack with a map refused at load that its loaded
+maps do not name (a broken script never loses a player's flags). A save state made with another pack set treats the flag bits as it treats
 the variable rows: content the current packs lack is not restored. One name cannot be both a
 flag and a variable in one pack: the folder whose script names it second is refused, with both places (`"x" is a
 variable here and a flag at maps/a/script.txt line 2`; an item's `set_var` counts as a variable). The game's own

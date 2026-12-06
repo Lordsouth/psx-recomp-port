@@ -47,17 +47,21 @@ constexpr size_t CALL_MAX = 0x7FFF;  /* ids 0x8000-0xFFFE: 0xFFFF is the game's 
 int content_call_find(const std::vector<CallEntry>& table, int pack, const CallUse& use);
 int content_call_intern(std::vector<CallEntry>* table, int pack, const CallUse& use);
 
-/* A record entry's pack flags read against this session's table (pack_ids: the loaded packs in load order; content_saves
- * applies it, content_check_test record-flags prints it). flags: the entry's "<pack> <name>..." strings; vars: its
- * "<pack> <name> <value>" lines, where a card from before record format 7 kept a set flag as a line holding 1. */
+/* A record entry's pack flags read against this session's table (pack_ids: the loaded packs in load order; partial:
+ * those of them with a map folder refused at load, whose table may lack flags they still have; content_saves applies
+ * it at a load, and at a save to the stamped entry's strings for the carry; content_check_test record-flags prints
+ * it). flags: the entry's "<pack> <name>..." strings; vars: its "<pack> <name> <value>" lines, where a card from
+ * before record format 7 kept a set flag as a line holding 1. */
 struct RecordFlags {
     std::vector<int> set;               /* the bits to set */
     std::vector<std::string> dropped;   /* "<pack> <name>": a loaded pack's name that is no longer one of its flags */
     std::vector<std::string> unloaded;  /* the flags strings of packs not loaded, as written (the next save carries them) */
+    std::vector<std::string> kept;      /* "<pack> <name>": a partial pack's name not in the table, carried, not dropped */
     std::vector<std::string> vars;      /* the vars lines that are not a current flag's: real variables */
 };
 RecordFlags content_record_flags(const std::vector<CallEntry>& table, const std::vector<std::string>& pack_ids,
-                                 const std::vector<std::string>& flags, const std::vector<std::string>& vars);
+                                 const std::vector<std::string>& partial, const std::vector<std::string>& flags,
+                                 const std::vector<std::string>& vars);
 
 /* How keys become numbers. item and map_row return the bound value, MAP_KEY_UNBOUND, or -1 (unknown); item_name is the
  * name the paid boxes print. Offline (content_check) they answer with placeholders so sizes and errors are checked. */

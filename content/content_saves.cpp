@@ -360,6 +360,16 @@ void carry(std::map<std::string, std::string>* m, const std::vector<std::string>
     }
 }
 
+/* content_record_flags with this session's packs: their ids, and those with a map folder refused at load. */
+RecordFlags read_flags(const std::vector<std::string>& flags, const std::vector<std::string>& vars) {
+    std::vector<std::string> ids, partial;
+    for (const ContentPack& p : g_reg->packs) {
+        ids.push_back(p.id);
+        if (p.maps_refused) partial.push_back(p.id);
+    }
+    return content_record_flags(g_reg->calls, ids, partial, flags, vars);
+}
+
 /* A list's strings, the first CONTENT_RECORD_RAISED_MAX (256 packs: more than one record list holds) with an ERROR. */
 std::vector<std::string> capped(const std::map<std::string, std::string>& m, int slot, const char* what,
                                 const char* counter) {
@@ -521,8 +531,10 @@ void content_saves_activate(const ContentRegistry* reg, int (*bind_key)(const st
 void content_saves_savestate() {
     g_pending = {};
     g_refusing = g_error_menu = false;
-    /* A state from a build before flags had bits (Part 8 Phase B) holds a flag as a variable row: it goes to its bit. */
-    if (!g_reg || psx_mod_read_word(CONTENT_STOCK_PROBE) != CONTENT_STOCK_PROBE_WORD) return;
+}
+
+void content_saves_flag_rows() {
+    if (!g_reg) return;
     for (uint32_t i = 0; i < CONTENT_VAR_ROWS; ++i) {
         const uint8_t p = psx_mod_read_byte(var_row(i));
         const int bit = p ? content_flag_bit(p, var_name(i)) : -1;
@@ -666,9 +678,15 @@ void content_save_record(uint32_t ra) {
         if (rec.ok) {
             carry(&raised, st.raised);
             carry(&learned, st.moves_learned);
-            /* flags: only a pack not loaded is carried (a loaded pack's clear flag must stay clear, a stale name gone) */
-            for (const std::string& s : st.flags)
-                if (!pack_index(s.substr(0, s.find(' ')))) flags.emplace(s.substr(0, s.find(' ')), s);
+            /* flags: a pack not loaded is carried whole; a pack with maps refused, its names the table lacks (a loaded
+             * pack's clear flag stays clear, a stale name stays gone) */
+            const RecordFlags rc = read_flags(st.flags, {});
+            for (const std::string& s : rc.unloaded) flags.emplace(s.substr(0, s.find(' ')), s);
+            for (const std::string& k : rc.kept) {
+                const std::string pack = k.substr(0, k.find(' '));
+                std::string& s = flags[pack];
+                s += (s.empty() ? pack : std::string()) + k.substr(pack.size());
+            }
         }
         if (tied && st.slot >= 0) carried = kept_lines(st);
         else if (tied) kept_lost = std::min<uint32_t>(psx_mod_read_word(KEPT + 12), CONTENT_RECORD_ITEMS_MAX);
@@ -890,22 +908,23 @@ void content_load_restore(uint32_t p) {
     put(e->pstat4, p + P_PSTAT4, 1, "pstat 4");
     put(e->pstat5, p + P_PSTAT5, 1, "pstat 5");
     /* Flags: each set name to its bit, a vars line naming a current flag included (a card from before record format 7).
-     * A loaded pack's name that is no longer one of its flags is dropped; a pack not loaded is carried by the next save
-     * (its string in this entry, the stamp). */
-    std::vector<std::string> ids;
-    for (const ContentPack& pk : g_reg->packs) ids.push_back(pk.id);
-    const RecordFlags rf = content_record_flags(g_reg->calls, ids, e->flags, e->vars);
+     * A loaded pack's name that is no longer one of its flags is dropped; a pack not loaded, and a name of a pack whose
+     * maps were refused that the table lacks, are carried by the next save (its string in this entry, the stamp). */
+    const RecordFlags rf = read_flags(e->flags, e->vars);
     for (const int b : rf.set) content_flag_put(b, true);
     if (!rf.dropped.empty()) {
         std::string names;
         for (const std::string& d : rf.dropped) names += (names.empty() ? "" : ", ") + d;
-        say("WARNING: " + std::to_string(rf.dropped.size()) + " flags are forgotten: no loaded script names them as "
-            "flags any more (" + names.substr(0, 400) + (names.size() > 400 ? " ..." : "") + ")");
+        const bool one = rf.dropped.size() == 1;
+        say("WARNING: " + std::to_string(rf.dropped.size()) + (one ? " flag is" : " flags are") + " forgotten: no "
+            "loaded script names " + (one ? "it as a flag" : "them as flags") + " any more (" + names.substr(0, 400) +
+            (names.size() > 400 ? " ..." : "") + ")");
         psx_mod_counter_add("content.save.flag_dropped", (uint32_t)rf.dropped.size());
     }
-    if (!rf.unloaded.empty())
-        say("WARNING: the flags of " + std::to_string(rf.unloaded.size()) + " packs that are not installed are not set; "
-            "carried into the next save");
+    if (!rf.unloaded.empty() || !rf.kept.empty())
+        say("WARNING: the flags of " + std::to_string(rf.unloaded.size()) + " packs that are not installed, and " +
+            std::to_string(rf.kept.size()) + " of packs whose maps were refused at load, are not set; carried into the "
+            "next save");
     /* Variables: the limits asserted (a hand-edited record could hold more); a pack that is not loaded keeps none. */
     uint32_t n = 0, dropped = 0;
     for (const std::string& v : rf.vars) {

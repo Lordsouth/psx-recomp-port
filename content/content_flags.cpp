@@ -59,8 +59,8 @@ int ov_trigger_offset(struct CPUState* cpu) {
     if (id - CALL_BAND < g_reg->calls.size()) {
         const CallEntry& c = g_reg->calls[id - CALL_BAND];
         const std::string& pack = g_reg->packs[(size_t)c.pack - 1].id;
-        int32_t v = 0;
-        content_var_get(pack, c.var, &v);  /* a missing row: 0 */
+        int32_t v = 0;  /* a variable's value (a missing row: 0); a flag reads its bit instead */
+        if (c.kind != CallKind::Flag) content_var_get(pack, c.var, &v);
         switch (c.kind) {
             case CallKind::Flag:
                 if (set || unset) content_flag_put(c.bit, set);

@@ -1475,6 +1475,7 @@ void content_savestate() {
     g_wait_heap = false;
     g_radius_seen = psx_mod_read_half(STOCK_RADIUS0);  /* the restored old copy's word is the baseline for the cheat */
     if (!std::memcmp(h, g_hash, 32)) {
+        content_saves_flag_rows();  /* a Phase B state's flag rows to their bits: this pack set's only */
         house_guide_place();  /* the restored room's guide (the mapping is host state) */
         return;
     }

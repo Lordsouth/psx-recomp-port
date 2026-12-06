@@ -32,6 +32,7 @@ std::string content_texture_problem(const uint8_t* b, size_t n);
 struct ContentPack {
     std::string id, version, folder;
     std::string root;  /* the absolute folder that `folder` is relative to: root + "/" + folder is the pack's folder */
+    bool maps_refused = false;  /* a map folder of it was refused at load: its flags table is partial (content_saves) */
 };
 
 struct ContentOverride {

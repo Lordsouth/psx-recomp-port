@@ -66,6 +66,9 @@ void content_saves_activate(const ContentRegistry* reg, int (*bind_key)(const st
 /* At every savestate load: a Continue refusal in progress and a save's pending keys belong to the session before it,
  * never to the loaded state. */
 void content_saves_savestate();
+/* At a savestate load whose pack set is this session's (dw_content.cpp, after the hash compare): a state from a build
+ * before flags had bits (Part 8 Phase B) holds a flag as a variable row; each goes to its bit. */
+void content_saves_flag_rows();
 
 /* Pack variables, by pack id and name. Emulation thread for set; get reads guest memory. */
 bool content_var_get(const std::string& pack, const std::string& name, int32_t* value);

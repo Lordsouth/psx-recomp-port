@@ -645,7 +645,8 @@ int content_call_intern(std::vector<CallEntry>* table, int pack, const CallUse& 
 }
 
 RecordFlags content_record_flags(const std::vector<CallEntry>& table, const std::vector<std::string>& pack_ids,
-                                 const std::vector<std::string>& flags, const std::vector<std::string>& vars) {
+                                 const std::vector<std::string>& partial, const std::vector<std::string>& flags,
+                                 const std::vector<std::string>& vars) {
     RecordFlags r;
     const auto bit = [&](int pack, const std::string& name) {
         const int id = content_call_find(table, pack, {CallKind::Flag, name});
@@ -664,9 +665,10 @@ RecordFlags content_record_flags(const std::vector<CallEntry>& table, const std:
             r.unloaded.push_back(s);
             continue;
         }
+        const bool part = std::find(partial.begin(), partial.end(), pack) != partial.end();
         while (in >> name)
             if (const int b = bit(p, name); b >= 0) r.set.push_back(b);
-            else r.dropped.push_back(pack + " " + name);
+            else (part ? r.kept : r.dropped).push_back(pack + " " + name);
     }
     for (const std::string& v : vars) {
         std::istringstream in(v);

@@ -3678,6 +3678,18 @@ class FlagBits(unittest.TestCase):
         self.assertEqual(self.record_flags([e]), ["slot 2", "set 1", "set 0", "dropped a renamed",
                                                   "unloaded dw.gone x y", "var a coins 3"])
 
+    def test_refused_maps_keep_their_flags(self):
+        """A pack with a map refused at load (here a script that no longer compiles) may have flags its table lacks:
+        those names are kept for the next save to carry, never dropped; its names the table has are set."""
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, {"a": {"m": 'section talk 6\nset flag first\nset flag gate\nend\n',
+                                           "n": 'section talk 5\nset flag chest\nbogus\nend\n'}})
+            rec = os.path.join(tmp, "card1.content.toml")
+            with open(rec, "w", encoding="utf-8", newline="\n") as f:
+                f.write(record_text([dict(slot=0, checksum=1, payload=2, packs=["a 1.0.0"], flags=["a gate chest"])]))
+            code, out, err = run(CHECK_TEST, "record-flags", packs, rec)
+        self.assertEqual((code, out), (0, ["slot 0", "set 1", "kept a chest"]), err)
+
     def test_phase_b_vars_line(self):
         """A card from before format 7 (Phase B) kept a set flag as a vars line holding 1: it goes to the bit, a line
         holding 0 sets nothing, and the real variable stays a variable."""

@@ -33,7 +33,8 @@
  *                                 MAP_KEY_UNBOUND (its arrival -1), then a "skip <why>" line per statement skipped
  *                               flag-bits <packs-dir>  each pack flag's FLAG_BITS bit: "<pack> <name> <bit>"
  *                               record-flags <packs-dir> <record>  each entry's flags as a load takes them: "slot <n>",
- *                                 then "set <bit>", "dropped <pack> <name>", "unloaded <string>", "var <line>"
+ *                                 then "set <bit>", "dropped <pack> <name>", "unloaded <string>", "kept <pack> <name>",
+ *                                 "var <line>"
  *                               chart-layout <packs-dir> [--roster] [--raised <key>,...] [--disc-art <id>,...]
  *                                 [--disc <bin>]  content_chart_layout: "page column row key icon" per box, then
  *                                 the load's and the chart's warnings (--disc-art: the species the disc art
@@ -697,7 +698,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     /* record-flags <packs-dir> <record>: each entry's flags as a load takes them (content_record_flags): "slot <n>",
-     * then "set <bit>", "dropped <pack> <name>", "unloaded <string>" and "var <line>" lines */
+     * then "set <bit>", "dropped <pack> <name>", "unloaded <string>", "kept <pack> <name>" and "var <line>" lines */
     if (argc == 4 && std::string(argv[1]) == "record-flags") {
         StockCatalog stock;
         std::string source, err;
@@ -710,14 +711,18 @@ int main(int argc, char** argv) {
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         std::vector<RecordEntry> entries;
         if (!content_record_parse(text, &entries, &err)) return std::printf("unreadable: %s\n", err.c_str()), 1;
-        std::vector<std::string> ids;
-        for (const ContentPack& p : reg.packs) ids.push_back(p.id);
+        std::vector<std::string> ids, partial;
+        for (const ContentPack& p : reg.packs) {
+            ids.push_back(p.id);
+            if (p.maps_refused) partial.push_back(p.id);
+        }
         for (const RecordEntry& e : entries) {
-            const RecordFlags r = content_record_flags(reg.calls, ids, e.flags, e.vars);
+            const RecordFlags r = content_record_flags(reg.calls, ids, partial, e.flags, e.vars);
             std::printf("slot %d\n", e.slot);
             for (const int b : r.set) std::printf("set %d\n", b);
             for (const std::string& s : r.dropped) std::printf("dropped %s\n", s.c_str());
             for (const std::string& s : r.unloaded) std::printf("unloaded %s\n", s.c_str());
+            for (const std::string& s : r.kept) std::printf("kept %s\n", s.c_str());
             for (const std::string& s : r.vars) std::printf("var %s\n", s.c_str());
         }
         return 0;
