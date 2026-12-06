@@ -1415,6 +1415,95 @@ end
   goods, writing each good's price into the item table, and puts the items' own prices back whenever the Buy list is
   not up (docs/GAME.md 17.11). Test builds print the state with `content shop open`.
 
+### Building a screen: tools/mapmaker.py — built in Part 8 Phase C
+
+`tools/mapmaker.py` builds a screen's `screen.map` and `screen.tfs`, and a `map.toml` to start from, out of a layout
+file: a floor, props, doors, arrivals and the places map Digimon stand. It needs Python 3.11+ with numpy, Pillow and
+OpenCV (`opencv-python`), and no image model.
+
+```
+python tools/mapmaker.py build <layout.toml> <out folder> [--art <png>]   writes screen.map, screen.tfs, map.toml
+python tools/mapmaker.py check <layout.toml> [--art <png>]                the same checks, nothing written
+python tools/mapmaker.py guide <layout.toml> <out.png>                    the painter's guide, 768 x 640
+```
+
+- **The art.** Every new screen carries circuit-board traces in its floor, as the port's own maps do. Without `--art`
+  the tool draws the screen itself: flat colours for the floor and each prop's material, sunlight and shadows, and the
+  traces. To paint your own, paint over `guide`'s picture (the same scene, traces included, in the 768 x 640 frame;
+  the game shows its middle 768 x 512) and pass it as `--art`. Painted art must pass the Black Market's gates: ground
+  where the scene has ground (at least 75% overlap) and the traces showing (at least 3% of their pixels read as trace,
+  and 15% standing out over the floor round them). Art that fails is refused with its numbers: `art.png washed out
+  the circuitry (0.6% of the floor's trace pixels read as trace, under 3%): repaint it`. The gates judge the picture
+  as the game will show it, cut to 255 colours.
+- **The geometry is the layout's, never the art's.** Collision comes from the floor and the props; a rock you paint
+  elsewhere moves no wall. Nothing can be walked behind: a cell from which a prop would hide the tamer is wall.
+- **Day and night.** Every build carries three palettes, day and a dusk and a night tinted from it, so the screen is
+  right with `time_of_day` true or false (`map.toml`; the skeleton says true).
+- **The traces** are laid at random on the walkable floor from `[circuit]`'s seed. The same layout gives the same
+  traces, and `build` and `guide` print the layout's trace id (`traces 9709e5b152a0a31d, numpy 2.4.4`): numpy's random
+  stream may change between versions, so if your painting was made over another id, paint again over a new guide.
+- **map.toml.** `build` writes it only when the out folder has none, so your edits survive a rebuild. It has an
+  `[[arrival]]` per door and arrival in slot order (arrival n is warp slot n's spawn), an `[[exit]]` stub per door
+  leading to the stock village (set `to` and `arrival`), a `[save]` stub and a comment per spot. If the layout's doors
+  or arrivals change, `build` warns that the kept file's `[[arrival]]`s differ; fix them by hand. Add `script.txt`
+  yourself, with a `section talk <n>` for every spot's talk id (talking to a Digimon whose section is missing is not
+  safe).
+- **Refused, by name:** an unknown key; a door or arrival whose spawn, or the partner's spot behind it (200 back), is
+  not walkable floor, or that stands within 2 cells of a strip; a door none of whose strip cells is walkable floor;
+  a door whose strip some arrival cannot walk to (`door west: its strip is cut off from every arrival`); a spot off
+  the floor or within 600 of an arrival (it turns to face a tamer within 300, docs/GAME.md 3.7); slots that are not 0
+  to n - 1 once each; and art that fails the gates.
+
+The layout, `layout.toml` (format 1). Units are the world's: 100 is one collision cell, x runs east (right on screen)
+and z north (into the screen). A character stands wholly in view from about z -4000 at the bottom edge to z 1900 at
+the top, about 2400 either side of x 0 at the bottom and 4100 at the top. Cells are `[row, column]`, the tz and tx of
+docs/GAME.md 3.10: a cell's centre is x = (column - 50) * 100 + 50, z = (50 - row) * 100 - 50.
+
+```toml
+format = 1
+name = "Mapmaker test"         # map.toml's name, at most 20 bytes
+camera = "glade"               # the Hidden Glade's camera, the only one (default)
+
+[ground]                       # the floor: the union of these (at least one)
+rects = [[-2400, -4600, 2400, 1200]]        # [x0, z0, x1, z1]
+ellipses = [[0, 1200, 1800, 700]]           # [x, z, radius x, radius z]
+
+[[prop]]                       # any number; kind box, cyl or ell
+kind = "box"
+c = [-1000, -2400]             # its centre, [x, z]
+r = [300, 250]                 # half its size [x, z] (box, ell), a cylinder's radius (cyl = a number)
+y1 = 400                       # its top above the floor; y0 its base (default 0), an ell spans y0 to y1
+material = "metal"             # foliage, stone, metal or wood: its colour
+
+[[door]]                       # at least one: a way out
+slot = 0                       # the warp slot, 0-9; doors and arrivals take slots 0 to n - 1 once each
+name = "start"                 # its arrival's name in map.toml (default door<slot>), a-z, 0-9, _
+strip = [[88, 46], [88, 47], [89, 46], [89, 47]]   # the cells that lead out ([row, column]), two deep at a wall
+spawn = { x = -100, z = -3500, facing = 2048 }     # where you arrive through it; facing 0-4095, 0 faces -z, 2048 +z
+
+[[arrival]]                    # a spawn with no door: a stock screen's exit or a script's warp leads here
+name = "resume"
+slot = 1
+x = 0
+z = -1500
+facing = 0
+
+[[spot]]                       # at most 8: a map-Digimon record, in order (record 0, 1, ...)
+x = 300
+z = 300
+facing = 0
+talk = 5                       # its talk id, 5-12, once per screen: the `section talk <n>` it runs
+digimon = "stock:digimon/koromon"   # a stock Digimon; a pack one stands there by [[character]]
+
+[circuit]
+seed = 1                       # default 1
+density = 14                   # bundles of traces, 4-40 (default 14; the Hidden Glade has 14, the factory 30)
+```
+
+A spot's record stands still and turns to face you; in a `fight` it has 1000 HP, 2000 MP, 200 offense, defense and
+speed, 300 brains, pays 300 bits and uses its first move. `tools/testdata/mapmaker/layout.toml` is a complete layout
+(two doors, an arrival, three props and a spot).
+
 ## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B; items, money, choices and music in Phase C
 
 `maps/<name>/script.txt` is compiled when the pack loads, and a script that does not compile refuses the folder, with

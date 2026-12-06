@@ -115,6 +115,13 @@ Script statements (Part 8 Phase C; the glade off), screen dw.test:map/ops on AFA
                   listed price word is its own again; a save state taken in the shop keeps the set prices when loaded
                   (the same process after a close, and a new process) and they are the items' own once it closes.
 
+The public map tool (Part 8 Phase C; the glade off):
+  mapmaker        dw.test's screen maps/made built at test time by tools/mapmaker.py from its test layout
+                  (tools/testdata/mapmaker/layout.toml, procedural art), its skeleton map.toml given maps/screen's door
+                  and its door start's exit back to MAYO03 exit 4: walking in through the door lands at the layout's
+                  slot 0 spawn, the served MAP's collision and the resident TFS are the built files', and walking south
+                  onto the door's strip leads back to MAYO03 at the door's back position.
+
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
                   exit 0 at the glade's resume spot): CONTINUE lands there, the MAYO03 load binds the glade and applies
@@ -2600,11 +2607,80 @@ def shop(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+MAPMAKER_KEY = "dw.test:map/made"
+MAPMAKER_LAYOUT = os.path.join(HERE, "testdata", "mapmaker", "layout.toml")
+
+
+def mapmaker_pack(tmp):
+    """packs/dw.test with none of its screens, and maps/made built by tools/mapmaker.py from its test layout: the
+    skeleton map.toml given maps/screen's door (MAYO03 slot 4, to `start`) and door start's exit stub pointed at
+    MAYO03's exit 4, and a script.txt with the spot's talk section."""
+    import mapmaker
+    dest = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dest, ignore=maps_only())
+    d = os.path.join(dest, "maps", "made")
+    assert mapmaker.main(["build", MAPMAKER_LAYOUT, d]) == 0, "mapmaker refused its test layout"
+    good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    toml = open(os.path.join(d, "map.toml"), encoding="utf-8").read()
+    stub = '[[exit]]\nslot = 0\nto = "stock:map/MAYO03"\narrival = "0"\n'
+    assert stub in toml, "the skeleton's exit stub for slot 0"
+    toml = toml.replace(stub, stub.replace('"0"', '"4"')) + "\n" + good[good.index("# A door added"):good.index("# A card")]
+    with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(toml)
+    with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
+        fh.write("section arrival\nend\n\nsection talk 5\nend\n")
+    return dest
+
+
+def mapmaker_mode(a):
+    import mapmaker
+    lay = mapmaker.load(MAPMAKER_LAYOUT)
+    _, _, sx, sz, _, strip = lay["spawns"][0]
+    strip_z = E.cell_centre(0, min(r for r, _ in strip))[1] + 50       # the strip's north edge
+    tmp = tempfile.mkdtemp()
+    dest = mapmaker_pack(tmp)
+    built = {n: open(os.path.join(dest, "maps", "made", n), "rb").read() for n in ("screen.map", "screen.tfs")}
+    cleanup = install_packs(a, {"dw.test": dest})
+    r = None
+    try:
+        r = Run(a, "maps_mapmaker", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "mapmaker")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), MAPMAKER_KEY)
+            if not check(v in POOL and walk_in(r, "walking in", target=v), "walked into the built screen (row %s)" % v):
+                return finish(r, "mapmaker")
+            g.advance(20)
+            p = f.pos(TAMER)
+            check(p is not None and (p[0], p[2]) == (sx, sz), "arrived at the layout's slot 0 spawn (%d, %d): %s"
+                  % (sx, sz, p))
+            check(g.d.read(MAP_COLLISION, 10000) == built["screen.map"][-10000:],
+                  "the collision grid is the built screen.map's, screenshot %s" % r.shot("mapmaker_arrival"))
+            tfs = built["screen.tfs"]
+            ram = b"".join(g.d.read(GENERAL_BUFFER + o, min(0x4000, len(tfs) - o)) for o in range(0, len(tfs), 0x4000))
+            check(ram == tfs, "the built screen.tfs is resident in GENERAL_BUFFER (%d B, 3 palettes)" % len(tfs))
+            vec = f.calibrate()
+            check(walk_south(r, v, vec, (sx, 0, sz), strip_z) and f.screen() == HOST,
+                  "walking onto door start's strip leads back to MAYO03 (row %d)" % f.screen())
+            at_back(r, "walked out")
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "mapmaker")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
          "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight,
-         "chest": chest, "pickup": pickup, "ops": ops, "music": music, "shop": shop}
+         "chest": chest, "pickup": pickup, "ops": ops, "music": music, "shop": shop,
+         "mapmaker": mapmaker_mode}
 
 
 def main():
