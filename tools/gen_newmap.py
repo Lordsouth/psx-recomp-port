@@ -289,7 +289,7 @@ def _warps():
     warps = np.zeros((6, 10), np.int16)
     warps[4:, :] = -1                                            # unused targets, as stock
     warps[:, 0] = (SPAWN[0], SPAWN[1], SPAWN[2], SPAWN_ROT, HOST_ROW, HOST_WARP)
-    warps[:, 1] = HOST_SPAWN + (HOST_ROW, HOST_SAVE_EXIT)        # where a save resumes: dw_newmaps.c reads this.
+    warps[:, 1] = HOST_SPAWN + (HOST_ROW, HOST_SAVE_EXIT)        # where a save resumes (the folder's [save])
     return warps                                                 # No cell is 111, so it never fires as a warp
 
 

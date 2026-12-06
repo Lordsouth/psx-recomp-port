@@ -1,0 +1,51 @@
+{
+ "screen": 3,
+ "name": "AFAC3",
+ "seeds": {
+  "z_start": 5,
+  "qwen": 0,
+  "z": 3
+ },
+ "models": {
+  "z_image": "z_image_turbo_int8_convrot.safetensors"
+ },
+ "passes": {
+  "guide": {
+   "trace_rgb": [
+    196,
+    186,
+    150
+   ]
+  },
+  "qwen": null,
+  "z": {
+   "size": [
+    1152,
+    960
+   ],
+   "start_step": 5,
+   "steps": 8,
+   "prompt": "Photorealistic pre-rendered 1999 PlayStation field-map CG of an abandoned factory interior, machines still running, dust and dim work lights, no people, seen from a high fixed camera. The worn concrete floor is inlaid with pale cream printed circuit board traces: thin parallel lines in bundles turning at rounded right angles, each ending in a round solder pad, matte pale cream like old inlaid stone, not gold, not glowing, flush with the floor. Fine film grain. Same layout and shapes as the input picture.",
+   "mask": {
+    "band": 4,
+    "grow": 11
+   }
+  }
+ },
+ "band": {
+  "px": 4,
+  "blur": 1,
+  "pixels": 48579
+ },
+ "trace_tone": {
+  "lab": [
+   190.0,
+   127.0,
+   147.0
+  ]
+ },
+ "ground_iou": 0.831,
+ "trace_share": 0.887,
+ "trace_lit": 0.802,
+ "numpy": "2.4.4"
+}

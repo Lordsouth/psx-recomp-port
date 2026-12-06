@@ -67,7 +67,9 @@ Z_PROMPT = (    # the market's trace wording (paint_market.Z_PROMPT)
     "shapes as the input picture.")
 MASK_GROW = 11              # px (paint frame) the Z pass's denoise mask reaches past the band: two latent cells at WORK
 # picked from sweeps by the gates and a look at the traces (zoomed): see the JSON next to each art
-SEEDS = dict(factory={4: dict(qwen=0, z=6, z_start=5)}, glade={})
+SEEDS = dict(factory={1: dict(qwen=0, z=3, z_start=5), 2: dict(qwen=0, z=2, z_start=5), 3: dict(qwen=0, z=3, z_start=5),
+                      4: dict(qwen=0, z=6, z_start=5)},
+             glade={1: dict(qwen=0, z=3, z_start=5)})
 
 
 def screen(m, n):
@@ -118,7 +120,7 @@ def paint(comfy, work, guide_name, mask_name, m, seeds, cache):
     return z
 
 
-def finish(layout, painted_path, band, lab_map, scr):
+def finish(layout, painted_path, band, scr):
     """Steps 4-5: the painting composited into the layout art inside the band, its traces toned. uint8."""
     rgb = np.asarray(Image.open(painted_path).convert("RGB").resize((scr.pbw, scr.pbh), Image.LANCZOS), np.float32)
     w = (cv2.GaussianBlur(band.astype(np.float32), (0, 0), 1) * band)[..., None]
@@ -160,11 +162,13 @@ def main():
         mask = cv2.dilate(band.astype(np.uint8) * 255, np.ones((grow, grow), np.uint8))
         Image.fromarray(np.stack([cv2.resize(mask, P.WORK, interpolation=cv2.INTER_NEAREST)] * 3, -1)).save(mask_path)
         guide_name, mask_name = comfy.upload(guide_path), comfy.upload(mask_path)
+        if not a.sweep and n not in SEEDS[a.map]:
+            raise SystemExit("%s screen %d has no SEEDS entry: sweep it (--sweep) and pick first" % (a.map, n))
         runs = [dict(zip(("qwen", "z", "z_start"), map(int, s.split(":")))) for s in a.sweep.split(",")] \
             if a.sweep else [SEEDS[a.map][n]]
         for seeds in runs:
             seeds = dict(dict(z_start=P.Z_START), **seeds)
-            out = finish(layout, paint(comfy, work, guide_name, mask_name, a.map, seeds, cache), band, lab_map, scr)
+            out = finish(layout, paint(comfy, work, guide_name, mask_name, a.map, seeds, cache), band, scr)
             assert (out[~band] == layout[~band]).all()
             g = C.gates(scr, prims, traces, out[scr.crop:scr.crop + scr.bh].astype(np.float32))
             path = os.path.join(work, "cand_q%(qwen)d_z%(z)d_s%(z_start)d.png" % seeds) if a.sweep else art_path

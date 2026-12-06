@@ -226,9 +226,9 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/maps/glade/script.txt":
         "9ba9e0c7613832ff0fc9b99ea50fb466b73fcdc47dfa63c11e27ce6157bcd15d",
     "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/maps/glade/screen.map":
-        "858369ce8d5e3def667db4306889673d0e40a48a1b31a7af1c0b51a302519b74",
+        "0fee13690f820273280fa44b3e7845bbbb52fff48fa7da625599b6dcdbef4210",
     "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/maps/glade/screen.tfs":
-        "11a3c9fbf3743f9452f9808266dbe524477924b120ec23f4008bf15288a130d8",
+        "808b81e736b6705d437439020fb80726e184ab3cf74c8e994c00babc2c6c30c9",
     # the Abandoned Factory's folder, the pack dw.factory (tools/gen_factory.py)
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/pack.toml":
         "cc04295fada01efd394d6f288cb014d039ac67bb4db8e5a5a13036cfc6c14b74",
@@ -237,33 +237,33 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac1/script.txt":
         "49fc567cf143d818ab2668b5aa2a93d41fe8ec2d12f39f25fe8be8de668c4542",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac1/screen.map":
-        "80e4e7f4f2ffdad08bcbd8e03a1a5ee9af796ed1e2a567f419a90d20761bd554",
+        "e837f4ca8109754180f8066f32fc8c26b261e28073b610595fa24c7a9cfb6fdc",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac1/screen.tfs":
-        "c3f31e9e5fb5b9f250d1f6940d16ab55bbec9fbd7463a07b62d5740dd5db1108",
+        "b49fdb4268e7765849a0163ac60dd4e854d8bd4387599ef4c2d4aec3fcd4f2d2",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/map.toml":
         "f4dd0dfa85e42f6f7729e993de66edd6d4ba2e322c4f01f28d9dac3cf984cb09",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/script.txt":
         "7d3a108574970d227abf1f0be3ee3a7103664dbb8b2d003e2761c71c482d92b0",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/screen.map":
-        "3010baf33aba0fa912ab39f66714ed37cd80191f602a7fb540fd2fc960eec678",
+        "7c876761d5f5d515e5cad7c27d343598783774454ab416ac20d3751a7bc008b8",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/screen.tfs":
-        "c2529de48bc70bd90061dcd7307e33b7db8d156bcdc8f76cd8aacaafc05091e5",
+        "af4a81ea5adb909d601a012a7b270fa43fc7e59ab9a0e51ac14b2959ea792416",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/map.toml":
         "ad6fb84fe7c09d77e63b825d9fd1cde2e7ca275277267f249e56cab8244117a1",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/script.txt":
         "7dce5fa5929e6eeb0b5d77606499493b45bac248e8e84178f0789e9c462215a1",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/screen.map":
-        "c95e8624cac0eee2efef33219c7dc28d3fc3b314b8051105b97c090e46f9608a",
+        "779b16f5db96c7245edb1b98566fbff14d084c07998efc6723e6311dd1e4bf99",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/screen.tfs":
-        "99cf632a77194cfda53c8a8046e6bee36c88a5fbe3cede09532dbf437ca5a4d8",
+        "78274aea205437037fc27e7f611d98c5040abf953f4d734b4c8b0a9c6c3a2771",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/map.toml":
         "1963e64d4514cd62bc1699c11874fedb2114da2b1255459049cbf96255d5b52e",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/script.txt":
         "2c4f1524bb0fbcc8e4181b5fa481aece9d2f5ae026de78bd709a23e12b7b0811",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/screen.map":
-        "b342cf7fa735e6f826131f4b2c5e6b4c17b57b26fb21828c0638ec6c049b6b45",
+        "0283a6ff85cda57570705937255650bd82ce027dd5045d4947ccacf359fcb4c2",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/screen.tfs":
-        "d5cb786079d4524e408b97a28d15c90507137681be24c276e06e6452bd93a64e",
+        "c3e2eec9750031a46a63f04482b27a538cc7f47ee9dbfa863c374509743c08b3",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmbr1.dg":
         "8737560915df7368440d47096e949241c9d3378520dbc741c8e566bbbacda1a6",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/assets/bmbr1.map":
