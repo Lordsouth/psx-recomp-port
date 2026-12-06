@@ -31,6 +31,7 @@
  *                                 entry (content_record_lookup): "record", "backup" or "missing"
  *                               script-unbound <folder> <key>...  `script` with each named key answering
  *                                 MAP_KEY_UNBOUND (its arrival -1), then a "skip <why>" line per statement skipped
+ *                               flag-bits <packs-dir>  each pack flag's FLAG_BITS bit: "<pack> <name> <bit>"
  *                               chart-layout <packs-dir> [--roster] [--raised <key>,...] [--disc-art <id>,...]
  *                                 [--disc <bin>]  content_chart_layout: "page column row key icon" per box, then
  *                                 the load's and the chart's warnings (--disc-art: the species the disc art
@@ -678,6 +679,19 @@ int main(int argc, char** argv) {
         std::printf("\n");
         for (const std::string& k : out.map_keys) std::printf("warp %s\n", k.c_str());
         for (const std::string& s : out.skipped) std::printf("skip %s\n", s.c_str());
+        return 0;
+    }
+    /* flag-bits <packs-dir>: each pack flag's FLAG_BITS bit from the registry's call table, "<pack> <name> <bit>" */
+    if (argc == 3 && std::string(argv[1]) == "flag-bits") {
+        StockCatalog stock;
+        std::string source;
+        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        ContentRegistry reg;
+        ContentReport report;
+        const auto dir = fs::u8path(argv[2]).u8string();
+        content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, {});
+        for (const CallEntry& c : reg.calls)
+            if (c.kind == CallKind::Flag) std::printf("%s %s %d\n", reg.packs[(size_t)c.pack - 1].id.c_str(), c.var.c_str(), c.bit);
         return 0;
     }
 #endif

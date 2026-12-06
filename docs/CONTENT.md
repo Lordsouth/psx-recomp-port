@@ -796,18 +796,19 @@ number, only keys.
 
 Every pack gets its own saved variables: whole numbers by name, kept in the save. No pack needs one of the game's few
 free trigger flags. Part 1 builds and saves them. An item's `set_var` effect sets or adds to them (Part 7 Phase B,
-Items); map scripts set, add to and test them, and keep their pack flags in them (Part 8 Phase B, Map scripts). The
-port's debug command (`content var get|set|list`) and its tests reach them too.
+Items); map scripts set, add to and test them (Part 8 Phase B, Map scripts); pack flags have bits of their own (Part 8
+Phase C). The port's debug command (`content var get|set|list`) and its tests reach them too.
 
 - **A variable** is a signed 32-bit whole number, named by its pack's id and a name of 1-24 characters from `a-z`,
   `0-9` and `_`. A pack sees only its own.
 - **Limits.** At most **32 variables per pack**, and **128 in all** (the fixed area the game's memory holds them in).
   Setting a 33rd name for a pack, or a 129th in all, is refused and said so; a value can always be changed. The same
   limits are checked when a save loads (a record edited by hand to hold more loads the first ones and reports the
-  rest). A pack's flags are variables and share these limits, and the names its scripts use are counted when the pack
-  loads (Map scripts, above). If a pack update renames its flags or variables, the old names' rows still load from a
-  player's record and count toward the pack's 32; the load-time count sees only the current names, so renaming many can
-  make `set flag` fail at run time (`content.flag.write_failed`). Keep names stable.
+  rest). A pack's flags take no row and do not count (they have 4,096 bits of their own, Map scripts, above); the
+  variable names its scripts use are counted when the pack loads. If a pack update renames its variables (or turns a
+  flag into something else), the old names' rows still load from a player's record and count toward the pack's 32;
+  the load-time count sees only the current names, so renaming many can make `set var` fail at run time
+  (`content.flag.write_failed`). Keep names stable.
 - **Saved** in the content record with the save, loaded with it, cleared by a new game. Save states and rewind carry
   them.
 - **A removed pack's variables** are not loaded (the log names them), so the next save of that slot no longer holds
@@ -1329,21 +1330,26 @@ a pack key that has no value at that moment (no free row, an item that cannot be
 rest serves (How a screen plays, above).
 
 **Pack flags and variables.** A flag is named per pack, by the rule for a pack variable (Pack variables, below), and
-reads clear until a script sets it. It *is* a pack variable that holds 0 or 1, so it is saved in the content record
-with the save, loaded with it, and cleared by a New Game or by a save that has no record entry; a pack sees only its
-own. One name cannot be both a flag and a variable in one pack: the folder whose script names it second is refused,
-with both places (`"x" is a variable here and a flag at maps/a/script.txt line 2`; an item's `set_var` counts as a
-variable). The game's own triggers stay usable by number, so the shipped screens keep theirs.
+reads clear until a script sets it. It has a bit of its own, not a variable's row, but it is saved in the content
+record with the save the same way (a set flag is a variable line holding 1, so a card saved by an older port loads
+with its flags), loaded with it, and cleared by a New Game or by a save that has no record entry; a pack sees only its
+own. A record line whose name no loaded script uses as a flag any more loads as a variable. One name cannot be both a
+flag and a variable in one pack: the folder whose script names it second is refused, with both places (`"x" is a
+variable here and a flag at maps/a/script.txt line 2`; an item's `set_var` counts as a variable). The game's own
+triggers stay usable by number, so the shipped screens keep theirs.
 
-Room is checked when the pack loads, never in play, so a `set flag` always finds a row and a one-time reward behind a
-flag never pays twice. Rows are taken first come in play, so every pack's items' `set_var` names (its overrides'
-included, at most 32 a pack) are counted first, whichever pack loads first; then each pack's scripts add their own
-names, in load order:
-- more than 32 names in one pack's scripts and items refuses that pack's maps (`<pack>/maps: the pack's scripts and
-  items use 33 flag and variable names: a pack has at most 32, so its maps are refused`);
-- scripts' names that would take the count past 128 refuse the maps of that pack (`<pack>/maps: every pack's items and
-  the scripts loaded before it use 128 flag and variable names, and its scripts' 1 more would make 129: at most 128 in
-  all, so its maps are refused`). An item-only pack loading last still takes its rows before any script's.
+Room is checked when the pack loads, never in play, so a `set flag` always finds its bit, a `set var` its row, and a
+one-time reward behind a flag never pays twice. Flags and variables are counted apart:
+- **Flags:** at most **4,096 in all**, across every pack, in load order. Scripts' flags that would take the count past
+  4,096 refuse the maps of that pack (`<pack>/maps: the scripts loaded before it use 4096 flag names, and its scripts'
+  1 more would make 4097: at most 4096 in all, so its maps are refused`). A pack may have as many of them as fit.
+- **Variables:** rows are taken first come in play, so every pack's items' `set_var` names (its overrides' included,
+  at most 32 a pack) are counted first, whichever pack loads first; then each pack's scripts add their own variable
+  names, in load order. More than 32 in one pack's scripts and items refuses that pack's maps (`<pack>/maps: the
+  pack's scripts and items use 33 variable names: a pack has at most 32, so its maps are refused`); scripts' names
+  that would take the count past 128 refuse the maps of that pack (`<pack>/maps: every pack's items and the scripts
+  loaded before it use 128 variable names, and its scripts' 1 more would make 129: at most 128 in all, so its maps are
+  refused`). An item-only pack loading last still takes its rows before any script's.
 
 A pack whose maps are refused still has its items, and their names still count.
 
@@ -1352,7 +1358,8 @@ table built when the packs load, in load order, then folder, then line order; th
 trigger `0x8000 + i`, which the port answers itself (docs/GAME.md 4.8). The same packs always build the same table, so
 a script compiles to the same bytes every time; more than 32767 entries in all refuses the map that would pass it.
 `content_check script <folder> --packs <packs-dir>` uses the packs' table (the folder's own pack's when it is one of
-their maps). The debug command `content flag <pack> <name>` prints a flag, 1 or 0.
+their maps). The flags' bits are numbered in the same order, so the same packs give each flag the same bit. The debug
+command `content flag <pack> <name>` prints a flag, 1 or 0 (`content var get` and `set` reach a flag's bit too).
 
 The Hidden Glade's `script.txt`, which compiles to the bytes the glade shipped with before it was a folder:
 

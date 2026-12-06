@@ -1705,11 +1705,13 @@ int content_command(const char* args, char* reply, int cap) {
             std::snprintf(reply, (size_t)cap, "%s", var_command(in).c_str());
             return 0;
         }
-        if (verb == "flag") {  /* `flag <pack> <name>`: the pack flag, 1 or 0 (a missing row reads 0; content_flags.h) */
+        if (verb == "flag") {  /* `flag <pack> <name>`: the pack flag's bit, 1 or 0 (0 for a name no script flags) */
             std::string pack, name;
             in >> pack >> name;
-            int32_t v = 0;
-            content_var_get(pack, name, &v);
+            int p = 0;
+            for (size_t i = 0; i < g_reg.packs.size(); ++i)
+                if (g_reg.packs[i].id == pack) p = (int)i + 1;
+            const bool v = content_flag_get(content_flag_bit(p, name));
             std::snprintf(reply, (size_t)cap, "%s", name.empty() ? "usage: flag <pack> <name>\n" : v ? "1\n" : "0\n");
             return 0;
         }

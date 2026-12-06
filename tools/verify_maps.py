@@ -115,7 +115,7 @@ from dwgame import kept_state                                        # noqa: E40
 from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
                          GENERAL_BUFFER, HOUR, CAMERA, HOVERED_COMMAND, CURRENT_COMMAND, PREVIOUS_SCREEN)
 from verify_content import (Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_MAP, save_log,  # noqa: E402
-                            newest_entry, var_set, var_get, RECORD)
+                            newest_entry, var_set, var_get, RECORD, L, ARENA)
 import newmap_engine as E                                            # noqa: E402
 from verify_starters import blank_cards                              # noqa: E402
 
@@ -1165,6 +1165,8 @@ SHUT, OPEN, TWICE, CLOSES = ("The gate is shut.", "The gate is open.", "Talked t
                              "The gate closes.")
 TRIGGERS = (0x801BDFCD, 100)                                                           # docs/GAME.md 4.8
 FLAG_STATE = 6                                                                         # the savestate slot
+VAR_ROWS = (ARENA + L["CONTENT_OFF_PACK_VARS"], 128, 32)       # content_saves.h: 128 rows of u8 pack, u8 len, u16,
+#                                                                i32 value, char name[24]
 
 
 def flags_pack(tmp):
@@ -1180,6 +1182,30 @@ def flags_pack(tmp):
 def flag(r, name="gate"):
     got = r.cmd("flag dw.test %s" % name).strip()
     return int(got) if got in ("0", "1") else got
+
+
+def var_rows(r):
+    """The pack-variable rows in the arena: {name: (row, pack index, value)}."""
+    base, n, size = VAR_ROWS
+    b, out = r.g.d.read(base, n * size), {}
+    for i in range(n):
+        pack, ln, value = struct.unpack_from("<BBxxi", b, i * size)
+        if pack:
+            out[b[i * size + 8:i * size + 8 + ln].decode()] = (i, pack, value)
+    return out
+
+
+def phase_b_vars(cards):
+    """The newest record entry's vars rewritten as the Phase B build wrote them, the flag a variable row holding 1
+    (rows in the order made: gate at the first talk, then talks): the fixture of a card saved by that build."""
+    p = os.path.join(cards, RECORD)
+    text = open(p, encoding="utf-8").read()
+    line = "vars = [%s]" % ", ".join('"%s"' % v for v in newest_entry(cards)["vars"])
+    at = text.rindex(line)                    # the newest entry's line, as the new build wrote it
+    text = text[:at] + 'vars = ["dw.test gate 1", "dw.test talks 2"]' + text[at + len(line):]
+    with open(p, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    return newest_entry(cards).get("vars")
 
 
 def flag_talk(r, vec, spec):
@@ -1206,9 +1232,15 @@ def flags(a):
         reads 1, then 2; the 100 trigger bytes are as before; every getTriggerOffset call with a band id came from
         isTriggerSet, setTrigger or unsetTrigger (no other $ra), from the interpreter or a shard, never the stale
         static body;
-      - a save state, the variable set to 9, the state loaded: the variable is 2 again;
-      - Save Anywhere there; CONTINUE in a new session: the flag holds; a third talk shows the open line, the third
-        and the fourth, and clears the flag: it reads 0, by unsetTrigger once, the trigger bytes as before;
+      - the flag is a bit, not a variable row (Part 8 Phase C): the arena's variable rows hold no gate row;
+      - a save state, then the variable set to 9 and the flag cleared, the state loaded: the variable is 2 again and
+        the flag 1;
+      - a Phase B save state (the flag cleared, a gate variable row holding 1 written into the arena, saved, loaded):
+        the row is gone and the flag reads 1;
+      - Save Anywhere there: the record holds the flag as a variable line holding 1; the entry rewritten as the Phase B
+        build wrote it (phase_b_vars); CONTINUE in a new session: the flag holds, with no row; a third talk shows the
+        open line, the third and the fourth, and clears the flag: it reads 0, by unsetTrigger once, the trigger bytes
+        as before;
       - a new session, the flag set at the title, NEW GAME: it reads 0;
       - a new session on the card with its record removed, the flag set at the title, CONTINUE: it reads 0."""
     spec = glade_spec(a)
@@ -1249,18 +1281,38 @@ def flags(a):
             check(d.get("flag.test", 0) == 6 and d.get("flag.set", 0) == 3 and not d.get("flag.unset")
                   and not d.get("flag.other") and not d.get("flag.unknown") and not d.get("flag.write_failed"),
                   "the override answered every band id: isTriggerSet 6 times and setTrigger 3 times, no other caller")
-            # a save state carries the variables (guest memory)
+            rows = var_rows(r)
+            check("gate" not in rows and "talks" in rows, "the flag takes no variable row (rows: %s)" % rows)
+            # a save state carries the variables and the flag bits (guest memory)
             g.savestate("save", FLAG_STATE)
             var_set(r, "dw.test", "talks", 9)
-            check(var_get(r, "dw.test", "talks") == 9, "talks set to 9 after the save state")
+            var_set(r, "dw.test", "gate", 0)
+            check(var_get(r, "dw.test", "talks") == 9 and flag(r) == 0, "talks set to 9 and the flag cleared after the "
+                  "save state (%s, %s)" % (var_get(r, "dw.test", "talks"), flag(r)))
             g.savestate("load", FLAG_STATE)
             g.settle()
             check(var_get(r, "dw.test", "talks") == 2 and flag(r) == 1, "the state loaded: talks is 2 again and the "
                   "flag 1 (%s, %s)" % (var_get(r, "dw.test", "talks"), flag(r)))
+            # a Phase B save state: the flag clear, a gate row holding 1 in a free row
+            var_set(r, "dw.test", "gate", 0)
+            rows = var_rows(r)
+            free = min(set(range(VAR_ROWS[1])) - {v[0] for v in rows.values()})
+            g.d.write_bytes(struct.pack("<BBxxi24s", rows["talks"][1], 4, 1, b"gate"), VAR_ROWS[0] + free * VAR_ROWS[2])
+            check(var_rows(r).get("gate") == (free, rows["talks"][1], 1) and flag(r) == 0,
+                  "a gate row holding 1 written into row %d, the flag clear" % free)
+            c0 = r.counters()
+            g.savestate("save", FLAG_STATE)
+            g.savestate("load", FLAG_STATE)
+            g.settle()
+            moved = r.counters().get("content.save.flag_row_moved", 0) - c0.get("content.save.flag_row_moved", 0)
+            check(flag(r) == 1 and "gate" not in var_rows(r) and moved == 1, "the Phase B state loaded: the row went to "
+                  "the flag's bit (flag %s, rows %s, moved %d)" % (flag(r), var_rows(r), moved))
             s0, _ = save_anywhere(r)
             check(s0[0x49A] == HOST and f.screen() == v, "saved on the screen, the card naming MAYO03")
             check("dw.test gate 1" in newest_entry(r.cards).get("vars", []), "the record's entry holds the flag (%s)"
                   % newest_entry(r.cards).get("vars"))
+            check(phase_b_vars(r.cards) == ["dw.test gate 1", "dw.test talks 2"],
+                  "the entry rewritten as the Phase B build wrote it")
         except Exception as e:
             check(False, "session 1: exception: %r" % (e,))
             return finish(r, "flags")
@@ -1272,7 +1324,8 @@ def flags(a):
             f.enter()
             v = row_of(map_rows(r), FLAGS_KEY)
             check(v in POOL and f.screen() == v, "CONTINUE put the tamer back on the flags screen (row %s)" % v)
-            check(flag(r) == 1, "after CONTINUE the flag reads 1 (%s)" % flag(r))
+            check(flag(r) == 1 and "gate" not in var_rows(r), "after CONTINUE on the Phase B entry the flag reads 1, "
+                  "in its bit, not a row (%s, rows %s)" % (flag(r), var_rows(r)))
             g.advance(20)
             # session 1's pad directions: the screen's camera is fixed, and a calibration this soon after CONTINUE
             # measured a wrong north (run 2026-12-05, port 8432: the walk at the figure ran off to x 1750)

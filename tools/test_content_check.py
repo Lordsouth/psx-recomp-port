@@ -26,7 +26,7 @@ CHECK = os.path.join(BIN, "content_check" + EXE)
 CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
 # content_check reads stock names from this disc (../disc/ from its folder), or the committed list without it
 DISC = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
-RECORD_CAP = 52 * 1024 * 1024  # CONTENT_RECORD_MAX_BYTES
+RECORD_CAP = 72 * 1024 * 1024  # CONTENT_RECORD_MAX_BYTES
 
 # A model file with neither skeleton nor effect_type: two warnings, in this order (content_registry.cpp check_asset).
 def model_warns(where, rel):
@@ -972,7 +972,8 @@ class Record(unittest.TestCase):
     def worst_card(self):
         """Fifteen slots of four entries each (CONTENT_RECORD_PER_SLOT), every field at its cap: 64 packs with 64-character ids and the longest
         versions, 128-character keys, 40 registrations, 128 variables with 64-character pack ids and 24-character
-        names, the largest values, and every entry a launch can load raised or learned. A pack folder is one Digimon
+        names, the largest values, and every pack flag set (4,096 more variable lines holding 1), and every entry a
+        launch can load raised or learned. A pack folder is one Digimon
         or one move, so the registry's maximum (64 packs of 256 folders) is shared by the two lists: the most bytes
         are every pack in both, 255 Digimon and one move each, 48-character names, and the three stock Digimon. Each
         entry also holds CONTENT_RECORD_ITEMS_MAX (128) item lines of 128-character keys, two-digit slots and 99."""
@@ -982,6 +983,8 @@ class Record(unittest.TestCase):
         raised.append("stock gigadramon metaletemon panjyamon")
         learned = ["%s %s" % (pid(p), ("m255" + "z" * 48)[:48]) for p in range(64)]
         items = ["%d %s 99" % (10 + n % 20, (pid(n % 64) + ":item/" + "i%03d" % n + "w" * 128)[:128]) for n in range(128)]
+        # every pack flag set (Part 8 Phase C): 4,096 lines "<pack> <name> 1" beside the 128 variable rows
+        flags = ["%s %s 1" % (pid(i % 64), ("f%04d" % i + "z" * 24)[:24]) for i in range(4096)]
         out = []
         for slot in range(15):
             for gen in range(4):
@@ -991,7 +994,8 @@ class Record(unittest.TestCase):
                     partner=dict(key=key(1), stand_in=255, moves=[0x2E, 0x3D, 0xFF, 0x3A]),
                     pstat4=dict(key=key(2), stand_in=61), pstat5=dict(key=key(3), stand_in=3),
                     regs=[(i, key(i + 4), 255, "2e3dff", 0xFFFFFFFF - i) for i in range(40)],
-                    vars=["%s %s %d" % (pid(i % 64), ("v%03d" % i + "z" * 24)[:24], -2147483648) for i in range(128)],
+                    vars=["%s %s %d" % (pid(i % 64), ("v%03d" % i + "z" * 24)[:24], -2147483648) for i in range(128)]
+                    + flags,
                     raised=raised, moves_learned=learned, items=items,
                     map=("%s:map/" % pid(slot) + "s" * 128)[:128] + " " + "a" * 32 + " -32768 32767 4095"))
         return out
@@ -3549,28 +3553,79 @@ class MapScriptFlags(unittest.TestCase):
                                            'items/i0/item.toml effect[0]']))
 
     def test_storage_caps(self):
+        """Variables only count toward the 32 a pack and 128 in all (flags have their own bits: FlagBits)."""
         names = lambda pre, n: "section talk 5\n" + "".join("set var %s%d 1\n" % (pre, i) for i in range(n)) + "end\n"
         with tempfile.TemporaryDirectory() as tmp:  # 32 in the script and one item: 33
             packs = self.packs(tmp, {"x": {"a": names("v", 32)}}, {"x": ["v31", "w"]})
             code, out, _ = run(CHECK, "check", packs)
-        self.assertEqual((code, out), (1, ["x/maps: the pack's scripts and items use 33 flag and variable names: a "
-                                           "pack has at most 32, so its maps are refused"]))
+        self.assertEqual((code, out), (1, ["x/maps: the pack's scripts and items use 33 variable names: a pack has at "
+                                           "most 32, so its maps are refused"]))
         with tempfile.TemporaryDirectory() as tmp:  # 4 x 32 fill the 128; e's one name is the 129th
             packs = self.packs(tmp, dict({p: {"a": names(p, 32)} for p in "abcd"}, e={"a": names("e", 1)}))
             code, out, err = run(CHECK, "check", packs)
-        self.assertEqual((code, out), (1, ["e/maps: every pack's items and the scripts loaded before it use 128 flag "
-                                           "and variable names, and its scripts' 1 more would make 129: at most 128 "
-                                           "in all, so its maps are refused"]))
+        self.assertEqual((code, out), (1, ["e/maps: every pack's items and the scripts loaded before it use 128 "
+                                           "variable names, and its scripts' 1 more would make 129: at most 128 in "
+                                           "all, so its maps are refused"]))
         self.assertIn("  d:map/a\n", err)
         with tempfile.TemporaryDirectory() as tmp:  # e loads last with items only: its row is counted before d's
             packs = self.packs(tmp, {p: {"a": names(p, 32)} for p in "abcd"}, {"e": ["e0"]})
             code, out, err = run(CHECK, "check", packs)
-        self.assertEqual((code, out), (1, ["d/maps: every pack's items and the scripts loaded before it use 97 flag "
-                                           "and variable names, and its scripts' 32 more would make 129: at most 128 "
-                                           "in all, so its maps are refused"]))
+        self.assertEqual((code, out), (1, ["d/maps: every pack's items and the scripts loaded before it use 97 "
+                                           "variable names, and its scripts' 32 more would make 129: at most 128 in "
+                                           "all, so its maps are refused"]))
         self.assertIn("  c:map/a\n", err)
         self.assertIn("  e:item/i0\n", err)
         self.assertNotIn("  d:map/a\n", err)
+
+
+class FlagBits(unittest.TestCase):
+    """Pack flags in the arena's FLAG_BITS (Part 8 Phase C Task 1): one bit per flag name, 4,096 across all packs, given
+    in the call table's order (load order, then folder, then line); content_check_test flag-bits prints them as
+    "<pack> <name> <bit>". Variables keep their rows and the 32 / 128 caps."""
+    packs = staticmethod(MapScriptFlags.packs)
+
+    @staticmethod
+    def script(stmt, pre, n, start=0):
+        return "section talk 5\n" + "".join("%s %s%d%s\n" % (stmt, pre, i, " 1" if stmt == "set var" else "")
+                                              for i in range(start, start + n)) + "end\n"
+
+    def test_caps(self):
+        with tempfile.TemporaryDirectory() as tmp:  # 40 flags and 32 variables: the flags take no row
+            packs = self.packs(tmp, {"x": {"a": self.script("set flag", "f", 40), "b": self.script("set var", "v", 32)}})
+            code, out, err = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (0, []), err)
+        with tempfile.TemporaryDirectory() as tmp:  # 33 variables beside the flags: refused as before
+            packs = self.packs(tmp, {"x": {"a": self.script("set flag", "f", 40), "b": self.script("set var", "v", 33)}})
+            code, out, _ = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ["x/maps: the pack's scripts and items use 33 variable names: a pack has at "
+                                           "most 32, so its maps are refused"]))
+        with tempfile.TemporaryDirectory() as tmp:  # a's 4,096 fill the bits; b's one flag is the 4,097th
+            packs = self.packs(tmp, {"a": {"m": self.script("set flag", "f", 2048),
+                                           "n": self.script("set flag", "f", 2048, 2048)},
+                                     "b": {"m": self.script("set flag", "g", 1)}})
+            code, out, err = run(CHECK, "check", packs)
+        self.assertEqual((code, out), (1, ["b/maps: the scripts loaded before it use 4096 flag names, and its scripts' "
+                                           "1 more would make 4097: at most 4096 in all, so its maps are refused"]))
+        self.assertIn("  a:map/n\n", err)
+        self.assertNotIn("  b:map/m\n", err)
+
+    def bits(self, packs):
+        code, out, err = run(CHECK_TEST, "flag-bits", packs)
+        self.assertEqual(code, 0, out + [err])
+        return out
+
+    def test_bits_stable(self):
+        """The same packs give the same bits, and a pack later in load order adds its own after them (as
+        MapScriptFlags.test_ids_are_stable for the call ids); variables and tests take no bit."""
+        script = 'section talk 5\nset var coins 2\nset flag gate\nif flag other\nendif\nif var coins >= 3\nendif\nend\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp, {"a": {"m": 'section talk 6\nset flag first\nend\n', "n": script}})
+            one, two = self.bits(packs), self.bits(packs)
+            self.packs(tmp, {"z": {"m": 'section talk 5\nset flag zed\nadd var coins 1\nset flag gate\nend\n'}})
+            three = self.bits(packs)
+        self.assertEqual(one, two)
+        self.assertEqual(one, ["a first 0", "a gate 1", "a other 2"])
+        self.assertEqual(three, one + ["z zed 3", "z gate 4"])   # z's gate is its own flag, not a's
 
 
 class MapCast(unittest.TestCase):

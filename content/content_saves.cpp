@@ -1,5 +1,6 @@
 /* Saves and pack variables (content_saves.h; docs/INTERNALS.md 3.6, "Saves and pack variables"). */
 #include "content_saves.h"
+#include "content_flags.h"
 #include "content_items.h"
 #include "content_maps.h"
 #include "content_record.h"
@@ -32,6 +33,7 @@ constexpr uint32_t VARS = A + CONTENT_OFF_PACK_VARS;
 static_assert(CONTENT_VAR_ROWS * CONTENT_VAR_ROW == CONTENT_ROWS_PACK_VARS * CONTENT_STRIDE_PACK_VARS,
               "the variable rows fill the layout's variable area exactly");
 static_assert(CONTENT_VAR_NAME_MAX + 8 == CONTENT_VAR_ROW, "a row is 8 bytes of header and the name");
+static_assert(CONTENT_RECORD_VARS_MAX == CONTENT_VAR_ROWS + CONTENT_FLAG_MAX, "an entry's vars: every row, every flag");
 
 /* SAVE_FILE (docs/GAME.md 9.1): saves[0] and saves[1], 0xF00 each; payload offsets. */
 constexpr uint32_t S0 = 0x80131B2Cu, S1 = S0 + 0xF00u;
@@ -519,10 +521,24 @@ void content_saves_activate(const ContentRegistry* reg, int (*bind_key)(const st
 void content_saves_savestate() {
     g_pending = {};
     g_refusing = g_error_menu = false;
+    /* A state from a build before flags had bits (Part 8 Phase B) holds a flag as a variable row: it goes to its bit. */
+    if (!g_reg || psx_mod_read_word(CONTENT_STOCK_PROBE) != CONTENT_STOCK_PROBE_WORD) return;
+    for (uint32_t i = 0; i < CONTENT_VAR_ROWS; ++i) {
+        const uint8_t p = psx_mod_read_byte(var_row(i));
+        const int bit = p ? content_flag_bit(p, var_name(i)) : -1;
+        if (bit < 0) continue;
+        content_flag_put(bit, psx_mod_read_word(var_row(i) + 4) != 0);
+        for (uint32_t o = 0; o < CONTENT_VAR_ROW; o += 4) psx_mod_write_word(var_row(i) + o, 0);
+        psx_mod_counter_add("content.save.flag_row_moved", 1);
+    }
 }
 
+/* A name a loaded script uses as a flag is its bit (content_flags.h), never a row: a record line, `content var` and the
+ * savestate above all route through here. */
 bool content_var_get(const std::string& pack, const std::string& name, int32_t* value) {
-    const int p = pack_index(pack), at = p ? var_find(p, name) : -1;
+    const int p = pack_index(pack), bit = p ? content_flag_bit(p, name) : -1;
+    if (bit >= 0) return *value = content_flag_get(bit), true;
+    const int at = p ? var_find(p, name) : -1;
     if (at < 0) return false;
     *value = (int32_t)psx_mod_read_word(var_row((uint32_t)at) + 4);
     return true;
@@ -533,6 +549,7 @@ bool content_var_set(const std::string& pack, const std::string& name, int32_t v
     if (!p) return *why = "no loaded pack " + pack, false;
     if (name.empty() || name.size() > CONTENT_VAR_NAME_MAX || !content_name_valid(name))
         return *why = "a name is 1-" + std::to_string(CONTENT_VAR_NAME_MAX) + " of a-z, 0-9 and _", false;
+    if (const int bit = content_flag_bit(p, name); bit >= 0) return content_flag_put(bit, value != 0), true;
     return var_set(p, name, value, why);
 }
 
@@ -623,6 +640,9 @@ void content_save_record(uint32_t ra) {
             e.vars.push_back(g_reg->packs[p - 1].id + " " + var_name(i) + " " +
                              std::to_string((int32_t)psx_mod_read_word(var_row(i) + 4)));
     }
+    for (const CallEntry& c : g_reg->calls)  /* a set flag: a variable line holding 1, as before flags had bits */
+        if (c.kind == CallKind::Flag && content_flag_get(c.bit))
+            e.vars.push_back(g_reg->packs[(size_t)c.pack - 1].id + " " + c.var + " 1");
     const int card = card_now();
     const std::string path = record_path(card);
     const Record rec = read_record(path);
@@ -777,7 +797,8 @@ int content_load_error(struct CPUState* cpu) {
 void content_load_restore(uint32_t p) {
     if (!g_reg) return;
     g_refusing = g_error_menu = false;
-    vars_clear();  /* a new game or another save: only this save's variables and raised keys */
+    vars_clear();  /* a new game or another save: only this save's variables, flags and raised keys */
+    content_flags_clear();
     dw_content_raised_clear();
     dw_content_learned_clear();
     stamp_clear();  /* a new game, or a save with no entry, came from no entry */

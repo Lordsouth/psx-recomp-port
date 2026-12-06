@@ -156,7 +156,8 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
 
 bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out, std::string* err) {
     ContentValue root;
-    if (!content_parse_toml(text, &root, err, CONTENT_RECORD_MAX_BYTES, CONTENT_RECORD_FILE_ITEMS)) return false;
+    if (!content_parse_toml(text, &root, err, CONTENT_RECORD_MAX_BYTES, CONTENT_RECORD_FILE_ITEMS, CONTENT_RECORD_VARS_MAX))
+        return false;
     try {
         std::vector<RecordEntry> got;
         const Table& t = root.as_table();

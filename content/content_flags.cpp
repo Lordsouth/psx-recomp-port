@@ -20,6 +20,8 @@ constexpr uint32_t RA_TEST = 0x80106450u;   /* isTriggerSet */
 constexpr uint32_t RA_SET = 0x801065D4u;    /* setTrigger */
 constexpr uint32_t RA_UNSET = 0x80106610u;  /* unsetTrigger */
 constexpr uint32_t SCRATCH = CONTENT_ARENA_BASE + CONTENT_OFF_FLAG_SCRATCH;
+constexpr uint32_t BITS = CONTENT_ARENA_BASE + CONTENT_OFF_FLAG_BITS;
+static_assert(CONTENT_FLAG_MAX == CONTENT_ROWS_FLAG_BITS * CONTENT_STRIDE_FLAG_BITS * 8, "a bit per flag fills FLAG_BITS");
 
 const ContentRegistry* g_reg;
 
@@ -35,8 +37,8 @@ bool compare(int32_t v, Cmp cmp, int32_t to) {
     return false;
 }
 
-/* The registry gave every name a row (content_registry.cpp refuse_storage), so this fails only past that: a record or
- * the debug command filled the pack's rows first. Said and counted, never thrown. */
+/* A variable: the registry gave every name a row (content_registry.cpp refuse_storage), so this fails only past that:
+ * a record or the debug command filled the pack's rows first. Said and counted, never thrown. */
 void write(const std::string& pack, const std::string& name, int32_t value) {
     std::string why;
     if (content_var_set(pack, name, value, &why)) return;
@@ -61,8 +63,8 @@ int ov_trigger_offset(struct CPUState* cpu) {
         content_var_get(pack, c.var, &v);  /* a missing row: 0 */
         switch (c.kind) {
             case CallKind::Flag:
-                if (set || unset) write(pack, c.var, set);
-                else bit = v != 0;
+                if (set || unset) content_flag_put(c.bit, set);
+                else bit = content_flag_get(c.bit);
                 break;
             case CallKind::VarTest: bit = compare(v, c.cmp, c.value); break;
             case CallKind::VarSet:
@@ -95,6 +97,26 @@ void content_flags_install() {
 
 int content_flag_id(int pack, const std::string& name) {
     return g_reg ? content_call_find(g_reg->calls, pack, {CallKind::Flag, name}) : -1;
+}
+
+int content_flag_bit(int pack, const std::string& name) {
+    const int id = content_flag_id(pack, name);
+    return id < 0 ? -1 : g_reg->calls[(size_t)(id - CALL_BAND)].bit;
+}
+
+bool content_flag_get(int bit) {
+    return bit >= 0 && bit < (int)CONTENT_FLAG_MAX && (psx_mod_read_byte(BITS + (uint32_t)bit / 8) >> (bit % 8) & 1);
+}
+
+void content_flag_put(int bit, bool on) {
+    if (bit < 0 || bit >= (int)CONTENT_FLAG_MAX) return;  /* the registry's cap: never past it */
+    const uint32_t at = BITS + (uint32_t)bit / 8;
+    const uint8_t m = (uint8_t)(1u << (bit % 8)), b = psx_mod_read_byte(at);
+    psx_mod_write_byte(at, on ? b | m : b & ~m);
+}
+
+void content_flags_clear() {
+    for (uint32_t o = 0; o < CONTENT_FLAG_MAX / 8; o += 4) psx_mod_write_word(BITS + o, 0);
 }
 
 int content_call_id(int pack, CallKind kind, const std::string& var, Cmp cmp, int32_t value) {

@@ -94,9 +94,10 @@ bool content_check_file(const ContentType& type, const std::string& file, const 
                         ContentValue* root, std::vector<ContentProblem>* out);
 
 /* Text the port wrote itself and reads back (a content record beside a memory card, content_record.h): the pack
- * files' depth and list caps, its own byte and file-entry caps, then parsed. False with *err when refused. */
+ * files' depth cap, its own byte, file-entry and list caps (a list cap past CONTENT_TOML_VALUE_ITEMS raises that one
+ * too), then parsed. False with *err when refused. */
 bool content_parse_toml(const std::string& text, ContentValue* root, std::string* err, size_t max_bytes,
-                        int max_file_items);
+                        int max_file_items, int max_list_items = CONTENT_TOML_ITEMS);
 /* Its refusal of a text over max_bytes ("larger than <n> KiB"), for a reader that checks a file's size first. */
 std::string content_too_large(size_t max_bytes);
 /* A top-level Str field's value, only when it passes that field's own checks; otherwise empty. */

@@ -3,6 +3,7 @@
 
 #include "content_chart.h"
 #include "content_effects.h"
+#include "content_flags.h"
 #include "content_icons.h"
 #include "content_mapscript.h"
 #include "content_saves.h"
@@ -966,19 +967,21 @@ void set_var_names(const ContentValue* list, const std::string& where,
     }
 }
 
-/* Pack flags and variables (docs/CONTENT.md, "Pack variables"), checked here so a script's `set flag` always finds a
- * row. Rows are taken first come in play, so every pack's item set_var names (its own and its overrides', at most
- * CONTENT_VAR_PER_PACK a pack) are counted first, whatever the load order; then, per pack in load order, the names its
- * scripts add. A name used as a flag and as a variable refuses the folder whose script names it second, both places
- * named. A pack whose scripts and items use more than CONTENT_VAR_PER_PACK names, or whose scripts' names would take
- * the count past CONTENT_VAR_ROWS, has its maps refused (its items stay). Then the call table, from the scripts left in
- * load order (a map that would take it past CALL_MAX entries is refused). uses: each compiled map's. */
+/* Pack flags and variables (docs/CONTENT.md, "Pack flags and variables"), checked here so a script's `set var` always
+ * finds a row and its `set flag` a bit. Rows are taken first come in play, so every pack's item set_var names (its own
+ * and its overrides', at most CONTENT_VAR_PER_PACK a pack) are counted first, whatever the load order; then, per pack
+ * in load order, the variable names its scripts add. A name used as a flag and as a variable refuses the folder whose
+ * script names it second, both places named. A pack whose scripts and items use more than CONTENT_VAR_PER_PACK
+ * variable names, or whose scripts' variables would take the count past CONTENT_VAR_ROWS, or whose scripts' flags
+ * would take the flags past CONTENT_FLAG_MAX (FLAG_BITS: flags take no row), has its maps refused (its items stay).
+ * Then the call table, from the scripts left in load order (a map that would take it past CALL_MAX entries is
+ * refused); it numbers the flags' bits. uses: each compiled map's. */
 void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& admitted,
                     const std::map<std::string, std::vector<CallUse>>& uses, std::vector<ContentProblem>& problems,
                     std::vector<CallEntry>* calls) {
     std::set<std::string> refused;  /* map keys */
     std::vector<std::vector<std::pair<std::string, std::string>>> vars(admitted.size());  /* items': (name, where) */
-    size_t total = 0;
+    size_t total = 0, flags = 0;  /* variable rows, flag bits */
     for (size_t pi = 0; pi < admitted.size(); ++pi) {
         const Pack& p = *admitted[pi];
         for (const ContentEntry& e : found)
@@ -1018,18 +1021,24 @@ void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& 
             names = std::move(mine);
             scripted = scripted || !uses.at(e.key).empty();
         }
-        const size_t n = names.size(), more = n - item_names;  /* more: the scripts' own names */
+        const size_t f = (size_t)std::count_if(names.begin(), names.end(), [](const auto& kv) { return kv.second.first; });
+        const size_t n = names.size() - f, more = n - item_names;  /* variables; more: the scripts' own */
         std::string why;
         if (scripted && n > CONTENT_VAR_PER_PACK)
-            why = "the pack's scripts and items use " + std::to_string(n) + " flag and variable names: a pack has at most " +
+            why = "the pack's scripts and items use " + std::to_string(n) + " variable names: a pack has at most " +
                   std::to_string(CONTENT_VAR_PER_PACK) + ", so its maps are refused";
         else if (scripted && total + more > CONTENT_VAR_ROWS)
             why = "every pack's items and the scripts loaded before it use " + std::to_string(total) +
-                  " flag and variable names, and its scripts' " + std::to_string(more) + " more would make " +
+                  " variable names, and its scripts' " + std::to_string(more) + " more would make " +
                   std::to_string(total + more) + ": at most " + std::to_string(CONTENT_VAR_ROWS) +
                   " in all, so its maps are refused";
+        else if (flags + f > CONTENT_FLAG_MAX)
+            why = "the scripts loaded before it use " + std::to_string(flags) + " flag names, and its scripts' " +
+                  std::to_string(f) + " more would make " + std::to_string(flags + f) + ": at most " +
+                  std::to_string(CONTENT_FLAG_MAX) + " in all, so its maps are refused";
         if (why.empty()) {
             total += more;
+            flags += f;
             continue;
         }
         problems.push_back({p.folder, "maps", "", why});

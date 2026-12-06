@@ -730,10 +730,12 @@ size_t skip_string(const std::string& t, size_t i) {
  * - parts of one dotted key, or of one table header, at most CONTENT_TOML_DEPTH;
  *   only dots in key position count: a value's dots (1.5, a date) are not key parts;
  * - entries of one list or inline table (an inline table's entries are its keys),
- *   at most CONTENT_TOML_ITEMS;
- * - entries at every depth inside one top-level value, at most CONTENT_TOML_VALUE_ITEMS;
+ *   at most CONTENT_TOML_ITEMS (or the caller's list cap);
+ * - entries at every depth inside one top-level value, at most CONTENT_TOML_VALUE_ITEMS (or that list cap, if more);
  * - those plus every top-level key and header in the file, at most CONTENT_TOML_FILE_ITEMS (or the caller's cap). */
-std::string toml_shape_problem(const std::string& t, int file_items = CONTENT_TOML_FILE_ITEMS) {
+std::string toml_shape_problem(const std::string& t, int file_items = CONTENT_TOML_FILE_ITEMS,
+                               int list_items = CONTENT_TOML_ITEMS) {
+    const int value_items = std::max(list_items, CONTENT_TOML_VALUE_ITEMS);
     const int cap = CONTENT_TOML_DEPTH;
     const auto more = [](const char* what, int n, const char* unit) {
         return std::string(what) + " more than " + std::to_string(n) + " " + unit;
@@ -757,10 +759,8 @@ std::string toml_shape_problem(const std::string& t, int file_items = CONTENT_TO
         }
         if (!open.empty() && expect.back() && c != ']' && c != '}' && c != ',') {  /* an entry starts */
             expect.back() = 0;
-            if (++items.back() > CONTENT_TOML_ITEMS)
-                return more("a list or inline table with", CONTENT_TOML_ITEMS, "entries");
-            if (++in_value > CONTENT_TOML_VALUE_ITEMS)
-                return more("a top-level value holding", CONTENT_TOML_VALUE_ITEMS, "entries");
+            if (++items.back() > list_items) return more("a list or inline table with", list_items, "entries");
+            if (++in_value > value_items) return more("a top-level value holding", value_items, "entries");
             if (++in_file > file_items) return more("a file with", file_items, "values");
         }
         if (c == '"' || c == '\'') {
@@ -902,9 +902,9 @@ std::string content_checked_str(const ContentValue& root, const ContentType& typ
 std::string content_too_large(size_t max_bytes) { return "larger than " + std::to_string(max_bytes / 1024) + " KiB"; }
 
 bool content_parse_toml(const std::string& text, ContentValue* root, std::string* err, size_t max_bytes,
-                        int max_file_items) {
+                        int max_file_items, int max_list_items) {
     if (text.size() > max_bytes) return *err = content_too_large(max_bytes), false;
-    const std::string shape = toml_shape_problem(text, max_file_items);
+    const std::string shape = toml_shape_problem(text, max_file_items, max_list_items);
     if (!shape.empty()) return *err = shape, false;
     try {
         std::istringstream is(text);

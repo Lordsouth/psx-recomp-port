@@ -39,6 +39,7 @@ struct CallEntry {
     std::string var;
     Cmp cmp;
     int32_t value;
+    int bit = -1;  /* a Flag's bit in the arena's FLAG_BITS: its place among the table's Flag entries (content_flags.h) */
 };
 constexpr int CALL_BAND = 0x8000;    /* the first call id: ids below it are the stock triggers' (docs/GAME.md 4.8) */
 constexpr size_t CALL_MAX = 0x7FFF;  /* ids 0x8000-0xFFFE: 0xFFFF is the game's "none" (dw_decomp/src/main/utils2.c:561) */

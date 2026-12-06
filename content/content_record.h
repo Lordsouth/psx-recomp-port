@@ -16,6 +16,9 @@
  *   pstat4 = { key, stand_in }   pstat5 = { key, stand_in }
  *   registrations = ["<index> <key> <stand-in> <3 slots hex> <hash hex>"]
  *   vars = ["<pack> <name> <value>"]
+ *                                the pack variables, then each set pack flag as a line holding 1 (flags have bits in
+ *                                the arena since Part 8 Phase C, but the line is the same, so a card from before
+ *                                loads); at most CONTENT_RECORD_VARS_MAX, past the pack files' list caps
  *   raised = ["<pack> <name> <name> ...", "stock <name> ..."]
  *                                the Digimon the save has raised, one string per pack (<pack>:digimon/<name>; stock
  *                                63-65 as "stock"), no cap on keys; a missing pack's string is carried as it is
@@ -32,7 +35,7 @@
  *                                facing 0-4095); a load puts him back there when the screen can be bound
  *
  * THE CAPS. Fifteen slots of CONTENT_RECORD_PER_SLOT worst-case entries (64 packs of 64-character ids, a partner and two
- * pstats with 128-character keys, 40 registrations, 128 variables, every entry a launch can load raised or learned: a
+ * pstats with 128-character keys, 40 registrations, 128 variables and 4,096 set flags, every entry a launch can load raised or learned: a
  * pack folder is one Digimon or one move, so the registry's maximum, 64 packs of 256 folders, is shared by the two
  * lists, at most bytes with every pack in both, 48-character names, plus stock; and CONTENT_RECORD_ITEMS_MAX item
  * lines of 128-character keys, and a map line of a 128-character key and a 32-character arrival) fit both caps
@@ -47,8 +50,9 @@
 
 #define CONTENT_RECORD_FORMAT 6
 #define CONTENT_RECORD_PER_SLOT 4                /* the newest save and the three before it */
-#define CONTENT_RECORD_MAX_BYTES (52 * 1024 * 1024)  /* the worst full card is 51,358,567 B, nearly all names */
-#define CONTENT_RECORD_FILE_ITEMS 32768              /* the worst full card is 30,841 */
+#define CONTENT_RECORD_MAX_BYTES (72 * 1024 * 1024)  /* the worst full card is 74,705,767 B, nearly all names */
+#define CONTENT_RECORD_FILE_ITEMS 278528             /* the worst full card is 276,601 */
+#define CONTENT_RECORD_VARS_MAX 4224                 /* lines of one vars list: 128 variable rows and 4,096 flags */
 #define CONTENT_RECORD_RAISED_MAX CONTENT_TOML_ITEMS  /* 256 pack strings a list (raised, moves_learned): the most one
                                                        * TOML list may hold */
 #define CONTENT_RECORD_ITEMS_MAX 128                  /* item lines an entry: a bag's 30 stacks and carried ones */

@@ -700,8 +700,12 @@ handed, so any guest pointer and mask will do. dw.content overrides it (`content
 0x8000 declines to the stock arithmetic; an id in the band is entry id - 0x8000 of the call table built at pack load
 (a pack flag, a variable test or a variable action; `docs/CONTENT.md`, "Map scripts"), told apart by `$ra`, and the
 override hands back the arena's `FLAG_SCRATCH` word with mask 1: a test's answer is its bit 0, set and unset of a flag
-write the flag's pack-variable row themselves, and an action runs from `setTrigger` only. 0xFFFF, the "none" of
-`src/main/utils2.c:561`, is never handed out. Without the override a band id would address `triggers[4096..]`, far
+write the flag's bit themselves, and an action runs from `setTrigger` only. A flag's bit is in the arena's `FLAG_BITS`
+(512 B, 4,096 flags across all packs; bit `n` is byte `n / 8`, mask `1 << (n % 8)`), numbered at pack load in the call
+table's order; it takes no pack-variable row (Part 8 Phase C) [run 2026-12-06: `verify_maps.py flags`, port 8810: the
+talks set and tested the bit with no gate row in the variable area; the bit survived a save state; a gate row holding 1
+in a state (as the Phase B build kept flags) went to the bit at its load; a record entry in the Phase B form loaded
+with the flag set]. 0xFFFF, the "none" of `src/main/utils2.c:561`, is never handed out. Without the override a band id would address `triggers[4096..]`, far
 past the 100 bytes, so a script naming one is only ever served by dw.content. [run 2026-12-05: `verify_maps.py flags`, port 8441: two talks to dw.test's flags screen
 showed the shut line, then the open line and the third; the band ids reached the override 4 times from `isTriggerSet`
 and 3 from `setTrigger`, from no other `$ra`; the 100 trigger bytes were unchanged; the flag and variable survived a

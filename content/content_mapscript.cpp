@@ -18,7 +18,7 @@ constexpr size_t SCRIPT_MAX = 0x4000;  /* MAP_SCRIPT_BUFFER (docs/GAME.md 4.1) *
 constexpr int PSTAT_SCRATCH = 90;      /* free and not saved (docs/GAME.md 4.7): the haul counts there the kinds the bag lacks */
 constexpr int ARRIVAL = 0xFE;
 constexpr int ARRIVAL_OWNER = 0xFF;    /* the narrator */
-constexpr size_t NAME_MAX = 24;        /* CONTENT_VAR_NAME_MAX: a flag is a pack variable */
+constexpr size_t NAME_MAX = 24;        /* CONTENT_VAR_NAME_MAX: a flag is named as a pack variable */
 constexpr int STOCK_TRIGGERS = 800;    /* docs/GAME.md 4.8 */
 constexpr size_t NEST_MAX = 8;
 
@@ -636,7 +636,10 @@ int content_call_find(const std::vector<CallEntry>& table, int pack, const CallU
 int content_call_intern(std::vector<CallEntry>* table, int pack, const CallUse& u) {
     const int id = content_call_find(*table, pack, u);
     if (id >= 0 || table->size() >= CALL_MAX) return id;
-    table->push_back({pack, u.kind, u.var, u.cmp, u.value});
+    int bit = -1;  /* a flag: the next bit, so bits follow the table's order */
+    if (u.kind == CallKind::Flag)
+        bit = (int)std::count_if(table->begin(), table->end(), [](const CallEntry& e) { return e.kind == CallKind::Flag; });
+    table->push_back({pack, u.kind, u.var, u.cmp, u.value, bit});
     return CALL_BAND + (int)table->size() - 1;
 }
 
