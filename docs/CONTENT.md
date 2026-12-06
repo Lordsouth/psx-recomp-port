@@ -1417,13 +1417,13 @@ end
 
 ### Building a screen: tools/mapmaker.py — built in Part 8 Phase C
 
-`tools/mapmaker.py` builds a screen's `screen.map` and `screen.tfs`, and a `map.toml` to start from, out of a layout
-file: a floor, props, doors, arrivals and the places map Digimon stand. It needs Python 3.11+ with numpy, Pillow and
+`tools/mapmaker.py` builds a screen's `screen.map` and `screen.tfs`, and a `map.toml` and `script.txt` to start from,
+out of a layout file: a floor, props, doors, arrivals and the places map Digimon stand. It needs Python 3.11+ with numpy, Pillow and
 OpenCV (`opencv-python`), and no image model.
 
 ```
-python tools/mapmaker.py build <layout.toml> <out folder> [--art <png>]   writes screen.map, screen.tfs, map.toml
-python tools/mapmaker.py check <layout.toml> [--art <png>]                the same checks, nothing written
+python tools/mapmaker.py build <layout.toml> <out folder> [--art <png>]   writes the folder's four files
+python tools/mapmaker.py check <layout.toml> [<folder>] [--art <png>]     the same checks, nothing written
 python tools/mapmaker.py guide <layout.toml> <out.png>                    the painter's guide, 768 x 640
 ```
 
@@ -1443,17 +1443,31 @@ python tools/mapmaker.py guide <layout.toml> <out.png>                    the pa
 - **The traces** are laid at random on the walkable floor from `[circuit]`'s seed. The same layout gives the same
   traces, and `build` and `guide` print the layout's trace id (`traces 9709e5b152a0a31d, numpy 2.4.4`): numpy's random
   stream may change between versions, so if your painting was made over another id, paint again over a new guide.
-- **map.toml.** `build` writes it only when the out folder has none, so your edits survive a rebuild. It has an
-  `[[arrival]]` per door and arrival in slot order (arrival n is warp slot n's spawn), an `[[exit]]` stub per door
-  leading to the stock village (set `to` and `arrival`), a `[save]` stub and a comment per spot. If the layout's doors
-  or arrivals change, `build` warns that the kept file's `[[arrival]]`s differ; fix them by hand. Add `script.txt`
-  yourself, with a `section talk <n>` for every spot's talk id (talking to a Digimon whose section is missing is not
-  safe).
-- **Refused, by name:** an unknown key; a door or arrival whose spawn, or the partner's spot behind it (200 back), is
-  not walkable floor, or that stands within 2 cells of a strip; a door none of whose strip cells is walkable floor;
-  a door whose strip some arrival cannot walk to (`door west: its strip is cut off from every arrival`); a spot off
-  the floor or within 600 of an arrival (it turns to face a tamer within 300, docs/GAME.md 3.7); slots that are not 0
-  to n - 1 once each; and art that fails the gates.
+- **The four files.** `build` writes `screen.map` and `screen.tfs` every time, and `map.toml` and `script.txt` only
+  when the out folder has none, so your edits survive a rebuild.
+  - `map.toml` has an `[[arrival]]` per door and arrival in slot order (arrival n is warp slot n's spawn), an
+    `[[exit]]` stub per door leading to the stock village (set `to` and `arrival`), a `[save]` stub and a comment per
+    spot. If the layout's doors or arrivals change, `build` warns that the kept file's `[[arrival]]`s differ; fix them
+    by hand.
+  - `script.txt` has an empty `section arrival` and an empty `section talk <n>` per spot, to fill in. Talking to a
+    Digimon whose section is missing runs no script and is not safe (docs/GAME.md 3.9), so `build`, and `check` given
+    the folder, warn of a spot whose talk id has no section in the kept file: ``WARN: .../script.txt has no
+    `section talk 5` for its spot``.
+- **Warned:** strip cells off the floor or the frame, or under a prop, which do not lead out (`WARN: door start: strip
+  cells [88, 10] are not walkable floor ...`).
+- **Refused, by name:**
+  - an unknown key, a value of the wrong type, a radius of 0, or x or z outside -4999 to 4999 (the collision grid);
+  - a door or arrival whose spawn, or the partner's spot behind it (200 back), is not walkable floor, or that stands
+    within 2 cells of a strip;
+  - a door none of whose strip cells is walkable floor;
+  - a door whose strip some arrival cannot walk to without crossing another door's strip, where the tamer would warp
+    out first (`door west: its strip is cut off from every arrival`);
+  - a spot off the floor or on an arrival's spawn or partner cell (near an arrival is fine: talking starts nothing by
+    nearness);
+  - spots of more than 4 species (`spot: the spots have 5 species: at most 4 share a screen`, the game's model slots,
+    docs/GAME.md 5.5);
+  - slots that are not 0 to n - 1 once each;
+  - art that fails the gates.
 
 The layout, `layout.toml` (format 1). Units are the world's: 100 is one collision cell, x runs east (right on screen)
 and z north (into the screen). A character stands wholly in view from about z -4000 at the bottom edge to z 1900 at

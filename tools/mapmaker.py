@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The public map builder: a pack screen's screen.map, screen.tfs and a skeleton map.toml from a layout file
-(docs/CONTENT.md, "Building a screen: tools/mapmaker.py", has the layout format and an example).
+"""The public map builder: a pack screen's screen.map, screen.tfs, and a skeleton map.toml and script.txt, from a layout
+file (docs/CONTENT.md, "Building a screen: tools/mapmaker.py", has the layout format and an example).
 
     python tools/mapmaker.py build <layout.toml> <out folder> [--art <png>]
-    python tools/mapmaker.py check <layout.toml> [--art <png>]
+    python tools/mapmaker.py check <layout.toml> [<folder>] [--art <png>]
     python tools/mapmaker.py guide <layout.toml> <out.png>
 
 The layout is a scene of boxes, cylinders and ellipsoids on a floor, seen through the Hidden Glade's camera, turned
@@ -15,7 +15,9 @@ ground where the scene has ground, and the traces showing. Geometry always comes
 collision is the scene's, a painted rock moves no wall, and nothing can be walked behind (no foreground sprites).
 
 Every build carries three palettes (day, and dusk and night tinted from it as the glade's), so `time_of_day = true`, the
-skeleton's, has its dusk and night colours (with false the game loads only the day palette, docs/GAME.md 3.5). A map.toml already in the out folder is kept (it is the modder's).
+skeleton's, has its dusk and night colours (with false the game loads only the day palette, docs/GAME.md 3.5).
+build writes four files; a map.toml or script.txt already in the out folder is kept (it is the modder's). build and
+check (given the folder) warn when its script.txt has no `section talk <n>` for a spot's talk id.
 """
 import argparse
 import os
@@ -43,7 +45,8 @@ FLOOR_RGB, VOID_RGB = (36, 72, 56), (14, 16, 18)                  # a circuit bo
 DUSK, NIGHT = (1.0, 0.78, 0.62), (0.42, 0.5, 0.78)                # gen_newmap.py's tints
 DENSITY = (4, 40)                     # bundles of traces; the glade has 14, the factory's screens 30
 TALK = (5, 12)                        # `section talk <5-12>` (content_mapscript.cpp)
-SPOT_RANGE = 300                      # a spot turns to face a tamer this near (trackingRange); arrivals stay 300 further
+SPOT_RANGE = 300                      # a spot turns to face a tamer this near (trackingRange)
+XZ = 4999                             # world x and z with a collision cell: tile_of gives 0-99 within +-4999
 SAVE_STUB = ('host = "stock:map/MAYO03"', "exit = 0", "spawn = { x = 1350, y = 0, z = 2350, facing = 0 }")
 NAME = re.compile(r"[a-z0-9_]+")
 KEYS = dict(top={"format", "name", "camera", "ground", "prop", "door", "arrival", "spot", "circuit"},
@@ -74,10 +77,23 @@ def _int(v, where, lo, hi):
     return v
 
 
-def _nums(v, n, where):
+def _num(v, where):
+    need(isinstance(v, (int, float)) and not isinstance(v, bool), "%s: %r is not a number" % (where, v))
+    return float(v)
+
+
+def _nums(v, n, where, positive=()):
+    """n numbers; those at the indexes in `positive` must be over 0 (radii)."""
     need(isinstance(v, list) and len(v) == n and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v),
          "%s: expected %d numbers" % (where, n))
+    need(all(v[i] > 0 for i in positive), "%s: a radius or half size must be over 0" % where)
     return [float(x) for x in v]
+
+
+def _list(doc, key, where):
+    v = doc.get(key, [])
+    need(isinstance(v, list), "%s: expected a list" % where)
+    return v
 
 
 def load(path):
@@ -95,29 +111,30 @@ def load(path):
     need(doc.get("camera", "glade") == "glade", "camera: %r: the only camera is \"glade\"" % doc.get("camera"))
     ground = doc.get("ground", {})
     _keys(ground, "ground", "ground")
-    rects = [_nums(r, 4, "ground.rects[%d]" % i) for i, r in enumerate(ground.get("rects", []))]
-    ells = [_nums(e, 4, "ground.ellipses[%d]" % i) for i, e in enumerate(ground.get("ellipses", []))]
+    rects = [_nums(r, 4, "ground.rects[%d]" % i) for i, r in enumerate(_list(ground, "rects", "ground.rects"))]
+    ells = [_nums(e, 4, "ground.ellipses[%d]" % i, (2, 3))
+            for i, e in enumerate(_list(ground, "ellipses", "ground.ellipses"))]
     need(rects or ells, "ground: needs rects or ellipses, the floor's shape")
     prims = []
-    for i, p in enumerate(doc.get("prop", [])):
+    for i, p in enumerate(_list(doc, "prop", "prop")):
         w = "prop[%d]" % i
         _keys(p, "prop", w)
         need(p.get("material") in MATERIALS, "%s.material: %r: one of %s" % (w, p.get("material"), ", ".join(MATERIALS)))
-        y0, y1 = float(p.get("y0", 0)), float(p.get("y1", 0))
+        y0, y1 = _num(p.get("y0", 0), w + ".y0"), _num(p.get("y1", 0), w + ".y1")
         need(y1 > y0 >= 0, "%s: y1 (the top, above the floor) must be over y0 (the base, default 0)" % w)
         x, z = _nums(p.get("c"), 2, w + ".c")
         prim = dict(mat=p["material"], tone=0.5, group=p["material"])
         if p.get("kind") == "cyl":
-            need(isinstance(p.get("r"), (int, float)) and p["r"] > 0, "%s.r: a cylinder's radius" % w)
+            need(_num(p.get("r"), w + ".r") > 0, "%s.r: a cylinder's radius must be over 0" % w)
             prim.update(kind="cyl", c=(x, z), r=float(p["r"]), y0=-y1, y1=-y0)
         elif p.get("kind") in ("box", "ell"):
-            rx, rz = _nums(p.get("r"), 2, w + ".r")
+            rx, rz = _nums(p.get("r"), 2, w + ".r", (0, 1))
             prim.update(kind=p["kind"], c=(x, -(y0 + y1) / 2, z), r=(rx, (y1 - y0) / 2, rz))
         else:
             raise MapError("%s.kind: %r: one of box, cyl, ell" % (w, p.get("kind")))
         prims.append(prim)
     spawns = []                                       # (slot, name, x, z, facing, strip or None), doors and arrivals
-    for i, d in enumerate(doc.get("door", [])):
+    for i, d in enumerate(_list(doc, "door", "door")):
         w = "door[%d]" % i
         _keys(d, "door", w)
         _keys(d.get("spawn"), "spawn", w + ".spawn")
@@ -127,13 +144,13 @@ def load(path):
              "%s.strip: a list of [row, column] cells, each 0-99" % w)
         sp = d["spawn"]
         spawns.append((_int(d.get("slot"), w + ".slot", 0, 9), d.get("name", "door%s" % d.get("slot")),
-                       _int(sp.get("x"), w + ".spawn.x", -5000, 5000), _int(sp.get("z"), w + ".spawn.z", -5000, 5000),
+                       _int(sp.get("x"), w + ".spawn.x", -XZ, XZ), _int(sp.get("z"), w + ".spawn.z", -XZ, XZ),
                        _int(sp.get("facing"), w + ".spawn.facing", 0, 4095), {tuple(c) for c in cells}))
-    for i, a in enumerate(doc.get("arrival", [])):
+    for i, a in enumerate(_list(doc, "arrival", "arrival")):
         w = "arrival[%d]" % i
         _keys(a, "arrival", w)
-        spawns.append((_int(a.get("slot"), w + ".slot", 0, 9), a.get("name"), _int(a.get("x"), w + ".x", -5000, 5000),
-                       _int(a.get("z"), w + ".z", -5000, 5000), _int(a.get("facing"), w + ".facing", 0, 4095), None))
+        spawns.append((_int(a.get("slot"), w + ".slot", 0, 9), a.get("name"), _int(a.get("x"), w + ".x", -XZ, XZ),
+                       _int(a.get("z"), w + ".z", -XZ, XZ), _int(a.get("facing"), w + ".facing", 0, 4095), None))
     need(any(s[5] for s in spawns), "door: a screen needs at least one [[door]], its way out")
     spawns.sort()
     need([s[0] for s in spawns] == list(range(len(spawns))),
@@ -146,17 +163,21 @@ def load(path):
     need(len(strips) == len(set(strips)), "door: two doors' strips share a cell")
     digimon = stock_names.keys("STOCK_DIGIMON")
     spots = []
-    need(len(doc.get("spot", [])) <= 8, "spot: at most 8 (the map-Digimon records)")
-    for i, s in enumerate(doc.get("spot", [])):
+    listed = _list(doc, "spot", "spot")
+    need(len(listed) <= 8, "spot: at most 8 (the map-Digimon records)")
+    for i, s in enumerate(listed):
         w = "spot[%d]" % i
         _keys(s, "spot", w)
         key = s.get("digimon")
         need(isinstance(key, str) and key.startswith("stock:digimon/") and key[14:] in digimon,
              "%s.digimon: %r: a stock Digimon key (a pack Digimon stands there by [[character]] in map.toml)" % (w, key))
-        spots.append((_int(s.get("x"), w + ".x", -5000, 5000), _int(s.get("z"), w + ".z", -5000, 5000),
+        spots.append((_int(s.get("x"), w + ".x", -XZ, XZ), _int(s.get("z"), w + ".z", -XZ, XZ),
                       _int(s.get("facing"), w + ".facing", 0, 4095), _int(s.get("talk"), w + ".talk", *TALK),
                       digimon.index(key[14:])))
     need(len({s[3] for s in spots}) == len(spots), "spot: a talk id used twice")
+    species = {s[4] for s in spots}
+    need(len(species) <= 4, "spot: the spots have %d species: at most 4 share a screen (the game's model slots, "
+         "docs/GAME.md 5.5)" % len(species))
     circuit = doc.get("circuit", {})
     _keys(circuit, "circuit", "circuit")
     return dict(name=name, rects=rects, ells=ells, prims=prims, spawns=spawns, spots=spots,
@@ -211,18 +232,22 @@ def screen(lay):
 
 
 # ---- the checks ----------------------------------------------------------------
-def cell(x, z):
+def cell(x, z, what="a point"):
+    """The collision cell (row, col) of world (x, z), refused off the 100 x 100 grid."""
     tx, tz = E.tile_of(x, z)
+    need(0 <= tz < 100 and 0 <= tx < 100, "%s (%d, %d) is off the collision grid (x and z within -%d to %d)"
+         % (what, x, z, XZ, XZ))
     return tz, tx
 
 
-def reach(grid, start):
-    """Cells reachable from `start` (row, col) over walkable cells, 4-connected (gen_factory.reach)."""
-    seen, todo = {start}, deque([start])
+def reach(grid, start, blocked=()):
+    """Cells reachable from `start` (row, col) over walkable cells, 4-connected, not entering `blocked`
+    (gen_factory.reach)."""
+    seen, todo, blocked = {start}, deque([start]), set(blocked)
     while todo:
         r, c = todo.popleft()
         for n in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
-            if 0 <= n[0] < 100 and 0 <= n[1] < 100 and n not in seen and grid[n] != 0x80:
+            if 0 <= n[0] < 100 and 0 <= n[1] < 100 and n not in seen and n not in blocked and grid[n] != 0x80:
                 seen.add(n)
                 todo.append(n)
     return seen
@@ -236,49 +261,72 @@ def partner_at(x, z, rot):
 
 
 def check_grid(lay, grid):
-    """gen_factory.check_screen's rules for a layout: every spawn and the partner beside it on floor, 2 cells off every
-    strip; every door keeps strip cells, reachable from every arrival; every spot on floor, out of its range of every
-    arrival (docs/GAME.md 3.7)."""
+    """gen_factory.check_screen's rules for a layout: every spawn and the partner behind it on floor, 2 cells off every
+    strip; every door keeps strip cells, each reachable from every arrival without crossing another door's strip (the
+    tamer would warp out there); every spot on floor and off the spawn and partner cells. Returns warnings: strip cells
+    lost off the floor or under a prop."""
+    held = set()                                      # spawn and partner cells
     for slot, name, x, z, rot, _ in lay["spawns"]:
-        r, c = cell(x, z)
+        r, c = cell(x, z, "arrival %s: its spawn" % name)
         need(grid[r, c] == 0, "arrival %s: its spawn (%d, %d), cell [%d, %d], is not walkable floor" % (name, x, z, r, c))
         px, pz = partner_at(x, z, rot)
-        need(grid[cell(px, pz)] == 0, "arrival %s: the partner's spot (%d, %d) behind its spawn is not walkable floor"
+        pc = cell(px, pz, "arrival %s: the partner's spot behind its spawn" % name)
+        need(grid[pc] == 0, "arrival %s: the partner's spot (%d, %d) behind its spawn is not walkable floor"
              % (name, px, pz))
+        held |= {(r, c), pc}
         near = grid[max(r - 2, 0):r + 3, max(c - 2, 0):c + 3]
         need(not ((near >= 110) & (near < 120)).any(), "arrival %s: its spawn must stay 2 cells off every door's strip"
              % name)
-    seen = {s[1]: reach(grid, cell(s[2], s[3])) for s in lay["spawns"]}
+    warns = []
+    strips = (grid >= 110) & (grid < 120)
     for slot, name, _, _, _, cells in lay["spawns"]:
         if not cells:
             continue
         live = set(zip(*np.nonzero(grid == 110 + slot)))
         need(live, "door %s: none of its strip cells is walkable floor (outside the floor or the frame, or under a prop)"
              % name)
-        cut = [a for a, s in seen.items() if not live & s]
-        need(len(cut) < len(seen), "door %s: its strip is cut off from every arrival" % name)
-        need(not cut, "door %s: its strip cannot be reached from arrival %s" % (name, ", ".join(cut)))
+        lost = sorted(cells - live)
+        if lost:
+            warns.append("door %s: strip cells %s are not walkable floor (outside the floor or the frame, or under a "
+                         "prop) and do not lead out" % (name, ", ".join("[%d, %d]" % rc for rc in lost)))
+        others = set(zip(*np.nonzero(strips & (grid != 110 + slot))))
+        cut = [s[1] for s in lay["spawns"] if not live & reach(grid, cell(s[2], s[3]), others)]
+        need(len(cut) < len(lay["spawns"]), "door %s: its strip is cut off from every arrival" % name)
+        need(not cut, "door %s: its strip cannot be reached from arrival %s without crossing another door's strip"
+             % (name, ", ".join(cut)))
     for i, (x, z, _, _, _) in enumerate(lay["spots"]):
-        need(grid[cell(x, z)] == 0, "spot[%d]: (%d, %d) is not walkable floor" % (i, x, z))
-        for slot, name, sx, sz, _, _ in lay["spawns"]:
-            need(np.hypot(x - sx, z - sz) > SPOT_RANGE + 300, "spot[%d]: within %d of arrival %s"
-                 % (i, SPOT_RANGE + 300, name))
+        rc = cell(x, z, "spot[%d]" % i)
+        need(grid[rc] == 0, "spot[%d]: (%d, %d) is not walkable floor" % (i, x, z))
+        need(rc not in held, "spot[%d]: (%d, %d) stands on an arrival's spawn or partner cell" % (i, x, z))
+    return warns
+
+
+def gate_check(name, g):
+    """newmap_circuit.check_gates' rules and messages, compared here so `python -O` (which drops asserts) still
+    refuses (written as `not >=`, so a NaN, no trace pixels, fails too)."""
+    need(g["iou"] >= C.MIN_GROUND_IOU, "%s does not match the scene (ground IoU %.3f < %.2f): repaint it"
+         % (name, g["iou"], C.MIN_GROUND_IOU))
+    need(g["share"] >= C.MIN_TRACE, "%s washed out the circuitry (%.1f%% of the floor's trace pixels read as trace, "
+         "under %d%%): repaint it" % (name, 100 * g["share"], 100 * C.MIN_TRACE))
+    need(g["lit"] >= C.MIN_LIT, "%s washed out the circuitry (%.1f%% of the floor's trace pixels read as trace "
+         "standing %d over the paving, under %d%%): repaint it" % (name, 100 * g["lit"], C.TRACE_LIFT, 100 * C.MIN_LIT))
 
 
 # ---- building --------------------------------------------------------------------
 def scene(path):
-    """(layout, screen, collision grid, traces): the geometry, from the layout alone, checked."""
+    """(layout, screen, collision grid, traces, warnings): the geometry, from the layout alone, checked."""
     lay = load(path)
     scr = screen(lay)
     grid, _ = E.collision(scr, lay["prims"])          # nothing walked behind: no sprites
-    check_grid(lay, grid)
+    warns = check_grid(lay, grid)
     traces = C.lay(grid == 0, seed=lay["seed"], count=lay["density"])
-    return lay, scr, grid, traces
+    return lay, scr, grid, traces, warns
 
 
 def build(path, art=None):
-    """The screen of the layout at `path`: {map, tfs, toml, gates, sha}; art: a painting over `guide`'s output."""
-    lay, scr, grid, traces = scene(path)
+    """The screen of the layout at `path`: {map, tfs, toml, script, gates, sha, warns, talks}; art: a painting over
+    `guide`'s output."""
+    lay, scr, grid, traces, warns = scene(path)
     prims = lay["prims"]
     if art is None:
         rgb = E.guide(scr, prims + traces)
@@ -294,13 +342,11 @@ def build(path, art=None):
     idx, day = E.quantise(rgb, E.labels(C.gate_screen(scr), prims + traces))   # palette colours for the traces too
     shown = np.stack([(day & 31) << 3, ((day >> 5) & 31) << 3, ((day >> 10) & 31) << 3], -1)[idx].astype(np.float32)
     gates = C.gates(scr, prims, traces, shown)        # judged on what the game shows, the quantised day image
-    try:
-        C.check_gates(art or "the procedural art", gates)
-    except AssertionError as e:
-        raise MapError(str(e))
+    gate_check(art or "the procedural art", gates)
     cluts = [day, E.tint(day, DUSK), E.tint(day, NIGHT)]
-    return dict(map=E.build_map(scr, grid), tfs=E.build_tfs(scr, idx, cluts), toml=skeleton(lay, path), gates=gates,
-                sha=C.layout_sha(traces))
+    return dict(map=E.build_map(scr, grid), tfs=E.build_tfs(scr, idx, cluts), toml=skeleton(lay, path),
+                script=script_stub(lay, path), gates=gates, sha=C.layout_sha(traces), warns=warns,
+                talks=[s[3] for s in lay["spots"]])
 
 
 def skeleton(lay, path):
@@ -327,6 +373,25 @@ def skeleton(lay, path):
     return "\n".join(out)
 
 
+def script_stub(lay, path):
+    """script.txt to start from: the arrival and an empty talk section per spot (a record whose section is missing is a
+    NULL script pointer, docs/GAME.md 3.9)."""
+    digimon = stock_names.keys("STOCK_DIGIMON")
+    out = ["# Written by tools/mapmaker.py from %s; it is yours to fill in (a rebuild never overwrites it). The map"
+           % os.path.basename(path),
+           "# script language is in docs/CONTENT.md, \"Map scripts\". Each spot's Digimon runs its talk section.",
+           "section arrival", "end", ""]
+    for i, (_, _, _, talk, species) in enumerate(lay["spots"]):
+        out += ["# record %d: stock:digimon/%s" % (i, digimon[species]), "section talk %d" % talk, "end", ""]
+    return "\n".join(out)
+
+
+def missing_talks(text, talks):
+    """The talk ids of `talks` that script text `text` has no `section talk <n>` for."""
+    have = {int(n) for n in re.findall(r"(?m)^[ \t]*section[ \t]+talk[ \t]+(\d+)[ \t]*(?:#.*)?$", text)}
+    return [t for t in talks if t not in have]
+
+
 def arrivals_of(text):
     try:
         return [(a.get("name"), a.get("x"), a.get("z"), a.get("facing")) for a in tomllib.loads(text).get("arrival", [])]
@@ -338,27 +403,38 @@ def arrivals_of(text):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    b = sub.add_parser("build", help="write screen.map, screen.tfs and (if absent) map.toml")
+    b = sub.add_parser("build", help="write screen.map, screen.tfs and (if absent) map.toml and script.txt")
     b.add_argument("layout")
     b.add_argument("out")
     b.add_argument("--art")
-    c = sub.add_parser("check", help="build in memory and report")
+    c = sub.add_parser("check", help="build in memory and report; with a folder, check its script.txt too")
     c.add_argument("layout")
+    c.add_argument("out", nargs="?")
     c.add_argument("--art")
     g = sub.add_parser("guide", help="the painter's guide: the scene and its traces, 768 x 640")
     g.add_argument("layout")
     g.add_argument("png")
     a = ap.parse_args(argv)
+    warn = lambda msg: print("mapmaker: WARN: %s" % msg)
     try:
         if a.cmd == "guide":
-            lay, scr, _, traces = scene(a.layout)
+            lay, scr, _, traces, warns = scene(a.layout)
+            for w in warns:
+                warn(w)
             Image.fromarray(E.guide(scr, lay["prims"] + traces, frame=scr.paint).astype(np.uint8)).save(a.png)
             print("mapmaker: wrote %s (traces %s, numpy %s)" % (a.png, C.layout_sha(traces), np.__version__))
             return 0
         got = build(a.layout, a.art)
+        for w in got["warns"]:
+            warn(w)
         g = got["gates"]
         print("mapmaker: %s passes: ground IoU %.3f, trace %.1f%%, lit %.1f%% (traces %s, numpy %s)"
               % (a.art or "the procedural art", g["iou"], 100 * g["share"], 100 * g["lit"], got["sha"], np.__version__))
+        script = os.path.join(a.out, "script.txt") if a.out else None
+        if script and os.path.exists(script):
+            with open(script, encoding="utf-8", errors="replace") as fh:
+                for t in missing_talks(fh.read(), got["talks"]):
+                    warn("%s has no `section talk %d` for its spot (talking to it would run no script)" % (script, t))
         if a.cmd == "build":
             os.makedirs(a.out, exist_ok=True)
             for name in ("screen.map", "screen.tfs"):
@@ -370,11 +446,15 @@ def main(argv=None):
                     kept = arrivals_of(fh.read())
                 print("mapmaker: kept %s" % toml)
                 if kept != arrivals_of(got["toml"]):
-                    print("mapmaker: WARN: its [[arrival]]s are not the layout's doors and arrivals by slot: %s"
-                          % arrivals_of(got["toml"]))
+                    warn("its [[arrival]]s are not the layout's doors and arrivals by slot: %s" % arrivals_of(got["toml"]))
             else:
                 with open(toml, "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(got["toml"])
+            if os.path.exists(script):
+                print("mapmaker: kept %s" % script)
+            else:
+                with open(script, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(got["script"])
             print("mapmaker: wrote %s" % a.out)
         return 0
     except MapError as e:

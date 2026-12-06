@@ -117,7 +117,8 @@ Script statements (Part 8 Phase C; the glade off), screen dw.test:map/ops on AFA
 
 The public map tool (Part 8 Phase C; the glade off):
   mapmaker        dw.test's screen maps/made built at test time by tools/mapmaker.py from its test layout
-                  (tools/testdata/mapmaker/layout.toml, procedural art), its skeleton map.toml given maps/screen's door
+                  (tools/testdata/mapmaker/layout.toml, procedural art, the tool's script.txt stub as written), its
+                  skeleton map.toml given maps/screen's door
                   and its door start's exit back to MAYO03 exit 4: walking in through the door lands at the layout's
                   slot 0 spawn, the served MAP's collision and the resident TFS are the built files', and walking south
                   onto the door's strip leads back to MAYO03 at the door's back position. The spot stands as record 0.
@@ -2614,7 +2615,7 @@ MAPMAKER_LAYOUT = os.path.join(HERE, "testdata", "mapmaker", "layout.toml")
 def mapmaker_pack(tmp):
     """packs/dw.test with none of its screens, and maps/made built by tools/mapmaker.py from its test layout: the
     skeleton map.toml given maps/screen's door (MAYO03 slot 4, to `start`) and door start's exit stub pointed at
-    MAYO03's exit 4, and a script.txt with the spot's talk section."""
+    MAYO03's exit 4; its script.txt is the tool's stub (the spot's talk section), as written."""
     import mapmaker
     dest = os.path.join(tmp, "dw.test")
     shutil.copytree(TEST_PACK, dest, ignore=maps_only())
@@ -2627,8 +2628,8 @@ def mapmaker_pack(tmp):
     toml = toml.replace(stub, stub.replace('"0"', '"4"')) + "\n" + good[good.index("# A door added"):good.index("# A card")]
     with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(toml)
-    with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
-        fh.write("section arrival\nend\n\nsection talk 5\nend\n")
+    script = open(os.path.join(d, "script.txt"), encoding="utf-8").read()    # the tool's stub, served as written
+    assert "section talk 5\nend\n" in script, "the stub script.txt has the spot's talk section"
     return dest
 
 
