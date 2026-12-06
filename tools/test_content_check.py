@@ -3869,6 +3869,120 @@ class MapChests(unittest.TestCase):
         b = bytes.fromhex(out[0])
         first = struct.unpack_from("<H", b)[0]
         self.assertEqual((b[first], b[first + 12]), (0x75, 0x75))                  # two chests open the arrival
+        self.assertEqual((b[first + 24], b[first + 36], b[first + 42]), (0x19, 0x74, 0x74))  # then the pickups: once, not
+
+
+class MapPickups(unittest.TestCase):
+    """Pickups by key (docs/CONTENT.md, "Chests and pickups"): [[pickup]] in map.toml, each a SPAWN_ITEM (74 item cx cy,
+    cells by the inverse of spawnItem's placement, docs/GAME.md 4.6) in the arrival after the chests: under `if not
+    flag` when `once` (the default; its flag `<folder>_<name>` when none is named), and under STORE_RANDOM into pstat 90
+    and an IF pstat 90 <= chance - 1 when chance < 100. MapChests' packs: tiny_map, all floor."""
+    BAND = 0x8000
+    SCRIPT = MapChests.SCRIPT
+    packs, compiled, refused, plain = MapChests.packs, MapChests.compiled, MapChests.refused, MapChests.plain
+    chest, at, screen, stock_id = (staticmethod(MapChests.chest), staticmethod(MapChests.at),
+                                   staticmethod(MapChests.screen), staticmethod(MapChests.stock_id))
+
+    @staticmethod
+    def pickup(name, item, x, z, **extra):
+        return ('\n[[pickup]]\nname = "%s"\nitem = "%s"\nx = %d\nz = %d\n' % (name, item, x, z)
+                + "".join("%s = %s\n" % (k, json.dumps(v)) for k, v in extra.items()))
+
+    @staticmethod
+    def arrival(b):
+        """The arrival's offset in a compiled script, from its section table."""
+        p = 2
+        while struct.unpack_from("<H", b, p)[0] != 0xFE:
+            p += 4
+        return struct.unpack_from("<H", b, p + 2)[0]
+
+    def test_pickup_cells(self):
+        meat = self.stock_id("Meat")
+        op = bytes([0x74, meat, 0x25, 0x00, 0x2E, 0x00])                           # cells 37, 46
+        for x, z in ((-1250, 350), (-1151, 449)):                                 # anywhere in the cell's 100 x 100
+            b = self.compiled(self.pickup("p", "stock:item/meat", x, z, once=False))
+            first = struct.unpack_from("<H", b)[0]
+            self.assertEqual(b[first:first + 6], op, (x, z))
+            self.assertEqual(b[first + 6:], self.plain(self.SCRIPT)[first:])
+        b = self.compiled(self.pickup("p", "stock:item/meat", -1251, 349, once=False))   # past it: cells 36, 47
+        self.assertEqual(b[8:14], bytes([0x74, meat, 0x24, 0x00, 0x2F, 0x00]))
+
+    def test_once_wraps_in_flag(self):
+        """After the chests, in an arrival that is not the first section: the IF on the pickup's flag (clear, else
+        jump) jumps past the op, to an offset from the script's start."""
+        meat = self.stock_id("Meat")
+        script = 'section talk 5\nsay "A"\nend\nsection arrival\nsay "Hi"\nend\n'
+        spawns = self.chest("box", "stock:item/meat", *self.at(50, 50), 0, "c1") + self.pickup("p", "stock:item/meat",
+                                                                                                *self.at(60, 60))
+        b = self.compiled(spawns, script)
+        arr = self.arrival(b)
+        self.assertEqual(b[arr], 0x75)
+        chest_flag = struct.unpack_from("<H", b, arr + 10)[0]
+        at = arr + 12
+        flag = struct.unpack_from("<H", b, at + 4)[0]
+        self.assertEqual(b[at:at + 18], bytes([0x19, 0, 0x01, 0]) + struct.pack("<H", flag) + bytes([0x18, 0])
+                         + struct.pack("<H", at + 18) + bytes([0x19, 0, 0x74, meat, 60, 0, 60, 0]))
+        self.assertTrue(flag >= self.BAND and flag != chest_flag, (flag, chest_flag))
+        plain = self.plain(script)
+        self.assertEqual(b[at + 18:], plain[self.arrival(plain):])
+        if not os.path.isfile(CHECK_TEST):
+            raise AssertionError("%s is not built" % CHECK_TEST)
+        with tempfile.TemporaryDirectory() as tmp:  # the chest's flag, then the pickup's default <folder>_<name>
+            code, out, err = run(CHECK_TEST, "flag-bits", self.packs(tmp, spawns, script))
+        self.assertEqual((code, out), (0, ["x c1 0", "x c_p 1"]), err)
+
+    def test_chance(self):
+        meat = self.stock_id("Meat")
+        b = self.compiled(self.pickup("p", "stock:item/meat", -1250, 350, once=False, chance=40))
+        first = struct.unpack_from("<H", b)[0]
+        self.assertEqual(b[first:first + 22], bytes([0x24, 0, 0x5A, 0x63, 0x19, 0, 0x0B, 0, 0x5A, 39, 0x18, 0])
+                         + struct.pack("<H", first + 22) + bytes([0x19, 0, 0x74, meat, 0x25, 0, 0x2E, 0]))
+
+    def test_limits(self):
+        meat = "stock:item/meat"
+        nine = "".join(self.pickup("p%d" % i, meat, *self.at(10 + 9 * i, 20)) for i in range(9))
+        self.assertEqual(self.refused(nine), ["x/maps/c/map.toml:pickup: at most 8 entries (has 9)"])
+        W = "x/maps/c/map.toml:pickup[0]"
+        cases = [
+            ("chance with once", self.pickup("p", meat, *self.at(60, 60), chance=40), None,
+             W + ".chance: only with once = false: a once pickup stands until it is picked up"),
+            ("chance 0", self.pickup("p", meat, *self.at(60, 60), once=False, chance=0), None,
+             W + ".chance: 0 is out of range 1..100"),
+            ("flag without once", self.pickup("p", meat, *self.at(60, 60), once=False, flag="f"), None,
+             W + ".flag: only with once = true: a pickup with once = false sets no flag"),
+            ("a wall cell", self.pickup("p", meat, *self.at(60, 60)), self.screen({(60, 60): 0x80}),
+             W + ": its cell [60, 60] is not floor (collision 128)"),
+            ("a chest's walls", self.chest("box", meat, *self.at(50, 50)) + self.pickup("p", meat, *self.at(49, 49)),
+             None, "x/maps/c/map.toml:chest[0]: its walls cover pickup[0]'s place (cell [49, 49])"),
+            ("the same cell", self.pickup("p", meat, *self.at(60, 60)) + self.pickup("q", meat, 1100, -1000), None,
+             "x/maps/c/map.toml:pickup[1]: its cell [60, 60] is also pickup[0]'s"),
+            ("a chest's flag", self.chest("p", meat, *self.at(50, 50)) + self.pickup("p", meat, *self.at(60, 60)), None,
+             W + ".flag: flag 'c_p' is also chest[0]'s"),
+            ("an unknown item", self.pickup("p", "x:item/nope", *self.at(60, 60), once=False), None,  # said once
+             W + ".item: unknown key 'x:item/nope'"),
+        ]
+        for label, spawns, map_bytes, want in cases:
+            self.assertEqual(self.refused(spawns, map_bytes=map_bytes), [want], label)
+        with tempfile.TemporaryDirectory() as tmp:  # clear floor loads
+            code, out, err = run(CHECK, "check", self.packs(tmp, self.pickup("p", meat, *self.at(60, 60))
+                                                            + self.pickup("q", meat, *self.at(61, 60), once=False,
+                                                                          chance=5)))
+        self.assertEqual((code, out), (0, []), err)
+
+    def test_picked_up_binds_nothing(self):
+        """At serve time (script-unbound --packs): a once pickup whose flag is set compiles to nothing and its item is
+        never asked for; with the flag clear an unbound item is not placed, said with the pickup's name."""
+        if not os.path.isfile(CHECK_TEST):
+            raise AssertionError("%s is not built" % CHECK_TEST)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.packs(tmp, self.pickup("p", "stock:item/meat", *self.at(60, 60)))
+            folder = os.path.join(root, "x", "maps", "c")
+            for extra in (["set:c_p"], []):
+                code, out, err = run(CHECK_TEST, "script-unbound", folder, "--packs", root, "stock:item/meat", *extra)
+                self.assertEqual(code, 0, out + [err])
+                self.assertEqual(bytes.fromhex(out[0]), self.plain(self.SCRIPT), extra)
+                self.assertEqual(out[1:], [] if extra else ["skip map.toml: pickup p: stock:item/meat has no value now, "
+                                                            "so this pickup is not placed"])
 
 
 class MapCast(unittest.TestCase):

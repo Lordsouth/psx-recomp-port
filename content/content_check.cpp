@@ -654,7 +654,7 @@ int main(int argc, char** argv) {
     /* script-unbound <folder> [--packs <dir>] <key>...: `script` with each named key answering MAP_KEY_UNBOUND, as the
      * game's resolver does for a known key with no value now; the statements compiled to nothing follow as "skip <why>"
      * lines. A `<name>=<script id>` argument is a [[character]] standing, a bare `<name>` one not standing
-     * (MAP_KEY_UNBOUND). With --packs, the folder's map entry there gives its chests and its pack's call table, and a
+     * (MAP_KEY_UNBOUND). With --packs, the folder's map entry there gives its spawns and its pack's call table, and a
      * `set:<flag>` argument is that pack flag set now. */
     if (argc >= 4 && std::string(argv[1]) == "script-unbound") {
         StockCatalog stock;
@@ -697,9 +697,10 @@ int main(int argc, char** argv) {
             return -1;
         };
         const std::vector<MapChest> chests = own ? content_map_chests(*own) : std::vector<MapChest>{};
+        const std::vector<MapPickup> pickups = own ? content_map_pickups(*own) : std::vector<MapPickup>{};
         MapScriptOut out;
         std::string err;
-        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err, MapSpawns{&chests, nullptr, nullptr}))
+        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err, MapSpawns{&chests, &pickups, nullptr}))
             return std::printf("%s\n", err.c_str()), 1;
         for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
         std::printf("\n");
@@ -783,9 +784,10 @@ int main(int argc, char** argv) {
         std::vector<CallEntry> calls = reg.calls;
         keys.call = [&](const CallUse& u) { return content_call_intern(&calls, pack, u); };
         const std::vector<MapChest> chests = own ? content_map_chests(*own) : std::vector<MapChest>{};
+        const std::vector<MapPickup> pickups = own ? content_map_pickups(*own) : std::vector<MapPickup>{};
         MapScriptOut out;
         std::string err;
-        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err, MapSpawns{&chests, nullptr, nullptr}))
+        if (!content_mapscript_compile(text, "script.txt", keys, &out, &err, MapSpawns{&chests, &pickups, nullptr}))
             return std::printf("%s\n", err.c_str()), 1;
         for (size_t i = 0; i < out.bytes.size(); ++i) std::printf(i ? " %02x" : "%02x", out.bytes[i]);
         std::printf("\n");

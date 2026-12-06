@@ -2,6 +2,7 @@
 #include "content_items.h"
 #include "content_effects.h"
 #include "content_icons.h"
+#include "content_maps.h"
 #include "content_saves.h"
 #include "content_slots.h"
 #include "content_text.h"
@@ -33,6 +34,8 @@
 /* shopFillBuyItemList (src/main/script_common.c:695) and shopFillMeritItemList (src/shop/script_menu.c:1479) */
 #define FN_SHOP_BUY_FILL 0x800FA834u
 #define FN_SHOP_MERIT_FILL 0x801072C4u
+/* pickupItem (src/main/item.c:2639), tamerTickPickupItem's take of a field item once its room test passed */
+#define FN_PICKUP_ITEM 0x800C5490u
 
 /* dw_content.cpp: a Digimon key's byte value now (its stock id, or its bound slot; -1), a pack Digimon key bound (-1
  * with why), the key species v has now, and a pack Digimon's name and level from the registry (no bind). */
@@ -581,6 +584,20 @@ int ov_shop_merit(struct CPUState* cpu) {
     if (g_ready && !g_entries.empty() && pack_rows(ITEM_MENU_RIGHT, "")) cpu->gpr[2] = 1;
     return 1;
 }
+
+/* pickupItem(index) (src/main/item.c:2639-2650): giveItem(type, 1) and, given, deleteDroppedItem. The slot is read
+ * first (the original empties it), then the original runs; an item given (v0 != 0) may be a pack screen's once pickup,
+ * whose flag content_map_picked_up sets. Stock keeps no flag for a field item (docs/GAME.md 4.6). */
+int ov_pickup_item(struct CPUState* cpu) {
+    const int16_t i = (int16_t)cpu->gpr[4];
+    const uint32_t at = DROPPED_ITEMS + 16 * (uint32_t)i;
+    const bool slot = i >= 0 && i < 11;
+    const uint8_t v = slot ? psx_mod_read_byte(at + 8) : 0xFF;
+    const int16_t cx = slot ? (int16_t)psx_mod_read_half(at + 12) : -1, cy = slot ? (int16_t)psx_mod_read_half(at + 14) : -1;
+    func_override_call_original(cpu);
+    if (cpu->gpr[2] != 0 && v != 0xFF) content_map_picked_up(v, cx, cy);
+    return 1;
+}
 }  // namespace
 
 std::string content_shop_key(uint16_t row, int pstat24) {
@@ -952,6 +969,9 @@ PSX_MOD_CONSTRUCTOR(content_items_register) {
     static const uint32_t g_merit[] = {0x8F859440u, 0x3C018014u, 0x9026D4CEu, 0x8CA40000u};
     psx_mod_register_function_override("dw.content:shop_buy", FN_SHOP_BUY_FILL, ov_shop_buy, g_buy, 4, FO_CREDIT_SELF);
     psx_mod_register_function_override("dw.content:shop_merit", FN_SHOP_MERIT_FILL, ov_shop_merit, g_merit, 4,
+                                       FO_CREDIT_SELF);
+    static const uint32_t g_pickup[] = {0x27BDFFE8u, 0x00804821u, 0x3C028014u, 0xAFBF0014u};
+    psx_mod_register_function_override("dw.content:pickup_item", FN_PICKUP_ITEM, ov_pickup_item, g_pickup, 4,
                                        FO_CREDIT_SELF);
     static const uint32_t g_icon[] = {0x27BDFFD8u, 0xAFBF0020u, 0xAFB1001Cu, 0xAFB00018u};
     static const uint32_t g_draw_ot[] = {0x27BDFFE8u, 0xAFBF0010u, 0x8C840010u, 0x0C0252B3u};

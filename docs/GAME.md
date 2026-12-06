@@ -667,6 +667,26 @@ off) and 8867 (rebuilt)]. A full bag gave take state 1, the chest closed again w
 was; with a slot free the same chest gave one; an open chest's take state was 2 and gave nothing; chests placed with
 stock item 0 on a set flag stood open [run 2026-12-06: `verify_maps.py chest`, port 8874].
 
+**SPAWN_ITEM** (`74 item cx cy`, 6 bytes with the op; `src/main/script_interp.c:2117-2121`). The operands are cells:
+`spawnItem` (0x800C4CC0, `src/main/item.c:2437-2457`) takes the first free `DROPPED_ITEMS` entry (0x8013D4E0, 11 of
+16 B: sprite location +0, i32 type +8, i16 cell x +12, cell z +14; free when the type is 0xFF), the slots battle drops
+also take (`spawnDroppedItems`), and draws it at ((cx - 50) x 100 + 50, (50 - cy) x 100 - 50); a 12th is dropped
+silently [code]. The inverse, cx = floor((x - 50) / 100) + 50 and cy = 50 - floor((z + 50) / 100), is what dw.content
+compiles a `[[pickup]]`'s x and z to: (-1250, 350) is `74 <item> 25 00 2E 00`. `changeMap` empties the slots
+(`clearDroppedItems`), so a field item is placed again by every arrival, and no trigger records one taken. Stock gates
+some with STORE_RANDOM into a pstat and an IF on it: DG 1's arrival opens `24 00 6E 63`, `19 00 0B 00 6E 27 18 00 42 00
+19 00` (IF pstat 110 <= 39, else past the op), `74 2C 4E 00 1F 00` [disc: read 2026-12-06]; all 241 stock SPAWN_ITEMs
+are in arrival sections. The take: `checkItemPickup` (`src/main/tamer.c:618-656`) offers the first entry within one
+cell of the tamer's (state 7, once until he leaves its reach), `tamerTickPickupItem` (0x800AA2F4, `:1400-1490`) names it
+(`TAKE_CHEST_ITEM`) and on Cross tests the room with `giveItem(type, 0)`: no room says so (`TAKE_CHEST_STATE` 1) and
+the item stays; room calls `pickupItem` (0x800C5490, `src/main/item.c:2639-2650`: `giveItem(type, 1)`, then
+`deleteDroppedItem`) [code]. The port's call-original wrap `dw.content:pickup_item` on `pickupItem` (guard `27BDFFE8
+00804821 3C028014 AFBF0014`) reads the entry first and, when the item was given on a pack screen, sets the pack flag of
+every `once` pickup of that item on that cell (`content_map_picked_up`). A pack item lay at its cell with its value; a
+full bag kept it on the field with its flag clear; with a slot free it gave one, left the field and set the flag
+through the wrap; after re-entry the flagged one was not placed and a `once = false` one lay there again [run
+2026-12-06: `verify_maps.py pickup`, port 8890].
+
 Softlocks: a turn of exactly 2048 never finishes, so `4A` on that slot hangs (`src/main/overworld.c:1484-1546`); `ENTITY_MOVE_TO` to a
 target ahead on the positive side by less than its duration never finishes, as the delta truncates to 0 (`src/main/tamer.c:1134-1175`).
 

@@ -697,6 +697,23 @@ std::vector<MapChest> map_chests(const ContentValue& data, const std::string& ke
     return out;
 }
 
+/* A map.toml's [[pickup]] tables: once (the default) gets its flag, `<folder>_<name>` when none is named. */
+std::vector<MapPickup> map_pickups(const ContentValue& data, const std::string& key) {
+    std::vector<MapPickup> out;
+    const ContentValue* list = get(data, "pickup");
+    const std::string folder = key.substr(key.find(":map/") + 5);
+    for (size_t i = 0; list && i < list->as_array().size(); ++i) {
+        const ContentValue& t = list->as_array()[i];
+        const ContentValue *flag = get(t, "flag"), *once = get(t, "once"), *chance = get(t, "chance");
+        const std::string name = get(t, "name")->as_string().str;
+        const bool o = !once || once->as_boolean();
+        out.push_back({name, get(t, "item")->as_string().str, !o ? "" : flag ? flag->as_string().str : folder + "_" + name,
+                       (int)get(t, "x")->as_integer(), (int)get(t, "z")->as_integer(), o,
+                       chance ? (int)chance->as_integer() : 100});
+    }
+    return out;
+}
+
 /* A map folder (docs/CONTENT.md, "Maps"): its three files beside map.toml, the built MAP and TFS within what loadMap
  * reads them into (GENERAL_BUFFER, 0x78800 B), and the rules across map.toml's fields. map.toml itself is checked. */
 constexpr uintmax_t MAP_FILE_MAX = 0x78800;
@@ -797,6 +814,34 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
         boxes.push_back({tx, tz, tx + (c.facing == 1024 ? -4 : c.facing == 3072 ? 4 : 0),
                          tz + (c.facing == 0 ? 4 : c.facing == 2048 ? -4 : 0)});
     }
+    /* Pickups: each on its own cell (the wrap that sets a flag knows a taken pickup by its cell), a flag no chest or
+     * other pickup has, `chance` only on a pickup that comes back and `flag` only on a once one. */
+    const std::vector<MapPickup> pickups = map_pickups(data, key);
+    for (size_t i = 0; i < pickups.size(); ++i) {
+        const MapPickup& q = pickups[i];
+        const ContentValue& t = list("pickup")[i];
+        const std::string at = "pickup[" + std::to_string(i) + "]";
+        if (q.once && get(t, "chance"))
+            bad(at + ".chance", "only with once = false: a once pickup stands until it is picked up");
+        if (!q.once && get(t, "flag")) bad(at + ".flag", "only with once = true: a pickup with once = false sets no flag");
+        const auto cell = content_pickup_cell(q.x, q.z);
+        std::string twin;  /* a clash already said: no flag message on top */
+        for (size_t j = 0; j < i && twin.empty(); ++j)
+            if (pickups[j].name == q.name)
+                bad(at + ".name", twin = quoted(q.name) + " is also pickup[" + std::to_string(j) + "]'s name");
+            else if (content_pickup_cell(pickups[j].x, pickups[j].z) == cell)
+                bad(at, twin = "its cell [" + std::to_string(cell.first) + ", " + std::to_string(cell.second) +
+                               "] is also pickup[" + std::to_string(j) + "]'s");
+        if (!q.once || !twin.empty()) continue;
+        for (size_t j = 0; j < chests.size() && twin.empty(); ++j)
+            if (chests[j].flag == q.flag) twin = "chest[" + std::to_string(j) + "]'s";
+        for (size_t j = 0; j < i && twin.empty(); ++j)
+            if (pickups[j].flag == q.flag) twin = "pickup[" + std::to_string(j) + "]'s";
+        if (!twin.empty()) bad(at + ".flag", "flag " + quoted(q.flag) + " is also " + twin);
+        else if (q.flag.size() > 24 || !content_name_valid(q.flag))
+            bad(at + ".flag", quoted(q.flag) + (get(t, "flag") ? "" : " (<folder>_<name>: map.toml names no flag)") +
+                                  " is not a flag name: 1 to 24 of a-z, 0-9 and _");
+    }
     if (!shaped || problems.size() != before) return;
     const uint8_t* col = built[0].data() + shape.collision;
     const auto cell_of = [](long long x, long long z) { return std::make_pair((int)(x / 100 + 50 - (x < 0)), (int)(50 - z / 100 - (z > 0))); };
@@ -810,6 +855,8 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
         keep.emplace(cell_of((int16_t)(built[0][r + 4] | built[0][r + 5] << 8), (int16_t)(built[0][r + 8] | built[0][r + 9] << 8)),
                      "record " + std::to_string(i) + "'s place");
     }
+    for (size_t i = 0; i < pickups.size(); ++i)
+        keep.emplace(content_pickup_cell(pickups[i].x, pickups[i].z), "pickup[" + std::to_string(i) + "]'s place");
     for (size_t i = 0; i < boxes.size(); ++i) {
         const Box& b = boxes[i];
         const std::string at = "chest[" + std::to_string(i) + "]";
@@ -840,6 +887,12 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
             why = "the cell it opens from, " + cell_text(b.ox, b.oz) + ", is not floor (collision " +
                   std::to_string(col[b.ox + b.oz * 100]) + ")";
         if (!why.empty()) bad(at, why);
+    }
+    for (size_t i = 0; i < pickups.size(); ++i) {  /* x and z keep the cell on the grid (the schema's range) */
+        const auto [cx, cz] = content_pickup_cell(pickups[i].x, pickups[i].z);
+        if (const int v = col[cx + cz * 100])
+            bad("pickup[" + std::to_string(i) + "]", "its cell " + cell_text(cx, cz) + " is not floor (collision " +
+                                                       std::to_string(v) + ")");
     }
 }
 
@@ -1215,8 +1268,13 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                    used = &uses[e.key];
                                    compiling = &e;
                                    const std::vector<MapChest> chests = content_map_chests(e);
+                                   /* a pickup compiles with a stock item in its place: its item is a map.toml
+                                    * reference stage 4 resolves, never a script.txt one */
+                                   std::vector<MapPickup> pickups = content_map_pickups(e);
+                                   for (MapPickup& x : pickups) x.item = "stock:item/" + (stock ? stock->items.at(0) : "x");
                                    MapSpawns spawns;
                                    spawns.chests = &chests;
+                                   spawns.pickups = &pickups;
                                    const bool ok = content_mapscript_compile(src, "", keys, &compiled, &p.message, spawns);
                                    named = nullptr;
                                    /* each [[character]]'s `when` flag, after the script's own and the chests' (line 0) */
@@ -1840,6 +1898,7 @@ std::vector<MapCharacter> content_map_characters(const ContentEntry& e) {
 }
 
 std::vector<MapChest> content_map_chests(const ContentEntry& e) { return map_chests(e.data, e.key); }
+std::vector<MapPickup> content_map_pickups(const ContentEntry& e) { return map_pickups(e.data, e.key); }
 
 int content_map_character_sid(const ContentEntry& e, const std::string& name) {
     for (const MapCharacter& c : content_map_characters(e)) {

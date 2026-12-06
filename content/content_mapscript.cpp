@@ -261,7 +261,11 @@ struct Stmt {
     int ref = -1, place = -1;                   /* IF, ELSE: the label jumped to; ELSE, ENDIF: the label placed */
     bool skip = false;                          /* names a key with no value now (MAP_KEY_UNBOUND): emits nothing */
 };
-struct Section { int id; int line; std::vector<Stmt> body; bool closed = false; Bytes head; /* before the body: the spawns */ };
+struct Section {
+    int id; int line; std::vector<Stmt> body; bool closed = false;
+    Bytes head;                     /* before the body: the spawns */
+    std::vector<size_t> head_jumps; /* where head holds a u16 jump target counted from the head's start */
+};
 struct Block { int line; int no, end; bool has_else; };  /* an open `if`: its labels, past its branch and its end */
 
 /* "<file>:<line>: " as errors name a line ("line <n>: " for an empty file name) */
@@ -568,11 +572,49 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
         spawn.push_back(0x75), spawn.push_back((uint8_t)item);
         for (int v : {c.x, 0, c.z, c.facing, id}) put16(spawn, (unsigned)v & 0xFFFF);
     }
+    /* map.toml's pickups: SPAWN_ITEM (74 item cx cy, cells, docs/GAME.md 4.6) after the chests. Stock keeps no flag for
+     * one (it comes back at every load); a once pickup is placed under an IF on its pack flag, which dw.content's
+     * pickupItem wrap sets when it is taken, and while the flag is set it compiles to nothing (its item is never
+     * bound). chance < 100: stock's gate, STORE_RANDOM into the scratch pstat and IF pstat <= chance - 1. */
+    std::vector<size_t> jumps;
+    for (size_t i = 0; spawns.pickups && i < spawns.pickups->size(); ++i) {
+        const MapPickup& p = (*spawns.pickups)[i];
+        const std::string at = "map.toml: pickup " + p.name + ": ";
+        int id = 0;
+        if (p.once) {
+            CallUse use{CallKind::Flag, p.flag};
+            use.field = "pickup[" + std::to_string(i) + "].flag";
+            id = keys.call ? keys.call(use) : -1;
+            if (id < CALL_BAND || id >= CALL_BAND + (int)CALL_MAX)
+                return *f = {at + "no call id for flag " + p.flag + ": the script is compiled without its pack's call table", 0}, false;
+            if (keys.flag_set && keys.flag_set(p.flag)) continue;
+        }
+        const int item = keys.item(p.item);
+        if (item == MAP_KEY_UNBOUND) {
+            out->skipped.push_back(at + p.item + " has no value now, so this pickup is not placed");
+            continue;
+        }
+        if (item < 0 || item > 254) return *f = {at + "unknown item key " + p.item, 0}, false;
+        size_t to = 0;  /* the IF's jump past the op, fixed below */
+        if (p.once) {
+            to = spawn.size() + IF_TO;
+            cat(spawn, if_not(1, (unsigned)id, 0));
+        } else if (p.chance < 100) {
+            for (int v : {0x24, 0x00, PSTAT_SCRATCH, 99}) spawn.push_back((uint8_t)v);
+            to = spawn.size() + IF_TO;
+            for (int v : {0x19, 0x00, 0x08 | 3, 0x00, PSTAT_SCRATCH, p.chance - 1, 0x18, 0x00, 0, 0, 0x19, 0x00})
+                spawn.push_back((uint8_t)v);  /* the pstat test: 0x08, low bits 3 for <= (4.5) */
+        }
+        const auto [cx, cy] = content_pickup_cell(p.x, p.z);
+        spawn.push_back(0x74), spawn.push_back((uint8_t)item), put16(spawn, (unsigned)cx), put16(spawn, (unsigned)cy);
+        if (to) spawn[to] = (uint8_t)spawn.size(), spawn[to + 1] = (uint8_t)(spawn.size() >> 8), jumps.push_back(to);
+    }
     if (!spawn.empty()) {
         auto arrival = std::find_if(sections.begin(), sections.end(), [](const Section& x) { return x.id == ARRIVAL; });
         if (arrival == sections.end())
             arrival = sections.insert(sections.begin(), Section{ARRIVAL, 0, {Stmt{Stmt::END, 0}}, true});
         arrival->head = std::move(spawn);
+        arrival->head_jumps = std::move(jumps);
     }
 
     /* the table: u16 first-body offset, {section, offset} pairs, 0xFFFF; then the bodies in order */
@@ -585,7 +627,12 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     std::vector<std::pair<size_t, int>> fix;  /* (where in bodies, label) */
     for (const Section& s : sections) {
         starts.push_back(table + bodies.size());
+        const size_t head_at = table + bodies.size();
         cat(bodies, s.head);
+        for (size_t j : s.head_jumps) {
+            const size_t w = head_at - table + j, v = head_at + (bodies[w] | bodies[w + 1] << 8);
+            bodies[w] = (uint8_t)v, bodies[w + 1] = (uint8_t)(v >> 8);
+        }
         /* After a predefined fight a win comes back here with pstat 0xFA still 1 (docs/GAME.md 6.1): in a section
          * with a `fight`, `end`, `reward` and `warp` clear it first, as the factory's talks do. */
         const bool fa = s.id == ARRIVAL ? any_fight : fighting(s);

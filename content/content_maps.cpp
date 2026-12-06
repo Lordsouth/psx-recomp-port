@@ -510,8 +510,10 @@ int map_get_script(struct CPUState* cpu, uint32_t) try {
             return n;
         };
         const std::vector<MapChest> chests = content_map_chests(*e);
+        const std::vector<MapPickup> pickups = content_map_pickups(*e);
         MapSpawns spawns;
         spawns.chests = &chests;
+        spawns.pickups = &pickups;
         if (content_mapscript_compile(std::string(src.begin(), src.end()), "script.txt", keys, &out, &why, spawns) &&
             out.bytes.size() <= SCRIPT_MAX) {
             for (const std::string& s : out.skipped) {
@@ -569,11 +571,12 @@ void content_maps_activate(const StockCatalog* stock, const ContentRegistry* reg
         offline.character = [&](const std::string& n) { return content_map_character_sid(*e, n); };
         const int pack = pack_of(*e);
         offline.call = [&](const CallUse& u) { return content_call_find(reg->calls, pack, u); };
+        const std::vector<MapPickup> pickups = content_map_pickups(*e);
         if (!file_bytes(content_map_files(*e).script_path, &src))
             err = "script.txt cannot be read";
         else if (const std::vector<MapChest> chests = content_map_chests(*e);
                  content_mapscript_compile(std::string(src.begin(), src.end()), "", offline, &out, &err,
-                                           MapSpawns{&chests, nullptr, nullptr}))
+                                           MapSpawns{&chests, &pickups, nullptr}))
             for (const std::string& k : out.map_keys)
                 if (k.compare(0, 6, "stock:")) warps.push_back(k);
         if (!err.empty()) {  /* the load compiled it: a fault here is the port's, said loudly */
@@ -685,6 +688,19 @@ int content_map_row(const std::string& key) {
 }
 
 const ContentEntry* content_map_entry(int row) { return g_filled && row >= 0 ? slot_entry(g_pool, (uint32_t)row) : nullptr; }
+
+void content_map_picked_up(uint8_t v, int cx, int cy) {
+    const uint32_t row = psx_mod_read_half(CURRENT_SCREEN_ID);
+    const ContentEntry* e = pool_row(row) ? content_map_entry((int)row) : nullptr;
+    if (!e) return;
+    const ContentEntry* item = content_items_entry(v);  /* a pack value's key; a stock id's from the catalog */
+    const std::string key = item ? item->key : g_stock && v < g_stock->items.size() ? "stock:item/" + g_stock->items[v] : "";
+    for (const MapPickup& p : content_map_pickups(*e))
+        if (p.once && p.item == key && content_pickup_cell(p.x, p.z) == std::make_pair(cx, cy)) {
+            content_flag_put(content_flag_bit(pack_of(*e), p.flag), true);
+            loud("pickup " + p.name + " of " + e->key + " taken: flag " + p.flag + " set");
+        }
+}
 
 std::string content_map_key(int row) {
     const ContentEntry* e = content_map_entry(row);

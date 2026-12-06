@@ -97,6 +97,9 @@ Chests by key (Part 8 Phase C; the glade off), screen dw.test:map/chests on AFAC
                   held the pack chest is not placed (its WARN line) and the other still is; a full bag keeps the chest
                   closed and its flag 0, a freed slot takes one; both open after re-entry, reopening says empty; the
                   flags survive Save Anywhere and CONTINUE.
+  pickup          the same screen's two pickups (a pack item once, flag chests_found; a stock item coming back): a full
+                  bag leaves the once one on the field and its flag 0, a freed slot takes it (bag +1, flag 1, through
+                  the dw.content:pickup_item wrap); after re-entry it is gone and the other lies there again.
 
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
@@ -2079,11 +2082,124 @@ def chest(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+PICKUP_CELL = {"found": (38, 70), "berry": (62, 70)}     # dw.test/maps/chests; a pickup is offered within 1 cell
+DROPPED_ITEMS = 0x8013D4E0                               # DroppedItem[11], 16 B: i32 type +8, i16 cells +12, +14
+
+
+def field_items(g):
+    """DROPPED_ITEMS in use by pickup name (PICKUP_CELL's cells, else the cells): {name: item}."""
+    b, out = g.d.read(DROPPED_ITEMS, 11 * 16), {}
+    for i in range(11):
+        t, cx, cy = struct.unpack_from("<ihh", b, i * 16 + 8)
+        if t & 0xFF != 0xFF:
+            out[next((n for n, c in PICKUP_CELL.items() if c == (cx, cy)), (cx, cy))] = t & 0xFF
+    return out
+
+
+def take_pickup(r, name):
+    """Stand on the pickup's cell and press Cross through its boxes, starting from the arrival (the offer latches until
+    the tamer leaves its reach): whether its box came up, the item it named, and the take state at the end (1: the bag
+    was full)."""
+    from verify_house import move, wait_idle
+    g, f = r.g, r.f
+    move(g, TAMER, 0, -3500)
+    g.advance(10)
+    cx, cy = PICKUP_CELL[name]
+    move(g, TAMER, (cx - 50) * 100 + 50, (50 - cy) * 100 - 50)
+    up = f.wait_for(lambda: g.d.read(TAMER_STATE, 1)[0] == 7 and g.d.read(TAMER_SUB_STATE, 1)[0] == 2, 15)
+    g.advance(15)
+    got = dict(up=bool(up), item=g.d.read(TAKE_CHEST_ITEM, 1)[0], shot=r.shot("pickup_" + name))
+    got["idle"] = wait_idle(r)
+    got["end"] = g.d.read(TAKE_CHEST_STATE, 1)[0]
+    move(g, TAMER, 0, -3500)
+    g.advance(10)
+    print("MEASURE take %s: %s" % (name, got), flush=True)
+    return got
+
+
+def pickup(a):
+    """dw.test's chests screen's pickups (dw.test/maps/chests: found, dw.test:item/gem, once by flag chests_found; berry,
+    stock:item/sm_recovery (id 0), once = false), the glade off:
+      - walked in, both lie on their cells: found a pack value 128-254, berry 0; the flag prints 0;
+      - a full bag (no gem, no item 0): found's box names the gem, the bag is full (take state 1), it stays on the field,
+        its flag stays 0 and the bag is unchanged; a slot freed, it gives one gem, leaves the field and its flag prints
+        1, and dw.content:pickup_item is registered, guarded and called;
+      - the berry gives one sm_recovery;
+      - left and walked into again: found is gone (its flag still 1), the berry lies there again."""
+    from verify_items import wrap_ran
+    tmp = tempfile.mkdtemp()
+    cleanup = install_packs(a, {"dw.test": chest_pack(tmp)})
+    r = None
+    try:
+        r = Run(a, "maps_pickup", STATE)
+        g, f, check = r.g, r.f, r.check
+
+        def enter(label):
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), CHEST_KEY)
+            ok = v in POOL and walk_in(r, label, target=v)
+            g.advance(30)
+            return v if ok else None
+
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "pickup")
+            f.enter()
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            f.set_bag([])
+            v = enter("walking in")
+            if not check(v is not None, "walked into the chests screen (row %s)" % v):
+                return finish(r, "pickup")
+            items = field_items(g)
+            print("MEASURE field: %s" % items, flush=True)
+            gem = items.get("found")
+            check(set(items) == {"found", "berry"} and gem is not None and 128 <= gem <= 254 and items["berry"] == 0
+                  and flag(r, "chests_found") == 0, "both pickups lie on their cells: found the pack value %s, berry %s; "
+                  "the flag prints %s" % (gem, items.get("berry"), flag(r, "chests_found")))
+
+            size = f.bag()[90]
+            full = [(i, 1) for i in range(1, 64)][:size]
+            f.set_bag(full)
+            before = bytes(f.bag())
+            t = take_pickup(r, "found")
+            check(t["up"] and t["item"] == gem and t["end"] == 1 and field_items(g).get("found") == gem
+                  and flag(r, "chests_found") == 0 and bytes(f.bag()) == before,
+                  "a full bag: the box named %s, the bag is full (take state %d), it stays on the field (%s), the flag %s, "
+                  "the bag unchanged, screenshot %s" % (t["item"], t["end"], field_items(g), flag(r, "chests_found"),
+                                                        t["shot"]))
+            f.set_bag(full[:-1])
+            t = take_pickup(r, "found")
+            b = f.bag()
+            kinds = list(b[:size])
+            check(t["up"] and t["end"] == 0 and kinds.count(gem) == 1 and b[30 + kinds.index(gem)] == 1
+                  and "found" not in field_items(g) and flag(r, "chests_found") == 1,
+                  "a slot freed: one gem in the bag, off the field (%s), and the flag prints %s"
+                  % (field_items(g), flag(r, "chests_found")))
+            wrap_ran(r, "dw.content:pickup_item", 0x800C5490)
+            f.set_bag([])
+            t = take_pickup(r, "berry")
+            b = f.bag()
+            check(t["up"] and t["end"] == 0 and (b[0], b[30]) == (0, 1) and "berry" not in field_items(g),
+                  "the berry gave one sm_recovery (bag %s x%d), off the field (%s)" % (b[0], b[30], field_items(g)))
+
+            v = enter("walking in again")
+            items = field_items(g)
+            check(v is not None and items == {"berry": 0} and flag(r, "chests_found") == 1,
+                  "re-entered: found is gone (its flag %s), the berry lies there again (%s), screenshot %s"
+                  % (flag(r, "chests_found"), items, r.shot("reentered")))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "pickup")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
          "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight,
-         "chest": chest}
+         "chest": chest, "pickup": pickup}
 
 
 def main():

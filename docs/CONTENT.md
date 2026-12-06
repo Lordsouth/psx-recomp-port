@@ -1298,7 +1298,7 @@ clears it before its `end`, its `reward` and every `warp` (a warp leaves the sec
 unfinished: on the field with no script running, wherever the flee landed, stock screen or pack, the port clears it
 (`content.map.stale_fa_cleared`), so the next fight is not the old one.
 
-### Chests and pickups — chests built in Part 8 Phase C
+### Chests and pickups — built in Part 8 Phase C
 
 A **`[[chest]]`** puts a treasure chest on the screen. It is opened once, by the pack flag it sets:
 
@@ -1333,6 +1333,36 @@ flag = "cave_gem"              # optional: the pack flag set when it is opened; 
   <name>: <item> has no value now, so this chest is not placed` (`content.map.script_skipped`); the rest of the
   arrival plays, and the chest is back once the item can bind. An opened chest needs no value: it is placed open with
   nothing in it and its item is not bound.
+
+A **`[[pickup]]`** puts an item on the floor, where the tamer picks it up by walking next to it:
+
+```toml
+[[pickup]]                     # at most 8 (the game's 11 field slots are shared with battle drops)
+name = "shell"                 # a-z, 0-9, _, once per screen
+item = "my.pack:item/shell"    # what lies there, an item key, stock or pack
+x = -1250                      # where it lies: the cell floor((x - 50) / 100) + 50, 50 - floor((z + 50) / 100)
+z = 350
+once = true                    # optional: true (the default) lies there until it is picked up; false comes back
+# chance = 40                  # with once = false only: the percent chance it is there at an arrival; default 100
+flag = "cave_shell"            # optional, once only: the pack flag set when it is picked up; default <folder>_<name>
+```
+
+- **How it plays.** The screen's arrival places every pickup each time the screen loads, after the chests. Walking
+  within one cell of it shows its name; with room in the bag Cross gives one and it is gone, and with a full bag the
+  partner says so and it stays where it is. A `once` pickup is placed only while its flag is clear, and picking it up
+  sets the flag (the stock game has no flag for a field item: dw.content sets it when the item is given). One with
+  `once = false` is back at every arrival, as the stock game's are; with `chance` below 100 it is there that often
+  (the stock game's own gate, a fresh roll at each arrival).
+- **Where it lies.** x and z name a 100 x 100 window, and the item is drawn at the centre of the cell they give:
+  (-1250, 350) to (-1151, 449) all give cell [37, 46], drawn at (-1250, 350). That cell must be floor (collision 0),
+  must not be under a chest's walls, and no two pickups may share one: `pickup[0]: its cell [60, 60] is not floor
+  (collision 128)`, `chest[0]: its walls cover pickup[0]'s place (cell [49, 49])`.
+- **The flag** works as a chest's (above): a script can test it or clear it (the pickup lies there again from the next
+  visit), and a pickup's flag may not be a chest's or another pickup's. `chance` on a `once` pickup and `flag` on one
+  with `once = false` are refused.
+- **A pack item that has no value now** is not placed, said as for a chest (`map.toml: pickup <name>: <item> has no value
+  now, so this pickup is not placed`). A `once` pickup already picked up is not placed at all and its item is not
+  bound.
 
 ## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B
 

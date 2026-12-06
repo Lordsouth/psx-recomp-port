@@ -1,6 +1,7 @@
 # dw.test:map/chests -- the test pack's chest screen (docs/CONTENT.md, "Chests and pickups"). Like maps/screen it holds
 # no game data: a test copies a built screen.map and screen.tfs in beside this file (tools/verify_maps.py chest uses
-# the factory's AFAC2 and gives it maps/screen's door). The chests take the flags chests_meat and chests_gem.
+# the factory's AFAC2 and gives it maps/screen's door). The chests take the flags chests_meat and chests_gem, the
+# once pickup chests_found (tools/verify_maps.py pickup).
 format = 1
 name = "Chest screen"
 loading_name = 0
@@ -42,3 +43,18 @@ item = "dw.test:item/gem"
 x = 650
 z = -2850
 facing = 0
+
+# Two pickups well off the walk in and the chests (a pickup is offered within 1 cell, no button needed): a pack item
+# lying once (flag chests_found), and a stock item that comes back at every arrival. Cells [38, 70] and [62, 70].
+[[pickup]]
+name = "found"
+item = "dw.test:item/gem"
+x = -1150
+z = -2050
+
+[[pickup]]
+name = "berry"
+item = "stock:item/sm_recovery"
+x = 1250
+z = -2050
+once = false

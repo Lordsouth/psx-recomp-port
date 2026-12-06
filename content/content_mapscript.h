@@ -89,12 +89,18 @@ struct MapChest {
     std::string name, item, flag;  /* flag: its pack flag's name, `<folder>_<name>` when map.toml names none */
     int x, z, facing;
 };
-struct MapPickup {  /* Task 3 */
-    std::string name, item, flag;
+struct MapPickup {
+    std::string name, item, flag;  /* flag: "" when not once */
     int x, z;
     bool once;
-    int chance;
+    int chance;                    /* 1-100 */
 };
+/* A pickup's cell, its SPAWN_ITEM's operands: the inverse of spawnItem's placement of cell (cx, cy) at
+ * ((cx - 50) * 100 + 50, (50 - cy) * 100 - 50) (docs/GAME.md 4.6), floored. */
+inline std::pair<int, int> content_pickup_cell(int x, int z) {
+    const auto floor100 = [](int v) { return v >= 0 ? v / 100 : -((99 - v) / 100); };
+    return {floor100(x - 50) + 50, 50 - floor100(z + 50)};
+}
 struct MapShop {  /* Task 6: goods are (item key, price); price 0 = the item's own */
     std::string name;
     std::vector<std::pair<std::string, int>> goods;
@@ -109,7 +115,9 @@ struct MapSpawns {  /* null members: none */
  * and a bare reason for a fault of the whole script). A script over 0x4000 B (MAP_SCRIPT_BUFFER) is refused. spawns:
  * the screen's chests, each a SPAWN_CHEST at the start of the arrival (one is made when the script has none), its
  * flag's id from keys.call; a chest whose item answers MAP_KEY_UNBOUND (its flag clear) is not placed and is listed in
- * out->skipped as "map.toml: chest <name>: ...". */
+ * out->skipped as "map.toml: chest <name>: ...". Then the pickups, each a SPAWN_ITEM: a once pickup under an IF on its
+ * flag (clear), and nothing at all while keys.flag_set says it is set; one with chance < 100 under STORE_RANDOM into
+ * pstat 90 and an IF on it. A pickup whose item answers MAP_KEY_UNBOUND is skipped likewise ("map.toml: pickup ..."). */
 bool content_mapscript_compile(const std::string& text, const std::string& file, const MapKeyResolver& keys,
                                MapScriptOut* out, std::string* err, const MapSpawns& spawns = {});
 
