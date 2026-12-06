@@ -23,9 +23,12 @@ Pack screens on rotating rows (content/content_maps.h); each mode installs its p
                   line shows, the TFS is served again after the battle, the 21:9 edges are its backdrop before and
                   after, walking out returns to MAYO03 and one load later the row is free. A write trace over MAPHEAD
                   from the field on sees nothing but the bind's own row (MAPHEAD is read once, at boot).
-  rows_exhausted  three screens chained by exits with the factory and the market on (pool 239, 252): the third binding
-                  fails with the ERROR line and content.map.rows_exhausted, the second screen's exit is inert. The
-                  second screen's talk says a line and warps to the third: the warp is skipped with its WARN line
+  rows_exhausted  the glade, the factory and the market on, and pack x's three screens chained by exits: s1 has no
+                  door (bound by `content map bind`, entered by a warp) and its exits name s2 and the nine port
+                  screens, so serving it holds all 11 pool rows. Walking on to s2, binding s3 (s2's exit) fails with
+                  the ERROR line and content.map.rows_exhausted, and s2's exit is inert. s2's load frees the port
+                  screens (only s1's exits held them), so `content map bind` takes them again and binding s3 is
+                  refused. s2's talk says a line and warps to s3: the warp is skipped with its WARN line
                   (content.map.script_skipped), the rest of the script is served and the line shows.
   bad_script      dw.test's screen with a script naming an unknown item: the report refuses it and says why, the pack
                   loads without it, the MAYO03 door is not applied.
@@ -75,7 +78,8 @@ AFAC2's art, its door on MAYO03 slot 4: seller (record 2, talk 7, stock Koromon)
                   spoken by talk 7 (CURRENT_DIALOGUE_OWNER 7). With the price of the partner's stage in the purse and
                   bag (tools/gen_market.py's spec.json), Deal shows the first page of what the partner may buy, the
                   first entry and Do it take exactly the price, and the partner evolves into it, control back on the
-                  screen (verify_market.py's Spike drives the boxes).
+                  screen (verify_market.py's Spike drives the boxes). A second talk is served as 252 again; then an
+                  idle Tokomon's talk 5 runs and ends, and content.serve.service stays 2.
 
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
@@ -579,9 +583,15 @@ def serve(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# The nine port screens, each with an arrival: the glade's, the factory's and the market's hideout's.
+PORT_SCREENS = [("dw.glade:map/glade", "start")] + [("dw.factory:map/afac%d" % k, "forward") for k in (1, 2, 3, 4)] \
+    + [("dw.market:map/bmhd%d" % k, "forward") for k in (1, 2, 3, 4)]
+
+
 def chain_pack(tmp):
-    """Pack x: screens s1 (the door on MAYO03 slot 4) -> s2 -> s3 -> MAYO03, each by warp slot 0, with the glade's built
-    files (install_packs copies them in). s2's talk says TALK and warps to s3."""
+    """Pack x: screens s1 -> s2 -> s3 -> MAYO03, each by warp slot 0, with the glade's built files (install_packs copies
+    them in). No door: s1 is reached by `content map bind` and a warp, and its warp slots 1-9 name PORT_SCREENS, so
+    serving s1 binds 10 screens beside its own row. s2's talk says TALK and warps to s3."""
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
     door = good[good.index("# A door added"):good.index("# A card")]
     dest = os.path.join(tmp, "x")
@@ -589,13 +599,15 @@ def chain_pack(tmp):
     with open(os.path.join(dest, "pack.toml"), "w", newline="\n") as fh:
         fh.write('format = 1\nid = "x"\nname = "Chain"\nversion = "1.0.0"\nauthor = "test"\ncontent_system = "1.0"\n'
                  'load_after = []\n')
-    for i, to in ((1, 'to = "x:map/s2"\narrival = "start"'), (2, 'to = "x:map/s3"\narrival = "start"'),
+    port = "".join('\n[[exit]]\nslot = %d\nto = "%s"\narrival = "%s"\n' % (k + 1, key, arr)
+                   for k, (key, arr) in enumerate(PORT_SCREENS))
+    for i, to in ((1, 'to = "x:map/s2"\narrival = "start"\n' + port), (2, 'to = "x:map/s3"\narrival = "start"'),
                   (3, 'to = "stock:map/MAYO03"\narrival = "4"')):
         d = os.path.join(dest, "maps", "s%d" % i)
         os.makedirs(d)
         text = good.replace('to = "stock:map/MAYO03"\narrival = "4"', to).replace('"Test screen"', '"Chain %d"' % i)
         with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text if i == 1 else text.replace(door, ""))
+            fh.write(text.replace(door, ""))
         with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
             fh.write("section arrival\nend\n" + ('\nsection talk 5\nsay "%s"\nwarp x:map/s3 start\nend\n' % TALK
                                                   if i == 2 else ""))
@@ -615,24 +627,36 @@ def rows_exhausted(a):
     tmp = tempfile.mkdtemp()
     cleanup = install_packs(a, {"x": chain_pack(tmp)})
     try:
-        r = Run(a, "maps_rows_exhausted", STATE + FACTORY_MARKET)
+        r = Run(a, "maps_rows_exhausted", PKG("dw.newmaps", "glade") + PKG("dw.vanilla.qol", "save-anywhere")
+                + FACTORY_MARKET)
         g, f, check = r.g, r.f, r.check
         try:
             if not check(r.wait_filled(), "dw.content filled the arena"):
                 return finish(r, "rows_exhausted")
+            rep = r.report()
+            keys = ["x:map/s1", "x:map/s2", "x:map/s3"] + [k for k, _ in PORT_SCREENS]
+            check(all("  %s\n" % k in rep for k in keys) and " 0 problem(s)" in rep,
+                  "the content report lists pack x's three screens and the nine port screens, no problem")
             rows = map_rows(r)
             free = [v for v, (k, _) in rows.items() if k == "free"]
-            check(free == [239, 252], "with the factory and the market the pool is rows 239 and 252 (%s)" % rows)
+            check(free == POOL, "nothing is bound before the field: the pool %s is free (%s)" % (POOL, rows))
             f.enter()
-            g.warp(HOST, SLOT)
+            got = r.cmd("map bind x:map/s1")                       # s1 has no door: the test verb binds it
+            check(got.startswith("queued"), "the map bind verb is queued (%s)" % got.strip())
+            f.wait_for(lambda: row_of(map_rows(r), "x:map/s1") is not None, 30)
             v1 = row_of(map_rows(r), "x:map/s1")
-            check(v1 in (239, 252), "the MAYO03 load bound s1 to row %s" % v1)
-            if not walk_in(r, "into s1", target=v1):
+            if not check(v1 in POOL, "`content map bind x:map/s1` bound it to row %s" % v1):
                 return finish(r, "rows_exhausted")
-            g.advance(20)
+            g.warp(v1, 0)
+            check(f.wait_for(lambda: f.screen() == v1 and g.tamer_state == 0, 120), "warped onto s1 (row %d)" % f.screen())
+            f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
+            g.advance(60)
             rows = map_rows(r)
             v2 = row_of(rows, "x:map/s2")
-            check(v2 in (239, 252) and v2 != v1, "s1's served MAP bound its exit's s2 to row %s (%s)" % (v2, rows))
+            held = {k: row_of(rows, k) for k, _ in PORT_SCREENS}
+            check(v2 in POOL and v2 != v1, "s1's served MAP bound its exit's s2 to row %s" % v2)
+            check(all(v in POOL for v in held.values()) and [v for v, (k, _) in rows.items() if k == "free"] == [],
+                  "and its nine port screens: every pool row is held (%s)" % rows)
             vec = f.calibrate()
             if not check(walk_south(r, v1, vec, spawn, strip_z) and f.screen() == v2, "s1's exit leads to s2 (row %d)"
                          % f.screen()):
@@ -648,6 +672,15 @@ def rows_exhausted(a):
             check(not moved and f.screen() == v2, "s2's exit is inert: walking onto its strip stays on row %d" % f.screen())
             r.shot("inert_exit")
             check(f.gstate() == 0, "the field still plays (game state %d)" % f.gstate())
+            # s2's load swept the port screens (s1 is only the previous screen now, its exits hold nothing): take them
+            # again with the test verb, which holds them until the next map load, so the pool is full once more
+            for k, _ in PORT_SCREENS:
+                if row_of(map_rows(r), k) is None:
+                    r.cmd("map bind %s" % k)
+                    f.wait_for(lambda: row_of(map_rows(r), k) is not None, 30)
+            rows = map_rows(r)
+            check([v for v, (k, _) in rows.items() if k == "free"] == [],
+                  "on s2 the bind verb took the nine port screens again: every pool row is held (%s)" % rows)
             n = counter(r, "content.map.rows_exhausted")
             got = r.cmd("map bind x:map/s3")                       # the test verb: no row, the same loud refusal
             line = None
@@ -1474,6 +1507,7 @@ def cast(a):
 
 
 SERVICE_KEY, DIALOG_OWNER = "dw.test:map/service", 0x80134FE6     # CURRENT_DIALOGUE_OWNER (verify_house.py)
+TALKED_TO_ENTITY = 0x80134C9C           # u8: the talked-to entity, NPC slot + 2 (verify_house.py)
 SERVICE_TOML = ('\n[[character]]\nname = "seller"\nrecord = 2\ndigimon = "stock:digimon/koromon"\n'
                 + "".join('\n[[character]]\nname = "idle_%d"\nrecord = %d\ndigimon = "stock:digimon/tokomon"\n' % (n, n)
                           for n in (0, 1, 3, 4)))
@@ -1569,6 +1603,35 @@ def service(a):
                   "second time (content.serve.service %d), the box talk 7's" % counter(r, "content.serve.service"))
             g.route("4:triangle,20:none")
             check(s.over(), "Triangle at the yes/no box ends the talk")
+            # an idle Tokomon (record 0, talk 5: an empty section) runs the screen's own talk, never the service
+            idle = f.npc(0)
+            check(bool(idle) and idle["script"] == 5 and idle["on_map"] == 1, "record 0 stands idle: talk 5 (%s)" % idle)
+            # talk 5 is empty: no box, so CURRENT_DIALOGUE_OWNER stays talk 7's; the talk shows in TALKED_TO_ENTITY
+            x, z = idle["pos"][0], idle["pos"][2]
+            check(f.go((x, z - 700), lambda: f.near(x, z - 700, r=200), limit=60, vec=s.vec),
+                  "below the idle Tokomon %s" % (f.pos(TAMER),))
+            g.d.write_bytes(bytes([0]), TALKED_TO_ENTITY)
+            north = max(s.vec, key=lambda d: s.vec[d][1])  # walk at it until it stops us, as Field.open_talk does
+            f.pad(north)
+            last = None
+            for _ in range(30):
+                time.sleep(0.15)
+                if f.pos(TAMER) == last:
+                    break
+                last = f.pos(TAMER)
+            f.pad(0)
+            time.sleep(1)
+            for _ in range(5):                             # a fresh confirm while no script runs (GAME.md 5.1)
+                g.route("4:cross,20:none")
+                if g.d.read(TALKED_TO_ENTITY, 1)[0] == 2:
+                    break
+            g.advance(60)
+            who = g.d.read(TALKED_TO_ENTITY, 1)[0]
+            check(who == 2 and f.gstate() == 0 and f.i32(IS_SCRIPT_PAUSED) == 1
+                  and counter(r, "content.serve.service") == 2,
+                  "talk 5 to the idle Tokomon (record 0) ran (TALKED_TO_ENTITY %d, want 2) and ended, play in "
+                  "control; content.serve.service stays 2 (%d), screenshot %s"
+                  % (who, counter(r, "content.serve.service"), r.shot("idle_talk")))
         except Exception as e:
             check(False, "exception: %r" % (e,))
         return finish(r, "service")

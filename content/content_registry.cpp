@@ -757,15 +757,9 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
                     "names");
 }
 
-/* Entrance spots a shipped package patches into its host (docs/GAME.md 3.1): a pack's entrance there would find the
- * slot taken. ponytail: this table changes when a package's patches change; a host's slot cannot be read here. The
- * factory's GIAS09 slot 1 left it when the factory became the folder dw.factory, whose door is a folder's entrance. */
-const struct { const char* host; int slot; const char* package; } SHIPPED_SPOTS[] = {
-    {"stock:map/GCAN07", 2, "the market"}, {"stock:map/ROOM07", 1, "the market"}};
-
-/* Conflicts between folders' entrances (both named): the same host and slot, cells on the same host, a shipped
- * package's spot. Refuses every folder holding one, whole, before keys are checked (its referrers then fall with it).
- * Linear in the cells: a map of the first owner of each slot and cell. */
+/* Conflicts between folders' entrances (both named): the same host and slot, cells on the same host. Refuses every
+ * folder holding one, whole, before keys are checked (its referrers then fall with it). Linear in the cells: a map of
+ * the first owner of each slot and cell. */
 void refuse_entrance_conflicts(std::vector<ContentEntry>& found, std::vector<ContentProblem>& problems) {
     using Spot = std::pair<size_t, size_t>;  /* entry, entrance */
     std::map<std::pair<std::string, long long>, Spot> slot_owner, cell_owner;  /* (host, slot), (host, cell) */
@@ -785,10 +779,6 @@ void refuse_entrance_conflicts(std::vector<ContentEntry>& found, std::vector<Con
             const Spot me{n, i};
             const std::string host = get(e, "host")->as_string().str;
             const long long slot = get(e, "slot")->as_integer();
-            for (const auto& s : SHIPPED_SPOTS)
-                if (host == s.host && slot == s.slot)
-                    why[me].push_back(std::string("slot ") + std::to_string(slot) + " of " + host + " is where " + s.package +
-                                      " package adds its door");
             const auto owner = slot_owner.emplace(std::make_pair(host, slot), me);
             if (!owner.second) clash(owner.first->second, me, "slot " + std::to_string(slot) + " of " + host + " is also taken by");
             for (const ContentValue& c : get(e, "cells")->as_array()) {

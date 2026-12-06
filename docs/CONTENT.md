@@ -194,7 +194,8 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
   A stock item (ids 0-127) is named like a move, by its name in `ITEM_PARA`: `stock:item/sm_recovery`.
 - The port's own packs use ids that begin with `dw.`: `dw.roster` when the Expanded Roster becomes a pack, and
   `dw.glade` (the Hidden Glade, a map folder since Part 8), `dw.factory` (the Abandoned Factory, a map folder since
-  Part 8 Phase B, keys `dw.factory:map/afac1`..`afac4`), and `dw.market` when part 8 converts it.
+  Part 8 Phase B, keys `dw.factory:map/afac1`..`afac4`) and `dw.market` (the Black Market, a map folder since Part 8
+  Phase B, keys `dw.market:map/bmhd1`..`bmhd4` and `dw.market:map/bmbr1`).
 
 ## How the folder is read — built in Part 1
 
@@ -1130,11 +1131,11 @@ spawn = { x = 1350, y = 0, z = 2350, facing = 0 }
   warp slot (0-9), `cells` the host's floor cells (`[row, column]`, each 0-99) that become the door (warp cell 110 +
   slot), `back` where the player stands in the host on the way back, and `to` this screen's arrival the door leads to.
   The port adds it while the host loads, only if the host file is the stock file and the slot is empty. Refused when
-  the folder loads (every folder holding one is named): two entrances on the same host and slot, two entrances sharing a
-  door cell on one host, and the slots the port's own packages already use: **GCAN07 slot 2** and **ROOM07 slot 1**
-  (the market). GIAS09 slot 1 left the list when the factory became a folder: its door is `dw.factory:map/afac1`'s
-  `[[entrance]]`, so with the factory on a second pack entrance there is refused as two entrances on the same host and
-  slot.
+  the folder loads (every folder holding one is named): two entrances on the same host and slot, and two entrances
+  sharing a door cell on one host. The port's own map folders are folders like any other here: the factory's door is
+  GIAS09 slot 1, the market's GCAN07 slot 2 and ROOM07 slot 1, the glade's MAYO03 slot 4, so with one of them on a pack
+  entrance on the same slot or cells is refused as two entrances on the same host and slot, and with it off the slot is
+  free.
 - **Exits** are the warps in the built file: `slot` (0-9), `to` (a map key, stock or pack) and `arrival`: an arrival name
   of a pack screen (this one's or another's: an unknown name is refused, `exit[0].arrival: 'east' is not an arrival of
   x:map/b`), or the exit number (0-9) of a stock screen.
@@ -1186,8 +1187,8 @@ the repository.
 ### How a screen plays
 
 - **Rows.** A pack screen plays on one of the map table's empty rows, **239-246 and 250-252**, while the game needs it,
-  like a Digimon's slot. Rows 247-249 are never used, and a row a package of the port fills (the market's 244-246, 250
-  and 251) is not free: with it on, six rows are left, which the factory's screens borrow from too. The row is given when something leads to the screen:
+  like a Digimon's slot. Rows 247-249 are never used. The port's own map folders (the glade, the factory and the
+  market: 10 screens) borrow from the same 11 rows. The row is given when something leads to the screen:
   the host of its `[[entrance]]` loading (before the door is written), or a screen being served whose `[[exit]]` or
   script `warp` names it. It is kept while the game holds it (the screen loaded or loading, the screen before, a warp
   target, a live warp slot, a screen the loaded screen's script warps to) and freed at the first map load after that; a
@@ -1384,7 +1385,7 @@ pstat 45 and jumps to script 252, which dw.content serves (docs/INTERNALS.md 3.5
 
 ## Items and maps — planned
 
-- **Maps (later in part 8):** chests and shops by key in `map.toml`, and the screens the Black Market becomes.
+- **Maps (later in part 8):** chests and shops by key in `map.toml`.
 
 ## Tools — built in Part 1
 

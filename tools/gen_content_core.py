@@ -209,18 +209,18 @@ HOOK_OWNER = {
     0x800FF7F8: ROSTER,  # dw_roster_flags.c setDigimonRaised
     0x800FF824: ROSTER,  # dw_roster_flags.c hasDigimonRaised
     0x800E2544: "dw.vanilla.evolution/native-evolution",  # dw_evolution.c
-    # createSavegameChecksum: the market's entry hook, for its save remap (dw_newmaps.c k_maps), and the roster's
-    # (dw_roster_saves.c: a roster partner is saved as its stock stand-in)
-    0x80112D34: ("dw.newmaps.market/market", ROSTER),  # createSavegameChecksum (entry)
+    # createSavegameChecksum: the roster's entry hook (dw_roster_saves.c: a roster partner is saved as its stock
+    # stand-in). The market's, for its save remap, went with dw_newmaps.c in Part 8 Phase B
+    0x80112D34: ROSTER,  # createSavegameChecksum (entry)
     0x80112D84: ROSTER,  # dw_roster_saves.c loadSavegame: the true roster partner back from the card
     0x800EB980: ROSTER,  # dw_roster_saves.c MemCardSync (exit): roster registrations back after the write
     0x8011341C: ROSTER,  # dw_roster_saves.c countRegisteredDigimon: roster registrations back in Versus
-    # lookupFileTable: a filter hook serving the market's map names in dw_market_files.inc (gen_market.py)
-    0x800A31F8: "dw.newmaps.market/market",  # dw_newmaps.c  lookupFileTable (filter)
-    # getScript: a filter hook serving the market's script ids (dw_market_scripts.inc), and the roster's filter
-    # rebuilding the cup lists of scripts 213/102 in the buffer (dw_roster.c, roster_cups.py)
-    0x80106218: ("dw.newmaps.market/market",
-                 "dw.vanilla.roster/roster", "dw.house/house"),  # dw_newmaps.c, dw_roster.c, dw_house.cpp  getScript (filter)
+    # lookupFileTable: no plugin since Part 8 Phase B, when dw_newmaps.c (the market's map names in MMM.DAT) went;
+    # the hook stays in game.toml
+    0x800A31F8: (),
+    # getScript: the roster's filter rebuilding the cup lists of scripts 213/102 in the buffer (dw_roster.c,
+    # roster_cups.py) and the house's (dw_house.cpp); dw_newmaps.c's, the market's ids, went in Part 8 Phase B
+    0x80106218: ("dw.vanilla.roster/roster", "dw.house/house"),  # getScript (filter)
     0x800A8F38: "dw.core/core",  # dw_content.cpp tickConditions (entry): verify_content.py chooser_parity's harness,
                                  # and content_services.cpp starts the market service's bought evolution
     # Smooth 60 FPS (dw_smooth60.c): entry hooks and filters only

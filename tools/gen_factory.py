@@ -25,10 +25,9 @@ shipped, and test_content_check.py proves the folder reproduces them.
     py -3.12 tools/gen_factory.py [--bin disc.bin] [--build build-debug] [--preview] [--check]
 
 Writes the package mods/preloaded/packages/dw.newmaps.factory/1.0.0/ (manifest.toml and factory-pack/; commit them,
-then update the MOD_PAYLOADS hashes in verify_setup_package.py), dw_newmaps_files.inc and dw_newmaps_scripts.inc (no
-factory rows since the folder), and build/newmap/factory/: the painter's inputs (guide_<n>.png, labels_<n>.png),
-per-screen previews and spec.json, which verify_factory.py reads. --preview renders the previews only (no disc);
---check builds in memory and compares the manifest, the folder and both .inc files with what is committed.
+then update the MOD_PAYLOADS hashes in verify_setup_package.py) and build/newmap/factory/: the painter's inputs
+(guide_<n>.png, labels_<n>.png), per-screen previews and spec.json, which verify_factory.py reads. --preview renders the
+previews only (no disc); --check builds in memory and compares the manifest and the folder with what is committed.
 """
 import argparse
 import functools
@@ -967,9 +966,6 @@ def main():
            'format = "directory"', 'default = "%s"' % FOLDER, 'identity = "contents"', "hidden = true",
            "required = true", ""]
     manifest = "\n".join(out)
-    # dw_newmaps.c's tables keep the market's rows (gen_market.py's .inc files); the factory has none now
-    incs = {os.path.join(ROOT, "dw_newmaps_files.inc"): "/* none: the factory is the map folder dw.factory (tools/gen_factory.py) */\n",
-            os.path.join(ROOT, "dw_newmaps_scripts.inc"): "/* none: the factory is the map folder dw.factory (tools/gen_factory.py) */\n"}
     man_path, fdir = os.path.join(pkg, "manifest.toml"), os.path.join(pkg, FOLDER)
     old = open(man_path, encoding="utf-8").read().replace("\r\n", "\n") if os.path.exists(man_path) else ""
     if a.check:
@@ -979,21 +975,18 @@ def main():
             bad.append("manifest.toml")
         if os.path.exists(os.path.join(pkg, "assets")):
             bad.append("assets/ (the DLL package's files, no longer written)")
-        bad += [os.path.basename(path) for path, text in incs.items() if not os.path.exists(path)
-                or open(path, encoding="utf-8").read().replace("\r\n", "\n") != text]
         if bad:
             print("DIFFERS: %s" % ", ".join(bad))
             return 1
-        print("factory package, its folder and both .inc files identical to the committed ones")
+        print("factory package and its folder identical to the committed ones")
         return 0
     shutil.rmtree(os.path.join(pkg, "assets"), ignore_errors=True)    # the DLL package's overlay files
     for name, blob in files_out.items():
         os.makedirs(os.path.dirname(os.path.join(fdir, name)), exist_ok=True)
         open(os.path.join(fdir, name), "wb").write(blob)
-    for path, text in [(man_path, manifest)] + list(incs.items()):
-        with open(path, "w", newline="\n") as fh:
-            fh.write(text)
-    print("wrote %s, dw_newmaps_files.inc and dw_newmaps_scripts.inc" % pkg)
+    with open(man_path, "w", newline="\n") as fh:
+        fh.write(manifest)
+    print("wrote %s" % pkg)
     return 0
 
 if __name__ == "__main__":

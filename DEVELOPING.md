@@ -119,10 +119,8 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file dw_evolution.c --project-file dw_evolution.h \
   --project-file dw_evoguide.c --project-file dw_smooth60.c \
   --project-file dw_cheats.c --project-file dw_cheats_data.inc \
-  --project-file dw_newmaps.c \
-  --project-file dw_newmaps_files.c --project-file dw_newmaps_files.h \
-  --project-file dw_newmaps_files.inc --project-file dw_newmaps_scripts.inc \
-  --project-file dw_market.c --project-file dw_market.inc --project-file dw_market_files.inc --project-file dw_market_scripts.inc \
+  --project-file content/content_services.cpp --project-file content/content_services.h \
+  --project-file content/content_services.inc \
   --project-file dw_house.cpp --project-file dw_house_sections.inc \
   --project-file README.md --project-file DISC.md --project-file cheats.txt \
   --project-file DEVELOPING.md \
