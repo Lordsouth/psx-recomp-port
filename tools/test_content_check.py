@@ -3576,7 +3576,7 @@ class MapScriptFlags(unittest.TestCase):
 class MapCast(unittest.TestCase):
     """Characters by key on a pack screen (docs/CONTENT.md, "Characters and fights"): `[[character]]` in map.toml, the
     row's MAPHEAD section `content_check map-section <packs> <key>` prints (the screen bound to row 239, MAPHEAD offset
-    0x6680, a pack Digimon as ff), the load-time cast limits, and `fight`. The built files are the factory's AFAC2
+    0x65A8, a pack Digimon as ff), the load-time cast limits, and `fight`. The built files are the factory's AFAC2
     (records 0-3 Guardromon, script ids 5-8; record 4 Giromon, 9), read from its folder in the source tree, never copied
     under packs/."""
     AFAC = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps.factory", "1.0.0", "factory-pack", "maps", "afac2")
@@ -3591,29 +3591,45 @@ class MapCast(unittest.TestCase):
             + char.__func__("guard_b", 1, "stock:digimon/guardromon", autotalk=2)
             + char.__func__("giro", 4, "stock:digimon/giromon", when="not trigger 627"))
 
-    def packs(self, tmp, cast, script="section arrival\nend\n"):
-        """Pack x with map c: the dw.test screen's map.toml plus `cast`, AFAC2's built pair, `script`."""
+    @classmethod
+    def more_records(cls, n):
+        """AFAC2's screen.map with its last record copied up to n records (the section tests need more than 5)."""
+        b = bytearray(raw(os.path.join(cls.AFAC, "screen.map")))
+        words = struct.unpack_from("<I", b)[0] // 4
+        off = struct.unpack_from("<%dI" % words, b)
+        count = struct.unpack_from("<h", b, off[-2] + 120)[0]
+        at = off[-2] + 122
+        for _ in range(count - 1):
+            at += 84 + 6 * struct.unpack_from("<h", b, at + 0x42)[0]
+        rec = bytes(b[at:off[-1]])
+        b[off[-1]:off[-1]] = rec * (n - count)
+        struct.pack_into("<h", b, off[-2] + 120, n)
+        struct.pack_into("<I", b, 4 * (words - 1), off[-1] + len(rec) * (n - count))
+        return bytes(b)
+
+    def packs(self, tmp, cast, script="section arrival\nend\n", map_bytes=None):
+        """Pack x with map c: the dw.test screen's map.toml plus `cast`, AFAC2's built pair (or `map_bytes`), `script`."""
         root = os.path.join(tmp, "packs")
         d = os.path.join(root, "x", "maps", "c")
         os.makedirs(d)
         with open(os.path.join(root, "x", "pack.toml"), "w", newline="\n") as f:
             f.write(pack_toml("x"))
         for n, b in {"map.toml": (Maps.GOOD + cast).encode(), "script.txt": script.encode(),
-                     "screen.map": raw(os.path.join(self.AFAC, "screen.map")),
+                     "screen.map": map_bytes or raw(os.path.join(self.AFAC, "screen.map")),
                      "screen.tfs": raw(os.path.join(self.AFAC, "screen.tfs"))}.items():
             with open(os.path.join(d, n), "wb") as f:
                 f.write(b)
         return root
 
-    def section(self, cast):
+    def section(self, cast, map_bytes=None):
         with tempfile.TemporaryDirectory() as tmp:
-            code, out, err = run(CHECK, "map-section", self.packs(tmp, cast), "x:map/c")
+            code, out, err = run(CHECK, "map-section", self.packs(tmp, cast, map_bytes=map_bytes), "x:map/c")
         self.assertEqual(code, 0, out + [err])
         return bytes.fromhex(out[0])
 
-    def refused(self, cast):
+    def refused(self, cast, map_bytes=None):
         with tempfile.TemporaryDirectory() as tmp:
-            code, out, _ = run(CHECK, "check", self.packs(tmp, cast))
+            code, out, _ = run(CHECK, "check", self.packs(tmp, cast, map_bytes=map_bytes))
         self.assertEqual(code, 1, out)
         return out
 
@@ -3625,7 +3641,7 @@ class MapCast(unittest.TestCase):
         head = bytes([0xFB, 0, 241, 0, 239, 0, 0x1E, 0, 0xF5, 0, 0x5D, 0])
         base = bytes([0x46, G, 0x47, G, 0, 0, 0x47, G, 1, 2, 0x47, G, 2, 0, 0x47, G, 3, 0])
         inner = bytes([0x46, R, 0x47, R, 4, 0])
-        end = 0x6680 + len(head) + len(base) + 12 + len(inner)
+        end = 0x65A8 + len(head) + len(base) + 12 + len(inner)
         expect = lambda cond, t: (head + base + b"\x19\x00" + bytes([cond, 0]) + struct.pack("<H", t) + b"\x18\x00"
                                   + struct.pack("<H", end) + b"\x19\x00" + inner + b"\xfe\x00")
         self.assertEqual(self.section(self.CAST), expect(1, 627))
@@ -3748,7 +3764,17 @@ class MapCast(unittest.TestCase):
         """Five records, each on a condition other than its neighbour's: five IFs, each loading Guardromon inside."""
         five = "".join(self.char("c%d" % i, i, "stock:digimon/guardromon", when="flag " + "ab"[i % 2]) for i in range(5))
         self.assertEqual(self.refused(five), ["x/maps/c/map.toml:character: the screen's MAPHEAD section would be 104 "
-                                              "bytes: at most 64"])
+                                              "bytes: at most 93"])
+
+    def test_section_fits_93(self):
+        """Six records on three `when`s, two to each: three IFs, each loading Koromon inside, is 14 + 3 x (12 + 2 x 4 +
+        2) = 80 bytes, over the Phase A pool's 64 and within 93."""
+        six = "".join(self.char("c%d" % i, i, "stock:digimon/koromon", when="flag " + "abc"[i // 2]) for i in range(6))
+        sec = self.section(six, map_bytes=self.more_records(6))
+        self.assertEqual(len(sec), 80, sec.hex(" "))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _ = run(CHECK, "check", self.packs(tmp, six, map_bytes=self.more_records(6)))
+        self.assertEqual(code, 0, out)
 
     def test_section_groups_one_condition(self):
         """Consecutive records on one `when` share one IF, and a species only they place (Giromon here) loads once
@@ -3756,7 +3782,7 @@ class MapCast(unittest.TestCase):
         G, R = self.GUARDROMON, self.GIROMON
         head = bytes([0xFB, 0, 241, 0, 239, 0, 0x1E, 0, 0xF5, 0, 0x5D, 0])
         def guarded(pre, inner, t=0x8000):
-            end = 0x6680 + len(head) + len(pre) + 12 + len(inner)
+            end = 0x65A8 + len(head) + len(pre) + 12 + len(inner)
             return pre + bytes([0x19, 0, 0, 0]) + struct.pack("<H", t) + bytes([0x18, 0]) + struct.pack("<H", end) + bytes([0x19, 0]) + inner
         giro = lambda name, rec: self.char(name, rec, "stock:digimon/giromon", when="flag a")
         base = bytes([0x46, G, 0x47, G, 0, 0, 0x47, G, 1, 0, 0x47, G, 2, 0])
@@ -3994,7 +4020,7 @@ class FactoryFolder(unittest.TestCase):
                     self.assertEqual(bytes.fromhex(out[0]), want)
 
     def test_row_sections_are_the_shipped_sections(self):
-        """content_check map-section binds the screen to row 239, script 241, MAPHEAD offset 0x6680: the shipped section
+        """content_check map-section binds the screen to row 239, script 241, MAPHEAD offset 0x65A8: the shipped section
         with its FB operands (script id, row) and its IF's absolute jump target moved there, and nothing else."""
         F = self.gen()
         with tempfile.TemporaryDirectory() as tmp:
@@ -4010,7 +4036,7 @@ class FactoryFolder(unittest.TestCase):
 
 def rebased_section(shipped, at, sid, row):
     """A DLL package's MAPHEAD row section (at MAPHEAD offset `at`, FB operands sid and row) as content_check
-    map-section prints it: bound to row 239, script 241, at 0x6680, each IF's absolute jump target moved by the same.
+    map-section prints it: bound to row 239, script 241, at 0x65A8, each IF's absolute jump target moved by the same.
     Returns (bytes, the number of IFs)."""
     want = bytearray(shipped)
     assert struct.unpack_from("<HH", want, 2) == (sid, row), (struct.unpack_from("<HH", want, 2), sid, row)
@@ -4018,7 +4044,7 @@ def rebased_section(shipped, at, sid, row):
     o, ifs = 0, 0
     while want[o] != 0xFE:                         # the ops a row section holds (docs/GAME.md 4.3, 4.5)
         if want[o] == 0x19:                        # 19 00 c 00 id 18 00 <target> 19 00
-            struct.pack_into("<H", want, o + 8, struct.unpack_from("<H", want, o + 8)[0] - at + 0x6680)
+            struct.pack_into("<H", want, o + 8, struct.unpack_from("<H", want, o + 8)[0] - at + 0x65A8)
             ifs += 1
         o += {0xFB: 6, 0x1E: 4, 0x5D: 2, 0x46: 2, 0x47: 4, 0x19: 12}[want[o]]
     return bytes(want), ifs
@@ -4141,7 +4167,7 @@ class MarketFolder(unittest.TestCase):
                         self.assertEqual(g[6], self.SERVICE_JUMP)
 
     def test_row_sections_are_the_shipped_sections(self):
-        """content_check map-section binds the screen to row 239, script 241, MAPHEAD offset 0x6680: the shipped section
+        """content_check map-section binds the screen to row 239, script 241, MAPHEAD offset 0x65A8: the shipped section
         with its FB operands and its IFs' absolute jump targets moved there, and nothing else; each within the 64 B a
         pool row's section has."""
         M = self.gen()

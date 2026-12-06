@@ -73,6 +73,9 @@ it); Koromon beside them is not.
                   `fight tester` skipped with its WARN line. Talk 5 also warps to dw.test:map/cast2 (no door): on
                   arrival its row is bound and held. Last, cast2, then the cast screen from it, the fight again and a
                   flee onto cast2: the stale 0xFA is cleared on a pack screen too.
+  cast_wide       the room for larger casts (Part 8 Phase B): AFAC2's art with a sixth record and six Koromon on three `when`s
+                  (not flag wide_a, flag wide_b, not flag wide_c), two each: the row's section is 80 B, past the first 64 B
+                  pool's limit, and walking in stands records 0, 1, 4 and 5 (the last IF is read from beyond byte 64).
 
 The market's evolution service (Part 8 Phase B; the factory and market off as well), screen dw.test:map/service on
 AFAC2's art, its door on MAYO03 slot 4: seller (record 2, talk 7, stock Koromon) and four stock Tokomon on records 0, 1,
@@ -388,7 +391,7 @@ WIDE = ('\n[[package]]\nid = "psx.enhancement.widescreen"\nversion = "1.0.0"\n\n
         '[feature.values]\naspect = "21:9"\n')
 FACTORY_MARKET = PKG("dw.newmaps.factory", "factory") + PKG("dw.newmaps.market", "market")
 POOL = list(range(239, 247)) + [250, 251, 252]
-MAPHEAD, SECTIONS, MAP_ENTRIES = 0x801B1D30, 0x6680, 0x801292D4      # content_maps.h, docs/GAME.md 4.1
+MAPHEAD, SECTIONS, SECTION_MAX, MAP_ENTRIES = 0x801B1D30, 0x65A8, 93, 0x801292D4      # content_maps.h, docs/GAME.md 4.1
 TEXT_LINES = (0x801BE174, 0x540)                                      # TEXTBOX_LINES_BUFFER
 SCREEN_KEY, TALK = "dw.test:map/screen", "Hello from a file."
 CENTRE_NCC = 0.5      # the 4:3 view's middle against the backdrop under the live camera; figures stand in it
@@ -461,7 +464,7 @@ def section_ok(r, v, label):
     at = struct.unpack("<H", g.d.read(MAPHEAD + 4 + 4 * v, 2))[0]
     sec = g.d.read(MAPHEAD + at, 6)
     sid = 241 + v - 239 if v <= 246 else 249 + v - 250
-    return r.check(at == SECTIONS + 64 * pool_index(v) and sec == bytes([0xFB, 0, sid, 0, v, 0]),
+    return r.check(at == SECTIONS + SECTION_MAX * pool_index(v) and sec == bytes([0xFB, 0, sid, 0, v, 0]),
                    "%s: MAPHEAD row %d's section is at %#x and starts %s" % (label, v, at, sec.hex(" ")))
 
 
@@ -476,7 +479,7 @@ def tfs_resident(r, label):
 def arm_maphead_trace(g):
     g.d.cmd("wtrace_disarm_all")
     g.d.cmd("wtrace_reset")
-    g.d.cmd("wtrace_arm", lo="0x%08X" % MAPHEAD, hi="0x%08X" % (MAPHEAD + SECTIONS + 64 * 11))
+    g.d.cmd("wtrace_arm", lo="0x%08X" % MAPHEAD, hi="0x%08X" % (MAPHEAD + SECTIONS + SECTION_MAX * 11))
 
 
 def maphead_writes(g, v):
@@ -484,7 +487,7 @@ def maphead_writes(g, v):
     pointer and section, which the bind writes."""
     es = g.d.cmd("wtrace_dump", count=4096)["entries"]
     mine = (MAPHEAD + 4 + 4 * v, MAPHEAD + 6 + 4 * v)
-    sec = (MAPHEAD + SECTIONS + 64 * pool_index(v), MAPHEAD + SECTIONS + 64 * (pool_index(v) + 1))
+    sec = (MAPHEAD + SECTIONS + SECTION_MAX * pool_index(v), MAPHEAD + SECTIONS + SECTION_MAX * (pool_index(v) + 1))
     other = []
     for e in es:
         at = int(e["addr"], 16) | 0x80000000
@@ -1365,9 +1368,29 @@ CAST_SCRIPT = ('section arrival\nend\n\nsection talk 5\nsay "%s"\nset flag cast_
                + "".join("\nsection talk %d\nend\n" % n for n in (6, 7, 9)) + "\nsection talk 8\nfight tester\nend\n")
 
 
-def cast_pack(tmp):
+WIDE_TOML = "".join('\n[[character]]\nname = "w%d"\nrecord = %d\ndigimon = "stock:digimon/koromon"\nwhen = "%s"\n'
+                    % (i, i, ("not flag wide_a", "flag wide_b", "not flag wide_c")[i // 2]) for i in range(6))
+
+
+def six_records(built):
+    """AFAC2's screen.map with its last record copied up to 6 records (the largest cast section needs more than 5)."""
+    b = bytearray(built)
+    words = struct.unpack_from("<I", b)[0] // 4
+    off = struct.unpack_from("<%dI" % words, b)
+    at = off[-2] + 122
+    for _ in range(struct.unpack_from("<h", b, off[-2] + 120)[0] - 1):
+        at += 84 + 6 * struct.unpack_from("<h", b, at + 0x42)[0]
+    rec = bytes(b[at:off[-1]])
+    b[off[-1]:off[-1]] = rec
+    struct.pack_into("<h", b, off[-2] + 120, struct.unpack_from("<h", b, off[-2] + 120)[0] + 1)
+    struct.pack_into("<I", b, 4 * (words - 1), off[-1] + len(rec))
+    return bytes(b)
+
+
+def cast_pack(tmp, wide=False):
     """packs/dw.test without its screens, plus maps/cast: dw.test's screen's map.toml with the arrival at AFAC2's warp
-    slot 0 spawn, the cast above, CAST_SCRIPT and AFAC2's built pair."""
+    slot 0 spawn, the cast above, CAST_SCRIPT and AFAC2's built pair. `wide`: a 6-record map and WIDE_TOML instead
+    (6 conditional records, an 80 B section), no CAST_SCRIPT talks."""
     dest = os.path.join(tmp, "dw.test")
     shutil.copytree(TEST_PACK, dest, ignore=lambda d, names: ["screen", "flags"] if os.path.basename(d) == "maps" else [])
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
@@ -1375,11 +1398,14 @@ def cast_pack(tmp):
     os.makedirs(d)
     with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(good.replace('name = "Test screen"', 'name = "Cast screen"').replace("x = -100\n", "x = 0\n", 1)
-                 + CAST_TOML)
+                 + (WIDE_TOML if wide else CAST_TOML))
     with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
-        fh.write(CAST_SCRIPT)
+        fh.write("section arrival\nend\n" if wide else CAST_SCRIPT)
     for built in ("screen.map", "screen.tfs"):
         shutil.copyfile(os.path.join(AFAC, built), os.path.join(d, built))
+    if wide:
+        with open(os.path.join(d, "screen.map"), "wb") as fh:
+            fh.write(six_records(open(os.path.join(AFAC, "screen.map"), "rb").read()))
     d = os.path.join(dest, "maps", "cast2")  # no door: only cast's warp leads here (install_packs adds the glade's pair)
     os.makedirs(d)
     with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
@@ -1423,10 +1449,10 @@ def slot_log_line(r, pattern, timeout=30):
     return None
 
 
-def cast(a):
+def cast(a, wide=False):
     from verify_content import slot_table
     tmp = tempfile.mkdtemp()
-    cleanup = install_packs(a, {"dw.test": cast_pack(tmp)})
+    cleanup = install_packs(a, {"dw.test": cast_pack(tmp, wide)})
     try:
         r = Run(a, "maps_cast", STATE)
         g, f, check = r.g, r.f, r.check
@@ -1439,7 +1465,19 @@ def cast(a):
             v = row_of(map_rows(r), CAST_KEY)
             if not check(v in POOL, "the MAYO03 load bound %s to pool row %s" % (CAST_KEY, v)):
                 return finish(r, "cast")
-            sec = g.d.read(MAPHEAD + SECTIONS + 64 * pool_index(v), 64)
+            sec = g.d.read(MAPHEAD + SECTIONS + SECTION_MAX * pool_index(v), SECTION_MAX)
+            if wide:   # 6 conditional records on 3 conditions: 14 + 3 x (12 + 2 x 4 + 2) = 80 B, past the old 64
+                end = sec.index(b"\xfe\x00", 12) + 2
+                print("MEASURE row %d wide section: %s" % (v, sec.hex(" ")), flush=True)
+                check(end == 80 and sec[:2] == bytes([0xFB, 0]), "the 6-record section is 80 B (> 64, <= %d): %d"
+                      % (SECTION_MAX, end))
+                if not walk_in(r, "walking in", target=v):
+                    return finish(r, "cast")
+                g.advance(20)
+                npcs = cast_npcs(f)
+                check(npcs == {0: KOROMON, 1: KOROMON, 4: KOROMON, 5: KOROMON}, "records 0, 1, 4, 5 stand (the flag "
+                      "conditions of the last IF are read past byte 64), 2 and 3 do not (%s)" % npcs)
+                return finish(r, "cast")
             tester = next((sec[i + 1] for i in range(12, 60) if sec[i] == 0x47 and sec[i + 2] == 2), None)
             print("MEASURE row %d section: %s" % (v, sec.hex(" ")), flush=True)
             check(tester is not None and tester >= 180 and bytes([0x47, tester, 2, 1]) in sec,
@@ -1684,7 +1722,7 @@ def service(a):
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
-         "flags": flags, "cast": cast, "service": service}
+         "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service}
 
 
 def main():

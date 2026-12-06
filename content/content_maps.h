@@ -63,8 +63,8 @@ bool content_maps_stock_hash(int row, uint32_t* out);
  *   - its MAPHEAD section, `FB 00 <script id> <row>`, `1E 00 F5 <variant>`, `5D <font>`, one `46 <type>` per species and
  *     `47 <type> <slot> <autotalk>` per record placed always, then each conditional record's IF (content_map_section,
  *     content_registry.h), `FE 00`, at
- *     MAPHEAD offset 0x6680 + 64 x the row's pool index (table entries 310-485: past entries 256-304, which the Black
- *     Market's DLL package used until Part 8 Phase B, never read by getScript, docs/GAME.md 4.1), and row's entry in MAPHEAD's section table
+ *     MAPHEAD offset 0x65A8 + 93 x the row's pool index (table entries 256-511, which the Black Market's DLL package
+ *     used until Part 8 Phase B; never read by getScript, docs/GAME.md 4.1), and row's entry in MAPHEAD's section table
  *     repointed there. Script id 241 + (row - 239) for rows 239-246, 249 + (row - 250) for 250-252.
  *
  * WHAT BINDS: the entrance patch, the screen its door leads to (before it writes targetMap); serving a pack screen's

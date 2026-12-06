@@ -148,7 +148,7 @@ std::vector<MapPlace> content_map_places(const ContentEntry& e, const MapShape& 
  * FB 00 sid row, 1E 00 F5 variant, 5D font, then a LOAD_DIGIMON per species and a SET_DIGIMON per record placed
  * always, then one IF per run of consecutive records on one condition (the species only it places loaded inside),
  * FE 00. "" with *out, else why: over CONTENT_MAP_SECTION_MAX bytes. */
-#define CONTENT_MAP_SECTION_MAX 64u
+#define CONTENT_MAP_SECTION_MAX 93u
 std::string content_map_section(unsigned row, unsigned sid, unsigned at, int variant, int font,
                                 const std::vector<MapPlace>& recs, std::vector<uint8_t>* out);
 /* The absolute folder (root + "/" + folder) a file asset `field` of e is read from: the overriding pack's folder when

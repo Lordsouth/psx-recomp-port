@@ -898,7 +898,7 @@ void refuse_casts(std::vector<ContentEntry>& found, const StockCatalog* st, std:
             if (species.size() > 4)
                 bad("character", "the cast has " + std::to_string(species.size()) +
                                      " species: at most 4 share a screen (docs/GAME.md 5.5)");
-            else if (!why.empty() || !(why = content_map_section(239, 241, 0x6680, 0, 0, recs, &sec)).empty())
+            else if (!why.empty() || !(why = content_map_section(239, 241, 0x65A8, 0, 0, recs, &sec)).empty())
                 bad("character", why);
             /* What can stand together: each distinct `when` condition (flag <name>, trigger <n>) is one boolean and
              * `not` its negation; the estimate is the heaviest over every assignment (at most 2^8: 8 records). */

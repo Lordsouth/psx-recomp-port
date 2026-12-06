@@ -1259,11 +1259,11 @@ when = "not flag guard_beaten" # optional: placed only while this holds
   character <name> (<digimon>) not placed: no slot` (`content.map.character_unbound`); the rest of the screen plays.
 - **Limits, checked when the folder loads.** At most **4 species** on one screen (the records that keep their built
   Digimon count too; they share the game's model slots, docs/GAME.md 5.5): `the cast has 5 species: at most 4 share a
-  screen`. The load section holds at most **64 bytes**: 14 fixed, 2 per species placed always and 4 per record placed
+  screen`. The load section holds at most **93 bytes**: 14 fixed, 2 per species placed always and 4 per record placed
   always; then each run of consecutive records on one `when` takes 12 for its test, 4 per record and 2 per species no
   record placed always has. 8 records placed always fit (at most 54 bytes), and so do 5 records on one `when` (at most
-  54); 5 records whose `when`s alternate do not (104). Past it the folder is refused with the size (`the screen's
-  MAPHEAD section would be 104 bytes: at most 64`). The
+  54) and 6 records on three `when`s, two each (80); 5 records whose `when`s alternate do not (104). Past it the folder
+  is refused with the size (`the screen's MAPHEAD section would be 104 bytes: at most 93`). The
   models must fit the game's heap: their files plus their bones per record placed, at most **177,574 B** by the formula
   of docs/GAME.md 3.11, the most a screen was run with in game (`the cast's model heap estimate is 335058 B: at most
   177574`). Only what can stand together is added up: the estimate is the heaviest over every way the screen's `when`

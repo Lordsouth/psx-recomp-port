@@ -166,9 +166,9 @@ namespace fs = std::filesystem;
 constexpr uint32_t A = CONTENT_ARENA_BASE;
 constexpr uint32_t FIRST = CONTENT_MAP_FIRST, COUNT = CONTENT_N_MAP_SLOTS;  /* values 239-252 */
 constexpr uint32_t MAPHEAD = 0x801B1D30u;     /* MAPHEAD_SCRIPT_BUFFER (docs/GAME.md 4.1) */
-constexpr uint32_t SECTIONS = 0x6680u;        /* MAPHEAD offset of pool index 0's section: table entry 310 */
+constexpr uint32_t SECTIONS = 0x65A8u;        /* MAPHEAD offset of pool index 0's section: table entry 256 */
 constexpr uint32_t SECTION_MAX = CONTENT_MAP_SECTION_MAX;  /* the registry's limit: one place to change it */
-static_assert(SECTIONS + 11 * SECTION_MAX <= 0x69A8u, "the 11 pool sections end before MAPHEAD table entry 512");
+static_assert(SECTIONS + 11 * SECTION_MAX <= 0x69A8u, "the 11 pool sections end within table entries 256-511 (0x65A8-0x69A7), before entry 512");
 constexpr uint32_t CURRENT_SCREEN = 0x80134DA8u, PREVIOUS_SCREEN = 0x80134DA9u, TARGET_MAP = 0x80134DE0u;
 constexpr uint32_t MAP_WARPS = 0x80138730u;   /* live: six i16[10], targetMap at +0x50 (GAME.md 3.7) */
 constexpr uint32_t WORLD_POOP = 0x80138504u;  /* 100 x {u8 map, x, y; i8 size} (GAME.md 8.5) */

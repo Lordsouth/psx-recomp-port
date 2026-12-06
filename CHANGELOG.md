@@ -35,6 +35,9 @@ loads with the market on or off, and MetalEtemon stays recruited; a card saved i
 in the market where you stood while it is ticked. Black Market save states from before this change (save states made
 with Black Market ticked) are refused, because the market's mod settings changed (not yet run).
 
+**Changed: a map's cast has more room.** The list of who stands on a pack screen, with their conditions, can now be up to 93 bytes
+(it was 64): six characters on three different conditions fit where five on alternating ones already did not.
+
 **New: content packs can add maps (the first step).** A pack's `maps/<name>/` folder (a built `screen.map` and
 `screen.tfs`, a `map.toml` and a `script.txt`) now makes a screen the game plays: a door added to a stock screen leads
 there, its exits lead on, and a small script language gives it a line of talk, a fight, a one-time reward and warps. A
