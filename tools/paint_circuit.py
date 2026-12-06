@@ -25,7 +25,8 @@ band in their own darker, smoother concrete, a visible sleeve round every bundle
 (seed 2 also made the pads glow). Z alone from step 3 redesigned the traces (diagonal hatching, blotches); Z alone from
 step 5 keeps the layout's floor as its context, so the floor round the traces keeps its grain and tone and the traces
 stay where the guide has them: seeds 1-6 at step 5 all pass (trace 75-82%, lit 56-67%); 6 has the cleanest matte
-cream traces and round pads (3 left two traces as dark dotted lines).
+cream traces and round pads (3 left two traces as dark dotted lines). The glade and AFAC1-3 use the same recipe (Z alone
+from step 5, seeds swept per screen); see the plan's Task 3 notes.
 
     py tools/paint_circuit.py --map factory|glade [--screen N]          writes <art>_circuit.png + .json
     py tools/paint_circuit.py --map factory --screen 4 --sweep 1:1,0:6:5  candidates (qwen:z[:z_start]) in
