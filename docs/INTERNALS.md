@@ -730,7 +730,8 @@ DLL package; on 1.5 its edition `market-15` ran in its place until 1.5 was retir
   hash) and writes `content/content_services.inc`; `--check` compares the manifest, the folder and that include. A card
   saved in the back room by the DLL package (ROOM07 exit 0 at the door's spawn) continues there with the folder, and
   BMBR1 shows MetalEtemon alone when it carries trigger 631 (`verify_market.py old_card`). A savestate made with the
-  DLL package ticked is refused, because the package's plan (its fingerprint) changed. With the market gone from
+  DLL package ticked is refused, because the package's plan (its fingerprint) changed, as the factory's [inferred: not
+  run for the market]. With the market gone from
   `MMM.DAT`, `dw_newmaps.c` and its tables were deleted (3.3).
 - **Row sections in the DG table's tail (retired with the DLL package).** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
   on 1.5), so they live in `SCRIPT_OFFSET_TABLE` entries 256-511, from MAPHEAD offset `SECTION_BASE` 0x65A8 (GAME.md 4.1).
