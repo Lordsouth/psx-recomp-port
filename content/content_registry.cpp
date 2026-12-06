@@ -791,7 +791,8 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
                     "names");
     /* Chests (docs/CONTENT.md, "Chests and pickups"; docs/GAME.md 4.6): spawnChest walls the 4 x 4 cells x-2..x+1,
      * z-2..z+1 round its cell and opens from the cell 4 away on its facing, so those cells must be floor and the walls
-     * must not cover an arrival's spawn, a warp cell, a record's place or another chest's walls or opening cell. */
+     * must not cover an arrival's spawn, a warp cell, a record's place, a pickup's cell or another chest's walls or
+     * opening cell. */
     const size_t before = problems.size();
     const std::vector<MapChest> chests = map_chests(data, key);
     struct Box { int tx, tz, ox, oz; };

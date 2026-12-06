@@ -676,7 +676,7 @@ compiles a `[[pickup]]`'s x and z to: (-1250, 350) is `74 <item> 25 00 2E 00`. `
 (`clearDroppedItems`), so a field item is placed again by every arrival, and no trigger records one taken. Stock gates
 some with STORE_RANDOM into a pstat and an IF on it: DG 1's arrival opens `24 00 6E 63`, `19 00 0B 00 6E 27 18 00 42 00
 19 00` (IF pstat 110 <= 39, else past the op), `74 2C 4E 00 1F 00` [disc: read 2026-12-06]; all 241 stock SPAWN_ITEMs
-are in arrival sections. The take: `checkItemPickup` (`src/main/tamer.c:618-656`) offers the first entry within one
+are in arrival sections [disc: the Phase C recon's full count]. The take: `checkItemPickup` (`src/main/tamer.c:618-656`) offers the first entry within one
 cell of the tamer's (state 7, once until he leaves its reach), `tamerTickPickupItem` (0x800AA2F4, `:1400-1490`) names it
 (`TAKE_CHEST_ITEM`) and on Cross tests the room with `giveItem(type, 0)`: no room says so (`TAKE_CHEST_STATE` 1) and
 the item stays; room calls `pickupItem` (0x800C5490, `src/main/item.c:2639-2650`: `giveItem(type, 1)`, then
