@@ -16,7 +16,7 @@ releases went out before a player reported it.
 
 Checks, cheap first (plus a mod-payload check: under mods/preloaded/packages only
 manifests ship, and the few allowed files, the Digimon World 1.5 BPS, the Hidden
-Glade's map folder and the Abandoned Factory's and the Black Market's map files,
+Glade's, the Abandoned Factory's and the Black Market's map folders,
 must match their hashes):
 
   headers  Every quoted #include in the staged framework's C/C++ resolves to a
