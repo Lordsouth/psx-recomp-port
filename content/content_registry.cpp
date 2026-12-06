@@ -734,7 +734,7 @@ std::vector<MapShop> map_shops(const ContentValue& data) {
  * reads them into (GENERAL_BUFFER, 0x78800 B), and the rules across map.toml's fields. map.toml itself is checked. */
 constexpr uintmax_t MAP_FILE_MAX = 0x78800;
 void check_map(const ContentValue& data, const Pack& p, const std::string& dir, const std::string& key,
-               std::vector<ContentProblem>& problems) {
+               std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
     const std::string path = dir + "map.toml";
     const auto bad = [&](const std::string& field, const std::string& m) { problems.push_back({p.folder, path, field, m}); };
     std::vector<uint8_t> built[2];  /* screen.map, screen.tfs */
@@ -867,13 +867,17 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
             if (shops[j].name == shops[i].name)
                 bad(at + ".name", quoted(shops[i].name) + " is also shop[" + std::to_string(j) + "]'s name");
         const auto& g = shops[i].goods;
-        for (size_t k = 0; k < g.size(); ++k)
+        for (size_t k = 0; k < g.size(); ++k) {
+            if (g[k].second > 9999)  /* as an item's sold_at price */
+                warnings.push_back({p.folder, path, at + ".goods[" + std::to_string(k) + "].price",
+                                    "the shop prints 4 digits"});
             for (size_t j = 0; j < k; ++j)
                 if (g[j].first == g[k].first) {
                     bad(at + ".goods[" + std::to_string(k) + "].item", quoted(g[k].first) + " is also goods[" +
                                                                          std::to_string(j) + "]'s: one item has one price a shop");
                     break;
                 }
+        }
     }
     if (!shaped || problems.size() != before) return;
     const uint8_t* col = built[0].data() + shape.collision;
@@ -1365,7 +1369,7 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
                            p.folder, dir + t.file, "", problems, warnings);
             }
             if (problems.size() == before && !std::strcmp(t.type, "map"))
-                check_map(data, p, dir, p.id + ":map/" + key.second, problems);
+                check_map(data, p, dir, p.id + ":map/" + key.second, problems, warnings);
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
                                    p.folder + "/" + dir.substr(0, dir.size() - 1), p.base, std::move(data), {}});

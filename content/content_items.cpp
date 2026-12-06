@@ -578,6 +578,15 @@ int pstat_now(int n) {
     return ram(st) ? psx_mod_read_byte(st + PSTATS + (uint32_t)n) : 0;
 }
 
+/* openShop's Buy pane is up (its list or an amount box over it): ITEM_MENU_TYPE 0 with the routine waiting in state 1
+ * and no keeper line or choice (SCRIPT_TEXTBOX_MODE 0 or 3; src/main/script_common.c:1618-1725, script_textbox.c:969).
+ * Every way from Buy to Sell passes the Buy/Sell/Quit choice (mode 2), and Buy fills its list again (state 4). */
+bool buy_pane() {
+    constexpr uint32_t SCRIPT_STATE_2 = 0x80134FFAu, SCRIPT_TEXTBOX_MODE = 0x80135008u, ITEM_MENU_TYPE = 0x80135011u;
+    const uint8_t mode = psx_mod_read_byte(SCRIPT_TEXTBOX_MODE);
+    return !psx_mod_read_byte(ITEM_MENU_TYPE) && psx_mod_read_byte(SCRIPT_STATE_2) == 1 && (mode == 0 || mode == 3);
+}
+
 /* A good's value now without binding: a stock key's id, a pack item's bound value; -1 for neither. */
 int good_now(const std::string& key) {
     static const std::string pre = "stock:item/";
@@ -635,7 +644,7 @@ bool open_pack_shop(MapShop* out, std::string* key) {
 int pack_shop_rows() {
     MapShop s;
     std::string screen;
-    if (!open_pack_shop(&s, &screen)) return -1;
+    if (!g_reg || !open_pack_shop(&s, &screen)) return -1;
     const uint32_t box = psx_mod_read_word(ITEM_MENU_LEFT);
     const uint32_t buf = ram(box) ? psx_mod_read_word(box) : 0;
     if (!ram(buf)) return -1;
@@ -651,6 +660,7 @@ int pack_shop_rows() {
             continue;
         }
         const int32_t p = price ? price : source_price(v);
+        if (p < 0) continue;  /* nothing prices it: unlisted rather than sold at a stale word */
         psx_mod_write_word(price_word(v), (uint32_t)p);
         const uint8_t flag = list_flag((uint8_t)v, p, budget);
         psx_mod_write_byte(buf + 2 * n, (uint8_t)v);
@@ -700,14 +710,19 @@ int ov_pickup_item(struct CPUState* cpu) {
 }  // namespace
 
 void content_shops_restore(bool always) {
-    const ContentEntry* e = g_ready && g_reg && (always || !pstat_now(SHOP_PSTAT)) ? screen_now() : nullptr;
+    if (!g_ready || !g_reg) return;
+    const auto put_back = [](int v) {
+        const int32_t p = source_price(v);
+        if (p >= 0 && psx_mod_read_word(price_word(v)) != (uint32_t)p) psx_mod_write_word(price_word(v), (uint32_t)p);
+    };
+    if (always) {  /* every row: a shop left by a warp priced goods of the screen before */
+        for (int v = 0; v <= 254; ++v) put_back(v);
+        return;
+    }
+    const ContentEntry* e = !pstat_now(SHOP_PSTAT) || !buy_pane() ? screen_now() : nullptr;
     if (!e || !e->data.is_table() || !e->data.as_table().count("shop")) return;
     for (const MapShop& s : content_map_shops(*e))
-        for (const auto& g : s.goods) {
-            const int v = good_now(g.first);
-            const int32_t p = source_price(v);
-            if (p >= 0 && psx_mod_read_word(price_word(v)) != (uint32_t)p) psx_mod_write_word(price_word(v), (uint32_t)p);
-        }
+        for (const auto& g : s.goods) put_back(good_now(g.first));
 }
 
 std::string content_shop_key(uint16_t row, int pstat24) {

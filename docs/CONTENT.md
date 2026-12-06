@@ -1393,13 +1393,15 @@ end
   section 0x4C4; over the list it says "Shop."). The list is the shop's goods in order, each bought as a stock item is: a row
   is grey, and refused, when its price is more than your bits, when a stack of it holds 99, or when the bag has no free
   slot and no stack of it to grow. When the shop closes the script goes on after `shop`. Sell sells from the bag as any
-  shop does.
+  shop does, at half each item's own price.
 - **Prices.** A good without `price` costs the item's own (`price` in its item.toml, or a stock item's, with any
   `[override]`). With `price`, it costs that here: the list's price column, the amount box and the purchase all charge
-  it. While a shop is open its goods are priced as the shop says everywhere in the game, so selling one of them in that
-  shop, once Buy has drawn the list, pays half the shop's price. When the shop closes every good is priced as its own
-  again, and so it is after a map load or a save state loaded with no shop open; a save state taken in the shop comes
-  back with the shop's prices, until it closes.
+  it. Only while the Buy list is up are its goods priced as the shop says; anywhere else, Sell in the same shop
+  included, every item is priced as its own, so selling one pays half its own price whatever the shop charges. A map
+  load prices every item as its own; a save state taken with the Buy list up comes back with the shop's prices until
+  you leave the list.
+- **Price above 9999.** The shop prints 4 digits, so a good's `price` over 9999 loads with a warning, as an item's
+  `sold_at` price does.
 - **A pack item that has no value now** (every item slot held) is left off the list, with one line in the log each time
   the list is drawn (`shop <name> of <screen key>: <item> not listed: <why>`); the rest of the list opens. A listed pack
   item holds its slot as a `sold_at` row does (Items, "Shops").
@@ -1410,8 +1412,8 @@ end
 - **Under the hood** `shop <name>` stores the shop's place in the list, plus 1, in pstat 46 (free and not saved), sets
   the game's trigger 384 (the first of the stock shops' item triggers, which the game checks before it opens a shop)
   and calls the stock shop routine; after it, both are cleared. dw.content's wrap of the list's fill then lists the
-  goods, writing each good's price into the item table, and puts the items' own prices back while pstat 46 is 0
-  (docs/GAME.md 17.11). Test builds print the state with `content shop open`.
+  goods, writing each good's price into the item table, and puts the items' own prices back whenever the Buy list is
+  not up (docs/GAME.md 17.11). Test builds print the state with `content shop open`.
 
 ## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B; items, money, choices and music in Phase C
 

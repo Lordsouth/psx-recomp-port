@@ -2431,7 +2431,8 @@ def shop(a):
       - with 200 bits the gem's row is grey (flag 0) and refused, the others not;
       - closed (the talk's box after it plays), pstat 46 is 0 and every listed price word is its own again;
       - a save state taken with the list open; closed, then the state loaded in the same process: the list is up, the
-        words are the set prices, a meat bought costs 30; closed, the words are their own;
+        words are the set prices, a meat bought costs 30; then Sell in the same shop: the words are their own, and the
+        meat sells for half its own price (not half the shop's 30); Buy again: the set prices; closed, their own;
       - a new process loads the state: pstat 46 = 1, the words the set prices, the amount box takes 250; closed, every
         word is its own again."""
     from field_drive import MONEY
@@ -2460,7 +2461,8 @@ def shop(a):
             print("MEASURE %s: rows %s, words %s, pstat 46 %d, shop open: %s" % (
                 label, rows, [word(t) for t, _ in rows], f.pstat(46), r.cmd("shop open").strip().replace("\n", " | ")),
                 flush=True)
-            check(ok and rows, "%s: the buy list is open (%s), screenshot %s" % (label, rows, r.shot("shop_" + label)))
+            check(ok and rows, "%s: the buy list is open (%s), screenshot %s"
+                  % (label, rows, r.shot("shop_" + label.replace(" ", "_"))))
             return rows
 
         def words_are(which, label):
@@ -2470,15 +2472,16 @@ def shop(a):
                          % (label, "set" if which == "set" else "own", got, want))
 
         def buy(row, label):
-            """Row `row` bought once: SHOP_ITEM_PRICE as the amount box took it, and the purse's loss."""
-            m0, took = purse(), None
+            """Row `row` bought once: SHOP_ITEM_PRICE as the amount box took it, the purse's loss, and the unit price
+            with the box up (the Buy pane: the shop's word; the restore puts the own one back once the purchase ends)."""
+            m0, took, unit = purse(), None, None
             if I.pane_to(g, I.ITEM_MENU_LEFT, row):
                 I.press(g, "cross", 30)
                 if check(f.wait_for(lambda: I.box_state(g, 3) == 1, 10), "%s: the amount box is up" % label):
-                    took = f.i32(SHOP_ITEM_PRICE)
+                    took, unit = f.i32(SHOP_ITEM_PRICE), I.unit_price(g, I.pane(g, I.ITEM_MENU_LEFT)[row][0])
                     I.press(g, "cross", 30)
                     f.wait_for(lambda: purse() != m0, 10)
-            return took, m0 - purse()
+            return took, m0 - purse(), unit
 
         def close(label):
             I.leave_routine(f)
@@ -2517,18 +2520,19 @@ def shop(a):
             check(stock_own(meat) != 30, "meat's own price (%d) is not the set 30, so the swap shows" % stock_own(meat))
             words_are("set", "the list")
             check(f.pstat(46) == 1, "pstat 46 holds the shop's index + 1 (%d)" % f.pstat(46))
-            took, paid = buy(2, "the gem")
+            took, paid, unit = buy(2, "the gem")
             b = f.bag()
-            check(took == 250 and paid == I.unit_price(g, gem) and (b[0], b[30]) == (gem, 1),
-                  "the gem bought: the amount box took %s (want 250), the purse lost %d (unit %d), the bag holds %s x%d"
-                  % (took, paid, I.unit_price(g, gem), b[0], b[30]))
+            check(took == 250 and paid == unit and (b[0], b[30]) == (gem, 1),
+                  "the gem bought: the amount box took %s (want 250), the purse lost %d (unit %s), the bag holds %s x%d"
+                  % (took, paid, unit, b[0], b[30]))
             close("after the purchase")
             words_are("own", "closed")
 
             set_purse(200)
             rows = open_list("short")
             check(rows == [(med, 1 if stock_own(med) <= 200 else 0), (meat, 1), (gem, 0)],
-                  "with 200 bits the gem's row is grey (flag 0), the others not (%s)" % rows)
+                  "with 200 bits each row over 200 is grey (flag 0): med_recovery (%d), the gem (250); meat (30) not "
+                  "(%s)" % (stock_own(med), rows))
             I.refused_press(r, I.ITEM_MENU_LEFT, 2, lambda: (bytes(f.bag()), purse()), "the short purse")
             close("short")
             words_are("own", "closed again")
@@ -2544,9 +2548,29 @@ def shop(a):
             check(I.list_open(g, 0) and f.pstat(46) == 1, "the state loaded in the same process: the list is up, "
                   "pstat 46 = %d" % f.pstat(46))
             words_are("set", "the state loaded after a close")
-            took, paid = buy(1, "a meat after the load")
-            check(took == 30 and paid == I.unit_price(g, meat), "a meat bought after the load costs the set price: the "
-                  "amount box took %s, the purse lost %d (unit %d)" % (took, paid, I.unit_price(g, meat)))
+            took, paid, unit = buy(1, "a meat after the load")
+            check(took == 30 and paid == unit, "a meat bought after the load costs the set price: the "
+                  "amount box took %s, the purse lost %d (unit %s)" % (took, paid, unit))
+            sold_ok = I.routine_until(f, lambda: I.list_open(g, 1), choose=lambda: I.pick(g, 1))
+            g.advance(20)
+            right = I.pane(g, I.ITEM_MENU_RIGHT) or []
+            row = next((i for i, (t, _) in enumerate(right) if t == meat), None)
+            check(sold_ok and row is not None, "Sell after a purchase: the sell list is up, the meat on row %s (%s), "
+                  "screenshot %s" % (row, right[:4], r.shot("shop_sell")))
+            words_are("own", "the sell pane")
+            m0, took = purse(), None
+            if row is not None and I.pane_to(g, I.ITEM_MENU_RIGHT, row):
+                I.press(g, "cross", 30)
+                if check(f.wait_for(lambda: I.box_state(g, 3) == 1, 10), "the meat's sell amount box is up"):
+                    took = f.i32(SHOP_ITEM_PRICE)
+                    I.press(g, "cross", 30)
+                    f.wait_for(lambda: purse() != m0, 10)
+            half = stock_own(meat) // 2
+            check(took == half and purse() - m0 == half, "a meat sold in the pack shop pays half its own price: the "
+                  "amount box took %s, the purse gained %d (want %d, not half the shop's 30)" % (took, purse() - m0, half))
+            check(I.routine_until(f, lambda: I.list_open(g, 0), choose=lambda: I.pick(g, 0)), "Buy again after the sale")
+            g.advance(20)
+            words_are("set", "Buy again after the sale")
             close("the loaded shop")
             words_are("own", "the loaded shop closed")
         except Exception as e:
@@ -2562,7 +2586,7 @@ def shop(a):
             check(f.screen() == v and I.list_open(g, 0) and f.pstat(46) == 1, "a new process loaded the state: on the "
                   "shop screen (row %d), the list up, pstat 46 = %d" % (f.screen(), f.pstat(46)))
             words_are("set", "a new process's loaded state")
-            took, _ = buy(2, "the gem in the new process")
+            took, _, _ = buy(2, "the gem in the new process")
             check(took == 250, "the gem's amount box takes 250 in the new process (%s)" % took)
             close("the new process's shop")
             words_are("own", "the new process's shop closed")

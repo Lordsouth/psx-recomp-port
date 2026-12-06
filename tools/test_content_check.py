@@ -4232,6 +4232,15 @@ class MapShops(unittest.TestCase):
                                                             'section talk 6\nshop s3\nend\n'))
         self.assertEqual((code, out), (0, []), err)
 
+    def test_shop_price_warning(self):
+        # a price over 9999 loads with a warning, as an item's sold_at price does: the shop prints 4 digits
+        for price, want in ((10000, ["warning: x/maps/c/map.toml:shop[0].goods[1].price: the shop prints 4 digits"]),
+                            (9999, [])):
+            with tempfile.TemporaryDirectory() as tmp:
+                shops = self.shop("corner", [("stock:item/meat", None), ("stock:item/sm_recovery", price)])
+                code, out, err = run(CHECK, "check", self.packs(tmp, shops, 'section talk 6\nshop corner\nend\n'))
+            self.assertEqual((code, out), (0, want), err)
+
     def test_the_committed_shop_screen_compiles(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = committed_packs(tmp)

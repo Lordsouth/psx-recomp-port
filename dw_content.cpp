@@ -1147,7 +1147,7 @@ int ov_map_loaded(struct CPUState*) {
     if (g_slots_ready)
         for (const std::string& l : slot_sweep(g_slots)) plan_log(l);
     content_items_map_loaded();
-    content_shops_restore(true);  /* after the sweep: a pack shop's goods priced as their own (content_items.h) */
+    content_shops_restore(true);  /* after the sweep: every item priced as its own (content_items.h) */
     return 0;
 }
 
@@ -1455,7 +1455,7 @@ void content_vblank() {
         psx_mod_counter_add("content.map.stale_fa_cleared", 1);
     }
     content_service_vblank();  /* the market's evolution service: requests 1, 2 and 4 (content_services.h) */
-    content_shops_restore();   /* no pack shop open: its goods' prices their own again (content_items.h) */
+    content_shops_restore();   /* no pack shop's Buy pane up: its goods' prices their own again (content_items.h) */
     content_starter_vblank();
     content_egg_vblank();
     /* cheats.txt's "Shrink your own collision box" writes the old copy's DIGIMON_DATA[0].radius, which nothing reads
@@ -1486,7 +1486,7 @@ void content_savestate() {
     g_radius_seen = psx_mod_read_half(STOCK_RADIUS0);  /* the restored old copy's word is the baseline for the cheat */
     if (!std::memcmp(h, g_hash, 32)) {
         content_saves_flag_rows();  /* a Phase B state's flag rows to their bits: this pack set's only */
-        content_shops_restore();    /* with no pack shop open in the state (one open keeps its prices until it closes) */
+        content_shops_restore();    /* unless the state has a pack shop's Buy pane up (it keeps the shop's prices) */
         house_guide_place();  /* the restored room's guide (the mapping is host state) */
         return;
     }

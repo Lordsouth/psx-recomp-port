@@ -90,10 +90,12 @@ constexpr uint32_t SCRIPT_STATE_PTR = 0x80134FB8u, PSTATS = 212 + 33 + 100;
 /* Shops on pack screens (docs/CONTENT.md, "Shops on pack screens"): with SHOP_PSTAT k + 1 on a pool row, the
  * shop_buy wrap lists that screen's k-th [[shop]]'s goods instead of the stock rows, binding each pack good, and sets
  * each listed value's arena price word to the good's price (no pack rows by sold_at there: a pool row has no shop
- * key). content_shops_restore, while SHOP_PSTAT is 0 (dw.content's VBlank, map load and save-state load), writes every
- * goods value's price word on the screen on view back from the price the registry writes it from (a bound pack item's
- * `price`, a stock override's, the stock table's), never from guest memory, and binds nothing; a word already right is
- * left alone. always: whatever SHOP_PSTAT holds (the map-load sweep: no shop is open across a load). */
+ * key). content_shops_restore, unless the Buy pane of a shop SHOP_PSTAT names is up (dw.content's VBlank and save-state
+ * load), writes every goods value's price word on the screen on view back from the price the registry writes it from
+ * (a bound pack item's `price`, a stock override's, the stock table the fill copies), never the arena word, and binds
+ * nothing; a word already right is left alone. So Sell, reached only through the Buy/Sell/Quit choice, pays half the
+ * item's own price; Buy fills (and prices) its list again. always (the map-load sweep): every stock row and every bound
+ * pack value, whatever SHOP_PSTAT holds, so a shop left by a warp keeps no price. */
 void content_shops_restore(bool always = false);
 
 /* A pack item key bound to a slot: its value 128-254, or -1 with *why. */

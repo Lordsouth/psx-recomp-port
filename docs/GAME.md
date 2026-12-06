@@ -712,7 +712,7 @@ target ahead on the positive side by less than its duration never finishes, as t
 | 1..6 | Prosperity, tournament day, id, Digimon, Sukamon backup (`include/dw/pstat.h:261-266`), show map name on warp (`src/main/script_interp.c:860-877`) |
 | 7..15, 20 | **Free and saved.** Horizon's list agrees |
 | 16..19, 21..44 | Scripts; 0x1C..0x1F also rise daily (`src/main/script_common.c:1425-1431`) |
-| 45..99 | **Free, not saved.** Raw byte scans here are false hits. Also 104, 114, 115, 118, 124..199, 201..242. 90 is the Hidden Glade script's scratch count (`SCRATCH_PSTAT` in `tools/gen_newmap.py`) and, since Part 8 Phase B, the Black Market haul's too: a compiled `script.txt` counts in the compiler's scratch, 90, where `gen_market.py`'s bytes used 91 (`HAUL_SCRATCH`), free again now [run 2026-12-06: `verify_market.py boss`, the haul paid, port 8619]; 92..98 its service's hand-over to the responder (`content/content_services.cpp` since Part 8 Phase B, `dw_market.c` before; `docs/INTERNALS.md` 3.5) and 80..85 the price items its talk names (`ITEM_PSTAT`) [run 2026-11-22: `verify_market.py market` on stock, `--roster`, `--dw15` and `--dw15 --roster`, ports 7816, 7823, 7870, 7837]. 45 is the service's owner (`SERVICE_OWNER_PSTAT`, `content/content_services.h`): a pack script's `service` statement stores its talk section's number there before it jumps to script 252, whose talk speaks as that section; the lowest free one past 80..85 and 90..98, and no port code read or wrote it before [run 2026-12-05: `verify_maps.py service`, the box spoken by talk 7, port 8608] |
+| 45..99 | **Free, not saved.** Raw byte scans here are false hits. Also 104, 114, 115, 118, 124..199, 201..242. 90 is the Hidden Glade script's scratch count (`SCRATCH_PSTAT` in `tools/gen_newmap.py`) and, since Part 8 Phase B, the Black Market haul's too: a compiled `script.txt` counts in the compiler's scratch, 90, where `gen_market.py`'s bytes used 91 (`HAUL_SCRATCH`), free again now [run 2026-12-06: `verify_market.py boss`, the haul paid, port 8619]; 92..98 its service's hand-over to the responder (`content/content_services.cpp` since Part 8 Phase B, `dw_market.c` before; `docs/INTERNALS.md` 3.5) and 80..85 the price items its talk names (`ITEM_PSTAT`) [run 2026-11-22: `verify_market.py market` on stock, `--roster`, `--dw15` and `--dw15 --roster`, ports 7816, 7823, 7870, 7837]. 45 is the service's owner (`SERVICE_OWNER_PSTAT`, `content/content_services.h`): a pack script's `service` statement stores its talk section's number there before it jumps to script 252, whose talk speaks as that section; the lowest free one past 80..85 and 90..98, and no port code read or wrote it before [run 2026-12-05: `verify_maps.py service`, the box spoken by talk 7, port 8608]. 46 is the open pack-screen shop (`SHOP_PSTAT`, `content/content_mapscript.h`): a `shop` statement stores the shop's index + 1 there for `CALL_ROUTINE 8` and clears it after; dw.content's buy-list wrap and price restore read it; the next free one after 45 (17.11) [run 2026-12-06: `verify_maps.py shop`, pstat 46 = 1 with the list up and 0 after, port 8858] |
 | 0xC8; 0xF3, 0xF4, 0xF6..0xF9 | Item stacks lost on the last defeat (`src/main/script_common.c:1350-1351`); routine outputs, other C use |
 | 0xF5 | Music mode, set before `5D`: 0 day and night variants, 1 fixed, 2..10 forced pairs (`src/main/script_interp.c:1584-1637`) |
 | 0xFA; 0xFB..0xFD; 0xFE; 0xFF | Predefined battle; its fighters as script ids, 0xFF none, which `START_BATTLE` turns into entity ids in place before the battle reads them (`src/main/script_interp.c:1902-1911`, `src/main/btl.c:232-241`); routine argument; last outcome: 0xFF lost, 0 fled, 1 won (`src/main/script_interp.c:1918`) |
@@ -3010,17 +3010,20 @@ hand-assembled talk on row 239 doing `SET_PSTAT 46 1`, `SET_TRIGGER 0x180`, `UNS
 0x4C4's: over the list it says "Shop." [run, same]. The script statement `shop <name>` emits exactly those bytes with
 pstat 46 = the shop's index + 1; the wrap, on a pool row with pstat 46 above 0, replaces the list with the screen's
 `[[shop]]` goods in order (flag rule as above) and writes each good's set price into the arena `ITEM_PARA` price word
-(+0x14); while pstat 46 is 0 the words go back to the price the registry fills the row from (a pack item's `price`, a
-stock `[override]` price, else the stock source table the fill copies), never the arena word [run 2026-12-06,
-`verify_maps.py shop`, port 8852 (session 2: 8853): the list was
+(+0x14); unless that shop's Buy pane is up (pstat 46 above 0, `ITEM_MENU_TYPE` 0, the routine in state 1, text mode 0
+or 3) the words go back each vblank to the price the registry fills the row from (a pack item's `price`, a stock
+`[override]` price, else the stock source table the fill copies), never the arena word. Every way from Buy to Sell
+passes the Buy/Sell/Quit choice, so Sell's list and amount box read the own price and a sale pays half of it; Buy fills
+and prices its list again [run 2026-12-06, `verify_maps.py shop`, port 8858 (session 2: 8859): the list was
 med_recovery 1, meat 38, the gem 128, flag 1 each; meat's word 30 against its own 50; the gem bought took 250; at 200
 bits the gem's row was flag 0 and a confirm opened nothing; every close put the words back (500, 50, 100); a save state
 taken with the list up and loaded after a close, and in a new process, came back with the list up and the set prices,
-a meat costing 30 and the gem's amount box 250]. That runs each vblank (the run's restores); it runs too at every map
-load (whatever pstat 46 holds, for the screen on view then) and at a save-state load (with pstat 46 0) [code; neither
-restore was exercised: both loads in the run had the list up, and no load crossed swapped words], and an overridden
-stock price as the source is not run either. Selling a listed good while the list is up pays half the shop's price
-[decomp: the sale reads the same word; not run]. A pack good no item slot can take is left out with a log line, and a
+a meat costing 30 and the gem's amount box 250; Sell after that purchase in the same shop showed the own words (500, 50,
+100), the meat's sell box took 25 and the purse gained 25, half its own 50, not half the shop's 30; Buy again had the set
+prices]. The same restore runs at a save-state load; at every map load every stock row and every bound pack value is put
+back whatever pstat 46 holds, so a shop left by a warp keeps no price [code; neither exercised: both loads in the run
+had the Buy pane up, and no load crossed swapped words], and an overridden stock price as the source is not run either.
+A pack good no item slot can take is left out with a log line, and a
 list left empty that way is guarded by the tick's itemCount 0 check (`script_common.c`) [decomp; neither run].
 
 **The merit shop** [decomp unless tagged]. DG 135 section 0x51 on row 141 calls `CALL_ROUTINE 1` (`openMeritShop`,
