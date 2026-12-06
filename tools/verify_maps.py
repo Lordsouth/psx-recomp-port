@@ -23,13 +23,15 @@ Pack screens on rotating rows (content/content_maps.h); each mode installs its p
                   line shows, the TFS is served again after the battle, the 21:9 edges are its backdrop before and
                   after, walking out returns to MAYO03 and one load later the row is free. A write trace over MAPHEAD
                   from the field on sees nothing but the bind's own row (MAPHEAD is read once, at boot).
-  rows_exhausted  the glade, the factory and the market on, and pack x's three screens chained by exits: s1 has no
-                  door (bound by `content map bind`, entered by a warp) and its exits name s2 and the nine port
-                  screens, so serving it holds all 11 pool rows. Walking on to s2, binding s3 (s2's exit) fails with
-                  the ERROR line and content.map.rows_exhausted, and s2's exit is inert. s2's load frees the port
-                  screens (only s1's exits held them), so `content map bind` takes them again and binding s3 is
-                  refused. s2's talk says a line and warps to s3: the warp is skipped with its WARN line
-                  (content.map.script_skipped), the rest of the script is served and the line shows.
+  rows_exhausted  the glade, the factory and the market on, and pack x's two chains of doorless screens (the first of
+                  each bound by `content map bind`, entered by a warp). s2's exits name the nine port screens, then
+                  s3: walking on from s1, serving s2 holds all 11 pool rows (s1, s2, the nine), so binding s3 fails
+                  with the ERROR line and content.map.rows_exhausted, s2's exit is inert and the verb is refused too.
+                  s2's talk says a line and warps to s3: the warp is skipped with its WARN line
+                  (content.map.script_skipped), the rest of the script is served and the line shows. Then t1 names
+                  t2 and the nine, filling the pool with rows only it names: walking on to t2 reclaims them
+                  (content.map.rows_reclaimed), binds t3, t2's live warp slot 0 leads there and the tamer walks
+                  through it.
   bad_script      dw.test's screen with a script naming an unknown item: the report refuses it and says why, the pack
                   loads without it, the MAYO03 door is not applied.
   script_warp     screen a's talk says a line and warps to screen b, which no exit names: b's row survives a's
@@ -58,8 +60,9 @@ Pack flags and variables (Part 8 Phase B; the factory and market off as well):
 Characters and fights by key (Part 8 Phase B; the factory and market off as well), screen dw.test:map/cast on AFAC2's
 art (copied from the factory package at test time), its door on MAYO03 slot 4: guard_a (record 0, stock Koromon),
 tester (record 2, dw.test's Digimon, autotalk 1), tester_b and tester_c (records 1 and 3, the same key), giro (record
-4, stock Koromon, `when = "flag cast_open"`). Two species: the tester's borrowed Agumon model beside AFAC2's Guardromon
-or Giromon is over the 152,000 B heap estimate (the load refuses it), Koromon beside it is not.
+4, stock Koromon, `when = "flag cast_open"`). Two species, 134,176 B by the heap estimate: the tester's borrowed Agumon
+model on three records beside a Guardromon and AFAC2's Giromon is 221,632 B, over the 177,574 B cap (the load refuses
+it); Koromon beside them is not.
   cast            walking in: the served MAP's record 2 holds the tester's bound slot before the section's
                   SET_DIGIMON places it (a write trace: MAP_DIGIMON_TABLE[2] first, then ENTITY_TABLE[4]); records
                   0-3 stand (Koromon, then the tester's slot), record 4 does not; the slot table holds the tester.
@@ -589,28 +592,35 @@ PORT_SCREENS = [("dw.glade:map/glade", "start")] + [("dw.factory:map/afac%d" % k
 
 
 def chain_pack(tmp):
-    """Pack x: screens s1 -> s2 -> s3 -> MAYO03, each by warp slot 0, with the glade's built files (install_packs copies
-    them in). No door: s1 is reached by `content map bind` and a warp, and its warp slots 1-9 name PORT_SCREENS, so
-    serving s1 binds 10 screens beside its own row. s2's talk says TALK and warps to s3."""
+    """Pack x, two chains of doorless screens, each by warp slot 0, with the glade's built files (install_packs copies
+    them in); a chain's first screen is reached by `content map bind` and a warp.
+    s1 -> s2 -> s3 -> MAYO03: s2's exits name the nine PORT_SCREENS (slots 1-9), then s3 (slot 0) last, so serving s2
+    needs s1, s2 and the nine, every pool row, and s3 finds none. s2's talk says TALK and warps to s3.
+    t1 -> t2 -> t3 -> MAYO03: t1's exits name t2 and the nine, so serving t1 fills the pool with rows only t1 names;
+    serving t2 must reclaim them for t3."""
     good = open(os.path.join(TEST_PACK, "maps", "screen", "map.toml"), encoding="utf-8").read()
     door = good[good.index("# A door added"):good.index("# A card")]
+    block = '[[exit]]\nslot = 0\nto = "stock:map/MAYO03"\narrival = "4"\n'
     dest = os.path.join(tmp, "x")
     os.makedirs(dest)
     with open(os.path.join(dest, "pack.toml"), "w", newline="\n") as fh:
         fh.write('format = 1\nid = "x"\nname = "Chain"\nversion = "1.0.0"\nauthor = "test"\ncontent_system = "1.0"\n'
                  'load_after = []\n')
-    port = "".join('\n[[exit]]\nslot = %d\nto = "%s"\narrival = "%s"\n' % (k + 1, key, arr)
-                   for k, (key, arr) in enumerate(PORT_SCREENS))
-    for i, to in ((1, 'to = "x:map/s2"\narrival = "start"\n' + port), (2, 'to = "x:map/s3"\narrival = "start"'),
-                  (3, 'to = "stock:map/MAYO03"\narrival = "4"')):
-        d = os.path.join(dest, "maps", "s%d" % i)
+
+    def exit_(slot, to, arrival):
+        return '[[exit]]\nslot = %d\nto = "%s"\narrival = "%s"\n\n' % (slot, to, arrival)
+    port = "".join(exit_(k + 1, key, arr) for k, (key, arr) in enumerate(PORT_SCREENS))
+    screens = {"s1": exit_(0, "x:map/s2", "start"), "s2": port + exit_(0, "x:map/s3", "start"), "s3": block,
+               "t1": exit_(0, "x:map/t2", "start") + port, "t2": exit_(0, "x:map/t3", "start"), "t3": block}
+    for name, exits in screens.items():
+        d = os.path.join(dest, "maps", name)
         os.makedirs(d)
-        text = good.replace('to = "stock:map/MAYO03"\narrival = "4"', to).replace('"Test screen"', '"Chain %d"' % i)
+        text = good.replace(block, exits).replace('"Test screen"', '"Chain %s"' % name)
         with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text.replace(door, ""))
         with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
             fh.write("section arrival\nend\n" + ('\nsection talk 5\nsay "%s"\nwarp x:map/s3 start\nend\n' % TALK
-                                                  if i == 2 else ""))
+                                                  if name == "s2" else ""))
     return dest
 
 
@@ -619,6 +629,22 @@ def walk_south(r, v, vec, spawn, strip_z, seconds=6):
     g, f = r.g, r.f
     f.go((spawn[0], strip_z - 400), lambda: f.screen() != v or g.tamer_state == 5, limit=int(seconds * 4), vec=vec)
     return f.wait_for(lambda: f.screen() != v and g.tamer_state == 0, 20)
+
+
+def enter_chain(r, key):
+    """`content map bind` the chain's doorless first screen, warp onto it, wait for its arrival: its row, or None."""
+    g, f, check = r.g, r.f, r.check
+    got = r.cmd("map bind %s" % key)
+    check(got.startswith("queued"), "the map bind verb is queued (%s)" % got.strip())
+    f.wait_for(lambda: row_of(map_rows(r), key) is not None, 30)
+    v = row_of(map_rows(r), key)
+    if not check(v in POOL, "`content map bind %s` bound it to row %s" % (key, v)):
+        return None
+    g.warp(v, 0)
+    check(f.wait_for(lambda: f.screen() == v and g.tamer_state == 0, 120), "warped onto %s (row %d)" % (key, f.screen()))
+    f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
+    g.advance(60)
+    return v
 
 
 def rows_exhausted(a):
@@ -630,57 +656,43 @@ def rows_exhausted(a):
         r = Run(a, "maps_rows_exhausted", PKG("dw.newmaps", "glade") + PKG("dw.vanilla.qol", "save-anywhere")
                 + FACTORY_MARKET)
         g, f, check = r.g, r.f, r.check
+        full = lambda rows: [v for v, (k, _) in rows.items() if k == "free"] == []  # noqa: E731
         try:
             if not check(r.wait_filled(), "dw.content filled the arena"):
                 return finish(r, "rows_exhausted")
             rep = r.report()
-            keys = ["x:map/s1", "x:map/s2", "x:map/s3"] + [k for k, _ in PORT_SCREENS]
+            keys = ["x:map/%s" % n for n in ("s1", "s2", "s3", "t1", "t2", "t3")] + [k for k, _ in PORT_SCREENS]
             check(all("  %s\n" % k in rep for k in keys) and " 0 problem(s)" in rep,
-                  "the content report lists pack x's three screens and the nine port screens, no problem")
+                  "the content report lists pack x's six screens and the nine port screens, no problem")
             rows = map_rows(r)
-            free = [v for v, (k, _) in rows.items() if k == "free"]
-            check(free == POOL, "nothing is bound before the field: the pool %s is free (%s)" % (POOL, rows))
+            check([v for v, (k, _) in rows.items() if k == "free"] == POOL,
+                  "nothing is bound before the field: the pool %s is free (%s)" % (POOL, rows))
             f.enter()
-            got = r.cmd("map bind x:map/s1")                       # s1 has no door: the test verb binds it
-            check(got.startswith("queued"), "the map bind verb is queued (%s)" % got.strip())
-            f.wait_for(lambda: row_of(map_rows(r), "x:map/s1") is not None, 30)
-            v1 = row_of(map_rows(r), "x:map/s1")
-            if not check(v1 in POOL, "`content map bind x:map/s1` bound it to row %s" % v1):
+            # part 1: s2 names s1's row (the screen before), its own and nine port screens: s3 is refused honestly
+            v1 = enter_chain(r, "x:map/s1")
+            if v1 is None:
                 return finish(r, "rows_exhausted")
-            g.warp(v1, 0)
-            check(f.wait_for(lambda: f.screen() == v1 and g.tamer_state == 0, 120), "warped onto s1 (row %d)" % f.screen())
-            f.wait_for(lambda: f.i32(IS_SCRIPT_PAUSED) == 1, 20)
-            g.advance(60)
-            rows = map_rows(r)
-            v2 = row_of(rows, "x:map/s2")
-            held = {k: row_of(rows, k) for k, _ in PORT_SCREENS}
+            v2 = row_of(map_rows(r), "x:map/s2")
             check(v2 in POOL and v2 != v1, "s1's served MAP bound its exit's s2 to row %s" % v2)
-            check(all(v in POOL for v in held.values()) and [v for v, (k, _) in rows.items() if k == "free"] == [],
-                  "and its nine port screens: every pool row is held (%s)" % rows)
             vec = f.calibrate()
             if not check(walk_south(r, v1, vec, spawn, strip_z) and f.screen() == v2, "s1's exit leads to s2 (row %d)"
                          % f.screen()):
                 return finish(r, "rows_exhausted")
             g.advance(20)
+            rows = map_rows(r)
+            check(full(rows) and row_of(rows, "x:map/s3") is None and row_of(rows, "x:map/s1") == v1
+                  and all(row_of(rows, k) in POOL for k, _ in PORT_SCREENS),
+                  "serving s2 holds every pool row: s1, s2 and its nine port screens, and s3 has none (%s)" % rows)
             check(counter(r, "content.map.rows_exhausted") >= 1, "binding s3 found no row: content.map.rows_exhausted "
                   "%d" % counter(r, "content.map.rows_exhausted"))
             log = open(r.log, encoding="utf-8", errors="replace").read()
             check("ERROR: map rows exhausted: x:map/s3 not bound" in log, "the log has the ERROR line")
             f6 = slot_fields(g, 0)
-            check(f6[4] == -1, "s2's warp slot 0 has no target (%s)" % f6)
+            check(f6[4] == -1, "s2's warp slot 0 has no target ([%s])" % f6)
             moved = walk_south(r, v2, vec, spawn, strip_z)
             check(not moved and f.screen() == v2, "s2's exit is inert: walking onto its strip stays on row %d" % f.screen())
             r.shot("inert_exit")
             check(f.gstate() == 0, "the field still plays (game state %d)" % f.gstate())
-            # s2's load swept the port screens (s1 is only the previous screen now, its exits hold nothing): take them
-            # again with the test verb, which holds them until the next map load, so the pool is full once more
-            for k, _ in PORT_SCREENS:
-                if row_of(map_rows(r), k) is None:
-                    r.cmd("map bind %s" % k)
-                    f.wait_for(lambda: row_of(map_rows(r), k) is not None, 30)
-            rows = map_rows(r)
-            check([v for v, (k, _) in rows.items() if k == "free"] == [],
-                  "on s2 the bind verb took the nine port screens again: every pool row is held (%s)" % rows)
             n = counter(r, "content.map.rows_exhausted")
             got = r.cmd("map bind x:map/s3")                       # the test verb: no row, the same loud refusal
             line = None
@@ -710,6 +722,35 @@ def rows_exhausted(a):
                 g.route("4:cross,20:none")
             check(f.screen() == v2 and f.gstate() == 0, "after the talk the field plays on s2 (row %d, game state %d)"
                   % (f.screen(), f.gstate()))
+            # part 2: rows held only by the screen being left are reclaimed when the next screen's MAP needs one
+            for row in (HOST, TARGET):                              # two loads away: the pool empties
+                g.warp(row, 0)
+                check(f.wait_for(lambda: f.screen() == row and g.tamer_state == 0, 120), "warped to stock row %d" % row)
+            rows = map_rows(r)
+            check([v for v, (k, _) in rows.items() if k == "free"] == POOL, "two loads later the pool is free (%s)" % rows)
+            w1 = enter_chain(r, "x:map/t1")
+            if w1 is None:
+                return finish(r, "rows_exhausted")
+            rows = map_rows(r)
+            w2 = row_of(rows, "x:map/t2")
+            check(full(rows) and w2 in POOL and all(row_of(rows, k) in POOL for k, _ in PORT_SCREENS),
+                  "serving t1 holds every pool row: t1, t2 and its nine port screens (%s)" % rows)
+            n = counter(r, "content.map.rows_reclaimed")
+            if not check(walk_south(r, w1, vec, spawn, strip_z) and f.screen() == w2, "t1's exit leads to t2 (row %d)"
+                         % f.screen()):
+                return finish(r, "rows_exhausted")
+            g.advance(20)
+            rows = map_rows(r)
+            w3 = row_of(rows, "x:map/t3")
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            check(w3 in POOL and counter(r, "content.map.rows_reclaimed") > n and "reclaim for x:map/t3: freed" in log,
+                  "serving t2 reclaimed the rows only t1 named and bound t3 to row %s (content.map.rows_reclaimed %d, "
+                  "rows %s)" % (w3, counter(r, "content.map.rows_reclaimed"), rows))
+            f6 = slot_fields(g, 0)
+            check(f6[4] == w3, "t2's live warp slot 0 leads to t3's row %s (MAP_WARPS %s)" % (w3, f6))
+            check(walk_south(r, w2, vec, spawn, strip_z) and f.screen() == w3, "t2's exit leads to t3 (row %d)"
+                  % f.screen())
+            r.shot("reclaimed_exit")
         except Exception as e:
             check(False, "exception: %r" % (e,))
         return finish(r, "rows_exhausted")

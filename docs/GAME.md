@@ -545,8 +545,12 @@ sector are unused now, and the glade's `script.txt` is served as its bound row's
   `script.txt`, compiled again at every call (the values it names rotate), or an empty section table when the row is
   unbound. A `warp` or `reward` naming a pack key with no value at that call (a screen with no row, an item that cannot
   bind) is compiled to nothing, with a WARN line and `content.map.script_skipped`, and the rest is served [run
-  2026-12-05: `verify_maps.py rows_exhausted`; again with the 11 rows held by two test screens and nine of the port's, run
-  2026-12-06, port 8635]. Each pool row's load section is written when the row is bound, at MAPHEAD offset 0x6680 + 64 x its pool
+  2026-12-05: `verify_maps.py rows_exhausted`; again with the 11 rows held by the screen being served, the one before and
+  nine of the port's, run 2026-12-06, port 8640]. A screen whose MAP is read when no row is free first frees the rows
+  only the screen being left holds (its exits' and warps' screens: the live warps are still its own then) and keeps what
+  the loading screen names: the 11 rows held by a screen naming nine port screens and the next, walking on to that next
+  screen freed the nine and bound its exit, whose live warp then led there and was walked through (`content.map.rows_reclaimed`)
+  [run 2026-12-06: `verify_maps.py rows_exhausted`, port 8640]. Each pool row's load section is written when the row is bound, at MAPHEAD offset 0x6680 + 64 x its pool
   index (rows 239-246 then 250-252, so 0x6680-0x693F: entries 310-485 of the table above, past the 0x65A8-0x666A the DLL market's sections took
   and before entry 512), and the row's table entry is repointed there. It is `FB 00`, the script id and the row as u16s,
   `F5` as pstat 0xF5 (`variant`), `5D <font>`, `46 <type>` once per species and `47 <type> <slot> 00` per map-Digimon

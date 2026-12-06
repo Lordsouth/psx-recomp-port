@@ -33,7 +33,7 @@ same rock fall on Great Canyon and door in the Secret Item Shop, the same five s
 service. Memory cards are not affected: a card saved in the market still names Great Canyon or the Secret Item Shop and
 loads with the market on or off, and MetalEtemon stays recruited; a card saved in the market from now on puts you back
 in the market where you stood while it is ticked. Black Market save states from before this change (save states made
-with Black Market ticked) are refused, because the market's mod settings changed.
+with Black Market ticked) are refused, because the market's mod settings changed (not yet run).
 
 **New: content packs can add maps (the first step).** A pack's `maps/<name>/` folder (a built `screen.map` and
 `screen.tfs`, a `map.toml` and a `script.txt`) now makes a screen the game plays: a door added to a stock screen leads

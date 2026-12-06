@@ -1525,6 +1525,7 @@ class FileModel(unittest.TestCase):
         sys.dont_write_bytecode = True  # dw_tables is imported from tools/: leave no __pycache__
         from dw_tables import Disc
         d = Disc(DISC)
+        self.addCleanup(d.f.close)
         skel_ptrs, names_at, data_at = 0x8011CE60, 0x8011D19C, 0x8012CEB4  # DIGIMON_SKELETONS, MMD names, DIGIMON_DATA
         first = {}
         for t in range(180):
@@ -3663,14 +3664,24 @@ class MapCast(unittest.TestCase):
                              r"177574 \(docs/GAME\.md 3\.11\)", out[0])
             self.assertTrue(m and int(m.group(1)) > 177574, out)
 
-    @staticmethod
-    def weight(*names):
+    disc = None                                   # one Disc for the class's weights, closed after it
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.disc:
+            cls.disc.f.close()
+            cls.disc = None
+
+    @classmethod
+    def weight(cls, *names):
         """GAME.md 3.11's estimate of these records standing (stock keys, one per record): 0x4800, each species' MMD in
         whole sectors once, bones x (0x88 + 0x52) per record. From the disc."""
         sys.path.insert(0, os.path.join(ROOT, "tools"))
         import stock_names
         from dw_tables import Disc
-        d, keys = Disc(DISC), stock_names.keys("STOCK_DIGIMON")
+        if cls.disc is None:
+            cls.disc = Disc(DISC)
+        d, keys = cls.disc, stock_names.keys("STOCK_DIGIMON")
         sp = [d.species(keys.index(n)) for n in names]
         return 0x4800 + sum(-(-d.files[s["code"].upper() + ".MMD"][1] // 2048) * 2048 for s in
                             {s["code"]: s for s in sp}.values()) + sum(s["bones"] * (0x88 + 0x52) for s in sp)
@@ -3992,18 +4003,9 @@ class FactoryFolder(unittest.TestCase):
                 with self.subTest(key):
                     code, out, err = run(CHECK, "map-section", packs, key)
                     self.assertEqual(code, 0, out + [err])
-                    want = bytearray(shipped)
-                    self.assertEqual(struct.unpack_from("<HH", want, 2), (F.SCRIPTS[i], F.ROWS[i]))
-                    struct.pack_into("<HH", want, 2, 241, 239)
-                    o, ifs = 0, 0
-                    while want[o] != 0xFE:                         # the ops a row section holds (docs/GAME.md 4.3, 4.5)
-                        if want[o] == 0x19:                        # 19 00 c 00 id 18 00 <target> 19 00
-                            target = struct.unpack_from("<H", want, o + 8)[0]
-                            struct.pack_into("<H", want, o + 8, target - at + 0x6680)
-                            ifs += 1
-                        o += {0xFB: 6, 0x1E: 4, 0x5D: 2, 0x46: 2, 0x47: 4, 0x19: 12}[want[o]]
+                    want, ifs = rebased_section(shipped, at, F.SCRIPTS[i], F.ROWS[i])
                     self.assertEqual(ifs, 1 if i in (1, 2) else 0)
-                    self.assertEqual(bytes.fromhex(out[0]), bytes(want))
+                    self.assertEqual(bytes.fromhex(out[0]), want)
 
 
 def rebased_section(shipped, at, sid, row):

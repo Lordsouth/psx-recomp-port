@@ -76,9 +76,11 @@ first (`content map bind`). Every mode reads a screen's row from `content map ro
            market-inside; then out into ROOM07 and a save there names no market row as the previous screen either.
     off    the market OFF, on the stock game: Continue from market-inside lands on ROOM07 (no pool row holds a market
            screen) and the player walks.
-    old_card  a card saved in the back room by the old DLL package (made from the seed by its rule: ROOM07 exit 0 at the
-           door's spawn) with MetalEtemon recruited (trigger 631): CONTINUE lands there with 631 set, the ROOM07 load
-           binds BMBR1 and its door takes the tamer in, and BMBR1 shows MetalEtemon without its goon.
+    old_card  a card saved in the hideout by the old DLL package (made from the seed by its rule: GCAN07 exit 0 at the
+           rock fall's spawn) with MetalEtemon recruited (trigger 631): CONTINUE resumes there with 631 set and BMHD1
+           bound; through ROOM07's door, BMBR1 shows MetalEtemon without his goon, and his talk 6 is the service
+           (served as 252, the price named, the picker open). old_card_room: the same from a card saved in the back
+           room (ROOM07 exit 0 at the door's spawn).
     At a host the tamer stands three cells from the new strip, so the pad is calibrated there with short steps.
 
     py -3.12 tools/gen_market.py
@@ -118,7 +120,7 @@ PKG = lambda pid, fid: '\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n[[feature
     % (pid, pid, fid)
 POOL = list(range(239, 247)) + [250, 251, 252]    # the rows a pack screen binds (content/content_maps.h)
 SPIKE = ("market", "spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets")
-ROUTE = ("walk", "saves", "off", "old_card", "fights", "boss", "measure", "item_ultimates")
+ROUTE = ("walk", "saves", "off", "old_card", "old_card_room", "fights", "boss", "measure", "item_ultimates")
 CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "pending_paid", "sukamon_backup")
 GAMETIME_RUNNING = 0x80134E20               # i8 IS_GAMETIME_RUNNING: 0 holds the responder's evolve (stopGameTime)
 SEQ_FONT, SEQ_TRACK, PREDEFINED = 0x80134D96, 0x80134D98, 0x80134E84   # CURRENT_SEQ_FONT, _TRACK (i16); IS_PREDEFINED_BATTLE
@@ -925,23 +927,50 @@ class Route:
                    % (f1 - f0, f.gstate(), g.tamer_state))
 
     def old_card(self):
-        """The old package's save in the back room, MetalEtemon recruited: CONTINUE lands at the door's spawn on ROOM07
-        with 631 set; the ROOM07 load bound BMBR1 and its door takes the tamer in; MetalEtemon stands, the goon not."""
-        f, room, trig = self.f, self.screens[4], self.spec["haul"]["trigger"]
-        self.settled_on(self.town["row"])
+        """A card the old package wrote, MetalEtemon recruited (631 set). old_card: saved in the hideout, so it names
+        GCAN07 exit 0 at the rock fall's spawn; CONTINUE resumes there, the GCAN07 load bound BMHD1. old_card_room: saved
+        in the back room, ROOM07 exit 0 at the door's spawn. Either way the back room shows MetalEtemon without his goon,
+        and his talk 6 is the service: served as script 252, the responder names the price and the picker opens."""
+        f, g, room, trig = self.f, self.g, self.screens[4], self.spec["haul"]["trigger"]
+        at = self.town if self.a.mode == "old_card_room" else self.host
+        self.settled_on(at["row"])
         p = self.pos()
-        self.check(p is not None and abs(p[0] - self.town["spawn"][0]) <= 100 and abs(p[2] - self.town["spawn"][2]) <= 100,
-                   "CONTINUE put the tamer on map %d at the door's spawn %s (%s)" % (self.town["row"], self.town["spawn"], p))
+        self.check(p is not None and abs(p[0] - at["spawn"][0]) <= 100 and abs(p[2] - at["spawn"][2]) <= 100,
+                   "CONTINUE put the tamer on map %d at the save's spawn %s (%s)" % (at["row"], at["spawn"], p))
         self.check(f.trigger(trig), "the card's trigger %d carried over" % trig)
-        self.check(self.bound(room) in POOL, "the %s load bound %s to pool row %s (its door)"
-                   % (self.town["file"], room["key"], self.bound(room)))
-        self.leave(self.town["strip"], self.bound(room), "through the door on %s" % self.town["file"], self.short_calibrate())
+        if at is self.host:
+            self.check(self.bound(self.screens[0]) in POOL, "the GCAN07 load bound %s to pool row %s (its rock fall)"
+                       % (self.screens[0]["key"], self.bound(self.screens[0])))
+            g.warp(self.town["row"], self.town["exit"])
+            self.through(self.town, self.bound(room))
+        else:
+            self.check(self.bound(room) in POOL, "the %s load bound %s to pool row %s (its door)"
+                       % (self.town["file"], room["key"], self.bound(room)))
+            self.leave(self.town["strip"], self.bound(room), "through the door on %s" % self.town["file"],
+                       self.short_calibrate())
         self.arrived(self.bound(room), room["spawn"][0], "%s, walking in" % room["name"])
         self.settled_on(self.bound(room))
         self.shot("bmbr1")
         self.models_loaded(4)
-        self.check([m["species"] for m in self.placed(4)] == [r["species"] for r in room["cast"] if r["role"] == "boss"],
+        boss = [r for r in room["cast"] if r["role"] == "boss"]
+        self.check([m["species"] for m in self.placed(4)] == [r["species"] for r in boss],
                    "the back room shows MetalEtemon alone: %s" % [m["species"] for m in self.placed(4)])
+        folder = os.path.join(self.src, FOLDER, "maps", room["name"].lower())
+        s = Spike(self.a, g, f, self.check, self.shot, dict(self.spec, row=self.bound(room), name=room["name"],
+                                                             cast=boss), lambda when: None, f.calibrate(), folder)
+        level = s.level(s.cur())
+        self.check(1 <= level <= 4, "the card's partner (%d) can buy: level %d" % (s.cur(), level))
+        served = lambda: {c["name"]: c["count"] for c in g.d.cmd("mod_counters")["counters"]}.get(  # noqa: E731
+            "content.serve.service", 0)
+        n = served()
+        s.stock_up(level)
+        page = s.to_picker(level)                      # the responder answered the open, the price, Deal: the picker
+        self.check(served() > n and page, "his talk 6 is the service: content.serve.service %d -> %d, the picker shows %s"
+                   % (n, served(), page))
+        g.route("4:triangle,20:none")
+        self.check(s.over(), "Triangle leaves the picker and ends the talk, play in control")
+
+    old_card_room = old_card
 
     # ---- the fights (Task 5)
     def placed(self, i):
@@ -1205,13 +1234,14 @@ class Route:
             check(p is not None and abs(p[0] - at[0]) <= 100 and abs(p[2] - at[2]) <= 100,
                   "Continue resumes on %s where the save was made (%s, now %s)" % (sc["name"], at, p))
             vec = f.calibrate()                         # walks the four ways
-            q = self.pos()
             f0 = g.d.frame()
             time.sleep(5)                               # a liveness check: a slow host runs well under 60 fps
             self.shot("continue_%d" % t)
-            check(f.i32(PARTNER) == t and g.partner_state in (1, 11) and f.screen() == v and bool(vec)
+            check(f.i32(PARTNER) == t and g.partner_state in (1, 11) and f.screen() == v
+                  and any(dx or dz for dx, dz in vec.values())
                   and g.d.frame() > f0 + 60, "Continue: the partner is %d (%d, state %d: 1 normal, 11 idle) on map %d, the "
-                  "tamer walks (%s, then %s), the game runs" % (t, f.i32(PARTNER), g.partner_state, f.screen(), p, q))
+                  "tamer walks (calibrate's steps %s), the game runs" % (t, f.i32(PARTNER), g.partner_state, f.screen(),
+                                                                         sorted(vec.values())))
         finally:
             g.shutdown()
 
@@ -1287,12 +1317,12 @@ def _run(a):
     shutil.rmtree(cards, ignore_errors=True)
     if a.mode == "off":                                # a copy of the card the back room's save left
         shutil.copytree(os.path.join(out, "cards_market-inside"), cards)
-    elif a.mode == "old_card":                         # the old package's save in the back room, MetalEtemon recruited
+    elif a.mode in ("old_card", "old_card_room"):      # the old package's save, MetalEtemon recruited
         from verify_maps import old_dll_card
-        town, trig = spec["town"], spec["haul"]["trigger"]
-        at = tuple(town["spawn"][:3]) + (3072,)       # BMBR1's [save] spawn: the door's, facing east
-        tiles = old_dll_card(a.seed, cards, town["row"], at, triggers=(trig,))
-        print("MEASURE the old card: map %d exit 0 at %s, tiles %s, trigger %d set" % (town["row"], at[:3], tiles, trig),
+        where, trig = spec["town" if a.mode == "old_card_room" else "host"], spec["haul"]["trigger"]
+        at = tuple(where["spawn"][:3]) + ((3072,) if a.mode == "old_card_room" else (1024,))  # the [save] spawns' facing
+        tiles = old_dll_card(a.seed, cards, where["row"], at, triggers=(trig,))
+        print("MEASURE the old card: map %d exit 0 at %s, tiles %s, trigger %d set" % (where["row"], at[:3], tiles, trig),
               flush=True)
     else:
         os.makedirs(card_dir)

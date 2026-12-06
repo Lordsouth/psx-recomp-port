@@ -1194,7 +1194,9 @@ the repository.
   target, a live warp slot, a screen the loaded screen's script warps to) and freed at the first map load after that; a
   poop pile left on a freed row goes with it. Both files are read when the row is given (a folder whose `screen.map` or
   `screen.tfs` can no longer be read is not bound, and says why) and kept for the session.
-  No free row is a loud error, `ERROR: map rows exhausted: <key> not bound` (`content.map.rows_exhausted`): the door or
+  A screen loading that needs a row when none is free first frees the rows only the screen being left still holds (its
+  exits and warps), keeping what the loading screen names (`content.map.rows_reclaimed`): a chain of screens never
+  runs out of rows just because the screen before named many. No free row after that is a loud error, `ERROR: map rows exhausted: <key> not bound` (`content.map.rows_exhausted`): the door or
   exit leading there does nothing, and so does a script's `warp` there (What a row holds, below); the rest of the screen,
   and of its script, plays.
 - **What a row holds.** Its map-table row (the file name `PK<row>`, the TIM counts read from `screen.map`, the sound bank
@@ -1267,8 +1269,10 @@ when = "not flag guard_beaten" # optional: placed only while this holds
   177574`). Only what can stand together is added up: the estimate is the heaviest over every way the screen's `when`
   conditions can be set, so a record on `trigger 631` and one on `not trigger 631` never count together, records on one
   condition and records with no `when` always do. With no disc to read the models
-  from, `content_check` cannot add them up and warns instead. A Digimon borrowing a large model is heavy: the test pack's
-  Rookie (Agumon's model) fits beside Koromon on the factory's second screen, not beside its Guardromon. A name used
+  from, `content_check` cannot add them up and warns instead. A Digimon borrowing a large model is heavy: three records
+  of the test pack's Rookie (Agumon's model) on the factory's second screen come to 134,176 B beside two Koromon and
+  172,176 B beside two of its Guardromon, both under the cap, but 198,278 B beside two Guardromon and a Koromon and
+  221,632 B beside a Guardromon and its Giromon, both refused. A name used
   twice, a record used twice, a record the file does not have, or an unknown key is refused with its field.
 
 `fight <character> [<character> [<character>]]` in a script (the table above) starts a fight against up to three of

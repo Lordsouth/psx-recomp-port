@@ -35,6 +35,14 @@ constexpr uint32_t WARPS_SIZE = 120, COLLISION_SIZE = 10000;  /* GAME.md 3.7, 3.
 
 std::vector<MapEntrance> g_entrances;
 
+/* The row whose MAP is being read and written (a stock host's entrances, a pack screen's exits and warps), else -1:
+ * a bind that finds the pool full then reclaims first (content_map_bind). */
+int g_loading = -1;
+struct Loading {
+    explicit Loading(int row) { g_loading = row; }
+    ~Loading() { g_loading = -1; }
+};
+
 std::string file_of(int row) {
     std::string s;
     for (uint32_t i = 0; i < 10; ++i) {
@@ -97,6 +105,7 @@ bool content_maps_stock_hash(int row, uint32_t* out) {
 bool content_maps_patch_host(uint32_t path_ptr, uint32_t buffer, uint32_t size, std::string* log) {
     const int row = psx_mod_read_half(CURRENT_SCREEN_ID);
     if (guest_str(path_ptr, 48) != content_maps_path(row)) return false;
+    const Loading loading(row);
     std::vector<uint8_t> b(size);
     for (uint32_t i = 0; i < size; ++i) b[i] = psx_mod_read_byte(buffer + i);
     const uint32_t hash = content_fnv(b.data(), size);
@@ -353,6 +362,42 @@ void scan_rows(void (*add)(uint32_t, const char*, bool)) {
     }
 }
 
+/* The reclaim's holds (content_map_bind): what scan_rows holds but the live MAP_WARPS, which at a MAP read are still
+ * the screen being left's, and in their place what the loading row names: its entrances' targets on a stock host,
+ * its [[exit]]s and its script's warps for a pack screen. */
+void scan_loading(void (*add)(uint32_t, const char*, bool)) {
+    g_add = add;
+    hold((uint32_t)g_loading, "the row loading");
+    hold(psx_mod_read_half(CURRENT_SCREEN_ID), "the row loading (CURRENT_SCREEN_ID)");
+    hold(psx_mod_read_byte(CURRENT_SCREEN), "CURRENT_SCREEN");
+    hold(psx_mod_read_byte(PREVIOUS_SCREEN), "PREVIOUS_SCREEN");
+    hold(psx_mod_read_byte(TARGET_MAP), "TARGET_MAP");
+    const auto held = [](const std::string& k, const char* where) {
+        const int r = slot_of(g_pool, entry_index(k));
+        if (r >= 0) hold((uint32_t)r, where);
+    };
+    for (const MapEntrance& e : g_entrances)
+        if (e.host_row == g_loading && !e.target_key.empty()) held(e.target_key, "an entrance of the host loading");
+    const ContentEntry* here = g_loading >= 0 ? slot_entry(g_pool, (uint32_t)g_loading) : nullptr;
+    if (!here) return;
+    for (const ContentValue& x : list(here->data, "exit")) held(text(x, "to"), "an exit of the screen loading");
+    for (const std::string& k : g_warp_keys[entry_index(here->key) - 1]) held(k, "a warp of the loading screen's script");
+}
+
+/* A sweep over t, then every freed row's MAP_ENTRIES row zeroed and its poop piles removed. */
+std::vector<std::string> sweep(const SlotTable& t) {
+    std::vector<uint32_t> before(COUNT);
+    for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) before[v - FIRST] = psx_mod_read_word(slot_row_at(v));
+    std::vector<std::string> lines = slot_sweep(t);
+    for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) {
+        if (!before[v - FIRST] || psx_mod_read_word(slot_row_at(v))) continue;
+        for (uint32_t i = 0; i < 16; ++i) psx_mod_write_byte(MAP_ENTRIES + 16 * v + i, 0);  /* freed: the row is empty */
+        for (uint32_t i = 0; i < 100; ++i)
+            if (psx_mod_read_byte(WORLD_POOP + 4 * i) == v) psx_mod_write_word(WORLD_POOP + 4 * i, POOP_FREE);
+    }
+    return lines;
+}
+
 /* The script id's row, or -1. */
 int row_of_script(uint32_t id) {
     if (id >= 241 && id <= 248) return (int)id - 2;
@@ -556,19 +601,7 @@ std::string content_maps_fill() {
            " pack screens" + (reserved.empty() ? "" : "; held by packages:" + reserved);
 }
 
-std::vector<std::string> content_maps_map_loaded() {
-    if (!g_filled) return {};
-    std::vector<uint32_t> before(COUNT);
-    for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) before[v - FIRST] = psx_mod_read_word(slot_row_at(v));
-    std::vector<std::string> lines = slot_sweep(g_pool);
-    for (uint32_t v = FIRST; v < FIRST + COUNT; ++v) {
-        if (!before[v - FIRST] || psx_mod_read_word(slot_row_at(v))) continue;
-        for (uint32_t i = 0; i < 16; ++i) psx_mod_write_byte(MAP_ENTRIES + 16 * v + i, 0);  /* freed: the row is empty */
-        for (uint32_t i = 0; i < 100; ++i)
-            if (psx_mod_read_byte(WORLD_POOP + 4 * i) == v) psx_mod_write_word(WORLD_POOP + 4 * i, POOP_FREE);
-    }
-    return lines;
-}
+std::vector<std::string> content_maps_map_loaded() { return g_filled ? sweep(g_pool) : std::vector<std::string>{}; }
 
 void content_maps_species(void (*add)(uint32_t, const char*, bool)) {
     if (!g_filled) return;
@@ -612,9 +645,22 @@ int content_map_bind(const std::string& key, std::string* why) {
     if (!i) return *why = key + " is not a loaded pack screen", -1;
     const int bound = slot_of(g_pool, i);
     if (bound >= 0) return bound;
-    bool any = false;  /* a free row: else the loud error, without reusing one */
-    for (uint32_t v = FIRST; v < FIRST + COUNT && !any; ++v)
-        any = !psx_mod_read_word(slot_row_at(v)) && !(psx_mod_read_byte(slot_row_at(v) + 6) & CONTENT_SLOT_RESERVED);
+    const auto free_row = [] {
+        for (uint32_t v = FIRST; v < FIRST + COUNT; ++v)
+            if (!psx_mod_read_word(slot_row_at(v)) && !(psx_mod_read_byte(slot_row_at(v) + 6) & CONTENT_SLOT_RESERVED))
+                return true;
+        return false;
+    };
+    bool any = free_row();  /* a free row: else the loud error, without reusing one */
+    if (!any && g_loading >= 0) {
+        /* A MAP read binds before the map-load sweep, while rows are still held by the screen being left (its exits,
+         * its script's warps): sweep now holding what the loading row names instead, so its exits get rows. */
+        SlotTable t = g_pool;
+        t.scan = scan_loading;
+        for (const std::string& l : sweep(t)) loud("reclaim for " + key + ": " + l);
+        psx_mod_counter_add("content.map.rows_reclaimed", 1);
+        any = free_row();
+    }
     if (!any) {
         *why = "ERROR: map rows exhausted: " + key + " not bound";
         loud(*why);
@@ -697,6 +743,7 @@ bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out) {
     if (!e || p != "\\MAP\\MAP" + std::to_string(row / 15 + 1) + "\\PK" + std::to_string(row) + ext) return false;
     if (ext != ".MAP" && ext != ".TFS") return false;
     std::string why;
+    const Loading loading(row);
     try {
         if (serve_bound(*e, ext, out, &why)) return true;
     } catch (const std::exception& x) {
