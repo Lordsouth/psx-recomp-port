@@ -77,6 +77,11 @@ it); Koromon beside them is not.
                   (not flag wide_a, flag wide_b, not flag wide_c), two each: the row's section is 80 B, past the first 64 B
                   pool's limit, and walking in stands records 0, 1, 4 and 5 (the last IF is read from beyond byte 64).
 
+A stock predefined fight (Part 8 Phase B; the always-on stale-0xFA clear must leave it alone):
+  stock_fight     stock GCAN05 (row 40), warped to: talk 5 of its Agumon sets 0xFA and starts the battle; 0xFA is 1
+                  with fighters named, the Agumon is the enemy, and content.map.stale_fa_cleared did not rise from
+                  the talk to the fight.
+
 The market's evolution service (Part 8 Phase B; the factory and market off as well), screen dw.test:map/service on
 AFAC2's art, its door on MAYO03 slot 4: seller (record 2, talk 7, stock Koromon) and four stock Tokomon on records 0, 1,
 3 and 4. Talk 7 is `service market_evolution`; the others end.
@@ -117,6 +122,7 @@ from verify_starters import blank_cards                              # noqa: E40
 ROOT = os.path.dirname(HERE)
 MAP_WARPS, MAP_COLLISION = 0x80138730, 0x801AF398       # GAME.md 3.7, 3.9
 SKIP_MAP_FILE_READ, CURRENT_SCREEN, TARGET_MAP, CURRENT_SCREEN_ID = 0x80134DA0, 0x80134DA8, 0x80134DE0, 0x80134FFE
+GCAN05 = 40                                               # stock row of Great Canyon's Agumon screen
 HOST, SLOT, TARGET, TARGET_EXIT = 2, 4, 1, 0             # MAYO03 slot 4 -> row 1 exit 0
 CELLS = [(r, c) for r in (22, 23) for c in range(62, 68)]
 BACK = (1350, 2350, 0)                                   # x, z, facing: the glade's return spawn
@@ -1719,10 +1725,58 @@ def service(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def stock_fight(a):
+    """A stock predefined fight against dw.content's always-on stale-0xFA clear: stock GCAN05 (row 40), talk 5 of its
+    Agumon (NPC slot 0) sets pstat 0xFA and starts the battle inside the script. The tamer talks to it; the battle
+    starts with 0xFA = 1 and the fighter list set, and content.map.stale_fa_cleared has not risen from the talk to
+    the fight's intro (the clear waits for no script running, on the field)."""
+    r = Run(a, "maps_stock_fight", STATE)
+    g, f, check = r.g, r.f, r.check
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return finish(r, "stock_fight")
+        f.enter()
+        g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+        g.warp(GCAN05, 0)
+        g.advance(30)
+        n = f.npc(0)
+        if not check(f.screen() == GCAN05 and bool(n) and n["script"] == 5 and n["on_map"] == 1,
+                     "on stock GCAN05, NPC 0 stands with talk 5 (%s)" % (n,)):
+            return finish(r, "stock_fight")
+        n0 = counter(r, "content.map.stale_fa_cleared")
+        check(f.pstat(0xFA) == 0, "pstat 0xFA is 0 before the talk")
+        vec = f.calibrate()
+        x, z = n["pos"][0], n["pos"][2]
+        f.open_talk(vec, n["pos"], (x, z - 700))
+        seen = []
+        end = time.time() + 60
+        while time.time() < end and f.gstate() not in BATTLE:
+            seen.append(counter(r, "content.map.stale_fa_cleared"))
+            g.route("4:cross,20:none")
+        if not check(f.gstate() in BATTLE, "the talk starts a battle"):
+            return finish(r, "stock_fight")
+        fa, fighters = f.pstat(0xFA), [f.pstat(k) for k in (0xFB, 0xFC, 0xFD)]
+        check(fa == 1 and fighters[0] != 0xFF, "pstat 0xFA is 1 and fighters %s are named (predefined)" % fighters)
+        check(f.wait_for(lambda: f.gstate() == 1, 90), "the fight is on")
+        en = f.enemies()
+        npcs = [f.npc(s) for s in en]
+        check(bool(en) and all(npcs) and any(m["type"] == n["type"] for m in npcs),
+              "the predefined fighters appear: NPC slots %s, types %s" % (en, [m and m["type"] for m in npcs]))
+        stale = counter(r, "content.map.stale_fa_cleared")
+        check(stale == n0 and all(c == n0 for c in seen),
+              "content.map.stale_fa_cleared did not rise from the talk to the fight (%d before, %d in the fight, "
+              "%d samples)" % (n0, stale, len(seen)))
+        check(f.pstat(0xFA) == 1, "pstat 0xFA is still 1 in the fight")
+        return finish(r, "stock_fight")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        return finish(r, "stock_fight")
+
+
 MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entrance_guard": entrance_guard,
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
-         "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service}
+         "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight}
 
 
 def main():

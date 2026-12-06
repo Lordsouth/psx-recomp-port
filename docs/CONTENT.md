@@ -13,7 +13,7 @@ Digimon is given a slot, drawn, evolved into and out of, fought with and saved (
 end). Part 2 is built too: the evolution chart's pages with every Digimon on them, hiding a Digimon from the chart and
 the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves on
 the Tech screen). Part 8 Phase A has begun: a `maps/<name>/` folder is defined, checked and played (Maps), and the Hidden Glade is
-the first one the port ships (the pack `dw.glade`); the Abandoned Factory (`dw.factory`) is the second (Phase B). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
+the first one the port ships (the pack `dw.glade`); the Abandoned Factory (`dw.factory`) is the second and the Black Market (`dw.market`) the third (Phase B). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
 name, icon and description, sell, save and are used, with effects; they are bought at the stock shops and the merit
 shop and dropped by Digimon, and a pack can override items (Items). `content_check
 check` runs the game's own pack loader, so today it checks:
@@ -805,7 +805,9 @@ port's debug command (`content var get|set|list`) and its tests reach them too.
   Setting a 33rd name for a pack, or a 129th in all, is refused and said so; a value can always be changed. The same
   limits are checked when a save loads (a record edited by hand to hold more loads the first ones and reports the
   rest). A pack's flags are variables and share these limits, and the names its scripts use are counted when the pack
-  loads (Map scripts, above).
+  loads (Map scripts, above). If a pack update renames its flags or variables, the old names' rows still load from a
+  player's record and count toward the pack's 32; the load-time count sees only the current names, so renaming many can
+  make `set flag` fail at run time (`content.flag.write_failed`). Keep names stable.
 - **Saved** in the content record with the save, loaded with it, cleared by a new game. Save states and rewind carry
   them.
 - **A removed pack's variables** are not loaded (the log names them), so the next save of that slot no longer holds
@@ -1302,7 +1304,7 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `battle` | starts the fight with the talking Digimon |
 | `fight <character> [<character> [<character>]]` | starts a fight against up to three of the screen's `[[character]]`s, by name (Characters and fights, above) |
 | `text paid\|full\|stack\|purse "<line>" ["<line>" ["<line>"]]` | the lines of the next `reward`'s boxes in this section (1 to 3 lines each, the `say` rules): `paid` is the box after a payout (repeat it for more boxes), `full` the bag-is-full box, `stack` and `purse` the too-much-of-one-item and purse-too-full boxes. `full`, `stack` and `purse` once each; a `full` line may hold `{free}`, which prints how many free bag slots the reward needs. Without `text`, the box lines are the defaults below. A `text` with no `reward` after it in its section is refused |
-| `reward flag <trigger> items <key> <n>[, <key> <n>...] [money <bits>] [speaker]` | a one-time reward: it gives every item (1 to 99 each) and, with `money`, the bits, then sets the stock trigger; nothing is given if the bag cannot take it all (with `money`, also an item stack or the purse), and a box says which. Without `money` only the bag is checked and `text stack`, `text purse` and `{free}` are refused. Default boxes: a line per item (`Got <name> x<n>!`, then `Got <bits> bits!`), three to a box; with `money` the refusals are the glade's fixed texts, without it `Your bag is full.` / `Make room and come back.`. The boxes are the narrator's, or with `speaker` the section's talking Digimon's (not in the arrival). Nothing may follow it but `end` |
+| `reward flag <trigger> items <key> <n>[, <key> <n>...] [money <bits>] [speaker]` | a one-time reward: it gives every item (1 to 99 each) and, with `money`, the bits, then sets the stock trigger (0-799, as `set trigger`); nothing is given if the bag cannot take it all (with `money`, also an item stack or the purse), and a box says which. Without `money` only the bag is checked and `text stack`, `text purse` and `{free}` are refused. Default boxes: a line per item (`Got <name> x<n>!`, then `Got <bits> bits!`), three to a box; with `money` the refusals are the glade's fixed texts, without it `Your bag is full.` / `Make room and come back.`. The boxes are the narrator's, or with `speaker` the section's talking Digimon's (not in the arrival). Nothing may follow it but `end` |
 | `service <name>` | hands the talk to a service the port ships (Services, below); only in a talk section, and nothing may follow it but `end` |
 | `warp <map key> <arrival>` | goes to that screen. For a stock key the arrival is the stock exit number (0-255); for a pack screen it is the `name` of one of that screen's `[[arrival]]` tables (any pack's), which an unknown name refuses |
 | `set flag <name>`, `clear flag <name>` | sets or clears one of the pack's flags (below) |

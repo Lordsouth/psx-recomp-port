@@ -3948,6 +3948,15 @@ class MapRewards(unittest.TestCase):
         self.assertIn(bytes([0x1B, 7, 0x1A, 0]), got)
         self.assertNotIn(bytes([0x1B, 0xFF, 0x1A, 0]), got)
 
+    def test_reward_flag_is_a_stock_trigger(self):
+        """A reward's flag is a trigger 0-799, like `set trigger`: 800+ would write past the 100 trigger bytes into
+        PSTATS, and 0x8000+ into the pack call table."""
+        for n in (800, 40000):
+            code, out, _ = self.compile("section talk 5\nreward flag %d items %s 1\nend\n" % (n, self.key(0)))
+            self.assertEqual((code, out), (1, ["script.txt:2: a stock trigger is 0 to 799"]), n)
+        code, out, _ = self.compile("section talk 5\nreward flag 799 items %s 1\nend\n" % self.key(0))
+        self.assertEqual(code, 0, out)
+
 
 class FactoryFolder(unittest.TestCase):
     """The Abandoned Factory as the map folder dw.factory (docs/CONTENT.md, "Maps"), in the dw.newmaps.factory package's

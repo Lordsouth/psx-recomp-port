@@ -624,7 +624,7 @@ place (below; retired in Part 6 Phase B, 4.4).
   the disc hash); `--check` rebuilds in memory and compares the manifest and the folder (the two `.inc` files it wrote,
   a single comment each, went with `dw_newmaps.c` when the market became a folder, 3.5). A card saved inside by the DLL package names GIAS09 exit 0 at the gate's spawn and continues
   there (`verify_factory.py old_card`). A savestate made with the DLL package ticked is refused, because the package's
-  plan (its fingerprint) changed.
+  plan (its fingerprint) changed [inferred: not run].
 - **Disc layout, retired with the DLL package.** MMM.DAT from sector 0: AFAC1.MAP, AFAC1.TFS, ... AFAC4.TFS, then the DG
   scripts, one sector each at sectors 1011-1014, served as ids 227-230 by the `getScript` hook (3.3); sector 1015 stayed
   unused. The MAPHEAD sections (bind the script, pstat 0xF5 = 0, `5D 16` as FACT01, the screen's LOAD_DIGIMON and
@@ -730,8 +730,7 @@ DLL package; on 1.5 its edition `market-15` ran in its place until 1.5 was retir
   hash) and writes `content/content_services.inc`; `--check` compares the manifest, the folder and that include. A card
   saved in the back room by the DLL package (ROOM07 exit 0 at the door's spawn) continues there with the folder, and
   BMBR1 shows MetalEtemon alone when it carries trigger 631 (`verify_market.py old_card`). A savestate made with the
-  DLL package ticked is refused, because the package's plan (its fingerprint) changed, as the factory's [inferred: not
-  run for the market]. With the market gone from
+  DLL package ticked is refused, because the package's plan (its fingerprint) changed [inferred: not run for the market, nor for the factory (3.4)]. With the market gone from
   `MMM.DAT`, `dw_newmaps.c` and its tables were deleted (3.3).
 - **Row sections in the DG table's tail (retired with the DLL package).** Five row sections do not fit the MAPHEAD tail (about 142 B left on stock, 32 B
   on 1.5), so they live in `SCRIPT_OFFSET_TABLE` entries 256-511, from MAPHEAD offset `SECTION_BASE` 0x65A8 (GAME.md 4.1).

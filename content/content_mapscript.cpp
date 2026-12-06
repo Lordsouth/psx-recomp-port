@@ -411,8 +411,8 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             const char* usage = "expected `reward flag <trigger> items <key> <n>[, <key> <n>...] [money <bits>] [speaker]`";
             size_t i = 1;
             std::vector<std::string> item_keys;
-            if (t.size() < 6 || t[i].s != "flag" || !number(t[i + 1].s, 0, 0xFFFF, &v)) return fail(usage);
-            st.trigger = (unsigned)v;
+            if (t.size() < 6 || t[i].s != "flag") return fail(usage);
+            if (!trigger_no(t[i + 1].s, usage, &st.trigger)) return false;
             i += 2;
             if (t[i++].s != "items") return fail(usage);
             for (;;) {

@@ -121,6 +121,9 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file dw_cheats.c --project-file dw_cheats_data.inc \
   --project-file content/content_services.cpp --project-file content/content_services.h \
   --project-file content/content_services.inc \
+  --project-file content/content_flags.cpp --project-file content/content_flags.h \
+  --project-file content/content_maps.cpp --project-file content/content_maps.h \
+  --project-file content/content_mapscript.cpp --project-file content/content_mapscript.h \
   --project-file dw_house.cpp --project-file dw_house_sections.inc \
   --project-file README.md --project-file DISC.md --project-file cheats.txt \
   --project-file DEVELOPING.md \

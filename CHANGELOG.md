@@ -25,7 +25,7 @@ the same: the same gate on Gear Savanna, the same four screens, guardians, boss 
 not affected: a card saved in the factory still names the gate on Gear Savanna and loads with the factory on or off,
 and a guardian you beat stays beaten; a card saved in the factory from now on puts you back in the factory where you
 stood while it is ticked. Factory save states from before this change (save states made with Abandoned
-Factory ticked) are refused, because the factory's mod settings changed.
+Factory ticked) are refused, because the factory's mod settings changed (not yet run).
 
 **Changed: the Black Market is now a map folder.** The market is the third map built that way (`dw.market`, inside its
 package), loaded while **Black Market** is ticked, instead of files and patches on the disc. It plays the same: the
