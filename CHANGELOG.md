@@ -11,6 +11,8 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ## Unreleased
 
+**Changed: the Hidden Glade and the Abandoned Factory carry circuit-board traces.** Their floors are now inlaid with the pale printed-circuit traces the Black Market and the stock maps have. It is art only: the walls, exits, characters, fights and scripts are the same as before.
+
 **Changed: the Hidden Glade is now a map folder.** The glade is the first map built the way content packs will build
 theirs: a folder with its screen, art, script and doors (`dw.glade`, inside the New maps package), which the game loads
 while **Hidden Glade** is ticked, instead of patches laid over the disc. It plays the same: the same lane north of
