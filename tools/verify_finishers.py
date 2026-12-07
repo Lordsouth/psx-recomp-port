@@ -42,6 +42,11 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
           a timer). The STD hooks each fire per round. lend_std and lend_vs declare multiplier 3 (no two_hit): replayed
           from a savestate made as the finisher is cast, its hit as lent is 3 x its hit with the record poked to x1, and
           damage_std / damage_vs handles only the multiplied one (the ratio is printed).
+          The regular moves are put back after round 1's finisher checks (round 2's intro ends on the first of them).
+  round2  A Grade D cup's round 1 won as lend_std wins it, then no input: round 2's partner intro (STD_runIntro) ends
+          within 10 s of its stat screen and the match starts within 30 s. The stock partner of the seed (no pack),
+          then lend's species converted with no [finisher]. The intro ends on the partner's first equipped regular
+          move (STD_tickCameraChase); with none equipped a stock partner waits for CONFIRM too (GAME.md 15.7).
   lend_vs The same species registered in Battle Mode slot 0 (slot 1 Agumon) and saved (Save Anywhere); a new session
           reads the card in Battle Mode (registration 0 bound on demand), player 2 holds the same registrations and
           picks Agumon (pad 2), and in the match: the lend, the served effect, Agumon's own finisher 59 kept stock (the
@@ -70,7 +75,7 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
 
   Each launch takes the next port up from --port. state.toml is restored and mods/packs removed in a finally.
 
-  py -3.12 tools/verify_finishers.py lend|lend_std|lend_vs|lend_two|tech_screen|multiplier|sleep|finishers12|sleep15
+  py -3.12 tools/verify_finishers.py lend|lend_std|lend_vs|lend_two|tech_screen|multiplier|sleep|finishers12|sleep15|round2
       --build <abs build-debug> --seed <card dir> --port 14000 [--cold]
 """
 import argparse
@@ -363,8 +368,13 @@ def std_run(a, s, disc, pack):
                         fn.effects(label, Lid, state=False)
                     fn.stock_finishers(label)
                 if n == 1:
+                    equipped = g.d.read(PARTNER_STATS + 8, 8)   # ratio and finisher_hit leave only the finisher
                     ratio(r, fn, v, fin_anim, label, "damage_std", s["row"][15])
                     casts, hits = fn.finisher_hit(fin_anim, timeout=60, fill=True)
+                    g.d.write_bytes(equipped, PARTNER_STATS + 8)  # back: round 2's intro ends on a regular move
+                if n == 2:
+                    check(list(g.d.read(PARTNER_STATS + 12, 3)) == list(equipped[4:7]), "%s: the regular moves are "
+                          "equipped again (%s)" % (label, list(g.d.read(PARTNER_STATS + 12, 4))))
                     check(casts >= 1 and hits >= 1, "%s: the finisher (animation 0x%X) played and the opponent's HP "
                           "fell after it started (%d casts, %d damage events)" % (label, fin_anim, casts, hits))
                 end = time.time() + 120
@@ -392,6 +402,88 @@ def std_run(a, s, disc, pack):
     except Exception as e:
         check(False, "exception: %r" % (e,))
     return finish(r, "lend_std")
+
+
+OPPONENT_PTR, FOCUSED, CHASE = 0x801350E8, 0x80135128, 0x80135144  # STD_OPPONENT_ENTITY, STD_FOCUSED_ENTITY,
+TARGET_POS, STATS_ON = 0x8007B6F4, 0x80135134  # STD_INTRO_CAMERA_CHASE {i16 timer, i8 phase, i8 side},
+#                                                STD_INTRO_TARGET_POS, STD_INTRO_STATS_ACTIVE (the stat screen)
+
+
+def round2_run(a, s, disc, pack):
+    """round2: a Grade D cup's round 1 won as lend_std wins it (pressing CONFIRM), then no input at all: round 2's
+    partner intro (STD_runIntro) must end within 10 s of its stat screen and the match (GAME_STATE 4) start.
+    s None: the seed's own (stock) partner, no pack. Each sample of the wait prints the partner's animation."""
+    label = "round2 (%s)" % ("stock partner" if s is None else "converted " + s["key"])
+    r = launch(a, "finishers_round2_" + ("stock" if s is None else "pack"), pack)
+    g, f, check = r.g, r.f, r.check
+    i16 = lambda at: struct.unpack("<h", g.d.read(at, 2))[0]
+    u32 = lambda at: struct.unpack("<I", g.d.read(at, 4))[0]
+    try:
+        if s is None:
+            g.d.cmd("overlay_native_off" if a.cold else "overlay_native_on")
+            r.f.enter()
+            fresh(g)
+        elif not partner_of(r, s, disc, fighting=lambda: f.gstate() == 4):
+            return finish(r, label)
+        g.d.write_bytes(bytes([3]), PARTNER_LIVES)
+        g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), PARTNER_MAX_HP)
+        print("MEASURE %s: partner type %d, moves %s" % (label, g.partner_type, list(g.d.read(PARTNER + 0x44, 4))),
+              flush=True)
+        if enter_cup(r) and check(press_until(g, lambda: f.gstate() == 4, 180), "%s: round 1 runs" % label):
+            end = time.time() + 120
+            while f.gstate() == 4 and time.time() < end:   # won: the opponent to 1 HP (verify_cups' poke)
+                opp = u32(OPPONENT_PTR)
+                if 0x80000000 <= opp < 0x80200000 and i16(opp + 0x4C) > 1:
+                    g.d.write_bytes(struct.pack("<h", 1), opp + 0x4C)
+                g.d.write_bytes(struct.pack("<h", 9999), PARTNER_MAX_HP + 4)
+                time.sleep(0.25)
+            if check(f.gstate() != 4, "%s: round 1 won" % label):
+                if not a.cold:
+                    g.d.cmd("autocompile_run")             # as lend_std: round 2 on the rebuilt native code
+                t0 = t1 = last = None                      # the stat screen; the partner's wait over. No input now.
+                end = time.time() + 120
+                while f.gstate() != 4 and time.time() < (end if t0 is None else t0 + 30):
+                    mine = u32(FOCUSED) == PARTNER
+                    if t0 is None and f.gstate() == 5 and mine and i16(CHASE) >= 0 and u32(STATS_ON) == 1:
+                        t0 = time.time()
+                    if t0 is not None and t1 is None and not mine:
+                        t1 = time.time()
+                    p = g.d.read(PARTNER, 0x48)
+                    now = (mine, i16(CHASE), p[0x2E], p[0x30], struct.unpack_from("<hh", p, 0x1C),
+                           tuple(x >> 15 for x in struct.unpack_from("<3i", p, 0x10)), list(p[0x44:0x48]))
+                    if now != last:
+                        print("SAMPLE %.1f s: partner focused %s, chase timer %d, anim %d flag %d frame/count %s, "
+                              "loc %s, moves %s, target %s" % (time.time() - (t0 or time.time()), *now,
+                                                               struct.unpack("<3i", g.d.read(TARGET_POS, 12))),
+                              flush=True)
+                        last = now
+                    time.sleep(0.1)
+                took = lambda t: "never" if t is None or t0 is None else "%.1f s" % (t - t0)
+                ok = check(t0 is not None, "%s: round 2's partner stat screen came up" % label)
+                ok &= check(t1 is not None and t1 - t0 <= 10, "%s: with no input the partner's intro gave way to the "
+                            "opponent's within 10 s of its stat screen (%s)" % (label, took(t1)))
+                ok &= check(f.gstate() == 4, "%s: with no input round 2's match started (GAME_STATE 4, %s after the "
+                            "stat screen)" % (label, took(time.time())))
+                if not ok:
+                    r.shot("round2_stall")
+        dead = r.alive()
+        check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, label)
+
+
+def round2(a):
+    """The stock control, then lend's species converted with no [finisher] (its own model)."""
+    from dw_tables import DEFAULT_BIN, Disc
+    disc = Disc(DEFAULT_BIN)
+    s = pick(a, disc)
+    tmp = tempfile.mkdtemp(prefix="verify_finishers_")
+    try:
+        pack, _ = build_pack(a, [s], tmp, table=False)
+        return round2_run(a, None, disc, None) | round2_run(a, s, disc, pack)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def register(g, v, slot, rec_type=None):
@@ -766,7 +858,7 @@ def md5(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=("lend", "lend_std", "lend_vs", "lend_two", "tech_screen", "multiplier", "sleep",
-                                     "finishers12", "sleep15"))
+                                     "finishers12", "sleep15", "round2"))
     ap.add_argument("--port", type=int, default=14000)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -779,7 +871,7 @@ def main():
     try:
         return {"lend": lend, "lend_std": new_mode(std_run), "lend_vs": new_mode(vs_run),
                 "lend_two": new_mode(two_run), "tech_screen": new_mode(tech_run), "multiplier": multiplier,
-                "sleep": sleep, "finishers12": finishers12, "sleep15": sleep15}[a.mode](a)
+                "sleep": sleep, "finishers12": finishers12, "sleep15": sleep15, "round2": round2}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

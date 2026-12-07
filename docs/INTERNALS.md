@@ -5407,8 +5407,12 @@ measured). Generic; `debug_socket_shutdown_test` covers client-first, a client t
       slots, 30 s in the battle room): 0 casts, its MP cost 55 against MP 9957, range 1, distance 0, flags 0, so it is
       not MP or distance; the partner played only idle, walk, hit and one other move's animation (33, 34, 36, 37, 40,
       48). `levels_fight` equips only castable moves and leaves it out of the landing.
-    - With a converted Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits on the
-      partner's stat screen for a button press, with or without a `[finisher]` (GAME.md §15.7). Not established why.
+    - ~~With a converted Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits on the
+      partner's stat screen for a button press, with or without a `[finisher]` (GAME.md §15.7). Not established why.~~
+      **CLOSED, not a port bug: a harness artifact.** The intro ends on the partner's first equipped regular move
+      (`STD_tickCameraChase`); `lend_std`'s round-1 finisher checks had emptied those slots. `verify_finishers.py
+      round2` (2026-12-07): a converted Guilmon and the stock Agumon start round 2 with no input; with moves[0..2]
+      written 0xFF both wait for CONFIRM (GAME.md §15.7). `lend_std` puts the moves back.
     - An `[override."<key>".finisher]` is checked against the merged entry, and checked again when a later override
       pack sets `effect_type` or `model` (`content_registry.cpp`, the override check); a later pack's other fields
       do not trigger a recheck. None of them feeds the check today.

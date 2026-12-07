@@ -2327,11 +2327,26 @@ same place and load their move effects the same way:
   tournament's init and teardown (rounds 1 and 2), once each in a versus match, once each in a field battle with two
   pack fighters and a stock Vermilimon (trigger 1 set; the Vermilimon moved on screen). A versus match's fighters were
   `[pack Digimon, Agumon]` with Agumon's finisher 59 loaded as the stock file. A tournament opponent's finisher effect
-  was in the list when its list has one (fighters 180 and 4: 66). With a converted pack Digimon (its own model) as the
-  partner, after round 1 the cup stood on the partner's stat screen (round 2's intro) until a button press, with or
-  without a `[finisher]`. `STD_runIntro` waits while the partner's animation plays (`animFlag & 1`) or until a CONFIRM
-  press (`src/std/std_main.c:1920-1930`), and `tools/verify_cups.py` completes whole cups with no press, so the cause
-  (that model's intro animation, or the test's pokes of the partner's HP and stats) is not established.
+  was in the list when its list has one (fighters 180 and 4: 66).
+- **A match's intro ends on the partner's first move.** `STD_runIntro` (STD 0x80058E28) waits while the partner's
+  `anim.animFlag & 1` is set or until a CONFIRM press (`src/std/std_main.c:1921-1930`), then does the same for the
+  opponent (`:1950-1959`). The intro's own animations never clear that bit: 0x21 (`STD_placePlayer1`,
+  `STD_startCameraChase`) and 0x23 (the walk `STD_tickIntroName` and `STD_tickCameraChase` start) loop forever (a
+  0x1000 loop of count 0xFF), in every stock model checked (Botamon, Koromon, Agumon, Betamon, Greymon, Gabumon,
+  Angemon, Tokomon, Andromon, H-Kabuterimon) and in the 42 converted ones [disc, M, 2026-12-07, by
+  `content_anim_ends`' rule]. The wait ends in `STD_tickCameraChase` (STD 0x8005AE84, `:2700-2708`): once the fighter
+  is within 50 of `STD_INTRO_TARGET_POS` (0x8007B6F4; `STD_isPositionNearEntity`, `:2614-2632`) it starts the first
+  of `stats.base.moves[0..2]` (DigimonEntity +0x44) that is not 0xFF, sets `animFlag |= 2` and the chase timer
+  (`STD_INTRO_CAMERA_CHASE` 0x80135144) to -1, and that one-shot move clears bit 0 as it ends. With no regular move
+  equipped nothing is started, the walk loops on the spot and the wait lasts until CONFIRM: the stock code's own
+  behaviour [run 2026-12-07, `tools/verify_finishers.py round2` with moves[0..2] written 0xFF after round 1: the stock
+  Agumon and a converted Guilmon both walked at their mark for 30 s]. With their moves equipped both start round 2
+  with no input: the converted Guilmon (its own model, no `[finisher]`) plays 0x21 (66 frames), 0x23, then its move
+  0x2E (27 frames), and the partner's intro ends 7.5 s after its stat screen (`STD_INTRO_STATS_ACTIVE` 0x80135134),
+  the match 22.9 s after it, interpreted; 2.3 s and 9.5 s on rebuilt native code; the stock Agumon 2.0 s and 12.0 s,
+  1.8 s and 6.4 s [run 2026-12-07, `round2`]. The stall `lend_std` once saw after round 1 was its own: its round-1
+  finisher checks equip only the finisher (`Fin.finisher_hit`, `ratio`) and left the regular slots empty for round 2;
+  it now puts them back.
 
 ## 16. Menus: the evolution chart and the Tech screen
 
