@@ -142,7 +142,8 @@ changed.
   - So it is not a runtime mode. The cause is not identified: the power plan (Silent) clocking down, or outside load
     from other sessions (inferred).
 - So the measure is the Item Keeper's ratio to the plaza in the same launch, as the plaza figure is the mean of the two
-  visits.
+  visits. One row differs: `m1 opengl_native_0`'s ratio uses the first plaza visit alone, as the second ran in the slow
+  state.
 
 **Table** [run 2026-12-07]. Cost is busy ms per frame (the worst one-second line in brackets); fps is the room's mean;
 x is the Item Keeper over the plaza. For OpenGL, present GPU ms is given as plaza / Item Keeper.

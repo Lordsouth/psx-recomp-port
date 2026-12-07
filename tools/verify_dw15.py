@@ -74,7 +74,7 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
 
   The modes live in dw15_verify_slice.py (thin_slice), dw15_verify_toggle.py (toggle, stale, convert_fault, dup_id,
   retired, stale_package), dw15_verify_fresh.py (fresh) and dw15_verify_converted.py (smoke42, evolve_15,
-  levels_fight); their shared helpers are dw15_verify_common.py's. This file is the CLI.
+  levels_fight, move47); their shared helpers are dw15_verify_common.py's. This file is the CLI.
 
   py -3.12 tools/verify_dw15.py thin_slice --build <abs build-debug> --seed <card dir> --port 12000
 """

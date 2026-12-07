@@ -143,7 +143,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=9300)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
-    ap.add_argument("--seed", default=r"C:\Users\boura\hdb-world")
+    ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--tag")
     ap.add_argument("--secs", type=float, default=10)
     ap.add_argument("--case", action="append")

@@ -880,6 +880,8 @@ def tech_cost(r, timing):
     for k, v in timing.items():
         check(v.get("lines", 0) >= 5 and v["frames"] >= 5 * v.get("fps", 0),
               "%s: the guest free-ran the window (%s frames, %s report lines)" % (k, v["frames"], v.get("lines")))
+    if any(ms.get(k) is None for k in ("1_lend", "3_declined_reference", "4_lend_again")):
+        return                                  # a window without report lines: its check above is the failure
     lend = (ms["1_lend"] + ms["4_lend_again"]) / 2 - ms["3_declined_reference"]
     calls = timing["1_lend"]["calls"].get("dw.content:moves_view", 0)
     print("MEASURE tech cost: busy ms/frame %s; lend %+.3f ms/frame (noise |1-4| %.3f), moves_view %.2f calls/frame"
