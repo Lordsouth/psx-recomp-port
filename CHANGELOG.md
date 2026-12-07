@@ -34,6 +34,20 @@ folder its default name comes from, forgets it.
 skipped when compiled code made the call and the interpreter picked it up (the chest's flag write was the first case
 seen), so the stock body ran instead. The runtime now asks the override first there too, for every override.
 
+**Fixed: Smooth 60 FPS turned VSync off.** With Smooth 60 FPS ticked, the launcher forced VSync to Off, so in
+fullscreen the picture tore. Smooth 60 FPS now keeps your VSync choice. With VSync on, each frame waits for the
+screen's refresh, so it does not tear. With VSync off, it behaves as before. Choosing **60** on a screen slower than
+60 Hz still shows frames without waiting, because the screen cannot show them all. If Smooth 60 FPS stutters on a slow
+graphics card with VSync on, turning VSync off gives the old behaviour back. Tested windowed on a 165 Hz screen;
+fullscreen was not tested.
+
+**Known: battle flashes and a slow Item Keeper (reported, not reproduced).** A player reported flashes in battle with
+Smooth 60 FPS on, and heavy lag in the Item Keeper's shop with it off. We could not reproduce either one. Captured
+battles showed no flashing frames. With VSync off, though, frames reached the screen at uneven times, which tears and
+judders and may be what looked like flashing; the VSync fix above covers that. The Item Keeper sends about half again
+as many shapes to draw as the town outside, but on our machine both held 60 frames per second. If you see either
+problem, please send your renderer, internal resolution, VSync and fullscreen settings (or your `settings.toml`).
+
 **Changed: the Hidden Glade and the Abandoned Factory carry circuit-board traces.** Their floors are now inlaid with
 the pale printed-circuit traces the Black Market and the stock maps have. It is art only: the walls, exits,
 characters, fights and scripts are the same as before.
