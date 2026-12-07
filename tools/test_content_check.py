@@ -4159,6 +4159,34 @@ class MapPickups(unittest.TestCase):
                                                                           chance=5)))
         self.assertEqual((code, out), (0, []), err)
 
+    def test_a_once_pickup_counts_at_load(self):
+        """The load-time size check measures the largest script the game can serve: a once pickup is counted as placed
+        (its flag may be clear), so a script it pushes past 0x4000 is refused at load, not served without it."""
+        pickup = self.pickup("p", "stock:item/meat", *self.at(60, 60))
+        box = 'say "%s" "%s" "%s"\n' % (("a" * 28,) * 3)
+        text = lambda n, ks: "section arrival\n" + box * n + "".join('say "%s"\n' % ("a" * k) for k in ks) + "end\n"
+        def size(n, ks, spawns=""):
+            """The compiled size; past the cap, the size the refusal names."""
+            with tempfile.TemporaryDirectory() as tmp:
+                root = self.packs(tmp, spawns, text(n, ks))
+                code, out, err = run(CHECK, "script", os.path.join(root, "x", "maps", "c"), "--packs", root)
+            return len(bytes.fromhex(out[0])) if code == 0 else int(re.search(r"compiles to (\d+) bytes", out[0])[1])
+        grows = size(0, [], pickup) - size(0, [])                                 # what the placed pickup adds
+        n = (0x4000 - size(0, [])) // (size(1, []) - size(0, [])) - 1
+        while size(n + 1, []) <= 0x4000:
+            n += 1
+        ks = []                                                                   # one-line says to just under the cap
+        while 0x4000 - size(n, ks + [28]) >= grows:
+            ks.append(28)
+        ks.append(next(k for k in range(28, 0, -1) if size(n, ks + [k]) <= 0x4000))
+        self.assertLess(0x4000 - grows, size(n, ks))                              # it fits, the pickup's bytes do not
+        with tempfile.TemporaryDirectory() as tmp:  # without the pickup it loads
+            code, out, err = run(CHECK, "check", self.packs(tmp, "", text(n, ks)))
+        self.assertEqual((code, out), (0, []), err)
+        out = self.refused(pickup, text(n, ks))
+        self.assertEqual(len(out), 1, out)
+        self.assertRegex(out[0], r"^x/maps/c/script\.txt: the script compiles to \d+ bytes: the game reads at most 16384")
+
     def test_picked_up_binds_nothing(self):
         """At serve time (script-unbound --packs): a once pickup whose flag is set compiles to nothing and its item is
         never asked for; with the flag clear an unbound item is not placed, said with the pickup's name."""

@@ -1273,8 +1273,13 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
     };
     const ContentEntry* compiling = nullptr;  /* a `fight` names its own screen's characters */
     keys.character = [&](const std::string& name) { return content_map_character_sid(*compiling, name); };
-    /* a chest compiles as opened: its item is a map.toml reference stage 4 resolves, never a script.txt one */
-    keys.flag_set = [](const std::string&) { return true; };
+    /* The worst case, the largest script the game can serve: every once pickup placed (its flag may be clear). A
+     * chest compiles as opened, the same size: its item is a map.toml reference stage 4 resolves, never a script.txt
+     * one. (A pickup's flag is never a chest's: check_map.) */
+    const std::vector<MapChest>* chest_flags = nullptr;
+    keys.flag_set = [&](const std::string& n) {
+        return std::any_of(chest_flags->begin(), chest_flags->end(), [&](const MapChest& c) { return c.flag == n; });
+    };
     found.erase(std::remove_if(found.begin(), found.end(),
                                [&](const ContentEntry& e) {
                                    if (std::strcmp(e.type->type, "map")) return false;
@@ -1305,6 +1310,7 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                    used = &uses[e.key];
                                    compiling = &e;
                                    const std::vector<MapChest> chests = content_map_chests(e);
+                                   chest_flags = &chests;
                                    /* a pickup compiles with a stock item in its place: its item is a map.toml
                                     * reference stage 4 resolves, never a script.txt one */
                                    std::vector<MapPickup> pickups = content_map_pickups(e);
