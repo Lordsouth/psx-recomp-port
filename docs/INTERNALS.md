@@ -3349,6 +3349,10 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   pickups", "Shops on pack screens", "Building a screen", "Map scripts"; GAME.md 4.6, 4.8, 11.1, 17.11; plan
   `docs/superpowers/plans/2026-12-06-part8-phase-c-chests-shops-and-the-map-tool.md`). `examples/maps/` is the
   example pack, built by the tool and committed (its pair is the tool's own procedural art).
+- **Not run on DW 1.5.** Every Phase C game run (chests, pickups, the new script statements, `music`, shops, the
+  example) was on the USA game; `verify_maps.py` has no 1.5 switch. The pickup wrap's guard words were read in the
+  1.5 executable too, but nothing in this phase has been played there, so whether chests, pickups, the ops, `music` and
+  pack shops work on 1.5 is unknown [not run].
 - **`FLAG_BITS`.** A new arena block, `("FLAG_BITS", 1, 512)` after `FLAG_SCRATCH` in `gen_content_core.py`: 512 B at
   0x27940, 4,096 flags across all packs (bit `n` is byte `n / 8`, mask `1 << (n % 8)`). The arena stays 0x28000
   (`CONTENT_ARENA_SIZE`: a new size would reject every savestate); the layout ends at 0x27B40, so 1,216 B are free.
@@ -3399,8 +3403,10 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `DROPPED_ITEMS[a0]` (the item at +8, the cells at +12 and +14) before the original, and when the original returns
   nonzero (the item went into the bag) calls `content_map_picked_up(v, cx, cy)` (`content_maps.cpp`): on a bound pool
   row, every once pickup of that item on that cell gets its flag's bit set, with a log line. No patch lands in
-  `pickupItem`, so it needs no `ALLOW` entry. A battle drop of the same item on a once pickup's cell would set that
-  flag too (harmless; not run).
+  `pickupItem`, so it needs no `ALLOW` entry. The wrap does not tell a battle drop from the pickup: any item taken
+  into the bag from a field slot whose item and cell are a once pickup's sets that pickup's flag. So a battle drop of
+  the pickup's item on its cell, taken, sets the flag while the pickup may still lie there; it can still be taken
+  that visit, and it is not placed on the next [read from the code, not run].
 - **Script statements** (`content_mapscript.cpp`). `give item` `28 00 item n`, `take item` `29 00 item n`, `give money`
   `2A 00 s32`, `take money` `2B 00 s32`; `if item` is IF condition `24` and `if money` `25`, the op mapping `== != < <=
   > >=` to `0 1 5 3 4 2`, with the jump operand at +10 and +12 (the trigger form's is at +8, so the fix-up list stores

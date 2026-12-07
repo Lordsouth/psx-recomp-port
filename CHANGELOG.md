@@ -20,7 +20,7 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 Scripts gain `give` and `take` (items or bits), `if item` and `if money`, a `choice` of two or three rows spoken by
 the tamer, and `music`. `tools/mapmaker.py` builds a screen (its map, its circuit-board art, a `map.toml` and a
 `script.txt` to fill in) from a short layout file, with no image model; art you paint over its guide must keep the
-circuitry showing. `examples/maps/` is a complete example pack built with it: a workshop reached by a new door at the
+circuitry showing. `examples/maps/` in the source tree is a complete example pack built with it: a workshop reached by a new door at the
 bottom of Native Forest, with a shopkeeper, two chests and a pickup. It works beside the Hidden Glade, the
 Abandoned Factory and the Black Market. `docs/CONTENT.md` has the formats ("Chests and pickups", "Shops on pack
 screens", "Building a screen", "Map scripts").
