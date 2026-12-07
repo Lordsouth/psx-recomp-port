@@ -127,8 +127,9 @@ The example map pack (Part 8 Phase C; the glade, the factory and the market on):
   example         examples/maps/example.workshop installed as committed (its built pair included): MAYO03 holds the
                   glade's door (slot 4) and the example's (slot 5) together; in by the example's door, both chests
                   opened (a stock item, the pack's cog) and their flags set, the once pickup taken, the keeper's choice
-                  run (row 1 `shop stall`: the cog bought at its set 150; row 2 `if money < 100` then `give money 100`,
-                  with 50 bits and with 150; row 3 `music 12`), and out by the exit to the entrance's back spot.
+                  run (row 1 `shop stall`: the cog bought at its set 150; row 2 the one-time gift, `if money < 100`
+                  then `give money 100` and `set flag workshop_tip`, with 150 bits, with 50, and with 50 again behind
+                  the flag; row 3 `music 12`), and out by the exit to the entrance's back spot.
 
 The glade from its folder (the `glade` feature on, nothing in mods/packs):
   old_card        a card saved in the glade by the old dw.newmaps package (made from the seed by the old rule: MAYO03
@@ -2693,7 +2694,7 @@ EXAMPLE = os.path.join(ROOT, "examples", "maps", "example.workshop")
 EXAMPLE_LAYOUT = os.path.join(ROOT, "examples", "maps", "layout.toml")
 EXAMPLE_KEY, EXAMPLE_PACK = "example.workshop:map/workshop", "example.workshop"
 EXAMPLE_LINES = {"shop": "Come again.", "gift": "take 100 bits.", "rich": "You have bits enough.",
-                 "tune": "tune."}    # examples/maps/.../script.txt, cut where E.dialog_text has no glyph (, and ')
+                 "given": "I gave you bits once.", "tune": "tune."}    # examples/maps/.../script.txt, cut where E.dialog_text has no glyph (, and ')
 
 
 def example(a):
@@ -2709,7 +2710,8 @@ def example(a):
         flag is 1;
       - the keeper (record 0, talk 5, Guardromon) talks, and his choice is spoken by the tamer: row 1 opens `shop stall`,
         the list is its three goods in order and the cog bought takes 150 from the purse (SHOP_ITEM_PRICE) and is in the
-        bag; row 2 with 50 bits gives 100 (`if money < 100`), with 150 says so and gives nothing; row 3 plays font 12;
+        bag; row 2 with 150 bits says so and gives nothing, with 50 gives 100 (`if money < 100`) and sets the once flag
+        workshop_tip, and with 50 again gives nothing (`if flag workshop_tip`); row 3 plays font 12;
       - walking onto door start's strip leads back to MAYO03 at the entrance's back spot; no ERROR line in the log."""
     import tomllib
     import mapmaker
@@ -2881,13 +2883,21 @@ def example(a):
             check(f.i32(IS_SCRIPT_PAUSED) == 1 and f.pstat(46) == 0, "the shop closed and the talk ended (pstat 46 %d)"
                   % f.pstat(46))
 
+            set_purse(150)
+            talk(1, "rich")
+            seen = to_end("rich")
+            check(seen == ["rich"] and purse() == 150 and flag_of("workshop_tip") == "0",
+                  "row 2 with 150 bits: %s, the purse unchanged (%d), workshop_tip %s" % (seen, purse(), flag_of("workshop_tip")))
             set_purse(50)
             talk(1, "gift")
             seen = to_end("gift")
-            check(seen == ["gift"] and purse() == 150, "row 2 with 50 bits: %s, the purse %d (want 150)" % (seen, purse()))
-            talk(1, "rich")
-            seen = to_end("rich")
-            check(seen == ["rich"] and purse() == 150, "row 2 with 150 bits: %s, the purse unchanged (%d)" % (seen, purse()))
+            check(seen == ["gift"] and purse() == 150 and flag_of("workshop_tip") == "1",
+                  "row 2 with 50 bits: %s, the purse %d (want 150), workshop_tip %s" % (seen, purse(), flag_of("workshop_tip")))
+            set_purse(50)
+            talk(1, "given")
+            seen = to_end("given")
+            check(seen == ["given"] and purse() == 50, "row 2 again with 50 bits pays nothing (the once flag): %s, the "
+                  "purse %d (want 50)" % (seen, purse()))
             talk(2, "tune")
             seen = to_end("tune")
             check(seen == ["tune"] and fonts() == (12, 12), "row 3 plays font 12: %s, fonts %s" % (seen, fonts()))

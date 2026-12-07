@@ -50,12 +50,14 @@ name = "keeper"
 record = 0
 digimon = "stock:digimon/guardromon"
 
-# the keeper's shop (script.txt: `shop stall`): a stock item at its own price, one at a set price, the pack's cog
+# the keeper's shop (script.txt: `shop stall`): a stock item at its own price, one at a set price, the pack's cog.
+# A pack shop buys back at half the item's own price, so no set price here is below that (med.recovery's own is
+# 500, the cog's 200): a lower one would let a player buy and sell for bits.
 [[shop]]
 name = "stall"
 goods = [
   { item = "stock:item/meat" },
-  { item = "stock:item/med_recovery", price = 80 },
+  { item = "stock:item/med_recovery", price = 400 },
   { item = "example.workshop:item/cog", price = 150 },
 ]
 

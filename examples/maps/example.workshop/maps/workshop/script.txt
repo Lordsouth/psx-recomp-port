@@ -4,6 +4,8 @@ section arrival
 end
 
 # record 0: the keeper ([[character]] keeper). He offers three things; Triangle at the choice runs the last.
+# His 100 bits are a one-time gift: the pack flag workshop_tip (named by use, docs/CONTENT.md "Pack flags and
+# variables") is set when he gives them, so asking again pays nothing.
 section talk 5
 say "Welcome to the workshop."
 choice "Open the shop" "Spare any bits?" "Play a tune"
@@ -11,11 +13,16 @@ case 1
 shop stall
 say "Come again."
 case 2
+if flag workshop_tip
+say "I gave you bits once."
+else
 if money < 100
 give money 100
+set flag workshop_tip
 say "Here, take 100 bits."
 else
 say "You have bits enough."
+endif
 endif
 case 3
 music 12

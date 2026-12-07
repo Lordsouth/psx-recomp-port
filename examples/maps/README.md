@@ -22,9 +22,11 @@ Black Market on or off.
 - a door added to a stock screen (`[[entrance]]` on MAYO03's empty warp slot 5) and the way back (`[[exit]]`);
 - a `[[character]]`, the keeper, a stock Guardromon standing on the layout's spot (record 0);
 - his talk (`section talk 5`): a `say`, then a `choice` of three rows:
-  - Open the shop: `shop stall`, the screen's `[[shop]]`, which sells meat at its own price, med.recovery at 80 and
-    the pack's cog at 150;
-  - Spare any bits?: `if money < 100`, then `give money 100`;
+  - Open the shop: `shop stall`, the screen's `[[shop]]`, which sells meat at its own price, med.recovery at 400 and
+    the pack's cog at 150. A pack shop buys back at half the item's own price (med.recovery's is 500, the cog's 200),
+    so no set price is below that: `content_check` warns about one that is, as it lets a player buy and sell for bits;
+  - Spare any bits?: a one-time gift. `if flag workshop_tip` (a pack flag, named by being used) says he gave already;
+    else `if money < 100`, then `give money 100` and `set flag workshop_tip`, so asking again pays nothing;
   - Play a tune: `music 12`. Triangle at the choice runs this one, the last;
 - two `[[chest]]`s, one holding a stock item (med.recovery) and one the pack's cog;
 - a `[[pickup]]`, an MP Floppy that lies there until it is picked up (`once`);
