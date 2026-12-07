@@ -4255,7 +4255,7 @@ class MapShops(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:  # four shops of 32 goods load
             sys.path.insert(0, os.path.join(ROOT, "tools"))
             import stock_names
-            goods = [("stock:item/%s" % n, 1 + i) for i, n in enumerate(stock_names.keys("STOCK_ITEMS")[:32])]
+            goods = [("stock:item/%s" % n, None) for n in stock_names.keys("STOCK_ITEMS")[:32]]  # own prices: no warning
             code, out, err = run(CHECK, "check", self.packs(tmp, "".join(self.shop("s%d" % n, goods) for n in range(4)),
                                                             'section talk 6\nshop s3\nend\n'))
         self.assertEqual((code, out), (0, []), err)
@@ -4268,6 +4268,29 @@ class MapShops(unittest.TestCase):
                 shops = self.shop("corner", [("stock:item/meat", None), ("stock:item/sm_recovery", price)])
                 code, out, err = run(CHECK, "check", self.packs(tmp, shops, 'section talk 6\nshop corner\nend\n'))
             self.assertEqual((code, out), (0, want), err)
+
+    def test_shop_price_below_half_warning(self):
+        """A shop price below half the item's own price loads with a warning: the pack shop sells back at half the own
+        price, so buying and selling would make bits. The own price is a pack item's (its overrides included) or the
+        disc's stock row's; with no disc a stock good is not checked."""
+        W = "warning: x/maps/c/map.toml:shop[0].goods[0].price: "
+        talk = 'section talk 6\nshop corner\nend\n'
+        cases = [("x:item/gem", 99, [W + "99 is below half the item's own price (200): selling it back pays 100"]),
+                 ("x:item/gem", 100, [])]
+        if os.path.isfile(DISC):  # meat's own price on the disc is 50
+            cases += [("stock:item/meat", 24, [W + "24 is below half the item's own price (50): selling it back pays 25"]),
+                      ("stock:item/meat", 25, [])]
+        for item, price, want in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = self.packs(tmp, self.shop("corner", [(item, price)]), talk)
+                d = os.path.join(root, "x", "items", "gem")
+                os.makedirs(d)
+                with open(os.path.join(d, "item.toml"), "w", newline="\n") as f:
+                    f.write(Items.item(price="200"))
+                with open(os.path.join(d, "icon.tim"), "wb") as f:
+                    f.write(icon_tim())
+                code, out, err = run(CHECK, "check", root)
+            self.assertEqual((code, out), (0, want), (item, price, err))
 
     def test_the_committed_shop_screen_compiles(self):
         with tempfile.TemporaryDirectory() as tmp:

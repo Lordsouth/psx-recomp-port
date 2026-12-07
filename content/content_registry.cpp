@@ -1781,6 +1781,32 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                     e, "sold_at", "more than 100 pack items on " + k.as_string().str +
                                       ": a shop lists at most 128 rows; the fullest stock shop has 19"));
     }
+    /* A [[shop]] price below half the good's own price: the pack shop sells back at half the own price (content_items'
+     * source_price: a pack item's merged `price`, a stock row's with its override, else the disc's), so buying and
+     * selling would make bits. A warning (a mod may want it); a stock good with no override and no disc is unchecked. */
+    for (const auto& [key, e] : entries) {
+        if (std::strcmp(e.type->type, "map")) continue;
+        const std::vector<MapShop> shops = map_shops(e.data);
+        for (size_t i = 0; i < shops.size(); ++i)
+            for (size_t k = 0; k < shops[i].goods.size(); ++k) {
+                const auto& [item, price] = shops[i].goods[k];
+                if (!price) continue;  /* the item's own price */
+                long long own = -1;
+                const auto it = entries.find(item);
+                const ContentValue* v = it == entries.end() ? nullptr : content_field(content_fields(it->second), "price");
+                if (v && v->is_integer()) own = v->as_integer();
+                else if (stock && !item.compare(0, 11, "stock:item/")) {
+                    const auto& n = stock->items;
+                    const size_t id = (size_t)(std::find(n.begin(), n.end(), item.substr(11)) - n.begin());
+                    if (id < stock->item_prices.size()) own = stock->item_prices[id];
+                }
+                if (own < 0 || price >= own / 2) continue;
+                report->warnings.push_back(entry_problem(
+                    e, "shop[" + std::to_string(i) + "].goods[" + std::to_string(k) + "].price",
+                    std::to_string(price) + " is below half the item's own price (" + std::to_string(own) +
+                        "): selling it back pays " + std::to_string(own / 2)));
+            }
+    }
     /* More than 32 distinct pack items pinned by stock Digimon overrides' drop_item (each holds an item slot all
      * session, dw_content.cpp's plan_entry): said at the 33rd distinct key's override, in key order */
     std::set<std::string> pinned;

@@ -1405,7 +1405,9 @@ end
   it. Only while the Buy list is up are its goods priced as the shop says; anywhere else, Sell in the same shop
   included, every item is priced as its own, so selling one pays half its own price whatever the shop charges. A map
   load prices every item as its own; a save state taken with the Buy list up comes back with the shop's prices until
-  you leave the list.
+  you leave the list. A `price` below half the item's own loads with a warning, since buying and selling it back
+  would make bits (`shop[0].goods[1].price: 20 is below half the item's own price (50): selling it back pays 25`);
+  a stock item's own price comes from the disc, so with no disc only a pack item's or an `[override]`'s is checked.
 - **Price above 9999.** The shop prints 4 digits, so a good's `price` over 9999 loads with a warning, as an item's
   `sold_at` price does.
 - **A pack item that has no value now** (every item slot held) is left off the list, with one line in the log each time
