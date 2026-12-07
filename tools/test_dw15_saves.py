@@ -7,7 +7,7 @@ a second run converting nothing, a changed save converting again, a stock save u
 broken; the Glimpup Gem item the pack holds and its hand-back (Part 7 Phase C): written at once by a fresh conversion,
 the one-time pass over a format-1 marker (a gemtech conversion of a pack with no Gem item), an overwritten save, an
 Agumon with Gems (no record entry before the pass), a full bag (format 2), a lost record entry (put back with its
-keys, either marker format; with the 1.5 save gone too, none and handed -1), an unwritable report (the toast says so,
+keys, either marker format; with the 1.5 save gone too, the Gems alone, handed 5), an unwritable report (the toast says so,
 the result stands), and each run again changing nothing.
 
   python tools/test_dw15_saves.py --build <abs build-debug> [--dw15 <1.5 image>]
@@ -240,7 +240,8 @@ def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
         check(handed(out) and e0.get("partner") and e.get("items") == ["%d %s 5" % (free_slot(p), item)] and
               dict(e, items=None) == dict(e0, items=None),
               "%s: the entry put back with its keys and the Gems (%s)" % (name, e))
-    # ... and the 1.5 save gone from the 1.5 card too (format 2): nothing confirms the keys, so no entry is guessed.
+    # ... and the 1.5 save gone from the 1.5 card too (format 2): the keys are lost either way, but the Gems are not:
+    # an entry of the Gems alone, handed 5, and the line says the keys could not be put back.
     c = legacy_case(a, tmp, "gem-lost-gone", gt_src, fmt1=False)
     drop_record(c)
     d15 = bytearray(open(os.path.join(c.dir, "dw15", "card1.mcd"), "rb").read())
@@ -248,9 +249,14 @@ def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
     struct.pack_into("<I", d15, 0x80 * blk, 0xA1)            # its directory frame free
     open(os.path.join(c.dir, "dw15", "card1.mcd"), "wb").write(bytes(d15))
     out = c.run()
-    check(not handed(out) and any("Glimpup Gems not handed back" in l for l in out) and c.record()["save"] == [] and
-          c.marks()[0].split()[5:7] == ["5", "-1"], "lost and gone: no bare entry, handed -1 (%s) %s"
-          % (c.record()["save"], out))
+    _b, p = stock_save(c.card(), 0)
+    want = {"slot": 0, "checksum": struct.unpack_from("<I", p, 0x4FC)[0], "payload": "%08x" % payload_hash(p),
+            "packs": ["dw15 1.0.0"], "items": ["%d %s 5" % (free_slot(p), item)]}
+    check(handed(out) and any("its keys cannot be put back" in l for l in out) and c.record()["save"] == [want] and
+          c.marks()[0].split()[5:7] == ["5", "5"], "lost and gone: the Gems kept in an entry of their own, handed 5 "
+          "(%s) %s" % (c.record()["save"], out))
+    before = c.files()
+    check(c.run() == [] and c.files() == before, "lost and gone: a second run changes nothing")
 
     # The report cannot be written (a folder in its place): the toast says so, and the hand-back stands.
     c = legacy_case(a, tmp, "gem-report-unwritable", gt_src)

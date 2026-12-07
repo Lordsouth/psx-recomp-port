@@ -309,15 +309,14 @@ void hand_back(const std::string& head, int card_no, const std::vector<uint8_t>&
                 continue;
             }
             /* No entry: the conversion's own, from the 1.5 save converted again (keyless for an Agumon with Gems,
-             * for which Part 6 wrote none). With that save gone too nothing says what the entry held: no bare one. */
-            const uint8_t* src = source(*m);
-            if (!src) {
-                lines->push_back(no + "the converted save has no record entry and the 1.5 save it came from is no "
-                                      "longer on the 1.5 card, so what the entry held cannot be confirmed");
-                m->handed = -1;
-                continue;
-            }
-            e = convert_payload(src, ids, stock_moves, pack, false).e;
+             * for which Part 6 wrote none). With that save gone too its keys are lost, but never the Gems: an entry
+             * of the Gems alone, said so. */
+            if (const uint8_t* src = source(*m))
+                e = convert_payload(src, ids, stock_moves, pack, false).e;
+            else
+                lines->push_back(at + "the converted save has no record entry and the 1.5 save it came from is no "
+                                      "longer on the 1.5 card, so its keys cannot be put back: the Gems go into an "
+                                      "entry of their own");
             e.slot = m->to_slot, e.checksum = m->conv_checksum, e.payload = m->conv_payload, e.packs = {pack};
         }
         int slot = -1;

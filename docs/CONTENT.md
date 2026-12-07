@@ -939,7 +939,7 @@ the disc is stored in the repository. The Gems of a 1.5 save come back with the 
   converted one (the 1.5 card must still hold the 1.5 save). Saved over or deleted since: they are not handed back, the
   report says so once, and it is never retried (nothing is guessed). Rerunning adds nothing. If the save's record
   entry was lost, it is put back as the conversion wrote it, with the Gems; if the 1.5 save is gone from its card too,
-  they are not handed back.
+  its pack keys cannot come back, but the Gems still do, in an entry of their own.
 - **A full bag** does not refuse them: the line is written, and at load it stays in the record's kept lines, carried by
   every later save and tried again at each load, with the "Pack items kept" line on screen (Saves).
 - The report (`saves/dw15/conversion-report.txt`) says "Glimpup Gems handed back" or "Glimpup Gems not handed back", and

@@ -3310,8 +3310,9 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
     deleted, and nothing is guessed");
   - `content_record_lookup` finds the entry (record or `.bak`), or the conversion's own is made from the 1.5 save
     converted again (Gem off: its keys and raised list; none for an Agumon holding its Gems, whose `empty()` entry
-    Part 6 never wrote), never a bare one of the Gems alone: with the 1.5 save gone from the 1.5 card too, handed -1
-    ("what the entry held cannot be confirmed"); the lines go at the first 0xFF bag slot below the size, else slot 0
+    Part 6 never wrote), not one of the Gems alone; only with the 1.5 save gone from the 1.5 card too, when its keys
+    are lost anyway, do the Gems go into an entry of their own, and a line says the keys cannot be put back (players
+    never lose items); the lines go at the first 0xFF bag slot below the size, else slot 0
     with "the bag has no
     free slot: they come back when it has one", and an entry that already holds a `glimpup_gem` line gets no second one;
     then `content_record_add` and one `content_record_save`; handed = taken. The record is written before the marker, so a
@@ -3338,7 +3339,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   The hand-back pass returns (marks untouched) unless the conversion's own preconditions hold: both cards formatted
   and the stock move lists known.
 - **Tests.** Offline: `test_content_check.py` (shop keys and `sold_at` rules, warnings, `StockKeys.test_shop_keys`, drop
-  keys and the pin warning, the worked example); `test_dw15_saves.py` (171 checks since the bug-fix pass: the Gem item against the constraint
+  keys and the pin warning, the worked example); `test_dw15_saves.py` (173 checks since the bug-fix pass: the Gem item against the constraint
   dict and the disc icon, a fresh conversion's lines and marker, the legacy pack's format-1 case, the hand-back run twice,
   an overwritten save, an Agumon with Gems, a full bag; since the bug-fix pass also a lost record entry in either
   marker format and with its 1.5 save gone, and an unwritable report). In the game (`verify_items.py`, a `DW_TEST_HOOKS` build, `--build`

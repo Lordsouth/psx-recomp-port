@@ -105,7 +105,8 @@ struct Dw15Target {
  * guessed. Confirmed: the save's record entry gains the Gems as items lines at the bag's first free slot, else
  * slot 0, written all the same (at the load they are kept until the bag has room, and the line says so); handed =
  * gems. With no entry, the conversion's own is made from its 1.5 save converted again (keyless for an Agumon with
- * Gems, which has none), never a bare one: that save gone too, -1. A record that cannot be read or written leaves the
+ * Gems, which has none), not one of the Gems alone, unless that save is gone too: then its keys are lost and the
+ * Gems are kept in an entry of their own (the line says so). A record that cannot be read or written leaves the
  * mark for the next start. Lines: "Glimpup Gems handed back" / "Glimpup Gems not handed back". */
 std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15Target targets[2], const Dw15Ids& ids,
                                         const std::vector<std::vector<uint8_t>>& stock_moves, const std::string& pack,
