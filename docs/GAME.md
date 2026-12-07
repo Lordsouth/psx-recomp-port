@@ -3011,8 +3011,11 @@ hand-assembled talk on row 239 doing `SET_PSTAT 46 1`, `SET_TRIGGER 0x180`, `UNS
 pstat 46 = the shop's index + 1; the wrap, on a pool row with pstat 46 above 0, replaces the list with the screen's
 `[[shop]]` goods in order (flag rule as above) and writes each good's set price into the arena `ITEM_PARA` price word
 (+0x14); unless that shop's Buy pane is up (pstat 46 above 0, `ITEM_MENU_TYPE` 0, the routine in state 1, text mode 0
-or 3) the words go back each vblank to the price the registry fills the row from (a pack item's `price`, a stock
-`[override]` price, else the stock source table the fill copies), never the arena word. Every way from Buy to Sell
+or 3) the words go back each vblank to the price the fill wrote (a pack item's `price`; a stock row's word as the arena
+fill left it, the stock copy with any `[override]` price, kept host-side then), never a guest table read later: the
+parity run scribbles the dead stock table, and the map-load sweep once copied its 0 into every stock price [run
+2026-12-07, `verify_items.py parity`: failing on ports 8444 and 8480 before this, passing on port 8850 after, the
+scribbled session's Small Recovery selling for 50]. Every way from Buy to Sell
 passes the Buy/Sell/Quit choice, so Sell's list and amount box read the own price and a sale pays half of it; Buy fills
 and prices its list again [run 2026-12-06, `verify_maps.py shop`, port 8858 (session 2: 8859): the list was
 med_recovery 1, meat 38, the gem 128, flag 1 each; meat's word 30 against its own 50; the gem bought took 250; at 200

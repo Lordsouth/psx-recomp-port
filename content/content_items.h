@@ -92,7 +92,7 @@ constexpr uint32_t SCRIPT_STATE_PTR = 0x80134FB8u, PSTATS = 212 + 33 + 100;
  * each listed value's arena price word to the good's price (no pack rows by sold_at there: a pool row has no shop
  * key). content_shops_restore, unless the Buy pane of a shop SHOP_PSTAT names is up (dw.content's VBlank and save-state
  * load), writes every goods value's price word on the screen on view back from the price the registry writes it from
- * (a bound pack item's `price`, a stock override's, the stock table the fill copies), never the arena word, and binds
+ * (a bound pack item's `price`, a stock row's word as the fill wrote it), never a guest table read now, and binds
  * nothing; a word already right is left alone. So Sell, reached only through the Buy/Sell/Quit choice, pays half the
  * item's own price; Buy fills (and prices) its list again. always (the map-load sweep): every stock row and every bound
  * pack value, whatever SHOP_PSTAT holds, so a shop left by a warp keeps no price. */

@@ -3420,9 +3420,12 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   listed: <why>`), with `list_flag`'s flags, and writes each listed good's price into its arena `ITEM_PARA` price word
   (+0x14). The keeper's lines are MAPHEAD section 0x4C4's, the game's for a shop with no stock keeper.
 - **The price restore.** `content_shops_restore(always)` writes price words back from the price the registry writes
-  each row from (a bound pack item's `price`, else a stock `[override]` price, else `CONTENT_SRC_ITEM_PARA`), never
-  from the arena word (the list is refilled after every purchase, so a captured "original" would already be the shop's
-  price), binds nothing, and leaves a right word alone. It runs:
+  each row from: a bound pack item's `price`, and for a stock row the word `content_items_fill` wrote, kept host-side
+  in `g_stock_price` right after the fill (the stock copy from `CONTENT_SRC_ITEM_PARA` with any `[override]` price
+  over it), so the restore and the fill cannot drift and nothing reads the stock table after the fill (the parity run
+  scribbles it: reading it there once put 0 in every stock price at a map load). Never from the arena word (the list
+  is refilled after every purchase, so a captured "original" would already be the shop's price), binds nothing, and
+  leaves a right word alone. It runs:
   - in `content_vblank` and in the save-state load's hash-match branch, over the goods of every `[[shop]]` of the
     screen on view, unless pstat 46 is above 0 **and** the Buy pane is up (`buy_pane()`: `ITEM_MENU_TYPE` 0x80135011
     is 0, `SCRIPT_STATE_2` 0x80134FFA is 1 and `SCRIPT_TEXTBOX_MODE` 0x80135008 is 0 or 3; script_common.c:1618-1725,
@@ -3435,8 +3438,12 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
     pstat 46 holds, so a shop left by a warp keeps no price.
   [run 2026-12-06: `verify_maps.py shop`, ports 8858, 8859: the list, the set prices, the purchase, the grey rows, the
   sale at half the meat's own price, both save-state loads and every close restoring the words; `verify_maps.py
-  example`, Task 8: a pack good bought at its set price through a `choice`.] Not run: the map-load sweep and the
-  save-state restore outside the Buy pane, an overridden stock price as the source, an unbound good skipped.
+  example`, Task 8: a pack good bought at its set price through a `choice`; 2026-12-07: `verify_items.py parity`,
+  port 8850: with the stock tables scribbled right after the fill, the session crossed map loads (the field, a battle,
+  the shop), so the map-load sweep ran over every stock row, and the Small Recovery still sold for 50, half its own 100
+  (the sweep read the stock table before this fix and wrote its 0).] Not run: the map-load sweep restoring a shop's
+  price after a warp (no run leaves a pack shop by a warp with its words swapped), the save-state restore outside the
+  Buy pane, an overridden stock price as the source, an unbound good skipped.
 - **The map tool.** `tools/mapmaker.py` imports `newmap_engine` and `newmap_circuit` (Phase D) and edits none of the
   port maps' generators. Collision comes from the layout only (`E.collision` over the scene, no foreground sprites);
   traces are `C.lay(grid == 0, seed, density)` on that grid; `--art` changes pixels only and must pass

@@ -158,6 +158,10 @@ bool fill_item(uint32_t v, const ContentEntry& e, std::string* why) {
 }
 
 std::vector<bool> g_held;  /* content_items_fill: the values the scan finds, by value */
+/* content_items_fill: each stock row's price word as the fill wrote it (the source copy, a stock [override] price on
+ * top), so a restore prices a stock item as the fill did and never reads the stock table again (a test scribbles it). */
+int32_t g_stock_price[CONTENT_N_ITEM_STOCK];
+bool g_stock_priced;
 
 /* An item menu box's (id, count) pairs up to its itemCount (script.h:194; destroyItemMenuBox nulls the pointer). */
 void scan_menu(uint32_t ptr, void (*add)(uint32_t, const char*, bool)) {
@@ -599,9 +603,9 @@ int good_now(const std::string& key) {
     return i ? slot_of(g_items, i) : -1;
 }
 
-/* The price the registry writes value v's ITEM_PARA row from (content_items_fill, fill_item): a bound pack item's
- * `price`, a stock item's [override] `price`, else the stock table's own; -1 for a value nothing binds. Never the
- * guest's word: while a pack shop is open that word is the shop's. */
+/* The price the registry writes value v's ITEM_PARA row from: a bound pack item's `price` (fill_item), a stock row's
+ * as content_items_fill wrote it (g_stock_price); -1 for a value nothing binds or before the fill. Never a guest table
+ * read now: the arena word may be a shop's, and the stock table is dead once filled. */
 int32_t source_price(int v) {
     if (v < 0 || v > 254) return -1;
     if (v >= (int)CONTENT_N_ITEM_STOCK) {
@@ -612,14 +616,7 @@ int32_t source_price(int v) {
             return -1;
         }
     }
-    if ((size_t)v < g_reg->stock.items.size()) {
-        const auto e = g_reg->entries.find("stock:item/" + g_reg->stock.items[(size_t)v]);
-        if (e != g_reg->entries.end() && e->second.pack == "stock") {
-            const auto o = e->second.overrides.find("price");
-            if (o != e->second.overrides.end()) return (int32_t)o->second.value.as_integer();
-        }
-    }
-    return (int32_t)psx_mod_read_word(CONTENT_SRC_ITEM_PARA + (uint32_t)v * CONTENT_STRIDE_ITEM_PARA + 0x14);
+    return g_stock_priced ? g_stock_price[v] : -1;
 }
 
 uint32_t price_word(int v) { return A + CONTENT_OFF_ITEM_PARA + (uint32_t)v * CONTENT_STRIDE_ITEM_PARA + 0x14; }
@@ -929,6 +926,9 @@ void content_items_fill() {
     STOCK_ROWS(ITEM_FUNCTIONS);
 #undef STOCK_ROWS
     stock_overrides();
+    for (uint32_t id = 0; id < CONTENT_N_ITEM_STOCK; ++id)
+        g_stock_price[id] = (int32_t)psx_mod_read_word(A + CONTENT_OFF_ITEM_PARA + id * CONTENT_STRIDE_ITEM_PARA + 0x14);
+    g_stock_priced = true;
     clear(A + CONTENT_OFF_ITEM_SLOT_TABLE, CONTENT_ROWS_ITEM_SLOT_TABLE * CONTENT_STRIDE_ITEM_SLOT_TABLE);
     clear(A + CONTENT_OFF_ITEM_DESC_TEXT, CONTENT_ROWS_ITEM_DESC_TEXT * CONTENT_STRIDE_ITEM_DESC_TEXT);
     for (uint32_t v = CONTENT_N_ITEM_STOCK; v < CONTENT_ROWS_ITEM_PARA; ++v) {
