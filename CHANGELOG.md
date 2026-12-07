@@ -42,9 +42,10 @@ graphics card with VSync on, turning VSync off gives the old behaviour back. Tes
 fullscreen was not tested.
 
 **Fixed: Glimpup Gems handed back to a save whose content-record entry was lost.** The entry is now rebuilt with the
-1.5 Digimon it held, when the 1.5 save is still on its card and the pack has not changed; otherwise the Gems still
-come back, in an entry of their own. Before, the rebuilt entry held the Gems alone. When the 1.5 save report cannot
-be written, the start-up message now says so instead of pointing at it.
+1.5 Digimon it held, when the 1.5 save is still on its card and the pack has not changed. Otherwise a save converted
+by this version still gets its Gems, in an entry of their own; one converted by an earlier development build needs its
+1.5 save on the card. Before, the rebuilt entry held the Gems alone. When the 1.5 save report cannot be written, the
+start-up message now says so instead of pointing at it.
 
 **Fixed: a pack's `sleep_anim` can name the model's last animation.** Such a pack was refused ("animation N is empty
 or cannot be read"); it now loads.
@@ -55,9 +56,8 @@ battles showed no flashing frames. With VSync off, though, frames reached the sc
 judders and may be what looked like flashing; the VSync fix above covers that. The Item Keeper sends about half again
 as many shapes to draw as the town outside, but on our machine both held 60 frames per second. If you see either
 problem, please send your renderer, internal resolution, VSync and fullscreen settings (or your `settings.toml`).
-A fresh install draws at 4x internal resolution, and the Software renderer at 4x cost about twice what OpenGL did on
-our machine; please also say your screen's refresh rate, your CPU and GPU, and whether it ran on battery or power
-saving.
+The default is OpenGL at 4x internal resolution; Software at 4x cost about twice that on our machine. Please also give
+your screen's refresh rate, CPU and GPU, and whether it ran on battery or a power-saving plan.
 
 **Changed: the Hidden Glade and the Abandoned Factory carry circuit-board traces.** Their floors are now inlaid with
 the pale printed-circuit traces the Black Market and the stock maps have. It is art only: the walls, exits,
