@@ -1801,8 +1801,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **Exhaustion** is a loud error: when no value is free the bind is refused (-1), the plan log says `ERROR: all 75
   Digimon slots are bound; <key> is not bound and nothing was overwritten`, and `content.slot.exhausted` counts it.
   The line, and the callers' skip lines (a shop list's `not listed`, a Digimon row's `drop_item ... not bound`, map
-  rows exhausted), go through `slot_log_once`: once a launch each, as a shop list is filled again after every purchase
-  and a row at every bind; the counter and the refusal's reason (`why`) still come every time.
+  rows exhausted), go through `slot_log_once`: once a launch each, though a shop list is filled at every opening
+  (`verify_items buy`: reopened, said once) and a row at every bind; the counter and the refusal's reason (`why`) still come every time.
   A bound value is never reused. The chooser then picks nothing (no evolution) rather than another target.
 - **1.5.** Under dw15 the plugin is inert before it allocates, and the overrides are package-gated under `dw.core`,
   which gives way: no slot binds, no sweep runs.
@@ -3277,7 +3277,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   the stock buy rule (0 over the budget; with a free slot 1 unless a stack holds 99; without one 1 when a stack holds
   under 99), used for merit rows too, which is the stock merit rule plus 0 at a 99 stack (stock merit rows are not
   touched). A failed bind skips the row with `shop <key>: <item> not listed: <why>` (`merit shop: ...` for the merit
-  list), once a launch (`slot_log_once`: the list fills again after every purchase). The list stops at 128 rows with
+  list), once a launch (`slot_log_once`: the list fills at every opening). The list stops at 128 rows with
   one line. The flags are ORed into the return value. With no pack items, or
   `dw.content` inert, the wrap returns right after the original. A listed value is a non-strict reference through the list
   buffer until `destroyItemMenuBox`; a bought stack is a strict bag reference; sweeps run at map loads only, so an unbought
@@ -3342,7 +3342,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   dict and the disc icon, a fresh conversion's lines and marker, the legacy pack's format-1 case, the hand-back run twice,
   an overwritten save, an Agumon with Gems, a full bag; since the bug-fix pass also a lost record entry in either
   marker format and with its 1.5 save gone, and an unwritable report). In the game (`verify_items.py`, a `DW_TEST_HOOKS` build, `--build`
-  and `--seed` absolute): `shop_keys` (9 rows), `buy` (35 checks: list, buy, bound across a map load, 99 stack, full bag,
+  and `--seed` absolute): `shop_keys` (9 rows), `buy` (39 checks: list, buy, bound across a map load, 99 stack, full bag,
   all 127 slots bound, freed on the next load), `merit`, `drop` (a stock override through a battle's end box and pickup;
   a pack Digimon's drop across map loads; Guaranteed Item Drops), `kept_toast`; `verify_dw15_saves.py --case gemtech`
   (the toast and the Gem fed to Agumon). The test pack gained `sold_at` on the tonic, `merit_price` 30 on the salve and the
@@ -5425,8 +5425,8 @@ measured). Generic; `debug_socket_shutdown_test` covers client-first, a client t
       stock Andromon and the converted Angewomon; against melee-only enemies, 3 to 23 counters per 60 s across runs
       (the count follows the enemies' misses [inferred]).
       `levels_fight` leaves 0x2D out by that rule. A "never casts" report from a forced command must be checked
-      against `BTL_isMoveUsable` first: Counter [run, `move47`]; finishers, range 4 with no buffs left, flag bit 0
-      with no target [read from the code].
+      against `BTL_isMoveUsable` first: Counter [run, `move47`]; finishers (techs 0x3A-0x70), range 4 with no buffs
+      left, flag bit 0 with no target [read from the code, `src/btl/battle_main.c:2334-2344`].
     - ~~With a converted Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits on the
       partner's stat screen for a button press, with or without a `[finisher]` (GAME.md §15.7). Not established why.~~
       **CLOSED, not a port bug: a harness artifact.** The intro ends on the partner's first equipped regular move

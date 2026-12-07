@@ -34,7 +34,7 @@
   release      Out of the bag and a map loaded: freed; kept in the bag: bound; lying in the field (poke_dropped):
                bound while DROPPED_ITEMS keeps it, freed once the game clears it; picked up first: kept.
   exhaust      127 bind to 128-254 in key order; the 128th is refused with slot_bind's ERROR, counted
-               (content.slot.exhausted), and no item row changes.
+               (content.slot.exhausted), and no item row changes; refused again, the ERROR is not said twice.
   keeper       At the Item Keeper the gem's entry in the bag's pane lacks the move flag: a deposit press leaves the bag,
                his counters, cards[] and triggers[] as they were; a stock stack beside it still deposits.
   sell         Sold at the shop: listed at 50, the purse gains 50, triggers 0x180-0x27F unchanged, freed at the next
@@ -46,7 +46,8 @@
   buy          The Market Manager's buy list: 7 stock rows, then the tonic, flag 1; 2 bought (bag +2, purse less 2 unit
                prices, triggers 0x180-0x27F unchanged), one used in the field heals 700, the bought stack bound after a
                map load; a stack of it at 99, and a full bag: flag 0, the amount box refused; every slot pinned (a
-               generated pack of 127): 7 rows, the skip line, a stock row still sells; an unbought listed value freed
+               generated pack of 127): 7 rows, the skip line (once, the list reopened), a stock row still sells; an
+               unbought listed value freed
                at the next map load.
   merit        Row 141's merit shop: 14 stock rows, then the salve, flag 1; one bought (MERIT -30, bag +1); a stack of
                it at 99 with a free slot: flag 0 and refused, a stock row's stays 1 (the stock quirk).

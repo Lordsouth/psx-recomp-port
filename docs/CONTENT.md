@@ -655,7 +655,7 @@ field = "voice_field.vhb"
   with its high bit set as the first of a Shift-JIS pair. Stock names are plain ASCII. The ASCII apostrophe and double
   quote convert to codes the font has no glyph for, so the port writes the glyph's own pair for them.
 - **Built in parts 7-8, in one language:** an item's `name` and `description` are fields of its `item.toml` (Items),
-  and a map's dialogue is its script's `say` and `text` lines (Map scripts), each checked against the font as above.
+  and a map's dialogue is its script's `say` and `text` lines (Map scripts), each with its own limits there.
 - **Planned (no part yet):** keyed text in per-language files, these fields staying the default language. One language
   is required and the others are optional. A future font pack extends what can be drawn, and the check follows the
   active font.
@@ -937,11 +937,14 @@ the disc is stored in the repository. The Gems of a 1.5 save come back with the 
   to a line.
 - **A save converted before this version** gets them at the next start, once, if the stock card's save is still the
   converted one (the 1.5 card must still hold the 1.5 save). Saved over or deleted since: they are not handed back, the
-  report says so once, and it is never retried (nothing is guessed). Rerunning adds nothing.
+  report says so once, and it is never retried (nothing is guessed). Rerunning adds nothing. If the save's record
+  entry was lost, it is put back as the conversion wrote it, with the Gems; if the 1.5 save is gone from its card too,
+  they are not handed back.
 - **A full bag** does not refuse them: the line is written, and at load it stays in the record's kept lines, carried by
   every later save and tried again at each load, with the "Pack items kept" line on screen (Saves).
 - The report (`saves/dw15/conversion-report.txt`) says "Glimpup Gems handed back" or "Glimpup Gems not handed back", and
-  one line on screen says it with the conversion. `saves/dw15/converted.toml` is `format = 2` (a count of Gems handed, or
+  one line on screen says it with the conversion. If the report itself cannot be written, the line on screen says so
+  instead (the lines are still in the log). `saves/dw15/converted.toml` is `format = 2` (a count of Gems handed, or
   -1 for not handable); the port reads format 1 too. A development build older than Phase C refuses format 2 and
   converts nothing.
 
