@@ -1,0 +1,86 @@
+# Written by tools/mapmaker.py from layout.toml; it is yours to edit (a rebuild never overwrites it).
+# screen.map and screen.tfs are the tool's: rebuild them after editing the layout, and keep the [[arrival]]s
+# below as the layout's doors and arrivals say (docs/CONTENT.md, "Maps" and "Building a screen").
+format = 1
+name = "Workshop"
+loading_name = 0
+time_of_day = true             # the TFS carries day, dusk and night palettes
+
+[music]
+font = 0
+bank = 0
+variant = 0
+
+# slot 0: door start's spawn
+[[arrival]]
+name = "start"
+x = -100
+y = 0
+z = -3500
+facing = 2048
+
+# door start leads back to the village, arriving by the entrance's slot (MAYO03 exit 5): the entrance's back spot
+[[exit]]
+slot = 0
+to = "stock:map/MAYO03"
+arrival = "5"
+
+# the way in: a door on the village (Native Forest), warp slot 5, which the stock file leaves empty. Its cells are
+# the floor notch at the bottom edge (row 71) and the wall below it (row 72): the wall test runs a radius ahead of the
+# tamer. Coming back the player stands at back, facing away from the door. The Hidden Glade's door is slot 4 on
+# rows 22-23, so both packs can be installed together.
+[[entrance]]
+host = "stock:map/MAYO03"
+slot = 5
+cells = [[71, 43], [71, 44], [71, 45], [71, 46], [71, 47], [71, 48], [71, 49], [71, 50], [71, 51], [71, 52],
+         [72, 43], [72, 44], [72, 45], [72, 46], [72, 47], [72, 48], [72, 49], [72, 50], [72, 51], [72, 52]]
+back = { x = -200, y = 0, z = -1750, facing = 2048 }
+to = "start"
+
+# where a card made here puts the player: the village (its exit 0, a stock one) at the entrance's back spot
+[save]
+host = "stock:map/MAYO03"
+exit = 0
+spawn = { x = -200, y = 0, z = -1750, facing = 2048 }
+
+# record 0: stock:digimon/guardromon at (0, 300), facing 0; script.txt needs its `section talk 5`. To put
+# another Digimon there: [[character]] with name, record = 0 and digimon.
+[[character]]
+name = "keeper"
+record = 0
+digimon = "stock:digimon/guardromon"
+
+# the keeper's shop (script.txt: `shop stall`): a stock item at its own price, one at a set price, the pack's cog.
+# A pack shop buys back at half the item's own price, so no set price here is below that (med.recovery's own is
+# 500, the cog's 200): a lower one would let a player buy and sell for bits.
+[[shop]]
+name = "stall"
+goods = [
+  { item = "stock:item/meat" },
+  { item = "stock:item/med_recovery", price = 400 },
+  { item = "example.workshop:item/cog", price = 150 },
+]
+
+# two chests by the walk up to the keeper, opened from the camera side (facing 0: from the cell 4 toward -z); each
+# sets its flag (workshop_parts, workshop_cog by default) and stays open
+[[chest]]
+name = "parts"
+item = "stock:item/med_recovery"
+x = -1450
+z = -1350
+facing = 0
+
+[[chest]]
+name = "cog"
+item = "example.workshop:item/cog"
+x = 1450
+z = -1350
+facing = 0
+
+# a floppy on the floor west of the path, there until it is picked up (flag workshop_floppy)
+[[pickup]]
+name = "floppy"
+item = "stock:item/mp_floppy"
+x = -1250
+z = -2450
+once = true

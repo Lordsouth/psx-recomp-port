@@ -3,6 +3,7 @@
 
 #include "content_chart.h"
 #include "content_effects.h"
+#include "content_flags.h"
 #include "content_icons.h"
 #include "content_mapscript.h"
 #include "content_saves.h"
@@ -681,11 +682,59 @@ void check_stock_item(const std::string& key, const std::vector<ContentLeaf>& le
                                     (l.field == "icon" ? "icon" : "handler")});
 }
 
+/* A map.toml's [[chest]] tables (key: its map key, whose folder name makes a chest's default flag). */
+std::vector<MapChest> map_chests(const ContentValue& data, const std::string& key) {
+    std::vector<MapChest> out;
+    const ContentValue* list = get(data, "chest");
+    const std::string folder = key.substr(key.find(":map/") + 5);
+    for (size_t i = 0; list && i < list->as_array().size(); ++i) {
+        const ContentValue& t = list->as_array()[i];
+        const ContentValue* flag = get(t, "flag");
+        const std::string name = get(t, "name")->as_string().str;
+        out.push_back({name, get(t, "item")->as_string().str, flag ? flag->as_string().str : folder + "_" + name,
+                       (int)get(t, "x")->as_integer(), (int)get(t, "z")->as_integer(), (int)get(t, "facing")->as_integer()});
+    }
+    return out;
+}
+
+/* A map.toml's [[pickup]] tables: once (the default) gets its flag, `<folder>_<name>` when none is named. */
+std::vector<MapPickup> map_pickups(const ContentValue& data, const std::string& key) {
+    std::vector<MapPickup> out;
+    const ContentValue* list = get(data, "pickup");
+    const std::string folder = key.substr(key.find(":map/") + 5);
+    for (size_t i = 0; list && i < list->as_array().size(); ++i) {
+        const ContentValue& t = list->as_array()[i];
+        const ContentValue *flag = get(t, "flag"), *once = get(t, "once"), *chance = get(t, "chance");
+        const std::string name = get(t, "name")->as_string().str;
+        const bool o = !once || once->as_boolean();
+        out.push_back({name, get(t, "item")->as_string().str, !o ? "" : flag ? flag->as_string().str : folder + "_" + name,
+                       (int)get(t, "x")->as_integer(), (int)get(t, "z")->as_integer(), o,
+                       chance ? (int)chance->as_integer() : 100});
+    }
+    return out;
+}
+
+/* A map.toml's [[shop]] tables: each good's price 0 when none is named (the item's own). */
+std::vector<MapShop> map_shops(const ContentValue& data) {
+    std::vector<MapShop> out;
+    const ContentValue* list = get(data, "shop");
+    for (size_t i = 0; list && i < list->as_array().size(); ++i) {
+        const ContentValue& t = list->as_array()[i];
+        MapShop s{get(t, "name")->as_string().str, {}};
+        for (const ContentValue& g : get(t, "goods")->as_array()) {
+            const ContentValue* price = get(g, "price");
+            s.goods.push_back({get(g, "item")->as_string().str, price ? (int)price->as_integer() : 0});
+        }
+        out.push_back(s);
+    }
+    return out;
+}
+
 /* A map folder (docs/CONTENT.md, "Maps"): its three files beside map.toml, the built MAP and TFS within what loadMap
  * reads them into (GENERAL_BUFFER, 0x78800 B), and the rules across map.toml's fields. map.toml itself is checked. */
 constexpr uintmax_t MAP_FILE_MAX = 0x78800;
 void check_map(const ContentValue& data, const Pack& p, const std::string& dir, const std::string& key,
-               std::vector<ContentProblem>& problems) {
+               std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
     const std::string path = dir + "map.toml";
     const auto bad = [&](const std::string& field, const std::string& m) { problems.push_back({p.folder, path, field, m}); };
     std::vector<uint8_t> built[2];  /* screen.map, screen.tfs */
@@ -711,6 +760,7 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
     /* What the game reads of them (content_map_shape): a file that is not a built MAP or TFS is never served. */
     MapShape shape;
     std::string why;
+    const bool shaped = have[0] && content_map_shape(built[0].data(), built[0].size(), &shape).empty();
     if (have[0] && !(why = content_map_shape(built[0].data(), built[0].size(), &shape)).empty())
         problems.push_back({p.folder, dir + "screen.map", "", "not a built MAP: " + why});
     else if (have[0] && have[1] &&
@@ -755,6 +805,132 @@ void check_map(const ContentValue& data, const Pack& p, const std::string& dir, 
     if (!get(data, "save") && list("entrance").empty())
         bad("save", "missing: a screen with no [[entrance]] needs a [save], the stock screen a memory card made on it "
                     "names");
+    /* Chests (docs/CONTENT.md, "Chests and pickups"; docs/GAME.md 4.6): spawnChest walls the 4 x 4 cells x-2..x+1,
+     * z-2..z+1 round its cell and opens from the cell 4 away on its facing, so those cells must be floor and the walls
+     * must not cover an arrival's spawn, a warp cell, a record's place, a pickup's cell or another chest's walls or
+     * opening cell. */
+    const size_t before = problems.size();
+    const std::vector<MapChest> chests = map_chests(data, key);
+    struct Box { int tx, tz, ox, oz; };
+    std::vector<Box> boxes;
+    for (size_t i = 0; i < chests.size(); ++i) {
+        const MapChest& c = chests[i];
+        const std::string at = "chest[" + std::to_string(i) + "]";
+        for (size_t j = 0; j < i; ++j) {
+            if (chests[j].name == c.name) bad(at + ".name", quoted(c.name) + " is also chest[" + std::to_string(j) + "]'s name");
+            else if (chests[j].flag == c.flag)
+                bad(at + ".flag", "flag " + quoted(c.flag) + " is also chest[" + std::to_string(j) + "]'s");
+        }
+        if (c.flag.size() > 24 || !content_name_valid(c.flag))
+            bad(at + ".flag", quoted(c.flag) + (get(list("chest")[i], "flag") ? "" : " (<folder>_<name>: map.toml names no flag)") +
+                                  " is not a flag name: 1 to 24 of a-z, 0-9 and _");
+        if (c.facing % 1024)
+            bad(at + ".facing", std::to_string(c.facing) + " is not 0, 1024, 2048 or 3072: the side it opens from would be "
+                                                           "inside its own walls");
+        const int tx = c.x / 100 + 50 - (c.x < 0), tz = 50 - c.z / 100 - (c.z > 0);  /* getModelTile (GAME.md 3.10) */
+        boxes.push_back({tx, tz, tx + (c.facing == 1024 ? -4 : c.facing == 3072 ? 4 : 0),
+                         tz + (c.facing == 0 ? 4 : c.facing == 2048 ? -4 : 0)});
+    }
+    /* Pickups: each on its own cell (the wrap that sets a flag knows a taken pickup by its cell), a flag no chest or
+     * other pickup has, `chance` only on a pickup that comes back and `flag` only on a once one. */
+    const std::vector<MapPickup> pickups = map_pickups(data, key);
+    for (size_t i = 0; i < pickups.size(); ++i) {
+        const MapPickup& q = pickups[i];
+        const ContentValue& t = list("pickup")[i];
+        const std::string at = "pickup[" + std::to_string(i) + "]";
+        if (q.once && get(t, "chance"))
+            bad(at + ".chance", "only with once = false: a once pickup stands until it is picked up");
+        if (!q.once && get(t, "flag")) bad(at + ".flag", "only with once = true: a pickup with once = false sets no flag");
+        const auto cell = content_pickup_cell(q.x, q.z);
+        std::string twin;  /* a clash already said: no flag message on top */
+        for (size_t j = 0; j < i && twin.empty(); ++j)
+            if (pickups[j].name == q.name)
+                bad(at + ".name", twin = quoted(q.name) + " is also pickup[" + std::to_string(j) + "]'s name");
+            else if (content_pickup_cell(pickups[j].x, pickups[j].z) == cell)
+                bad(at, twin = "its cell [" + std::to_string(cell.first) + ", " + std::to_string(cell.second) +
+                               "] is also pickup[" + std::to_string(j) + "]'s");
+        if (!q.once || !twin.empty()) continue;
+        for (size_t j = 0; j < chests.size() && twin.empty(); ++j)
+            if (chests[j].flag == q.flag) twin = "chest[" + std::to_string(j) + "]'s";
+        for (size_t j = 0; j < i && twin.empty(); ++j)
+            if (pickups[j].flag == q.flag) twin = "pickup[" + std::to_string(j) + "]'s";
+        if (!twin.empty()) bad(at + ".flag", "flag " + quoted(q.flag) + " is also " + twin);
+        else if (q.flag.size() > 24 || !content_name_valid(q.flag))
+            bad(at + ".flag", quoted(q.flag) + (get(t, "flag") ? "" : " (<folder>_<name>: map.toml names no flag)") +
+                                  " is not a flag name: 1 to 24 of a-z, 0-9 and _");
+    }
+    /* Shops: one name each, and an item once a shop (its arena price word holds one price while the list is open). */
+    const std::vector<MapShop> shops = map_shops(data);
+    for (size_t i = 0; i < shops.size(); ++i) {
+        const std::string at = "shop[" + std::to_string(i) + "]";
+        for (size_t j = 0; j < i; ++j)
+            if (shops[j].name == shops[i].name)
+                bad(at + ".name", quoted(shops[i].name) + " is also shop[" + std::to_string(j) + "]'s name");
+        const auto& g = shops[i].goods;
+        for (size_t k = 0; k < g.size(); ++k) {
+            if (g[k].second > 9999)  /* as an item's sold_at price */
+                warnings.push_back({p.folder, path, at + ".goods[" + std::to_string(k) + "].price",
+                                    "the shop prints 4 digits"});
+            for (size_t j = 0; j < k; ++j)
+                if (g[j].first == g[k].first) {
+                    bad(at + ".goods[" + std::to_string(k) + "].item", quoted(g[k].first) + " is also goods[" +
+                                                                         std::to_string(j) + "]'s: one item has one price a shop");
+                    break;
+                }
+        }
+    }
+    if (!shaped || problems.size() != before) return;
+    const uint8_t* col = built[0].data() + shape.collision;
+    const auto cell_of = [](long long x, long long z) { return std::make_pair((int)(x / 100 + 50 - (x < 0)), (int)(50 - z / 100 - (z > 0))); };
+    const auto cell_text = [](int x, int z) { return "[" + std::to_string(x) + ", " + std::to_string(z) + "]"; };
+    std::map<std::pair<int, int>, std::string> keep;  /* cells the walls must not cover, and whose */
+    for (size_t i = 0; i < list("arrival").size(); ++i)
+        keep.emplace(cell_of(get(list("arrival")[i], "x")->as_integer(), get(list("arrival")[i], "z")->as_integer()),
+                     "arrival[" + std::to_string(i) + "]'s spawn");
+    for (size_t i = 0; i < shape.record_at.size(); ++i) {
+        const uint32_t r = shape.record_at[i];
+        keep.emplace(cell_of((int16_t)(built[0][r + 4] | built[0][r + 5] << 8), (int16_t)(built[0][r + 8] | built[0][r + 9] << 8)),
+                     "record " + std::to_string(i) + "'s place");
+    }
+    for (size_t i = 0; i < pickups.size(); ++i)
+        keep.emplace(content_pickup_cell(pickups[i].x, pickups[i].z), "pickup[" + std::to_string(i) + "]'s place");
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        const Box& b = boxes[i];
+        const std::string at = "chest[" + std::to_string(i) + "]";
+        if (b.tx < 2 || b.tx > 98 || b.tz < 2 || b.tz > 98 || b.ox < 0 || b.ox > 99 || b.oz < 0 || b.oz > 99) {
+            bad(at, "its cells run off the 100 x 100 grid (cell " + cell_text(b.tx, b.tz) + ")");
+            continue;
+        }
+        std::string why;
+        for (int pass = 0; pass < 2; ++pass)  /* what the walls would cover first, then floor */
+            for (int z = b.tz - 2; z <= b.tz + 1 && why.empty(); ++z)
+                for (int x = b.tx - 2; x <= b.tx + 1 && why.empty(); ++x) {
+                    const int v = col[x + z * 100];
+                    const auto k = keep.find({x, z});
+                    if (pass && v)
+                        why = "its walls would cover cell " + cell_text(x, z) + ", which is not floor (collision " +
+                              std::to_string(v) + ")";
+                    else if (pass) continue;
+                    else if (k != keep.end()) why = "its walls cover " + k->second + " (cell " + cell_text(x, z) + ")";
+                    else if (v >= 110 && v <= 119) why = "its walls cover warp cell " + cell_text(x, z);
+                    for (size_t j = 0; j < boxes.size() && why.empty(); ++j)
+                        if (j != i && boxes[j].ox == x && boxes[j].oz == z)
+                            why = "its walls cover chest[" + std::to_string(j) + "]'s opening cell " + cell_text(x, z);
+                    for (size_t j = 0; j < i && why.empty(); ++j)  /* reported once, on the later chest */
+                        if (x >= boxes[j].tx - 2 && x <= boxes[j].tx + 1 && z >= boxes[j].tz - 2 && z <= boxes[j].tz + 1)
+                            why = "its walls cover chest[" + std::to_string(j) + "]'s walls (cell " + cell_text(x, z) + ")";
+                }
+        if (why.empty() && col[b.ox + b.oz * 100])
+            why = "the cell it opens from, " + cell_text(b.ox, b.oz) + ", is not floor (collision " +
+                  std::to_string(col[b.ox + b.oz * 100]) + ")";
+        if (!why.empty()) bad(at, why);
+    }
+    for (size_t i = 0; i < pickups.size(); ++i) {  /* x and z keep the cell on the grid (the schema's range) */
+        const auto [cx, cz] = content_pickup_cell(pickups[i].x, pickups[i].z);
+        if (const int v = col[cx + cz * 100])
+            bad("pickup[" + std::to_string(i) + "]", "its cell " + cell_text(cx, cz) + " is not floor (collision " +
+                                                       std::to_string(v) + ")");
+    }
 }
 
 /* Conflicts between folders' entrances (both named): the same host and slot, cells on the same host. Refuses every
@@ -966,19 +1142,21 @@ void set_var_names(const ContentValue* list, const std::string& where,
     }
 }
 
-/* Pack flags and variables (docs/CONTENT.md, "Pack variables"), checked here so a script's `set flag` always finds a
- * row. Rows are taken first come in play, so every pack's item set_var names (its own and its overrides', at most
- * CONTENT_VAR_PER_PACK a pack) are counted first, whatever the load order; then, per pack in load order, the names its
- * scripts add. A name used as a flag and as a variable refuses the folder whose script names it second, both places
- * named. A pack whose scripts and items use more than CONTENT_VAR_PER_PACK names, or whose scripts' names would take
- * the count past CONTENT_VAR_ROWS, has its maps refused (its items stay). Then the call table, from the scripts left in
- * load order (a map that would take it past CALL_MAX entries is refused). uses: each compiled map's. */
+/* Pack flags and variables (docs/CONTENT.md, "Pack flags and variables"), checked here so a script's `set var` always
+ * finds a row and its `set flag` a bit. Rows are taken first come in play, so every pack's item set_var names (its own
+ * and its overrides', at most CONTENT_VAR_PER_PACK a pack) are counted first, whatever the load order; then, per pack
+ * in load order, the variable names its scripts add. A name used as a flag and as a variable refuses the folder whose
+ * script names it second, both places named. A pack whose scripts and items use more than CONTENT_VAR_PER_PACK
+ * variable names, or whose scripts' variables would take the count past CONTENT_VAR_ROWS, or whose scripts' flags
+ * would take the flags past CONTENT_FLAG_MAX (FLAG_BITS: flags take no row), has its maps refused (its items stay).
+ * Then the call table, from the scripts left in load order (a map that would take it past CALL_MAX entries is
+ * refused); it numbers the flags' bits. uses: each compiled map's. */
 void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& admitted,
                     const std::map<std::string, std::vector<CallUse>>& uses, std::vector<ContentProblem>& problems,
                     std::vector<CallEntry>* calls) {
     std::set<std::string> refused;  /* map keys */
     std::vector<std::vector<std::pair<std::string, std::string>>> vars(admitted.size());  /* items': (name, where) */
-    size_t total = 0;
+    size_t total = 0, flags = 0;  /* variable rows, flag bits */
     for (size_t pi = 0; pi < admitted.size(); ++pi) {
         const Pack& p = *admitted[pi];
         for (const ContentEntry& e : found)
@@ -1001,16 +1179,16 @@ void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& 
             if (e.pack != p.id || std::strcmp(e.type->type, "map")) continue;
             auto mine = names;
             const std::string file = script_problem(e, "").path;
-            for (const CallUse& u : uses.at(e.key)) {  /* line 0: a [[character]]'s `when` */
+            for (const CallUse& u : uses.at(e.key)) {  /* line 0: map.toml's (a [[character]]'s `when`, a chest's flag) */
                 const bool flag = u.kind == CallKind::Flag;
                 const std::string where = u.line ? file + " line " + std::to_string(u.line)
-                                                 : entry_problem(e, "", "").path + " character.when";
+                                                 : entry_problem(e, "", "").path + " " + u.field;
                 const auto [it, fresh] = mine.emplace(u.var, std::make_pair(flag, where));
                 if (fresh || it->second.first == flag) continue;
                 const std::string m = "\"" + u.var + "\" is a " + (flag ? "flag" : "variable") + " here and a " +
                                       (flag ? "variable" : "flag") + " at " + it->second.second;
                 problems.push_back(u.line ? script_problem(e, "line " + std::to_string(u.line) + ": " + m)
-                                          : entry_problem(e, "character", m));
+                                          : entry_problem(e, u.field, m));
                 refused.insert(e.key);
                 break;
             }
@@ -1018,18 +1196,24 @@ void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& 
             names = std::move(mine);
             scripted = scripted || !uses.at(e.key).empty();
         }
-        const size_t n = names.size(), more = n - item_names;  /* more: the scripts' own names */
+        const size_t f = (size_t)std::count_if(names.begin(), names.end(), [](const auto& kv) { return kv.second.first; });
+        const size_t n = names.size() - f, more = n - item_names;  /* variables; more: the scripts' own */
         std::string why;
         if (scripted && n > CONTENT_VAR_PER_PACK)
-            why = "the pack's scripts and items use " + std::to_string(n) + " flag and variable names: a pack has at most " +
+            why = "the pack's scripts and items use " + std::to_string(n) + " variable names: a pack has at most " +
                   std::to_string(CONTENT_VAR_PER_PACK) + ", so its maps are refused";
         else if (scripted && total + more > CONTENT_VAR_ROWS)
             why = "every pack's items and the scripts loaded before it use " + std::to_string(total) +
-                  " flag and variable names, and its scripts' " + std::to_string(more) + " more would make " +
+                  " variable names, and its scripts' " + std::to_string(more) + " more would make " +
                   std::to_string(total + more) + ": at most " + std::to_string(CONTENT_VAR_ROWS) +
                   " in all, so its maps are refused";
+        else if (flags + f > CONTENT_FLAG_MAX)
+            why = "the scripts loaded before it use " + std::to_string(flags) + " flag names, and its scripts' " +
+                  std::to_string(f) + " more would make " + std::to_string(flags + f) + ": at most " +
+                  std::to_string(CONTENT_FLAG_MAX) + " in all, so its maps are refused";
         if (why.empty()) {
             total += more;
+            flags += f;
             continue;
         }
         problems.push_back({p.folder, "maps", "", why});
@@ -1047,7 +1231,7 @@ void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& 
             const std::string m = "the packs' scripts name more than " + std::to_string(CALL_MAX) +
                                   " flags, variable tests and variable actions, so this map is refused";
             problems.push_back(u.line ? script_problem(e, "line " + std::to_string(u.line) + ": " + m)
-                                      : entry_problem(e, "character", m));
+                                      : entry_problem(e, u.field, m));
             refused.insert(e.key);
             break;
         }
@@ -1089,6 +1273,13 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
     };
     const ContentEntry* compiling = nullptr;  /* a `fight` names its own screen's characters */
     keys.character = [&](const std::string& name) { return content_map_character_sid(*compiling, name); };
+    /* The worst case, the largest script the game can serve: every once pickup placed (its flag may be clear). A
+     * chest compiles as opened, the same size: its item is a map.toml reference stage 4 resolves, never a script.txt
+     * one. (A pickup's flag is never a chest's: check_map.) */
+    const std::vector<MapChest>* chest_flags = nullptr;
+    keys.flag_set = [&](const std::string& n) {
+        return std::any_of(chest_flags->begin(), chest_flags->end(), [&](const MapChest& c) { return c.flag == n; });
+    };
     found.erase(std::remove_if(found.begin(), found.end(),
                                [&](const ContentEntry& e) {
                                    if (std::strcmp(e.type->type, "map")) return false;
@@ -1118,12 +1309,27 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
                                    named = &(*script_refs)[e.key];
                                    used = &uses[e.key];
                                    compiling = &e;
-                                   const bool ok = content_mapscript_compile(src, "", keys, &compiled, &p.message);
+                                   const std::vector<MapChest> chests = content_map_chests(e);
+                                   chest_flags = &chests;
+                                   /* a pickup compiles with a stock item in its place: its item is a map.toml
+                                    * reference stage 4 resolves, never a script.txt one */
+                                   std::vector<MapPickup> pickups = content_map_pickups(e);
+                                   for (MapPickup& x : pickups) x.item = "stock:item/" + (stock ? stock->items.at(0) : "x");
+                                   const std::vector<MapShop> shops = content_map_shops(e);
+                                   MapSpawns spawns;
+                                   spawns.chests = &chests;
+                                   spawns.pickups = &pickups;
+                                   spawns.shops = &shops;
+                                   const bool ok = content_mapscript_compile(src, "", keys, &compiled, &p.message, spawns);
                                    named = nullptr;
-                                   /* each [[character]]'s `when` flag, after the script's own (line 0) */
-                                   for (const MapCharacter& c : content_map_characters(e)) {
-                                       const size_t at = c.when.find("flag ");
-                                       if (at != std::string::npos) used->push_back({CallKind::Flag, c.when.substr(at + 5)});
+                                   /* each [[character]]'s `when` flag, after the script's own and the chests' (line 0) */
+                                   const std::vector<MapCharacter> cast = content_map_characters(e);
+                                   for (size_t i = 0; i < cast.size(); ++i) {
+                                       const size_t at = cast[i].when.find("flag ");
+                                       if (at == std::string::npos) continue;
+                                       CallUse u{CallKind::Flag, cast[i].when.substr(at + 5)};
+                                       u.field = "character[" + std::to_string(i) + "].when";
+                                       used->push_back(u);
                                    }
                                    if (ok) return false;
                                    problems.push_back(p);
@@ -1169,7 +1375,7 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
                            p.folder, dir + t.file, "", problems, warnings);
             }
             if (problems.size() == before && !std::strcmp(t.type, "map"))
-                check_map(data, p, dir, p.id + ":map/" + key.second, problems);
+                check_map(data, p, dir, p.id + ":map/" + key.second, problems, warnings);
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
                                    p.folder + "/" + dir.substr(0, dir.size() - 1), p.base, std::move(data), {}});
@@ -1575,6 +1781,32 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                     e, "sold_at", "more than 100 pack items on " + k.as_string().str +
                                       ": a shop lists at most 128 rows; the fullest stock shop has 19"));
     }
+    /* A [[shop]] price below half the good's own price: the pack shop sells back at half the own price (content_items'
+     * source_price: a pack item's merged `price`, a stock row's with its override, else the disc's), so buying and
+     * selling would make bits. A warning (a mod may want it); a stock good with no override and no disc is unchecked. */
+    for (const auto& [key, e] : entries) {
+        if (std::strcmp(e.type->type, "map")) continue;
+        const std::vector<MapShop> shops = map_shops(e.data);
+        for (size_t i = 0; i < shops.size(); ++i)
+            for (size_t k = 0; k < shops[i].goods.size(); ++k) {
+                const auto& [item, price] = shops[i].goods[k];
+                if (!price) continue;  /* the item's own price */
+                long long own = -1;
+                const auto it = entries.find(item);
+                const ContentValue* v = it == entries.end() ? nullptr : content_field(content_fields(it->second), "price");
+                if (v && v->is_integer()) own = v->as_integer();
+                else if (stock && !item.compare(0, 11, "stock:item/")) {
+                    const auto& n = stock->items;
+                    const size_t id = (size_t)(std::find(n.begin(), n.end(), item.substr(11)) - n.begin());
+                    if (id < stock->item_prices.size()) own = stock->item_prices[id];
+                }
+                if (own < 0 || price >= own / 2) continue;
+                report->warnings.push_back(entry_problem(
+                    e, "shop[" + std::to_string(i) + "].goods[" + std::to_string(k) + "].price",
+                    std::to_string(price) + " is below half the item's own price (" + std::to_string(own) +
+                        "): selling it back pays " + std::to_string(own / 2)));
+            }
+    }
     /* More than 32 distinct pack items pinned by stock Digimon overrides' drop_item (each holds an item slot all
      * session, dw_content.cpp's plan_entry): said at the 33rd distinct key's override, in key order */
     std::set<std::string> pinned;
@@ -1595,6 +1827,9 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
         if (e.pack != "stock") reports[e.pack].contents.push_back(key);
     for (Pack* p : admitted) {
         out->packs.push_back({p->id, p->version, p->folder, p->base});
+        for (const auto& [key, has] : p->folders)
+            if (!std::strcmp(key.first->type, "map") && !entries.count(p->id + ":map/" + key.second))
+                out->packs.back().maps_refused = true;
         report->packs.push_back(reports[p->id]);
     }
     for (const auto& [folder, p] : packs)
@@ -1732,6 +1967,10 @@ std::vector<MapCharacter> content_map_characters(const ContentEntry& e) {
     }
     return out;
 }
+
+std::vector<MapChest> content_map_chests(const ContentEntry& e) { return map_chests(e.data, e.key); }
+std::vector<MapPickup> content_map_pickups(const ContentEntry& e) { return map_pickups(e.data, e.key); }
+std::vector<MapShop> content_map_shops(const ContentEntry& e) { return map_shops(e.data); }
 
 int content_map_character_sid(const ContentEntry& e, const std::string& name) {
     for (const MapCharacter& c : content_map_characters(e)) {

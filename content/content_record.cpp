@@ -125,14 +125,14 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
                     "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
                     "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\n"
                     "format = ";
-    /* The oldest format that holds what is there, so older ports read it: 6 with a map line, 5 with items, 4 with
-     * learned moves, 3 with raised. */
+    /* The oldest format that holds what is there, so older ports read it: 7 with flags, 6 with a map line, 5 with
+     * items, 4 with learned moves, 3 with raised. */
     const auto any = [&](std::vector<std::string> RecordEntry::*f) {
         return std::any_of(entries.begin(), entries.end(), [&](const RecordEntry& e) { return !(e.*f).empty(); });
     };
     const bool maps = std::any_of(entries.begin(), entries.end(), [](const RecordEntry& e) { return !e.map.empty(); });
-    t += std::to_string(maps ? 6 : any(&RecordEntry::items) ? 5 : any(&RecordEntry::moves_learned) ? 4
-                        : any(&RecordEntry::raised) ? 3 : 2) + "\n";
+    t += std::to_string(any(&RecordEntry::flags) ? 7 : maps ? 6 : any(&RecordEntry::items) ? 5
+                        : any(&RecordEntry::moves_learned) ? 4 : any(&RecordEntry::raised) ? 3 : 2) + "\n";
     for (const RecordEntry& e : entries) {
         t += "\n[[save]]\nslot = " + std::to_string(e.slot) + "\nchecksum = " + std::to_string(e.checksum) +
              "\npayload = \"" + hex8(e.payload) + "\"\n";
@@ -149,6 +149,7 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
         if (!e.raised.empty()) t += list_text("raised", e.raised);
         if (!e.moves_learned.empty()) t += list_text("moves_learned", e.moves_learned);
         if (!e.items.empty()) t += list_text("items", e.items);
+        if (!e.flags.empty()) t += list_text("flags", e.flags);
         if (!e.map.empty()) t += "map = " + quote(e.map) + "\n";
     }
     return t;
@@ -161,7 +162,7 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
         std::vector<RecordEntry> got;
         const Table& t = root.as_table();
         const long long format = whole(need(t, "format"), "format", 1, 1 << 20);
-        if (format < 2 || format > CONTENT_RECORD_FORMAT)  /* 2: before raised; 3: moves_learned; 4: items; 5: map */
+        if (format < 2 || format > CONTENT_RECORD_FORMAT)  /* 2: before raised; 3: moves_learned; 4: items; 5: map; 6: flags */
             throw std::runtime_error("format " + std::to_string(format) + ", not 2 to " +
                                      std::to_string(CONTENT_RECORD_FORMAT));
         const auto saves = t.find("save");
@@ -180,15 +181,19 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
                 e.vars = strings(m, "vars");
                 e.raised = strings(m, "raised");
                 e.moves_learned = strings(m, "moves_learned");
-                for (const auto* list : {&e.raised, &e.moves_learned})
+                e.flags = strings(m, "flags");
+                for (const auto* list : {&e.raised, &e.moves_learned, &e.flags})
                     for (const std::string& r : *list) {  /* "<pack> <name> <name> ...": a pack (or stock), names */
                         std::istringstream rs(r);
                         std::string pack, name;
-                        bool ok = (rs >> pack) && (pack == "stock" || content_pack_id_valid(pack));
+                        bool ok = (rs >> pack) && ((pack == "stock" && list != &e.flags) || content_pack_id_valid(pack));
                         int n = 0;
-                        for (; rs >> name; ++n) ok = ok && name.size() <= CONTENT_NAME_MAX && content_name_valid(name);
+                        for (; rs >> name; ++n)  /* a flag's name: 24 at most (content_flags.h) */
+                            ok = ok && name.size() <= (list == &e.flags ? 24u : (size_t)CONTENT_NAME_MAX) &&
+                                 content_name_valid(name);
                         if (!ok || !n)
-                            throw std::runtime_error(std::string(list == &e.raised ? "raised" : "moves_learned") +
+                            throw std::runtime_error(std::string(list == &e.raised ? "raised"
+                                                                 : list == &e.flags ? "flags" : "moves_learned") +
                                                      " '" + r.substr(0, 80) + "' is not a pack and its names");
                     }
                 e.items = strings(m, "items");

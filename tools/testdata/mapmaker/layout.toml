@@ -1,0 +1,63 @@
+# tools/mapmaker.py's test layout (tools/test_mapmaker.py, verify_maps.py mapmaker). No game data: a floor, three
+# props, two doors, a resume spot and one stock Koromon, all made up here.
+format = 1
+name = "Mapmaker test"
+camera = "glade"
+
+[ground]
+rects = [[-2400, -4600, 2400, 1200]]
+ellipses = [[0, 1200, 1800, 700]]
+
+[[prop]]
+kind = "box"
+c = [-1000, -2400]
+r = [300, 250]
+y1 = 400
+material = "metal"
+
+[[prop]]
+kind = "cyl"
+c = [1500, -200]
+r = 250
+y1 = 700
+material = "stone"
+
+[[prop]]
+kind = "ell"
+c = [1700, -2700]
+r = [350, 300]
+y1 = 450
+material = "foliage"
+
+# the way back: the bottom edge, as the glade's
+[[door]]
+slot = 0
+name = "start"
+strip = [[88, 46], [88, 47], [88, 48], [88, 49], [88, 50], [88, 51], [88, 52], [88, 53],
+         [89, 46], [89, 47], [89, 48], [89, 49], [89, 50], [89, 51], [89, 52], [89, 53]]
+spawn = { x = -100, z = -3500, facing = 2048 }
+
+# a second door in the west edge, two columns deep
+[[door]]
+slot = 1
+name = "west"
+strip = [[60, 26], [60, 27], [61, 26], [61, 27], [62, 26], [62, 27], [63, 26], [63, 27]]
+spawn = { x = -1700, z = -1150, facing = 3072 }
+
+[[arrival]]
+name = "resume"
+slot = 2
+x = 0
+z = -1500
+facing = 0
+
+[[spot]]
+x = 300
+z = 300
+facing = 0
+talk = 5
+digimon = "stock:digimon/koromon"
+
+[circuit]
+seed = 1
+density = 14

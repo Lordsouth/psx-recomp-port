@@ -112,6 +112,10 @@ void content_maps_species(void (*add)(uint32_t, const char*, bool));
 /* `content map unbind-character <key> <name>`: that character is never placed this session; a bound row's section is
  * written again now. " -> ..." or " refused: <why>". Emulation thread. */
 std::string content_map_unbind_character_test(const std::string& key, const std::string& name);
+/* `content map test-script <key> [<token>...]`: the pack screen's script is served as these bytes until cleared (no
+ * tokens), assembled at each serve: a hex run as bytes, `flag:<name>` its pack flag's call id (u16), `item:<key>` the
+ * item's value now (u8; a pack item bound then, as the compiler's resolver does). " ok", " cleared" or " refused". */
+std::string content_map_test_script(const std::string& key, const std::string& tokens);
 #endif
 /* A bound pack screen's MAP (written as above) or TFS for this readFile path; false for any other path. */
 bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out);
@@ -119,6 +123,9 @@ bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out);
 int content_map_row(const std::string& key);       /* the row a pack screen is bound to, or -1 */
 std::string content_map_key(int row);               /* the pack screen bound to a row, or "" */
 const ContentEntry* content_map_entry(int row);     /* likewise its entry, or nullptr */
+/* pickupItem's wrap (content_items.cpp): item value v taken from field cell (cx, cy). On a bound pack screen every once
+ * [[pickup]] of that item on that cell gets its flag set (docs/CONTENT.md, "Chests and pickups"). Emulation thread. */
+void content_map_picked_up(uint8_t v, int cx, int cy);
 int content_map_bind(const std::string& key, std::string* why);  /* binds (or finds) a pack screen's row; -1 with *why */
 std::string content_map_rows_text();                /* `content map rows`: "row <n> <key|free|reserved> refs <r>" */
 

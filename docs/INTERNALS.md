@@ -2037,8 +2037,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   (one "<pack> <name>..." string per pack; "Raised flags" and "The move pages" below) and `items` ("<bag slot> <key>
   <count>" lines, at most 128 a save; "Part 7 Phase A: items exist" below). An entry matches a save only
   by slot, checksum and payload hash together. Read back through `content_parse_toml` with the record's own caps,
-  `CONTENT_RECORD_MAX_BYTES` 52 MiB and `CONTENT_RECORD_FILE_ITEMS` 32,768 (the pack files' depth and list caps kept;
-  Part 1's were 48 MiB and 24,576, raised in Part 7 Phase A for the `items` lines):
+  `CONTENT_RECORD_MAX_BYTES` 56 MiB and `CONTENT_RECORD_FILE_ITEMS` 36,864 (the pack files' depth and list caps kept;
+  Part 1's were 48 MiB and 24,576, raised to 52 MiB and 32,768 in Part 7 Phase A for the `items` lines and to these in
+  Part 8 Phase C for the `flags` strings, whose worst card is below in "Part 8 Phase C"). Before the flags:
   fifteen slots of four worst-case entries (`CONTENT_RECORD_PER_SLOT`: a slot keeps its three newest other entries,
   so up to three failed card writes in a row keep the card's save; a fourth loses the oldest; 64 packs with
   64-character ids, 128-character keys, 40 registrations, 128 variables, and every Digimon and move a launch can load
@@ -2146,7 +2147,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - **Pack variables.** The layout's 4,096 B area (`PACK_VARS`, offset 0xEB80) is 128 rows of 32 B (static_assert):
   u8 pack (1-based in the registry's load order, fixed for the session, and the arena belongs to one pack set,
   Ruling K), u8 name length, u16 0, i32 value, char name[24]. Names are `[a-z0-9_]`, 1-24 bytes. Limits: 32 per pack,
-  128 in all (CONTENT_VAR_PER_PACK, CONTENT_VAR_ROWS), refused at a set and asserted at a load (a hand-edited record
+  128 in all (CONTENT_VAR_PER_PACK, CONTENT_VAR_ROWS; pack flags take no row since Part 8 Phase C, which gave them
+  the bits of `FLAG_BITS`), refused at a set and asserted at a load (a hand-edited record
   holding more loads the first and reports the rest, `content.save.var_over_limit`). A pack that is not loaded keeps
   none (WARNING, `content.save.var_pack_missing`). Guest memory only; the fill does not clear the area, a load does.
   Part 1 exposes them to `content var get|set|list` (sets queued to the next VBlank, like binds) and the tests only.
@@ -2515,8 +2517,8 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   the stamped entry's keys this session has no move for, as `raised` does (one stamp lookup serves `raised` and
   `moves_learned`); a load sets each key it can and logs the rest ("N learned moves (M kept)"). The caps: a pack folder
   is one Digimon or one move, so the worst full card holds every pack in both lists (50,286,907 B, 23,042 items, within
-  the 48 MiB and 24,576 of then; 52 MiB and 32,768 since Part 7 Phase A). That worst case counts one name per folder: carried keys of a pack that no longer has
-  them (`carry`) can add names past it, with no per-string cap. A record that would pass 52 MiB or 32,768 values does
+  the 48 MiB and 24,576 of then; 52 MiB and 32,768 since Part 7 Phase A, 56 MiB and 36,864 since Part 8 Phase C). That worst case counts one name per folder: carried keys of a pack that no longer has
+  them (`carry`) can add names past it, with no per-string cap. A record that would pass the caps does
   not read back, so `record_bytes` refuses the write: the record on disk is left as it was, the save logs an ERROR
   and loads with its stand-ins (`content.save.unrecorded`).
 - `content moves` prints the list size, pages, page, label and the learned bits set; `content moves oracle` runs, at
@@ -3114,8 +3116,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   of 128-254 becomes an empty slot as `removeItem` leaves one (type 0xFF, amount 0, name 0xFF), so the card holds stock items
   only, and each stack gives a line `"<bag slot> <key> <count>"` (a stack of 0, the pickup's room test, gives none; a count
   over 99 is 99). A value no entry binds is stripped too, with an ERROR and `content.save.item_unbound`. The lines go to
-  the record entry's `items` (format 5; `CONTENT_RECORD_ITEMS_MAX` 128 an entry, caps 52 MiB and 32,768 values: the worst
-  full card is 51,358,567 B and 30,841 with a map line an entry, Part 8). At `loadSavegame` `content_load_restore` puts each line back with
+  the record entry's `items` (format 5; `CONTENT_RECORD_ITEMS_MAX` 128 an entry, caps 52 MiB and 32,768 values then: the
+  worst full card was 51,358,567 B and 30,841 with a map line an entry, Part 8; 56 MiB and 36,864 since Part 8 Phase C). At `loadSavegame` `content_load_restore` puts each line back with
   `content_items_restore` before the game copies the payload: onto the stack of that value if the bag has one (to at most
   99), else into the line's slot if it is free, else the first free slot below the bag's size, with the first name cell
   no slot uses. A line that cannot go in (an unknown key, a failed bind, no room, a stack past 99) never blocks the load: it
@@ -3338,6 +3340,128 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   override's drop (only the pack Digimon's path is run; the code is shared); `hand_back` on a live card (offline only; the
   game run covers a fresh conversion); the other `verify_dw15_saves.py` cases after the Gem change; a baby partner's 10%
   discount on a pack row.
+
+#### Part 8 Phase C: chests, pickups, shops and the map tool
+
+- **What.** Pack screens gained `[[chest]]`, `[[pickup]]` and `[[shop]]` in `map.toml`; the script language gained
+  `give`/`take` item or money, `if item`, `if money`, `choice`/`case`/`endchoice`, `music` and `shop`; pack flags moved
+  from variable rows to bits; and `tools/mapmaker.py` builds a screen from a layout file (CONTENT.md "Chests and
+  pickups", "Shops on pack screens", "Building a screen", "Map scripts"; GAME.md 4.6, 4.8, 11.1, 17.11; plan
+  `docs/superpowers/plans/2026-12-06-part8-phase-c-chests-shops-and-the-map-tool.md`). `examples/maps/` is the
+  example pack, built by the tool and committed (its pair is the tool's own procedural art).
+- **Not run on DW 1.5.** Every Phase C game run (chests, pickups, the new script statements, `music`, shops, the
+  example) was on the USA game; `verify_maps.py` has no 1.5 switch. The pickup wrap's guard words were read in the
+  1.5 executable too, but nothing in this phase has been played there, so whether chests, pickups, the ops, `music` and
+  pack shops work on 1.5 is unknown [not run].
+- **`FLAG_BITS`.** A new arena block, `("FLAG_BITS", 1, 512)` after `FLAG_SCRATCH` in `gen_content_core.py`: 512 B at
+  0x27940, 4,096 flags across all packs (bit `n` is byte `n / 8`, mask `1 << (n % 8)`). The arena stays 0x28000
+  (`CONTENT_ARENA_SIZE`: a new size would reject every savestate); the layout ends at 0x27B40, so 1,216 B are free.
+  Each flag name gets its bit at registry load in the call table's order (load order, then folder, then line), so the
+  same packs give the same bits, as they give the same call ids. The `content_flags.cpp` override writes and reads the
+  bit for a flag's band id; variables keep their rows and the 32 / 128 caps. Flags are capped at 4,096 in all: the pack
+  whose scripts pass it has its maps refused. A New Game and a card with no record entry clear the bits. A savestate
+  made with another pack set treats the bits as the rows (keyed by load order).
+- **The record, format 7.** A set flag is saved by name as `flags = ["<pack> <name> <name> ..."]`, one string per pack
+  (the `raised` pattern), and the record is written as format 7 only when an entry has flags (else the lower format,
+  as before); the reader takes 2-7, so a Phase B or older port refuses a record holding a set flag. A format 6 or older
+  `vars` line naming a current flag sets its bit when nonzero. `content_record_flags(table, pack_ids, partial, ...)`
+  (`content_mapscript.cpp`, shared by the game's load and `content_check_test record-flags`) sorts each string into
+  `set`, `dropped` (a loaded pack's name that is no longer one of its flags: one WARNING a load,
+  `content.save.flag_dropped`, and never a variable row), `unloaded` (a pack not loaded: carried whole by the next
+  save) and `kept` (a pack whose maps were refused at load, `ContentPack::maps_refused`: its unknown names are carried
+  too, so a broken script never loses a player's flags). The caps are `CONTENT_RECORD_MAX_BYTES` 56 MiB and
+  `CONTENT_RECORD_FILE_ITEMS` 36,864, for the worst card with 4,096 set flags (64 packs x 64 names of 24 characters):
+  57,764,227 B and 34,741 values, read and written in about 15 s offline (`test_worst_full_card_round_trips`). As
+  `raised`, a save keeps at most `CONTENT_RECORD_RAISED_MAX` strings, with an ERROR and
+  `content.save.flags_over_limit` past it.
+- **Chests.** Each `[[chest]]` compiles to `75 item x 0 z facing id` (SPAWN_CHEST) in a head the compiler puts before
+  the arrival section's body (an arrival is added when the script has none); `id` is the chest flag's band id
+  (0x8000 + call id). A set flag compiles item 0 and never resolves the item (an opened chest binds nothing); an item
+  with no value at serve time skips the chest with its WARN line (`content.map.script_skipped`). `check_map` refuses
+  what CONTENT.md lists (walls and opening cell on floor; walls clear of spawns, warp cells, records, pickups and other
+  chests). **The take path:** `tamerTickTakeChest` (0x800AA654) runs interpreted and calls `setTrigger(id)`; its `jal
+  getTriggerOffset` returned to the interpreter as a published pc, which resumed as a plain transfer and ran the stock
+  body on 0x8000, writing `triggers[0x1000]` (0x801BEFCD, inside `GLYPH_DRAWING_AREAS`) and never the flag's bit.
+- **The runtime fix** (psxrecomp branch `fix/override-on-resume`, `runtime/src/dirty_ram_interp.c`):
+  `interp_resume_override(cpu)` is called at the four published-pc exits (`CRES_EC_PC`, `CRES_OV_PC`, `XRES_EC_PC`,
+  `XRES_OV_PC`). When a compiled or overlay-native callee returns with `cpu->pc != 0` (its own jal or tail transfer),
+  the interpreter consults `g_psx_func_override_hook` on that pc first, in `psx_dispatch_impl`'s terms: handled means
+  `cpu->pc = $ra`, unless the override bailed or set a pc of its own, which then stands, as at the jal tier. It does
+  nothing during a bail or with no hook installed. So "the dispatcher and the interpreter's jal resolution consult it"
+  (Native choosers, above) now holds for a jal made by compiled code that the interpreter resumes, for every override,
+  not only the flags. `CRES_NL_PC` is not covered (not seen to publish such a pc; not checked). Proven cold and with
+  the field recompiled [run 2026-12-06: Task 2's probe, ports 8866, 8867; before the fix the flag stayed 0 and
+  0x801BEFCD went 00 -> 01], with `verify_content.py hooks`, `verify_maps.py flags`, `service`, `verify_factory.py
+  boss` and `verify_market.py market` passing on it.
+- **Pickups.** Each `[[pickup]]` compiles to `74 item cx cy` (SPAWN_ITEM; the cell by `content_pickup_cell`, the
+  inverse of `spawnItem`'s placement) in the arrival head after the chests. A `once` pickup sits in `IF flag clear`
+  (`19 00 01 00 <id> 18 00 <to> 19 00`) and compiles to nothing once its flag is set; `chance` below 100 is the stock
+  gate, `24 00 5A 63` then `IF pstat 90 <= chance - 1` (DG 1's arrival has the same form). The head's jumps are
+  absolute, rebased when the head is emitted (`Section::head_jumps`).
+- **The pickup wrap.** `dw.content:pickup_item` on `pickupItem` 0x800C5490 (`content_items.cpp`, guard `27BDFFE8
+  00804821 3C028014 AFBF0014`, the same in the 1.5 executable; call-original, `FO_CREDIT_SELF`). It reads
+  `DROPPED_ITEMS[a0]` (the item at +8, the cells at +12 and +14) before the original, and when the original returns
+  nonzero (the item went into the bag) calls `content_map_picked_up(v, cx, cy)` (`content_maps.cpp`): on a bound pool
+  row, every once pickup of that item on that cell gets its flag's bit set, with a log line. No patch lands in
+  `pickupItem`, so it needs no `ALLOW` entry. The wrap does not tell a battle drop from the pickup: any item taken
+  into the bag from a field slot whose item and cell are a once pickup's sets that pickup's flag. So a battle drop of
+  the pickup's item on its cell, taken, sets the flag while the pickup may still lie there; it can still be taken
+  that visit, and it is not placed on the next [read from the code, not run].
+- **Script statements** (`content_mapscript.cpp`). `give item` `28 00 item n`, `take item` `29 00 item n`, `give money`
+  `2A 00 s32`, `take money` `2B 00 s32`; `if item` is IF condition `24` and `if money` `25`, the op mapping `== != < <=
+  > >=` to `0 1 5 3 4 2`, with the jump operand at +10 and +12 (the trigger form's is at +8, so the fix-up list stores
+  each form's offset). An `if item` on a pack item with no value compiles only the branch that holds with count 0, and
+  a `give`/`take` of one is skipped with a WARN line. `choice` emits `1B FD` (the tamer speaks it, as stock does)
+  before the selection, at most 3 rows (Task 4's run: a fourth row draws outside the box), and the section's owner is
+  set again before its next box; Triangle runs the last case, and a choice is one level of the 8-deep nesting.
+  `music <font> [variant <v>]` is `1E 00 F5 v`, `5D font`, then `64 24`, which reads the screen's TFS again: the font
+  load overwrites `GENERAL_BUFFER`, and without the re-read the tiles and the dusk palette were wrong (Task 5's run,
+  port 8830; GAME.md 11.1). `music 0` is `5D FF`.
+- **Shops** (`SHOP_PSTAT` 46, free and not saved, GAME.md 4.7; `SHOP_FOUND` trigger 0x180, item 0's list trigger,
+  the `found` gate `openShop` checks). `shop <name>` compiles to `1B <talk>`, `1E 00 2E <k+1>` (k the shop's index on
+  the screen), `1C 00 80 01`, `1D 00 03 00`, `1E 00 FE <talk>`, `64 08` (`CALL_ROUTINE 8`, the stock buy shop),
+  `1D 00 80 01`, `1E 00 2E 00`. No new override: the existing `dw.content:shop_buy` body (`ov_shop_buy`) gained a
+  pool-row path, `pack_shop_rows`: on a pool row with pstat 46 above 0 it replaces the original's rows with the shop's
+  goods in order, binding each pack good (one that cannot bind is skipped, `shop <name> of <screen>: <key> not
+  listed: <why>`), with `list_flag`'s flags, and writes each listed good's price into its arena `ITEM_PARA` price word
+  (+0x14). The keeper's lines are MAPHEAD section 0x4C4's, the game's for a shop with no stock keeper.
+- **The price restore.** `content_shops_restore(always)` writes price words back from the price the registry writes
+  each row from: a bound pack item's `price`, and for a stock row the word `content_items_fill` wrote, kept host-side
+  in `g_stock_price` right after the fill (the stock copy from `CONTENT_SRC_ITEM_PARA` with any `[override]` price
+  over it), so the restore and the fill cannot drift and nothing reads the stock table after the fill (the parity run
+  scribbles it: reading it there once put 0 in every stock price at a map load). Never from the arena word (the list
+  is refilled after every purchase, so a captured "original" would already be the shop's price), binds nothing, and
+  leaves a right word alone. It runs:
+  - in `content_vblank` and in the save-state load's hash-match branch, over the goods of every `[[shop]]` of the
+    screen on view, unless pstat 46 is above 0 **and** the Buy pane is up (`buy_pane()`: `ITEM_MENU_TYPE` 0x80135011
+    is 0, `SCRIPT_STATE_2` 0x80134FFA is 1 and `SCRIPT_TEXTBOX_MODE` 0x80135008 is 0 or 3; script_common.c:1618-1725,
+    script_textbox.c:969-990). Every way from Buy to Sell passes the Buy/Sell/Quit choice (mode 2), so the words are
+    the items' own before Sell reads them, and **selling in a pack shop pays half the item's own price**, not half the
+    shop's (the review's money loop, closed); Buy fills and prices its list again, and a purchase's own price is
+    already latched in the amount box (`SHOP_ITEM_PRICE` 0x80134F7C) when the restore runs after it. A save state taken
+    with the Buy pane up therefore keeps the shop's prices until the pane closes, in the same process or a new one;
+  - in `ov_map_loaded`, after the sweep, with `always`: every stock row's word and every bound pack value's, whatever
+    pstat 46 holds, so a shop left by a warp keeps no price.
+  [run 2026-12-06: `verify_maps.py shop`, ports 8858, 8859: the list, the set prices, the purchase, the grey rows, the
+  sale at half the meat's own price, both save-state loads and every close restoring the words; `verify_maps.py
+  example`, Task 8: a pack good bought at its set price through a `choice`; 2026-12-07: `verify_items.py parity`,
+  port 8850: with the stock tables scribbled right after the fill, the session crossed map loads (the field, a battle,
+  the shop), so the map-load sweep ran over every stock row, and the Small Recovery still sold for 50, half its own 100
+  (the sweep read the stock table before this fix and wrote its 0).] Not run: the map-load sweep restoring a shop's
+  price after a warp (no run leaves a pack shop by a warp with its words swapped), the save-state restore outside the
+  Buy pane, an overridden stock price as the source, an unbound good skipped.
+- **The map tool.** `tools/mapmaker.py` imports `newmap_engine` and `newmap_circuit` (Phase D) and edits none of the
+  port maps' generators. Collision comes from the layout only (`E.collision` over the scene, no foreground sprites);
+  traces are `C.lay(grid == 0, seed, density)` on that grid; `--art` changes pixels only and must pass
+  `newmap_circuit`'s gates (`gate_check` compares IoU, trace share and lit share itself, so a NaN fails). Every build
+  writes three palettes (day, and dusk and night tinted as the glade's). `build` writes `screen.map` and `screen.tfs`
+  every time and `map.toml` and `script.txt` only when absent. `tools/test_mapmaker.py` is its offline test (12
+  tests), `verify_maps.py mapmaker` its game test.
+- **Tests.** Offline: `test_content_check.py` (`FlagBits`, `MapChests`, `MapPickups`, the script statement classes,
+  `MapShops`, the record cases), `test_mapmaker.py`, `test_check_tracked_assets.py` (the example's item icon).
+  In the game (`verify_maps.py`, a `DW_TEST_HOOKS` build): `flags`, `chest`, `pickup`, `ops`, `music`, `shop`,
+  `mapmaker` and `example`; `verify_items.py buy` for the stock shop's unchanged path. The final sweep's results are in
+  the Phase C ledger (`.superpowers/sdd/2026-12-06-part8-phase-c-chests-shops-and-the-map-tool/`).
 
 ---
 
@@ -4946,6 +5070,7 @@ different executables.
 | `gen_vice_mod.py` | a local-only package that must never be redistributed |
 | `gen_newmap.py` | the authored glade (§3.2): renders the guide, checks `art/newmaps/glade.png` against the scene, fits collision to it, and writes the shipped `dw.newmaps` package (its manifest and the map folder `glade-pack/`: `map.toml`,
 `screen.map`, `screen.tfs`, `script.txt`) into `mods/preloaded/packages/`, plus previews and a collision overlay in `build/newmap/` (`--preview` renders only) |
+| `mapmaker.py` | the public map builder: a pack screen's `screen.map` and `screen.tfs`, and a skeleton `map.toml` and `script.txt` kept once written, from a layout file (§3.6 Part 8 Phase C; CONTENT.md "Building a screen"; `examples/maps/` is built with it). Needs numpy, Pillow and OpenCV; `tools/test_mapmaker.py` is its test |
 | `paint_newmap.py` | paints the glade's guide into `art/newmaps/glade.png` with local ComfyUI models (§3.2); `--sweep-foliage` writes candidates to `build/newmap/paint/` |
 
 ### 7.1b Verification tools
@@ -4982,6 +5107,7 @@ running, measured the same evening); the debug server's `turbo` adds nothing the
 | `verify_model.py` | are a model file's bytes resident in guest RAM? |
 | `scan_trigger_ids.py` | which trigger ids do the disc scripts use? Run before widening any guard that writes one |
 | `extract_disc_file.py` | pull a file off the disc image by its ISO path, so a probe comes from the same disc as the build |
+| `verify_maps.py` | pack screens in the game (Part 8): entrances, serving on pool rows, saves, flags, characters, the service, and Phase C's `chest`, `pickup`, `ops`, `music`, `shop`, `mapmaker` and `example` (the example pack as committed, beside the port's maps); the docstring lists every mode |
 | `verify_newmap.py` | does the Hidden Glade (the map folder `dw.glade`, on whichever pool row it is bound to) work like a real map? `run1` walks in, runs the map's checks, saves and walks out; `run2` relaunches and continues (back on the glade, by the record), then walks out, in and out and saves next door; `off --card glade\|host` loads those cards with the mod off; `fight [--wide] [--brains N] [--no-end-fix] [--drops]` wins, flees and loses the secret fight, and `--brains` crosses a stock end-box threshold, which freezes only with `--no-end-fix` (`GAME.md` 12.1); `reward` the one-time haul; `measure --stats ... [--heal N]` plays a real fight, with nothing poked but `--heal`'s stand-in for recovery items, and only prints (§3.2, `GAME.md` 7.18). `--map glade` is still accepted |
 | `verify_warp_award.py` | a medal's award box open when `Game.warp` runs: earns medal 7 (`--trigger stats`) or 13 (`money`) just before the warp, wins a wild fight on DGHA01 by a real kill, and checks no UI box world object outlives its box and control comes back; `--raw` forces the warp the old way, the control (§9) |
 | `verify_bugfixes.py` | the four stock bug fixes in `dw.vanilla.qol`: `evoitem`, `sleep`, `techwipe [--set word\|pairs\|late]` and `jukebox` each set the bug up and let the game's code run it; `--off` unticks that fix, the control where the stock bug must show; `--dw15` runs on Digimon World 1.5, `--roster` ticks Expanded Roster too; every run first reads each `main_exe` fix's word back from guest memory, and `evoitem` reads the EVL one while the overlay is resident (`GAME.md` 12.2) |

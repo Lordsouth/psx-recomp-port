@@ -1,0 +1,10 @@
+# The example map pack (examples/maps/README.md). Copy this folder into <game folder>/mods/packs/ to play it.
+# It holds no game data: its screen's art is tools/mapmaker.py's own procedural output, its item's icon a synthetic
+# 16 x 16 TIM, and everything else a stock key.
+format = 1
+id = "example.workshop"
+name = "Example: the Workshop"
+version = "1.0.0"
+author = "DigimonWorldVanilla"
+content_system = "1.0"
+load_after = []

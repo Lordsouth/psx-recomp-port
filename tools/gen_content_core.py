@@ -105,6 +105,8 @@ REST = [
     #                                   239-252 (247-249 always reserved: rows the stock disc uses)
     ("FLAG_SCRATCH", 4, 1),           # Part 8 Phase B (content_flags.cpp): the word getTriggerOffset returns for a call
     #                                   id; a test's answer is its bit 0
+    ("FLAG_BITS", 1, 512),            # Part 8 Phase C (content_flags.cpp): the pack flags, one bit each, 4,096 across
+    #                                   all packs, numbered at registry load in the call table's order
 ]
 N_ITEM_STOCK = 128
 N_ITEM_SLOTS = N_ROWS - N_ITEM_STOCK

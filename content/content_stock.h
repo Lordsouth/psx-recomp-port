@@ -48,6 +48,9 @@ struct StockCatalog {
      * both, anything else none (inventory.c getItemOptionColor). Empty: no disc, so a stock item's gate is unknown and
      * an override of its `use` is refused (content_registry.cpp). */
     std::vector<uint8_t> item_gates;
+    /* From a disc only: each stock item's price by id, ITEM_PARA's word at +0x14, for the shop price warning
+     * (content_registry.cpp). Empty: no disc, so a stock good's own price is unknown and not checked. */
+    std::vector<int32_t> item_prices;
     /* From a disc only: each stock MAP file's content_fnv over its whole extent as readFile delivers it, by the file's
      * upper-case name without ".MAP" ("MAYO03"). The entrance guard compares what loadMap read against it
      * (content_maps.h). */

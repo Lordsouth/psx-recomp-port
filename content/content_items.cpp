@@ -2,6 +2,8 @@
 #include "content_items.h"
 #include "content_effects.h"
 #include "content_icons.h"
+#include "content_maps.h"
+#include "content_mapscript.h"
 #include "content_saves.h"
 #include "content_slots.h"
 #include "content_text.h"
@@ -33,6 +35,8 @@
 /* shopFillBuyItemList (src/main/script_common.c:695) and shopFillMeritItemList (src/shop/script_menu.c:1479) */
 #define FN_SHOP_BUY_FILL 0x800FA834u
 #define FN_SHOP_MERIT_FILL 0x801072C4u
+/* pickupItem (src/main/item.c:2639), tamerTickPickupItem's take of a field item once its room test passed */
+#define FN_PICKUP_ITEM 0x800C5490u
 
 /* dw_content.cpp: a Digimon key's byte value now (its stock id, or its bound slot; -1), a pack Digimon key bound (-1
  * with why), the key species v has now, and a pack Digimon's name and level from the registry (no bind). */
@@ -154,6 +158,10 @@ bool fill_item(uint32_t v, const ContentEntry& e, std::string* why) {
 }
 
 std::vector<bool> g_held;  /* content_items_fill: the values the scan finds, by value */
+/* content_items_fill: each stock row's price word as the fill wrote it (the source copy, a stock [override] price on
+ * top), so a restore prices a stock item as the fill did and never reads the stock table again (a test scribbles it). */
+int32_t g_stock_price[CONTENT_N_ITEM_STOCK];
+bool g_stock_priced;
 
 /* An item menu box's (id, count) pairs up to its itemCount (script.h:194; destroyItemMenuBox nulls the pointer). */
 void scan_menu(uint32_t ptr, void (*add)(uint32_t, const char*, bool)) {
@@ -563,12 +571,113 @@ bool pack_rows(uint32_t ptr, const std::string& shop) {
     return any;
 }
 
+/* The pack screen on view (a pool row bound to one), or nullptr. */
+const ContentEntry* screen_now() {
+    const uint16_t row = psx_mod_read_half(SCREEN_ROW);
+    return row >= 239 && row <= 252 ? content_map_entry(row) : nullptr;
+}
+
+int pstat_now(int n) {
+    const uint32_t st = psx_mod_read_word(SCRIPT_STATE_PTR);
+    return ram(st) ? psx_mod_read_byte(st + PSTATS + (uint32_t)n) : 0;
+}
+
+/* openShop's Buy pane is up (its list or an amount box over it): ITEM_MENU_TYPE 0 with the routine waiting in state 1
+ * and no keeper line or choice (SCRIPT_TEXTBOX_MODE 0 or 3; src/main/script_common.c:1618-1725, script_textbox.c:969).
+ * Every way from Buy to Sell passes the Buy/Sell/Quit choice (mode 2), and Buy fills its list again (state 4). */
+bool buy_pane() {
+    constexpr uint32_t SCRIPT_STATE_2 = 0x80134FFAu, SCRIPT_TEXTBOX_MODE = 0x80135008u, ITEM_MENU_TYPE = 0x80135011u;
+    const uint8_t mode = psx_mod_read_byte(SCRIPT_TEXTBOX_MODE);
+    return !psx_mod_read_byte(ITEM_MENU_TYPE) && psx_mod_read_byte(SCRIPT_STATE_2) == 1 && (mode == 0 || mode == 3);
+}
+
+/* A good's value now without binding: a stock key's id, a pack item's bound value; -1 for neither. */
+int good_now(const std::string& key) {
+    static const std::string pre = "stock:item/";
+    if (!key.compare(0, pre.size(), pre)) {
+        const auto& names = g_reg->stock.items;
+        const auto it = std::find(names.begin(), names.end(), key.substr(pre.size()));
+        return it == names.end() ? -1 : (int)(it - names.begin());
+    }
+    const uint32_t i = entry_index_of(key);
+    return i ? slot_of(g_items, i) : -1;
+}
+
+/* The price the registry writes value v's ITEM_PARA row from: a bound pack item's `price` (fill_item), a stock row's
+ * as content_items_fill wrote it (g_stock_price); -1 for a value nothing binds or before the fill. Never a guest table
+ * read now: the arena word may be a shop's, and the stock table is dead once filled. */
+int32_t source_price(int v) {
+    if (v < 0 || v > 254) return -1;
+    if (v >= (int)CONTENT_N_ITEM_STOCK) {
+        const ContentEntry* e = content_items_entry((uint8_t)v);
+        try {
+            return e ? (int32_t)content_field(content_fields(*e), "price")->as_integer() : -1;
+        } catch (const std::exception&) {
+            return -1;
+        }
+    }
+    return g_stock_priced ? g_stock_price[v] : -1;
+}
+
+uint32_t price_word(int v) { return A + CONTENT_OFF_ITEM_PARA + (uint32_t)v * CONTENT_STRIDE_ITEM_PARA + 0x14; }
+
+/* The [[shop]] SHOP_PSTAT names on the pack screen on view (docs/CONTENT.md, "Shops on pack screens"): false when none
+ * is open there. */
+bool open_pack_shop(MapShop* out, std::string* key) {
+    const int k = pstat_now(SHOP_PSTAT);
+    const ContentEntry* e = k > 0 ? screen_now() : nullptr;
+    if (!e) return false;
+    const std::vector<MapShop> shops = content_map_shops(*e);
+    if ((size_t)k > shops.size()) return false;
+    *out = shops[(size_t)k - 1];
+    *key = e->key;
+    return true;
+}
+
+/* An open pack shop's list: the rows the original wrote (the `found` gate's item 0) replaced by the shop's goods in
+ * order, each bound now (a pack item that cannot bind is skipped with one line) and its arena price word set to the
+ * good's price first, so the price column, the amount box and the purchase all charge it (docs/GAME.md 17.11). Flags by
+ * list_flag. -1: no pack shop is open; else 1 when some row has flag 1. */
+int pack_shop_rows() {
+    MapShop s;
+    std::string screen;
+    if (!g_reg || !open_pack_shop(&s, &screen)) return -1;
+    const uint32_t box = psx_mod_read_word(ITEM_MENU_LEFT);
+    const uint32_t buf = ram(box) ? psx_mod_read_word(box) : 0;
+    if (!ram(buf)) return -1;
+    const int32_t budget = (int32_t)psx_mod_read_word(MONEY);
+    uint32_t n = 0;
+    bool any = false;
+    for (const auto& [key, price] : s.goods) {
+        std::string why;
+        const int v = key.compare(0, 6, "stock:") ? content_items_bind(key, &why) : good_now(key);
+        if (v < 0) {
+            plan_log("shop " + s.name + " of " + screen + ": " + key + " not listed: " +
+                     (why.empty() ? "not a stock item" : unprefixed(why)));
+            continue;
+        }
+        const int32_t p = price ? price : source_price(v);
+        if (p < 0) continue;  /* nothing prices it: unlisted rather than sold at a stale word */
+        psx_mod_write_word(price_word(v), (uint32_t)p);
+        const uint8_t flag = list_flag((uint8_t)v, p, budget);
+        psx_mod_write_byte(buf + 2 * n, (uint8_t)v);
+        psx_mod_write_byte(buf + 2 * n + 1, flag);
+        ++n;
+        any |= flag != 0;
+    }
+    psx_mod_write_byte(box + 8, (uint8_t)n);
+    return any ? 1 : 0;
+}
+
 /* shopFillBuyItemList() (src/main/script_common.c:695-762; openShop's Buy, and again after every purchase): the
- * original first (the stock rows, from the open shop's triggers 0x180-0x1FF), then the open shop's pack rows
- * (content_shop_key; no key, no rows), their flags ORed into its "can buy anything". */
+ * original first (the stock rows, from the open shop's triggers 0x180-0x1FF); on a pack screen with a shop open, the
+ * list is the shop's (pack_shop_rows); else the open shop's pack rows follow (content_shop_key; no key, no rows), their
+ * flags ORed into its "can buy anything". */
 int ov_shop_buy(struct CPUState* cpu) {
     func_override_call_original(cpu);
-    if (!g_ready || g_entries.empty()) return 1;
+    if (!g_ready) return 1;
+    if (const int r = pack_shop_rows(); r >= 0) return cpu->gpr[2] = (uint32_t)r, 1;
+    if (g_entries.empty()) return 1;
     const std::string shop = content_shop_key_now();
     if (!shop.empty() && pack_rows(ITEM_MENU_LEFT, shop)) cpu->gpr[2] = 1;
     return 1;
@@ -581,7 +690,37 @@ int ov_shop_merit(struct CPUState* cpu) {
     if (g_ready && !g_entries.empty() && pack_rows(ITEM_MENU_RIGHT, "")) cpu->gpr[2] = 1;
     return 1;
 }
+
+/* pickupItem(index) (src/main/item.c:2639-2650): giveItem(type, 1) and, given, deleteDroppedItem. The slot is read
+ * first (the original empties it), then the original runs; an item given (v0 != 0) may be a pack screen's once pickup,
+ * whose flag content_map_picked_up sets. Stock keeps no flag for a field item (docs/GAME.md 4.6). */
+int ov_pickup_item(struct CPUState* cpu) {
+    const int16_t i = (int16_t)cpu->gpr[4];
+    const uint32_t at = DROPPED_ITEMS + 16 * (uint32_t)i;
+    const bool slot = i >= 0 && i < 11;
+    const uint8_t v = slot ? psx_mod_read_byte(at + 8) : 0xFF;
+    const int16_t cx = slot ? (int16_t)psx_mod_read_half(at + 12) : -1, cy = slot ? (int16_t)psx_mod_read_half(at + 14) : -1;
+    func_override_call_original(cpu);
+    if (cpu->gpr[2] != 0 && v != 0xFF) content_map_picked_up(v, cx, cy);
+    return 1;
+}
 }  // namespace
+
+void content_shops_restore(bool always) {
+    if (!g_ready || !g_reg) return;
+    const auto put_back = [](int v) {
+        const int32_t p = source_price(v);
+        if (p >= 0 && psx_mod_read_word(price_word(v)) != (uint32_t)p) psx_mod_write_word(price_word(v), (uint32_t)p);
+    };
+    if (always) {  /* every row: a shop left by a warp priced goods of the screen before */
+        for (int v = 0; v <= 254; ++v) put_back(v);
+        return;
+    }
+    const ContentEntry* e = !pstat_now(SHOP_PSTAT) || !buy_pane() ? screen_now() : nullptr;
+    if (!e || !e->data.is_table() || !e->data.as_table().count("shop")) return;
+    for (const MapShop& s : content_map_shops(*e))
+        for (const auto& g : s.goods) put_back(good_now(g.first));
+}
 
 std::string content_shop_key(uint16_t row, int pstat24) {
     const std::vector<std::string>& s = content_stock_shops();  /* the table's order: market_manager, betamon,
@@ -787,6 +926,9 @@ void content_items_fill() {
     STOCK_ROWS(ITEM_FUNCTIONS);
 #undef STOCK_ROWS
     stock_overrides();
+    for (uint32_t id = 0; id < CONTENT_N_ITEM_STOCK; ++id)
+        g_stock_price[id] = (int32_t)psx_mod_read_word(A + CONTENT_OFF_ITEM_PARA + id * CONTENT_STRIDE_ITEM_PARA + 0x14);
+    g_stock_priced = true;
     clear(A + CONTENT_OFF_ITEM_SLOT_TABLE, CONTENT_ROWS_ITEM_SLOT_TABLE * CONTENT_STRIDE_ITEM_SLOT_TABLE);
     clear(A + CONTENT_OFF_ITEM_DESC_TEXT, CONTENT_ROWS_ITEM_DESC_TEXT * CONTENT_STRIDE_ITEM_DESC_TEXT);
     for (uint32_t v = CONTENT_N_ITEM_STOCK; v < CONTENT_ROWS_ITEM_PARA; ++v) {
@@ -920,6 +1062,22 @@ std::string content_items_give(const std::string& key, int count) {
            std::to_string(psx_mod_read_byte(INVENTORY + 30 + (uint32_t)i));
 }
 
+std::string content_shop_open_text() {
+    std::string out = "pstat " + std::to_string(SHOP_PSTAT) + " " + std::to_string(pstat_now(SHOP_PSTAT));
+    MapShop s;
+    std::string screen;
+    if (g_ready && g_reg && open_pack_shop(&s, &screen)) {
+        out += " shop " + s.name + " of " + screen;
+        for (const auto& g : s.goods) {
+            const int v = good_now(g.first);
+            out += "\n" + g.first + " value " + std::to_string(v) + " price " +
+                   (v < 0 ? std::string("-") : std::to_string((int32_t)psx_mod_read_word(price_word(v)))) + " own " +
+                   std::to_string(source_price(v));
+        }
+    }
+    return out + "\n";
+}
+
 std::string content_items_icon_test(const std::string& what) {
     const uint8_t* p = g_stock_ok ? g_stock_words : nullptr;
     if (what != "stock") {
@@ -952,6 +1110,9 @@ PSX_MOD_CONSTRUCTOR(content_items_register) {
     static const uint32_t g_merit[] = {0x8F859440u, 0x3C018014u, 0x9026D4CEu, 0x8CA40000u};
     psx_mod_register_function_override("dw.content:shop_buy", FN_SHOP_BUY_FILL, ov_shop_buy, g_buy, 4, FO_CREDIT_SELF);
     psx_mod_register_function_override("dw.content:shop_merit", FN_SHOP_MERIT_FILL, ov_shop_merit, g_merit, 4,
+                                       FO_CREDIT_SELF);
+    static const uint32_t g_pickup[] = {0x27BDFFE8u, 0x00804821u, 0x3C028014u, 0xAFBF0014u};
+    psx_mod_register_function_override("dw.content:pickup_item", FN_PICKUP_ITEM, ov_pickup_item, g_pickup, 4,
                                        FO_CREDIT_SELF);
     static const uint32_t g_icon[] = {0x27BDFFD8u, 0xAFBF0020u, 0xAFB1001Cu, 0xAFB00018u};
     static const uint32_t g_draw_ot[] = {0x27BDFFE8u, 0xAFBF0010u, 0x8C840010u, 0x0C0252B3u};

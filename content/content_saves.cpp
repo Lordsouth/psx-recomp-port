@@ -1,5 +1,6 @@
 /* Saves and pack variables (content_saves.h; docs/INTERNALS.md 3.6, "Saves and pack variables"). */
 #include "content_saves.h"
+#include "content_flags.h"
 #include "content_items.h"
 #include "content_maps.h"
 #include "content_record.h"
@@ -32,6 +33,7 @@ constexpr uint32_t VARS = A + CONTENT_OFF_PACK_VARS;
 static_assert(CONTENT_VAR_ROWS * CONTENT_VAR_ROW == CONTENT_ROWS_PACK_VARS * CONTENT_STRIDE_PACK_VARS,
               "the variable rows fill the layout's variable area exactly");
 static_assert(CONTENT_VAR_NAME_MAX + 8 == CONTENT_VAR_ROW, "a row is 8 bytes of header and the name");
+static_assert(CONTENT_VAR_ROWS <= CONTENT_TOML_ITEMS, "an entry's vars list holds every row (flags have their own list)");
 
 /* SAVE_FILE (docs/GAME.md 9.1): saves[0] and saves[1], 0xF00 each; payload offsets. */
 constexpr uint32_t S0 = 0x80131B2Cu, S1 = S0 + 0xF00u;
@@ -358,6 +360,16 @@ void carry(std::map<std::string, std::string>* m, const std::vector<std::string>
     }
 }
 
+/* content_record_flags with this session's packs: their ids, and those with a map folder refused at load. */
+RecordFlags read_flags(const std::vector<std::string>& flags, const std::vector<std::string>& vars) {
+    std::vector<std::string> ids, partial;
+    for (const ContentPack& p : g_reg->packs) {
+        ids.push_back(p.id);
+        if (p.maps_refused) partial.push_back(p.id);
+    }
+    return content_record_flags(g_reg->calls, ids, partial, flags, vars);
+}
+
 /* A list's strings, the first CONTENT_RECORD_RAISED_MAX (256 packs: more than one record list holds) with an ERROR. */
 std::vector<std::string> capped(const std::map<std::string, std::string>& m, int slot, const char* what,
                                 const char* counter) {
@@ -521,8 +533,24 @@ void content_saves_savestate() {
     g_refusing = g_error_menu = false;
 }
 
+void content_saves_flag_rows() {
+    if (!g_reg) return;
+    for (uint32_t i = 0; i < CONTENT_VAR_ROWS; ++i) {
+        const uint8_t p = psx_mod_read_byte(var_row(i));
+        const int bit = p ? content_flag_bit(p, var_name(i)) : -1;
+        if (bit < 0) continue;
+        content_flag_put(bit, psx_mod_read_word(var_row(i) + 4) != 0);
+        for (uint32_t o = 0; o < CONTENT_VAR_ROW; o += 4) psx_mod_write_word(var_row(i) + o, 0);
+        psx_mod_counter_add("content.save.flag_row_moved", 1);
+    }
+}
+
+/* A name a loaded script uses as a flag is its bit (content_flags.h), never a row: a record line, `content var` and the
+ * savestate above all route through here. */
 bool content_var_get(const std::string& pack, const std::string& name, int32_t* value) {
-    const int p = pack_index(pack), at = p ? var_find(p, name) : -1;
+    const int p = pack_index(pack), bit = p ? content_flag_bit(p, name) : -1;
+    if (bit >= 0) return *value = content_flag_get(bit), true;
+    const int at = p ? var_find(p, name) : -1;
     if (at < 0) return false;
     *value = (int32_t)psx_mod_read_word(var_row((uint32_t)at) + 4);
     return true;
@@ -533,6 +561,7 @@ bool content_var_set(const std::string& pack, const std::string& name, int32_t v
     if (!p) return *why = "no loaded pack " + pack, false;
     if (name.empty() || name.size() > CONTENT_VAR_NAME_MAX || !content_name_valid(name))
         return *why = "a name is 1-" + std::to_string(CONTENT_VAR_NAME_MAX) + " of a-z, 0-9 and _", false;
+    if (const int bit = content_flag_bit(p, name); bit >= 0) return content_flag_put(bit, value != 0), true;
     return var_set(p, name, value, why);
 }
 
@@ -623,6 +652,13 @@ void content_save_record(uint32_t ra) {
             e.vars.push_back(g_reg->packs[p - 1].id + " " + var_name(i) + " " +
                              std::to_string((int32_t)psx_mod_read_word(var_row(i) + 4)));
     }
+    std::map<std::string, std::string> flags;  /* the set pack flags, one "<pack> <name>..." string per pack */
+    for (const CallEntry& c : g_reg->calls)
+        if (c.kind == CallKind::Flag && content_flag_get(c.bit)) {
+            const std::string& pack = g_reg->packs[(size_t)c.pack - 1].id;
+            std::string& s = flags[pack];
+            s += (s.empty() ? pack : std::string()) + " " + c.var;
+        }
     const int card = card_now();
     const std::string path = record_path(card);
     const Record rec = read_record(path);
@@ -642,6 +678,15 @@ void content_save_record(uint32_t ra) {
         if (rec.ok) {
             carry(&raised, st.raised);
             carry(&learned, st.moves_learned);
+            /* flags: a pack not loaded is carried whole; a pack with maps refused, its names the table lacks (a loaded
+             * pack's clear flag stays clear, a stale name stays gone) */
+            const RecordFlags rc = read_flags(st.flags, {});
+            for (const std::string& s : rc.unloaded) flags.emplace(s.substr(0, s.find(' ')), s);
+            for (const std::string& k : rc.kept) {
+                const std::string pack = k.substr(0, k.find(' '));
+                std::string& s = flags[pack];
+                s += (s.empty() ? pack : std::string()) + k.substr(pack.size());
+            }
         }
         if (tied && st.slot >= 0) carried = kept_lines(st);
         else if (tied) kept_lost = std::min<uint32_t>(psx_mod_read_word(KEPT + 12), CONTENT_RECORD_ITEMS_MAX);
@@ -658,6 +703,7 @@ void content_save_record(uint32_t ra) {
     }
     e.raised = capped(raised, e.slot, "raised Digimon", "content.save.raised_over_limit");
     e.moves_learned = capped(learned, e.slot, "learned moves", "content.save.learned_over_limit");
+    e.flags = capped(flags, e.slot, "pack flags", "content.save.flags_over_limit");
     /* The bag's 30 at most: carried ones go, the oldest first. Each save writes its bag's lines, then the carried ones,
      * and a load keeps lines in record order, so the newest kept lines lead the carried ones and the oldest end them. */
     if (e.items.size() + carried.size() > CONTENT_RECORD_ITEMS_MAX) {
@@ -705,7 +751,8 @@ void content_save_record(uint32_t ra) {
     if (!e.pstat5.key.empty()) what += " pstat 5 " + e.pstat5.key + ";";
     if (!e.regs.empty()) what += " " + std::to_string(e.regs.size()) + " registrations;";
     what += " " + std::to_string(e.vars.size()) + " variables; raised of " + std::to_string(e.raised.size()) +
-            " packs; learned moves of " + std::to_string(e.moves_learned.size()) + " packs; " +
+            " packs; learned moves of " + std::to_string(e.moves_learned.size()) + " packs; flags of " +
+            std::to_string(e.flags.size()) + " packs; " +
             std::to_string(e.items.size()) + " items (" + std::to_string(carried.size()) + " carried)";
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)e.checksum);
@@ -777,7 +824,8 @@ int content_load_error(struct CPUState* cpu) {
 void content_load_restore(uint32_t p) {
     if (!g_reg) return;
     g_refusing = g_error_menu = false;
-    vars_clear();  /* a new game or another save: only this save's variables and raised keys */
+    vars_clear();  /* a new game or another save: only this save's variables, flags and raised keys */
+    content_flags_clear();
     dw_content_raised_clear();
     dw_content_learned_clear();
     stamp_clear();  /* a new game, or a save with no entry, came from no entry */
@@ -859,9 +907,27 @@ void content_load_restore(uint32_t p) {
                 psx_mod_write_byte(p + P_MOVES + (uint32_t)i, (uint8_t)e->partner.moves[i]);
     put(e->pstat4, p + P_PSTAT4, 1, "pstat 4");
     put(e->pstat5, p + P_PSTAT5, 1, "pstat 5");
+    /* Flags: each set name to its bit, a vars line naming a current flag included (a card from before record format 7).
+     * A loaded pack's name that is no longer one of its flags is dropped; a pack not loaded, and a name of a pack whose
+     * maps were refused that the table lacks, are carried by the next save (its string in this entry, the stamp). */
+    const RecordFlags rf = read_flags(e->flags, e->vars);
+    for (const int b : rf.set) content_flag_put(b, true);
+    if (!rf.dropped.empty()) {
+        std::string names;
+        for (const std::string& d : rf.dropped) names += (names.empty() ? "" : ", ") + d;
+        const bool one = rf.dropped.size() == 1;
+        say("WARNING: " + std::to_string(rf.dropped.size()) + (one ? " flag is" : " flags are") + " forgotten: no "
+            "loaded script names " + (one ? "it as a flag" : "them as flags") + " any more (" + names.substr(0, 400) +
+            (names.size() > 400 ? " ..." : "") + ")");
+        psx_mod_counter_add("content.save.flag_dropped", (uint32_t)rf.dropped.size());
+    }
+    if (!rf.unloaded.empty() || !rf.kept.empty())
+        say("WARNING: the flags of " + std::to_string(rf.unloaded.size()) + " packs that are not installed, and " +
+            std::to_string(rf.kept.size()) + " of packs whose maps were refused at load, are not set; carried into the "
+            "next save");
     /* Variables: the limits asserted (a hand-edited record could hold more); a pack that is not loaded keeps none. */
     uint32_t n = 0, dropped = 0;
-    for (const std::string& v : e->vars) {
+    for (const std::string& v : rf.vars) {
         std::istringstream in(v);
         std::string pack, name;
         long long value = 0;
@@ -946,7 +1012,7 @@ void content_load_restore(uint32_t p) {
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)checksum);
     say("loaded slot " + std::to_string(slot) + " (checksum " + cs +
         (from_bak ? "; its entry from the record's backup" : "") + "):" + done + " " + std::to_string(n) +
-        " variables; " + std::to_string(raised) + " raised (" + std::to_string(kept) + " kept); " +
+        " variables; " + std::to_string(rf.set.size()) + " flags; " + std::to_string(raised) + " raised (" + std::to_string(kept) + " kept); " +
         std::to_string(learned) + " learned moves (" + std::to_string(learned_kept) + " kept); " +
         std::to_string(items) + " items (" + std::to_string(in_part) + " in part; " +
         std::to_string(items_kept.size()) + " lines kept); " +

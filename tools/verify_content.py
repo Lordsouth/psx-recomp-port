@@ -818,12 +818,16 @@ GLADE_MAP = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1
 
 
 def install_packs(a, packs):
-    """packs: {folder name: source dir}, copied into <build>/mods/packs; returns the cleanup."""
+    """packs: {folder name: source dir}, copied into <build>/mods/packs; returns the cleanup. packs/dw.test itself is
+    copied with maps/screen alone: the glade's built pair given below is the art only that screen was placed for (the
+    others are verify_maps.py's, each staged by its mode with its own art, as maps_only there)."""
     root = os.path.join(a.build, "mods", "packs")
     if os.path.isdir(root) and os.listdir(root):
         raise SystemExit("this mode needs an empty packs folder: %s holds %s" % (root, os.listdir(root)))
     for name, src in packs.items():
-        shutil.copytree(src, os.path.join(root, name))
+        same = os.path.abspath(src) == os.path.abspath(TEST_PACK)
+        shutil.copytree(src, os.path.join(root, name), ignore=lambda d, names: [n for n in names if n != "screen"]
+                        if same and os.path.basename(d) == "maps" else [])
         maps = os.path.join(root, name, "maps")
         for screen in os.listdir(maps) if os.path.isdir(maps) else []:   # packs/dw.test/maps/<n> commits no built files
             for built in ("screen.map", "screen.tfs"):

@@ -614,15 +614,26 @@ result: bit 0x80 ANDs, 0x40 ORs, neither replaces (`:917-998`). `cond & 0x38` pi
 - 0x10, u16 offset: jump if the result is true. 0x18, u16 offset: jump if false; keep the low bits 0, since 0x19 ends the block.
 - 0x20, by low bits (`src/main/script_value.c:183-386`): 0 stat, 1 card, 4 item: u8 id, u8 compare, u16. 2 move, 3 condition:
   u8, u8 negate. 5 money: pad, u8 compare, s32. Stat ids are in `include/dw/script.h:128-150`.
+- One test and one jump, as dw.content's map scripts compile `if`: the trigger form `19 00 cc 00 tt tt 18 00 oo oo 19 00`
+  is 12 B with the jump's u16 at +8; the item count `19 00 24 00 item op nn nn 18 00 oo oo 19 00` is 14 B, jump at +10;
+  money `19 00 25 00 00 op s32 18 00 oo oo 19 00` is 16 B, jump at +12 [code; offline: `test_content_check.py
+  MapScriptOps`]. The compare byte is `scriptCompareValue`'s: == 0, != 1, >= 2, <= 3, > 4, < 5.
 
 **SET_SELECTION** is `10 nn`, nn u16 offsets, `1A 00`, text, `12 00`, cancel code. Nothing falls through: confirm jumps to
 the chosen offset, and Triangle jumps to the end of the text plus 2 bytes unless trigger 0x31 is set
-(`src/main/script_textbox.c:243-258,1040-1041`). Without the filler Triangle lands inside the next op.
+(`src/main/script_textbox.c:243-258,1040-1041`). Without the filler Triangle lands inside the next op. Stock puts a
+`16 00` JUMP_TO there (DG 126 section 0x52: `0594 SET_SELECTION ->0614 ->0658 ->0664 cancel ->0610`, `0610 JUMP_TO
+->0664`) [disc], and so does dw.content's `choice`, to its last case. A `choice` of 3 rows under `1B FD` took each
+row to its case, and Triangle ran the last case (trigger 0x31 clear); the item and money forms above branched both
+ways, `2B` past the purse left 0 [run 2026-12-06: `verify_maps.py ops`, port 8811].
 - **One entry per row, 4 rows a box.** Box 0 is registered with 4 rows (`src/main/script_textbox.c:926`), and a named owner
   takes row 0 for the name (`cursorOffsetY` 13, `:1043-1047`). So a box draws 4 entries under owner 0xFF and 3 under a named
   speaker. A 5th or 6th entry is not drawn, yet the cursor still moves to it and confirm takes it: boxes of 3-6 entries each
   returned their last index under both owners, and the screenshots show rows 1-4 (no speaker) or the name and rows 1-3
-  [run 2026-11-21: `verify_market.py box_size`]. Stock agrees: it has 327 distinct selections (338 counted once per section that reaches one), 194 with 2 entries, 130 with 3 and 3 with 4, all three of those in script 209 under owner 0xFF [stock decode 2026-11-21: `dis_script.disassemble` over every section of DG scripts 0-221].
+  [run 2026-11-21: `verify_market.py box_size`]. The tamer as owner (`1B FD`, the speaker stock sets before its
+  selections) is a named speaker too: his name on row 0, a box of 3 entries drawn whole, and of 4 entries rows 1-3
+  drawn while the cursor on the 4th sat below the box and confirm still took index 3 [run 2026-12-06: Part 8 Phase C
+  Task 4 step 0, a hand-assembled talk served by `content map test-script`, port 8810]. Stock agrees: it has 327 distinct selections (338 counted once per section that reaches one), 194 with 2 entries, 130 with 3 and 3 with 4, all three of those in script 209 under owner 0xFF [stock decode 2026-11-21: `dis_script.disassemble` over every section of DG scripts 0-221].
 - **`07` works inside a selection.** The rows go through the same `showTextbox` as `1A`, so `07 pp` prints the name of the
   species in pstat pp from `DIGIMON_DATA` (`:1124-1133`; 1.5 reads its own moved table), and the cursor width counts its
   glyphs. `07 5F`, `07 60` rows showed Greymon and Devimon, read back from `TEXTBOX_LINES_BUFFER` (0x801BE174) [run
@@ -642,11 +653,50 @@ camera, warp. 0x5A-0x5F sound. 0x64-0x7E routines, battle, delay, movement, spaw
 | 47 | SET_DIGIMON | 3 | species, slot, autotalk |
 | 4E, 6C | ENTITY_WALK_TO, ENTITY_MOVE_TO | 7 | id, x, z, anim or duration in frames, u8 |
 | 56, 6A | PLAY_ANIMATION, SET_AUTOTALK | 3 | `_`, id, value |
-| 74, 75 | SPAWN_ITEM, SPAWN_CHEST | 5, 11 | item, x, z; item, 4 s16, u16 trigger |
+| 74, 75 | SPAWN_ITEM, SPAWN_CHEST | 5, 11 | item, s16 cell x, s16 cell z (0-99, not world units: `spawnItem` puts it at the cell's centre, `src/main/item.c:2437-2457`); item, x, y, z, rot (s16 world units), u16 trigger |
 | 5D, 66, 67 | SET_BGM, START_BATTLE, DELAY | 1, 1, 3 | font; u8; `_`, u16 frames |
 | 64, 49 | CALL_ROUTINE, CALL_DIGIMON_ROUTINE | 1 | Two number spaces (`src/main/script_interp.c:423-520,1661-1681`) |
 
 **The purse and bag tests, as a price check uses them** (the Black Market's `service_talk`, `tools/gen_market.py`). `19 00 25 00 00 05 <s32 price> 10 00 <to> 19 00` jumps when money < price, and `19 00 24 00 <item> 05 <u16 n> 10 00 <to> 19 00` when the bag holds fewer than n of that item: the compare is the operand byte's low 3 bits (`scriptCompareValue`), money is compared unsigned and an item count is the amount in the first slot holding it (`getItemCount`, `src/main/item.c:2549-2560`; `scriptCompareMoney`, `scriptCompareItemCount`, `src/main/script_value.c:342-386`). Checking every one before taking any, then `2B 00 <s32>` and `29 00 item n`, makes the payment all or nothing [run 2026-11-21: `verify_market.py market`, `short_by_one` and `stages`].
+
+**SPAWN_CHEST** (`75 item x y z rot trigger`, 12 bytes with the op; `src/main/script_interp.c:2122-2128`). `spawnChest`
+(0x800E1870, `src/main/map_object.c:841-907`) takes the first of `CHEST_ARRAY`'s 8 entries (0x80150F00, 56 B: location
++0, tray +16, trigger u16 +48, item u8 +50, isTaken +51, the opening cell +52, +53) whose item is 0xFF; a ninth is
+dropped silently. y is ignored and the chest snaps to its cell's centre (3.10). It walls the cells x-2..x+1, z-2..z+1
+round its own (`setImpassableSquare`, `src/main/map_collision.c:161-186`) and opens from the cell 4 away on its
+rotation: 0 z+4 (toward -z), 0x400 x-4, 0x800 z-4, 0xC00 x+4; any other rotation leaves that cell inside its walls.
+`isTriggerSet(trigger)` at the spawn stands it open (isTaken 1, the tray at z -160) or closed. Every `changeMap`
+empties the array (`emptyChests` from `unloadMap`), so the arrival places the chests again on each load; all 71 stock
+chests are in arrival sections, unconditional, on triggers 650-716 [code; disc]. The take (`tamerTickTakeChest`,
+0x800AA654, `src/main/tamer.c:1497-1600`; `TAKE_CHEST_STATE` 0x80134C94): an open chest draws the "empty" line (state
+2); a closed one draws the item's name, `ITEM_NAME(item)` (state 0), and on Cross tests the room with `giveItem(item,
+0)`: no room draws the full-bag line (state 1) and the tray closes with the trigger clear; room sets the trigger, and
+the last Cross gives one [code]. A pack item and a pack flag work here: the box named the arena row's "Test Gem", the
+bag gained value 128 and the band flag read 1; the chest stood open after re-entry and reopening gave nothing [run
+2026-12-06: Task 2 step 0 probe, a hand-assembled `75` served by `content map test-script`, ports 8866 (native code
+off) and 8867 (rebuilt)]. A full bag gave take state 1, the chest closed again with its flag clear and the bag as it
+was; with a slot free the same chest gave one; an open chest's take state was 2 and gave nothing; chests placed with
+stock item 0 on a set flag stood open [run 2026-12-06: `verify_maps.py chest`, port 8874].
+
+**SPAWN_ITEM** (`74 item cx cy`, 6 bytes with the op; `src/main/script_interp.c:2117-2121`). The operands are cells:
+`spawnItem` (0x800C4CC0, `src/main/item.c:2437-2457`) takes the first free `DROPPED_ITEMS` entry (0x8013D4E0, 11 of
+16 B: sprite location +0, i32 type +8, i16 cell x +12, cell z +14; free when the type is 0xFF), the slots battle drops
+also take (`spawnDroppedItems`), and draws it at ((cx - 50) x 100 + 50, (50 - cy) x 100 - 50); a 12th is dropped
+silently [code]. The inverse, cx = floor((x - 50) / 100) + 50 and cy = 50 - floor((z + 50) / 100), is what dw.content
+compiles a `[[pickup]]`'s x and z to: (-1250, 350) is `74 <item> 25 00 2E 00`. `changeMap` empties the slots
+(`clearDroppedItems`), so a field item is placed again by every arrival, and no trigger records one taken. Stock gates
+some with STORE_RANDOM into a pstat and an IF on it: DG 1's arrival opens `24 00 6E 63`, `19 00 0B 00 6E 27 18 00 42 00
+19 00` (IF pstat 110 <= 39, else past the op), `74 2C 4E 00 1F 00` [disc: read 2026-12-06]; all 241 stock SPAWN_ITEMs
+are in arrival sections [disc: the Phase C recon's full count]. The take: `checkItemPickup` (`src/main/tamer.c:618-656`) offers the first entry within one
+cell of the tamer's (state 7, once until he leaves its reach), `tamerTickPickupItem` (0x800AA2F4, `:1400-1490`) names it
+(`TAKE_CHEST_ITEM`) and on Cross tests the room with `giveItem(type, 0)`: no room says so (`TAKE_CHEST_STATE` 1) and
+the item stays; room calls `pickupItem` (0x800C5490, `src/main/item.c:2639-2650`: `giveItem(type, 1)`, then
+`deleteDroppedItem`) [code]. The port's call-original wrap `dw.content:pickup_item` on `pickupItem` (guard `27BDFFE8
+00804821 3C028014 AFBF0014`) reads the entry first and, when the item was given on a pack screen, sets the pack flag of
+every `once` pickup of that item on that cell (`content_map_picked_up`). A pack item lay at its cell with its value; a
+full bag kept it on the field with its flag clear; with a slot free it gave one, left the field and set the flag
+through the wrap; after re-entry the flagged one was not placed and a `once = false` one lay there again [run
+2026-12-06: `verify_maps.py pickup`, port 8890].
 
 Softlocks: a turn of exactly 2048 never finishes, so `4A` on that slot hangs (`src/main/overworld.c:1484-1546`); `ENTITY_MOVE_TO` to a
 target ahead on the positive side by less than its duration never finishes, as the delta truncates to 0 (`src/main/tamer.c:1134-1175`).
@@ -662,7 +712,7 @@ target ahead on the positive side by less than its duration never finishes, as t
 | 1..6 | Prosperity, tournament day, id, Digimon, Sukamon backup (`include/dw/pstat.h:261-266`), show map name on warp (`src/main/script_interp.c:860-877`) |
 | 7..15, 20 | **Free and saved.** Horizon's list agrees |
 | 16..19, 21..44 | Scripts; 0x1C..0x1F also rise daily (`src/main/script_common.c:1425-1431`) |
-| 45..99 | **Free, not saved.** Raw byte scans here are false hits. Also 104, 114, 115, 118, 124..199, 201..242. 90 is the Hidden Glade script's scratch count (`SCRATCH_PSTAT` in `tools/gen_newmap.py`) and, since Part 8 Phase B, the Black Market haul's too: a compiled `script.txt` counts in the compiler's scratch, 90, where `gen_market.py`'s bytes used 91 (`HAUL_SCRATCH`), free again now [run 2026-12-06: `verify_market.py boss`, the haul paid, port 8619]; 92..98 its service's hand-over to the responder (`content/content_services.cpp` since Part 8 Phase B, `dw_market.c` before; `docs/INTERNALS.md` 3.5) and 80..85 the price items its talk names (`ITEM_PSTAT`) [run 2026-11-22: `verify_market.py market` on stock, `--roster`, `--dw15` and `--dw15 --roster`, ports 7816, 7823, 7870, 7837]. 45 is the service's owner (`SERVICE_OWNER_PSTAT`, `content/content_services.h`): a pack script's `service` statement stores its talk section's number there before it jumps to script 252, whose talk speaks as that section; the lowest free one past 80..85 and 90..98, and no port code read or wrote it before [run 2026-12-05: `verify_maps.py service`, the box spoken by talk 7, port 8608] |
+| 45..99 | **Free, not saved.** Raw byte scans here are false hits. Also 104, 114, 115, 118, 124..199, 201..242. 90 is the Hidden Glade script's scratch count (`SCRATCH_PSTAT` in `tools/gen_newmap.py`) and, since Part 8 Phase B, the Black Market haul's too: a compiled `script.txt` counts in the compiler's scratch, 90, where `gen_market.py`'s bytes used 91 (`HAUL_SCRATCH`), free again now [run 2026-12-06: `verify_market.py boss`, the haul paid, port 8619]; 92..98 its service's hand-over to the responder (`content/content_services.cpp` since Part 8 Phase B, `dw_market.c` before; `docs/INTERNALS.md` 3.5) and 80..85 the price items its talk names (`ITEM_PSTAT`) [run 2026-11-22: `verify_market.py market` on stock, `--roster`, `--dw15` and `--dw15 --roster`, ports 7816, 7823, 7870, 7837]. 45 is the service's owner (`SERVICE_OWNER_PSTAT`, `content/content_services.h`): a pack script's `service` statement stores its talk section's number there before it jumps to script 252, whose talk speaks as that section; the lowest free one past 80..85 and 90..98, and no port code read or wrote it before [run 2026-12-05: `verify_maps.py service`, the box spoken by talk 7, port 8608]. 46 is the open pack-screen shop (`SHOP_PSTAT`, `content/content_mapscript.h`): a `shop` statement stores the shop's index + 1 there for `CALL_ROUTINE 8` and clears it after; dw.content's buy-list wrap and price restore read it; the next free one after 45 (17.11) [run 2026-12-06: `verify_maps.py shop`, pstat 46 = 1 with the list up and 0 after, port 8858] |
 | 0xC8; 0xF3, 0xF4, 0xF6..0xF9 | Item stacks lost on the last defeat (`src/main/script_common.c:1350-1351`); routine outputs, other C use |
 | 0xF5 | Music mode, set before `5D`: 0 day and night variants, 1 fixed, 2..10 forced pairs (`src/main/script_interp.c:1584-1637`) |
 | 0xFA; 0xFB..0xFD; 0xFE; 0xFF | Predefined battle; its fighters as script ids, 0xFF none, which `START_BATTLE` turns into entity ids in place before the battle reads them (`src/main/script_interp.c:1902-1911`, `src/main/btl.c:232-241`); routine argument; last outcome: 0xFF lost, 0 fled, 1 won (`src/main/script_interp.c:1918`) |
@@ -700,12 +750,28 @@ handed, so any guest pointer and mask will do. dw.content overrides it (`content
 0x8000 declines to the stock arithmetic; an id in the band is entry id - 0x8000 of the call table built at pack load
 (a pack flag, a variable test or a variable action; `docs/CONTENT.md`, "Map scripts"), told apart by `$ra`, and the
 override hands back the arena's `FLAG_SCRATCH` word with mask 1: a test's answer is its bit 0, set and unset of a flag
-write the flag's pack-variable row themselves, and an action runs from `setTrigger` only. 0xFFFF, the "none" of
-`src/main/utils2.c:561`, is never handed out. Without the override a band id would address `triggers[4096..]`, far
+write the flag's bit themselves, and an action runs from `setTrigger` only. A flag's bit is in the arena's `FLAG_BITS`
+(512 B, 4,096 flags across all packs; bit `n` is byte `n / 8`, mask `1 << (n % 8)`), numbered at pack load in the call
+table's order; it takes no pack-variable row (Part 8 Phase C) [run 2026-12-06: `verify_maps.py flags`, port 8810: the
+talks set and tested the bit with no gate row in the variable area; the bit survived a save state; a gate row holding 1
+in a state (as the Phase B build kept flags) went to the bit at its load; a record entry in the Phase B form loaded
+with the flag set]. 0xFFFF, the "none" of `src/main/utils2.c:561`, is never handed out. Without the override a band id would address `triggers[4096..]`, far
 past the 100 bytes, so a script naming one is only ever served by dw.content. [run 2026-12-05: `verify_maps.py flags`, port 8441: two talks to dw.test's flags screen
 showed the shut line, then the open line and the third; the band ids reached the override 4 times from `isTriggerSet`
 and 3 from `setTrigger`, from no other `$ra`; the 100 trigger bytes were unchanged; the flag and variable survived a
 save state, Save Anywhere and CONTINUE, and read 0 after NEW GAME and after CONTINUE on a card with no record entry]
+
+**The take path reaches the override only through the interpreter's resume check.** Until its page has a rebuilt shard,
+the chest take calls `setTrigger` from interpreted code: jal 0x800AA94C to 0x801065C0 (why that page is interpreted is not
+measured; a patch in it would do it). `setTrigger` is compiled; its own jal to `getTriggerOffset` is a CPS call that returns to the interpreter
+with the target as its published pc. Before psxrecomp `fix/override-on-resume` (a158dd01) the interpreter took that pc
+as a plain transfer and ran the stock body: the band id 0x8000's arithmetic set bit 0 of 0x801BEFCD (in
+`GLYPH_DRAWING_AREAS`, 0x1000 past the trigger bytes) and the flag stayed 0, so the chest stood closed and full again
+after re-entry [run 2026-12-06: Task 2 step 0 probe, port 8865: `xprobe` showed the jal, RES site 3 (`XRES_EC_PC`) with
+$ra 0x801065D4, then a branch to 0x80106CA8; `content.flag.set` 0]. The interpreter now consults the override tier on
+a compiled callee's published pc as `psx_dispatch_impl` does, and the same probe set the flag with 0x801BEFCD unchanged
+[run 2026-12-06: ports 8866 (native code off) and 8867 (rebuilt shards)]. A shard caller reaches it through the
+dispatcher either way.
 
 ### 4.9 Text
 `1A 00`, then pairs of bytes, high byte first: fullwidth Shift-JIS. The US font has 79 glyphs (`src/main/font.c:1391-1401`),
@@ -1773,6 +1839,24 @@ Nine VAB slots with fixed SPU addresses and RAM headers (`src/main/sound.c:22-56
   at most 27,408 B ending by 30,524 B [M].
 - `playSound(vab, value)`: on slots 0, 1 and 8, program value/16 and note value%16 + 0x3C; on slots 3-7, program 0 and note value (`src/main/sound.c:641-648`). Effects take voices 10-23 (`src/main/sound.c:567-588`). An animation's sound instruction with bank 4 means the entity's own vab (`src/main/anim.c:339-345`). An oversized VAB body silently overwrites the next bank, and SPU RAM is full by design, about 27 KB slack in pieces, with reverb at `0x7B7C0` [Horizon].
 - `SET_BGM` (op 0x5D) takes a font, 1..0x21 (`src/main/sound.c:755`). A font holds several tracks: its SEQ block is copied to `SEQ_BUFFER`, the first word / 4 is the track count, and each word is a track's offset; a track past the end plays track 0 (`src/main/sound.c:480-485`). Fonts 0x1D-0x20 play some tracks once; the rest loop forever (`src/main/sound.c:496-503`).
+- **A new font mid-map overwrites the resident TFS.** `playMusic` loads a font only when it differs from
+  `CURRENT_SEQ_FONT` (0x80134D96), and `loadMusicFont` reads its 0x27 sectors (79,872 B) of FAALL.VHB into
+  `GENERAL_BUFFER` (`src/main/sound.c:738-770`), where the TFS stays resident (2.4). `MAP_CLUTS` (0x80150C70) point
+  into that TFS (`src/main/map.c:4236-4242`), the time-of-day code loads its palettes from them (`updateTimeOfDay`,
+  `:4301-4340`; the fade, `:4545-4602`), and a camera scroll uploads tiles from it [code]. The jukebox reads the TFS
+  again after its font (`src/shop/script_menu.c:964-966`), and so does routine 0x24 (`64 24`, `readMapTFS
+  (CURRENT_SCREEN_ID)`, `src/main/script_interp.c:1820-1822`) [code]. Stock DG sections set a font mid-map with no
+  re-read (DG 73 section 0x33, DG 140's arrival), and no DG script calls routine 0x24 [disc, Phase C recon §2].
+  A pack screen on the glade's 3-palette TFS, a talk running `1E 00 F5 01 5D 0C` with the font at 1 before it
+  [run 2026-12-06, ports 8830 and 8831]:
+  - with nothing after it, `GENERAL_BUFFER` differed from the served TFS from byte 0 to the 4 KiB block at 77,824,
+    after the talk, after a walk that scrolled the camera, and at dusk. Past 16:00 all 256 entries of VRAM row 480
+    differed from the served palette 1, and the screen drew as noise;
+  - with `64 24` after it, the TFS was served once more. `GENERAL_BUFFER` equalled the served file whole (417,792 B)
+    at each of those points, and the dusk palette in VRAM row 480 was the served palette 1.
+
+  So the map scripts' `music` statement emits `64 24` after `5D <font>` (docs/CONTENT.md, "Map scripts"), and
+  `verify_maps.py music` checks it the same way [run 2026-12-06, port 8834].
 - Pstat 245, set in the opening bytes of 224 of the 239 MAPHEAD row sections on our disc, picks the track (`src/main/script_interp.c:1584-1637`), and `updateBGM` applies it every clock tick (`src/main/clock.c:171`). Mode 0: track 0 at hours 6-20, else 1. Mode 1: track 0. Modes 2-4: fonts 6, 0x0B, 0x0F, track 2. Modes 5-10: fonts 0x15, 0x1A, 0x1B, tracks 0 and 1 in turn.
 - Battle music is font 0x21: track 3 if the first enemy is type 0x73; track 0 for a predefined fight (pstat 0xFA); `ENEMY_MUSIC_MAPPING[type-0x43]` for types 0x43..0x6F; else track 1 (`src/main/btl.c:95-102`, `:360-377`). The glade's boss, type 60 in an open battle, gets track 1. Which tune each track is: not checked.
 - All 33 font slots hold data, so a new font must replace one or hook `playMusic`. Decoded `SET_BGM` reaches fonts 1-28 and battle uses 33; fonts 29-32 have no proven caller beyond `seqPlay`'s one-shot rule [inferred]. Limits: 39 sectors per chunk, `SEQ_BUFFER` 0x5800, largest stock SEQ 0x55F8 (font 0x0B, read from FAALL.VHB on our disc). SEQ loops are CC99=20, CC6 count, CC99=30 [Horizon].
@@ -2892,7 +2976,7 @@ filled again after every purchase. The recycle shop never calls it.
 [disc]. So the triggers at `shopFillBuyItemList` time are exactly the open shop's stock, and nothing else tells the shop
 apart: the port keys a shop by the map row (`CURRENT_SCREEN_ID`, `0x80134FFE`) and, on row 217, by story value 24
 (`*SCRIPT_STATE_PTR + 345 + 24`). `CALL_ROUTINE 8` is in DG 126, 163, 176, 177 and 209 only (every DG.SCN script and
-MAPHEAD section decoded; a raw scan for the opcode found no other) [disc]. The port's own maps have none.
+MAPHEAD section decoded; a raw scan for the opcode found no other) [disc]. A pack screen opens one with `shop <name>` (below).
 
 | Shop key | Row | Stock (item ids) | Keeper / story value |
 |---|---|---|---|
@@ -2918,6 +3002,33 @@ use healed 700; the stack stayed bound across a map load; with a stack at 99 the
 nothing; with a full bag it was listed with flag 0 and refused; leaving unbought left the value bound until the next map
 load freed it; with all 127 item slots bound the list held the 7 stock rows and a stock row still sold, the log naming
 the skipped item].
+
+**A shop on a pack screen** (Part 8 Phase C). `CALL_ROUTINE 8` works from a pool row's script as from a stock one: a
+hand-assembled talk on row 239 doing `SET_PSTAT 46 1`, `SET_TRIGGER 0x180`, `UNSET_TRIGGER 3`, `SET_PSTAT 254 <talk>`,
+`CALL_ROUTINE 8`, then unsetting 0x180 and pstat 46, opened the buy list holding item 0 alone (the `found` gate, trigger
+0x180, is item 0's list trigger), one was bought (5000 to 4900 bits, the bag (0, 1)), and the talk ended with control back,
+0x180 clear [run 2026-12-06, Task 6 Step 0 probe, port 8851]. With no stock keeper the keeper's lines are MAPHEAD section
+0x4C4's: over the list it says "Shop." [run, same]. The script statement `shop <name>` emits exactly those bytes with
+pstat 46 = the shop's index + 1; the wrap, on a pool row with pstat 46 above 0, replaces the list with the screen's
+`[[shop]]` goods in order (flag rule as above) and writes each good's set price into the arena `ITEM_PARA` price word
+(+0x14); unless that shop's Buy pane is up (pstat 46 above 0, `ITEM_MENU_TYPE` 0, the routine in state 1, text mode 0
+or 3) the words go back each vblank to the price the fill wrote (a pack item's `price`; a stock row's word as the arena
+fill left it, the stock copy with any `[override]` price, kept host-side then), never a guest table read later: the
+parity run scribbles the dead stock table, and the map-load sweep once copied its 0 into every stock price [run
+2026-12-07, `verify_items.py parity`: failing on ports 8444 and 8480 before this, passing on port 8850 after, the
+scribbled session's Small Recovery selling for 50]. Every way from Buy to Sell
+passes the Buy/Sell/Quit choice, so Sell's list and amount box read the own price and a sale pays half of it; Buy fills
+and prices its list again [run 2026-12-06, `verify_maps.py shop`, port 8858 (session 2: 8859): the list was
+med_recovery 1, meat 38, the gem 128, flag 1 each; meat's word 30 against its own 50; the gem bought took 250; at 200
+bits the gem's row was flag 0 and a confirm opened nothing; every close put the words back (500, 50, 100); a save state
+taken with the list up and loaded after a close, and in a new process, came back with the list up and the set prices,
+a meat costing 30 and the gem's amount box 250; Sell after that purchase in the same shop showed the own words (500, 50,
+100), the meat's sell box took 25 and the purse gained 25, half its own 50, not half the shop's 30; Buy again had the set
+prices]. The same restore runs at a save-state load; at every map load every stock row and every bound pack value is put
+back whatever pstat 46 holds, so a shop left by a warp keeps no price [code; neither exercised: both loads in the run
+had the Buy pane up, and no load crossed swapped words], and an overridden stock price as the source is not run either.
+A pack good no item slot can take is left out with a log line, and a
+list left empty that way is guarded by the tick's itemCount 0 check (`script_common.c`) [decomp; neither run].
 
 **The merit shop** [decomp unless tagged]. DG 135 section 0x51 on row 141 calls `CALL_ROUTINE 1` (`openMeritShop`,
 `0x8010BC10`) when trigger 122 is set; the section's other branches run when trigger 116 is set (the costume talk) or

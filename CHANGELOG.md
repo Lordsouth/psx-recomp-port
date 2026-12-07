@@ -11,6 +11,29 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ## Unreleased
 
+**New: map packs get chests, pickups, shops and a map tool.** A content pack's screen can now hold:
+- treasure chests (`[[chest]]`, up to 8), each opened once: a full bag leaves the chest closed, so nothing is lost;
+- items lying on the floor (`[[pickup]]`, up to 8), once or back at every visit, with an optional chance;
+- shops (`[[shop]]`, up to 4) a talking Digimon opens with `shop`, selling stock or pack items at their own price or
+  at the shop's. Selling there pays half each item's own price, as in any shop.
+
+Scripts gain `give` and `take` (items or bits), `if item` and `if money`, a `choice` of two or three rows spoken by
+the tamer, and `music`. `tools/mapmaker.py` builds a screen (its map, its circuit-board art, a `map.toml` and a
+`script.txt` to fill in) from a short layout file, with no image model; art you paint over its guide must keep the
+circuitry showing. `examples/maps/` in the source tree is a complete example pack built with it: a workshop reached by a new door at the
+bottom of Native Forest, with a shopkeeper, two chests and a pickup. It works beside the Hidden Glade, the
+Abandoned Factory and the Black Market. `docs/CONTENT.md` has the formats ("Chests and pickups", "Shops on pack
+screens", "Building a screen", "Map scripts").
+
+**Changed: pack flags have bits of their own.** A pack's flags (what scripts, chests and pickups set) no longer use up
+its 32 saved variables: 4,096 flags fit across all packs. A record holding a set flag is written as format 7, which
+older ports refuse; records from earlier builds still load, with their flags. Renaming a flag, or the chest or screen
+folder its default name comes from, forgets it.
+
+**Fixed (runtime): an override is consulted when the interpreter resumes a compiled call.** A function override was
+skipped when compiled code made the call and the interpreter picked it up (the chest's flag write was the first case
+seen), so the stock body ran instead. The runtime now asks the override first there too, for every override.
+
 **Fixed: Smooth 60 FPS turned VSync off.** With Smooth 60 FPS ticked, the launcher forced VSync to Off, so in
 fullscreen the picture tore. Smooth 60 FPS now keeps your VSync choice. With VSync on, each frame waits for the
 screen's refresh, so it does not tear. With VSync off, it behaves as before. Choosing **60** on a screen slower than

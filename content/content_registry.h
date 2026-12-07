@@ -32,6 +32,7 @@ std::string content_texture_problem(const uint8_t* b, size_t n);
 struct ContentPack {
     std::string id, version, folder;
     std::string root;  /* the absolute folder that `folder` is relative to: root + "/" + folder is the pack's folder */
+    bool maps_refused = false;  /* a map folder of it was refused at load: its flags table is partial (content_saves) */
 };
 
 struct ContentOverride {
@@ -127,6 +128,14 @@ struct MapCharacter {
     int autotalk = 0;
 };
 std::vector<MapCharacter> content_map_characters(const ContentEntry& e);
+/* A pack screen's chests (docs/CONTENT.md, "Chests and pickups"): its [[chest]] tables in order, each flag named
+ * (`<folder>_<name>` when map.toml names none). */
+std::vector<MapChest> content_map_chests(const ContentEntry& e);
+/* Its pickups likewise: its [[pickup]] tables in order, a once pickup's flag named as a chest's. */
+std::vector<MapPickup> content_map_pickups(const ContentEntry& e);
+/* Its shops (docs/CONTENT.md, "Shops on pack screens"): its [[shop]] tables in order, a good's price 0 when map.toml
+ * names none (the item's own). */
+std::vector<MapShop> content_map_shops(const ContentEntry& e);
 /* A character's talk script id: its record's scriptId in screen.map (read now), or -1 (no such name or record). */
 int content_map_character_sid(const ContentEntry& e, const std::string& name);
 

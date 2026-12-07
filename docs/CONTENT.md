@@ -658,7 +658,7 @@ field = "voice_field.vhb"
   `name` in `digimon.toml` stays the default language. One language is required and the others are optional. A future
   font pack extends what can be drawn, and the check follows the active font.
 
-## Slots — built in Part 1 (Digimon) and Part 7 Phases A and C (items); planned (maps part 8)
+## Slots — built in Part 1 (Digimon), Part 7 Phases A and C (items) and Part 8 Phase A (map rows)
 
 The game numbers Digimon, items and maps with one byte. A modded Digimon is given a free number (a *slot*) only while
 the game needs it: as the partner, on a map, in a battle, or named by a script or menu. Today the free values are
@@ -769,6 +769,8 @@ number, only keys.
   record, and `content.save.items_lost` counts them.
 - **A save made on a pack screen** writes a stock screen to the card and keeps the screen's key and position in the
   record, `map = "<key> - <x> <z> <facing>"`; a record holding one is `format = 6` (Maps, "Saves").
+- **Set pack flags** are kept by name, `flags = ["<pack> <name> ..."]`; a record holding one is `format = 7` (Map
+  scripts, "Pack flags and variables").
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each
@@ -796,18 +798,20 @@ number, only keys.
 
 Every pack gets its own saved variables: whole numbers by name, kept in the save. No pack needs one of the game's few
 free trigger flags. Part 1 builds and saves them. An item's `set_var` effect sets or adds to them (Part 7 Phase B,
-Items); map scripts set, add to and test them, and keep their pack flags in them (Part 8 Phase B, Map scripts). The
-port's debug command (`content var get|set|list`) and its tests reach them too.
+Items); map scripts set, add to and test them (Part 8 Phase B, Map scripts); pack flags have bits of their own (Part 8
+Phase C). The port's debug command (`content var get|set|list`) and its tests reach them too.
 
 - **A variable** is a signed 32-bit whole number, named by its pack's id and a name of 1-24 characters from `a-z`,
   `0-9` and `_`. A pack sees only its own.
 - **Limits.** At most **32 variables per pack**, and **128 in all** (the fixed area the game's memory holds them in).
   Setting a 33rd name for a pack, or a 129th in all, is refused and said so; a value can always be changed. The same
   limits are checked when a save loads (a record edited by hand to hold more loads the first ones and reports the
-  rest). A pack's flags are variables and share these limits, and the names its scripts use are counted when the pack
-  loads (Map scripts, above). If a pack update renames its flags or variables, the old names' rows still load from a
-  player's record and count toward the pack's 32; the load-time count sees only the current names, so renaming many can
-  make `set flag` fail at run time (`content.flag.write_failed`). Keep names stable.
+  rest). A pack's flags take no row and do not count (they have 4,096 bits of their own, Map scripts, above); the
+  variable names its scripts use are counted when the pack loads. If a pack update renames or removes a variable, the
+  old name still loads from a player's record as a row and counts toward the pack's 32 (past 32, or 128 in all, the
+  rest are dropped with a line). The load-time count sees only the current names, so renaming many can make `set var`
+  fail at run time (`content.flag.write_failed`). Keep names stable. (A renamed flag is forgotten instead: Map
+  scripts, above.)
 - **Saved** in the content record with the save, loaded with it, cleared by a new game. Save states and rewind carry
   them.
 - **A removed pack's variables** are not loaded (the log names them), so the next save of that slot no longer holds
@@ -886,7 +890,9 @@ key (`a shop lists at most 128 rows; the fullest stock shop has 19`).
 stock rows. A row is a pack item whose `sold_at` names the open shop, in pack item key order.
 - **Which shop is open.** The map row says (row 131 the market manager, rows 180-203 Betamon's, row 216 the item shop),
   and on row 217 the keeper does, by the story value 24 (0 Numemon, 1 Mojyamon, 2 Mamemon, 3 Devimon). Any other row,
-  the developer menu's shop (rows 204 and 218) included, gets no pack rows. The recycle shop is not a buy list.
+  the developer menu's shop (rows 204 and 218) included, gets no pack rows. The recycle shop is not a buy list. A pack
+  screen's row (239-246, 250-252) lists the goods of its own `[[shop]]` instead, at their own prices (Maps, "Shops on
+  pack screens"), and no `sold_at` rows.
 - **The price column and the greyed rows follow the stock rule.** A row is grey, and the amount box refuses it, when its
   `price` is more than your bits, when a stack of it already holds 99, or when the bag has no free slot and no stack of
   it to grow. Buying takes `amount * price` and gives the item as a stock one is given; it writes no trigger (a stock
@@ -1045,7 +1051,8 @@ bag by the game's own rule (an existing stack grows to 99; else the first free s
 ` -> <value> in bag slot <slot>, <amount>` or ` refused: <why>`, through `content slot log`. `content item icon
 <key|stock>` loads the icon into the cell the port draws icons through (below), for the test that compares it with a
 stock item's drawing. `content shop key` prints the shop key of the current map row (and pstat 24 on row 217), or
-`none`. None of the three exists in a release.
+`none`; `content shop open` prints pstat 46 and an open pack screen shop's goods with their price words (Maps, "Shops on
+pack screens"). None of them exists in a release.
 
 **Icons.** There is no free video memory for 127 icons, so a pack icon is drawn by borrowing, for the one primitive
 that draws it, the cell and colour row of a stock icon (Giga Hand's), and putting the stock pixels back right after.
@@ -1075,9 +1082,15 @@ maps/<name>/script.txt     the screen's script
 
 **Circuitry.** The port's own maps (the Hidden Glade, the Abandoned Factory, the Black Market) carry circuit-board
 traces in their floors, and each painting is judged by the Black Market's gate: the floor shows the traces. A screen
-you paint can follow the same rule: your art plus a circuit layer, gated; the public tool (Phase C) will check it.
+you build follows the same rule: `tools/mapmaker.py` lays the circuit layer and refuses art that fails the gate
+(Building a screen, below).
 
-**The example folder** is the Hidden Glade, `dw.glade:map/glade`: in the source tree at
+**The example pack** is `examples/maps/` in the source tree: one screen built with `tools/mapmaker.py` (a door on a
+stock screen and the way back, a character who talks, a choice, a shop, two chests, a pickup, money and music), with
+its layout and a README that says how to play and rebuild it. Copy `examples/maps/example.workshop/` into
+`mods/packs/` to try it.
+
+**The port's own example** is the Hidden Glade, `dw.glade:map/glade`: in the source tree at
 `mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/` (`pack.toml` and `maps/glade/` with the four files), written by
 `tools/gen_newmap.py`. The game loads it as one more pack while the `dw.newmaps` package's `glade` feature is ticked
 (the package carries the folder as a `[[resource]]`; a player's own screens go in `mods/packs/` instead). Its
@@ -1238,7 +1251,8 @@ the repository.
 - **Test builds.** `content map rows` prints each pool row (`row <n> <key|free|reserved> refs <r>`); `content map bind
   <key>` gives a screen a row now (its result in `content slot log`); `content map unbind-character <key> <name>` stops
   that character being placed for the session (a bound screen's load section is written again at once), to see the
-  no-slot path.
+  no-slot path; `content map test-script <key> [<token>...]` serves the screen a hand-assembled script
+  instead of its script.txt (DEVELOPING.md).
 
 ### Characters and fights — built in Part 8 Phase B
 
@@ -1256,7 +1270,7 @@ when = "not flag guard_beaten" # optional: placed only while this holds
 
 - **`when`** is `flag <name>`, `trigger <n>` (0-799), or either after `not `. The test is made each time the screen
   loads, so a flag a talk sets shows on the next visit. A `flag` here is one of the pack's flags (Pack flags and
-  variables, below) and counts toward its 32 names like a script's. Characters on consecutive records with the same
+  variables, below) and counts toward the 4,096 flags like a script's. Characters on consecutive records with the same
   `when` share one test (one IF in the load section, as the factory's guards do).
 - **What stays the record's.** Its position, facing, path, stats, moves and talk script id (the `section talk <n>` it
   runs) are the built file's; a character changes only who stands there.
@@ -1293,7 +1307,228 @@ clears it before its `end`, its `reward` and every `warp` (a warp leaves the sec
 unfinished: on the field with no script running, wherever the flee landed, stock screen or pack, the port clears it
 (`content.map.stale_fa_cleared`), so the next fight is not the old one.
 
-## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B
+### Chests and pickups — built in Part 8 Phase C
+
+A **`[[chest]]`** puts a treasure chest on the screen. It is opened once, by the pack flag it sets:
+
+```toml
+[[chest]]                      # at most 8 (the game's chest slots)
+name = "gem"                   # a-z, 0-9, _, once per screen
+item = "my.pack:item/gem"      # what it holds, an item key, stock or pack
+x = 650                        # where it stands; the game puts it at the centre of its 100-unit cell
+z = -2850
+facing = 0                     # 0, 1024, 2048 or 3072: it opens from the cell 4 away that way (0: toward -z)
+flag = "cave_gem"              # optional: the pack flag set when it is opened; default <folder>_<name>
+```
+
+- **How it plays.** The screen's arrival places every chest each time the screen loads, before the script's own
+  `section arrival` (a script with none gets one). A chest whose flag is set stands open and empty; else it stands
+  closed with its item. Opening it shows the item's name; with room in the bag it gives one and sets the flag, and with
+  a full bag the partner says so, the chest closes again and nothing changes, so it can be opened once there is room.
+- **The flag** is one of the pack's flags (Map scripts, "Pack flags and variables"): a script can test it (`if flag
+  cave_gem`) or clear it (`clear flag cave_gem`, and the chest is full again from the next visit), a `[[character]]`
+  can stand on it, and the player's record keeps it. It counts toward the pack's flags like a script's. The default
+  name is the folder's name, `_`, and the chest's, so renaming either makes a new flag (an opened chest would be full
+  again); name the flag to keep it. A name that is not 1-24 of a-z, 0-9 and `_` (a long folder name makes a long
+  default) is refused with `flag`; so is a flag a script uses as a variable.
+- **Where it can stand.** The chest walls the 4 x 4 cells round its own (its cell, 2 more toward -x and +z, 1 toward +x
+  and -z) and opens from the cell 4 away on its facing. Those 16 cells and that one must be floor
+  (collision 0), and the walls must not cover an arrival's spawn, a warp cell, a record's place, a pickup's cell, or
+  another chest's walls or opening cell; each is refused with the cell: `chest[0]: its walls cover arrival[0]'s spawn
+  (cell [48, 85])`, `chest[0]: the cell it opens from, [50, 54], is not floor (collision 128)`. Any other facing would
+  open from inside its own walls and is refused. Two chests with one name or one flag are refused.
+- **A pack item that has no value now.** The item is bound when the screen loads (the pack items section, Slots). If
+  every item slot is held then, that chest is not placed, said each time: `WARN: script <id>: <key>'s map.toml: chest
+  <name>: <item> has no value now, so this chest is not placed` (`content.map.script_skipped`); the rest of the
+  arrival plays, and the chest is back once the item can bind. An opened chest needs no value: it is placed open with
+  nothing in it and its item is not bound.
+
+A **`[[pickup]]`** puts an item on the floor, where the tamer picks it up by walking next to it:
+
+```toml
+[[pickup]]                     # at most 8 (the game's 11 field slots are shared with battle drops)
+name = "shell"                 # a-z, 0-9, _, once per screen
+item = "my.pack:item/shell"    # what lies there, an item key, stock or pack
+x = -1250                      # where it lies: the cell floor((x - 50) / 100) + 50, 50 - floor((z + 50) / 100)
+z = 350
+once = true                    # optional: true (the default) lies there until it is picked up; false comes back
+# chance = 40                  # with once = false only: the percent chance it is there at an arrival; default 100
+flag = "cave_shell"            # optional, once only: the pack flag set when it is picked up; default <folder>_<name>
+```
+
+- **How it plays.** The screen's arrival places every pickup each time the screen loads, after the chests. Walking
+  within one cell of it shows its name; with room in the bag Cross gives one and it is gone, and with a full bag the
+  partner says so and it stays where it is. A `once` pickup is placed only while its flag is clear, and picking it up
+  sets the flag (the stock game has no flag for a field item: dw.content sets it when the item is given). One with
+  `once = false` is back at every arrival, as the stock game's are; with `chance` below 100 it is there that often
+  (the stock game's own gate, a fresh roll at each arrival).
+- **Where it lies.** x and z name a 100 x 100 window, and the item is drawn at the centre of the cell they give:
+  (-1250, 350) to (-1151, 449) all give cell [37, 46], drawn at (-1250, 350). That cell must be floor (collision 0),
+  must not be under a chest's walls, and no two pickups may share one: `pickup[0]: its cell [60, 60] is not floor
+  (collision 128)`, `chest[0]: its walls cover pickup[0]'s place (cell [49, 49])`.
+- **The flag** works as a chest's (above): a script can test it or clear it (the pickup lies there again from the next
+  visit), and a pickup's flag may not be a chest's or another pickup's. `chance` on a `once` pickup and `flag` on one
+  with `once = false` are refused.
+- **A pack item that has no value now** is not placed, said as for a chest (`map.toml: pickup <name>: <item> has no value
+  now, so this pickup is not placed`). A `once` pickup already picked up is not placed at all and its item is not
+  bound.
+
+### Shops on pack screens — built in Part 8 Phase C
+
+A **`[[shop]]`** is a buy list a talking Digimon opens with `shop <name>` in its talk section:
+
+```toml
+[[shop]]                       # at most 4 a screen
+name = "stall"                 # a-z, 0-9, _, once per screen: what `shop` names
+goods = [                      # 1 to 32, listed in this order; an item once a shop
+  { item = "stock:item/med_recovery" },           # at its own price
+  { item = "stock:item/meat", price = 30 },       # at 30 bits here
+  { item = "my.pack:item/gem", price = 250 },     # price 1-999999; a stock or pack item key
+]
+```
+
+```
+section talk 7
+shop stall
+say "Come again."
+end
+```
+
+- **How it plays.** `shop` opens the game's own buy shop, spoken by the section's Digimon: its greeting, Buy, Sell and
+  Quit, the bits box, the amount box. The keeper's lines are the game's for a shop with no stock keeper (MAPHEAD
+  section 0x4C4; over the list it says "Shop."). The list is the shop's goods in order, each bought as a stock item is: a row
+  is grey, and refused, when its price is more than your bits, when a stack of it holds 99, or when the bag has no free
+  slot and no stack of it to grow. When the shop closes the script goes on after `shop`. Sell sells from the bag as any
+  shop does, at half each item's own price.
+- **Prices.** A good without `price` costs the item's own (`price` in its item.toml, or a stock item's, with any
+  `[override]`). With `price`, it costs that here: the list's price column, the amount box and the purchase all charge
+  it. Only while the Buy list is up are its goods priced as the shop says; anywhere else, Sell in the same shop
+  included, every item is priced as its own, so selling one pays half its own price whatever the shop charges. A map
+  load prices every item as its own; a save state taken with the Buy list up comes back with the shop's prices until
+  you leave the list. A `price` below half the item's own loads with a warning, since buying and selling it back
+  would make bits (`shop[0].goods[1].price: 20 is below half the item's own price (50): selling it back pays 25`);
+  a stock item's own price comes from the disc, so with no disc only a pack item's or an `[override]`'s is checked.
+- **Price above 9999.** The shop prints 4 digits, so a good's `price` over 9999 loads with a warning, as an item's
+  `sold_at` price does.
+- **A pack item that has no value now** (every item slot held) is left off the list, with one line in the log each time
+  the list is drawn (`shop <name> of <screen key>: <item> not listed: <why>`); the rest of the list opens. A listed pack
+  item holds its slot as a `sold_at` row does (Items, "Shops").
+- **Checked at load.** More than 4 shops, a shop with no goods or more than 32, a price outside 1-999999, an unknown
+  item key, two shops with one name, or one item twice in a shop (`shop[0].goods[1].item: 'stock:item/meat' is also
+  goods[0]'s: one item has one price a shop`) refuses the folder. So does `shop` naming no shop of the screen
+  (`unknown shop back (a [[shop]] name of this screen)`) or standing in the arrival (no one is speaking).
+- **Under the hood** `shop <name>` stores the shop's place in the list, plus 1, in pstat 46 (free and not saved), sets
+  the game's trigger 384 (the first of the stock shops' item triggers, which the game checks before it opens a shop)
+  and calls the stock shop routine; after it, both are cleared. dw.content's wrap of the list's fill then lists the
+  goods, writing each good's price into the item table, and puts the items' own prices back whenever the Buy list is
+  not up (docs/GAME.md 17.11). Test builds print the state with `content shop open`.
+
+### Building a screen: tools/mapmaker.py — built in Part 8 Phase C
+
+`tools/mapmaker.py` builds a screen's `screen.map` and `screen.tfs`, and a `map.toml` and `script.txt` to start from,
+out of a layout file: a floor, props, doors, arrivals and the places map Digimon stand. It needs Python 3.11+ with numpy, Pillow and
+OpenCV (`opencv-python`), and no image model.
+
+```
+python tools/mapmaker.py build <layout.toml> <out folder> [--art <png>]   writes the folder's four files
+python tools/mapmaker.py check <layout.toml> [<folder>] [--art <png>]     the same checks, nothing written
+python tools/mapmaker.py guide <layout.toml> <out.png>                    the painter's guide, 768 x 640
+```
+
+- **The art.** Every new screen carries circuit-board traces in its floor, as the port's own maps do. Without `--art`
+  the tool draws the screen itself: flat colours for the floor and each prop's material, sunlight and shadows, and the
+  traces. To paint your own, paint over `guide`'s picture (the same scene, traces included, in the 768 x 640 frame;
+  the game shows its middle 768 x 512) and pass it as `--art`. Painted art must pass the Black Market's gates: ground
+  where the scene has ground (at least 75% overlap) and the traces showing (at least 3% of their pixels read as trace,
+  and 15% standing out over the floor round them). Art that fails is refused with its numbers: `art.png washed out
+  the circuitry (0.6% of the floor's trace pixels read as trace, under 3%): repaint it`. The gates judge the picture
+  as the game will show it, cut to 255 colours.
+- **The geometry is the layout's, never the art's.** Collision comes from the floor and the props; a rock you paint
+  elsewhere moves no wall. Nothing can be walked behind: a cell from which a prop would hide the tamer is wall.
+- **Day and night.** Every build carries three palettes, day and a dusk and a night tinted from it, as the Hidden
+  Glade's file does, so `time_of_day = true` (the skeleton's) gets its dusk and night colours. With `false` the game
+  loads only the day palette.
+- **The traces** are laid at random on the walkable floor from `[circuit]`'s seed. The same layout gives the same
+  traces, and `build` and `guide` print the layout's trace id (`traces 9709e5b152a0a31d, numpy 2.4.4`): numpy's random
+  stream may change between versions, so if your painting was made over another id, paint again over a new guide.
+- **The four files.** `build` writes `screen.map` and `screen.tfs` every time, and `map.toml` and `script.txt` only
+  when the out folder has none, so your edits survive a rebuild.
+  - `map.toml` has an `[[arrival]]` per door and arrival in slot order (arrival n is warp slot n's spawn), an
+    `[[exit]]` stub per door leading to the stock village (set `to` and `arrival`), a `[save]` stub and a comment per
+    spot. If the layout's doors or arrivals change, `build` warns that the kept file's `[[arrival]]`s differ; fix them
+    by hand.
+  - `script.txt` has an empty `section arrival` and an empty `section talk <n>` per spot, to fill in. Talking to a
+    Digimon whose section is missing runs no script and is not safe (docs/GAME.md 3.9), so `build`, and `check` given
+    the folder, warn of a spot whose talk id has no section in the kept file: ``WARN: .../script.txt has no
+    `section talk 5` for its spot``.
+- **Warned:** strip cells off the floor or the frame, or under a prop, which do not lead out (`WARN: door start: strip
+  cells [88, 10] are not walkable floor ...`).
+- **Refused, by name:**
+  - an unknown key, a value of the wrong type, a radius of 0, or x or z outside -4999 to 4999 (the collision grid);
+  - a door or arrival whose spawn, or the partner's spot behind it (200 back), is not walkable floor, or that stands
+    within 2 cells of a strip;
+  - a door none of whose strip cells is walkable floor;
+  - a door whose strip some arrival cannot walk to without crossing another door's strip, where the tamer would warp
+    out first (`door west: its strip is cut off from every arrival`);
+  - a spot off the floor or on an arrival's spawn or partner cell (near an arrival is fine: talking starts nothing by
+    nearness);
+  - spots of more than 4 species (`spot: the spots have 5 species: at most 4 share a screen`, the game's model slots,
+    docs/GAME.md 5.5);
+  - slots that are not 0 to n - 1 once each;
+  - art that fails the gates.
+
+The layout, `layout.toml` (format 1). Units are the world's: 100 is one collision cell, x runs east (right on screen)
+and z north (into the screen). A character stands wholly in view from about z -4000 at the bottom edge to z 1900 at
+the top, about 2400 either side of x 0 at the bottom and 4100 at the top. Cells are `[row, column]`, the tz and tx of
+docs/GAME.md 3.10: a cell's centre is x = (column - 50) * 100 + 50, z = (50 - row) * 100 - 50.
+
+```toml
+format = 1
+name = "Mapmaker test"         # map.toml's name, at most 20 bytes
+camera = "glade"               # the Hidden Glade's camera, the only one (default)
+
+[ground]                       # the floor: the union of these (at least one)
+rects = [[-2400, -4600, 2400, 1200]]        # [x0, z0, x1, z1]
+ellipses = [[0, 1200, 1800, 700]]           # [x, z, radius x, radius z]
+
+[[prop]]                       # any number; kind box, cyl or ell
+kind = "box"
+c = [-1000, -2400]             # its centre, [x, z]
+r = [300, 250]                 # half its size [x, z] (box, ell), a cylinder's radius (cyl = a number)
+y1 = 400                       # its top above the floor; y0 its base (default 0), an ell spans y0 to y1
+material = "metal"             # foliage, stone, metal or wood: its colour
+
+[[door]]                       # at least one: a way out
+slot = 0                       # the warp slot, 0-9; doors and arrivals take slots 0 to n - 1 once each
+name = "start"                 # its arrival's name in map.toml (default door<slot>), a-z, 0-9, _
+strip = [[88, 46], [88, 47], [89, 46], [89, 47]]   # the cells that lead out ([row, column]), two deep at a wall
+spawn = { x = -100, z = -3500, facing = 2048 }     # where you arrive through it; facing 0-4095, 0 faces -z, 2048 +z
+
+[[arrival]]                    # a spawn with no door: a stock screen's exit or a script's warp leads here
+name = "resume"
+slot = 1
+x = 0
+z = -1500
+facing = 0
+
+[[spot]]                       # at most 8: a map-Digimon record, in order (record 0, 1, ...)
+x = 300
+z = 300
+facing = 0
+talk = 5                       # its talk id, 5-12, once per screen: the `section talk <n>` it runs
+digimon = "stock:digimon/koromon"   # a stock Digimon; a pack one stands there by [[character]]
+
+[circuit]
+seed = 1                       # default 1
+density = 14                   # bundles of traces, 4-40 (default 14; the Hidden Glade has 14, the factory 30)
+```
+
+A spot's record stands still and turns to face you; in a `fight` it has 1000 HP, 2000 MP, 200 offense, defense and
+speed, 300 brains, pays 300 bits and uses its first move. `tools/testdata/mapmaker/layout.toml` is a complete layout
+(two doors, an arrival, three props and a spot), and `examples/maps/` a complete pack built from one (its
+`layout.toml` and the folder `build` wrote, then filled in).
+
+## Map scripts — built in Part 8 Phase A; flags, variables and branches in Phase B; items, money, choices and music in Phase C
 
 `maps/<name>/script.txt` is compiled when the pack loads, and a script that does not compile refuses the folder, with
 the line (`content_check check` prints it; `content_check script <folder>` prints the compiled bytes as hex, then a
@@ -1317,9 +1552,60 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `if flag <name>`, `if not flag <name>` | runs what follows while the pack flag is set (or clear) |
 | `if trigger <n>`, `if not trigger <n>` | the same for the game's trigger `n` (0-799) |
 | `if var <name> <op> <n>` | the same while the variable compares true; `<op>` is one of `== != < <= > >=` |
+| `if item <key> <op> <0-99>` | the same while the bag's count of that item compares true (the game counts the first bag slot holding it) |
+| `if money <op> <0-999999>` | the same while the purse compares true |
+| `give item <key> <1-99>`, `take item <key> <1-99>` | puts that many of the item in the bag, or takes them out (a take of more than the bag holds takes all it holds) |
+| `give money <1-999999>`, `take money <1-999999>` | adds bits to the purse (it stops at 999,999), or takes them (it stops at 0) |
+| `choice "<row>" "<row>" ["<row>"]` | a box of 2 or 3 rows (the `say` rules) the player picks from, spoken by the tamer; each row runs its `case`, in order |
+| `case <n>` | starts what row `n` runs (every row has one, `case 1` first, straight after `choice`); a case ends at the next `case` or `endchoice`, and never runs into the next. Triangle runs the last case |
+| `endchoice` | closes the `choice`; a choice counts as one level of the 8 an `if` may nest |
+| `shop <name>` | opens the screen's `[[shop]]` of that name, spoken by the section's Digimon (Shops on pack screens, above); only in a talk section. The script goes on when the shop closes |
+| `music <font 0-33> [variant <0-10>]` | plays music font 1-33 (the numbers of map.toml's `[music] font`), and the next screen loaded plays its own (one whose `[music] font` is 0 keeps this one playing); `variant` is as `[music] variant` (default 0): 0 a day and a night track, 1 one track, 2-10 a forced stock font and track, so the font named does not play. `music 0` stops the music, with no variant |
 | `else` | ends the `if`'s branch and starts the one that runs otherwise (optional, once) |
 | `endif` | closes the `if`; ifs nest at most 8 deep |
 | `end` | closes the section |
+
+**`give item` on a full bag gives nothing** and sets the game's trigger 0, as the game's own scripts do (`if trigger 0`
+reads it right after). `give item` then `set flag` can therefore drop the item for good; for anything that must not be
+lost, use `reward`, which gives all or nothing. A box after a `choice` is the section's own speaker's again.
+
+**`music` reads the screen's tile file again.** The game loads a music font into the buffer that holds the screen's
+`screen.tfs`, and the tiles scrolled into view and the day, dusk and night palettes are taken from that buffer. So
+after the font the statement has the game read `screen.tfs` again (docs/GAME.md 11.1). `music 0` loads nothing and
+reads nothing.
+
+```
+section talk 7
+choice "Buy meat for 100" "Sell meat for 20" "Leave"
+case 1
+if money < 100
+say "Not enough bits."
+else
+give item stock:item/meat 1
+if trigger 0
+say "Your bag is full."
+else
+take money 100
+say "Here is your meat."
+endif
+endif
+case 2
+if item stock:item/meat == 0
+say "You have no meat."
+else
+take item stock:item/meat 1
+give money 20
+say "Thanks for the meat."
+endif
+case 3
+say "Bye!"
+endchoice
+end
+```
+
+The item is given first and the bits taken only when it went in: `if trigger 0` right after the `give` is the full
+bag, so a player with no room keeps the bits. A meat's own price is 50 (the disc's item row) and a shop's Sell pays
+half that, 25; the talk pays 20, no more, so buying a meat anywhere and selling it here makes no bits.
 
 The arrival of a script with a `fight` clears pstat 0xFA before its `end` (a section added in front if the script had no arrival), so a fled or won predefined fight does not leave the screen's next arrival one. A script whose every `fight` is skipped (no one in it stands) is served as if it had no fight.
 
@@ -1327,27 +1613,45 @@ Every section ends with `end`; a section may appear once, and every `if` closes 
 `end`. Errors name the file, line and reason: an unknown item, map key or arrival name, an item named twice in one
 reward, a line over 28 characters, a fourth line, a character with no glyph, a talk section outside 5 to 12, a section
 with no `end`, an `if` with no `endif` (its line), an `else` or `endif` with no `if`, a second `else`, a ninth nested
-`if`, a trigger past 799, a name that breaks the rule below, a number that is not a 32-bit whole number. A `reward`
-ends every path of its branch, so only `else`, `endif` or `end` may follow it. In the game, a `warp` or `reward` naming
-a pack key that has no value at that moment (no free row, an item that cannot be bound) is skipped with a line and the
-rest serves (How a screen plays, above).
+`if`, a trigger past 799, a name that breaks the rule below, a number that is not a 32-bit whole number, an amount
+outside 1-99 or bits outside 1-999999 (0-99 and 0-999999 in an `if`), a choice of 1 or of 4 rows (a box under a speaker
+draws 3), a statement between `choice` and `case 1`, a `case` out of order or past the rows, a missing `case`, a
+`case` or `endchoice` with no `choice` (or inside an `if` still open), a choice with no `endchoice` (its line), a
+choice as the ninth level, a music font past 33 or variant past 10, a variant on `music 0`, and a `shop` in the arrival
+or naming no `[[shop]]` of the screen. A `reward` ends every
+path of its branch, so only `else`, `endif`, `case`, `endchoice` or `end` may follow it. In the game, a `warp`,
+`reward`, `give item` or `take item` naming a pack key that has no value at that moment (no free row, an item that
+cannot be bound) is skipped with a line and the rest serves (How a screen plays, above). An `if item` on such an item
+counts 0: only the branch that holds then is served (`== 0`, `<= n`, and `< n` with n > 0, run the `if` branch; `>= 1`
+and `> n` the `else` branch), and what the other branch holds says nothing.
 
 **Pack flags and variables.** A flag is named per pack, by the rule for a pack variable (Pack variables, below), and
-reads clear until a script sets it. It *is* a pack variable that holds 0 or 1, so it is saved in the content record
-with the save, loaded with it, and cleared by a New Game or by a save that has no record entry; a pack sees only its
-own. One name cannot be both a flag and a variable in one pack: the folder whose script names it second is refused,
-with both places (`"x" is a variable here and a flag at maps/a/script.txt line 2`; an item's `set_var` counts as a
-variable). The game's own triggers stay usable by number, so the shipped screens keep theirs.
+reads clear until a script sets it. It has a bit of its own, not a variable's row. It is saved in the content record
+with the save, by name (`flags = ["<pack> <name> <name> ..."]`, one string per pack; a record holding one is
+`format = 7`, and a card saved by an older port, which kept a set flag as a variable line holding 1, loads with its
+flags), loaded with it, and cleared by a New Game or by a save that has no record entry; a pack sees only its own.
+**Renaming a flag forgets it:** at the load, a name that no loaded script of its pack uses as a flag any more is
+dropped, with a line (`content.save.flag_dropped`). So is renaming what a flag's default name comes from: a chest's
+or a once pickup's screen folder or name, when map.toml names no `flag` (it defaults to `<folder>_<name>`). The flags of a pack that is not installed
+are kept and written again by the next save, and so are those of a pack with a map refused at load that its loaded
+maps do not name (a broken script never loses a player's flags). A save state made with another pack set treats the flag bits as it treats
+the variable rows: content the current packs lack is not restored. One name cannot be both a
+flag and a variable in one pack: the folder whose script names it second is refused, with both places (`"x" is a
+variable here and a flag at maps/a/script.txt line 2`; an item's `set_var` counts as a variable). The game's own
+triggers stay usable by number, so the shipped screens keep theirs.
 
-Room is checked when the pack loads, never in play, so a `set flag` always finds a row and a one-time reward behind a
-flag never pays twice. Rows are taken first come in play, so every pack's items' `set_var` names (its overrides'
-included, at most 32 a pack) are counted first, whichever pack loads first; then each pack's scripts add their own
-names, in load order:
-- more than 32 names in one pack's scripts and items refuses that pack's maps (`<pack>/maps: the pack's scripts and
-  items use 33 flag and variable names: a pack has at most 32, so its maps are refused`);
-- scripts' names that would take the count past 128 refuse the maps of that pack (`<pack>/maps: every pack's items and
-  the scripts loaded before it use 128 flag and variable names, and its scripts' 1 more would make 129: at most 128 in
-  all, so its maps are refused`). An item-only pack loading last still takes its rows before any script's.
+Room is checked when the pack loads, never in play, so a `set flag` always finds its bit, a `set var` its row, and a
+one-time reward behind a flag never pays twice. Flags and variables are counted apart:
+- **Flags:** at most **4,096 in all**, across every pack, in load order. Scripts' flags that would take the count past
+  4,096 refuse the maps of that pack (`<pack>/maps: the scripts loaded before it use 4096 flag names, and its scripts'
+  1 more would make 4097: at most 4096 in all, so its maps are refused`). A pack may have as many of them as fit.
+- **Variables:** rows are taken first come in play, so every pack's items' `set_var` names (its overrides' included,
+  at most 32 a pack) are counted first, whichever pack loads first; then each pack's scripts add their own variable
+  names, in load order. More than 32 in one pack's scripts and items refuses that pack's maps (`<pack>/maps: the
+  pack's scripts and items use 33 variable names: a pack has at most 32, so its maps are refused`); scripts' names
+  that would take the count past 128 refuse the maps of that pack (`<pack>/maps: every pack's items and the scripts
+  loaded before it use 128 variable names, and its scripts' 1 more would make 129: at most 128 in all, so its maps are
+  refused`). An item-only pack loading last still takes its rows before any script's.
 
 A pack whose maps are refused still has its items, and their names still count.
 
@@ -1356,7 +1660,8 @@ table built when the packs load, in load order, then folder, then line order; th
 trigger `0x8000 + i`, which the port answers itself (docs/GAME.md 4.8). The same packs always build the same table, so
 a script compiles to the same bytes every time; more than 32767 entries in all refuses the map that would pass it.
 `content_check script <folder> --packs <packs-dir>` uses the packs' table (the folder's own pack's when it is one of
-their maps). The debug command `content flag <pack> <name>` prints a flag, 1 or 0.
+their maps). The flags' bits are numbered in the same order, so the same packs give each flag the same bit. The debug
+command `content flag <pack> <name>` prints a flag, 1 or 0 (`content var get` and `set` reach a flag's bit too).
 
 The Hidden Glade's `script.txt`, which compiles to the bytes the glade shipped with before it was a folder:
 
@@ -1392,10 +1697,6 @@ the arrival (no one is speaking), and any statement after it (`a service leaves 
 the port's (`content_check service-script <talk>` prints it as hex); its text comes from the player's disc through the
 game's own name codes, so a pack ships none of it. Under the hood the statement stores the talk section's number in
 pstat 45 and jumps to script 252, which dw.content serves (docs/INTERNALS.md 3.5).
-
-## Items and maps — planned
-
-- **Maps (later in part 8):** chests and shops by key in `map.toml`.
 
 ## Tools — built in Part 1
 

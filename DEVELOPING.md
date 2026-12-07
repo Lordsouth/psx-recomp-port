@@ -177,7 +177,8 @@ below fails on anything else there, on a changed hash, or on one missing.
 
 ### Test-only debug verbs (`DW_TEST_HOOKS`)
 
-`-DDW_TEST_HOOKS=ON` compiles in debug verbs that only tests use. Today there are four.
+`-DDW_TEST_HOOKS=ON` compiles in debug verbs that only tests use. Among them (the map verbs are in
+docs/CONTENT.md, Maps):
 `content move test add <key> <name>` adds a fake technique (name and icon only, no battle data) to the Tech
 screen's move list, so its pages 2+ can be driven (`tools/verify_moves.py --mode pages`).
 `content select test <package> <feature> <0|1>` ticks a feature in the selection as the launcher does and saves
@@ -186,10 +187,37 @@ screen's move list, so its pages 2+ can be driven (`tools/verify_moves.py --mode
 `content slot log`; `tools/verify_items.py` give, release, keeper, sell, save_strip, and `tools/verify_item_effects.py`,
 which gives every item it uses this way). `content item icon <key|stock>`
 loads a pack item's icon, or ITEM.TIM's own words, into the VRAM cell pack icons are drawn through
-(`verify_items.py icon`). The option is OFF by default and must stay off in anything shipped: build the debug build with it on
+(`verify_items.py icon`). `content map test-script <key> [<token>...]` serves a loaded pack screen a hand-assembled
+script in place of its script.txt, assembled at each serve from its tokens: a hex run is bytes as written,
+`flag:<name>` the pack flag's call id (u16), `item:<key>` the item's value (u8; a pack item bound then); no tokens
+clears it; a flag the screen's pack does not have, or a hex run that is not whole bytes, is refused and nothing is
+kept. It is how a script op is tried in the game before the compiler emits it (Part 8 Phase C's chests: the task's
+step 0 probe). `content shop open` prints pstat 46 and, with a pack screen's shop open, each good's value, its arena
+price word and the registry's own price for it (`tools/verify_maps.py shop`). The option is OFF by default and must stay off in anything shipped: build the debug build with it on
 (`cmake -S . -B build-debug -DDW_TEST_HOOKS=ON`), never `build-setup` or a release. `tools/verify_setup_package.py`
 fails a package whose `.exe` or `.dll` holds the text of `move test add`, `select test`, `item give <key>` or
 `item icon <key|stock>`, or `dw_move_add_test`.
+
+### The map tool and the example pack
+
+`tools/mapmaker.py` (`build`, `check`, `guide`) makes a pack screen's four files from a layout file; docs/CONTENT.md
+("Building a screen") is its manual. It needs numpy, Pillow and OpenCV, and no image model. Its offline tests are
+`python tools/test_mapmaker.py` (about 50 s), on the made-up fixture `tools/testdata/mapmaker/layout.toml`.
+
+`examples/maps/` is the public example: `layout.toml` and the pack `example.workshop/`, whose `screen.map` and
+`screen.tfs` are mapmaker's own procedural output (no game data) and are committed, so the folder installs as it is.
+Its README says how to play and rebuild it. After a change to mapmaker, `newmap_engine.py` or `newmap_circuit.py`,
+rebuild it with the README's command (it keeps `map.toml` and `script.txt`): `git status` shows whether the pair
+changed, and `content_check check examples/maps` must still print `0 problem(s)`. The cog's `icon.tim` is a synthetic
+16 x 16 icon, the one shape `tools/check_tracked_assets.py` allows in an example pack's item folder, as in the test
+pack's. The setup package command above stages `docs/` but not `examples/`: the example is in the source tree only.
+
+The game modes of Part 8 Phase C are in `tools/verify_maps.py` (its docstring says what each one checks), all on a
+`DW_TEST_HOOKS` build with `--seed` and an absolute `--build`: `chest`, `pickup`, `ops`, `music` and `shop` serve
+`packs/dw.test` screens with a port map's built pair copied in at test time; `mapmaker` builds its fixture at test
+time and walks through it; `example` installs `examples/maps/example.workshop` as committed, with the Hidden Glade,
+the Abandoned Factory and the Black Market on, and plays it through (both doors on the village, the chests, the
+pickup, the keeper's choice and shop, the exit).
 
 ### When a test run dies
 

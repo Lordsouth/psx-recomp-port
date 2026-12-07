@@ -1,0 +1,3 @@
+# dw.test:map/chests's script: the chests and pickups compile into the arrival before its own body.
+section arrival
+end

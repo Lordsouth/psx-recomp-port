@@ -387,10 +387,19 @@ def _run(a):
             g.route("4:cross,20:none")
         check(f.gstate() == 0 and f.i32(IS_SCRIPT_PAUSED) == 1 and screen() == bound(i),
               "worker_confirm: confirm at the %d (slot %d): no fight, play is back in control" % (w["species"], w["slot"]))
-        p = pos(TAMER)
-        f.walk(min(vec, key=lambda d: vec[d][1]), 1)  # south, away: the worker stands 300 north and may walk at us
-        q = pos(TAMER)
-        check(p is not None and q is not None and (p[0], p[2]) != (q[0], q[2]), "worker_confirm: the tamer walks on (%s to %s)" % (p, q))
+        # south, away (the worker stands 300 north and may walk at us), then the two sides: a crate stack or the
+        # wandering worker can block one way; never north, toward him
+        tried = []
+        for d in sorted(vec, key=lambda d: vec[d][1])[:-1]:
+            p = pos(TAMER)
+            f.walk(d, 1)
+            q = pos(TAMER)
+            tried.append("pad %s: %s to %s" % (d, p, q))
+            if p is not None and q is not None and (p[0], p[2]) != (q[0], q[2]):
+                break
+        else:
+            p = q = None
+        check(p is not None, "worker_confirm: the tamer walks on (%s)" % "; ".join(tried))
 
     def lose(i):
         f.g.d.write_bytes(bytes([3]), PARTNER_LIVES)       # a loss costs a life; the last one would end in death

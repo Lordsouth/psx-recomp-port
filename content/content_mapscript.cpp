@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <sstream>
 #include <utility>
 
 namespace {
@@ -18,7 +19,8 @@ constexpr size_t SCRIPT_MAX = 0x4000;  /* MAP_SCRIPT_BUFFER (docs/GAME.md 4.1) *
 constexpr int PSTAT_SCRATCH = 90;      /* free and not saved (docs/GAME.md 4.7): the haul counts there the kinds the bag lacks */
 constexpr int ARRIVAL = 0xFE;
 constexpr int ARRIVAL_OWNER = 0xFF;    /* the narrator */
-constexpr size_t NAME_MAX = 24;        /* CONTENT_VAR_NAME_MAX: a flag is a pack variable */
+constexpr int TAMER_OWNER = 0xFD;      /* a selection's speaker, as stock's (docs/GAME.md 4.5) */
+constexpr size_t NAME_MAX = 24;        /* CONTENT_VAR_NAME_MAX: a flag is named as a pack variable */
 constexpr int STOCK_TRIGGERS = 800;    /* docs/GAME.md 4.8 */
 constexpr size_t NEST_MAX = 8;
 
@@ -94,6 +96,18 @@ Bytes if_not(unsigned cond, unsigned t, unsigned to) {
     Bytes b = {0x19, 0, (uint8_t)cond, 0};
     put16(b, t), put16(b, 0x18), put16(b, to);
     b.push_back(0x19), b.push_back(0);
+    return b;
+}
+
+/* The IF of a statement's test (docs/GAME.md 4.5), its jump 0: the trigger form (`if_not`), the item count
+ * `19 00 24 00 item op u16 18 00 to 19 00` (14 B) or money `19 00 25 00 00 op s32 18 00 to 19 00` (16 B). In every
+ * form the jump's u16 is the last 4 bytes' first 2, so its offset is the form's own (8, 10, 12): size - 4. */
+Bytes if_test(unsigned test, unsigned cond_or_op, unsigned id, int32_t value) {
+    if (test == 0) return if_not(cond_or_op, id, 0);
+    Bytes b = {0x19, 0, (uint8_t)test, 0};
+    if (test == 0x24) b.push_back((uint8_t)id), b.push_back((uint8_t)cond_or_op), put16(b, (unsigned)value);
+    else b.push_back(0), b.push_back((uint8_t)cond_or_op), put32(b, value);
+    for (int v : {0x18, 0x00, 0x00, 0x00, 0x19, 0x00}) b.push_back((uint8_t)v);
     return b;
 }
 
@@ -245,23 +259,71 @@ bool whole(const std::string& s, int32_t* v) {
 }
 
 struct Stmt {
-    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF, FIGHT, SERVICE } kind;
+    enum Kind { SAY, BATTLE, REWARD, WARP, END, TRIGGER, IF, ELSE, ENDIF, FIGHT, SERVICE, GIVE, CHOICE, CASE, ENDCHOICE, MUSIC, SHOP } kind;
     int line;
-    std::vector<Bytes> rows;                    /* SAY */
+    std::vector<Bytes> rows;                    /* SAY, CHOICE */
     std::vector<int> team;                      /* FIGHT: the characters' talk script ids */
     unsigned trigger = 0;                       /* REWARD */
     std::vector<std::pair<int, int>> items;
-    int bits = 0;
+    int bits = 0;                               /* REWARD; GIVE: the amount or bits; IF item, money: the operand;
+                                                   MUSIC: the variant */
     bool money = false, speaker = false;        /* REWARD: the haul form (with money); the owner is the section's */
     Refusals own;                               /* REWARD: `text full|stack|purse` */
     std::vector<std::vector<Bytes>> pages;
     int row = 0, exit = 0;                      /* WARP */
-    unsigned op = 0, id = 0;                    /* TRIGGER: 1C or 1D and the id; IF: the cond (0 set, 1 clear), id */
-    int ref = -1, place = -1;                   /* IF, ELSE: the label jumped to; ELSE, ENDIF: the label placed */
+    unsigned op = 0, id = 0;                    /* TRIGGER: 1C or 1D and the id; IF: the cond (0 set, 1 clear) or the
+                                                   game's compare op, the trigger or item; GIVE: 28-2B, the item;
+                                                   CASE: its number; MUSIC: the font (0xFF: resetBGM); SHOP: the
+                                                   shop's index */
+    unsigned test = 0;                          /* IF: 0 a trigger, 0x24 an item count, 0x25 money */
+    int ref = -1, place = -1;                   /* IF, ELSE, CASE, ENDCHOICE: the label jumped to (CHOICE: the first
+                                                   case's, one a row); ELSE, ENDIF, CASE, ENDCHOICE: the label placed */
     bool skip = false;                          /* names a key with no value now (MAP_KEY_UNBOUND): emits nothing */
 };
-struct Section { int id; int line; std::vector<Stmt> body; bool closed = false; };
-struct Block { int line; int no, end; bool has_else; };  /* an open `if`: its labels, past its branch and its end */
+/* `music <font 0-33> [variant <0-10>]` into *st: the font (0 stops the music: 0xFF, resetBGM) and the variant,
+ * pstat 0xF5 (docs/GAME.md 11.1). Empty string on success, else why not. */
+std::string music(const std::vector<Tok>& t, Stmt* st) {
+    const char* usage = "expected `music <font 0-33> [variant <0-10>]`";
+    long long font = 0, variant = 0;
+    if ((t.size() != 2 && t.size() != 4) || t[1].quoted || (t.size() == 4 && (t[2].s != "variant" || t[3].quoted)) ||
+        !number(t[1].s, 0, 99999, &font))
+        return usage;
+    if (font > 33) return "a music font is 0 to 33 (0 stops the music)";
+    if (t.size() == 4) {
+        if (!font) return "`music 0` stops the music: it takes no variant";
+        if (!number(t[3].s, 0, 99999, &variant)) return usage;
+        if (variant > 10) return "a music variant is 0 to 10";
+    }
+    st->kind = Stmt::MUSIC, st->id = font ? (unsigned)font : 0xFF, st->bits = (int)variant;
+    return "";
+}
+
+/* `shop <name>` in section `section` into *st: the index of the screen's [[shop]] of that name. Empty string on
+ * success, else why not. */
+std::string shop(const std::vector<Tok>& t, const std::vector<MapShop>* shops, int section, Stmt* st) {
+    if (t.size() != 2 || t[1].quoted) return "expected `shop <name>`";
+    if (section == ARRIVAL) return "`shop` needs a talk section: the arrival has no one to speak";
+    for (size_t i = 0; shops && i < shops->size(); ++i)
+        if ((*shops)[i].name == t[1].s) return st->kind = Stmt::SHOP, st->id = (unsigned)i, "";
+    return "unknown shop " + t[1].s + " (a [[shop]] name of this screen)";
+}
+
+struct Section {
+    int id; int line; std::vector<Stmt> body; bool closed = false;
+    Bytes head;                     /* before the body: the spawns */
+    std::vector<size_t> head_jumps; /* where head holds a u16 jump target counted from the head's start */
+};
+/* An open `if`: its labels, past its branch and its end; fold 1 or 0: an `if item` on an item with no value now, its
+ * true or false branch the one emitted. An open `choice`: its first case's label (one a row), its end, the rows and the
+ * next case's number. */
+struct Block {
+    int line; int no, end; bool has_else;
+    int fold = -1;
+    bool choice = false;
+    int rows = 0, next = 1;
+};
+const char* const OPS[] = {"==", "!=", "<", "<=", ">", ">="};  /* Cmp's order */
+const uint8_t GAME_OP[] = {0, 1, 5, 3, 4, 2};                  /* scriptCompareValue's codes, in Cmp's order */
 
 /* "<file>:<line>: " as errors name a line ("line <n>: " for an empty file name) */
 std::string at_line(const std::string& file, int line) {
@@ -270,7 +332,8 @@ std::string at_line(const std::string& file, int line) {
 
 std::string section_name(int id) { return id == ARRIVAL ? "arrival" : std::to_string(id); }
 
-bool run(const std::string& text, const std::string& file, const MapKeyResolver& keys, MapScriptOut* out, Fail* f) {
+bool run(const std::string& text, const std::string& file, const MapKeyResolver& keys, const MapSpawns& spawns,
+         MapScriptOut* out, Fail* f) {
     std::vector<Section> sections;
     std::vector<Block> blocks;  /* the open ifs of the section being read */
     struct Pending { int line = 0; Refusals r; std::vector<std::vector<Bytes>> paid; bool free = false; } pend;  /* `text` lines waiting for their reward */
@@ -287,6 +350,20 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             return fail("no call id for " + std::string(use.kind == CallKind::Flag ? "flag " : "variable ") + use.var +
                         ": the script is compiled without its pack's call table");
         return *id = (unsigned)v, true;
+    };
+    /* the innermost open block's refusal at an `end` or the file's end */
+    const auto unclosed = [&]() {
+        const Block& b = blocks.back();
+        return *f = {b.choice ? "this `choice` has no `endchoice`" : "this `if` has no `endif`", b.line}, false;
+    };
+    /* `k` closes or continues the innermost block, which must be a choice (or an if): else false with why not */
+    const auto top_is = [&](bool choice, const std::string& k) {
+        if (!blocks.empty() && blocks.back().choice == choice) return true;
+        if (std::none_of(blocks.begin(), blocks.end(), [&](const Block& b) { return b.choice == choice; }))
+            return fail("`" + k + "` has no `" + (choice ? "choice" : "if") + "`");
+        const Block& b = blocks.back();
+        return fail(std::string("the `") + (b.choice ? "choice" : "if") + "` at line " + std::to_string(b.line) +
+                    " has no `" + (b.choice ? "endchoice" : "endif") + "` before this `" + k + "`");
     };
     const auto trigger_no = [&](const std::string& s, const char* usage, unsigned* id) {
         long long v = 0;
@@ -327,13 +404,25 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
         if (sections.empty() || sections.back().closed) return fail("`" + k + "` is outside a section (open one with `section`)");
         Section& sec = sections.back();
         Stmt st{Stmt::END, n};
+        /* In the branch of a folded `if item` that is not emitted, every statement is still checked (and its flags
+         * named, so call ids stay as at load) but compiles to nothing and says nothing (out->skipped kept as it was). */
+        const bool was_dead = std::any_of(blocks.begin(), blocks.end(),
+                                          [](const Block& b) { return b.fold >= 0 && (b.fold == 1) == b.has_else; });
+        const size_t warned = out->skipped.size();
+        const auto keep = [&](Stmt s) {
+            if (was_dead) s.skip = true, out->skipped.resize(warned);
+            sec.body.push_back(std::move(s));
+        };
+        if (!blocks.empty() && blocks.back().choice && blocks.back().next == 1 && k != "case")
+            return fail("after `choice` comes `case 1`");
         const Stmt::Kind last = sec.body.empty() ? Stmt::END : sec.body.back().kind;
-        if ((last == Stmt::REWARD || last == Stmt::SERVICE) && k != "end" && k != "else" && k != "endif")
+        if ((last == Stmt::REWARD || last == Stmt::SERVICE) && k != "end" && k != "else" && k != "endif" && k != "case" &&
+            k != "endchoice")
             return fail("`" + k + "` can never run: " +
                         (last == Stmt::REWARD ? "every path of a reward ends the script" : "a `service` leaves the script"));
         if (k == "end") {
             if (t.size() != 1) return fail("`end` takes nothing");
-            if (!blocks.empty()) return *f = {"this `if` has no `endif`", blocks.back().line}, false;
+            if (!blocks.empty()) return unclosed();
             if (pend.line) return *f = {"`text` lines are for the `reward` after them: there is none", pend.line}, false;
             sec.closed = true;
         } else if (k == "battle") {
@@ -447,7 +536,7 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             const auto paid = pend.paid;
             pend = {};
             if (st.skip) {  /* no paid boxes: item_name is never asked for a value it was not given */
-                sec.body.push_back(st);
+                keep(st);
                 continue;
             }
             std::vector<std::string> lines;
@@ -494,16 +583,35 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             const bool neg = t.size() > 1 && t[1].s == "not";
             const size_t i = neg ? 2 : 1;
             const std::string what = t.size() > i ? t[i].s : "";
-            const char* usage = "expected `if [not] flag <name>`, `if [not] trigger <0-799>` or `if var <name> <op> <whole number>`";
+            const char* usage = "expected `if [not] flag <name>`, `if [not] trigger <0-799>`, `if var <name> <op> <whole number>`, "
+                                "`if item <key> <op> <0-99>` or `if money <op> <0-999999>`";
             st.op = neg;
-            if (what == "trigger") {
+            int fold = -1;
+            if ((what == "item" || what == "money") && !neg) {
+                const bool item = what == "item";
+                const size_t o = item ? 3 : 2;  /* the op's token */
+                const char* u = item ? "expected `if item <key> <op> <0-99>`, <op> one of == != < <= > >="
+                                     : "expected `if money <op> <0-999999>`, <op> one of == != < <= > >=";
+                const auto op = t.size() == o + 2 ? std::find(std::begin(OPS), std::end(OPS), t[o].s) : std::end(OPS);
+                if (op == std::end(OPS) || (item && t[2].quoted) || !number(t[o + 1].s, 0, item ? 99 : 999999, &v))
+                    return fail(u);
+                const size_t c = (size_t)(op - std::begin(OPS));
+                st.test = item ? 0x24 : 0x25, st.op = GAME_OP[c], st.bits = (int)v;
+                if (item) {
+                    const int id = keys.item(t[2].s);
+                    if (id == MAP_KEY_UNBOUND) {  /* nothing can hold it: the count is 0, and only the branch that holds is emitted */
+                        const bool holds[] = {0 == v, 0 != v, 0 < v, 0 <= v, 0 > v, 0 >= v};
+                        fold = holds[c] ? 1 : 0;
+                    } else if (id < 0 || id > 255) return fail("unknown item key " + t[2].s);
+                    st.id = (unsigned)id;
+                }
+            } else if (what == "trigger") {
                 if (t.size() != i + 2) return fail(usage);
                 if (!trigger_no(t[i + 1].s, "expected `if [not] trigger <0-799>`", &st.id)) return false;
             } else if (what == "flag") {
                 if (t.size() != i + 2) return fail(usage);
                 if (!call_id({CallKind::Flag, t[i + 1].s}, &st.id)) return false;
             } else if (what == "var" && !neg) {
-                static const char* const OPS[] = {"==", "!=", "<", "<=", ">", ">="};  /* Cmp's order */
                 CallUse use{CallKind::VarTest, t.size() > 2 ? t[2].s : ""};
                 const auto op = t.size() == 5 ? std::find(std::begin(OPS), std::end(OPS), t[3].s) : std::end(OPS);
                 if (op == std::end(OPS) || !whole(t[4].s, &use.value))
@@ -514,12 +622,15 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                 return fail(usage);
             if (blocks.size() == NEST_MAX) return fail("ifs nest at most " + std::to_string(NEST_MAX) + " deep");
             blocks.push_back({n, labels, labels + 1, false});
+            blocks.back().fold = fold;
             labels += 2;
             st.ref = blocks.back().no;
+            st.skip = fold >= 0;
         } else if (k == "else" || k == "endif") {
             if (t.size() != 1) return fail("`" + k + "` takes nothing");
-            if (blocks.empty()) return fail("`" + k + "` has no `if`");
+            if (!top_is(false, k)) return false;
             Block& b = blocks.back();
+            st.skip = b.fold >= 0;  /* a folded if's branches are emitted bare */
             if (k == "else") {
                 if (b.has_else) return fail("the `if` at line " + std::to_string(b.line) + " already has an `else`");
                 b.has_else = true;
@@ -528,10 +639,66 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                 st.kind = Stmt::ENDIF, st.place = b.has_else ? b.end : b.no;
                 blocks.pop_back();
             }
+        } else if (k == "give" || k == "take") {
+            st.kind = Stmt::GIVE;
+            const bool give = k == "give";
+            const std::string what = t.size() > 1 ? t[1].s : "";
+            const std::string usage = "expected `" + k + " item <key> <1-99>` or `" + k + " money <1-999999>`";
+            if (what == "item") {
+                if (t.size() != 4 || t[2].quoted) return fail(usage);
+                const int id = keys.item(t[2].s);
+                if (id != MAP_KEY_UNBOUND && (id < 0 || id > 255)) return fail("unknown item key " + t[2].s);
+                if (!number(t[3].s, 1, 99, &v)) return fail("an amount is 1 to 99 (the stack limit)");
+                st.op = give ? 0x28 : 0x29, st.id = (unsigned)id, st.bits = (int)v;
+                st.skip = id == MAP_KEY_UNBOUND;
+                if (st.skip)
+                    out->skipped.push_back(at_line(file, n) + k + " item " + t[2].s + ": it cannot be bound now, so this " +
+                                           (give ? "gives" : "takes") + " nothing");
+            } else if (what == "money") {
+                if (t.size() != 3) return fail(usage);
+                if (!number(t[2].s, 1, 999999, &v)) return fail("money is 1 to 999999 bits");
+                st.op = give ? 0x2A : 0x2B, st.bits = (int)v;
+            } else return fail(usage);
+        } else if (k == "choice") {
+            st.kind = Stmt::CHOICE;
+            if (t.size() < 3 || t.size() > 4)
+                return fail("a choice has 2 or 3 rows (this one has " + std::to_string(t.size() - 1) + ")");
+            for (size_t i = 1; i < t.size(); ++i) {
+                if (!t[i].quoted) return fail("a row is written in double quotes");
+                Bytes row;
+                const std::string w = row_bytes(t[i].s, &row);
+                if (!w.empty()) return fail(w);
+                st.rows.push_back(row);
+            }
+            if (blocks.size() == NEST_MAX) return fail("a choice counts as an if: ifs nest at most " + std::to_string(NEST_MAX) + " deep");
+            const int rows = (int)st.rows.size();
+            blocks.push_back({n, labels, labels + rows, false});
+            blocks.back().choice = true, blocks.back().rows = rows;
+            labels += rows + 1;
+            st.ref = blocks.back().no;
+        } else if (k == "case" || k == "endchoice") {
+            const bool c = k == "case";
+            if (c ? t.size() != 2 || !number(t[1].s, 1, 99999, &v) : t.size() != 1)
+                return fail(c ? "expected `case <n>`" : "`endchoice` takes nothing");
+            if (!top_is(true, k)) return false;
+            Block& b = blocks.back();
+            const std::string at = "the choice at line " + std::to_string(b.line) + " has " + std::to_string(b.rows) + " rows: ";
+            if (c && v > b.rows) return fail(at + "there is no `case " + t[1].s + "`");
+            if (c && v != b.next) return fail("`case " + t[1].s + "` is out of order: the next is `case " + std::to_string(b.next) + "`");
+            if (!c && b.next <= b.rows) return fail(at + "`case " + std::to_string(b.next) + "` is missing");
+            st.ref = b.end;
+            if (c) st.kind = Stmt::CASE, st.id = (unsigned)v, st.place = b.no + (int)v - 1, ++b.next;
+            else st.kind = Stmt::ENDCHOICE, st.place = b.end, blocks.pop_back();
+        } else if (k == "music") {
+            const std::string w = music(t, &st);
+            if (!w.empty()) return fail(w);
+        } else if (k == "shop") {
+            const std::string w = shop(t, spawns.shops, sec.id, &st);
+            if (!w.empty()) return fail(w);
         } else return fail("unknown statement `" + k + "`");
-        sec.body.push_back(st);
+        keep(st);
     }
-    if (!blocks.empty()) return *f = {"this `if` has no `endif`", blocks.back().line}, false;
+    if (!blocks.empty()) return unclosed();
     if (!sections.empty() && !sections.back().closed)
         return *f = {"section " + section_name(sections.back().id) + " has no end", sections.back().line}, false;
 
@@ -545,6 +712,72 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     if (any_fight && std::none_of(sections.begin(), sections.end(), [](const Section& x) { return x.id == ARRIVAL; }))
         sections.insert(sections.begin(), Section{ARRIVAL, 0, {Stmt{Stmt::END, 0}}, true});
 
+    /* map.toml's chests: SPAWN_CHEST (75 item x y z rot trigger, docs/GAME.md 4.6) at the start of the arrival, as
+     * every stock chest is. spawnChest reads the flag: set, the chest stands open and its item is never given, so an
+     * opened chest holds stock item 0 and its pack item is not bound for it. */
+    Bytes spawn;
+    for (size_t i = 0; spawns.chests && i < spawns.chests->size(); ++i) {
+        const MapChest& c = (*spawns.chests)[i];
+        const std::string at = "map.toml: chest " + c.name + ": ";
+        CallUse use{CallKind::Flag, c.flag};
+        use.field = "chest[" + std::to_string(i) + "].flag";
+        const int id = keys.call ? keys.call(use) : -1;
+        if (id < CALL_BAND || id >= CALL_BAND + (int)CALL_MAX)
+            return *f = {at + "no call id for flag " + c.flag + ": the script is compiled without its pack's call table", 0}, false;
+        const int item = keys.flag_set && keys.flag_set(c.flag) ? 0 : keys.item(c.item);
+        if (item == MAP_KEY_UNBOUND) {
+            out->skipped.push_back(at + c.item + " has no value now, so this chest is not placed");
+            continue;
+        }
+        if (item < 0 || item > 254) return *f = {at + "unknown item key " + c.item, 0}, false;
+        spawn.push_back(0x75), spawn.push_back((uint8_t)item);
+        for (int v : {c.x, 0, c.z, c.facing, id}) put16(spawn, (unsigned)v & 0xFFFF);
+    }
+    /* map.toml's pickups: SPAWN_ITEM (74 item cx cy, cells, docs/GAME.md 4.6) after the chests. Stock keeps no flag for
+     * one (it comes back at every load); a once pickup is placed under an IF on its pack flag, which dw.content's
+     * pickupItem wrap sets when it is taken, and while the flag is set it compiles to nothing (its item is never
+     * bound). chance < 100: stock's gate, STORE_RANDOM into the scratch pstat and IF pstat <= chance - 1. */
+    std::vector<size_t> jumps;
+    for (size_t i = 0; spawns.pickups && i < spawns.pickups->size(); ++i) {
+        const MapPickup& p = (*spawns.pickups)[i];
+        const std::string at = "map.toml: pickup " + p.name + ": ";
+        int id = 0;
+        if (p.once) {
+            CallUse use{CallKind::Flag, p.flag};
+            use.field = "pickup[" + std::to_string(i) + "].flag";
+            id = keys.call ? keys.call(use) : -1;
+            if (id < CALL_BAND || id >= CALL_BAND + (int)CALL_MAX)
+                return *f = {at + "no call id for flag " + p.flag + ": the script is compiled without its pack's call table", 0}, false;
+            if (keys.flag_set && keys.flag_set(p.flag)) continue;
+        }
+        const int item = keys.item(p.item);
+        if (item == MAP_KEY_UNBOUND) {
+            out->skipped.push_back(at + p.item + " has no value now, so this pickup is not placed");
+            continue;
+        }
+        if (item < 0 || item > 254) return *f = {at + "unknown item key " + p.item, 0}, false;
+        size_t to = 0;  /* the IF's jump past the op, fixed below */
+        if (p.once) {
+            to = spawn.size() + IF_TO;
+            cat(spawn, if_not(1, (unsigned)id, 0));
+        } else if (p.chance < 100) {
+            for (int v : {0x24, 0x00, PSTAT_SCRATCH, 99}) spawn.push_back((uint8_t)v);
+            to = spawn.size() + IF_TO;
+            for (int v : {0x19, 0x00, 0x08 | 3, 0x00, PSTAT_SCRATCH, p.chance - 1, 0x18, 0x00, 0, 0, 0x19, 0x00})
+                spawn.push_back((uint8_t)v);  /* the pstat test: 0x08, low bits 3 for <= (4.5) */
+        }
+        const auto [cx, cy] = content_pickup_cell(p.x, p.z);
+        spawn.push_back(0x74), spawn.push_back((uint8_t)item), put16(spawn, (unsigned)cx), put16(spawn, (unsigned)cy);
+        if (to) spawn[to] = (uint8_t)spawn.size(), spawn[to + 1] = (uint8_t)(spawn.size() >> 8), jumps.push_back(to);
+    }
+    if (!spawn.empty()) {
+        auto arrival = std::find_if(sections.begin(), sections.end(), [](const Section& x) { return x.id == ARRIVAL; });
+        if (arrival == sections.end())
+            arrival = sections.insert(sections.begin(), Section{ARRIVAL, 0, {Stmt{Stmt::END, 0}}, true});
+        arrival->head = std::move(spawn);
+        arrival->head_jumps = std::move(jumps);
+    }
+
     /* the table: u16 first-body offset, {section, offset} pairs, 0xFFFF; then the bodies in order */
     Bytes b;
     const size_t table = 2 + 4 * sections.size() + 2;
@@ -555,6 +788,12 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     std::vector<std::pair<size_t, int>> fix;  /* (where in bodies, label) */
     for (const Section& s : sections) {
         starts.push_back(table + bodies.size());
+        const size_t head_at = table + bodies.size();
+        cat(bodies, s.head);
+        for (size_t j : s.head_jumps) {
+            const size_t w = head_at - table + j, v = head_at + (bodies[w] | bodies[w + 1] << 8);
+            bodies[w] = (uint8_t)v, bodies[w + 1] = (uint8_t)(v >> 8);
+        }
         /* After a predefined fight a win comes back here with pstat 0xFA still 1 (docs/GAME.md 6.1): in a section
          * with a `fight`, `end`, `reward` and `warp` clear it first, as the factory's talks do. */
         const bool fa = s.id == ARRIVAL ? any_fight : fighting(s);
@@ -597,9 +836,50 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
                     }
                     break;
                 case Stmt::TRIGGER: bodies.push_back((uint8_t)st.op), bodies.push_back(0), put16(bodies, st.id); break;
-                case Stmt::IF:
-                    fix.push_back({bodies.size() + IF_TO, st.ref});
-                    cat(bodies, if_not(st.op, st.id, 0));
+                case Stmt::IF: {
+                    const Bytes x = if_test(st.test, st.op, st.id, st.bits);
+                    fix.push_back({bodies.size() + x.size() - 4, st.ref});  /* the form's own jump offset (if_test) */
+                    cat(bodies, x);
+                    break;
+                }
+                case Stmt::GIVE:  /* 28/29 00 item n; 2A/2B 00 s32 (docs/GAME.md 4.6) */
+                    bodies.push_back((uint8_t)st.op), bodies.push_back(0);
+                    if (st.op < 0x2A) bodies.push_back((uint8_t)st.id), bodies.push_back((uint8_t)st.bits);
+                    else put32(bodies, st.bits);
+                    break;
+                case Stmt::CHOICE:  /* the tamer speaks it; SET_SELECTION, a row a case; Triangle lands after 12 00 */
+                    for (int v : {0x1B, TAMER_OWNER, 0x10, (int)st.rows.size()}) bodies.push_back((uint8_t)v);
+                    for (size_t i = 0; i < st.rows.size(); ++i) fix.push_back({bodies.size(), st.ref + (int)i}), put16(bodies, 0);
+                    bodies.push_back(0x1A), bodies.push_back(0);
+                    for (size_t i = 0; i < st.rows.size(); ++i) {
+                        if (i) bodies.push_back(0x0D), bodies.push_back(0);
+                        cat(bodies, st.rows[i]);
+                    }
+                    for (int v : {0x0D, 0x00, 0x00, 0x00, 0x12, 0x00, 0x16, 0x00}) bodies.push_back((uint8_t)v);
+                    fix.push_back({bodies.size(), st.ref + (int)st.rows.size() - 1}), put16(bodies, 0);  /* cancel: the last case */
+                    break;
+                case Stmt::MUSIC:  /* the font load overwrites the resident TFS: 64 24 (readMapTFS) reads it again,
+                                    * or tiles scrolled in and the time-of-day palettes come from the font (docs/GAME.md 11.1) */
+                    if (st.id == 0xFF) {
+                        bodies.push_back(0x5D), bodies.push_back(0xFF);
+                        break;
+                    }
+                    for (int v : {0x1E, 0x00, 0xF5, st.bits, 0x5D, (int)st.id, 0x64, 0x24}) bodies.push_back((uint8_t)v);
+                    break;
+                case Stmt::SHOP:  /* the owner, SHOP_PSTAT, the `found` gate, the buy shop (trigger 3 clear) with the
+                                   * section as its keeper, CALL_ROUTINE 8; after it closes both are cleared again */
+                    for (int v : {0x1B, s.id, 0x1E, 0x00, SHOP_PSTAT, (int)st.id + 1, 0x1C, 0x00, SHOP_FOUND & 0xFF,
+                                  SHOP_FOUND >> 8, 0x1D, 0x00, 0x03, 0x00, 0x1E, 0x00, 0xFE, s.id, 0x64, 0x08, 0x1D, 0x00,
+                                  SHOP_FOUND & 0xFF, SHOP_FOUND >> 8, 0x1E, 0x00, SHOP_PSTAT, 0x00})
+                        bodies.push_back((uint8_t)v);
+                    break;
+                case Stmt::CASE:
+                case Stmt::ENDCHOICE:  /* the case before ends with a jump past endchoice: nothing falls through */
+                    if (st.kind == Stmt::ENDCHOICE || st.id > 1) {
+                        bodies.push_back(0x16), bodies.push_back(0);
+                        fix.push_back({bodies.size(), st.ref}), put16(bodies, 0);
+                    }
+                    label[(size_t)st.place] = table + bodies.size();
                     break;
                 case Stmt::ELSE:  /* the branch before jumps past the end; the `else` branch starts here */
                     bodies.push_back(0x16), bodies.push_back(0);  /* JUMP_TO */
@@ -636,15 +916,56 @@ int content_call_find(const std::vector<CallEntry>& table, int pack, const CallU
 int content_call_intern(std::vector<CallEntry>* table, int pack, const CallUse& u) {
     const int id = content_call_find(*table, pack, u);
     if (id >= 0 || table->size() >= CALL_MAX) return id;
-    table->push_back({pack, u.kind, u.var, u.cmp, u.value});
+    int bit = -1;  /* a flag: the next bit, so bits follow the table's order */
+    if (u.kind == CallKind::Flag)
+        bit = (int)std::count_if(table->begin(), table->end(), [](const CallEntry& e) { return e.kind == CallKind::Flag; });
+    table->push_back({pack, u.kind, u.var, u.cmp, u.value, bit});
     return CALL_BAND + (int)table->size() - 1;
 }
 
+RecordFlags content_record_flags(const std::vector<CallEntry>& table, const std::vector<std::string>& pack_ids,
+                                 const std::vector<std::string>& partial, const std::vector<std::string>& flags,
+                                 const std::vector<std::string>& vars) {
+    RecordFlags r;
+    const auto bit = [&](int pack, const std::string& name) {
+        const int id = content_call_find(table, pack, {CallKind::Flag, name});
+        return id < 0 ? -1 : table[(size_t)(id - CALL_BAND)].bit;
+    };
+    const auto pack_of = [&](const std::string& id) {
+        const auto it = std::find(pack_ids.begin(), pack_ids.end(), id);
+        return it == pack_ids.end() ? 0 : (int)(it - pack_ids.begin()) + 1;
+    };
+    for (const std::string& s : flags) {
+        std::istringstream in(s);
+        std::string pack, name;
+        in >> pack;
+        const int p = pack_of(pack);
+        if (!p) {
+            r.unloaded.push_back(s);
+            continue;
+        }
+        const bool part = std::find(partial.begin(), partial.end(), pack) != partial.end();
+        while (in >> name)
+            if (const int b = bit(p, name); b >= 0) r.set.push_back(b);
+            else (part ? r.kept : r.dropped).push_back(pack + " " + name);
+    }
+    for (const std::string& v : vars) {
+        std::istringstream in(v);
+        std::string pack, name;
+        long long value = 0;
+        const int p = (in >> pack >> name >> value) ? pack_of(pack) : 0;
+        const int b = p ? bit(p, name) : -1;
+        if (b < 0) r.vars.push_back(v);
+        else if (value) r.set.push_back(b);
+    }
+    return r;
+}
+
 bool content_mapscript_compile(const std::string& text, const std::string& file, const MapKeyResolver& keys,
-                               MapScriptOut* out, std::string* err) {
+                               MapScriptOut* out, std::string* err, const MapSpawns& spawns) {
     *out = {};
     Fail f{"", 0};
-    if (run(text, file, keys, out, &f)) return true;
+    if (run(text, file, keys, spawns, out, &f)) return true;
     *out = {};
     if (f.line == 0) *err = (file.empty() ? "" : file + ": ") + f.why;
     else *err = at_line(file, f.line) + f.why;

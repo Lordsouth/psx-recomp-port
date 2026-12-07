@@ -235,6 +235,8 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
     out->files = files;
     for (uint32_t i = 0; i < N_ITEMS; ++i)  /* the use gates (StockCatalog::item_gates): inside the size checked above */
         out->item_gates.push_back((uint8_t)exe[ITEM_PARA + i * ITEM_STRIDE + 0x1C - EXE_BASE]);
+    for (uint32_t i = 0; i < N_ITEMS; ++i)  /* the prices (StockCatalog::item_prices), likewise */
+        out->item_prices.push_back((int32_t)u32(exe, ITEM_PARA + i * ITEM_STRIDE + 0x14 - EXE_BASE));
     for (const std::string& f : maps) {  /* the entrance guard's hashes: a file's bytes as readFile delivers them */
         const auto m = files.find(f + ".MAP");
         std::string b;

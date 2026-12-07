@@ -1147,6 +1147,7 @@ int ov_map_loaded(struct CPUState*) {
     if (g_slots_ready)
         for (const std::string& l : slot_sweep(g_slots)) plan_log(l);
     content_items_map_loaded();
+    content_shops_restore(true);  /* after the sweep: every item priced as its own (content_items.h) */
     return 0;
 }
 
@@ -1275,6 +1276,14 @@ void slot_queue_run() {
             std::string k, name;
             in >> k >> name;
             out += key + content_map_unbind_character_test(k, name) + "\n";
+            continue;
+        }
+        if (!key.compare(0, 16, "map test-script ")) {  /* "map test-script <key> [<token>...]" (test builds) */
+            std::istringstream in(key.substr(16));
+            std::string k, tokens;
+            in >> k;
+            std::getline(in >> std::ws, tokens);
+            out += "map test-script " + k + content_map_test_script(k, tokens) + "\n";
             continue;
         }
         if (!key.compare(0, 9, "map bind ")) {  /* the `content map bind` verb (test builds) */
@@ -1446,6 +1455,7 @@ void content_vblank() {
         psx_mod_counter_add("content.map.stale_fa_cleared", 1);
     }
     content_service_vblank();  /* the market's evolution service: requests 1, 2 and 4 (content_services.h) */
+    content_shops_restore();   /* no pack shop's Buy pane up: its goods' prices their own again (content_items.h) */
     content_starter_vblank();
     content_egg_vblank();
     /* cheats.txt's "Shrink your own collision box" writes the old copy's DIGIMON_DATA[0].radius, which nothing reads
@@ -1475,6 +1485,8 @@ void content_savestate() {
     g_wait_heap = false;
     g_radius_seen = psx_mod_read_half(STOCK_RADIUS0);  /* the restored old copy's word is the baseline for the cheat */
     if (!std::memcmp(h, g_hash, 32)) {
+        content_saves_flag_rows();  /* a Phase B state's flag rows to their bits: this pack set's only */
+        content_shops_restore();    /* unless the state has a pack shop's Buy pane up (it keeps the shop's prices) */
         house_guide_place();  /* the restored room's guide (the mapping is host state) */
         return;
     }
@@ -1705,11 +1717,13 @@ int content_command(const char* args, char* reply, int cap) {
             std::snprintf(reply, (size_t)cap, "%s", var_command(in).c_str());
             return 0;
         }
-        if (verb == "flag") {  /* `flag <pack> <name>`: the pack flag, 1 or 0 (a missing row reads 0; content_flags.h) */
+        if (verb == "flag") {  /* `flag <pack> <name>`: the pack flag's bit, 1 or 0 (0 for a name no script flags) */
             std::string pack, name;
             in >> pack >> name;
-            int32_t v = 0;
-            content_var_get(pack, name, &v);
+            int p = 0;
+            for (size_t i = 0; i < g_reg.packs.size(); ++i)
+                if (g_reg.packs[i].id == pack) p = (int)i + 1;
+            const bool v = content_flag_get(content_flag_bit(p, name));
             std::snprintf(reply, (size_t)cap, "%s", name.empty() ? "usage: flag <pack> <name>\n" : v ? "1\n" : "0\n");
             return 0;
         }
@@ -1764,6 +1778,12 @@ int content_command(const char* args, char* reply, int cap) {
             std::getline(in >> std::ws, rest);
             if (what == "rows" && rest.empty()) {
                 std::snprintf(reply, (size_t)cap, "%s", content_map_rows_text().c_str());
+                return 0;
+            }
+            if (what == "test-script" && !rest.empty()) {  /* `map test-script <key> [<token>...]` */
+                std::lock_guard<std::mutex> slot_lock(g_slot_mu);
+                g_slot_queue.push_back("map test-script " + rest);
+                std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
                 return 0;
             }
             if ((what != "entrance" && what != "bind" && what != "unbind-character") || rest.empty()) {
@@ -1851,6 +1871,8 @@ int content_command(const char* args, char* reply, int cap) {
         } else if (verb == "shop" && arg == "key") {  /* the open shop's key now (content_shop_key), or none */
             const std::string k = content_shop_key_now();
             out = (k.empty() ? "none" : k) + "\n";
+        } else if (verb == "shop" && arg == "open") {  /* pstat 46 and an open pack shop's price words (content_items.h) */
+            out = content_shop_open_text();
 #endif
         } else {
             out = "usage: report [from] | keys [from] | get <key> | raised <species | key | guest [species]> | "
@@ -1859,7 +1881,7 @@ int content_command(const char* args, char* reply, int cap) {
                   "var [get <pack> <name> | set <pack> <name> <value> | list] | save log [from] | save flags [set] | "
                   "save converted"
 #ifdef DW_TEST_HOOKS
-                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | map rows | map bind <key> | map unbind-character <key> <name> | map entrance ... (test builds)"
+                  " | item give <key> <count 1-99> | item icon <key|stock> | shop key | shop open | map rows | map bind <key> | map unbind-character <key> <name> | map test-script <key> [<token>...] | map entrance ... (test builds)"
 #endif
                   "\n";
         }
