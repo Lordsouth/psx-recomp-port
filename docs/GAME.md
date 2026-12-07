@@ -1216,7 +1216,7 @@ P is power, each division truncates, the result is clamped to 1..9999, and tech 
 ### 7.9 Blocking and Counter
 
 There is no block button: a block is the result of a failed roll (`src/btl/battle_main.c:2162-2224`).
-1. **Counter:** if the tech is range 1, the defender is not blocking and owns tech 0x2D in a slot, has MP 165 or more, and rolls Speed/level %, it counters. This is the only way 0x2D fires.
+1. **Counter:** if the tech is range 1, the defender is not blocking and owns tech 0x2D in a slot, has MP 165 or more, and rolls Speed/level %, it counters. This is the only way 0x2D fires. Commands 8-10 and every AI pick refuse it: `BTL_isMoveUsable` returns 0 for 0x2D (`src/btl/battle_main.c:2329-2332`), so a forced command 8 falls back to Your Call. 1.5 keeps both checks (its `BTL_REL` differs in these two functions only in relocated `DIGIMON_DATA` and `MOVE_DATA` addresses) and its Counter row equals stock's, so its Angewomon's animation 47 is Counter too [disc, M, 2026-12-07]. With Counter the only equipped move and Speed 999 (a sure roll), the stock Andromon and the converted Angewomon each cast it 0 times as command 8 in 15 s, and 19 and 23 times in 60 s against enemies cut to a melee tech [run 2026-12-07, `tools/verify_dw15.py move47`].
 2. If already blocking with iframes left, it only refreshes iframes to 3. No meter, no damage.
 3. A range 1 tech still chips: damage * (10..30) / 100, minimum 1. A ranged tech that fails deals no damage, but steps 4 and 5 still apply.
 4. Meter: `goal*3/50` to the defender, `goal*4/50` to the attacker. The partner's `blockedCount` +1.

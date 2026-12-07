@@ -5402,11 +5402,17 @@ measured). Generic; `debug_socket_shutdown_test` covers client-first, a client t
     and in the shout, 1.5's x2 and x3 kept; `sleep_anim` replaces bedtime's 11; the converter writes both
     (`verify_finishers.py`, every mode; `finishers12` and `sleep15` on the converted pack).
   - **Open after Phase B (parked):**
-    - The converted Ultimate's second move (animation 47, tech 45) never casts. Phase A's two `levels_fight` runs saw 0
+    - ~~The converted Ultimate's second move (animation 47, tech 45) never casts. Phase A's two `levels_fight` runs saw 0
       casts, and Phase B Task 1 forced it as a command (COMBAT_DATA currentCommand 8, the move in all three equipped
       slots, 30 s in the battle room): 0 casts, its MP cost 55 against MP 9957, range 1, distance 0, flags 0, so it is
       not MP or distance; the partner played only idle, walk, hit and one other move's animation (33, 34, 36, 37, 40,
-      48). `levels_fight` equips only castable moves and leaves it out of the landing.
+      48). `levels_fight` equips only castable moves and leaves it out of the landing.~~
+      **CLOSED, not a port bug: Counter only fires as a reaction.** Tech 45 is Counter (0x2D): `BTL_isMoveUsable`
+      refuses it for every command and AI pick, and it fires only from `BTL_tickAttackHits` against a melee attack
+      (GAME.md §7.9); 1.5's BTL keeps that rule. `verify_dw15.py move47` (2026-12-07): as command 8, 0 casts for the
+      stock Andromon and the converted Angewomon; against melee-only enemies, 19 and 23 counters in 60 s.
+      `levels_fight` leaves 0x2D out by that rule. A "never casts" report from a forced command must be checked
+      against `BTL_isMoveUsable` first (Counter, finishers, range 4 with no buffs left, flag bit 0 with no target).
     - ~~With a converted Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits on the
       partner's stat screen for a button press, with or without a `[finisher]` (GAME.md §15.7). Not established why.~~
       **CLOSED, not a port bug: a harness artifact.** The intro ends on the partner's first equipped regular move

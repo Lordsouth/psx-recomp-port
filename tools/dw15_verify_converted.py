@@ -1,4 +1,4 @@
-"""verify_dw15.py smoke42, evolve_15, levels_fight: the converted pack in the game, toggle on (Task 11)."""
+"""verify_dw15.py smoke42, evolve_15, levels_fight, move47: the converted pack in the game, toggle on (Task 11)."""
 import json
 import os
 import struct
@@ -13,11 +13,14 @@ from dw15_verify_common import (DW, EVO_HOUR, FINISHER, NPC_HP, STOCK_MOVE_DATA,
                                 toggle_ready, toggle_run, wait_evo_target)
 from field_drive import (BATTLE, CURRENT_COMMAND, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_ANIM,  # noqa: E402
                          PARTNER_MAX_HP, PARTNER_STATS)
-from verify_content import (ARENA, BATTLE_ROOM, DD_STRIDE, FIRST_SLOT, L, N_SLOTS, PARTNER_BUFFER,  # noqa: E402
+from verify_content import (ARENA, BATTLE_ROOM, DD_STRIDE, FIRST_SLOT, L, N_SLOTS, PARA, PARTNER_BUFFER,  # noqa: E402
                             SAVE_ANYWHERE, bind, disc_mmd, equip_moves, force, land_moves, mmd_same,
                             original_answer, partner_record, read_record, same_partner, save_anywhere, save_log,
                             scene_to, served, slot_finish, slot_table)
 from verify_roster_training import fresh as calm_partner                                     # noqa: E402
+
+COUNTER = 0x2D          # tech 45: BTL_isMoveUsable refuses it; it fires only from BTL_tickAttackHits (GAME.md 7.9)
+ANDROMON = 40           # stock Ultimate with Counter at animation 47, as the converted Angewomon has
 
 
 def smoke42(a):
@@ -108,38 +111,6 @@ def levels_fight(a):
     return slot_finish(r, "levels_fight")
 
 
-def forced_cast(r, v, anim, row, mp, seconds=30):
-    """The partner's move animation anim forced as a command (COMBAT_DATA's currentCommand 8 + slot, "that slot when
-    usable": docs/GAME.md 7.3) for `seconds`, the enemies' HP held up: -> what happened, for the record (not judged).
-    The move sits in every slot, so slot 0's command is it."""
-    g, f = r.g, r.f
-    h16 = lambda at: struct.unpack("<h", g.d.read(at, 2))[0]
-    equip_moves(g, [anim] * 3)
-    casts, hits, last, held, played, t0 = 0, 0, None, {}, {}, time.time()
-    while time.time() - t0 < seconds and f.gstate() in BATTLE:
-        g.d.write_bytes(bytes([8]), CURRENT_COMMAND)
-        g.d.write_bytes(struct.pack("<hh", 9999, 9999), PARTNER_MAX_HP + 4)
-        now = g.d.read(PARTNER_ANIM, 1)[0]
-        casts += now == anim and last != anim
-        if now != last:
-            played[now] = played.get(now, 0) + 1
-        last = now
-        for e in f.enemies():
-            at = NPC_BASE + NPC_SIZE * e + NPC_HP
-            if e in held and h16(at) < held[e]:
-                hits += 1
-            if e not in held or h16(at) < 5000:
-                g.d.write_bytes(struct.pack("<h", 9000), at)
-            held[e] = h16(at)
-        time.sleep(0.02)
-    out = dict(anim=anim, tech=int(g.d.read(g.digimon_base() + v * DD_STRIDE + 35 + anim - 0x2E, 1)[0]), mp=mp,
-               mp_cost=row[6], range=row[8], flags=row[13], distance=struct.unpack("<i", row[:4])[0],
-               seconds=seconds, casts=casts, damage_events=hits,
-               animations_seen=dict(sorted(played.items())))
-    print("MEASURE forced cast of animation %d as a command (a Phase B input, not judged): %s" % (anim, out), flush=True)
-    return out
-
-
 def run_levels_fight(r, sp, record):
     """One converted species of each level fights in the battle room: picked as the first (key order) with an own
     model and an interim finisher, else an own model, else the first."""
@@ -159,7 +130,8 @@ def run_levels_fight(r, sp, record):
             return
         g.set("evo_timer", 0)
         moves = list(g.d.read(g.digimon_base() + v * DD_STRIDE + 35, 16))
-        regular = [0x2E + i for i, m in enumerate(moves) if m != 0xFF and m not in FINISHER]
+        # Counter (0x2D) is left out: BTL_isMoveUsable refuses it, it fires only as a reaction (move47 tests it)
+        regular = [0x2E + i for i, m in enumerate(moves) if m != 0xFF and m not in FINISHER and m != COUNTER]
         fin = [i for i, m in enumerate(moves) if m in FINISHER]
         fin_anim = 0x2E + fin[0] if fin else None
         if not check(regular, "%s: its live move list has a regular move (%s)" % (k, moves)):
@@ -180,10 +152,6 @@ def run_levels_fight(r, sp, record):
         regular = [a for a in regular if rows[a][6] <= mp][:3]
         if not check(regular, "%s: a regular move is castable at its MP %d" % (k, mp)):
             return
-        if level == 5 and len(regular) > 1:  # Phase B input, recorded only: the second regular move as a command
-            record[k + ":second_move"] = forced_cast(r, v, regular[1], rows[regular[1]], mp)
-            if not record[k + ":second_move"]["casts"]:
-                regular.remove(regular[1])    # it would never play: leave it out of the landing
         equip = (regular * 3)[:3]             # three slots; fewer regular moves repeat
         seen, hits = land_moves(r, v, equip, fin_anim, timeout=360)
         if f.gstate() in BATTLE:            # an equipped move never played in time: land_moves still holds the
@@ -325,3 +293,114 @@ def run_evolve_15(held, a, disc, sp):
           "after Continue the partner is %s, bound anew (partner %d, bindings %s)" % (nxt, g.partner_type, bound))
     same_partner(r, partner_record(g), rec, "after Continue")
     check(mmd_same(g, PARTNER_BUFFER, dw15_mmd(a, disc, nk, sn)), "after Continue %s's model is resident" % nk)
+
+
+def move47(a):
+    from dw_tables import DEFAULT_BIN, Disc
+    sp = dw15_species(a.dw15, Disc(DEFAULT_BIN))
+    r = toggle_run(a, "move47")
+    try:
+        run_move47(r, sp)
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return slot_finish(r, "move47")
+
+
+def melee_enemies(g, f):
+    """Each enemy's move list cut to its first melee tech (range 1, not Counter, not a finisher), all its weight on
+    it: -> {slot: (type, anim, tech)}; None for an enemy with no such tech."""
+    out = {}
+    for e in f.enemies():
+        base = NPC_BASE + NPC_SIZE * e
+        t = struct.unpack("<i", g.d.read(base, 4))[0]
+        row = list(g.d.read(g.digimon_base() + t * DD_STRIDE + 35, 16))
+        pick = next((i for i, m in enumerate(row) if m < 0x3A and m != COUNTER
+                     and g.d.read(STOCK_MOVE_DATA + 16 * m + 8, 1)[0] == 1), None)
+        out[e] = None if pick is None else (t, 0x2E + pick, row[pick])
+        if pick is not None:                               # BaseStats movesPrio, moves (DigimonEntity +0x38)
+            g.d.write_bytes(bytes([100, 0, 0, 0, 0x2E + pick, 0xFF, 0xFF, 0xFF]), base + 0x38 + 8)
+    return out
+
+
+def counter_watch(r, anim, seconds, command):
+    """seconds of fight with COMBAT_DATA currentCommand held at `command`, both sides' MP and HP held up: -> (casts of
+    anim, damage events to the enemies while anim played, animations seen)."""
+    g, f = r.g, r.f
+    h16 = lambda at: struct.unpack("<h", g.d.read(at, 2))[0]
+    casts, hits, last, held, played, t0 = 0, 0, None, {}, {}, time.time()
+    while time.time() - t0 < seconds and f.gstate() in BATTLE:
+        g.d.write_bytes(bytes([command]), CURRENT_COMMAND)
+        g.d.write_bytes(struct.pack("<hh", 9999, 9999), PARTNER_MAX_HP + 4)
+        now = g.d.read(PARTNER_ANIM, 1)[0]
+        casts += now == anim and last != anim
+        if now != last:
+            played[now] = played.get(now, 0) + 1
+        last = now
+        for e in f.enemies():
+            at = NPC_BASE + NPC_SIZE * e + NPC_HP
+            g.d.write_bytes(struct.pack("<h", 9999), at + 2)     # currentMP: a melee tech stays affordable
+            if e in held and h16(at) < held[e] and now == anim:
+                hits += 1
+            if e not in held or h16(at) < 5000:
+                g.d.write_bytes(struct.pack("<h", 9000), at)
+            held[e] = h16(at)
+        time.sleep(0.02)
+    return casts, hits, dict(sorted(played.items()))
+
+
+def run_move47(r, sp):
+    """Animation 47 (tech 45, Counter) on the stock Andromon, then on the converted Angewomon, the only move
+    equipped: as a command (currentCommand 8, Phase B's probe) it never casts, by the stock rule; against melee
+    enemies, the partner standing (command 6, Defense) at speed 999, it counters."""
+    g, f, check = r.g, r.f, r.check
+    if not toggle_ready(r):
+        return
+    f.enter()
+    res = {}
+    for label, key in (("stock Andromon", None), ("converted angewomon", "angewomon")):
+        v = ANDROMON if key is None else bind(r, [DW + key])[DW + key]
+        g.set("evo_timer", 0)
+        if not check(force(g, v) and g.partner_type == v, "%s: the partner evolved into it (%d, value %s)"
+                     % (label, g.partner_type, v)):
+            return
+        g.set("evo_timer", 0)
+        moves = list(g.d.read(g.digimon_base() + v * DD_STRIDE + 35, 16))
+        if not check(moves[1] == COUNTER, "%s: animation 47 is tech 45, Counter (move list %s)" % (label, moves)):
+            return
+        g.d.write_bytes(struct.pack("<4h", 400, 400, 999, 500), PARTNER_STATS)   # speed/level >= 100: a sure roll
+        equip_moves(g, [47, 0xFF, 0xFF])
+        if not check(r.battle(), "%s: a battle starts in room %d" % (label, BATTLE_ROOM)):
+            return
+        g.d.write_bytes(struct.pack("<4h", 400, 400, 999, 500), PARTNER_STATS)
+        equip_moves(g, [47, 0xFF, 0xFF])
+        cond = struct.unpack("<H", g.d.read(PARA, 2))[0]
+        cmd = counter_watch(r, 47, 15, 8)
+        print("MEASURE %s: as a command (8) for 15 s: casts %d, animations %s; partner condition 0x%X"
+              % (label, cmd[0], cmd[2], cond), flush=True)
+        foes = melee_enemies(g, f)
+        print("MEASURE %s: enemies (slot: type, anim, melee tech) %s" % (label, foes), flush=True)
+        if not check(foes and all(foes.values()), "%s: every enemy has a melee tech to attack with (%s)"
+                     % (label, foes)):
+            return
+        ctr = counter_watch(r, 47, 60, 6)
+        res[label] = dict(command_casts=cmd[0], counter_casts=ctr[0], counter_hits=ctr[1], animations=ctr[2])
+        print("MEASURE %s: against melee for 60 s: %s" % (label, res[label]), flush=True)
+        check(ctr[0] >= 1, "%s: animation 47 (Counter) cast at least once in 60 s (%d casts, %d damage events while "
+              "it played)" % (label, ctr[0], ctr[1]))
+        r.shot("move47_%s" % ("stock" if key is None else key))
+        g.d.write_bytes(bytes([3]), CURRENT_COMMAND)     # Your Call with a castable move ends it, as levels_fight
+        land_moves(r, v, [46, 46, 46], timeout=120)
+        if f.gstate() in BATTLE:
+            for e in f.enemies():
+                g.d.write_bytes(struct.pack("<h", 1), NPC_BASE + NPC_SIZE * e + NPC_HP)
+        end = time.time() + 180
+        while time.time() < end and not (f.gstate() == 0 and g.tamer_state == 0 and f.i32(IS_SCRIPT_PAUSED) == 1):
+            g.route("4:cross,20:none")
+        if not check(f.gstate() == 0 and g.tamer_state == 0, "%s: the battle ended and control returned (state %d, "
+                     "tamer %d)" % (label, f.gstate(), g.tamer_state)):
+            return
+    if len(res) == 2:
+        s, c = res["stock Andromon"], res["converted angewomon"]
+        check(c["command_casts"] == s["command_casts"] == 0,
+              "as a command neither casts, the converted as the stock (%d, %d): BTL_isMoveUsable refuses tech 0x2D"
+              % (c["command_casts"], s["command_casts"]))
