@@ -372,11 +372,11 @@ def std_run(a, s, disc, pack):
                     ratio(r, fn, v, fin_anim, label, "damage_std", s["row"][15])
                     casts, hits = fn.finisher_hit(fin_anim, timeout=60, fill=True)
                     g.d.write_bytes(equipped, PARTNER_STATS + 8)  # back: round 2's intro ends on a regular move
+                    check(casts >= 1 and hits >= 1, "%s: the finisher (animation 0x%X) played and the opponent's HP "
+                          "fell after it started (%d casts, %d damage events)" % (label, fin_anim, casts, hits))
                 if n == 2:
                     check(list(g.d.read(PARTNER_STATS + 12, 3)) == list(equipped[4:7]), "%s: the regular moves are "
                           "equipped again (%s)" % (label, list(g.d.read(PARTNER_STATS + 12, 4))))
-                    check(casts >= 1 and hits >= 1, "%s: the finisher (animation 0x%X) played and the opponent's HP "
-                          "fell after it started (%d casts, %d damage events)" % (label, fin_anim, casts, hits))
                 end = time.time() + 120
                 while f.gstate() == 4 and time.time() < end:   # won: the opponent to 1 HP (verify_cups' poke)
                     for p in fn.foes():
