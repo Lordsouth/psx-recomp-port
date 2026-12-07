@@ -122,3 +122,22 @@ lines), `tools/test_content_check.py` or the content_check unit tests, docs INTE
 - [ ] **Step 5: Docs:** strike INTERNALS §9's evo-chart icons entry if the Part 2 chart supersedes it (check: the chart
   lays out pages from the registry; cite the mode that proves new Digimon appear), fix CONTENT.md's
   "Planned (items and maps, parts 7-8)" bullet to say what shipped. Commit.
+
+### Task 6: A model's last animation is readable (added 2026-12-07 from Task 2's side finding)
+
+`content_anim_ends` (`content/content_stock.cpp:111`) walks an animation's data to its end; for the LAST entry in a
+model's animation table it runs off the end of the file and answers "unreadable", while the game plays it to its frame
+count (Task 2: the converted Angewomon's finisher animation 56 is its file's last entry and plays). So a pack whose
+`sleep_anim` (`content/content_registry.cpp:533`) or finisher check (`content/content_finisher.cpp:319`) names the
+model's last animation is refused with "is empty or cannot be read" though the game would play it — a valid mod refused.
+
+**Files:** `content/content_stock.cpp`; tests in the content unit tests (`content_check_test`) or
+`tools/test_content_check.py`, whichever already covers `content_anim_ends`.
+
+- [ ] **Step 1: Failing test:** a synthetic model whose last animation is well-formed and ends exactly at the file's
+  end must read as ending (== 1); a truncated last animation (bytes cut mid-frame) must still read as unreadable.
+- [ ] **Step 2: Run it, see it fail** on the well-formed case.
+- [ ] **Step 3: Fix** the bound so the last entry is measured against the file's end the way the game reads it (read the
+  game's animation reader in the decomp first and cite it); every other entry unchanged.
+- [ ] **Step 4: Run the offline suite, `verify_finishers.py sleep` and `verify_dw15.py levels_fight`** — PASS.
+- [ ] **Step 5: Commit.** GAME.md gets the reader's end rule with a proof tag if it is not there.
