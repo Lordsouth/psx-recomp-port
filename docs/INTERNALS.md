@@ -5476,6 +5476,7 @@ measured). Generic; `debug_socket_shutdown_test` covers client-first, a client t
   and `--raw --trigger money` left the same orphan. After it, 5 of 5 passed with no
   orphan and control back [run]. `verify_smooth60.py --fade` still
   flips state 5 itself, with no write that awards a medal first.
+* **"Agumon's store" lag (Smooth 60 off), bounded, not fixed**: the Item Keeper costs 1.03-1.17x the plaza in every renderer, resolution and VSync case (1.25x GPU-bound), with no hotspot; it lags only on a host already near 16.7 ms a frame (Software at the default 4x, a slow or power-saving CPU, high resolution on a short GPU). Table, profile and what a player report needs: `docs/investigations/2026-12-06-smooth60-vsync-flash-lag.md` §4 [run 2026-12-07].
 * **W2 UI counter-squash does not work** (§5.2). Dormant.
 * ~~Widescreen's entry hooks never ran.~~ **CLOSED (0.4.0)**: the framework
   update made entry hooks plan-selected (§2.2), and the widescreen manifest
