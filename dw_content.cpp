@@ -330,8 +330,8 @@ bool plan_entry(const Fields& fields, uint32_t id, const std::string& who, std::
                 std::string bwhy;
                 if ((item = content_items_bind(v.as_string().str, &bwhy)) < 0) {
                     if (bwhy.compare(0, 7, "ERROR: ") == 0) bwhy.erase(0, 7);
-                    plan_log("ERROR: " + who + ": drop_item " + v.as_string().str + " not bound, it drops nothing: " +
-                             bwhy);
+                    slot_log_once("ERROR: " + who + ": drop_item " + v.as_string().str +
+                                  " not bound, it drops nothing: " + bwhy);
                 }
             } else if (item == -2) {  /* its x1.4/+2 bonus is stock handleFood's, which a pack food never runs */
                 later->push_back(field + " (a pack item cannot be a favourite food)");

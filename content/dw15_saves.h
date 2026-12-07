@@ -102,9 +102,10 @@ struct Dw15Target {
  * with Gems taken and not handed back (gems > handed >= 0): the converted save is confirmed on the stock card in its
  * slot, by the mark's converted checksum and hash, or for a format-1 mark by converting its 1.5 save again (the 1.5
  * save gone from the 1.5 card: -1). A save that differs (overwritten or gone): -1, a report line, no Gems; nothing is
- * guessed. Confirmed: the save's record entry (made when there is none: an Agumon with Gems has no keys) gains the
- * Gems as items lines at the bag's first free slot, else slot 0, written all the same (at the load they are kept
- * until the bag has room, and the line says so); handed = gems. A record that cannot be read or written leaves the
+ * guessed. Confirmed: the save's record entry gains the Gems as items lines at the bag's first free slot, else
+ * slot 0, written all the same (at the load they are kept until the bag has room, and the line says so); handed =
+ * gems. With no entry, the conversion's own is made from its 1.5 save converted again (keyless for an Agumon with
+ * Gems, which has none), never a bare one: that save gone too, -1. A record that cannot be read or written leaves the
  * mark for the next start. Lines: "Glimpup Gems handed back" / "Glimpup Gems not handed back". */
 std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15Target targets[2], const Dw15Ids& ids,
                                         const std::vector<std::vector<uint8_t>>& stock_moves, const std::string& pack,
@@ -112,5 +113,6 @@ std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15T
 
 /* The start-up toast (63 characters at most) for the lines dw15_saves_run returned: the conversion and the Gems'
  * hand-back share it. nullptr when there are no lines. A line fails only by its wording (not converted, cannot be
- * read, ...), not by being a detail line (indented) or a note, after its "card N: " prefix. */
+ * read, ...), not by being a detail line (indented) or a note, after its "card N: " prefix. The report file itself
+ * unwritable is no failure of the conversion: the toast says so instead of pointing at it. */
 const char* dw15_start_toast(const std::vector<std::string>& lines);

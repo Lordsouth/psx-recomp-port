@@ -4,6 +4,7 @@
 #include "mod_plugins.h"
 
 #include <cstdio>
+#include <set>
 
 namespace {
 uint32_t row_at(const SlotTable& t, uint32_t v) { return t.rows + (v - t.first) * CONTENT_SLOT_ROW; }
@@ -67,8 +68,8 @@ int slot_bind(const SlotTable& t, uint32_t entry_index, std::string* why) {
     /* Never a silent reuse: every value holds something the game may still read. */
     *why = std::string("ERROR: all ") + std::to_string(t.count) + " " + t.what + " slots are bound; " + key +
            " is not bound and nothing was overwritten";
-    loud(*why);
-    psx_mod_counter_add("content.slot.exhausted", 1);
+    slot_log_once(*why);
+    psx_mod_counter_add("content.slot.exhausted", 1);  /* every refusal, said or not */
     return -1;
 }
 
@@ -101,6 +102,11 @@ std::vector<std::string> slot_sweep(const SlotTable& t) {
                           (e <= t.entries.size() ? t.entries[e - 1]->key : "?") + "): nothing names it");
     }
     return g_lines;
+}
+
+void slot_log_once(const std::string& s) {
+    static std::set<std::string> said;  /* host side, the emulation thread (slot binds touch guest memory) */
+    if (said.insert(s).second) loud(s);
 }
 
 void content_slots_set_digimon(const SlotTable* t) { g_digimon = t; }

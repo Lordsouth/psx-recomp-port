@@ -547,17 +547,18 @@ bool pack_rows(uint32_t ptr, const std::string& shop) {
                                                  [&](const ContentValue& k) { return k.as_string().str == shop; })))
                 continue;
         } catch (const std::exception& ex) {
-            plan_log(where + ": " + e->key + " not listed: " + ex.what());
+            slot_log_once(where + ": " + e->key + " not listed: " + ex.what());
             continue;
         }
         if (n >= 128) {
-            plan_log(where + ": the list holds 128 rows: " + e->key + " and the pack items after it are not listed");
+            slot_log_once(where + ": the list holds 128 rows: " + e->key +
+                          " and the pack items after it are not listed");
             break;
         }
         std::string why;
         const int v = content_items_bind(e->key, &why);
         if (v < 0) {
-            plan_log(where + ": " + e->key + " not listed: " + unprefixed(why));
+            slot_log_once(where + ": " + e->key + " not listed: " + unprefixed(why));
             continue;
         }
         const uint32_t para = A + CONTENT_OFF_ITEM_PARA + (uint32_t)v * CONTENT_STRIDE_ITEM_PARA;
@@ -652,8 +653,8 @@ int pack_shop_rows() {
         std::string why;
         const int v = key.compare(0, 6, "stock:") ? content_items_bind(key, &why) : good_now(key);
         if (v < 0) {
-            plan_log("shop " + s.name + " of " + screen + ": " + key + " not listed: " +
-                     (why.empty() ? "not a stock item" : unprefixed(why)));
+            slot_log_once("shop " + s.name + " of " + screen + ": " + key + " not listed: " +
+                          (why.empty() ? "not a stock item" : unprefixed(why)));
             continue;
         }
         const int32_t p = price ? price : source_price(v);
