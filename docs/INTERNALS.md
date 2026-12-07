@@ -5422,12 +5422,17 @@ measured). Generic; `debug_socket_shutdown_test` covers client-first, a client t
       written 0xFF both wait for CONFIRM (GAME.md §15.7). `lend_std` puts the moves back.
     - ~~The Tech screen lends on each draw call (two full row restores and a lend per `moves_view` call); its
       per-frame cost was unmeasured, and `moves_text` never acts.~~ **CLOSED, under the 1 ms bar: no change.**
-      `verify_finishers.py tech_screen --timing` (2026-12-07; RelWithDebInfo `build-debug`, visible 1x OpenGL window,
-      VSync off; cases compared inside one launch, as the laptop's ~3x slow state comes and goes): `moves_view` runs
-      0.33 times a frame (20 Hz). Emulation-thread busy ms per frame over 10 s, in stage order (lend; declining on a
-      recorded lend; declining, the same box drawn; lend again; a stock partner): slow state 14.02, 13.75, 14.02,
-      13.22, 13.84; normal 5.68, 6.26, 5.97, 5.93, 6.04. The lend, mean(1, 4) - 3: -0.40 ms (noise |1 - 4| 0.80) and
-      -0.17 ms (noise 0.25), inside the noise both times. `moves_text` never acting is by design: the view lends around it (§3.6).
+      `verify_finishers.py tech_screen --timing` (2026-12-07; RelWithDebInfo `build-debug`, 1x OpenGL, the same
+      windowed launch flags as `measure_room_cost.py`, VSync off; cases compared inside one launch, as the laptop's
+      ~3x slow state comes and goes, even mid-launch): `moves_view` runs 0.33 times a frame (20 Hz), and each call
+      restores twice (55 rows, each `spec_of` over 255 species values building a key string) and lends once [read
+      from the code]. Emulation-thread busy ms per frame over 10 s, in stage order (lend; declining on a recorded
+      lend; declining, the same box drawn; lend again; a stock partner): slow state 14.42, 14.20, 13.98, 14.26, 14.16
+      and 14.02, 13.75, 14.02, 13.22, 13.84; normal 5.68, 6.26, 5.97, 5.93, 6.04. The lend, mean(1, 4) - 3: +0.36 ms
+      (noise |1 - 4| 0.16), -0.40 (noise 0.80), -0.17 (0.25). At most about 0.36 ms a frame on average, so about
+      1 ms on the one frame in three that draws, in the slow state; about a third of that at normal speed. A fourth
+      run saw the slow state switch on after stage 1 (noise 7.4): the tool now FAILs a run whose noise is over 1 ms.
+      `moves_text` never acting is by design: the view lends around it (§3.6).
     - An `[override."<key>".finisher]` is checked against the merged entry, and checked again when a later override
       pack sets `effect_type` or `model` (`content_registry.cpp`, the override check); a later pack's other fields
       do not trigger a recheck. None of them feeds the check today.

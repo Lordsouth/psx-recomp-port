@@ -66,7 +66,8 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
           --timing (bug-fix pass Task 4): a visible 1x OpenGL window, VSync off, the frame report on; with the tab
           open, 10 s of emulation-thread busy ms per frame (tools/measure_room_cost.py's read) in each stage: the
           lend (1), the wrap declining on a recorded lend (2, 3: 3 draws the same box), the lend again (4), then a
-          stock partner (Agumon). The lend's cost is mean(1, 4) - 3; 1 vs 4 is the noise. FAIL over 1 ms per frame.
+          stock partner (Agumon). The lend's cost is mean(1, 4) - 3; |1 - 4| is the noise. FAIL over 1 ms per frame,
+          or with noise over 1 ms (the host's ~3x slow state can switch on mid-launch).
 
   multiplier  A lent finisher's damage multiplier, as lent and with its record poked
           (tools/finisher_verify_multiplier.py).
@@ -884,6 +885,8 @@ def tech_cost(r, timing):
     print("MEASURE tech cost: busy ms/frame %s; lend %+.3f ms/frame (noise |1-4| %.3f), moves_view %.2f calls/frame"
           % (json.dumps(ms), lend, abs(ms["1_lend"] - ms["4_lend_again"]),
              calls / max(1, timing["1_lend"]["frames"])), flush=True)
+    check(abs(ms["1_lend"] - ms["4_lend_again"]) <= 1.0, "the windows resolve 1 ms: the two lend windows agree "
+          "within it (the host's slow state can switch mid-launch: run again)")
     check(lend <= 1.0, "the lend costs %.3f ms per frame (<= 1 ms)" % lend)
 
 
