@@ -5263,6 +5263,18 @@ class SleepAnim(unittest.TestCase):
         self.assertEqual(self.pack(12, mmd=anim_mmd(empty=12)),
                          (1, [self.WHERE + "'model.mmd''s animation 12 is empty or cannot be read"]))
 
+    def test_sleep_anim_last_in_the_file(self):
+        """The file's last animation, closed by its 0x0000 word as the file's last two bytes (the 1.5 Angewomon model's
+        animation 56), ends: that word's frame 0 never comes, so tickAnimation plays to frameCount
+        (src/main/anim.c:348-354). Cut inside its key frame, it cannot be read."""
+        last = struct.pack("<H", 10) + bytes(2 * 6 * 3) + struct.pack("<5H", 0x0001, 0xC001, 5, 0x0100, 0x0000)
+        mmd = bytearray(anim_mmd())
+        table = struct.unpack_from("<I", mmd, 4)[0]
+        struct.pack_into("<I", mmd, table + 4 * 53, len(mmd) - table)
+        self.assertEqual(self.pack(53, mmd=bytes(mmd + last)), (0, []))
+        self.assertEqual(self.pack(53, mmd=bytes(mmd + last[:-4])),
+                         (1, [self.WHERE + "'model.mmd''s animation 53 is empty or cannot be read"]))
+
     def test_sleep_anim_offset_past_the_file(self):
         """An entry whose offset is near 0xFFFFFFFF (offset + 2 would wrap in 32 bits) is refused, never read."""
         mmd = bytearray(anim_mmd())
