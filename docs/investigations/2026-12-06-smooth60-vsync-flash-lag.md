@@ -134,7 +134,13 @@ changed.
 - The same case in both states [run 2026-12-07]:
   - Software 2x: 21.5 ms at 46 fps (`m1`), against 6.7 ms at 60 fps (`m2`).
   - OpenGL 1x VSync on: 13.9 ms (`m1`), against 6.6 ms (`m2`).
-- This is presumably the laptop's power management (the Silent plan) clocking down (inferred).
+- **The slowdown is host-wide, checked.** In the Software 2x plaza, slow (`m1`) against fast (`m2`), every function
+  slows by about the same factor [run 2026-12-07, `--profile`]:
+  - the rasterizer: `texel_fetch` 2.8x, `put_textured` 3.0x, `sw_fill_rect` 3.7x;
+  - the emulation: `psx_cyc_charge` 3.1x, `psx_cyc_load_word` 3.1x, `psx_check_interrupts` 3.2x;
+  - the present copy: `present_image_ring_push_argb` 3.6x.
+  - So it is not a runtime mode. The cause is not identified: the power plan (Silent) clocking down, or outside load
+    from other sessions (inferred).
 - So the measure is the Item Keeper's ratio to the plaza in the same launch, as the plaza figure is the mean of the two
   visits.
 
@@ -164,26 +170,35 @@ x is the Item Keeper over the plaza. For OpenGL, present GPU ms is given as plaz
 | m2 | Software | 4x | on | fast | 11.3 / 11.6 (59.9) | 13.4 [13.7] (60.0) | 1.17 | - |
 
 - **The Item Keeper costs 1.03-1.17x the plaza** in every case, and 1.25x in the one GPU-bound run. It is never near
-  2x. VSync makes no difference.
+  2x.
+- **VSync was not really exercised.** Windowed on this 165 Hz panel, no swap blocked: `swap_block` was 0.62-0.66 ms
+  with interval 1 against 0.63-0.65 ms with interval 0 in the slow state, and about 0.3 ms in the fast state. §1 found
+  the same: the compositor never blocks. So VSync on, as a player sees it on a 60 Hz panel or fullscreen, is untested.
 - **It passes 16.7 ms only where the plaza was already at 14 ms or more**, which happened in the slow state.
   - Over budget by the mean: Software 2x and OpenGL 18x, where the plaza itself was over (46 / 40 fps there).
   - Over budget in its worst one-second lines (17.0-17.5 ms, min 57 fps): OpenGL 1x and 2x.
 - The OpenGL scene draws 345-349 primitives in the Item Keeper against 236-239 in the plaza. Its present GPU time is
   10-25% higher.
+- In the GPU-bound 18x probe, scene GPU time rose from 18.3 ms in the plaza to 23.8 ms in the Item Keeper, and present
+  GPU time from 5.8 to 7.4 ms (`frame_perf`).
 
 **Profile** (Step 1). `measure_room_cost.py --profile <run>/<case>` gives the host sampler's samples per frame for each
 function, Item Keeper minus plaza [run 2026-12-07].
 - **Software** (2x slow, 4x fast): the extra is textured fill:
-  - `texel_fetch` +0.49 / +0.55 samples per frame, nearly double the plaza's;
-  - `put_textured` +0.26 / +0.29;
+  - `texel_fetch` +0.55 / +0.49 samples per frame, nearly double the plaza's;
+  - `put_textured` +0.29 / +0.26;
   - `raster_textured_rect` +0.14;
   - `raster_shaded_textured_triangle` +0.11 / +0.13.
   - That is about 2 ms a frame at 4x (13.3 against 11.3).
   - `texel_fetch` is a plain per-pixel CLUT lookup (`gpu_sw_renderer.c`). The room simply has more textured pixels
     to draw [read from the code].
-- **OpenGL** (1x VSync on, slow): no host function stands out. The largest difference is 0.1 sample per frame. The
-  extra 1-2 ms is spread over the emulation (recompiled guest code, cycle accounting) and the larger present.
-- **So no hotspot, and no fix.** The room is 10-17% heavier, and the cost is spread across the work.
+- **OpenGL** (1x VSync on, slow): unattributed.
+  - The executable gains 0.48 samples per frame in the Item Keeper (8.24 to 8.72).
+  - The top 400 addresses the sampler reports cover 68% of the plaza's samples but only 62% of the Item Keeper's. So
+    the gain lies in the unlisted tail, and no listed function differs by more than 0.1 sample per frame.
+  - The extra is about 1-2 ms a frame. The larger present (above) carries part of it.
+- **So no hotspot, and no fix.** The room is 10-17% heavier. On Software the cost is textured fill; on OpenGL it is
+  not attributed further.
 
 **Reading** (inferred from the table). The lag needs a frame that is already close to 16.7 ms everywhere, which the
 Item Keeper then tips over. A player gets there by one of these:
@@ -197,6 +212,14 @@ Item Keeper then tips over. A player gets there by one of these:
   drops.
 - **A high internal resolution on a GPU that is short of time.** In the slow state, 18x OpenGL gave 32 fps in the
   Item Keeper.
+- **VSync on at 60 Hz (not run).** In the released build, Smooth 60 on forced VSync off (§1), so the player's toggle
+  also switched VSync. With Smooth 60 off, their VSync choice applies.
+  - With VSync on and a 60 Hz panel, driver VSync owns the cadence (`present_vsync_owns_cadence`).
+  - A frame just over 16.7 ms then waits for the next refresh, so it lasts 33 ms. The Item Keeper's 10-17% could turn
+    a frame that just fits into a halved rate.
+  - Neither VSync self-heal catches this [read from the code, `main.cpp`]:
+    - the one in `sdl_vblank_present` acts only after 3 presents that each blocked more than 250 ms;
+    - the "vsync is not limiting presents" check acts only when presents come faster than the period, never slower.
 
 **What a player report needs to give:**
 - Renderer: OpenGL, Software or Vulkan.
