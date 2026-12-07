@@ -1800,9 +1800,12 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     compare). The slot tests require it 0.
 - **Exhaustion** is a loud error: when no value is free the bind is refused (-1), the plan log says `ERROR: all 75
   Digimon slots are bound; <key> is not bound and nothing was overwritten`, and `content.slot.exhausted` counts it.
-  The line, and the callers' skip lines (a shop list's `not listed`, a Digimon row's `drop_item ... not bound`, map
-  rows exhausted), go through `slot_log_once`: once a launch each, though a shop list is filled at every opening
-  (`verify_items buy`: reopened, said once) and a row at every bind; the counter and the refusal's reason (`why`) still come every time.
+  The line, and the callers' skip lines, go through `slot_log_once`: once a launch each, though a shop list is filled
+  at every opening (`verify_items buy`: reopened, said once) and a row at every bind; the counter and the refusal's
+  reason (`why`) still come every time. Every skip line of those callers goes through it, whatever its cause, not
+  only exhaustion: a shop list's `not listed` (an unbindable item, an unreadable field, the 128-row cap, a pack shop's
+  "not a stock item"), a Digimon row's `drop_item ... not bound`, and the map rows' fill failures (exhausted, or the
+  bind's own refusal).
   A bound value is never reused. The chooser then picks nothing (no evolution) rather than another target.
 - **1.5.** Under dw15 the plugin is inert before it allocates, and the overrides are package-gated under `dw.core`,
   which gives way: no slot binds, no sweep runs.
@@ -3310,9 +3313,12 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
     deleted, and nothing is guessed");
   - `content_record_lookup` finds the entry (record or `.bak`), or the conversion's own is made from the 1.5 save
     converted again (Gem off: its keys and raised list; none for an Agumon holding its Gems, whose `empty()` entry
-    Part 6 never wrote), not one of the Gems alone; only with the 1.5 save gone from the 1.5 card too, when its keys
-    are lost anyway, do the Gems go into an entry of their own, and a line says the keys cannot be put back (players
-    never lose items); the lines go at the first 0xFF bag slot below the size, else slot 0
+    Part 6 never wrote), not one of the Gems alone. That entry is used only when the new conversion's checksum and
+    hash equal the mark's converted ones: a pack changed since (ids, stand-ins, move lists) would name keys the save
+    does not hold. Then, or with the 1.5 save gone from the 1.5 card, the Gems go into an entry of their own and a
+    line says any pack keys it held cannot be put back (players never lose items). This holds for format-2 marks; a
+    format-1 mark whose 1.5 save is gone is still handed -1 above (known: its converted save cannot be confirmed, so
+    nothing is handed back); the lines go at the first 0xFF bag slot below the size, else slot 0
     with "the bag has no
     free slot: they come back when it has one", and an entry that already holds a `glimpup_gem` line gets no second one;
     then `content_record_add` and one `content_record_save`; handed = taken. The record is written before the marker, so a
@@ -3331,7 +3337,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   converted" in a start that did both; the report keeps both lines. The report file itself unwritable (its "the report
   ... could not be written" line) is no failure: the toast says so instead of pointing at it, "1.5 saves converted; the
   report could not be written" (52), "1.5 saves not converted; ..." (56), "Glimpup Gems handed back; ..." (57) or "The
-  1.5 save report could not be written: see the log" (53). At load `content_load_restore` pushes "Pack items
+  1.5 save report could not be written: see the log" (53). This toast takes precedence over the "Glimpup Gems not
+  handed back" and "come at the next start" notices, which then go to the log only. At load `content_load_restore` pushes "Pack items
   kept for now: they come back next load" (49, 10 s) after its items loop when at least one line was kept for room (not
   for a missing pack), or "Record restored from backup; some pack items kept" (49) when the "Content record restored
   from its backup" toast fired earlier in the same load (`Record::restored`), so neither notice is lost; a partner
@@ -3339,7 +3346,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   The hand-back pass returns (marks untouched) unless the conversion's own preconditions hold: both cards formatted
   and the stock move lists known.
 - **Tests.** Offline: `test_content_check.py` (shop keys and `sold_at` rules, warnings, `StockKeys.test_shop_keys`, drop
-  keys and the pin warning, the worked example); `test_dw15_saves.py` (173 checks since the bug-fix pass: the Gem item against the constraint
+  keys and the pin warning, the worked example); `test_dw15_saves.py` (181 checks since the bug-fix pass: the Gem item against the constraint
   dict and the disc icon, a fresh conversion's lines and marker, the legacy pack's format-1 case, the hand-back run twice,
   an overwritten save, an Agumon with Gems, a full bag; since the bug-fix pass also a lost record entry in either
   marker format and with its 1.5 save gone, and an unwritable report). In the game (`verify_items.py`, a `DW_TEST_HOOKS` build, `--build`

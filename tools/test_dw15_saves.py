@@ -7,8 +7,8 @@ a second run converting nothing, a changed save converting again, a stock save u
 broken; the Glimpup Gem item the pack holds and its hand-back (Part 7 Phase C): written at once by a fresh conversion,
 the one-time pass over a format-1 marker (a gemtech conversion of a pack with no Gem item), an overwritten save, an
 Agumon with Gems (no record entry before the pass), a full bag (format 2), a lost record entry (put back with its
-keys, either marker format; with the 1.5 save gone too, the Gems alone, handed 5), an unwritable report (the toast says so,
-the result stands), and each run again changing nothing.
+keys, either marker format; with the 1.5 save gone too, or the pack changed since, the Gems alone, handed 5), an
+unwritable report (the toast says so, the result stands), and each run again changing nothing.
 
   python tools/test_dw15_saves.py --build <abs build-debug> [--dw15 <1.5 image>]
 """
@@ -240,6 +240,27 @@ def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
         check(handed(out) and e0.get("partner") and e.get("items") == ["%d %s 5" % (free_slot(p), item)] and
               dict(e, items=None) == dict(e0, items=None),
               "%s: the entry put back with its keys and the Gems (%s)" % (name, e))
+        before = c.files()
+        check(c.run() == [] and c.files() == before, "%s: a second run changes nothing" % name)
+    # ... the pack changed since the conversion (Veemon a Champion now: another stand-in), format 2: converting the
+    # 1.5 save again no longer gives the card's save, so its keys are not guessed from it: the Gems alone.
+    changed = os.path.join(tmp, "changed", "dw15")
+    shutil.copytree(a.pack, changed)
+    idp = os.path.join(changed, "ids.toml")
+    row = next(r for r in tomllib.load(open(idp, "rb"))["species"] if r.split()[:3] == ["114", "veemon", "3"])
+    text = open(idp, encoding="utf-8").read()
+    if check(text.count('"%s"' % row) == 1, "changed pack: Veemon's ids row found once"):
+        open(idp, "w", encoding="utf-8", newline="\n").write(
+            text.replace('"%s"' % row, '"%s"' % row.replace("114 veemon 3 ", "114 veemon 4 ", 1)))
+        c = legacy_case(a, tmp, "gem-lost-changed", gt_src, fmt1=False)
+        drop_record(c)
+        out = c.run(changed)
+        _b, p = stock_save(c.card(), 0)
+        want = {"slot": 0, "checksum": struct.unpack_from("<I", p, 0x4FC)[0], "payload": "%08x" % payload_hash(p),
+                "packs": ["dw15 1.0.0"], "items": ["%d %s 5" % (free_slot(p), item)]}
+        check(handed(out) and any("the pack changed since" in l for l in out) and c.record()["save"] == [want] and
+              c.marks()[0].split()[5:7] == ["5", "5"], "changed pack: the Gems kept in an entry of their own, no keys "
+              "guessed (%s) %s" % (c.record()["save"], out))
     # ... and the 1.5 save gone from the 1.5 card too (format 2): the keys are lost either way, but the Gems are not:
     # an entry of the Gems alone, handed 5, and the line says the keys could not be put back.
     c = legacy_case(a, tmp, "gem-lost-gone", gt_src, fmt1=False)
@@ -252,7 +273,7 @@ def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
     _b, p = stock_save(c.card(), 0)
     want = {"slot": 0, "checksum": struct.unpack_from("<I", p, 0x4FC)[0], "payload": "%08x" % payload_hash(p),
             "packs": ["dw15 1.0.0"], "items": ["%d %s 5" % (free_slot(p), item)]}
-    check(handed(out) and any("its keys cannot be put back" in l for l in out) and c.record()["save"] == [want] and
+    check(handed(out) and any("any pack keys it held cannot be put back" in l for l in out) and c.record()["save"] == [want] and
           c.marks()[0].split()[5:7] == ["5", "5"], "lost and gone: the Gems kept in an entry of their own, handed 5 "
           "(%s) %s" % (c.record()["save"], out))
     before = c.files()
