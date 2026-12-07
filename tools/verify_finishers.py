@@ -63,6 +63,10 @@ folder, copied into <build>/mods/packs for the run and removed after: nothing 1.
           lend recorded (as a fight's) the screen lends nothing and leaves the record and rows as they are, and the
           stock code draws the stand_in's row; with that row and name written with the declared ones it draws the
           reference. The pack screen's box equals the reference pixel for pixel and differs from the stand_in's.
+          --timing (bug-fix pass Task 4): a visible 1x OpenGL window, VSync off, the frame report on; with the tab
+          open, 10 s of emulation-thread busy ms per frame (tools/measure_room_cost.py's read) in each stage: the
+          lend (1), the wrap declining on a recorded lend (2, 3: 3 draws the same box), the lend again (4), then a
+          stock partner (Agumon). The lend's cost is mean(1, 4) - 3; 1 vs 4 is the noise. FAIL over 1 ms per frame.
 
   multiplier  A lent finisher's damage multiplier, as lent and with its record poked
           (tools/finisher_verify_multiplier.py).
@@ -685,6 +689,30 @@ def two_run(a, sa, sb, disc, pack):
 TRI, MENU_STATE, DIGIMON_TAB, MENU_CURSOR = 0x80134D30, 0x80134D34, 0x80134D36, 0x80123E8C   # verify_chart
 EQUIPPED = 0x80134234                          # EQUIPPED_MOVES[4]: [3] is the Tech tab's finisher row
 BOX = (10, 31, 310, 221)                       # the Digimon menu's box (createMenuBox 1: -0x96, -0x59, 300 x 0xBE)
+TIMING_ENV = {"PSX_FRAME_REPORT_MS": "1000", "PSX_INTERNAL_RESOLUTION": "native", "PSX_VSYNC": "0"}
+
+
+def tech_timing(r, label, timing):
+    """--timing: 10 s with the tab open, the guest free-running: the frame report's busy ms per frame
+    (measure_room_cost.window_cost) and moves_view's calls in the window, stored under timing[label]."""
+    if timing is None:
+        return
+    from measure_room_cost import window_cost
+    d = r.g.d
+    calls = lambda: {o["id"]: o["calls"] for o in d.cmd("func_override")["overrides"]
+                     if o["id"] in ("dw.content:moves_view", "dw.content:moves_text")}
+    time.sleep(2)
+    c0, f0 = calls(), d.frame()
+    time.sleep(10)
+    f1, c1 = d.frame(), calls()
+    hp = d.cmd("host_profile", frame_lo=f0, frame_hi=f1, top=400)
+    time.sleep(1.2)                                          # the next report line covers f1
+    cost = window_cost(r.log, f0, f1)
+    cost.update(frames=f1 - f0, calls={k: c1[k] - c0.get(k, 0) for k in c1}, host_profile=hp)   # kept, unread:
+    # its samples include the pacer's waits (outside the executable) and its top-400 list drops small functions
+    timing[label] = cost
+    print("MEASURE timing %s: %s" % (label, json.dumps({k: v for k, v in cost.items() if k != "host_profile"})),
+          flush=True)
 
 
 def tech_frames(r, name):
@@ -747,6 +775,10 @@ def tech_close(r):
 def tech_run(a, s, disc, pack):
     """tech_screen: the pack partner's Tech tab shows its own finisher's name and numbers, pixel for pixel as the stock
     code draws them from a stock row holding them; the rows are pristine around every frame and after."""
+    timing = {} if a.timing else None
+    if a.timing:                                        # a visible window (never fullscreen), not headless
+        a.view = ["--renderer", "opengl"]
+        os.environ.update(TIMING_ENV)                   # Game.launch merges os.environ
     r = launch(a, "finishers_tech", pack)
     g, check = r.g, r.check
     try:
@@ -765,6 +797,7 @@ def tech_run(a, s, disc, pack):
         moved = {k: c1.get(k, 0) - c0.get(k, 0) for k in ("content.finisher.lend", "content.finisher.restore",
                                                          "content.moves.finisher_scope")}
         check(all(moved.values()), "the open tab lends and restores at each call (%s)" % moved)
+        tech_timing(r, "1_lend", timing)
         if check(hold_quiet(g), "open: the guest is held between frames with no override live"):
             try:
                 e3 = g.d.read(EQUIPPED + 3, 1)[0]
@@ -782,6 +815,7 @@ def tech_run(a, s, disc, pack):
         c0 = fn.counters("content.")
         check(tech_open(r), "with a lend recorded: the Tech tab is open")
         stock = tech_frames(r, "tech_stock")
+        tech_timing(r, "2_declined", timing)
         check(tech_close(r), "the menu closed")
         # 3. The same, the stand_in's stock row and name written with the declared ones: the reference.
         name_at = LEND + 16 + 60                       # the 4th name row, which the scope's single lend never writes
@@ -790,6 +824,7 @@ def tech_run(a, s, disc, pack):
         g.d.write_bytes(struct.pack("<I", name_at), MOVE_NAMES + 4 * sid)
         check(tech_open(r), "with a lend recorded and row %d written: the Tech tab is open" % sid)
         ref = tech_frames(r, "tech_reference")
+        tech_timing(r, "3_declined_reference", timing)
         check(tech_close(r), "the menu closed")
         c1 = fn.counters("content.")
         moved = {k: c1.get(k, 0) - c0.get(k, 0) for k in ("content.finisher.lend", "content.finisher.restore",
@@ -810,15 +845,46 @@ def tech_run(a, s, disc, pack):
         g.d.write_bytes(bytes(16), LEND)
         check(tech_open(r), "the Tech tab is open again")
         again = tech_frames(r, "tech_again")
+        tech_timing(r, "4_lend_again", timing)
         check(set(again) == set(mine), "it draws as the first time (%d frames)" % len(again))
         check(tech_close(r), "the menu closed")
         check(g.d.read(EQUIPPED + 3, 1)[0] == sid, "closed: EQUIPPED_MOVES[3] is the stand_in %d" % sid)
         fn.at_rest("at the end")
+        if timing is not None:
+            tech_cost(r, timing)
         dead = r.alive()
         check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
     except Exception as e:
         check(False, "exception: %r" % (e,))
+    if timing is not None:
+        json.dump(timing, open(os.path.join(r.out, "timing.json"), "w"), indent=1, default=str)
     return finish(r, "tech_screen")
+
+
+def tech_cost(r, timing):
+    """--timing's stock partner (Agumon, by a forced evolution: no [finisher], the wrap declines at its first lookup),
+    then the verdict: the lend's busy ms per frame, mean(1, 4) - 3, at most 1."""
+    g, check = r.g, r.check
+    env = {k: g.d.cmd(k) for k in ("video_info", "display_timing")}      # what the overrides applied
+    json.dump(env, open(os.path.join(r.out, "timing_env.json"), "w"), indent=1, default=str)
+    print("MEASURE timing env: %s" % json.dumps(env), flush=True)
+    setup(g, AGUMON)
+    g.set("evo_timer", 0)
+    c0 = r.counters().get("content.moves.finisher_scope", 0)
+    if check(tech_open(r), "stock partner %d: the Tech tab is open" % g.partner_type):
+        tech_timing(r, "5_stock_partner", timing)
+        check(r.counters().get("content.moves.finisher_scope", 0) == c0, "stock partner: the scope never lent")
+    tech_close(r)
+    ms = {k: v.get("busy_ms_per_frame") for k, v in timing.items()}
+    for k, v in timing.items():
+        check(v.get("lines", 0) >= 5 and v["frames"] >= 5 * v.get("fps", 0),
+              "%s: the guest free-ran the window (%s frames, %s report lines)" % (k, v["frames"], v.get("lines")))
+    lend = (ms["1_lend"] + ms["4_lend_again"]) / 2 - ms["3_declined_reference"]
+    calls = timing["1_lend"]["calls"].get("dw.content:moves_view", 0)
+    print("MEASURE tech cost: busy ms/frame %s; lend %+.3f ms/frame (noise |1-4| %.3f), moves_view %.2f calls/frame"
+          % (json.dumps(ms), lend, abs(ms["1_lend"] - ms["4_lend_again"]),
+             calls / max(1, timing["1_lend"]["frames"])), flush=True)
+    check(lend <= 1.0, "the lend costs %.3f ms per frame (<= 1 ms)" % lend)
 
 
 def species_for(a, mode):
@@ -865,6 +931,7 @@ def main():
     ap.add_argument("--dw15", default=dw15_scratch.DW15_BIN)
     ap.add_argument("--roster", action="store_true", help="the Expanded Roster on in every launch (verify_content.Run)")
     ap.add_argument("--cold", action="store_true", help="native overlay code off for the whole mode")
+    ap.add_argument("--timing", action="store_true", help="tech_screen: the per-frame cost, windowed (Task 4)")
     a = ap.parse_args()
     state = os.path.join(a.build, "mods", "state.toml")
     keep = open(state, "rb").read() if os.path.exists(state) else None

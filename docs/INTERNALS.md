@@ -2483,8 +2483,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     during it (and goes back to the stand_in after, the original's own sub-state-3 write of L included), the original
     runs, the rows are restored. Nothing lives past the call, so a frame boundary (savestate, rewind, netplay) sees the
     rows at rest. The recorded-lend check keeps a fight's lend whole and makes the nested call (the view calls the
-    text in `MENU_STATE` 0 and 9) a pass-through, so today only `moves_view` lends. Any other partner declines.
-    `tools/verify_finishers.py tech_screen`.
+    text in `MENU_STATE` 0 and 9) a pass-through, so today only `moves_view` lends: `moves_text` never acts, harmless
+    by design (the view lends around it). Any other partner declines. `tools/verify_finishers.py tech_screen`; its
+    `--timing` measures the lend's per-frame cost (§9, "Open after Phase B").
   With no packs every Tech screen call is the stock body's except those two, and `tools/verify_moves.py parity`
   compares their frames against a build whose bodies are stock.
 - The move list (`dw_moves.h`): `dw_move_count()`, `dw_move_get(i)`, `DwMove {key, name, icon, battle_ok}`. Indices
@@ -5419,6 +5420,14 @@ measured). Generic; `debug_socket_shutdown_test` covers client-first, a client t
       (`STD_tickCameraChase`); `lend_std`'s round-1 finisher checks had emptied those slots. `verify_finishers.py
       round2` (2026-12-07): a converted Guilmon and the stock Agumon start round 2 with no input; with moves[0..2]
       written 0xFF both wait for CONFIRM (GAME.md §15.7). `lend_std` puts the moves back.
+    - ~~The Tech screen lends on each draw call (two full row restores and a lend per `moves_view` call); its
+      per-frame cost was unmeasured, and `moves_text` never acts.~~ **CLOSED, under the 1 ms bar: no change.**
+      `verify_finishers.py tech_screen --timing` (2026-12-07; RelWithDebInfo `build-debug`, visible 1x OpenGL window,
+      VSync off; cases compared inside one launch, as the laptop's ~3x slow state comes and goes): `moves_view` runs
+      0.33 times a frame (20 Hz). Emulation-thread busy ms per frame over 10 s, in stage order (lend; declining on a
+      recorded lend; declining, the same box drawn; lend again; a stock partner): slow state 14.02, 13.75, 14.02,
+      13.22, 13.84; normal 5.68, 6.26, 5.97, 5.93, 6.04. The lend, mean(1, 4) - 3: -0.40 ms (noise |1 - 4| 0.80) and
+      -0.17 ms (noise 0.25), inside the noise both times. `moves_text` never acting is by design: the view lends around it (§3.6).
     - An `[override."<key>".finisher]` is checked against the merged entry, and checked again when a later override
       pack sets `effect_type` or `model` (`content_registry.cpp`, the override check); a later pack's other fields
       do not trigger a recheck. None of them feeds the check today.
