@@ -3311,18 +3311,18 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
     hash), which is then converted again (Gem off) to get the converted checksum and hash; if not, handed -1;
   - the stock card's save in `to_slot` must equal the converted checksum and hash, else handed -1 ("saved over or
     deleted, and nothing is guessed");
-  - `content_record_lookup` finds the entry (record or `.bak`), or the conversion's own is made from the 1.5 save
-    converted again (Gem off: its keys and raised list; none for an Agumon holding its Gems, whose `empty()` entry
-    Part 6 never wrote), not one of the Gems alone. That entry is used only when the new conversion's checksum and
-    hash equal the mark's converted ones: a pack changed since (ids, stand-ins, move lists) would name keys the save
-    does not hold. Then, or with the 1.5 save gone from the 1.5 card, the Gems go into an entry of their own and a
-    line says any pack keys it held cannot be put back (players never lose items). This holds for format-2 marks; a
-    format-1 mark whose 1.5 save is gone is still handed -1 above (known: its converted save cannot be confirmed, so
-    nothing is handed back); the lines go at the first 0xFF bag slot below the size, else slot 0
-    with "the bag has no
-    free slot: they come back when it has one", and an entry that already holds a `glimpup_gem` line gets no second one;
-    then `content_record_add` and one `content_record_save`; handed = taken. The record is written before the marker, so a
-    crash between them is caught by the existing-line check;
+  - `content_record_lookup` finds the entry (record or `.bak`). With none, the conversion's own is made from the 1.5
+    save converted again (Gem off: its keys and raised list; none for an Agumon holding its Gems, whose `empty()`
+    entry Part 6 never wrote), not one of the Gems alone. It is used only when the new conversion's checksum and hash
+    equal the mark's converted ones: a pack changed since (ids, stand-ins, move lists) would name keys the save does
+    not hold. When they differ, or the 1.5 save is gone from the 1.5 card, the Gems go into an entry of their own and
+    a line says any pack keys it held cannot be put back (players never lose items). Only a format-2 mark gets here
+    with its 1.5 save gone: a format-1 one is handed -1 at the first step (known: its converted save cannot be
+    confirmed, so nothing is handed back);
+  - the Gem lines go at the first 0xFF bag slot below the size, else at slot 0 with "the bag has no free slot: they
+    come back when it has one"; an entry that already holds a `glimpup_gem` line gets no second one;
+  - then `content_record_add` and one `content_record_save`; handed = taken. The record is written before the marker,
+    so a crash between them is caught by the existing-line check;
   - an unreadable or unwritable record or `.bak` is transient: the line says "Glimpup Gems wait for the next start" and
     the marks stay as they were.
   `convert_dw15_saves` (`dw_content.cpp`) returns before the pass when no 1.5 card file is left (recon 6.5 step 8): a

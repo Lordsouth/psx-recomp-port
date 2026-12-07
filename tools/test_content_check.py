@@ -5275,6 +5275,22 @@ class SleepAnim(unittest.TestCase):
         self.assertEqual(self.pack(53, mmd=bytes(mmd + last[:-4])),
                          (1, [self.WHERE + "'model.mmd''s animation 53 is empty or cannot be read"]))
 
+    def test_sleep_anim_ends_before_the_next(self):
+        """A one-shot that another animation follows ends at its 0x0000 whatever comes next: the next animation's header
+        and endless loop, with or without 0xCDCD padding first. The walk before 2026-12-07 read on through them both
+        times and said "loops forever" (checked with a Python mirror of both walks)."""
+        head = struct.pack("<H", 10) + bytes(2 * 6 * 3)
+        once = head + struct.pack("<5H", 0x0001, 0xC001, 5, 0x0100, 0x0000)
+        forever = head + struct.pack("<4H", 0x10FF, 0x0001, 0x200A, 0x0001)
+        for pad in (b"", b"\xCD\xCD"):
+            mmd = bytearray(anim_mmd())
+            table = struct.unpack_from("<I", mmd, 4)[0]
+            struct.pack_into("<I", mmd, table + 4 * 52, len(mmd) - table)
+            struct.pack_into("<I", mmd, table + 4 * 53, len(mmd) + len(once) + len(pad) - table)
+            mmd = bytes(mmd + once + pad + forever)
+            self.assertEqual(self.pack(52, mmd=mmd), (0, []), pad)
+            self.assertEqual(self.pack(53, mmd=mmd)[0], 1, pad)   # the next one does loop
+
     def test_sleep_anim_offset_past_the_file(self):
         """An entry whose offset is near 0xFFFFFFFF (offset + 2 would wrap in 32 bits) is refused, never read."""
         mmd = bytearray(anim_mmd())

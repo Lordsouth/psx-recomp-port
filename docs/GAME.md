@@ -2333,8 +2333,12 @@ same place and load their move effects the same way:
   opponent (`:1950-1959`). The intro's own animations never clear that bit: 0x21 (`STD_placePlayer1`,
   `STD_startCameraChase`) and 0x23 (the walk `STD_tickIntroName` and `STD_tickCameraChase` start) loop forever (a
   0x1000 loop of count 0xFF), in every stock model checked (Botamon, Koromon, Agumon, Betamon, Greymon, Gabumon,
-  Angemon, Tokomon, Andromon, H-Kabuterimon) and in the 42 converted ones [disc, M, 2026-12-07, by
-  `content_anim_ends`' rule]. The wait ends in `STD_tickCameraChase` (STD 0x8005AE84, `:2700-2708`): once the fighter
+  Angemon, Tokomon, Andromon, H-Kabuterimon) [disc, M, 2026-12-07; of the stock entries that read 0, the
+  closing-0x0000 rule changed only DIGI 12 and 13 (11.2, Animation stream)] and in the 39 converted ones with a model
+  file of their own (the other 3 borrow stock KORO, MTGR, BOTA) [files on disk, `build-debug/mods/generated/dw15`,
+  2026-12-07: a mirror of `content_anim_ends` gives 0 for both in all 39 under the closing-0x0000 rule and the one
+  before it, and 1 for 38 of their 39 move animations 0x2E]. The wait ends in `STD_tickCameraChase` (STD 0x8005AE84,
+  `:2700-2708`): once the fighter
   is within 50 of `STD_INTRO_TARGET_POS` (0x8007B6F4; `STD_isPositionNearEntity`, `:2614-2632`) it starts the first
   of `stats.base.moves[0..2]` (DigimonEntity +0x44) that is not 0xFF, sets `animFlag |= 2` and the chase timer
   (`STD_INTRO_CAMERA_CHASE` 0x80135144) to -1, and that one-shot move clears bit 0 as it ends. With no regular move

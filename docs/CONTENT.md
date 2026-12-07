@@ -570,8 +570,6 @@ multiplier = 0
   finisher shows the pack's name and numbers until the game restarts.
 - A soft reset or a quit mid-fight leaves the lent row until the next fight, and until then the Tech screen may show
   the stand_in's name and numbers.
-- With a converted 1.5 Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits for a
-  button press. The cause is not established (GAME.md §15.7).
 
 **`[voice]`** (built in Part 3). A Digimon's own voices, one file per sound bank, each in the game's own format: a
 chunk of the voice banks (u32 vhOffset, u32 vbOffset, a `pBAV` VAB header, then the samples). The game plays
