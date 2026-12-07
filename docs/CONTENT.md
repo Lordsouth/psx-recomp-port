@@ -658,7 +658,7 @@ field = "voice_field.vhb"
   `name` in `digimon.toml` stays the default language. One language is required and the others are optional. A future
   font pack extends what can be drawn, and the check follows the active font.
 
-## Slots — built in Part 1 (Digimon) and Part 7 Phases A and C (items); planned (maps part 8)
+## Slots — built in Part 1 (Digimon), Part 7 Phases A and C (items) and Part 8 Phase A (map rows)
 
 The game numbers Digimon, items and maps with one byte. A modded Digimon is given a free number (a *slot*) only while
 the game needs it: as the partner, on a map, in a battle, or named by a script or menu. Today the free values are
@@ -1576,21 +1576,25 @@ reads nothing.
 
 ```
 section talk 7
-choice "Buy meat for 500" "Sell meat for 300" "Leave"
+choice "Buy meat for 100" "Sell meat for 20" "Leave"
 case 1
-if money < 500
+if money < 100
 say "Not enough bits."
 else
-take money 500
 give item stock:item/meat 1
+if trigger 0
+say "Your bag is full."
+else
+take money 100
 say "Here is your meat."
+endif
 endif
 case 2
 if item stock:item/meat == 0
 say "You have no meat."
 else
 take item stock:item/meat 1
-give money 300
+give money 20
 say "Thanks for the meat."
 endif
 case 3
@@ -1598,6 +1602,10 @@ say "Bye!"
 endchoice
 end
 ```
+
+The item is given first and the bits taken only when it went in: `if trigger 0` right after the `give` is the full
+bag, so a player with no room keeps the bits. A meat's own price is 50 (the disc's item row) and a shop's Sell pays
+half that, 25; the talk pays 20, no more, so buying a meat anywhere and selling it here makes no bits.
 
 The arrival of a script with a `fight` clears pstat 0xFA before its `end` (a section added in front if the script had no arrival), so a fled or won predefined fight does not leave the screen's next arrival one. A script whose every `fight` is skipped (no one in it stands) is served as if it had no fight.
 
@@ -1623,8 +1631,8 @@ with the save, by name (`flags = ["<pack> <name> <name> ..."]`, one string per p
 `format = 7`, and a card saved by an older port, which kept a set flag as a variable line holding 1, loads with its
 flags), loaded with it, and cleared by a New Game or by a save that has no record entry; a pack sees only its own.
 **Renaming a flag forgets it:** at the load, a name that no loaded script of its pack uses as a flag any more is
-dropped, with a line (`content.save.flag_dropped`). So is renaming what a flag's default name comes from, such as a
-chest's screen folder or name, once chests default their flag name from them. The flags of a pack that is not installed
+dropped, with a line (`content.save.flag_dropped`). So is renaming what a flag's default name comes from: a chest's
+or a once pickup's screen folder or name, when map.toml names no `flag` (it defaults to `<folder>_<name>`). The flags of a pack that is not installed
 are kept and written again by the next save, and so are those of a pack with a map refused at load that its loaded
 maps do not name (a broken script never loses a player's flags). A save state made with another pack set treats the flag bits as it treats
 the variable rows: content the current packs lack is not restored. One name cannot be both a
