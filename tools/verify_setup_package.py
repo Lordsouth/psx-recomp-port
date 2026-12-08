@@ -26,7 +26,8 @@ must match their hashes):
   packs    No packs folder ships (packs/, mods/packs/): the content test pack
            packs/dw.test is debug only, copied into a debug build's mods/packs by
            tools/verify_content.py for one run. Its repo copy must hold stock
-           keys only, no game data.
+           keys only, no game data (TOML, synthetic item icons, and each test
+           screen's text script.txt).
 
   test hooks No staged binary (.exe, .dll) holds the test-only debug verbs
            `content move test add`, dw_move_add_test, `content select test` or the item
@@ -336,6 +337,14 @@ def check_mod_payloads(package, root, present):
     return bad
 
 
+def is_utf8(data):
+    try:
+        data.decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
 def check_test_pack(present, repo=ROOT):
     """-> problems with the content test pack (docs/CONTENT.md, tools/verify_content.py).
 
@@ -357,8 +366,11 @@ def check_test_pack(present, repo=ROOT):
             rel = os.path.relpath(path, repo).replace(os.sep, "/")
             if not name.endswith(".toml"):
                 with open(path, "rb") as f:
-                    if not synthetic_icon(rel, f.read(1 << 16)):
-                        bad.append("test pack holds a file that is not TOML (game data?)  %s" % rel)
+                    data = f.read(1 << 16)
+                # a test screen's own map script (docs/CONTENT.md: the test pack commits map.toml and script.txt)
+                script = re.fullmatch(r"packs/dw\.test/maps/[^/]+/script\.txt", rel) and is_utf8(data)
+                if not script and not synthetic_icon(rel, data):
+                    bad.append("test pack holds a file that is not TOML (game data?)  %s" % rel)
                 continue
             with open(path, "rb") as f:
                 doc = tomllib.load(f)
