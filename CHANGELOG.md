@@ -9,7 +9,7 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ---
 
-## Unreleased
+## 0.8.0
 
 **New: map packs get chests, pickups, shops and a map tool.** A content pack's screen can now hold:
 - treasure chests (`[[chest]]`, up to 8), each opened once: a full bag leaves the chest closed, so nothing is lost;
