@@ -116,7 +116,7 @@ int content_anim_ends(const uint8_t* tbl, size_t n, uint32_t id, int bones) {
     if (!e || e + 2 > n) return -1;
     const uint32_t head = half(e), frames = head & 0x7FFF;  /* frameCount; bit 15: each bone has a scale too */
     size_t p = e + 2 * (1 + (size_t)std::max(0, bones - 1) * ((head & 0x8000) ? 9 : 6));
-    bool endless = false;
+    bool endless = false, first = true;
     for (; p + 2 <= n;) {
         const uint32_t w = half(p), op = w & 0xF000;
         if (op == 0x1000) {  /* a loop's start: count in the low byte, 0xFF never counts down */
@@ -126,6 +126,11 @@ int content_anim_ends(const uint8_t* tbl, size_t n, uint32_t id, int bones) {
         }
         if (op > 0x4000) return -1;  /* tickAnimation's switch has no case: the instruction never advances */
         if ((w & 0xFFF) > frames) return 1;  /* never reached before frameCount ends the animation */
+        /* The closing 0x0000: loopEndFrame 0 never meets animFrame (1 up to frameCount), so the animation ends there,
+         * whatever follows (the next animation, padding, or the file's end) (anim.c:348-354). Not the first
+         * instruction, which startAnimation's loopEndFrame 1 runs whatever its frame (anim.c:228-230, 302). */
+        if (!w && !first) return 1;
+        first = false;
         if (op == 0x2000) {
             if (endless) return 0;
             p += 4;

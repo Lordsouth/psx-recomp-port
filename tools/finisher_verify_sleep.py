@@ -224,7 +224,9 @@ def sleep(a):
     tmp = tempfile.mkdtemp(prefix="verify_finishers_sleep_")
     try:
         pack = os.path.join(tmp, "dw.test")
-        shutil.copytree(TEST_PACK, pack)
+        # maps/screen alone, as install_packs copies packs/dw.test itself: the glade art it adds fits that screen only
+        shutil.copytree(TEST_PACK, pack, ignore=lambda d, names: [x for x in names if x != "screen"]
+                        if os.path.basename(d) == "maps" else [])
         toml = os.path.join(pack, "digimon", "tester", "digimon.toml")
         text = open(toml, encoding="utf-8").read()
         text, k = re.subn(r"(?m)^(lifespan = .*)$", r"\1\nsleep_anim = %d" % n, text, count=1)   # before any [table]

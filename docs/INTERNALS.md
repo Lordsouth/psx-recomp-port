@@ -1800,6 +1800,12 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     compare). The slot tests require it 0.
 - **Exhaustion** is a loud error: when no value is free the bind is refused (-1), the plan log says `ERROR: all 75
   Digimon slots are bound; <key> is not bound and nothing was overwritten`, and `content.slot.exhausted` counts it.
+  The line, and the callers' skip lines, go through `slot_log_once`: once a launch each, though a shop list is filled
+  at every opening (`verify_items buy`: reopened, said once) and a row at every bind; the counter and the refusal's
+  reason (`why`) still come every time. Every skip line of those callers goes through it, whatever its cause, not
+  only exhaustion: a shop list's `not listed` (an unbindable item, an unreadable field, the 128-row cap, a pack shop's
+  "not a stock item"), a Digimon row's `drop_item ... not bound`, and the map rows' fill failures (exhausted, or the
+  bind's own refusal).
   A bound value is never reused. The chooser then picks nothing (no evolution) rather than another target.
 - **1.5.** Under dw15 the plugin is inert before it allocates, and the overrides are package-gated under `dw.core`,
   which gives way: no slot binds, no sweep runs.
@@ -2483,8 +2489,9 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
     during it (and goes back to the stand_in after, the original's own sub-state-3 write of L included), the original
     runs, the rows are restored. Nothing lives past the call, so a frame boundary (savestate, rewind, netplay) sees the
     rows at rest. The recorded-lend check keeps a fight's lend whole and makes the nested call (the view calls the
-    text in `MENU_STATE` 0 and 9) a pass-through, so today only `moves_view` lends. Any other partner declines.
-    `tools/verify_finishers.py tech_screen`.
+    text in `MENU_STATE` 0 and 9) a pass-through, so today only `moves_view` lends: `moves_text` never acts, harmless
+    by design (the view lends around it). Any other partner declines. `tools/verify_finishers.py tech_screen`; its
+    `--timing` measures the lend's per-frame cost (§9, "Open after Phase B").
   With no packs every Tech screen call is the stock body's except those two, and `tools/verify_moves.py parity`
   compares their frames against a build whose bodies are stock.
 - The move list (`dw_moves.h`): `dw_move_count()`, `dw_move_get(i)`, `DwMove {key, name, icon, battle_ok}`. Indices
@@ -3273,7 +3280,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   the stock buy rule (0 over the budget; with a free slot 1 unless a stack holds 99; without one 1 when a stack holds
   under 99), used for merit rows too, which is the stock merit rule plus 0 at a 99 stack (stock merit rows are not
   touched). A failed bind skips the row with `shop <key>: <item> not listed: <why>` (`merit shop: ...` for the merit
-  list). The list stops at 128 rows with one line. The flags are ORed into the return value. With no pack items, or
+  list), once a launch (`slot_log_once`: the list fills at every opening). The list stops at 128 rows with
+  one line. The flags are ORed into the return value. With no pack items, or
   `dw.content` inert, the wrap returns right after the original. A listed value is a non-strict reference through the list
   buffer until `destroyItemMenuBox`; a bought stack is a strict bag reference; sweeps run at map loads only, so an unbought
   value is freed at the next one.
@@ -3303,11 +3311,18 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
     hash), which is then converted again (Gem off) to get the converted checksum and hash; if not, handed -1;
   - the stock card's save in `to_slot` must equal the converted checksum and hash, else handed -1 ("saved over or
     deleted, and nothing is guessed");
-  - `content_record_lookup` finds the entry (record or `.bak`), or a new one is made (an Agumon holding its Gems has none:
-    `empty()` is true for it); the lines go at the first 0xFF bag slot below the size, else slot 0 with "the bag has no
-    free slot: they come back when it has one", and an entry that already holds a `glimpup_gem` line gets no second one;
-    then `content_record_add` and one `content_record_save`; handed = taken. The record is written before the marker, so a
-    crash between them is caught by the existing-line check;
+  - `content_record_lookup` finds the entry (record or `.bak`). With none, the conversion's own is made from the 1.5
+    save converted again (Gem off: its keys and raised list; none for an Agumon holding its Gems, whose `empty()`
+    entry Part 6 never wrote), not one of the Gems alone. It is used only when the new conversion's checksum and hash
+    equal the mark's converted ones: a pack changed since (ids, stand-ins, move lists) would name keys the save does
+    not hold. When they differ, or the 1.5 save is gone from the 1.5 card, the Gems go into an entry of their own and
+    a line says any pack keys it held cannot be put back (players never lose items). Only a format-2 mark gets here
+    with its 1.5 save gone: a format-1 one is handed -1 at the first step (known: its converted save cannot be
+    confirmed, so nothing is handed back);
+  - the Gem lines go at the first 0xFF bag slot below the size, else at slot 0 with "the bag has no free slot: they
+    come back when it has one"; an entry that already holds a `glimpup_gem` line gets no second one;
+  - then `content_record_add` and one `content_record_save`; handed = taken. The record is written before the marker,
+    so a crash between them is caught by the existing-line check;
   - an unreadable or unwritable record or `.bak` is transient: the line says "Glimpup Gems wait for the next start" and
     the marks stay as they were.
   `convert_dw15_saves` (`dw_content.cpp`) returns before the pass when no 1.5 card file is left (recon 6.5 step 8): a
@@ -3319,7 +3334,11 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   converted, "1.5 saves not converted, Glimpup Gems handed back: see report" (61) when a conversion failed but Gems
   were handed back, "Glimpup Gems come at the next start: see conversion-report.txt" (62) when the only lines are
   transient "wait" ones, and the old "1.5 saves not converted: ..." otherwise. So a hand-back toast hides "not
-  converted" in a start that did both; the report keeps both lines. At load `content_load_restore` pushes "Pack items
+  converted" in a start that did both; the report keeps both lines. The report file itself unwritable (its "the report
+  ... could not be written" line) is no failure: the toast says so instead of pointing at it, "1.5 saves converted; the
+  report could not be written" (52), "1.5 saves not converted; ..." (56), "Glimpup Gems handed back; ..." (57) or "The
+  1.5 save report could not be written: see the log" (53). This toast takes precedence over the "Glimpup Gems not
+  handed back" and "come at the next start" notices, which then go to the log only. At load `content_load_restore` pushes "Pack items
   kept for now: they come back next load" (49, 10 s) after its items loop when at least one line was kept for room (not
   for a missing pack), or "Record restored from backup; some pack items kept" (49) when the "Content record restored
   from its backup" toast fired earlier in the same load (`Record::restored`), so neither notice is lost; a partner
@@ -3327,10 +3346,11 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   The hand-back pass returns (marks untouched) unless the conversion's own preconditions hold: both cards formatted
   and the stock move lists known.
 - **Tests.** Offline: `test_content_check.py` (shop keys and `sold_at` rules, warnings, `StockKeys.test_shop_keys`, drop
-  keys and the pin warning, the worked example); `test_dw15_saves.py` (145 checks: the Gem item against the constraint
+  keys and the pin warning, the worked example); `test_dw15_saves.py` (181 checks since the bug-fix pass: the Gem item against the constraint
   dict and the disc icon, a fresh conversion's lines and marker, the legacy pack's format-1 case, the hand-back run twice,
-  an overwritten save, an Agumon with Gems, a full bag). In the game (`verify_items.py`, a `DW_TEST_HOOKS` build, `--build`
-  and `--seed` absolute): `shop_keys` (9 rows), `buy` (35 checks: list, buy, bound across a map load, 99 stack, full bag,
+  an overwritten save, an Agumon with Gems, a full bag; since the bug-fix pass also a lost record entry in either
+  marker format and with its 1.5 save gone, and an unwritable report). In the game (`verify_items.py`, a `DW_TEST_HOOKS` build, `--build`
+  and `--seed` absolute): `shop_keys` (9 rows), `buy` (39 checks: list, buy, bound across a map load, 99 stack, full bag,
   all 127 slots bound, freed on the next load), `merit`, `drop` (a stock override through a battle's end box and pickup;
   a pack Digimon's drop across map loads; Guaranteed Item Drops), `kept_toast`; `verify_dw15_saves.py --case gemtech`
   (the toast and the Gem fed to Agumon). The test pack gained `sold_at` on the tonic, `merit_price` 30 on the salve and the
@@ -5402,13 +5422,40 @@ measured). Generic; `debug_socket_shutdown_test` covers client-first, a client t
     and in the shout, 1.5's x2 and x3 kept; `sleep_anim` replaces bedtime's 11; the converter writes both
     (`verify_finishers.py`, every mode; `finishers12` and `sleep15` on the converted pack).
   - **Open after Phase B (parked):**
-    - The converted Ultimate's second move (animation 47, tech 45) never casts. Phase A's two `levels_fight` runs saw 0
+    - ~~The converted Ultimate's second move (animation 47, tech 45) never casts. Phase A's two `levels_fight` runs saw 0
       casts, and Phase B Task 1 forced it as a command (COMBAT_DATA currentCommand 8, the move in all three equipped
       slots, 30 s in the battle room): 0 casts, its MP cost 55 against MP 9957, range 1, distance 0, flags 0, so it is
       not MP or distance; the partner played only idle, walk, hit and one other move's animation (33, 34, 36, 37, 40,
-      48). `levels_fight` equips only castable moves and leaves it out of the landing.
-    - With a converted Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits on the
-      partner's stat screen for a button press, with or without a `[finisher]` (GAME.md §15.7). Not established why.
+      48). `levels_fight` equips only castable moves and leaves it out of the landing.~~
+      **CLOSED, not a port bug: Counter only fires as a reaction.** Tech 45 is Counter (0x2D): `BTL_isMoveUsable`
+      refuses it for every command and AI pick, and it fires only from `BTL_tickAttackHits` against a melee attack
+      (GAME.md §7.9); 1.5's BTL keeps that rule. `verify_dw15.py move47` (2026-12-07): as command 8, 0 casts for the
+      stock Andromon and the converted Angewomon; against melee-only enemies, 3 to 23 counters per 60 s across runs
+      (the count follows the enemies' misses [inferred]).
+      `levels_fight` leaves 0x2D out by that rule. A "never casts" report from a forced command must be checked
+      against `BTL_isMoveUsable` first: Counter [run, `move47`]; finishers (techs 0x3A-0x70), range 4 with no buffs
+      left, flag bit 0 with no target [read from the code, `src/btl/battle_main.c:2334-2344`].
+    - ~~With a converted Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits on the
+      partner's stat screen for a button press, with or without a `[finisher]` (GAME.md §15.7). Not established why.~~
+      **CLOSED, not a port bug: a harness artifact.** The intro ends on the partner's first equipped regular move
+      (`STD_tickCameraChase`); `lend_std`'s round-1 finisher checks had emptied those slots. `verify_finishers.py
+      round2` (2026-12-07): a converted Guilmon and the stock Agumon start round 2 with no input; with moves[0..2]
+      written 0xFF both wait for CONFIRM (GAME.md §15.7). `lend_std` puts the moves back.
+    - ~~The Tech screen lends on each draw call (two full row restores and a lend per `moves_view` call); its
+      per-frame cost was unmeasured, and `moves_text` never acts.~~ **CLOSED, under the 1 ms bar: no change.**
+      `verify_finishers.py tech_screen --timing` (2026-12-07; the owner's laptop, 165 Hz panel, drawable 1920x1440;
+      RelWithDebInfo `build-debug`, 1x OpenGL, the same windowed launch flags as `measure_room_cost.py`, VSync off;
+      cases compared inside one launch, as the laptop's ~3x slow state comes and goes, even mid-launch): `moves_view`
+      runs 0.33 times a frame (20 Hz), and each call
+      restores twice (55 rows, each `spec_of` over 255 species values building a key string) and lends once [read
+      from the code]. Emulation-thread busy ms per frame over 10 s, in stage order (lend; declining on a recorded
+      lend; declining, the same box drawn; lend again; a stock partner) [run]: slow state 14.42, 14.20, 13.98, 14.26, 14.16
+      and 14.02, 13.75, 14.02, 13.22, 13.84; normal 5.68, 6.26, 5.97, 5.93, 6.04. The lend, mean(1, 4) - 3: +0.36 ms
+      (noise |1 - 4| 0.16), -0.40 (noise 0.80), -0.17 (0.25) [run]. At most about 0.36 ms a frame on average, so
+      about 1 ms on the one frame in three that draws, in the slow state; about a third of that at normal speed
+      [inferred]. A fourth
+      run saw the slow state switch on after stage 1 (noise 7.4): the tool now FAILs a run whose noise is over 1 ms.
+      `moves_text` never acting is by design: the view lends around it (§3.6).
     - An `[override."<key>".finisher]` is checked against the merged entry, and checked again when a later override
       pack sets `effect_type` or `model` (`content_registry.cpp`, the override check); a later pack's other fields
       do not trigger a recheck. None of them feeds the check today.
@@ -5466,6 +5513,7 @@ measured). Generic; `debug_socket_shutdown_test` covers client-first, a client t
   and `--raw --trigger money` left the same orphan. After it, 5 of 5 passed with no
   orphan and control back [run]. `verify_smooth60.py --fade` still
   flips state 5 itself, with no write that awards a medal first.
+* **"Agumon's store" lag (Smooth 60 off), bounded, not fixed**: the Item Keeper costs 1.03-1.17x the plaza in each renderer, resolution and VSync case measured (each once, in a fixed order; 1.25x GPU-bound), with no hotspot; it lags only on a host already near 16.7 ms a frame [inferred] (Software at the default 4x, a slow or power-saving CPU, high resolution on a short GPU; VSync on at 60 Hz may halve such a frame, not run). Table, profile and what a player report needs: `docs/investigations/2026-12-06-smooth60-vsync-flash-lag.md` §4 [run 2026-12-07].
 * **W2 UI counter-squash does not work** (§5.2). Dormant.
 * ~~Widescreen's entry hooks never ran.~~ **CLOSED (0.4.0)**: the framework
   update made entry hooks plan-selected (§2.2), and the widescreen manifest
@@ -5683,7 +5731,7 @@ and family; balance is still playtesting.
 
 Two things are not solved by the relocation:
 
-* **Evo-chart icons — for all 52, not just slot 114.** The chart is a fixed
+* ~~**Evo-chart icons — for all 52, not just slot 114.** The chart is a fixed
   61-slot layout with baked screen positions, so there is no free position for
   a new species and copying a donor entry draws the newcomer on top of that
   donor. `EVOCHART_ICONS` is relocated and grown with the other tables, but no
@@ -5691,7 +5739,13 @@ Two things are not solved by the relocation:
   evochart-authoring path, only the relocation and the cursor fix. Slot 114's
   entry is deliberately left zero and what that draws has not been looked at.
   The player-facing consequence is stated in the changelog: the chart still
-  shows 62 cells, so the new Digimon do not all appear on it.
+  shows 62 cells, so the new Digimon do not all appear on it.~~
+  **CLOSED (Part 2): the chart lays itself out.** The native chart (`dw_chart.cpp`, laid out by
+  `content/content_chart.h`) keeps page 0 as the stock chart and puts species 62, the roster's 63-114 (roster on)
+  and pack Digimon on pages 1+ in level bands, each box drawn with disc art, an icon file or the placeholder (§3.6
+  "The chart layout"). `verify_chart.py --mode chart` (2026-12-07): case `pages` (the game's boxes equal
+  content_check's layout, every box reached on every page) and `icons` (every roster box shows disc art or the
+  placeholder) [run].
 * ~~Prosperity Points still ignore new recruits.~~ Stale; see above.
 
 Full analysis was in the lost research archive; not re-checked. Tier-3 (type ids beyond 179) was

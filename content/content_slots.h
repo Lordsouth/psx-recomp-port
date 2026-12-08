@@ -53,6 +53,9 @@ const ContentEntry* slot_entry(const SlotTable& t, uint32_t v);
 /* The sweep: refs recounted from guest memory, unreferenced bindings freed. Returns one line per freed value and per
  * reference to an unbound value (also counted, "content.slot.unbound_ref"). */
 std::vector<std::string> slot_sweep(const SlotTable& t);
+/* The plan log's line s ("dw.content: s"), the first time this launch only: a skip or ERROR said at every fill while
+ * the slots are exhausted (a shop list at every opening, a Digimon row at every bind) says nothing new. */
+void slot_log_once(const std::string& s);
 
 /* The Digimon table (dw_content.cpp registers it with content_slots_set_digimon; nullptr while the plugin is inert).
  * The brief's API: */

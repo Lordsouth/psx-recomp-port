@@ -570,8 +570,6 @@ multiplier = 0
   finisher shows the pack's name and numbers until the game restarts.
 - A soft reset or a quit mid-fight leaves the lent row until the next fight, and until then the Tech screen may show
   the stand_in's name and numbers.
-- With a converted 1.5 Digimon (a model file of its own) as the partner, a tournament's round-2 intro waits for a
-  button press. The cause is not established (GAME.md §15.7).
 
 **`[voice]`** (built in Part 3). A Digimon's own voices, one file per sound bank, each in the game's own format: a
 chunk of the voice banks (u32 vhOffset, u32 vbOffset, a `pBAV` VAB header, then the samples). The game plays
@@ -594,7 +592,7 @@ battle = "voice_battle.vhb"
 field = "voice_field.vhb"
 ```
 
-**Planned for Digimon:** eggs and starters (part 4).
+**Built for Digimon in Part 4:** eggs and starters (`egg`, `starter` above).
 
 ## Assets — built in Part 1
 
@@ -654,9 +652,11 @@ field = "voice_field.vhb"
 - **Why two kinds.** The game stores a name as bytes and draws an ASCII byte through `convertAsciiToJis`, and a byte
   with its high bit set as the first of a Shift-JIS pair. Stock names are plain ASCII. The ASCII apostrophe and double
   quote convert to codes the font has no glyph for, so the port writes the glyph's own pair for them.
-- **Planned (items and maps, parts 7-8):** names, descriptions and dialogue as keyed text in per-language files.
-  `name` in `digimon.toml` stays the default language. One language is required and the others are optional. A future
-  font pack extends what can be drawn, and the check follows the active font.
+- **Built in parts 7-8, in one language:** an item's `name` and `description` are fields of its `item.toml` (Items),
+  and a map's dialogue is its script's `say` and `text` lines (Map scripts), each with its own limits there.
+- **Planned (no part yet):** keyed text in per-language files, these fields staying the default language. One language
+  is required and the others are optional. A future font pack extends what can be drawn, and the check follows the
+  active font.
 
 ## Slots — built in Part 1 (Digimon), Part 7 Phases A and C (items) and Part 8 Phase A (map rows)
 
@@ -676,7 +676,8 @@ number, only keys.
 - **When it is given back.** At the next map load after nothing names it any more. Named means: in the bag (its
   `size` slots), in the tamer's hand, lying on the field, in a chest, as a Digimon row's `drop_item`, or in an open shop or Item Keeper list. Dropping
   it from the bag, selling it or losing it frees it at the next map load. It is never freed in the middle of a scene.
-- **All 127 taken.** The 128th item is refused with an ERROR line (`content.slot.exhausted`); no row is overwritten.
+- **All 127 taken.** The 128th item is refused with an ERROR line, said once a launch for each item however often it is
+  asked for again (`content.slot.exhausted` counts every refusal); no row is overwritten.
 
 *Built in Part 1 (Digimon):*
 - **When a slot is given.** Today: when a pack Digimon wins an evolution decision. Maps, scripts and menus that name
@@ -897,8 +898,9 @@ stock rows. A row is a pack item whose `sold_at` names the open shop, in pack it
   `price` is more than your bits, when a stack of it already holds 99, or when the bag has no free slot and no stack of
   it to grow. Buying takes `amount * price` and gives the item as a stock one is given; it writes no trigger (a stock
   buy writes none either).
-- **A row that cannot be bound is skipped** with one line in the log (`shop stock:shop/market_manager: <item> not
-  listed: <why>`, as when all 127 item slots are bound), and the list still opens with its stock rows. A listed item
+- **A row that cannot be bound is skipped** with one line in the log, once a launch however often the list is filled
+  again (`shop stock:shop/market_manager: <item> not listed: <why>`, as when all 127 item slots are bound), and the
+  list still opens with its stock rows. A listed item
   holds a slot while the list is open and the bought stack holds it as any bag item does; an item you did not buy is
   freed at the next map load.
 - **At most 128 rows** a list: past that the list stops, with one logged line naming the first item left out. The
@@ -933,11 +935,16 @@ the disc is stored in the repository. The Gems of a 1.5 save come back with the 
   to a line.
 - **A save converted before this version** gets them at the next start, once, if the stock card's save is still the
   converted one (the 1.5 card must still hold the 1.5 save). Saved over or deleted since: they are not handed back, the
-  report says so once, and it is never retried (nothing is guessed). Rerunning adds nothing.
+  report says so once, and it is never retried (nothing is guessed). Rerunning adds nothing. If the save's record
+  entry was lost, it is put back as the conversion wrote it, with the Gems. For a save converted by this version's
+  conversion (Part 7 on), if the 1.5 save is gone from its card too, or the pack changed since, its pack keys cannot
+  come back, but the Gems still do, in an entry of their own. A save converted by Part 6's builds needs its 1.5 save
+  on the card: without it the Gems are not handed back (as above).
 - **A full bag** does not refuse them: the line is written, and at load it stays in the record's kept lines, carried by
   every later save and tried again at each load, with the "Pack items kept" line on screen (Saves).
 - The report (`saves/dw15/conversion-report.txt`) says "Glimpup Gems handed back" or "Glimpup Gems not handed back", and
-  one line on screen says it with the conversion. `saves/dw15/converted.toml` is `format = 2` (a count of Gems handed, or
+  one line on screen says it with the conversion. If the report itself cannot be written, the line on screen says so
+  instead (the lines are still in the log). `saves/dw15/converted.toml` is `format = 2` (a count of Gems handed, or
   -1 for not handable); the port reads format 1 too. A development build older than Phase C refuses format 2 and
   converts nothing.
 
@@ -1410,8 +1417,8 @@ end
   a stock item's own price comes from the disc, so with no disc only a pack item's or an `[override]`'s is checked.
 - **Price above 9999.** The shop prints 4 digits, so a good's `price` over 9999 loads with a warning, as an item's
   `sold_at` price does.
-- **A pack item that has no value now** (every item slot held) is left off the list, with one line in the log each time
-  the list is drawn (`shop <name> of <screen key>: <item> not listed: <why>`); the rest of the list opens. A listed pack
+- **A pack item that has no value now** (every item slot held) is left off the list, with one line in the log the
+  first time this launch (`shop <name> of <screen key>: <item> not listed: <why>`); the rest of the list opens. A listed pack
   item holds its slot as a `sold_at` row does (Items, "Shops").
 - **Checked at load.** More than 4 shops, a shop with no goods or more than 32, a price outside 1-999999, an unknown
   item key, two shops with one name, or one item twice in a shop (`shop[0].goods[1].item: 'stock:item/meat' is also

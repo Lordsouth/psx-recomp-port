@@ -6,7 +6,9 @@ card's move slots valid for the stand-in, the bag after the Glimpup Gems, the ro
 a second run converting nothing, a changed save converting again, a stock save untouched, a full card skipped, copy 0
 broken; the Glimpup Gem item the pack holds and its hand-back (Part 7 Phase C): written at once by a fresh conversion,
 the one-time pass over a format-1 marker (a gemtech conversion of a pack with no Gem item), an overwritten save, an
-Agumon with Gems (no record entry before the pass), a full bag (format 2), and each run again changing nothing.
+Agumon with Gems (no record entry before the pass), a full bag (format 2), a lost record entry (put back with its
+keys, either marker format; with the 1.5 save gone too, or the pack changed since, the Gems alone, handed 5), an
+unwritable report (the toast says so, the result stands), and each run again changing nothing.
 
   python tools/test_dw15_saves.py --build <abs build-debug> [--dw15 <1.5 image>]
 """
@@ -220,6 +222,76 @@ def gem_cases(a, tmp, gt_src, gt_mark, fresh_card):
     check(not any("items" in e for e in c.record()["save"]), "overwritten: no items line")
     before = c.files()
     check(c.run() == [] and c.files() == before, "overwritten: never retried")
+
+    # The converted save's record entry lost (record and .bak gone): the pass puts back the conversion's own entry,
+    # keys included, not a bare one of the Gems alone. Both marker formats (format 2 converts the 1.5 save again).
+    def drop_record(c):
+        for f in os.listdir(os.path.join(c.dir, "cards")):
+            if f.startswith("card1.content.toml"):
+                os.remove(os.path.join(c.dir, "cards", f))
+    for fmt1 in (True, False):
+        name = "gem-lost-entry-f%d" % (1 if fmt1 else 2)
+        c = legacy_case(a, tmp, name, gt_src, fmt1)
+        e0 = next((e for e in c.record()["save"] if e["slot"] == 0), {})
+        drop_record(c)
+        out = c.run()
+        _b, p = stock_save(c.card(), 0)
+        e = next((e for e in c.record()["save"] if e["slot"] == 0), {})
+        check(handed(out) and e0.get("partner") and e.get("items") == ["%d %s 5" % (free_slot(p), item)] and
+              dict(e, items=None) == dict(e0, items=None),
+              "%s: the entry put back with its keys and the Gems (%s)" % (name, e))
+        before = c.files()
+        check(c.run() == [] and c.files() == before, "%s: a second run changes nothing" % name)
+    # ... the pack changed since the conversion (Veemon a Champion now: another stand-in), format 2: converting the
+    # 1.5 save again no longer gives the card's save, so its keys are not guessed from it: the Gems alone.
+    changed = os.path.join(tmp, "changed", "dw15")
+    shutil.copytree(a.pack, changed)
+    idp = os.path.join(changed, "ids.toml")
+    row = next(r for r in tomllib.load(open(idp, "rb"))["species"] if r.split()[:3] == ["114", "veemon", "3"])
+    text = open(idp, encoding="utf-8").read()
+    if check(text.count('"%s"' % row) == 1, "changed pack: Veemon's ids row found once"):
+        open(idp, "w", encoding="utf-8", newline="\n").write(
+            text.replace('"%s"' % row, '"%s"' % row.replace("114 veemon 3 ", "114 veemon 4 ", 1)))
+        c = legacy_case(a, tmp, "gem-lost-changed", gt_src, fmt1=False)
+        drop_record(c)
+        out = c.run(changed)
+        _b, p = stock_save(c.card(), 0)
+        want = {"slot": 0, "checksum": struct.unpack_from("<I", p, 0x4FC)[0], "payload": "%08x" % payload_hash(p),
+                "packs": ["dw15 1.0.0"], "items": ["%d %s 5" % (free_slot(p), item)]}
+        check(handed(out) and any("the pack changed since" in l for l in out) and c.record()["save"] == [want] and
+              c.marks()[0].split()[5:7] == ["5", "5"], "changed pack: the Gems kept in an entry of their own, no keys "
+              "guessed (%s) %s" % (c.record()["save"], out))
+    # ... and the 1.5 save gone from the 1.5 card too (format 2): the keys are lost either way, but the Gems are not:
+    # an entry of the Gems alone, handed 5, and the line says the keys could not be put back.
+    c = legacy_case(a, tmp, "gem-lost-gone", gt_src, fmt1=False)
+    drop_record(c)
+    d15 = bytearray(open(os.path.join(c.dir, "dw15", "card1.mcd"), "rb").read())
+    blk = saves(d15)[0][1]
+    struct.pack_into("<I", d15, 0x80 * blk, 0xA1)            # its directory frame free
+    open(os.path.join(c.dir, "dw15", "card1.mcd"), "wb").write(bytes(d15))
+    out = c.run()
+    _b, p = stock_save(c.card(), 0)
+    want = {"slot": 0, "checksum": struct.unpack_from("<I", p, 0x4FC)[0], "payload": "%08x" % payload_hash(p),
+            "packs": ["dw15 1.0.0"], "items": ["%d %s 5" % (free_slot(p), item)]}
+    check(handed(out) and any("any pack keys it held cannot be put back" in l for l in out) and c.record()["save"] == [want] and
+          c.marks()[0].split()[5:7] == ["5", "5"], "lost and gone: the Gems kept in an entry of their own, handed 5 "
+          "(%s) %s" % (c.record()["save"], out))
+    before = c.files()
+    check(c.run() == [] and c.files() == before, "lost and gone: a second run changes nothing")
+
+    # The report cannot be written (a folder in its place): the toast says so, and the hand-back stands.
+    c = legacy_case(a, tmp, "gem-report-unwritable", gt_src)
+    os.remove(os.path.join(c.dir, "dw15", "conversion-report.txt"))
+    os.makedirs(os.path.join(c.dir, "dw15", "conversion-report.txt"))
+    out = c.run()
+    check(handed(out) and c.marks()[0].split()[5:7] == ["5", "5"], "unwritable report: the Gems handed back (%s)" % out)
+    check(c.toast == "Glimpup Gems handed back; the report could not be written",
+          "unwritable report: toast (%s)" % c.toast)
+    c = Case(a, tmp, "report-unwritable", gt_src)
+    os.makedirs(os.path.join(c.dir, "dw15", "conversion-report.txt"))
+    out = c.run()
+    check(c.card() == fresh_card and c.marks() and c.toast == "1.5 saves converted; the report could not be written",
+          "unwritable report: a fresh conversion stands, toast (%s)" % c.toast)
 
     # A stock card without its "MC" magic: the conversion bails out, so the hand-back must not burn the mark.
     c = legacy_case(a, tmp, "gem-unformatted", gt_src)

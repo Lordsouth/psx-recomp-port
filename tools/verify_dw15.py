@@ -66,12 +66,15 @@ developer's own 1.5 image into a per-run temp folder, copied into <build>/mods/p
   levels_fight  one converted species of each level 1-5 (an own model with an interim finisher first) fights in the
               battle room: a regular move lands (verify_content.land_moves) and getOriginalType answers; its finisher
               plays, and its damage events are recorded in levels_fight/finishers.json (a Phase B input), not judged.
+  move47      animation 47 (tech 45, Counter), the only move equipped, on the stock Andromon then the converted
+              Angewomon: as a command (currentCommand 8, 15 s) neither casts (BTL_isMoveUsable refuses 0x2D); against
+              enemies cut to a melee tech, the partner standing at speed 999, each counters within 60 s.
 
   --roster turns the Expanded Roster on for every mode, as verify_content's --roster does (its Run adds ROSTER_STATE).
 
   The modes live in dw15_verify_slice.py (thin_slice), dw15_verify_toggle.py (toggle, stale, convert_fault, dup_id,
   retired, stale_package), dw15_verify_fresh.py (fresh) and dw15_verify_converted.py (smoke42, evolve_15,
-  levels_fight); their shared helpers are dw15_verify_common.py's. This file is the CLI.
+  levels_fight, move47); their shared helpers are dw15_verify_common.py's. This file is the CLI.
 
   py -3.12 tools/verify_dw15.py thin_slice --build <abs build-debug> --seed <card dir> --port 12000
 """
@@ -85,7 +88,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dw15_scratch                                                                          # noqa: E402
 from dw15_verify_common import ROOT                                                          # noqa: E402
-from dw15_verify_converted import evolve_15, levels_fight, smoke42                           # noqa: E402
+from dw15_verify_converted import evolve_15, levels_fight, move47, smoke42                           # noqa: E402
 from dw15_verify_fresh import fresh                                                          # noqa: E402
 from dw15_verify_slice import thin_slice                                                     # noqa: E402
 from dw15_verify_toggle import convert_fault, dup_id, retired, stale, stale_package, toggle  # noqa: E402
@@ -98,7 +101,8 @@ def md5(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=("thin_slice", "toggle", "stale", "convert_fault", "dup_id",
-                                     "retired", "stale_package", "fresh", "smoke42", "evolve_15", "levels_fight"))
+                                     "retired", "stale_package", "fresh", "smoke42", "evolve_15", "levels_fight",
+                                     "move47"))
     ap.add_argument("--port", type=int, default=12000)
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
@@ -111,7 +115,7 @@ def main():
     try:
         return {"thin_slice": thin_slice, "toggle": toggle, "stale": stale, "convert_fault": convert_fault,
                 "dup_id": dup_id, "retired": retired, "stale_package": stale_package, "fresh": fresh,
-                "smoke42": smoke42, "evolve_15": evolve_15, "levels_fight": levels_fight}[a.mode](a)
+                "smoke42": smoke42, "evolve_15": evolve_15, "levels_fight": levels_fight, "move47": move47}[a.mode](a)
     finally:
         for s, b in keep.items():
             open(s, "wb").write(b)

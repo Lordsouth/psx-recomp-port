@@ -734,12 +734,12 @@ int content_map_bind(const std::string& key, std::string* why) {
     }
     if (!any) {
         *why = "ERROR: map rows exhausted: " + key + " not bound";
-        loud(*why);
+        slot_log_once(*why);
         psx_mod_counter_add("content.map.rows_exhausted", 1);
         return -1;
     }
     const int v = slot_bind(g_pool, i, why);
-    if (v < 0) loud("ERROR: " + key + " not bound: " + *why);
+    if (v < 0) slot_log_once("ERROR: " + key + " not bound: " + *why);
     return v;
 }
 

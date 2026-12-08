@@ -266,14 +266,20 @@ void hand_back(const std::string& head, int card_no, const std::vector<uint8_t>&
     if (!note.empty()) lines->push_back(head + note);
     const std::vector<RecordEntry> read = entries;
     const std::string pack_id = pack.substr(0, pack.find(' ')), key = pack_id + ":item/glimpup_gem";
+    /* The 1.5 save a mark came from, still on the 1.5 card as it was converted, or nullptr. */
+    const auto source = [&](const Dw15Mark& m) -> const uint8_t* {
+        for (int n = 1; n <= 15; ++n) {
+            const uint8_t* src = slot_of_frame(dw15_card, n) == m.slot ? taken(dw15_card, n) : nullptr;
+            if (src && u32(src + P_CHECKSUM) == m.checksum && content_payload_hash(src) == m.payload) return src;
+        }
+        return nullptr;
+    };
     std::vector<std::pair<Dw15Mark*, std::string>> given;
     for (Dw15Mark* m : todo) {
         const std::string at = head + "1.5 slot " + std::to_string(m->slot + 1) + " (stock slot " +
                                std::to_string(m->to_slot + 1) + "): ";
         const std::string no = at + "Glimpup Gems not handed back (" + std::to_string(m->gems - m->handed) + "): ";
-        for (int n = 1; n <= 15 && !m->conv; ++n) {  /* format 1: the 1.5 save converted again */
-            const uint8_t* src = slot_of_frame(dw15_card, n) == m->slot ? taken(dw15_card, n) : nullptr;
-            if (!src || u32(src + P_CHECKSUM) != m->checksum || content_payload_hash(src) != m->payload) continue;
+        if (const uint8_t* src = m->conv ? nullptr : source(*m)) {  /* format 1: the 1.5 save converted again */
             const Converted c = convert_payload(src, ids, stock_moves, pack, false);
             m->conv_checksum = c.e.checksum, m->conv_payload = c.e.payload, m->conv = true;
         }
@@ -302,7 +308,22 @@ void hand_back(const std::string& head, int card_no, const std::vector<uint8_t>&
                                  bak_err + ")");
                 continue;
             }
-            e = RecordEntry();  /* no keys (an Agumon with Gems): Part 6 wrote no entry */
+            /* No entry: the conversion's own, from the 1.5 save converted again (keyless for an Agumon with Gems,
+             * for which Part 6 wrote none), only when that gives the card's save (checksum and hash): a pack changed
+             * since (ids, stand-ins, move lists) would name keys the save does not hold. Else, or with that save
+             * gone, its keys are lost, but never the Gems: an entry of the Gems alone, said so. */
+            const uint8_t* src = source(*m);
+            Converted c;
+            if (src) c = convert_payload(src, ids, stock_moves, pack, false);
+            if (src && c.e.checksum == m->conv_checksum && c.e.payload == m->conv_payload)
+                e = c.e;
+            else
+                lines->push_back(at + "the converted save has no record entry and " +
+                                 (src ? "converting its 1.5 save again no longer gives that save (the pack changed "
+                                        "since)"
+                                      : "the 1.5 save it came from is no longer on the 1.5 card") +
+                                 ": any pack keys it held cannot be put back, and the Gems go into an entry of their "
+                                 "own");
             e.slot = m->to_slot, e.checksum = m->conv_checksum, e.payload = m->conv_payload, e.packs = {pack};
         }
         int slot = -1;
@@ -589,7 +610,7 @@ std::vector<std::string> dw15_saves_run(const std::string& dw15_dir, const Dw15T
 }
 
 const char* dw15_start_toast(const std::vector<std::string>& lines) {
-    bool converted = false, gave = false, kept = false, waited = false, failed = false;
+    bool converted = false, gave = false, kept = false, waited = false, failed = false, report = false;
     for (std::string l : lines) {
         if (l.compare(0, 5, "card ") == 0) {
             size_t i = 5;
@@ -601,12 +622,21 @@ const char* dw15_start_toast(const std::vector<std::string>& lines) {
         gave |= has("Glimpup Gems handed back");
         kept |= has("Glimpup Gems not handed back");
         waited |= has("Glimpup Gems wait");
+        /* the report itself unwritable: said instead of "see report", and no failure of the conversion */
+        const bool rep = l.compare(0, 11, "the report ") == 0 && has("could not be written");
+        report |= rep;
+        if (rep) continue;
         /* the record-restored note ("the content record ... was put back") is a success; so is an indented detail */
         failed |= !has("Glimpup Gems") && l.compare(0, 2, "  ") != 0 && l.compare(0, 19, "the content record ") != 0 &&
                   (has("not converted") || has("nothing converted") || has("cannot be read") || has("could not be") ||
                    has("not a memory card") || has("left as it is"));
     }
     if (lines.empty()) return nullptr;
+    if (report)
+        return converted ? "1.5 saves converted; the report could not be written"
+               : failed  ? "1.5 saves not converted; the report could not be written"
+               : gave && !kept ? "Glimpup Gems handed back; the report could not be written"
+                               : "The 1.5 save report could not be written: see the log";
     return converted ? kept   ? "1.5 saves converted, Glimpup Gems not handed back: see report"
                              : gave ? "1.5 saves converted; Glimpup Gems handed back"
                                     : "1.5 saves converted: saves/dw15/conversion-report.txt"

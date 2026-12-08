@@ -34,7 +34,7 @@
   release      Out of the bag and a map loaded: freed; kept in the bag: bound; lying in the field (poke_dropped):
                bound while DROPPED_ITEMS keeps it, freed once the game clears it; picked up first: kept.
   exhaust      127 bind to 128-254 in key order; the 128th is refused with slot_bind's ERROR, counted
-               (content.slot.exhausted), and no item row changes.
+               (content.slot.exhausted), and no item row changes; refused again, the ERROR is not said twice.
   keeper       At the Item Keeper the gem's entry in the bag's pane lacks the move flag: a deposit press leaves the bag,
                his counters, cards[] and triggers[] as they were; a stock stack beside it still deposits.
   sell         Sold at the shop: listed at 50, the purse gains 50, triggers 0x180-0x27F unchanged, freed at the next
@@ -46,7 +46,8 @@
   buy          The Market Manager's buy list: 7 stock rows, then the tonic, flag 1; 2 bought (bag +2, purse less 2 unit
                prices, triggers 0x180-0x27F unchanged), one used in the field heals 700, the bought stack bound after a
                map load; a stack of it at 99, and a full bag: flag 0, the amount box refused; every slot pinned (a
-               generated pack of 127): 7 rows, the skip line, a stock row still sells; an unbought listed value freed
+               generated pack of 127): 7 rows, the skip line (once, the list reopened), a stock row still sells; an
+               unbought listed value freed
                at the next map load.
   merit        Row 141's merit shop: 14 stock rows, then the salve, flag 1; one bought (MERIT -30, bag +1); a stack of
                it at 99 with a free slot: flag 0 and refused, a stock row's stays 1 (the stock quirk).
@@ -1157,7 +1158,7 @@ def gem_pack(src, pack, n):
 
 def exhaust(a):
     """A throwaway pack of 128 items (the gem's file and icon), generated here: 127 bind, to 128-254 in key order; the
-    128th is refused loudly and no row changes."""
+    128th is refused loudly and no row changes; refused again, the plan log does not repeat it."""
     src = os.path.join(out_dir(a), "exhaust_pack")
     keys = gem_pack(src, "dw.xitems", 128)
     r = slot_run(a, "items_exhaust", packs={"dw.xitems": src})
@@ -1180,6 +1181,11 @@ def exhaust(a):
         check(c1 - c0 == 1, "and counted: content.slot.exhausted rose by %d" % (c1 - c0))
         log = open(r.log, encoding="utf-8", errors="replace").read()
         check("ERROR: all 127 item slots are bound; %s is not bound" % keys[127] in log, "and said on the plan log")
+        again = bind(r, keys[127:])[keys[127]]
+        log = open(r.log, encoding="utf-8", errors="replace").read()
+        n = log.count("ERROR: all 127 item slots are bound; %s is not bound" % keys[127])
+        check(isinstance(again, str) and "ERROR: all 127" in again and n == 1,
+              "refused again: the reply says why, the plan log said it once this launch (%d times)" % n)
         after = g.d.read(lo, hi - lo)
         changed = [o for o in range(0, len(snap), 4) if snap[o:o + 4] != after[o:o + 4]]
         check(not changed, "no item table row, slot row or description changed (%d words; first %s)"
@@ -1373,7 +1379,8 @@ def buy(a):
     """The Market Manager's buy list with the tonic sold there (sold_at): the 7 stock rows, then the tonic's bound value,
     flag 1; 2 bought: the bag +2, the purse less 2 unit prices, triggers 0x180-0x27F unchanged, a field use heals 700,
     the bought stack bound after a map load. A stack of it at 99: flag 0, the amount box refused. Every item slot pinned
-    (`content slot bind`): 7 rows, the skip line, a stock row still sells. A full bag: flag 0, refused, and the listed
+    (`content slot bind`): 7 rows, the skip line (once a launch: the list reopened says it no more), a stock row still
+    sells. A full bag: flag 0, refused, and the listed
     value, never bought, freed at the next map load."""
     src = os.path.join(out_dir(a), "buy_pins")
     pins = gem_pack(src, "dw.xpins", 127)
@@ -1448,6 +1455,12 @@ def buy(a):
                     press(g, "cross", 30)
                     f.wait_for(lambda: money() != m1, 10)
         leave_routine(f)
+        if goto_shop(f):                                      # the list filled again, the pins still bound
+            g.advance(20)
+            check([t for t, _ in pane(g, ITEM_MENU_LEFT) or []] == MARKET_STOCK, "reopened: the 7 stock rows only")
+        leave_routine(f)
+        lines = [ln for ln in log_from(r, at).splitlines() if SHOP_LINE in ln]
+        check(len(lines) == 1, "the list filled twice: the skip line said once this launch (%d)" % len(lines))
         b = f.bag()
         check((b[0], b[30]) == (MARKET_STOCK[0], 1) and m1 - money() == unit_price(g, MARKET_STOCK[0]),
               "and sells: the bag holds 1 of item %d (%d, %d), the purse lost %d" % (MARKET_STOCK[0], b[0], b[30],

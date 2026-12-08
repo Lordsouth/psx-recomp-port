@@ -67,9 +67,10 @@ int content_mmd_move_slots(const uint8_t* mmd, size_t size);
 /* Entry id of an animation table as tickAnimation plays it (src/main/anim.c:276-340). tbl: the table (the file's
  * second word on, or animPtr in RAM), n bytes of it readable; its entries are offsets from it. bones: the drawn
  * Digimon's boneCount, which sizes the header startAnimation reads before the instructions (anim.c:216-270).
- * 1: it plays to its frameCount. 0: it loops forever, a 0x1000 loop of count 0xFF closed by a 0x2000 within its frames
- * (an idle or a walk), so an animation that waits for its end never ends. -1: entry 0 (startAnimation starts nothing)
- * or it cannot be read (past n, or an instruction tickAnimation does not advance past). */
+ * 1: it plays to its frameCount (an instruction past it, or the stream's closing 0x0000). 0: it loops forever, a
+ * 0x1000 loop of count 0xFF closed by a 0x2000 within its frames (an idle or a walk), so an animation that waits for
+ * its end never ends. -1: entry 0 (startAnimation starts nothing) or it cannot be read (past n with no closing 0x0000,
+ * or an instruction tickAnimation does not advance past). */
 int content_anim_ends(const uint8_t* tbl, size_t n, uint32_t id, int bones);
 
 /* The TMD's object count: the file's first word is the TMD's offset (loadMMD, src/main/model.c:3356), the TMD a header
