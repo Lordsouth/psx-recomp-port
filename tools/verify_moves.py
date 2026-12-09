@@ -599,9 +599,11 @@ def pack_run(a, name, items=()):
         if r.g.partner_type != AGUMON:
             setup(r.g, AGUMON)
     except BaseException:                          # the game shut and the packs folder emptied before going on
-        if r is not None:
-            r.g.shutdown()
-        cleanup()
+        try:
+            if r is not None:
+                r.g.shutdown()
+        finally:
+            cleanup()
         raise
     return r
 

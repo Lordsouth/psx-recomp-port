@@ -320,17 +320,15 @@ void unlend() {
     g_lent.n = 0;
 }
 
-void lend_for_call(Guest& g, const List& l) {
-    if (psx_mod_read_byte(LEND)) return;  /* a fight's lend is live: never both */
-    if (!equip_live(l, 0) && !equip_live(l, 1) && !equip_live(l, 2)) return;  /* nothing to lend: no guest call */
+/* Only in MENU_STATE 1-6, where the Techset loop runs: drawDigimonMovesText (state 0) has set EQUIPPED_MOVES[0..2]
+ * from the partner's slots by then and equipMove keeps them, so they name every equipped technique. */
+void lend_for_call(const List& l) {
+    if (psx_mod_read_byte(LEND) || rd8(MENU) < 1 || rd8(MENU) > 6) return;  /* a fight's lend is live: never both */
+    if (!equip_live(l, 0) && !equip_live(l, 1) && !equip_live(l, 2)) return;
     bool used[0x3A] = {};
     for (int m : {0x15, 0x1E, 0x22, 0x29, 0x2A, 0x2D, 0x2C, 0x30, 0x37, 0x39}) used[m] = true;
-    for (uint32_t i = 0; i < 4; ++i) {
-        const uint8_t e = psx_mod_read_byte(EQUIPPED + i), anim = psx_mod_read_byte(BASE_MOVES + i);
-        if (e < 0x3A) used[e] = true;
-        const uint32_t t = anim == 0xFF ? 0xFF : g.call(TECH_FROM_ANIM, {(int32_t)PARTNER, anim}) & 0xFF;
-        if (t < 0x3A) used[t] = true;
-    }
+    for (uint32_t i = 0; i < 4; ++i)
+        if (psx_mod_read_byte(EQUIPPED + i) < 0x3A) used[psx_mod_read_byte(EQUIPPED + i)] = true;
     for (int s = 0; s < 3; ++s) {
         const ContentMove* mv = pack_of(l, equip_live(l, s));
         int L = 0;
@@ -737,7 +735,7 @@ int moves_scope(CPUState* cpu, bool text) {
     Guest g(cpu);
     if (text) unlend();  /* nested in the view, after its Techset loop drew */
     const int sub = rd8(SUB), named = text && sub >= 0 && sub < 3 ? equip_live(l, sub) : 0;
-    if (!text) lend_for_call(g, l);
+    if (!text) lend_for_call(l);
     int stand_in = -1;
     const int L = content_finisher_lend_one((int)psx_mod_read_word(PARTNER), &stand_in);
     if (!L && !g_lent.n && !named) return 0;
@@ -897,7 +895,8 @@ const ContentMove* dw_move_pack(uint32_t index) {
 int dw_move_equipped(int slot) {
     if (slot < 0 || slot > 2 || !dw_content_registry()) return 0;
     const int m = equip_live(list(), slot);
-    if (!m && psx_mod_read_word(EQUIP + 4u * (uint32_t)slot)) equip_set(slot, 0, 0);  /* void: cleared */
+    if (!m && psx_mod_read_word(EQUIP + 4u * (uint32_t)slot) && !psx_mod_read_byte(LEND))
+        equip_set(slot, 0, 0);  /* void: cleared (never while a fight's lend is live) */
     return m;
 }
 
