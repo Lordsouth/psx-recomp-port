@@ -1258,6 +1258,14 @@ void slot_queue_run() {
             out += key + (i ? " -> " + std::to_string(i) : std::string(" refused")) + "\n";
             continue;
         }
+        if (!key.compare(0, 11, "move teach ")) {  /* "move teach <key>": a pack move learned (test builds) */
+            const std::string k = key.substr(11);
+            uint32_t i = 0;
+            if (dw_content_learn_key(k))
+                for (i = DW_MOVE_FIRST_EXTRA; i < dw_move_count() && k != dw_move_get(i)->key; ++i) {}
+            out += key + (i ? " -> " + std::to_string(i) : std::string(" refused")) + "\n";
+            continue;
+        }
         if (!key.compare(0, 10, "item give ")) {  /* "item give <key> <count>" (test builds) */
             std::istringstream in(key.substr(10));
             std::string k;
@@ -1704,8 +1712,8 @@ std::string var_command(std::istringstream& in) {
 }
 
 /* Debug command `content`: report [from], keys [from], get <key>, evo [+<states>|run|@<from>], slot ..., var ...,
- * save log [from], save flags [set]; in test builds also move test add, select test, item give, item icon, map
- * entrance and shop key. Replies are cut to the harness's 1 KiB, so long texts page by byte offset. */
+ * save log [from], save flags [set]; in test builds also move test add, move teach, select test, item give, item
+ * icon, map entrance and shop key. Replies are cut to the harness's 1 KiB, so long texts page by byte offset. */
 int content_command(const char* args, char* reply, int cap) {
     try {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -1731,16 +1739,18 @@ int content_command(const char* args, char* reply, int cap) {
             return 0;
         }
 #ifdef DW_TEST_HOOKS
-        if (verb == "move") {  /* `move test add <key> <name>` (test builds only): queued like a bind, logged likewise */
+        if (verb == "move") {  /* `move test add <key> <name>`, `move teach <key>` (test builds only): queued like a
+                                * bind, logged likewise */
             std::string test, add, key, name;
             in >> test >> add >> key;
             std::getline(in >> std::ws, name);
-            if (test != "test" || add != "add" || key.empty() || name.empty()) {
-                std::snprintf(reply, (size_t)cap, "usage: move test add <key> <name>\n");
+            const bool teach = test == "teach" && !add.empty() && key.empty();
+            if (!teach && (test != "test" || add != "add" || key.empty() || name.empty())) {
+                std::snprintf(reply, (size_t)cap, "usage: move test add <key> <name> | move teach <key>\n");
                 return 0;
             }
             std::lock_guard<std::mutex> slot_lock(g_slot_mu);
-            g_slot_queue.push_back("move test add " + key + " " + name);
+            g_slot_queue.push_back(teach ? "move teach " + add : "move test add " + key + " " + name);
             std::snprintf(reply, (size_t)cap, "queued %zu\n", g_slot_queue.size());
             return 0;
         }

@@ -28,8 +28,19 @@ uint32_t dw_move_count(void);
 /* The move at an index, or NULL (past the count, 0x3A-0x3F, or dw.content inert this session). */
 const DwMove* dw_move_get(uint32_t index);
 
-/* Pages 2+ refuse every equip, and getEquippedSlot answers -1 there, until the moves part gives a move battle data:
- * battle_ok is not consulted yet (no added move has it, and nothing past 0x39 can be equipped or fought with). */
+/* A pack's moves (content_moves.h) enter the list at DW_MOVE_FIRST_EXTRA in key order, icon = element, battle_ok 1.
+ * Pages 2+ equip one when it is learned and the partner can learn it (the learner rule); a cell without battle data
+ * (battle_ok 0: a test fake) or one the partner cannot learn draws the stock grey box and refuses.
+ *
+ * AT REST (Part 9 spec section 4, Ruling M8) an equipped pack move's stats.base.moves[slot] and EQUIPPED_MOVES[slot]
+ * stay 0xFF, and the arena's MOVE_EQUIP records {move index, species} for the slot. The three slots are one budget
+ * across the pages. An entry counts while the partner is that species and the slot's byte is 0xFF, or while a fight's
+ * lend (MOVE_LEND) holds that slot for fighter 0. */
+
+/* Slot 0-2's at-rest pack move index, or 0. An entry that no longer counts is cleared (no evolution hook needed). */
+int dw_move_equipped(int slot);
+/* Every at-rest record cleared (a load or a new game: dw_content_learned_clear calls it). */
+void dw_move_equip_clear(void);
 
 #ifdef DW_TEST_HOOKS
 /* Test builds only (CMake -DDW_TEST_HOOKS=ON; `content move test add <key> <name>`, queued to a VBlank): a fake
@@ -42,4 +53,8 @@ uint32_t dw_move_add_test(const char* key, const char* name);
 
 #ifdef __cplusplus
 }
+
+struct ContentMove;
+/* The pack move at a list index (DW_MOVE_FIRST_EXTRA and up), or nullptr (stock, a test fake, past the count). */
+const ContentMove* dw_move_pack(uint32_t index);
 #endif

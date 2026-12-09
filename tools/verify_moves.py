@@ -37,6 +37,25 @@ and keeps the key.
         --out <scratch> --port 11000
     py -3.12 tools/verify_moves.py --mode learned_round_trip --build <abs build> --seed <cards> --port 11010
     py -3.12 tools/verify_moves.py --mode pages --build <abs build-debug> --seed <cards> --port 11020
+
+Mode `equip` (packs/dw.test, a build with DW_TEST_HOOKS on; Part 9 Phase A Task 3): the partner Agumon, a learner of
+dw.test:move/frost_spit (index 64, page 2's ice row, column 1). Not taught, X on it is refused and nothing changes;
+`content move teach <key>` (test-only, made at a VBlank) teaches it and page 2 draws it learned; X equips it into the
+first free slot (slot 1: slot 0 holds a stock move): the arena's MOVE_EQUIP slot 1 = (64, Agumon) and the slot's byte
+stays 0xFF; X again unequips it. Its Techset line and the TECH DATA panel (name, power 140, MP, range 3, status) equal,
+pixel for pixel, the stock code's drawing of stock moves whose rows and names hold frost_spit's (one equipped into slot
+1 from page 1, page 1's ice cell 0x10 under the cursor). One budget across the pages: frost_spit in slot 0 and two
+stock moves equipped from page 1, a third stock equip is refused and slot 0 still holds it; with only it equipped
+Cancel leaves the grid. Partner Gabumon (no learner) with it taught: refused. With --base and --out, `parity` follows
+(no packs: page 1 against the stock bodies).
+
+Mode `evolve_clears` (packs/dw.test, DW_TEST_HOOKS): frost_spit equipped on Agumon, then a forced evolution into
+Greymon: `content moves equipped` answers 0 for every slot, the record is cleared at the next field frame, and the move
+is still learned. Agumon again, equipped again, then the test pack's evo_greymon fed: the same.
+
+    py -3.12 tools/verify_moves.py --mode equip --build <abs build-debug> --seed <cards> --port 11030 \
+        [--base <abs build-p2-base> --out <scratch>]
+    py -3.12 tools/verify_moves.py --mode evolve_clears --build <abs build-debug> --seed <cards> --port 11040
 """
 import argparse
 import os
@@ -547,6 +566,276 @@ def psx_page(r):
     return struct.unpack("<H", r.g.d.read(ST_PAGE, 2))[0]
 
 
+# ---- equip, evolve_clears (packs/dw.test's frost_spit) ---------------------------------------------------------------
+FROST, FROST_NAME = "dw.test:move/frost_spit", "Frost Spit"
+FROST_ROW = struct.pack("<ihBBBBBBBBBB", 360000, 140, 20, 1, 3, 4, 3, 90, 20, 2, 0, 0)  # move.toml's numbers, ice
+FROST_XY = (GRID_X, GRID_Y + 4 * 0xF)              # page 2: the ice row, column 1 (the list's only move past 63)
+EQUIP_AT = ARENA + L["CONTENT_OFF_MOVE_EQUIP"]     # three {u16 index, u8 species, u8 pad}
+NAME_ROW = ARENA + L["CONTENT_OFF_MOVE_LEND_NAMES"] + 15 * 20   # a name buffer for the reference (a lend's last row)
+MOVE_DATA, MOVE_NAMES = 0x8012623C, 0x80126054
+TECHSET_ROW1 = (30, 67, 300, 83)                   # the Techset's slot-1 line: name, power, MP, range, status
+PANEL_NUMBERS = (222, 146, 305, 211)               # TECH DATA's numbers box, the cursor on column 1
+EVO_GREYMON = "dw.test:item/evo_greymon"
+
+
+def pack_run(a, name, items=()):
+    """packs/dw.test installed, the field entered, the partner Agumon (a frost_spit learner), the bag holding `items`
+    [(key, count)] from slot 0."""
+    from verify_content import AGUMON, TEST_PACK, install_packs, setup
+    from verify_items import give
+    cleanup = install_packs(a, {"dw.test": TEST_PACK})
+    r = None
+    try:
+        r = MovesRun(a, name, "")
+        r.cleanup = cleanup
+        if not r.check(r.wait_filled(), "dw.content filled the arena"):
+            raise RuntimeError("no arena")
+        r.f.enter()
+        if items:
+            r.f.set_bag([])
+        for i, (key, n) in enumerate(items):
+            got = give(r, key, n)
+            r.check(isinstance(got, tuple) and got[1] == i, "%s x%d given into bag slot %d (%s)" % (key, n, i, got))
+        if r.g.partner_type != AGUMON:
+            setup(r.g, AGUMON)
+    except BaseException:                          # the game shut and the packs folder emptied before going on
+        if r is not None:
+            r.g.shutdown()
+        cleanup()
+        raise
+    return r
+
+
+def pack_finish(r, label):
+    try:
+        return r.finish(label)
+    finally:
+        r.cleanup()
+
+
+def teach(r, key):
+    """`content move teach <key>` (test builds; made at a VBlank) -> the move's index, or None when refused."""
+    at = len(r.slot_log())
+    got = r.cmd("move teach " + key).strip()
+    if not r.check(got.startswith("queued"), "`content move teach %s` is queued (%s)" % (key, got)):
+        return None
+    for _ in range(100):
+        m = re.search(r"move teach %s (?:-> (\d+)|refused)\n" % re.escape(key), r.slot_log()[at:])
+        if m:
+            return int(m.group(1)) if m.group(1) else None
+        time.sleep(0.1)
+    return None
+
+
+def equipped(r):
+    """`content moves equipped`: dw_move_equipped's answer for slots 0-2 (read only: a void entry is not cleared)."""
+    got = r.cmd("moves equipped").split()
+    return [int(x) for x in got[1:4]] if got[:1] == ["equipped"] else got
+
+
+def equip_raw(r):
+    return [struct.unpack_from("<HB", r.g.d.read(EQUIP_AT, 12), 4 * i) for i in range(3)]
+
+
+def set_moves(r, base):
+    """The partner's three equipped animations (0xFF empty), its at-rest equip records cleared."""
+    r.g.d.write_bytes(bytes(base) + r.g.d.read(BASE_MOVES + 3, 1), BASE_MOVES)
+    r.g.d.write_bytes(bytes(16), EQUIP_AT)
+
+
+def learn_stock(r, *techs):
+    q = struct.unpack("<Q", r.g.d.read(LEARNED, 8))[0]
+    for t in techs:
+        q |= bit(t)
+    r.g.d.write_bytes(struct.pack("<Q", q), LEARNED)
+
+
+def turn_to(r, page, row_y):
+    """From the grid, the cursor at column 1 of row_y on `page` (via the label: Left, X until the page, Right)."""
+    goto(r, (GRID_X, row_y))
+    r.press("left")
+    for _ in range(4):
+        if psx_page(r) == page:
+            break
+        r.press("cross", 30)
+    r.press("right")
+    return r.check(psx_page(r) == page and r.xy() == (GRID_X, row_y), "page %d, column 1 (page %d, %s)"
+                   % (page + 1, psx_page(r), r.xy()))
+
+
+def techs_of(r):
+    ptype = struct.unpack("<i", r.g.d.read(PARTNER, 4))[0]
+    dd = r.g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + ptype * DD_STRIDE + DD_MOVES, 16)
+    return [m for m in dd if m < 0x3A and m not in (0x30, 0x39)], dd
+
+
+def refused_on_frost(r, label):
+    """X on frost_spit's cell (page 2) changes nothing: the stock refusal."""
+    before, eq0, c0 = state(r), equip_raw(r), r.counters().get("content.moves.equip", 0)
+    r.press("cross", 30)
+    r.check(state(r) == before and equip_raw(r) == eq0 and equipped(r) == [0, 0, 0]
+            and r.counters().get("content.moves.equip", 0) > c0,
+            "%s: X on frost_spit is refused, nothing changes (%s, %s)" % (label, state(r), equip_raw(r)))
+
+
+def equip(a):
+    """`equip`: frost_spit taught, equipped and unequipped from page 2; its Techset line and TECH DATA panel against
+    the stock code's drawing of a stock row holding its name and numbers; one budget of three slots across the pages;
+    Cancel with only it equipped; refusals (not taught, a partner that cannot learn it)."""
+    from verify_content import GABUMON, game_text, setup
+    a.roster = False
+    r = pack_run(a, "moves_equip")
+    check, g = r.check, r.g
+    try:
+        techs, dd = techs_of(r)
+        st = r.cmd("moves").strip()
+        check(st.startswith("moves count 65 pages 2") and st.endswith("learned 0"),
+              "frost_spit is the list's index 64, on page 2, not learned (%s)" % st)
+        check(len(techs) >= 3, "Agumon's list holds three techniques (%s)" % techs)
+        learn_stock(r, *techs[:3])
+        # Not taught: refused.
+        set_moves(r, [0x2E, 0xFF, 0xFF])
+        r.to_grid()
+        turn_to(r, 1, FROST_XY[1])
+        cell = cell_rect(0, 4)
+        untaught = r.sample("untaught")
+        refused_on_frost(r, "not taught")
+        check(r.close_menu(), "the menus are closed")
+        # Taught: page 2 shows it learned.
+        idx = teach(r, FROST)
+        check(idx == 64 and r.cmd("moves").strip().endswith("learned 1"), "taught: frost_spit (64) is learned (%s)" % idx)
+        r.to_grid()
+        turn_to(r, 1, FROST_XY[1])
+        taught = r.sample("taught")
+        check(not crops(taught, cell) & crops(untaught, cell), "page 2 draws frost_spit's cell learned (its icon)")
+        # X equips it into slot 1 (slot 0 holds a stock move).
+        r.press("cross", 30)
+        raw = equip_raw(r)
+        check(equipped(r) == [0, 64, 0] and raw[1] == (64, 3) and g.d.read(BASE_MOVES, 3)[1] == 0xFF
+              and g.d.read(EQUIPPED, 3)[1] == 0xFF, "X equips it: MOVE_EQUIP slot 1 = (64, Agumon), slot 1's byte "
+              "0xFF (%s, %s, moves %s, equipped %s)" % (equipped(r), raw, g.d.read(BASE_MOVES, 4).hex(),
+                                                          g.d.read(EQUIPPED, 4).hex()))
+        pack_view = r.sample("pack_equipped")
+        r.press("cross", 30)
+        check(equipped(r) == [0, 0, 0] and equip_raw(r)[1] == (0, 0), "X again unequips it (%s)" % equip_raw(r))
+        check(r.close_menu(), "the menus are closed")
+        # The reference: stock moves holding frost_spit's row and name, drawn by the stock code (page 1).
+        name = game_text(a.build, FROST_NAME)
+        ref_tech, ref_cell = techs[1], 0x10       # 0x10: page 1's ice row, column 1, FROST_XY's cell
+        keep = {t: (g.d.read(MOVE_DATA + 16 * t, 16), g.d.read(MOVE_NAMES + 4 * t, 4)) for t in (ref_tech, ref_cell)}
+        keep_learned, keep_row = g.d.read(LEARNED, 8), g.d.read(NAME_ROW, 20)
+        try:
+            g.d.write_bytes(name + b"\0", NAME_ROW)
+            for t in keep:
+                g.d.write_bytes(FROST_ROW, MOVE_DATA + 16 * t)
+                g.d.write_bytes(struct.pack("<I", NAME_ROW), MOVE_NAMES + 4 * t)
+            learn_stock(r, ref_tech, ref_cell)
+            set_moves(r, [0x2E, 0xFF, 0xFF])
+            r.to_grid()
+            goto(r, cell_of(ref_tech))
+            r.press("cross", 30)
+            check(g.d.read(EQUIPPED, 3)[1] == ref_tech, "reference: stock %#x equipped into slot 1" % ref_tech)
+            goto(r, FROST_XY)
+            ref_view = r.sample("reference")
+            r.press("triangle", 60)
+            check(r.close_menu(), "the menus are closed")
+        finally:
+            for t, (row, ptr) in keep.items():
+                g.d.write_bytes(row, MOVE_DATA + 16 * t)
+                g.d.write_bytes(ptr, MOVE_NAMES + 4 * t)
+            g.d.write_bytes(keep_learned, LEARNED)
+            g.d.write_bytes(keep_row, NAME_ROW)
+        check(crops(pack_view, TECHSET_ROW1) == crops(ref_view, TECHSET_ROW1),
+              "the Techset's slot-1 line shows \"Frost Spit\" and its numbers as the stock code draws them")
+        check(crops(pack_view, PANEL) == crops(ref_view, PANEL) and
+              crops(pack_view, PANEL_NUMBERS) == crops(ref_view, PANEL_NUMBERS),
+              "TECH DATA names it and shows power 140, MP, range 3 and status as the stock code draws them")
+        # One budget: frost_spit in slot 0, two stock moves from page 1, a third refused.
+        set_moves(r, [0xFF, 0xFF, 0xFF])
+        r.to_grid()
+        turn_to(r, 1, FROST_XY[1])
+        r.press("cross", 30)
+        check(equipped(r) == [64, 0, 0], "frost_spit takes slot 0 (%s)" % equipped(r))
+        turn_to(r, 0, GRID_Y)
+        for t in techs[:2]:
+            goto(r, cell_of(t))
+            r.press("cross", 30)
+        moves = g.d.read(BASE_MOVES, 3)
+        check(moves[0] == 0xFF and moves[1] != 0xFF and moves[2] != 0xFF, "two stock moves take slots 1 and 2 (%s)"
+              % moves.hex())
+        goto(r, cell_of(techs[2]))
+        before = state(r)
+        r.press("cross", 30)
+        check(state(r) == before and equipped(r) == [64, 0, 0],
+              "a third stock equip is refused; slot 0 still holds frost_spit (%s, %s)" % (state(r), equipped(r)))
+        # Only frost_spit equipped: Cancel leaves the grid.
+        for t in techs[:2]:
+            goto(r, cell_of(t))
+            r.press("cross", 30)
+        check(g.d.read(BASE_MOVES, 3) == b"\xff\xff\xff" and equipped(r) == [64, 0, 0],
+              "the stock moves unequipped, frost_spit alone (%s)" % g.d.read(BASE_MOVES, 3).hex())
+        r.press("triangle", 60)
+        check(r.i8(MENU_STATE) != 6, "with only frost_spit equipped Cancel leaves the grid (MENU_STATE %d)"
+              % r.i8(MENU_STATE))
+        check(r.close_menu(), "the menus are closed")
+        # A partner that cannot learn it (Gabumon), taught: refused.
+        setup(g, GABUMON)
+        set_moves(r, [0x2E, 0xFF, 0xFF])
+        r.to_grid()
+        turn_to(r, 1, FROST_XY[1])
+        refused_on_frost(r, "Gabumon (not a learner)")
+        check(r.close_menu(), "the menus are closed")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    rc = pack_finish(r, "moves equip")
+    if a.base and a.out:                           # no packs: page 1 against the stock bodies
+        a.port += 1
+        rc |= parity(a)
+    return rc
+
+
+def evolve_clears(a):
+    """`evolve_clears`: frost_spit equipped on Agumon, then a forced evolution into Greymon voids the at-rest record
+    (Ruling M8: no hook), the move still learned; the same after the test pack's evolve item."""
+    from verify_content import GREYMON, setup
+    from verify_item_effects import evo_feed, evo_ready
+    a.roster = False
+    r = pack_run(a, "moves_evolve", [(EVO_GREYMON, 3)])
+    check, g = r.check, r.g
+
+    def equip_frost(label):
+        set_moves(r, [0x2E, 0xFF, 0xFF])
+        r.to_grid()
+        turn_to(r, 1, FROST_XY[1])
+        r.press("cross", 30)
+        ok = check(equipped(r) == [0, 64, 0], "%s: frost_spit equipped in slot 1 (%s)" % (label, equipped(r)))
+        check(r.close_menu(), "the menus are closed")
+        return ok
+
+    def voided(label):
+        g.advance(30)
+        check(equipped(r) == [0, 0, 0] and equip_raw(r) == [(0, 0)] * 3,
+              "%s: dw_move_equipped answers 0 for every slot, the record cleared (%s, %s)"
+              % (label, equipped(r), equip_raw(r)))
+        check(r.cmd("moves").strip().endswith("learned 1") and g.d.read(EXTRA, 1)[0] & 1,
+              "%s: frost_spit is still learned" % label)
+
+    try:
+        check(teach(r, FROST) == 64, "frost_spit taught")
+        if equip_frost("Agumon"):
+            setup(g, GREYMON)
+            check(g.partner_type == GREYMON, "forced evolution into Greymon (%d)" % g.partner_type)
+            voided("forced evolution")
+        if evo_ready(r, 3) and equip_frost("Agumon again"):
+            got = evo_feed(r, 0)
+            check(got and g.partner_type == GREYMON, "evo_greymon fed: the partner is Greymon (%s, %d)"
+                  % (got, g.partner_type))
+            voided("item evolve")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return pack_finish(r, "moves evolve_clears")
+
+
 def relaunch(r, a, name, state_body):
     r.g.shutdown()
     a.port += 1
@@ -557,9 +846,10 @@ def relaunch(r, a, name, state_body):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", required=True, choices=("parity", "learned_round_trip", "pages"))
+    ap.add_argument("--mode", required=True, choices=("parity", "learned_round_trip", "pages", "equip", "evolve_clears"))
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
-    ap.add_argument("--base", help="parity: a baseline build whose move screen is stock (build-p2-base)")
+    ap.add_argument("--base", help="parity (and equip's last stage, with --out): a baseline build whose move screen is "
+                    "stock (build-p2-base)")
     ap.add_argument("--seed", default=os.path.join(ROOT, "saves"))
     ap.add_argument("--port", type=int, default=11000)
     ap.add_argument("--out", help="parity: frames; not inside the repo")
@@ -579,6 +869,10 @@ def main():
             return parity(a)
         if a.mode == "pages":
             return pages(a)
+        if a.mode == "equip":
+            return equip(a)
+        if a.mode == "evolve_clears":
+            return evolve_clears(a)
         return learned_round_trip(a)
     finally:
         open(state, "wb").write(keep)

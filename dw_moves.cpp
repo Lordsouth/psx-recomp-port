@@ -16,12 +16,20 @@
  *     stock order over the arena's row, so with no packs and the roster off the frames are the stock ones
  *     (tools/verify_moves.py parity).
  *   - drawDigimonMovesText and renderDigimonMovesView (:4048, :2752) are wraps: a partner with a [finisher] table
- *     has its own finisher's name and numbers lent for the call (Part 3 Phase B; ov_moves_scope below); any other
- *     partner declines.
+ *     has its own finisher's name and numbers lent for the call (Part 3 Phase B), and a pack move equipped at rest
+ *     its numbers and name (Part 9 Phase A; moves_scope below); any other call declines.
  *
  * THE MOVE LIST (dw_moves.h). The stock techniques 0x00-0x39 by key (the registry's stock catalog), then the moves
  * a later part adds, from index 64 (DW_MOVE_FIRST_EXTRA): 0x3A-0x3F hold no move, so learnedMoves' bits 58-63 stay
- * what the card says and never name a pack's move. Today nothing is added, so there is one page.
+ * what the card says and never name a pack's move. The packs' moves (content_moves.h) are added there in key order;
+ * with none there is one page.
+ *
+ * PACK MOVES ON PAGES 2+ (Part 9 Phase A, spec section 3-4; dw_moves.h says what is recorded): equipMove equips a
+ * learned one the partner can learn into the first slot free across both pages, recording it in the arena's
+ * MOVE_EQUIP with the slot's byte left 0xFF; getEquippedSlot answers its slot, so X unequips it; page 1's equip skips
+ * a slot it holds; the grid's Cancel counts it. The Techset line gets its name drawn into the text area (equipMove,
+ * drawDigimonMovesText's wrap) and its numbers through a lend for renderDigimonMovesView's call (ov_moves_view); the
+ * TECH DATA panel on pages 2+ is renderDigimonMovesSelected's override, which draws the move's numbers itself.
  *
  * THE PAGES (GAME.md 16.3, 1.5's second Tech page): page 1 is the stock grid. Pages 2+ exist only when the list holds
  * a move past 0x39: the same 8x7 grid, a move on the row of its element (its icon), filling that row's columns in list
@@ -30,7 +38,8 @@
  * frame off screen, and the row it came from is kept), Right goes back to that row, X turns forward and wraps. The
  * label's text is the 5x7 set written in code (dw_guest.h; no game data), drawn with renderString in the heading's
  * yellow, blinking white while selected. A move on pages 2+ draws its element's icon when learned and the stock grey
- * box while it has no battle data; equipping one with none is refused with the stock refusal sound. The page returns
+ * box while it has no battle data or the partner cannot learn it; equipping one is then refused with the stock
+ * refusal sound. The page returns
  * to 1 where drawDigimonMovesText puts the cursor back at (0, 0).
  *
  * LEARNED MOVES. Bits 0-63 stay in learnedMoves[2] (PARTNER_ENTITY + 0x58), saved on the card as stock saves them.
@@ -48,7 +57,9 @@
 #include "dw_moves.h"
 
 #include "content/content_finisher.h"
+#include "content/content_moves.h"
 #include "content/content_registry.h"
+#include "content/content_slots.h"
 #include "content/content_text.h"
 #include "content/dw_content_layout.inc"
 #include "dw_guest.h"
@@ -85,7 +96,8 @@ constexpr uint32_t TRI = 0x80134D30u, MENU = 0x80134D34u, SUB = 0x80134D35u, TAB
                    MOVE_Y = 0x80134D38u, MOVE_X = 0x80134D3Au, CHANGED = 0x80134EECu, PLAYTIME = 0x80134F00u,
                    EQUIPPED = 0x80134234u, ENTITY_TABLE = 0x8012F344u, MOVE_DATA = 0x8012623Cu,
                    MOVE_NAMES = 0x80126054u, INFO_LINES_LEFT = 0x80124064u, INFO_LINES_RIGHT = 0x80124118u,
-                   TAMER_ON_SCREEN = 0x801557A1u, PARTNER_ON_SCREEN = 0x801557DDu;
+                   TAMER_ON_SCREEN = 0x801557A1u, PARTNER_ON_SCREEN = 0x801557DDu,
+                   RENDER_NUMBER = 0x800E5444u, ORIGINAL_TYPE = 0x800D9A3Cu /* getOriginalType */;
 constexpr uint32_t PARTNER = 0x801557A8u, BASE_MOVES = PARTNER + 0x44u, LEARNED = PARTNER + 0x58u;
 constexpr int CONFIRM = 0x40, CANCEL = 0x10, SQUARE = 0x80;
 constexpr uint32_t LEFT = 0x8000, RIGHT = 0x2000, UP = 0x1000, DOWN = 0x4000;
@@ -95,6 +107,8 @@ constexpr int LABEL_U = 192, LABEL_V = 176, LABEL_W = 48, LABEL_H = 8;  /* its t
 constexpr uint32_t A = CONTENT_ARENA_BASE;
 constexpr uint32_t DDATA = A + CONTENT_OFF_DIGIMON_DATA, EXTRA = A + CONTENT_OFF_LEARNED_EXTRA;
 constexpr uint32_t ST_PAGE = A + CONTENT_OFF_MOVE_STATE, ST_ROW = ST_PAGE + 2;  /* u16 page, i16 the row left */
+constexpr uint32_t EQUIP = A + CONTENT_OFF_MOVE_EQUIP;  /* three {u16 move index, 0 none; u8 species; u8 pad} */
+constexpr uint32_t LEND = A + CONTENT_OFF_MOVE_LEND;    /* row 0 {u8 count}; rows 1-16 {.., fighter +6, equip slot +7} */
 constexpr uint32_t EXTRA_BITS = CONTENT_ROWS_LEARNED_EXTRA * 8;
 static_assert(EXTRA_BITS >= (uint32_t)CONTENT_LAUNCH_MAX_PACKS * CONTENT_PACK_MAX_FOLDERS,
               "a learned bit for every entry a launch can load");
@@ -111,6 +125,7 @@ struct List {
     std::vector<DwMove> moves;           /* by index; a hole (0x3A-0x3F) has a null key */
     std::map<uint32_t, uint32_t> cell;   /* pages 2+: (page * 7 + row) * 8 + column -> index */
     std::vector<int> page;               /* by index: 0 for the stock grid's */
+    std::vector<ContentMove> packs;      /* the pack moves, from DW_MOVE_FIRST_EXTRA (the test fakes follow them) */
     int pages = 1;
     uint64_t sig = ~0ull;
 };
@@ -145,11 +160,24 @@ const List& list() {
         l.names.push_back(i < reg->stock.moves.size() ? reg->stock.moves[i] : std::string());
         l.keys.push_back(l.names.back().empty() ? std::string() : "stock:move/" + l.names.back());
     }
-    /* The moves part adds its moves here, from index DW_MOVE_FIRST_EXTRA (none yet). Every added move must push its
-     * `icons` entry too: the loop below reads icons[i - DW_MOVE_FIRST_EXTRA] for every index past the stock grid. */
+    /* The pack moves from DW_MOVE_FIRST_EXTRA, in key order (the registry's map), icon = element. Every added move
+     * must push its `icons` entry too: the loop below reads icons[i - DW_MOVE_FIRST_EXTRA] for every index past the
+     * stock grid. The loader already checked each folder, so one that does not resolve here is skipped. */
     std::vector<uint16_t> icons;  /* from DW_MOVE_FIRST_EXTRA */
+    for (const auto& [key, e] : reg->entries) {
+        if (e.pack == "stock" || std::string(e.type->type) != "move" || l.packs.size() >= EXTRA_BITS) continue;
+        const ContentFields f = content_fields(e);
+        ContentMove mv;
+        std::string field, why;
+        const ContentValue* name = content_field(f, "name");
+        if (!name || content_move_resolve(f, reg->stock, &mv, &field, &why, key) != 1) continue;
+        l.keys.resize(std::max<size_t>(l.keys.size(), DW_MOVE_FIRST_EXTRA)), l.names.resize(l.keys.size());
+        l.keys.push_back(key), l.names.push_back(name->as_string().str), icons.push_back(mv.element);
+        l.packs.push_back(std::move(mv));
+    }
 #ifdef DW_TEST_HOOKS
-    if (!g_test_moves.empty()) l.keys.resize(DW_MOVE_FIRST_EXTRA), l.names.resize(DW_MOVE_FIRST_EXTRA);
+    if (!g_test_moves.empty())
+        l.keys.resize(std::max<size_t>(l.keys.size(), DW_MOVE_FIRST_EXTRA)), l.names.resize(l.keys.size());
     for (const auto& [key, name] : g_test_moves)
         l.keys.push_back(key), l.names.push_back(name), icons.push_back((uint16_t)(icons.size() % 7));
 #endif
@@ -159,7 +187,7 @@ const List& list() {
         if (i < DW_MOVE_STOCK || i >= DW_MOVE_FIRST_EXTRA)
             l.moves[i] = {l.keys[i].c_str(), l.names[i].c_str(),
                           (uint16_t)(i < DW_MOVE_STOCK ? stock_row((int)i) : icons[i - DW_MOVE_FIRST_EXTRA]),
-                          (uint8_t)(i < DW_MOVE_STOCK)};
+                          (uint8_t)(i < DW_MOVE_STOCK || i - DW_MOVE_FIRST_EXTRA < l.packs.size())};
     int used[7] = {0};
     for (uint32_t i = DW_MOVE_FIRST_EXTRA; i < l.moves.size(); ++i) {
         const int row = std::min<int>(l.moves[i].icon, 6), k = used[row]++;
@@ -209,6 +237,118 @@ void box(Guest& g, int x, int y, int w, int h, int r, int gr, int b, int flags, 
 
 void count(const char* name) { psx_mod_counter_add(name, 1); }
 
+/* ---- pack moves: the at-rest records, the learner rule ---------------------------------------------------------- */
+const ContentMove* pack_of(const List& l, int index) {
+    const size_t i = (size_t)index - DW_MOVE_FIRST_EXTRA;
+    return index >= (int)DW_MOVE_FIRST_EXTRA && i < l.packs.size() ? &l.packs[i] : nullptr;
+}
+
+/* A fight's lend (MOVE_LEND, Task 4's) holds equip slot `slot` of fighter 0, the partner. */
+bool lend_holds(int slot) {
+    const uint32_t n = std::min<uint32_t>(psx_mod_read_byte(LEND), CONTENT_ROWS_MOVE_LEND - 1);
+    for (uint32_t r = 1; r <= n; ++r)
+        if (psx_mod_read_byte(LEND + r * 16 + 6) == 0 && psx_mod_read_byte(LEND + r * 16 + 7) == slot) return true;
+    return false;
+}
+
+/* MOVE_EQUIP[slot]'s move index while the entry counts (Ruling M8, and the lend ruling), else 0. Reads only. */
+int equip_live(const List& l, int slot) {
+    const uint32_t e = EQUIP + 4u * (uint32_t)slot;
+    const int index = psx_mod_read_half(e);
+    if (!pack_of(l, index) || psx_mod_read_byte(e + 2) != (uint8_t)psx_mod_read_word(PARTNER)) return 0;
+    return psx_mod_read_byte(BASE_MOVES + (uint32_t)slot) == 0xFF || lend_holds(slot) ? index : 0;
+}
+
+void equip_set(int slot, int index, int species) {
+    const uint32_t e = EQUIP + 4u * (uint32_t)slot;
+    if (psx_mod_read_word(e) != (uint32_t)(index | species << 16)) psx_mod_write_word(e, (uint32_t)(index | species << 16));
+}
+
+/* The learner rule for the partner now (its live row, getOriginalType's answer, its key when a pack Digimon). It can
+ * read an .efe file, so the answer is kept until the partner, its row or the list changes. */
+bool can_learn(Guest& g, const List& l, int index) {
+    const ContentMove* mv = pack_of(l, index);
+    const ContentRegistry* reg = dw_content_registry();
+    if (!mv || !reg) return false;
+    const uint32_t t = psx_mod_read_word(PARTNER);
+    uint8_t row[16];
+    for (uint32_t i = 0; i < 16; ++i) row[i] = psx_mod_read_byte(DDATA + t * 0x34u + 35u + i);
+    const int type = (int)g.call(ORIGINAL_TYPE, {(int32_t)t});
+    static std::map<std::string, bool> cache;  /* emulation thread only */
+    static uint64_t sig = 0;
+    if (sig != l.sig) cache.clear(), sig = l.sig;
+    const std::string k = std::to_string(index) + " " + std::to_string(t) + " " + std::to_string(type) + " " +
+                          std::string((const char*)row, 16);
+    const auto it = cache.find(k);
+    if (it != cache.end()) return it->second;
+    const ContentEntry* e = t >= CONTENT_N_STOCK && t < CONTENT_N_ROWS ? content_slot_entry((uint8_t)t) : nullptr;
+    return cache[k] = content_move_learnable(*reg, reg->stock, *mv, (int)t, row, type, e ? e->key.c_str() : nullptr);
+}
+
+/* A name as drawString takes it, written at the call's scratch past its RECTs; its address. */
+uint32_t game_name(Guest& g, const char* name) {
+    uint8_t b[21] = {0};
+    ContentError err;
+    content_text_to_game(name, b, 20, &err);
+    const uint32_t at = g.scratch + 0x40;
+    for (uint32_t i = 0; i < 21; ++i) psx_mod_write_byte(at + i, b[i]);
+    return at;
+}
+
+/* The Techset's line for slot s in the text area (equipMove's own clear and draw). */
+void draw_slot_name(Guest& g, int slot, const char* name) {
+    g.call(CLEAR_TEXT, {(int32_t)g.rect(0, 0, slot * 12 + 0x18, 0x84, 0xC)});
+    g.call(DRAW_STRING, {(int32_t)game_name(g, name), 0, slot * 12 + 0x18});
+}
+
+/* The per-call lend (renderDigimonMovesView): each live slot s gets the lowest pool number L no equipped slot names,
+ * MOVE_DATA[L] = its row and EQUIPPED_MOVES[s] = L, so the stock Techset loop draws its numbers. The pool is the
+ * fight lend's (global constraints): 0x00-0x39 less the buffs, Counter and the paired ids. The Techset lines are drawn
+ * first in the call; every nested reader that could see L on page 1 (renderDigimonMovesSelected's stock body,
+ * renderDigimonMoveBox, drawDigimonMovesText) calls unlend() first, and the scope's end does too. Host state that
+ * lives only inside one call. */
+struct Lent {
+    int n = 0;
+    uint8_t L[3], slot[3], row[3][16];
+} g_lent;
+
+void unlend() {
+    for (int i = 0; i < g_lent.n; ++i) {
+        for (uint32_t k = 0; k < 16; ++k) psx_mod_write_byte(MOVE_DATA + 16u * g_lent.L[i] + k, g_lent.row[i][k]);
+        psx_mod_write_byte(EQUIPPED + g_lent.slot[i], 0xFF);
+    }
+    g_lent.n = 0;
+}
+
+void lend_for_call(Guest& g, const List& l) {
+    if (psx_mod_read_byte(LEND)) return;  /* a fight's lend is live: never both */
+    if (!equip_live(l, 0) && !equip_live(l, 1) && !equip_live(l, 2)) return;  /* nothing to lend: no guest call */
+    bool used[0x3A] = {};
+    for (int m : {0x15, 0x1E, 0x22, 0x29, 0x2A, 0x2D, 0x2C, 0x30, 0x37, 0x39}) used[m] = true;
+    for (uint32_t i = 0; i < 4; ++i) {
+        const uint8_t e = psx_mod_read_byte(EQUIPPED + i), anim = psx_mod_read_byte(BASE_MOVES + i);
+        if (e < 0x3A) used[e] = true;
+        const uint32_t t = anim == 0xFF ? 0xFF : g.call(TECH_FROM_ANIM, {(int32_t)PARTNER, anim}) & 0xFF;
+        if (t < 0x3A) used[t] = true;
+    }
+    for (int s = 0; s < 3; ++s) {
+        const ContentMove* mv = pack_of(l, equip_live(l, s));
+        int L = 0;
+        while (L < 0x3A && used[L]) ++L;
+        if (!mv || L == 0x3A) continue;
+        used[L] = true;
+        Lent& r = g_lent;
+        r.L[r.n] = (uint8_t)L, r.slot[r.n] = (uint8_t)s;
+        for (uint32_t k = 0; k < 16; ++k) {
+            r.row[r.n][k] = psx_mod_read_byte(MOVE_DATA + 16u * L + k);
+            psx_mod_write_byte(MOVE_DATA + 16u * L + k, mv->row[k]);
+        }
+        psx_mod_write_byte(EQUIPPED + (uint32_t)s, (uint8_t)L);
+        ++r.n;
+    }
+    if (g_lent.n) count("content.moves.pack_scope");
+}
+
 /* ---- hasMove, learnMove (utils2.c:311-331) ------------------------------------------------------------------- */
 /* An id these take: past 63 with a move there. Any other (0-63, or one no move holds, such as evl.c's learnMove(0xFF)
  * for a Digimon none of whose list moves is of its element) runs the stock body, so it never sets a bit for a move
@@ -242,7 +382,10 @@ int ov_slot(CPUState* cpu) {
     count("content.moves.slot");
     const List& l = list();
     if (!(l.pages > 1 && (page_of(l) > 0 || on_label(l)))) return 0;  /* page 1: the stock body */
-    cpu->gpr[2] = 0xFFFFFFFFu;  /* no move past 0x39 can be equipped yet */
+    const int m = on_label(l) ? -1 : move_at(l, page_of(l), cursor_col(), cursor_row());
+    cpu->gpr[2] = 0xFFFFFFFFu;  /* the slot holding the cell's pack move, else -1 */
+    for (int s = 0; s < 3 && m >= 0; ++s)
+        if (dw_move_equipped(s) == m) cpu->gpr[2] = (uint32_t)s;
     return 1;
 }
 
@@ -252,9 +395,23 @@ int ov_equip(CPUState* cpu) {
     const List& l = list();
     Guest g(cpu);
     if (l.pages > 1 && (page_of(l) > 0 || on_label(l))) {
-        /* A move with no battle data (battle_ok 0) is refused with the stock refusal sound; no added move has any
-         * yet, so every one is (the moves part equips them). */
-        g.sound(4);
+        /* A pack move, learned, that the partner can learn by the rule takes the first slot that holds neither a
+         * stock move nor a live pack move: its byte stays 0xFF and MOVE_EQUIP records it. Anything else (a test fake
+         * with no battle data, not learned, not learnable, no slot free) is refused with the stock refusal sound. */
+        const int m = on_label(l) ? -1 : move_at(l, page_of(l), cursor_col(), cursor_row());
+        int slot = -1;
+        if (m >= 0 && pack_of(l, m) && learned((uint32_t)m) && can_learn(g, l, m))
+            for (int s = 0; s < 3 && slot < 0; ++s)
+                if (psx_mod_read_byte(EQUIPPED + (uint32_t)s) == 0xFF &&
+                    psx_mod_read_byte(BASE_MOVES + (uint32_t)s) == 0xFF && !dw_move_equipped(s))
+                    slot = s;
+        if (slot < 0) {
+            g.sound(4);
+            return 1;
+        }
+        equip_set(slot, m, (int)(uint8_t)psx_mod_read_word(PARTNER));
+        draw_slot_name(g, slot, l.moves[(size_t)m].name);
+        g.sound(3);
         return 1;
     }
     /* Page 1: the stock body (US), the partner's move list from the arena's row. */
@@ -293,7 +450,7 @@ int ov_equip(CPUState* cpu) {
     }
     int slot;
     for (slot = 0; slot < 3; ++slot) {
-        if (psx_mod_read_byte(EQUIPPED + (uint32_t)slot) == 0xFF) break;
+        if (psx_mod_read_byte(EQUIPPED + (uint32_t)slot) == 0xFF && !dw_move_equipped(slot)) break;  /* one budget */
         if (slot == 2) {
             g.sound(4);
             return 1;
@@ -310,6 +467,7 @@ int ov_equip(CPUState* cpu) {
 /* ---- renderDigimonMovesSelected (game_menu.c:3060-3180): the TECH DATA panel --------------------------------- */
 int ov_selected(CPUState* cpu) {
     if (!ready()) return 0;
+    unlend();  /* the stock panel below must never see a per-call lend's row (ov_moves_view) */
     count("content.moves.selected");
     const List& l = list();
     const int page = page_of(l);
@@ -333,15 +491,20 @@ int ov_selected(CPUState* cpu) {
     for (int i = 0; i < 4; ++i) g.rect_ft4(p * 0xCB - 0x71, i * 0x11 + 0x1B, 0xA, 0xA, 0x8A, 0x8C, 5, 0x7B06, 3);
     const int m = on_label(l) ? -1 : move_at(l, page, cursor_col(), cursor_row());
     if (m < 0 || !learned((uint32_t)m)) return 1;
-    /* Its name (no battle data yet: no power, MP, range or status), in the game's text as drawString takes it. */
-    uint8_t name[21] = {0};
-    ContentError err;
-    content_text_to_game(l.moves[(size_t)m].name, name, 20, &err);
-    const uint32_t at = g.scratch + 0x40;  /* past the RECTs */
-    for (uint32_t i = 0; i < 21; ++i) psx_mod_write_byte(at + i, name[i]);
+    /* Its name, in the game's text as drawString takes it; a pack move's numbers as the stock body draws a row's (US):
+     * power, MP (mpCost * 3), range, status. A test fake has none. */
     g.call(CLEAR_TEXT, {(int32_t)g.rect(0, 0, 0x84, 0x78, 0xC)});
-    g.call(DRAW_STRING, {(int32_t)at, 0, 0x84});
+    g.call(DRAW_STRING, {(int32_t)game_name(g, l.moves[(size_t)m].name), 0, 0x84});
     g.string(0, p * 0x9D - 0x8A, 9, 0x78, 0xC, 0, 0x84, 3, 1);
+    const ContentMove* mv = pack_of(l, m);
+    if (!mv) return 1;
+    const int x = p * 0xCB - 0x64;
+    g.call(RENDER_NUMBER, {0, x, 0x1B, 3, (int16_t)(mv->row[4] | mv->row[5] << 8), 3});
+    g.call(RENDER_NUMBER, {0, x, 0x2C, 3, mv->row[6] * 3, 3});
+    g.string(0, x, 0x3E, 0x24, 0xC, (mv->row[8] - 1) * 0x24, 0x78, 3, 1);
+    static const int16_t STATUS[4][2] = {{0x1A, 0x84}, {0x1C, 0xA0}, {0x20, 0xBC}, {0x1E, 0xDB}};  /* width, u */
+    if (mv->row[10] >= 1 && mv->row[10] <= 4)
+        g.string(0, x, 0x4F, STATUS[mv->row[10] - 1][0], 0xC, STATUS[mv->row[10] - 1][1], 0x6C, 3, 1);
     return 1;
 }
 
@@ -407,20 +570,29 @@ void stock_box(Guest& g) {
 
 int ov_box(CPUState* cpu) {
     if (!ready()) return 0;
+    unlend();  /* the stock grid reads MOVE_DATA and EQUIPPED_MOVES (ov_moves_view) */
     count("content.moves.box");
     const List& l = list();
     Guest g(cpu);
     const int page = page_of(l);
     if (page == 0) {
         stock_box(g);
-    } else {  /* pages 2+: a move's grey box while it cannot be equipped, its icon once learned */
+    } else {  /* pages 2+: an equipped move's mark, a move's grey box while the partner cannot equip it (no battle
+               * data, or the learner rule says no), its icon once learned */
         const int blink = psx_mod_read_half(PLAYTIME) % 0x14 < 10 ? 0 : 0xC;
+        for (int s = 0; s < 3; ++s) {
+            const int m = dw_move_equipped(s);
+            for (int row = 0; m && row < 7; ++row)
+                for (int col = 0; col < 8; ++col)
+                    if (move_at(l, page, col, row) == m) box(g, col * 0x12 - 0x2A, row * 0xF - 7, 0xC, 0xC, 200, 0, 0x28, 1, 4);
+        }
         for (int row = 0; row < 7; ++row)
             for (int col = 0; col < 8; ++col) {
                 const int m = move_at(l, page, col, row);
                 if (m < 0) continue;
                 const int special = std::min<int>(l.moves[(size_t)m].icon, 6);
-                if (!l.moves[(size_t)m].battle_ok) box(g, col * 0x12 - 0x2A, row * 0xF - 7, 0xC, 0xC, 0x68, 0x68, 0x68, 3, 4);
+                if (!l.moves[(size_t)m].battle_ok || !can_learn(g, l, m))
+                    box(g, col * 0x12 - 0x2A, row * 0xF - 7, 0xC, 0xC, 0x68, 0x68, 0x68, 3, 4);
                 if (learned((uint32_t)m))
                     g.rect_ft4(col * 0x12 - 0x2A, row * 0xF - 7, 0xC, 0xC, blink + special * 0x18 + 0x24, 0x80, 5,
                                clut_of(special), 4);
@@ -442,9 +614,12 @@ void tech_grid(Guest& g, const List& l) {
                 if (rd16(MOVE_DATA + 16u * tech + 4u) != 0) break;
             }
         }
-        if ((psx_mod_read_byte(BASE_MOVES) != 0xFF || psx_mod_read_byte(BASE_MOVES + 1) != 0xFF ||
-             psx_mod_read_byte(BASE_MOVES + 2) != 0xFF) && i != 3)
-            wr8(MENU, 4);
+        bool any = psx_mod_read_byte(BASE_MOVES) != 0xFF || psx_mod_read_byte(BASE_MOVES + 1) != 0xFF ||
+                   psx_mod_read_byte(BASE_MOVES + 2) != 0xFF, power = i != 3;
+        for (int s = 0; s < 3; ++s)  /* a live pack move counts as equipped, with its own power */
+            if (const ContentMove* mv = pack_of(l, dw_move_equipped(s)))
+                any = true, power = power || (mv->row[4] | mv->row[5]) != 0;
+        if (any && power) wr8(MENU, 4);
         g.sound(4);
     } else if (g.key(SQUARE)) {
         wr8(MENU, 7);
@@ -459,6 +634,7 @@ void tech_grid(Guest& g, const List& l) {
             if (slot != -1) {
                 psx_mod_write_byte(EQUIPPED + (uint32_t)slot, 0xFF);
                 psx_mod_write_byte(BASE_MOVES + (uint32_t)slot, 0xFF);
+                equip_set(slot, 0, 0);  /* else the 0xFF byte would revive an old record */
                 g.sound(3);
             } else {
                 g.call(FN_TECH_EQUIP, {});
@@ -548,20 +724,40 @@ int ov_tick(CPUState* cpu) {
  * rewind and netplay see the rows at rest. A partner without a [finisher] table, or a lend already recorded (a fight's;
  * renderDigimonMovesView's scope around its own drawDigimonMovesText call), declines: the stock body runs untouched.
  * The menu opens only on the field (GAME_STATE 0, tamerTickWalkingState) and startBattle closes it first, so no fight
- * lend is live here today. */
-int ov_moves_scope(CPUState* cpu) {
+ * lend is live here today.
+ *
+ * Pack moves at rest (Part 9 Phase A): renderDigimonMovesView also lends each live MOVE_EQUIP slot a number for the
+ * call (lend_for_call; skipped while a fight's MOVE_LEND is live), restored before the finisher's, so the stock Techset
+ * loop draws its numbers. drawDigimonMovesText's sub-states 0-2 set EQUIPPED_MOVES[s] from a byte that is 0xFF for a
+ * pack slot and draw nothing there, so its wrap draws the slot's name into the text area after the original, where the
+ * Techset loop reads it. */
+int moves_scope(CPUState* cpu, bool text) {
     if (!ready()) return 0;
+    const List& l = list();
+    Guest g(cpu);
+    if (text) unlend();  /* nested in the view, after its Techset loop drew */
+    const int sub = rd8(SUB), named = text && sub >= 0 && sub < 3 ? equip_live(l, sub) : 0;
+    if (!text) lend_for_call(g, l);
     int stand_in = -1;
     const int L = content_finisher_lend_one((int)psx_mod_read_word(PARTNER), &stand_in);
-    if (!L) return 0;
-    count("content.moves.finisher_scope");
+    if (!L && !g_lent.n && !named) return 0;
     const uint32_t EQ3 = EQUIPPED + 3;
-    if (psx_mod_read_byte(EQ3) == stand_in) psx_mod_write_byte(EQ3, (uint8_t)L);
+    if (L) {
+        count("content.moves.finisher_scope");
+        if (psx_mod_read_byte(EQ3) == stand_in) psx_mod_write_byte(EQ3, (uint8_t)L);
+    }
     func_override_call_original(cpu);
-    if (psx_mod_read_byte(EQ3) == L) psx_mod_write_byte(EQ3, (uint8_t)stand_in);
-    content_finisher_restore();
+    const uint32_t v0 = cpu->gpr[2];
+    if (L && psx_mod_read_byte(EQ3) == L) psx_mod_write_byte(EQ3, (uint8_t)stand_in);
+    unlend();  /* moves first, then finishers */
+    if (L) content_finisher_restore();
+    if (named) draw_slot_name(g, sub, l.moves[(size_t)named].name);
+    cpu->gpr[2] = v0;
     return 1;
 }
+
+int ov_moves_text(CPUState* cpu) { return moves_scope(cpu, true); }
+int ov_moves_view(CPUState* cpu) { return moves_scope(cpu, false); }
 
 /* ---- the oracle (`content moves oracle`): the stock bodies against the replacements --------------------------- */
 std::mutex g_oracle_mu;
@@ -694,6 +890,21 @@ const DwMove* dw_move_get(uint32_t index) {
     return index < l.moves.size() && l.moves[index].key ? &l.moves[index] : nullptr;
 }
 
+const ContentMove* dw_move_pack(uint32_t index) {
+    return dw_content_registry() ? pack_of(list(), (int)index) : nullptr;
+}
+
+int dw_move_equipped(int slot) {
+    if (slot < 0 || slot > 2 || !dw_content_registry()) return 0;
+    const int m = equip_live(list(), slot);
+    if (!m && psx_mod_read_word(EQUIP + 4u * (uint32_t)slot)) equip_set(slot, 0, 0);  /* void: cleared */
+    return m;
+}
+
+void dw_move_equip_clear(void) {
+    for (int s = 0; s < 3; ++s) equip_set(s, 0, 0);
+}
+
 #ifdef DW_TEST_HOOKS
 uint32_t dw_move_add_test(const char* key, const char* name) {
     if (!dw_content_registry() || !key || !name) return 0;
@@ -737,11 +948,13 @@ bool dw_content_learn_key(const std::string& key) {
 
 void dw_content_learned_clear() {
     for (uint32_t i = 0; i < CONTENT_ROWS_LEARNED_EXTRA; ++i) psx_mod_write_byte(EXTRA + i, 0);
+    dw_move_equip_clear();  /* the at-rest equips are that save's too */
 }
 
 /* ---- the debug side (dw_content.cpp's `content moves`) -------------------------------------------------------- */
 /* tickConditions' entry (dw_content.cpp evo_tick), the emulation thread: a queued oracle runs there. */
 void dw_moves_tick(CPUState* cpu) {
+    for (int s = 0; s < 3; ++s) dw_move_equipped(s);  /* a record an evolution or a script voided is cleared here */
     bool past_only;
     {
         std::lock_guard<std::mutex> lock(g_oracle_mu);
@@ -766,6 +979,11 @@ std::string dw_moves_command(const std::string& verb) {
         return "queued\n";
     }
     if (verb == "result") return g_oracle_result;
+    if (verb == "equipped") {  /* dw_move_equipped's answers, read only (this is the debug thread) */
+        std::string r = "equipped";
+        for (int s = 0; s < 3; ++s) r += " " + std::to_string(equip_live(list(), s));
+        return r + "\n";
+    }
     const List& l = list();
     uint32_t set = 0;
     for (uint32_t i = 0; i < CONTENT_ROWS_LEARNED_EXTRA; ++i)
@@ -796,8 +1014,8 @@ PSX_MOD_CONSTRUCTOR(dw_moves_register) {
     /* Wraps (the original runs through func_override_call_original): FO_CREDIT_SELF. */
     static const uint32_t g_moves_text[] = {0x27BDFFE0u, 0xAFBF0010u, 0x278287BCu, 0x84450000u};
     static const uint32_t g_moves_view[] = {0x27BDFFC0u, 0xAFBF003Cu, 0xAFB40038u, 0xAFB30034u};
-    psx_mod_register_function_override("dw.content:moves_text", FN_MOVES_TEXT, ov_moves_scope, g_moves_text, 4,
+    psx_mod_register_function_override("dw.content:moves_text", FN_MOVES_TEXT, ov_moves_text, g_moves_text, 4,
                                        FO_CREDIT_SELF);
-    psx_mod_register_function_override("dw.content:moves_view", FN_MOVES_VIEW, ov_moves_scope, g_moves_view, 4,
+    psx_mod_register_function_override("dw.content:moves_view", FN_MOVES_VIEW, ov_moves_view, g_moves_view, 4,
                                        FO_CREDIT_SELF);
 }
