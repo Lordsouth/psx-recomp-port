@@ -5322,6 +5322,8 @@ class Moves(unittest.TestCase):
                 (self.move(range="4"), None, "numbers.range", "out of range"),
                 (self.move(animation='"stock:move/counter"'), None, "animation", "Counter"),
                 (self.move(animation='"stock:move/blaze_blast"'), None, "animation", "finisher"),
+                (self.move(animation='"x:move/frost_spit"'), None, "animation", "not a stock move"),
+                (self.move(animation='"x:move/other"'), None, "animation", "not a stock move"),
                 (self.move(animation="58"), None, "animation", ""),
                 (self.move(name='"Frost Spit Frost!"'), None, "name", ""),
                 (self.move(element='"light"'), None, "element", "expected one of"),
@@ -5410,6 +5412,39 @@ class Moves(unittest.TestCase):
                                        extra=("--disc", DISC))
         self.assertEqual((code, out), (0, []), err)
         self.assertIn("x:digimon/a", [l for l in err.splitlines() if l.startswith("learners: ")][0].split(", "))
+
+    def run_digimon(self, text, effect=False):
+        """Pack x with move frost_spit and Digimon a (text), a finisher.efe beside it when effect."""
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"x": (pack_toml("x"), {"frost_spit": MOVE_TOML})}, sub="moves", file="move.toml")
+            d = os.path.join(tmp, "x", "digimon", "a")
+            os.makedirs(d)
+            with open(os.path.join(d, "digimon.toml"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            if effect:
+                with open(os.path.join(d, "finisher.efe"), "wb") as f:
+                    f.write(bytes(0x400))
+            return run(CHECK, "check", tmp)
+
+    def test_pack_move_refused_as_finisher(self):
+        """Until a phase supports it, a pack move is no finisher, stand_in, numbers key or starter move."""
+        pm = '"x:move/frost_spit"'
+        no_fin = re.sub(r"(?m)^finisher = .*\n", "", digimon())
+        table = '[finisher]\neffect = "finisher.efe"\nname = "Fire Claw"\n%s\n'
+        for text, effect, field in (
+                (digimon(finisher=pm), False, "finisher"),
+                (no_fin + "\n" + table % ("stand_in = %s\n[finisher.numbers]\n" % pm + NUMBERS), True,
+                 "finisher.stand_in"),
+                (no_fin + "\n" + table % ("numbers = %s\nstand_in = \"stock:move/blaze_blast\"\n" % pm), True,
+                 "finisher.numbers"),
+                (digimon(starter="true", moves='["x:move/frost_spit", 0, 4]'), False, "starter"),
+                (re.sub(r"(?m)^starter = .*\n", "", digimon(moves='[2, 0, "x:move/frost_spit"]')) +
+                 "\n[starter]\nmove = %s\n" % pm, False, "starter.move")):
+            code, out, err = self.run_digimon(text, effect)
+            self.assertEqual(code, 1, (field, out, err))
+            self.assertEqual(len(out), 1, (field, out))
+            self.assertTrue(out[0].startswith("x/digimon/a/digimon.toml:%s: " % field), (field, out))
+            self.assertIn("pack move", out[0])
 
     def test_stock_effect_lists_bounds(self):
         """content_stock_effect_lists: an unknown move, a negative one, and no disc are all false."""

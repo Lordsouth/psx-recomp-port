@@ -471,6 +471,10 @@ void check_finisher(const ContentFields& f, const StockCatalog* stock, const fs:
     static const StockCatalog none;
     ContentFinisher fin;
     std::string field, why;
+    const ContentValue* fkey = content_field(f, "finisher");
+    if (fkey && fkey->is_string() && fkey->as_string().str.compare(0, 6, "stock:"))  /* a pack move is a regular one */
+        return problems.push_back({pack, path, prefix + "finisher", quoted(fkey->as_string().str) +
+                                   " is a pack move: a finisher is a stock finisher (stock:move/<name>, 58-112)"});
     const int r = content_finisher_resolve(f, stock ? *stock : none, &fin, &field, &why, key);
     if (r < 0) return problems.push_back({pack, path, prefix + field, why});
     if (r == 0 || !fin.effect.compare(0, 6, "stock:")) return;  /* a stock: effect key: an unknown key, said already */
@@ -489,6 +493,17 @@ void check_finisher(const ContentFields& f, const StockCatalog* stock, const fs:
 void check_starter(const ContentFields& f, const StockCatalog* stock, const std::string& pack, const std::string& path,
                    const std::string& prefix, std::vector<ContentProblem>& problems) {
     const ContentValue* s = content_field(f, "starter");
+    if (s && (s->is_table() || (s->is_boolean() && s->as_boolean()))) {  /* its move is a stock move for now */
+        const ContentValue* moves = content_field(f, "moves");
+        const bool given = s->is_table() && s->as_table().count("move");
+        const ContentValue* want = given ? &s->as_table().at("move")
+                                   : moves && moves->is_array() && !moves->as_array().empty() ? &moves->as_array()[0]
+                                                                                              : nullptr;
+        if (want && want->is_string() && want->as_string().str.compare(0, 6, "stock:"))
+            return problems.push_back({pack, path, prefix + (given ? "starter.move" : "starter"),
+                                       quoted(want->as_string().str) + " is a pack move: a starter's move is a stock "
+                                       "move until a later phase"});
+    }
     if (!s || !s->is_table() || !s->as_table().count("move")) return;
     int index = -1;
     content_starter_move(f, stock, &index);
@@ -2204,6 +2219,8 @@ int content_finisher_resolve(const ContentFields& f, const StockCatalog& st, Con
     if (const ContentValue* v = get("two_hit")) out->two_hit = v->as_boolean();
     const std::string MOVE = "stock:move/";
     const auto finisher_id = [&](const ContentValue& v, const char* at, int* id) {
+        if (v.is_string() && v.as_string().str.compare(0, 6, "stock:"))
+            return refuse(at, text_of(v) + " is a pack move: a finisher is a stock finisher (stock:move/<name>, 58-112)");
         *id = stock_id_of(v, st.moves, MOVE);
         if (*id >= 0 && (*id < 0x3A || *id > 0x70))
             return refuse(at, text_of(v) + " is move " + std::to_string(*id) + ", not a finisher (58-112, 0x3A-0x70)");

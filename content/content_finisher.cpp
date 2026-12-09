@@ -69,10 +69,13 @@ const ContentFinisher* spec_of(int t, const ContentEntry** entry = nullptr) {
 /* The arena address of species t's finisher byte (the last entry of its move list, when it is a finisher), or 0. */
 uint32_t finisher_byte(int t) {
     const uint32_t row = A + CONTENT_OFF_DIGIMON_DATA + (uint32_t)t * CONTENT_STRIDE_DIGIMON_DATA + 35;
-    uint32_t n = 0;
-    while (n < 16 && psx_mod_read_byte(row + n) != 0xFF) ++n;
-    const uint8_t m = n ? psx_mod_read_byte(row + n - 1) : 0xFF;
-    return m >= FIRST && m <= LAST ? row + n - 1 : 0;
+    /* all 16 entries, 0xFF holes skipped (a pack move's slot at rest is a hole before the finisher), as the game's own
+     * row readers do: the last entry that is not 0xFF */
+    int last = -1;
+    for (int i = 0; i < 16; ++i)
+        if (psx_mod_read_byte(row + (uint32_t)i) != 0xFF) last = i;
+    const uint8_t m = last >= 0 ? psx_mod_read_byte(row + (uint32_t)last) : 0xFF;
+    return m >= FIRST && m <= LAST ? row + (uint32_t)last : 0;
 }
 
 void write_bytes(uint32_t at, const uint8_t* b, uint32_t n) {

@@ -108,6 +108,9 @@ int content_move_resolve(const ContentFields& f, const StockCatalog& st, Content
     out->name_game.assign((const char*)buf, (size_t)n);
     for (size_t i = 0; i < sizeof ELEMENTS / sizeof *ELEMENTS; ++i)
         if (element->as_string().str == ELEMENTS[i]) out->element = (uint8_t)i;
+    if (anim->is_string() && anim->as_string().str.compare(0, MOVE.size(), MOVE))
+        return refuse("animation", text_of(*anim) + " is not a stock move: a stock-model Digimon plays a stock move's "
+                                                    "animation (stock:move/<name>)");
     out->animation = id_of(*anim, st.moves, MOVE);
     if (out->animation > LAST_REGULAR)
         return refuse("animation", text_of(*anim) + " is move " + std::to_string(out->animation) +
