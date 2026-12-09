@@ -70,6 +70,13 @@ LOW = [
     ("STD_ICONS", 1, N_ROWS),
     ("EVO_PATHS_STOCK", 11, 128),     # stock format, int8 from[5], to[6], rows 0-127: the source of the wide paths and
                                       # the native chart's detail box (Ruling B)
+    # Part 9 Phase A (move lend, dw_moves / content_moves): the arena blocks the learnable-move lend uses
+    ("MOVE_LEND", 16, 17),            # row 0 {u8 count}; rows 1-16 {u8 L, u8 species, u8 slot k, u8 borrowed old byte or
+    #                                   0xFF, u16 move index, u8 fighter, u8 equip slot, u32 the fighter entity's
+    #                                   original animPtr, u32 pad}
+    ("MOVE_ALIAS", 0x3E * 2, 4),      # one extended 0x3E-word animation alias table per species
+    ("MOVE_LEND_NAMES", 20, 16),      # the lent moves' names, as drawString reads them
+    ("MOVE_EQUIP", 16, 1),            # three {u16 move index, 0 none; u8 species; u8 pad} for equip slots 0-2
 ]
 SPECIES = [
     ("DIGIMON_DATA", 0x34, N_ROWS), ("SKELETONS", 4, N_ROWS), ("MMD_NAMES", 4, N_ROWS),

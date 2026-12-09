@@ -55,8 +55,14 @@ struct StockCatalog {
      * upper-case name without ".MAP" ("MAYO03"). The entrance guard compares what loadMap read against it
      * (content_maps.h). */
     std::map<std::string, uint32_t> map_hashes;
+    /* From a disc only: for each stock regular move 0x00-0x39, the union of the types on its species lists in
+     * EFEDAT.EFE (the method of tools/dw_tables.py Disc.efe_lists), each sorted. Empty without a disc. */
+    std::vector<std::vector<int16_t>> efe_types;
     std::function<bool(int model, std::vector<uint8_t>* out)> model_bytes;
 };
+
+/* Whether stock move `move` has a species list holding `type` (StockCatalog::efe_types); false for an unknown move or no disc. */
+bool content_stock_effect_lists(const StockCatalog& st, int move, int16_t type);
 
 /* How many move slots a model's animation table holds: its entries less the 0x2E before the first move (GAME.md
  * 11.2). The table's offset is the file's second word; its entries are offsets from the table, and the table ends

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 namespace {
 std::vector<std::string> key_names(const char* const* names, size_t n) {
@@ -26,6 +27,7 @@ std::vector<std::string> key_names(const char* const* names, size_t n) {
 constexpr uint32_t EXE_BASE = 0x80090000;    /* SLUS_010.32 file offset 0 (dw_tables.Disc.ex) */
 constexpr uint32_t DIGIMON_DATA = 0x8012CEB4, DIGIMON_STRIDE = 52, N_DIGIMON = 180;
 constexpr uint32_t MOVE_NAMES = 0x80126054, N_MOVES = 122;
+constexpr uint32_t N_EFE_MOVES = 0x3A;  /* the stock regular moves 0x00-0x39 */
 constexpr uint32_t ITEM_PARA = 0x801269DC, ITEM_STRIDE = 32, N_ITEMS = 128;  /* names first, NUL-terminated */
 constexpr uint32_t MOVE_DATA = 0x8012623C;  /* Move[122], 16 B rows (include/dw/move.h) */
 constexpr uint32_t MAP_ENTRIES = 0x801292D4, MAP_STRIDE = 16, MAP_NAME_MAX = 10;  /* GAME.md 3.1 */
@@ -53,6 +55,11 @@ bool extent(ContentSectorReader read, void* ctx, uint32_t lba, uint32_t size, st
     return true;
 }
 }  // namespace
+
+bool content_stock_effect_lists(const StockCatalog& st, int move, int16_t type) {
+    return move >= 0 && (size_t)move < st.efe_types.size() &&
+           std::binary_search(st.efe_types[move].begin(), st.efe_types[move].end(), type);
+}
 
 const std::vector<std::string>& content_stock_shops() {
     static const std::vector<std::string> shops = {"market_manager", "betamon", "item_shop", "secret_numemon",
@@ -265,6 +272,21 @@ int content_stock_from_iso(ContentSectorReader read, void* ctx, StockCatalog* ou
         out->digimon_moves.emplace_back(exe.begin() + mv, exe.begin() + mv + 16);
         out->digimon_level.push_back((uint8_t)exe[DIGIMON_DATA + i * DIGIMON_STRIDE + 29 - EXE_BASE]);
         out->digimon_bones.push_back((int)u32(exe, DIGIMON_DATA + i * DIGIMON_STRIDE + 20 - EXE_BASE));
+    }
+    const auto efe = files.find("EFEDAT.EFE");  /* Disc.efe_lists, move by move */
+    for (uint32_t mv = 0; efe != files.end() && mv < N_EFE_MOVES; ++mv) {
+        std::string b;
+        if (!extent(read, ctx, efe->second.first + mv * 10, 10 * 2048, &b)) { out->efe_types.clear(); break; }
+        const auto h = [&](size_t at) { return (int)(int16_t)((uint8_t)b[at] | (uint8_t)b[at + 1] << 8); };
+        std::set<int16_t> u;
+        for (size_t p = 0x34; p + 8 < b.size(); p += 2) {
+            if (((uint8_t)b[p]) != 0x0C || !h(p + 4) || h(p + 6) != 0x000E) continue;
+            std::vector<int> types;
+            for (long q = 0x34 + h(p + 2); q >= 0 && q + 2 < (long)b.size() && h(q) >= 0; q += 10) types.push_back(h(q));
+            if (!types.empty() && *std::max_element(types.begin(), types.end()) <= 176)
+                u.insert(types.begin(), types.end());
+        }
+        out->efe_types.emplace_back(u.begin(), u.end());
     }
     const auto i16 = [&](uint32_t addr) {
         return (int)(int16_t)((uint8_t)exe[addr - EXE_BASE] | (uint8_t)exe[addr + 1 - EXE_BASE] << 8);

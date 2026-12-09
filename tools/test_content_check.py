@@ -823,6 +823,25 @@ def no_disc_copy(tmp):
     return os.path.join(tmp, "bin", "content_check" + EXE)
 
 
+class EfeLists(unittest.TestCase):
+    """StockCatalog::efe_types: the union of a stock move's species-list types, as tools/dw_tables.py Disc.efe_lists."""
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_matches_python(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        from dw_tables import Disc
+        d = Disc(DISC)
+        want = ["%d%s" % (m, "".join(" %d" % t for t in sorted({t for l in d.efe_lists(m) for t in l})))
+                for m in range(0x3A)]
+        code, out, err = run(CHECK, "efe-lists", "--disc", DISC)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, want)
+
+    def test_without_disc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(run(no_disc_copy(tmp), "efe-lists")[1], ["unknown"])
+
+
 class StockKeys(unittest.TestCase):
     """Stock keys come from the player's disc, or from the committed USA name list without one."""
 
