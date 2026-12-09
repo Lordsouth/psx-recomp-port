@@ -61,6 +61,14 @@ busy or briefly unresponsive.
 **6. Press PLAY.** Every future launch skips all of the above and starts in
 seconds.
 
+**Updating.** Extract the new zip over your game folder and run
+`Digimon_World_Recompiled.exe`. From 0.8.1 on, it sees the game was built by an
+earlier version and opens setup at **Generate & rebuild**: point it at your
+`.cue` if asked and wait the 10–30 minutes again. Your memory cards and settings
+stay in the folder. Coming from 0.8.0 or earlier? Run the new
+`Digimon_World_Recompiled.exe` in the folder itself, not a shortcut to
+`build-release\Digimon_World_Recompiled.exe`: the old game there doesn't check.
+
 ---
 
 ## Why does it have to build?
