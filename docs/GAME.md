@@ -2477,6 +2477,17 @@ before this one.
   `renderDigimonMovesView` (`MENU_STATE` 0 and 9) [decomp]. The menu opens only on the field: `addGameMenu` is called
   from `tamerTickWalkingState` and the inventory at `GAME_STATE` 0, and `startBattle` sets `GAME_STATE` 1 and calls
   `closeTriangleMenu` before the fight (`src/main/tamer.c:510-528, 837-841`; `src/main/inventory.c:386-389`) [decomp].
+- **The Techset rows.** `renderDigimonMovesView` draws the three Techset lines first, before its `MENU_STATE`
+  switch, and only in `MENU_STATE` 1-6: for each slot j whose `EQUIPPED_MOVES[j]` is not 0xFF, the text area's line
+  at v = j * 12 + 0x18 and `MOVE_DATA[EQUIPPED_MOVES[j]]`'s power, MP (`mpCost` * 3), range and status
+  (`src/main/game_menu.c:2760-2797`). Its own nested calls come after that loop: `drawDigimonMovesText` (states 0
+  and 9) and, in state 6, `renderDigimonMovesSelected` then `renderDigimonMoveBox` (`:2798-2800, :2893-2898`)
+  [decomp]. `drawDigimonMovesText`'s sub-states 0-2 set `EQUIPPED_MOVES[s]` from `base.moves[s]`: a slot holding 0xFF
+  gets 0xFF and nothing is drawn into its text line (`:4048-4100`) [decomp]. So a value written into
+  `EQUIPPED_MOVES[j]` and `MOVE_DATA` for the length of one `renderDigimonMovesView` call, with its name drawn into
+  line j, shows on the Techset line as a stock move's does, and the nested panel and grid calls run after the line was
+  drawn [run 2026-12-09, `verify_moves.py equip`: a pack move's line equals, pixel for pixel, a stock move's whose row
+  and name hold the same values].
 - **1.5 adds a page label**, "Page n", under the "Techs" heading at the left (text at (18, 119)-(61, 129), in the
   heading's yellow); while selected the grid frame goes away and the label blinks white and yellow [run, read from
   frames]. Left from column 1 puts the cursor on it: `MOVE_SELECT_BOX` reads (-71, 166), and the row it came from is
