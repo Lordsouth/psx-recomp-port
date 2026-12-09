@@ -2434,6 +2434,17 @@ class Schema(unittest.TestCase):
                      "evolve: into (a Digimon key), from (1-64 Digimon keys)", "set_var: name, value or add"):
             self.assertIn(part, vocab)
 
+    def test_move_schema(self):
+        code, out, err = run(CHECK, "schema", "move")
+        self.assertEqual(code, 0, err)
+        doc = json.loads("\n".join(out))
+        self.assertEqual(set(doc["required"]), {"format", "name", "element", "animation", "numbers"})
+        for name in ("effect", "learn", "learners"):
+            self.assertIn(name, doc["properties"])
+        self.assertEqual(set(doc["properties"]["numbers"]["required"]),
+                         {"distance", "power", "mp", "iframes", "range", "status", "accuracy", "status_chance", "flags"})
+        self.assertFalse(doc["additionalProperties"])
+
     def test_pack_schema(self):
         code, out, err = run(CHECK, "schema", "pack")
         self.assertEqual(code, 0, err)
@@ -2451,7 +2462,8 @@ class Template(unittest.TestCase):
             self.assertEqual(code, 0, out + [err])
             good = os.path.join(FIX, "good", "example")
             for rel in ("pack.toml", os.path.join("digimon", "example", "digimon.toml"),
-                        os.path.join("items", "example", "item.toml")):
+                        os.path.join("items", "example", "item.toml"),
+                        os.path.join("moves", "example", "move.toml")):
                 self.assertTrue(filecmp.cmp(os.path.join(pack, rel), os.path.join(good, rel), shallow=False), rel)
                 self.assertIn(read(os.path.join(pack, rel)), read(os.path.join(ROOT, "docs", "CONTENT.md")), "docs/CONTENT.md must show %s exactly as content_check new writes it" % rel)
             rel = os.path.join("items", "example", "icon.tim")
@@ -5232,6 +5244,185 @@ class Finisher(unittest.TestCase):
         code, out, err = self.stock_override("botamon", no_disc=True)
         self.assertEqual((code, out), (0, []), err)
         self.assertIn("finisher: stock:digimon/botamon: stand_in -1 (its own)", err)
+
+
+MOVE_TOML = """format = 1
+name = "Frost Spit"
+element = "ice"
+animation = "stock:move/spit_fire"
+effect = "stock:move/winter_blast"
+
+[numbers]
+distance = 360000
+power = 140
+mp = 20
+iframes = 1
+range = 3
+status = 3
+accuracy = 90
+status_chance = 20
+flags = 2
+"""
+MWHERE = "x/moves/frost_spit/move.toml:"
+
+
+def efe_with_lists(*lists):
+    """A synthetic effect file: the 13-word header (all zero, which the loader's bounds accept), then one species list
+    per `lists` entry as BTL_checkTechCompatibility's script reads it (op 0x0C, offset, nonzero, 0x000E), then the lists
+    (10-byte entries, i16 type first, ended by -1). No game bytes."""
+    script, data, at = b"", b"", 0x34 + 8 * len(lists)
+    for types in lists:
+        script += struct.pack("<HhhH", 0x0C, at + len(data) - 0x34, 1, 0x000E)
+        data += b"".join(struct.pack("<h8x", t) for t in types) + struct.pack("<h8x", -1)
+    return bytes(0x34) + script + data
+
+
+class Moves(unittest.TestCase):
+    """The `move` content type (docs/CONTENT.md, "Moves"): moves/<name>/move.toml, the learner rule."""
+
+    @staticmethod
+    def move(**edits):
+        """MOVE_TOML with whole lines replaced: field=new value text."""
+        text = MOVE_TOML
+        for field, value in edits.items():
+            text, n = re.subn(r"(?m)^%s = .*$" % field, lambda m: "%s = %s" % (field, value), text, count=1)
+            assert n == 1, field
+        return text
+
+    @staticmethod
+    def top(line):
+        """MOVE_TOML with one more top-level line (before its [numbers] table)."""
+        return MOVE_TOML.replace("\n[numbers]", line + "\n[numbers]")
+
+    @staticmethod
+    def run_pack(text=None, files=None, extra=(), digimons=None, exe=CHECK, pack_extra=""):
+        """content_check over pack x with move frost_spit (text, default MOVE_TOML) and the given files beside it:
+        (code, stdout lines, stderr)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            write_packs(tmp, {"x": (pack_toml("x", pack_extra), {"frost_spit": text or MOVE_TOML})},
+                        sub="moves", file="move.toml")
+            for name, data in (files or {}).items():
+                with open(os.path.join(tmp, "x", "moves", "frost_spit", name), "wb") as f:
+                    f.write(data)
+            for name, d in (digimons or {}).items():
+                os.makedirs(os.path.join(tmp, "x", "digimon", name))
+                with open(os.path.join(tmp, "x", "digimon", name, "digimon.toml"), "w", encoding="utf-8", newline="\n") as f:
+                    f.write(d)
+            return run(exe, "check", tmp, *extra)
+
+    def test_move_loads(self):
+        code, out, err = self.run_pack()
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("  x:move/frost_spit\n", err)
+        self.assertNotIn("warning", err)
+
+    def test_move_fields_refused(self):
+        efe51 = {"e.efe": bytes(51)}
+        for text, files, field, part in (
+                (self.move(range="4"), None, "numbers.range", "out of range"),
+                (self.move(animation='"stock:move/counter"'), None, "animation", "Counter"),
+                (self.move(animation='"stock:move/blaze_blast"'), None, "animation", "finisher"),
+                (self.move(animation="58"), None, "animation", ""),
+                (self.move(name='"Frost Spit Frost!"'), None, "name", ""),
+                (self.move(element='"light"'), None, "element", "expected one of"),
+                (self.move(effect='"e.efe"'), efe51, "effect", "'e.efe' is 51 B"),
+                (self.move(effect='"stock:move/blaze_blast"'), None, "effect", "regular"),
+                (self.top('learners = ["x:move/frost_spit"]'), None, "learners[0]", "digimon key")):
+            code, out, err = self.run_pack(text, files)
+            self.assertEqual(code, 1, (field, out, err))
+            self.assertEqual(len(out), 1, (field, out))
+            self.assertTrue(out[0].startswith(MWHERE + field + ":"), (field, out))
+            self.assertIn(part, out[0])
+
+    def test_learn_warns(self):
+        code, out, err = self.run_pack(self.top("learn = [10, 0, 0]"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, ["warning: " + MWHERE + "learn: battle learning comes with Part 9 Phase B"])
+        code, out, err = self.run_pack(self.top("learn = [0, 0, 0]"))
+        self.assertEqual((code, out), (0, []), err)
+        code, out, _ = self.run_pack(self.top("learn = [0, 101, 0]"))
+        self.assertEqual(code, 1)
+        self.assertTrue(out[0].startswith(MWHERE + "learn[1]"), out)
+
+    def test_move_override_refused(self):
+        for key in ("x:move/frost_spit", "stock:move/spit_fire"):
+            code, out, _ = self.run_pack(pack_extra='[override."%s"]\npower = 1\n' % key)
+            self.assertEqual(code, 1, key)
+            self.assertEqual(out, ['x/pack.toml:override."%s": move content cannot be overridden yet' % key])
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_learners_with_disc(self):
+        code, out, err = self.run_pack(extra=("--disc", DISC))
+        self.assertEqual((code, out), (0, []), err)
+        line = [l for l in err.splitlines() if l.startswith("learners: x:move/frost_spit: ")]
+        self.assertEqual(len(line), 1, err)
+        who = line[0].split(": ", 2)[2].split(", ")
+        self.assertIn("stock:digimon/agumon", who)
+        self.assertNotIn("stock:digimon/gabumon", who)
+        # narrowed: only the Digimon it names, of those the rule allows
+        code, out, err = self.run_pack(self.top('learners = ["stock:digimon/agumon", "stock:digimon/gabumon"]'),
+                                       extra=("--disc", DISC))
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("learners: x:move/frost_spit: stock:digimon/agumon\n", err)
+
+    def test_learners_without_disc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = self.run_pack(exe=no_disc_copy(tmp))
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("learners: x:move/frost_spit: unknown (no disc)\n", err)
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_no_learner_warns(self):
+        # Spit Fire's holders and Aurora Freeze's effect lists share no type (read from the disc)
+        code, out, err = self.run_pack(self.move(effect='"stock:move/aurora_freeze"'), extra=("--disc", DISC))
+        self.assertEqual((code, out), (0, ["warning: x:move/frost_spit: no Digimon can learn it"]), err)
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_effect_file_lists_decide(self):
+        """An effect given as a file: its own species lists are the rule's lists, read as the disc's are."""
+        def who(efe):
+            code, out, err = self.run_pack(self.move(effect='"e.efe"'), {"e.efe": efe}, extra=("--disc", DISC))
+            self.assertEqual(code, 0, (out, err))
+            line = [l for l in err.splitlines() if l.startswith("learners: x:move/frost_spit: ")]
+            return out, line[0].split(": ", 2)[2].split(", ") if line else []
+        out, names = who(efe_with_lists([3]))  # Agumon's effect type
+        self.assertEqual(out, [])
+        self.assertIn("stock:digimon/agumon", names)
+        self.assertNotIn("stock:digimon/gabumon", names)
+        out, names = who(efe_with_lists([5], [3]))       # two lists: the union
+        self.assertIn("stock:digimon/agumon", names)
+        out, names = who(efe_with_lists([200]))           # past 176: not a species list
+        self.assertEqual(out, ["warning: x:move/frost_spit: no Digimon can learn it"])
+
+    def test_digimon_lists_pack_move(self):
+        """A pack Digimon names a pack move in its own `moves`; a key to no move is refused."""
+        def digi(last):
+            return digimon(moves="[2, 0, 4, 5, 3, 43, %s]" % last)
+        code, out, err = self.run_pack(digimons={"a": digi('"x:move/frost_spit"')})
+        self.assertEqual((code, out), (0, []), err)
+        code, out, _ = self.run_pack(digimons={"a": digi('"x:move/nope"')})
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["x/digimon/a/digimon.toml:moves[6]: unknown key 'x:move/nope'"])
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_digimon_own_list_learns(self):
+        code, out, err = self.run_pack(digimons={"a": digimon(moves='[2, 0, 4, 5, 3, 43, "x:move/frost_spit"]')},
+                                       extra=("--disc", DISC))
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("x:digimon/a", [l for l in err.splitlines() if l.startswith("learners: ")][0].split(", "))
+
+    def test_stock_effect_lists_bounds(self):
+        """content_stock_effect_lists: an unknown move, a negative one, and no disc are all false."""
+        code, out, err = run(CHECK_TEST, "efe-bounds")
+        self.assertEqual((code, out), (0, ["1 0 1 0 0 0 0 0"]), err)
+
+    def test_efe_types_parser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for lists, want in (([[3, 7], [5]], "3 5 7"), ([[200]], ""), ([], "")):
+                path = os.path.join(tmp, "e.efe")
+                with open(path, "wb") as f:
+                    f.write(efe_with_lists(*lists))
+                self.assertEqual(run(CHECK_TEST, "efe-types", path)[1], [want])
 
 
 def anim_mmd(slots=8, loop=None, empty=None, bones=4):

@@ -19,7 +19,7 @@ shop and dropped by Digimon, and a pack can override items (Items). `content_che
 check` runs the game's own pack loader, so today it checks:
 
 - which folders are packs, and each pack's budget;
-- every `pack.toml`, `digimon.toml`, `item.toml` and `map.toml` against the schema below: fields, types, ranges and format versions;
+- every `pack.toml`, `digimon.toml`, `item.toml`, `map.toml` and `move.toml` against the schema below: fields, types, ranges and format versions;
 - that no two packs share an id;
 - dependencies and their versions, and the load order;
 - that every key resolves, to stock content (read from your disc: see Tools) or to a loaded pack's;
@@ -778,6 +778,35 @@ number, only keys.
   selection of mods and packs has its own slots. Memory cards are not affected.
 - **Save converters** are a general mechanism. The first is 1.5's (part 6). A pack version that renames keys ships a
   rename map, and old saves follow it.
+
+## Moves: `move.toml` — built in Part 9 Phase A (the folder and the learner rule)
+
+A pack can add techniques: `moves/<name>/move.toml`, key `<pack>:move/<name>`, format 1. Phase A defines the folder,
+checks it and says who can learn the move (`content_check check` prints them). Learning it in battle, from items and from
+people, the Tech screen and fighting with it come in the next phases, so a move that loads does nothing in the game yet.
+
+| Field | Required | Values | What it is |
+|---|---|---|---|
+| `name` | yes | 1-16 bytes in the game's font | The name a fight, the Tech screen and the learned box show (see Text). |
+| `element` | yes | `fire` `battle` `air` `earth` `ice` `mech` `filth` | The damage's type factor, the Tech grid row, and the learning rule's element match. |
+| `animation` | yes | `stock:move/<name>`, a regular stock move (ids 0-57) but not Counter | Each stock-model Digimon plays its own animation for that stock move. A Digimon can learn the move only if its list holds that move (or lists this move itself, below). |
+| `effect` | no | `stock:move/<name>` (a regular stock move), or an `.efe` file in the folder | The effect it plays. Omitted: the `animation` move's own. A file follows the `[finisher]` effect rules (52 B to 20,480 B, a header that fits). |
+| `[numbers]` | yes | `distance`, `power`, `mp`, `iframes`, `range` (1-3), `status`, `accuracy`, `status_chance`, `flags` | The move's row, as `[finisher.numbers]` (Digimon) without `multiplier`; the element is `element`. Range 4 is the buffs' range, which a pack move does not take: a pack move is an ordinary attack. |
+| `learn` | no | three whole numbers 0-100 | Its chances of being learned from an enemy's cast, by which of the partner's three specials matches `element`. Default `[0, 0, 0]`: not learnable in battle. Stored now; above 0 it warns "battle learning comes with Part 9 Phase B", and does nothing until then. |
+| `learners` | no | Digimon keys | Narrows who can learn it to these Digimon, of those the rule allows. Default: everyone the rule allows. |
+
+**Who can learn it.** A Digimon (stock or pack) can learn and equip a move when either its own `moves` list names the
+move by key (a pack Digimon with its own model plays its own slot's animation for it), or its move list holds the
+move's `animation` move and the effect type it fights with is on one of the species lists of the move's effect
+(`getOriginalType`'s answer: `effect_type`, else the model lender's; a stock Digimon's own). A move that plays like Spit
+Fire with Winter Blast's effect, for instance, is learnable by exactly the Spit Fire holders that Winter Blast's effect
+reaches (Agumon among them). `content_check check` with your disc lists each move's learners, and warns "no Digimon can
+learn it" when there are none; without a disc it says they are unknown. An effect file's own species lists count as
+the effect's (`content_check` reads them as it reads the disc's).
+
+**In a Digimon's `moves`.** A Digimon can list a pack move by key. Its slot holds nothing (0xFF) outside fights, and
+still counts against its model's animations (see Moves and a borrowed model). Pack moves cannot be overridden yet
+(`[override."<key>"]` of a move is refused, stock moves included).
 
 ## Moves on the Tech screen — the pages built; adding moves planned (the moves part)
 
@@ -1730,7 +1759,7 @@ pstat 45 and jumps to script 252, which dw.content serves (docs/INTERNALS.md 3.5
 
 ## The example pack
 
-`content_check new <folder> example` writes exactly these three files, and the item's icon.
+`content_check new <folder> example` writes exactly these four files, and the item's icon.
 
 `example/pack.toml`:
 
@@ -1861,6 +1890,32 @@ icon = "icon.tim"                             # a 16 x 16 4-bit TIM with one 16-
 [[effect]]
 type = "heal"
 hp = 500                                      # 0 to 9999
+```
+
+`example/moves/example/move.toml`:
+
+```toml
+# One move. The folder name is its key: example:move/example
+# docs/CONTENT.md explains every field.
+format = 1
+
+name = "Frost Spit"                   # at most 16 bytes in the game's font
+element = "ice"                       # fire, battle, air, earth, ice, mech, filth
+animation = "stock:move/spit_fire"    # the stock move whose animation a stock-model Digimon plays for it
+effect = "stock:move/winter_blast"    # the effect it plays: any stock move's, or a .efe file here; omitted: the animation's
+learn = [0, 0, 0]                     # battle learning chances, 0 to 100 each (comes with a later part)
+# learners = ["stock:digimon/agumon"] # narrows who can learn it; omitted: everyone the rule allows
+
+[numbers]
+distance = 360000                     # the squared reach
+power = 140                           # 0 to 9999
+mp = 20                               # the MP cost / 3
+iframes = 1
+range = 3                             # 1 to 3
+status = 3
+accuracy = 90
+status_chance = 20
+flags = 2
 ```
 
 ### A Digimon with a model of its own — built in Part 3

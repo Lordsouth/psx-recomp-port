@@ -6,6 +6,7 @@
 #include "content_flags.h"
 #include "content_icons.h"
 #include "content_mapscript.h"
+#include "content_moves.h"
 #include "content_saves.h"
 #include "content_text.h"
 
@@ -427,6 +428,40 @@ void check_assets(const ContentValue& data, const fs::path& dir, const std::stri
             }
 }
 
+/* Why the effect file dir/rel is no effect the loader can take, or "": its size within one EFEDAT entry, then its header
+ * (content_effect_header_problem). A [finisher]'s effect and a move's are checked by this alone. */
+std::string effect_file_problem(const fs::path& dir, const std::string& rel) {
+    std::error_code ec;
+    const uintmax_t size = fs::file_size(dir / fs::u8path(rel), ec);
+    if (ec || size < CONTENT_EFFECT_MIN || size > CONTENT_EFFECT_MAX)
+        return "'" + rel + "' is " + std::to_string(ec ? 0 : size) + " B; an effect is 52 B to 20,480 B (0x5000), one "
+               "EFEDAT entry";
+    std::vector<uint8_t> b((size_t)size);
+    std::ifstream in(dir / fs::u8path(rel), std::ios::binary);
+    const std::string bad = in.read((char*)b.data(), (std::streamsize)size)
+                                ? content_effect_header_problem(b.data(), b.size()) : "it cannot be read";
+    return bad.empty() ? "" : "'" + rel + "': " + bad + "; the game's effect loader would read past it";
+}
+
+/* A move folder's fields f, resolved against the catalog (content_move_resolve), its effect file within one EFEDAT entry.
+ * `learn` above 0 is accepted and kept, and warned: battle learning comes with Part 9 Phase B. Problems point at the
+ * field of move.toml. */
+void check_move(const ContentFields& f, const StockCatalog* stock, const fs::path& dir, const std::string& pack,
+                const std::string& path, const std::string& key, std::vector<ContentProblem>& problems,
+                std::vector<ContentProblem>& warnings) {
+    static const StockCatalog none;
+    ContentMove mv;
+    std::string field, why;
+    if (content_move_resolve(f, stock ? *stock : none, &mv, &field, &why, key) < 0)
+        return problems.push_back({pack, path, field, why});
+    if (!mv.effect_file.empty()) {
+        const std::string bad = effect_file_problem(dir, mv.effect_file);
+        if (!bad.empty()) return problems.push_back({pack, path, "effect", bad});
+    }
+    if (mv.learn[0] || mv.learn[1] || mv.learn[2])
+        warnings.push_back({pack, path, "learn", "battle learning comes with Part 9 Phase B"});
+}
+
 /* A [finisher] table on a Digimon's fields f (entry key: a stock Digimon's own finisher is its default): resolved
  * against the catalog (content_finisher_resolve), its effect file (relative to dir) within one EFEDAT entry. Problems
  * point at prefix + "finisher...". */
@@ -439,19 +474,8 @@ void check_finisher(const ContentFields& f, const StockCatalog* stock, const fs:
     const int r = content_finisher_resolve(f, stock ? *stock : none, &fin, &field, &why, key);
     if (r < 0) return problems.push_back({pack, path, prefix + field, why});
     if (r == 0 || !fin.effect.compare(0, 6, "stock:")) return;  /* a stock: effect key: an unknown key, said already */
-    std::error_code ec;
-    const uintmax_t size = fs::file_size(dir / fs::u8path(fin.effect), ec);
-    if (ec || size < CONTENT_EFFECT_MIN || size > CONTENT_EFFECT_MAX)
-        return problems.push_back({pack, path, prefix + "finisher.effect",
-                                   "'" + fin.effect + "' is " + std::to_string(ec ? 0 : size) + " B; an effect is 52 B "
-                                   "to 20,480 B (0x5000), one EFEDAT entry"});
-    std::vector<uint8_t> b((size_t)size);
-    std::ifstream in(dir / fs::u8path(fin.effect), std::ios::binary);
-    const std::string bad = in.read((char*)b.data(), (std::streamsize)size)
-                                ? content_effect_header_problem(b.data(), b.size()) : "it cannot be read";
-    if (!bad.empty())
-        problems.push_back({pack, path, prefix + "finisher.effect",
-                            "'" + fin.effect + "': " + bad + "; the game's effect loader would read past it"});
+    const std::string bad = effect_file_problem(dir, fin.effect);
+    if (!bad.empty()) problems.push_back({pack, path, prefix + "finisher.effect", bad});
 }
 
 /* sleep_anim on a Digimon's fields f (entry key) against the animation table it is drawn with: a stock Digimon's own
@@ -1376,6 +1400,11 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
             }
             if (problems.size() == before && !std::strcmp(t.type, "map"))
                 check_map(data, p, dir, p.id + ":map/" + key.second, problems, warnings);
+            if (problems.size() == before && !std::strcmp(t.type, "move")) {
+                ContentEntry probe{"", &t, p.id, "", "", data, {}};
+                check_move(content_fields(probe), stock, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), p.folder,
+                           dir + t.file, p.id + ":move/" + key.second, problems, warnings);
+            }
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,
                                    p.folder + "/" + dir.substr(0, dir.size() - 1), p.base, std::move(data), {}});
@@ -1655,7 +1684,7 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
                 continue;
             }
             const ContentType* t = content_type(type.c_str());
-            if (!t || !t->dir || !std::strcmp(t->type, "map")) {
+            if (!t || !t->dir || !std::strcmp(t->type, "map") || !std::strcmp(t->type, "move")) {
                 refuse(type + " content cannot be overridden yet");
                 continue;
             }

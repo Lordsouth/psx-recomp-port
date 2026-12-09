@@ -58,11 +58,23 @@ struct StockCatalog {
     /* From a disc only: for each stock regular move 0x00-0x39, the union of the types on its species lists in
      * EFEDAT.EFE (the method of tools/dw_tables.py Disc.efe_lists), each sorted. Empty without a disc. */
     std::vector<std::vector<int16_t>> efe_types;
+    /* From a disc only: ORIGINAL_DIGIMON_TYPES (0x8012A84C), the raw i16 row of each stock Digimon 0-0xB0 as the disc's
+     * executable holds it (the rows getOriginalType answers from: content_stock_original_type). Empty without a disc. */
+    std::vector<int16_t> original_types;
     std::function<bool(int model, std::vector<uint8_t>* out)> model_bytes;
 };
 
 /* Whether stock move `move` has a species list holding `type` (StockCatalog::efe_types); false for an unknown move or no disc. */
 bool content_stock_effect_lists(const StockCatalog& st, int move, int16_t type);
+/* The species-list types of one effect file (an EFEDAT entry's bytes, n of them): the sorted union of every list the
+ * script's compatibility check reads (BTL_checkTechCompatibility: op 0x0C, offset, a nonzero head, 0x000E; Disc.efe_lists
+ * in tools/dw_tables.py), each list 10-byte entries ended by a negative type; a match whose entries pass 176 is no
+ * species list and is left out. The one parser: StockCatalog::efe_types is built by it, and a pack move's own effect
+ * file is read by it. */
+std::vector<int16_t> content_efe_types(const uint8_t* b, size_t n);
+/* What getOriginalType answers for stock species d (src/main/effect_common.c:320): -1 above 0xB0 or with no disc, else
+ * its row, or d itself when the row is negative. */
+int content_stock_original_type(const StockCatalog& st, int d);
 
 /* How many move slots a model's animation table holds: its entries less the 0x2E before the first move (GAME.md
  * 11.2). The table's offset is the file's second word; its entries are offsets from the table, and the table ends

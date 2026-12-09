@@ -1,0 +1,18 @@
+# One move: Spit Fire's animation with Winter Blast's effect. The folder name is its key: dw.test:move/frost_spit
+format = 1
+
+name = "Frost Spit"
+element = "ice"
+animation = "stock:move/spit_fire"
+effect = "stock:move/winter_blast"
+
+[numbers]
+distance = 360000
+power = 140
+mp = 20
+iframes = 1
+range = 3
+status = 3
+accuracy = 90
+status_chance = 20
+flags = 2

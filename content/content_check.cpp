@@ -55,6 +55,7 @@
 #include "content_effects.h"
 #include "content_icons.h"
 #include "content_mapscript.h"
+#include "content_moves.h"
 #include "content_services.h"
 #include "content_record.h"
 #include "content_registry.h"
@@ -202,6 +203,29 @@ icon = "icon.tim"                             # a 16 x 16 4-bit TIM with one 16-
 [[effect]]
 type = "heal"
 hp = 500                                      # 0 to 9999
+)";
+
+static const char MOVE_TOML[] = R"(# One move. The folder name is its key: @ID@:move/example
+# docs/CONTENT.md explains every field.
+format = 1
+
+name = "Frost Spit"                   # at most 16 bytes in the game's font
+element = "ice"                       # fire, battle, air, earth, ice, mech, filth
+animation = "stock:move/spit_fire"    # the stock move whose animation a stock-model Digimon plays for it
+effect = "stock:move/winter_blast"    # the effect it plays: any stock move's, or a .efe file here; omitted: the animation's
+learn = [0, 0, 0]                     # battle learning chances, 0 to 100 each (comes with a later part)
+# learners = ["stock:digimon/agumon"] # narrows who can learn it; omitted: everyone the rule allows
+
+[numbers]
+distance = 360000                     # the squared reach
+power = 140                           # 0 to 9999
+mp = 20                               # the MP cost / 3
+iframes = 1
+range = 3                             # 1 to 3
+status = 3
+accuracy = 90
+status_chance = 20
+flags = 2
 )";
 
 static bool write_template(const fs::path& path, const char* text, const std::string& id) {
@@ -490,6 +514,23 @@ int main(int argc, char** argv) {
     if (argc >= 3 && std::string(argv[1]) == "convert-dw15") return convert_dw15(argc, argv);
     if (argc >= 3 && std::string(argv[1]) == "convert-saves") return convert_saves(argc, argv);
 #ifdef CONTENT_TEST_TYPES
+    /* efe-types <file>: content_efe_types of the file's bytes, space-separated. efe-bounds: content_stock_effect_lists
+     * over a catalog {move 0: 3 5, move 1: 7} and an empty one, as 0/1 (stock.h's bounds). */
+    if (argc == 3 && std::string(argv[1]) == "efe-types") {
+        std::ifstream in(fs::u8path(argv[2]), std::ios::binary);
+        const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::string line;
+        for (int16_t t : content_efe_types(b.data(), b.size())) line += (line.empty() ? "" : " ") + std::to_string(t);
+        return std::printf("%s\n", line.c_str()), 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "efe-bounds") {
+        StockCatalog st, none;
+        st.efe_types = {{3, 5}, {7}};
+        const std::pair<int, int16_t> q[] = {{0, 3}, {0, 4}, {1, 7}, {-1, 3}, {2, 7}, {0x3A, 3}, {1000, 3}};
+        std::string line;
+        for (const auto& [m, t] : q) line += std::string(line.empty() ? "" : " ") + (content_stock_effect_lists(st, m, t) ? "1" : "0");
+        return std::printf("%s %d\n", line.c_str(), content_stock_effect_lists(none, 0, 3) ? 1 : 0), 0;
+    }
     if (argc >= 3 && std::string(argv[1]) == "chart-layout") {
         ChartInputs in{false, nullptr, nullptr};
         std::set<std::string> raised;
@@ -925,6 +966,22 @@ int main(int argc, char** argv) {
             }
             if (!line.empty()) std::fprintf(stderr, "effects: %s: %s\n", key.c_str(), line.c_str());
         }
+        /* Each move's learners by the rule (content_moves.h): the mod report, and a warning when there are none. Without
+         * a disc the stock move lists and effect lists are unknown. */
+        for (const auto& [key, e] : reg.entries) {
+            ContentMove mv;
+            std::string field, why;
+            if (std::string(e.type->type) != "move" || content_move_resolve(content_fields(e), stock, &mv, &field, &why, key) != 1)
+                continue;
+            if (stock.efe_types.empty() || stock.digimon_moves.empty()) {
+                std::fprintf(stderr, "learners: %s: unknown (no disc)\n", key.c_str());
+                continue;
+            }
+            std::string who;
+            for (const std::string& k : content_move_learners(reg, stock, mv)) who += (who.empty() ? "" : ", ") + k;
+            if (who.empty()) std::printf("warning: %s: no Digimon can learn it\n", key.c_str());
+            else std::fprintf(stderr, "learners: %s: %s\n", key.c_str(), who.c_str());
+        }
         /* Each pack map as the loader read it (content_map_files), with the mod report. */
         for (const auto& [key, e] : reg.entries) {
             if (std::string(e.type->type) != "map" || e.pack == "stock") continue;
@@ -994,13 +1051,15 @@ int main(int argc, char** argv) {
         }
         fs::create_directories(dir / "digimon" / "example", ec);
         fs::create_directories(dir / "items" / "example", ec);
+        fs::create_directories(dir / "moves" / "example", ec);
         const std::vector<uint8_t> icon = content_icon_placeholder("Example Gem");
         std::ofstream tim(dir / "items" / "example" / "icon.tim", std::ios::binary);
         const bool tim_ok = (bool)tim.write((const char*)icon.data(), (std::streamsize)icon.size()) &&
                             (tim.close(), (bool)tim);
         if (ec || !tim_ok || !write_template(dir / "pack.toml", PACK_TOML, id) ||
             !write_template(dir / "digimon" / "example" / "digimon.toml", DIGIMON_TOML, id) ||
-            !write_template(dir / "items" / "example" / "item.toml", ITEM_TOML, id)) {
+            !write_template(dir / "items" / "example" / "item.toml", ITEM_TOML, id) ||
+            !write_template(dir / "moves" / "example" / "move.toml", MOVE_TOML, id)) {
             std::fprintf(stderr, "cannot write %s\n", argv[2]);
             return 1;
         }

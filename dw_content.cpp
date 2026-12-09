@@ -384,7 +384,10 @@ bool plan_entry(const Fields& fields, uint32_t id, const std::string& who, std::
         if (moves) {
             list.clear();
             for (const auto& m : moves->as_array()) {
-                const int id_ = move_id(m);
+                /* a pack move (the loader checked the key): its slot holds 0xFF at rest, a fight lends it a number
+                 * (content_moves.h); the slot still counts against the model's animations */
+                const bool pack_move = m.is_string() && m.as_string().str.compare(0, 6, "stock:") != 0;
+                const int id_ = pack_move ? 0xFF : move_id(m);
                 if (id_ < 0) return *why = "moves: " + toml::format(m) + " is not a stock move", false;
                 list.push_back(id_);
             }

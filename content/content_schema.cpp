@@ -371,6 +371,37 @@ constexpr ContentField ITEM[] = {
        "and battle (content_effects.h)", nullptr}, 0, 16),
 };
 
+/* A pack move (docs/CONTENT.md, "Moves"; content_moves.h): the Move row of a regular technique, a fight lends it a free
+ * number 0x00-0x39. NUMBERS without `special` (the move's `element`) and `multiplier`; range 1-3 (4 is the buff range). */
+constexpr ContentField MOVE_NUMBERS[] = {
+    I("distance", true, 0, 2147483647, "Move.distance int32 (+0): the squared reach"),
+    I("power", true, 0, 9999, "Move.power int16 (+4); damage is capped at 9999"),
+    I("mp", true, 0, 255, "Move.mp u8 (+6): MP cost / 3 (the Tech screen does not show it)"),
+    I("iframes", true, 0, 255, "Move.iframes u8 (+7)"),
+    I("range", true, 1, 3, "Move.range u8 (+8): 1-3; 4 is the buffs' range, which a pack move does not take"),
+    I("status", true, 0, 255, "Move.status u8 (+10)"),
+    I("accuracy", true, 0, 255, "Move.accuracy u8 (+11)"),
+    I("status_chance", true, 0, 255, "Move.statusChance u8 (+12)"),
+    I("flags", true, 0, 255, "Move.flags u8 (+13)"),
+};
+constexpr ContentField MOVE[] = {
+    X("name", true, 1, 16, "the name the fight, the Tech screen and the learned box draw (MOVE_NAMES); UTF-8 the US font "
+                           "draws, at most 16 bytes in the game's encoding (content_text.h)"),
+    E("element", true, SPECIALS, "Move.special (+9): the damage type factor, the Tech grid row and the learning rule's "
+                                 "element match; fire=0 .. filth=6"),
+    R("animation", true, "move", 0, 0x39, "the regular stock move whose animation each stock-model Digimon plays for it "
+                                          "(not Counter, 0x2D); a Digimon can learn the move only if its list holds that "
+                                          "move, or lists this move itself"),
+    A("effect", false, "move", ".efe", "the effect it plays: any regular stock move's (stock:move/<name>), or an "
+                                       "EFEDAT entry's bytes (52 B to 20,480 B, as a finisher's); omitted: animation's own"),
+    T("numbers", true, MOVE_NUMBERS, "the Move row (MOVE_DATA, include/dw/move.h) without its element and last byte"),
+    L(I("learn", false, 0, 100, "MOVE_LEARN_CHANCES row (battle_ui.c battleMoveLearning): the chance, by which of the "
+                                "partner's three specials matches element, of learning it from an enemy's cast "
+                                "(Part 9 Phase B); omitted: [0, 0, 0]"), 3, 3),
+    L(R("learners", false, "digimon", 0, -1, "port-defined: narrows who can learn it to these Digimon keys (stock or "
+                                             "pack), of those the learner rule allows; omitted: all of them"), 1, 256),
+};
+
 /* A pack map (docs/CONTENT.md, "Maps"): one screen from a folder, its built `screen.map`, `screen.tfs` and
  * `script.txt` beside map.toml. Phase A fields (docs/superpowers/specs/2026-12-04-maps-from-files-design.md); the
  * registry checks the files and the rules across fields (content_registry.cpp check_map). */
@@ -499,6 +530,7 @@ const ContentType TYPES[] = {
     {"digimon", "digimon.toml", 1, DIGIMON, N(DIGIMON), "digimon"},
     {"item", "item.toml", 1, ITEM, N(ITEM), "items"},
     {"map", "map.toml", 1, MAP, N(MAP), "maps"},
+    {"move", "move.toml", 1, MOVE, N(MOVE), "moves"},
 #ifdef CONTENT_TEST_TYPES
     {"test_widget", "widget.toml", 1, TEST_WIDGET, N(TEST_WIDGET), "test_widget"},
 #endif
