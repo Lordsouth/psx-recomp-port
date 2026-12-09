@@ -164,14 +164,17 @@ duplicated):
      entry of its `animation` move's slot. Offsets are rebased to the copy, and zero stays zero.
    - A Digimon listing X in its own `moves` needs no alias: its slot is X's.
    - One copy per species in the fight, at most four. Each holds up to 0x2E + 16 entries.
-6. **Equip.** The fighter's `stats.base.moves[i]` = `0x2E + k`.
+6. **Equip.** The fighter's `stats.base.moves[i]` = `0x2E + k`. Guard: after an evolution with no move of the new
+   form's element, `evl.c` can leave `moves[0]` at the first 0xFF slot, the slot this step writes into; an equipped
+   animation that names an empty slot is cleared before the lend picks k.
 7. **Record.** Lend records in the arena: {L, species, slot k, the borrowed slot's old byte, the move's entry index},
    plus the original `animPtr` values.
 
 `*_handleEFEFileLoaded` serves effect 0x100 + L: the stock move's EFEDAT bytes from the disc, or the pack file
 (`content_finisher_effect`, generalised to both lend kinds).
 
-**Restore.** At every fight exit (the finisher hooks):
+**Restore.** At every fight exit (the finisher hooks), the move restore runs before the finisher restore (the
+port's `finisher_byte` stops at the first 0xFF, so it must see the row at rest):
 - rows, names, slot bytes and `animPtr`s go back;
 - equipped slots return to their at-rest value (Section 4).
 
@@ -209,8 +212,14 @@ so the learner rule's list test is exactly what makes it hit.
   Loaded without the pack, or with a version that dropped the move, the slot stays empty and the line is kept, so the
   move comes back equipped with the pack. Loaded with a partner that cannot learn it, the line is dropped and the
   slot is empty: the move stays learned.
-- **Versus and tournaments** use the same at-rest record. In Versus, the second card's partner fights with its own
-  record's equipped pack moves when its record can be read. Otherwise those slots are empty. Never a crash.
+- **Tournaments** use the same at-rest record (the live partner fights).
+- **Battle Mode registrations (Ruling M7, after the builder check).** Versus fights a card's registrations (GAME.md
+  15.6), which `registerBattleData` copies from the partner's three slots (+0x1D), so an at-rest 0xFF would be
+  registered as an empty slot. Phase B makes a registration remember them: a per-registration `moves_equipped` in the
+  record (the next format), filled by a hook on `registerBattleData` (and `awardMachinedramonData` where it applies),
+  carried like `raised` for registrations left unchanged, and read for both cards in Versus. In Phase A a registration
+  made with a pack move equipped has that slot empty, which CONTENT.md says until Phase B lands. A record or pack that
+  cannot be read leaves the slot empty: never a crash.
 - **Savestates, rewind, netplay:** lend records, alias tables and at-rest records live in the arena, and the choices
   are deterministic.
 
@@ -240,8 +249,10 @@ so the learner rule's list test is exactly what makes it hit.
 
 ### 6. The port's own moves (Phase C)
 
-- **The pack.** `dw.moves`, a preloaded pack like `dw.glade`, toggled in the launcher under Content and on by default.
-  About 14 moves, two per element.
+- **The pack.** `dw.moves`, a preloaded pack that loads with the content core, with no launcher toggle (Ruling M5,
+  after the builder check: the market, glade and factory folders name its moves and disks, and an unknown key refuses
+  a folder, so turning it off would refuse the port's own maps; a move does nothing until a player obtains it). About
+  14 moves, two per element.
   - Each is a combination the stock game lacks: an effect played on another move's animation where the lists allow
     it (the spike's Winter Blast on Spit Fire), with its own numbers and status.
   - Names and numbers are ours. Effects and animations are stock keys only.
@@ -250,7 +261,9 @@ so the learner rule's list test is exactly what makes it hit.
 - **How players get them** (no new maps, so no new art beyond item icons):
   - a "Tech Disk" shelf in the Black Market back room (pack items with `teach`, priced like the market's goods);
   - the hard fights' one-time hauls (the Hidden Glade boss, Machinedramon, MetalEtemon) each add a rare disk, as the
-    owner's generous-rewards rule asks;
+    owner's generous-rewards rule asks. **Catch-up (Ruling M6):** a save that already took a haul before this
+    release gets that boss's disk on its next visit to the boss's screen, through a pack flag of its own, so no player
+    misses one;
   - the Abandoned Factory's machine enemies use two of the mech moves, so they can also be learned in battle.
 - **Docs.** README Mods row, CHANGELOG, CONTENT.md Moves section (built), GAME.md for anything newly read.
 
@@ -265,7 +278,7 @@ so the learner rule's list test is exactly what makes it hit.
   - a test-only `content move teach <key>` command;
   - `tools/verify_moves.py` modes for a stock-model learner and a pack-model learner, both through a real fight.
 - **Phase B, players learn them:** battle learning, the `teach` item effect, the script statements, character moves,
-  the tech count.
+  the tech count, Battle Mode registrations that remember pack moves.
 - **Phase C, the port's own moves:** `dw.moves`, the shelf, the hauls, the factory enemies, docs, release notes.
 
 Each phase merges on its own, on the owner's word.
