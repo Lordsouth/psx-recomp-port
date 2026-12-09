@@ -9,7 +9,7 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ---
 
-## Unreleased
+## 0.8.1
 
 **Fixed: an update unpacked over an older install kept running the older game.**
 The setup exe in the game folder started whatever game it found already built in
