@@ -33,7 +33,8 @@ script is not in the repo; Task 4's modes replace it.
 - Slot k: the species' arena row's lowest 0xFF slot. With none, the last slot whose technique no fighter of that species has equipped is borrowed, and its byte is restored.
 - Restore order at every exit: moves first, then finishers (`finisher_byte` stops at the first 0xFF).
 - A failed lend (no number, no slot, an unreadable effect) leaves that slot empty for the fight: `ERROR` in the log, counter `content.move.lend_failed`. Never a crash.
-- At rest, the equipped pack move's `stats.base.moves[slot]` = 0xFF. Evolution and rebirth clear the at-rest records where the stock code resets the slots (`evl.c:1455-1458`, `partner_impl.c:508-509`).
+- At rest, the equipped pack move's `stats.base.moves[slot]` = 0xFF. A `MOVE_EQUIP` entry records {move index, species}. It counts only while the partner is that species and that slot's byte is 0xFF (spec Ruling M8), so every stock writer of the slots voids it with no hook. The three slots are one budget across both pages.
+- Card copy: when every slot 0-2 would be 0xFF because pack moves fill them, slot 0 gets the partner's first learned regular stock move in its row (spec Ruling M9). The record's line puts the pack move back over it at load.
 - Record line `moves_equipped = ["<slot 0-2> <pack> <name>"]`. A record holding it is the next record format (one above the newest today: read `CONTENT_RECORD_FORMAT`). Loaded without the move: the slot is empty and the line is carried. Loaded with a partner that cannot learn the move: the line is dropped and the move stays learned.
 - Arena: `CONTENT_ARENA_SIZE` stays 0x28000. The new blocks go in `gen_content_core.py`'s `LOW` group after `EVO_PATHS_STOCK`. There is 0xD30 B of padding there below `DIGIMON_DATA`'s 0x8000, so no existing block moves. If they do not fit, stop and report.
 - Battle Mode registrations: in Phase A, a registration made with a pack move equipped has that slot empty. CONTENT.md says so until Phase B.
@@ -68,7 +69,7 @@ script is not in the repo; Task 4's modes replace it.
   - `MOVE_LEND` (16 B x 17 rows: row 0 = header {u8 count}, rows 1-16 = {u8 L, u8 species, u8 slot k, u8 borrowed old byte or 0xFF, u16 move index, u8 fighter, u8 equip slot, u32 the fighter entity's original `animPtr`, u32 pad});
   - `MOVE_ALIAS` (0x3E words x 4 rows: one extended table per species);
   - `MOVE_LEND_NAMES` (20 B x 16 rows);
-  - `MOVE_EQUIP` (16 B x 1: three u16 move indices for slots 0-2, 0 = none).
+  - `MOVE_EQUIP` (16 B x 1: three {u16 move index, 0 = none; u8 species; u8 pad} for slots 0-2).
 
 - [ ] Write `EfeLists.test_matches_python`: for every move 0x00-0x39, `content_check efe-lists --disc <bin>` prints `<id> <types space-separated, sorted>`, equal to `Disc.efe_lists`' union for the same id. Also `test_without_disc` (prints `unknown`). Run: fails.
 - [ ] Implement the reader and the subcommand; build `content_check content_check_test`; the tests pass.
@@ -125,14 +126,21 @@ Pack moves enter the list at 64 + n in key order, `icon` = element, `battle_ok` 
 
 `equipMove` on a page-2+ cell:
 - refused (sound 4) unless the move is learned and learnable by the partner's species;
-- equipping writes the free stock slot's byte 0xFF (as stock does for an empty slot) and `MOVE_EQUIP[slot]` = index;
+- equipping takes the first slot that is neither a stock move nor a live `MOVE_EQUIP` entry; with none free, it is
+  refused (sound 4) as stock refuses;
+- it leaves the slot's byte 0xFF and sets `MOVE_EQUIP[slot]` = {index, species};
 - unequipping clears it.
+
+Page-1 equip (the port's override repeating the stock body) skips a slot held by a live `MOVE_EQUIP` entry.
+`ov_tick`'s Cancel check (`game_menu.c:1747-1766`: the screen stays open while no equipped move has power) counts a
+live pack move.
 
 `getEquippedSlot` answers the slot for a pack index.
 
 The Techset names and TECH DATA panel show the pack move's name and numbers through a per-call lend in `ov_moves_scope`: the lowest pool number no equipped slot names, restored before the call returns.
 
-Evolution and rebirth clear `MOVE_EQUIP`. The hook points are the stock writes at `evl.c:1455-1458` and `partner_impl.c:508-509`: a declining override on their function, the same entry dw.content already uses if one exists.
+No evolution hook: an entry whose species is no longer the partner's, or whose slot byte is not 0xFF, is void
+(`dw_move_equipped` answers 0 and clears it).
 
 - [ ] Write the modes first.
   - `equip`, with `packs/dw.test`:
@@ -140,10 +148,14 @@ Evolution and rebirth clear `MOVE_EQUIP`. The hook points are the stock writes a
     - X on its cell equips it: `MOVE_EQUIP` slot 1 holds its index, `stats.base.moves[1]` is 0xFF, and the Techset panel shows "Frost Spit" (screenshot text region equals the font render of the name, as `verify_finishers.py tech_screen` checks names);
     - TECH DATA shows power 140 and range 3;
     - X again unequips it;
+    - with frost_spit in slot 0 and two stock moves equipped from page 1, a third stock equip is refused and slot 0
+      still holds frost_spit;
+    - with only frost_spit equipped, Cancel closes the Tech screen;
     - not taught → equip refused, nothing changes;
     - partner Gabumon (not a learner) and taught → refused;
     - no packs → page 1 frames equal `verify_moves.py parity`'s base.
-  - `evolve_clears`: equipped, then a forced evolution into Greymon → `MOVE_EQUIP` all 0; still learned.
+  - `evolve_clears`: equipped, then a forced evolution into Greymon → `dw_move_equipped` answers 0 for every slot,
+    and the move is still learned. The same after an item `evolve` (the test pack's evolve item).
 
   Run: they fail.
 - [ ] Implement; build. The two modes pass. `verify_moves.py parity pages learned_round_trip` and `verify_finishers.py tech_screen` still pass.
@@ -201,8 +213,10 @@ The restore writes the equipped slot back to 0xFF.
 
     After the fight: every `MOVE_DATA` / `MOVE_NAMES` row 0x00-0x79 equals the disc's, the arena row equals its at-rest bytes, `animPtr` is the model's, `stats.base.moves[0]` is 0xFF, `MOVE_EQUIP` still names it, and counter `content.move.lend_failed` is 0.
   - `fight_pack`: the test pack's Digimon (`moves` lists frost_spit; its model lends Agumon's table) casts it from its own slot with no alias (`animPtr` unchanged), damage events. A second move in a temp pack written at run time has `effect` as a file: Winter Blast's 20,480 EFEDAT bytes copied from the user's disc into the temp folder, never committed. It casts with damage events, and the served buffer equals the file's bytes with +0x30 rewritten.
-  - `same_species`, `full_row` (Digitamamon forced as partner), `full_kit` (a second test move in each slot and the tester's `[finisher]`), `exits` (a flee, then a loss forced by HP 1 and an enemy hit): Review Focus 1, 5, 4, 3.
-  - `cup`: a Grade D tournament round (`verify_cups.py`' entry path) with frost_spit equipped: it casts; after the round, rows are at rest.
+  - `same_species`, `full_row` (Digitamamon forced as partner, with a test move whose `animation` is a regular move in Digitamamon's row and whose effect lists its type: picked from `content_check check --disc`'s learners), `full_kit` (a second test move in each slot and the tester's `[finisher]`), `exits` (a flee, then a loss forced by HP 1 and an enemy hit): Review Focus 1, 5, 4, 3.
+  - `cup`: a Grade D tournament round (`verify_cups.py`' entry path) with frost_spit equipped, and again with a
+    pack-only loadout: it casts, and the round's intro starts with no input. If `animPtr` is reset by
+    `STD_combatSetup`, the lend re-applies it after that call. After the round, rows are at rest.
   - `savestate_nopack`: a savestate mid-fight, relaunched with no packs, the state loaded, the fight won → rows, row byte and `animPtr` at rest (Review Focus 2).
   - `soft_reset`: a soft reset mid-fight → after the boot snapshot runs, rows are at rest.
 
@@ -214,7 +228,7 @@ The restore writes the equipped slot back to 0xFF.
 
 **Files:**
 - Modify `content/content_record.h`, `content/content_record.cpp` (`RecordEntry::moves_equipped`, next format, parse checks), `content/content_saves.cpp` (write from `MOVE_EQUIP`; restore at load through `dw_move_pack` + `content_move_learnable`; carry unknown keys as `raised` does), `tools/test_content_check.py`.
-- Test: `tools/verify_moves.py` modes `save_equipped`, `stock_load`, `missing_pack`.
+- Test: `tools/verify_moves.py` modes `save_equipped`, `stock_load`, `pack_only`, `missing_pack`.
 
 **Interfaces — Consumes:** Task 3's `MOVE_EQUIP`, `dw_move_pack`; Task 2's `content_move_learnable`.
 
@@ -233,10 +247,13 @@ The restore writes the equipped slot back to 0xFF.
     - the record has `moves_equipped = ["1 dw.test frost_spit"]` and `moves_learned` names it;
     - relaunched and Continued: equipped again, and it casts in a fight.
   - `stock_load`: that card with dw.core off and no packs (`verify_content.py stock_reads_card`'s switch): it loads, slot 1 is empty, the game fights with slots 0 and 2.
+  - `pack_only`: frost_spit and a second test move in slots 0 and 1, slot 2 empty, saved → the card's slot 0 holds
+    Agumon's first learned regular stock move (Ruling M9). Loaded with the pack: slots 0 and 1 are the pack moves.
+    Loaded with no packs: slot 0 is that stock move, and a Grade D cup round starts with no input.
   - `missing_pack`: no packs → Continue is not refused, slot 1 is empty; saved again, the line is carried; the pack back → equipped again.
 
   Run: fail.
-- [ ] Implement; build. The three modes pass. Still passing: `verify_content.py save_load stock_reads_card missing_pack`, `verify_items.py save_strip`, `test_dw15_saves.py`, `verify_dw15_saves.py --case real-veemon`.
+- [ ] Implement; build. The four modes pass. Still passing: `verify_content.py save_load stock_reads_card missing_pack`, `verify_items.py save_strip`, `test_dw15_saves.py`, `verify_dw15_saves.py --case real-veemon`.
 - [ ] Commit the listed files: `moves: equipped pack moves in saves`.
 
 ### Task 6: Docs and the full sweep

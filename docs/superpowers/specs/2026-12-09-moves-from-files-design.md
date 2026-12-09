@@ -202,8 +202,19 @@ so the learner rule's list test is exactly what makes it hit.
 - **At rest** (outside fights) an equipped pack move's slot in `stats.base.moves` holds 0xFF. The arena records
   {slot, move index}. So the card never holds an animation id that names a slot past the model's table. A stock reader
   outside fights sees an empty slot. The port's Tech screen shows the move.
-- **Evolution** clears equipped pack moves exactly where it resets the stock slots (`evl.c:1455-1458`,
-  `partner_impl.c:508-509`), so the new form starts as stock does. **Rebirth** does the same.
+- **An at-rest record counts only while it is still true (Ruling M8, after the plan review).** It records the
+  partner's species with the move. It counts only while the partner is that species and the slot's byte is still
+  0xFF. Every stock writer of the slots then voids it without a hook: evolution (`evl.c:1455-1458`, and
+  `evolution.c:1069`), rebirth (`partner_impl.c:508-509`), the Black Market's evolution, an item's `evolve` and
+  scripts. So the new form starts as stock does. The lend also re-checks the learner rule against the live row.
+- **The three slots are one budget across both pages.** The port's `equipMove` (page 1 repeats the stock body over
+  the arena row) treats a slot holding a pack move as taken. The stock check that keeps the Tech screen from closing
+  with no damaging move equipped (`game_menu.c:1747-1766`) counts a pack move.
+- **A card is never left with no move (Ruling M9).** When every slot 0-2 of the card copy would be 0xFF because
+  pack moves fill them, the card copy's slot 0 gets the partner's first learned regular stock move in its row. A
+  load with the pack puts the record's move back over it. A load without the pack, or in the unmodded game, can
+  fight, and a tournament intro does not wait on CONFIRM (GAME.md 15.7). In the live game a pack-only loadout is fine:
+  the lend fills the slots before every fight.
 - **Content record:**
   - `moves_equipped = ["<slot> <pack> <name>"]`, slot 0-2;
   - `moves_learned` is already there;
