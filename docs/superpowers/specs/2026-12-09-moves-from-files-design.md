@@ -32,6 +32,9 @@ everything, generous rewards for hard fights, players never lose items, saves or
   record. A save loaded without the pack plays, and the moves come back when the pack does.
 - **The port's own moves (Phase C):** a `dw.moves` pack shipped with the port, about 14 moves. Players get them from
   the port's existing maps: a shop shelf, the hard fights' rewards, and enemies that use them.
+- **Moves that are new to look at (Phase D, Ruling M10).** The owner's word, 2026-12-09: new moves must be possible,
+  and a move we create is our own work. The no-game-data rule bars copying the disc's bytes, never making new ones.
+  So the port gains a way to build original effects, and `dw.moves` ships moves whose effects are all new.
 
 ## Non-goals
 
@@ -40,7 +43,8 @@ everything, generous rewards for hard fights, players never lose items, saves or
   attack: damage, one of the four stock statuses, its element and numbers.
 - **New animations for stock models.** A stock Digimon plays a pack move with an animation it already has. Authoring
   model animations is outside this part.
-- **An effect editor, or modern-format importers** (CONTENT.md's "Planned, no part yet" glTF/PNG/WAV item).
+- **A graphical effect editor, or modern-format model importers** (CONTENT.md's "Planned, no part yet" glTF item).
+  Phase D's effect builder is a command-line tool over text sources.
 - **Digimon World 1.5's Pyro Sphere** (1.5's only real new technique row, 122). No 1.5 species lists it.
 - **New finishers.** `[finisher]` (Part 3) already covers them. A move folder is a regular move.
 
@@ -51,7 +55,8 @@ everything, generous rewards for hard fights, players never lose items, saves or
   learning, the learned bits, the Tech grid or a saved card.
 - A fight that hangs or crashes when the lend cannot be made. It must fall back loudly (logged, counted) to an empty
   slot.
-- Any game data in the repo: the `dw.moves` pack names stock effects and animations by key. Its numbers are its own.
+- Any game data in the repo. The `dw.moves` pack either names stock effects and animations by key, or carries
+  effects built in Phase D from our own sources (geometry, textures, scripts). Never a copy of disc bytes.
 - Any behaviour change with no move packs loaded: every hook declines and the stock body runs (parity test).
 
 ## Constraints (read or run, 2026-12-09)
@@ -266,7 +271,8 @@ so the learner rule's list test is exactly what makes it hit.
   14 moves, two per element.
   - Each is a combination the stock game lacks: an effect played on another move's animation where the lists allow
     it (the spike's Winter Blast on Spit Fire), with its own numbers and status.
-  - Names and numbers are ours. Effects and animations are stock keys only.
+  - Names and numbers are ours. In Phase C, effects and animations are stock keys. Phase D adds moves with
+    effects of our own (section 7).
   - The builder picks the set by running the learner rule over the disc, so every move reaches at least 6 raisable
     Digimon. Balance follows the effect and power bands of stock moves at each tier.
 - **How players get them** (no new maps, so no new art beyond item icons):
@@ -277,6 +283,29 @@ so the learner rule's list test is exactly what makes it hit.
     misses one;
   - the Abandoned Factory's machine enemies use two of the mech moves, so they can also be learned in battle.
 - **Docs.** README Mods row, CHANGELOG, CONTENT.md Moves section (built), GAME.md for anything newly read.
+
+### 7. Effects we make (Phase D, Ruling M10)
+
+A pack move's `effect` can already be a `.efe` file (section 1): the lend serves any file that passes
+`content_finisher_effect_bytes`' checks. What is missing is a way to make one that is not a copy. Phase D builds it.
+
+- **Recon first, into GAME.md.** An effect file is a header (`EfeFileHeader`, `include/dw/efe.h:155-169`), a TMD,
+  scripts run by the battle effect VM (`src/btl/battle_effect.c`), UV animations and a sub-effect list (GAME.md 15.7
+  has the header and size rules). Document every script op the stock effects use, with code lines.
+- **A disassembler and an assembler, proved by round trip.** `tools/efe_asm.py` turns an effect into text (header
+  fields, TMD as its own file, scripts as op lines, UV animations) and back. The proof runs on the user's disc at test
+  time: every `EFEDAT.EFE` entry disassembled and reassembled gives the same bytes. Nothing from the disc is
+  committed.
+- **Original sources.** A new effect is a folder of our own files: a script in the text form, a TMD made by a small
+  generator (quads, fans, rings, beams: the shapes stock effects use), textures from PNG through the existing TIM
+  writer, and the species list built from the learners we choose. The builder writes the `.efe` beside the move.
+  The species list's anchor bones and offsets come from a table per model, read from the stock lists at test time,
+  or set by hand for pack models.
+- **The `dw.moves` additions.** About six moves with all-new effects, one per element where it fits, each reaching
+  at least 6 raisable Digimon through its species list. Each is cast in a real fight by a test mode (damage events,
+  no hang), with a screenshot kept for the release notes.
+- **Docs.** CONTENT.md gains "Making an effect" (the folder, the text form, the builder, the checks); GAME.md gains
+  the VM's ops.
 
 ### Order of work
 
@@ -291,6 +320,8 @@ so the learner rule's list test is exactly what makes it hit.
 - **Phase B, players learn them:** battle learning, the `teach` item effect, the script statements, character moves,
   the tech count, Battle Mode registrations that remember pack moves.
 - **Phase C, the port's own moves:** `dw.moves`, the shelf, the hauls, the factory enemies, docs, release notes.
+- **Phase D, effects we make (Ruling M10):** the effect VM recon, the round-trip assembler, the effect builder, the
+  new-effect moves added to `dw.moves`, docs.
 
 Each phase merges on its own, on the owner's word.
 
