@@ -159,7 +159,9 @@ no `generated/*.c` and no BIOS dump. The four `.mcd` files under
 0.6.0; the packager only purges `.mcd` at the psxrecomp root); any other `.mcd` is
 a defect. The only `.bin` should be
 `psxrecomp/bios/openbios.bin`, which is open source. Delete `tools/__pycache__`
-first, or the packager carries your local bytecode along.
+first, or the packager carries your local bytecode along. `--project-dir docs`
+takes untracked files too: move any local note that isn't for players out of
+`docs/` while packaging (0.8.0 shipped one by mistake).
 
 `--project-dir mods` also carries
 `mods/preloaded/packages/dw.dw15digimon/1.0.0/assets/digimon_world_1_5_test1.bps`, the Digimon
