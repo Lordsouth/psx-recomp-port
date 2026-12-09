@@ -1,0 +1,284 @@
+# Part 9: moves from files (design)
+
+Status: designed 2026-12-09 from a read of the decompilation, the disc and the port, and one throwaway in-game spike
+(GAME.md 7.11, "A move list slot past the model's table, run"). The owner picked this part ("2. Part 9", after the
+2026-12-09 handover) and delegated design and approval decisions. Master spec:
+`docs/superpowers/specs/2026-11-22-moddable-digimon-design.md`. That spec's "New learnable moves are a later step" and its
+section 5 ("modded moves later") are what this part builds. `docs/CONTENT.md` "Moves on the Tech screen" is the
+modder-facing section it fills in.
+
+## Intent
+
+A modder adds new techniques with one folder per move: a name, an element, its numbers, the effect it plays and the
+animation each Digimon plays it with. Players learn them the way they learn stock moves, from enemies that use them, and
+also from items and from people on maps. They equip them on the Tech screen's page 2 and fight with them in field
+battles, tournaments and Versus. The port ships a small pack of its own moves, so players meet the feature without
+installing anything. The owner's aims apply: a memorable experience, very easy modding, mods compatible with
+everything, generous rewards for hard fights, players never lose items, saves or progress.
+
+## Goals
+
+- **Moves are content.** `moves/<name>/move.toml` in any pack, key `<pack>:move/<name>`. The stock techniques already
+  have keys (`stock:move/<name>`, CONTENT.md Appendix).
+- **Unlimited moves.** No cap on how many moves packs define. A fight lends each one it needs an unused stock technique
+  number for the length of the fight, the way pack finishers already work.
+- **Stock and pack Digimon both learn them.** A stock Digimon plays a pack move with one of its own animations (the
+  move names which). A pack Digimon with its own model can also list the move in its own `moves` and play its own
+  animation for it.
+- **Learned three ways (Phase B):** from an enemy that uses it in battle (the stock learning rule, with the move's own
+  chances), from an item effect, and from a map script statement.
+- **Equipped and fought with everywhere:** field battles (`BTL`), tournaments (`STD`), Versus (`VS`).
+- **Saves stay safe.** The card holds stock data only. Learned and equipped pack moves are kept by key in the content
+  record. A save loaded without the pack plays, and the moves come back when the pack does.
+- **The port's own moves (Phase C):** a `dw.moves` pack shipped with the port, about 14 moves. Players get them from
+  the port's existing maps: a shop shelf, the hard fights' rewards, and enemies that use them.
+
+## Non-goals
+
+- **New buff, Counter or other special-behaviour moves.** The five buffs (techs 21, 30, 34, 41, 42) and Counter (0x2D)
+  are recognised by their technique number in the battle code (GAME.md 7.4, 7.9). A pack move behaves as an ordinary
+  attack: damage, one of the four stock statuses, its element and numbers.
+- **New animations for stock models.** A stock Digimon plays a pack move with an animation it already has. Authoring
+  model animations is outside this part.
+- **An effect editor, or modern-format importers** (CONTENT.md's "Planned, no part yet" glTF/PNG/WAV item).
+- **Digimon World 1.5's Pyro Sphere** (1.5's only real new technique row, 122). No 1.5 species lists it.
+- **New finishers.** `[finisher]` (Part 3) already covers them. A move folder is a regular move.
+
+## Anti-goals (a failure even if it technically works)
+
+- A save that crashes, loses moves or loses equipped slots when a pack is removed, updated or reordered.
+- A stock technique taught, cast or named wrongly because its number was lent: a lent number must never leak into
+  learning, the learned bits, the Tech grid or a saved card.
+- A fight that hangs or crashes when the lend cannot be made. It must fall back loudly (logged, counted) to an empty
+  slot.
+- Any game data in the repo: the `dw.moves` pack names stock effects and animations by key. Its numbers are its own.
+- Any behaviour change with no move packs loaded: every hook declines and the stock body runs (parity test).
+
+## Constraints (read or run, 2026-12-09)
+
+- **Technique numbers.** `MOVE_DATA` has 122 16-byte rows. Rows 0x00-0x39 are the learnable techniques. Battle code
+  treats 0x3A-0x70 as finishers, 0x71-0x78 as baby moves and 0x79 as the flatten attack (GAME.md 7.8, 7.10; the
+  converter spec's constraints). The table cannot grow by patch. Relocating it means 133 inline readers plus the
+  `< 0x71` tests, and the converter design already rejected that. Per-entity resolution in `entityGetTechFromAnim` is
+  bypassed by direct `DIGIMON_DATA[..].moves[]` readers (battle_main.c 423, 976, 1196, 2116, 2163, 2169 and their STD
+  copies). **So a fight lends pack moves regular numbers.**
+- **What a fight loads.** `loadBattleData` builds the effect list from each fighter's four equipped animations after
+  `BTL_initializeEFEEngine`: tech = the species row at `anim - 0x2E`, effect id = tech + 0x100. An animation whose tech
+  reads 0xFF is cleared there (GAME.md 7.11). STD and VS do the same in their own copies. The finisher lend already
+  hooks all three `*_initializeEFEEngine`, `*_handleEFEFileLoaded` and fight exits (`content/content_finisher.cpp`).
+- **An equipped move is an animation id.** `stats.base.moves[i]` holds `0x2E + n`, which names both the species row's
+  slot n (the technique) and the model's animation entry `0x2E + n` (GAME.md 7). A stock model's animation table ends
+  at its own move list (CONTENT.md, Assets).
+- **The spike (run).** A technique written into an empty slot after Agumon's finisher, cast through a copy of the
+  partner's animation table with that entry aliased to Spit Fire's, played and hit. `Entity.animPtr` (+8) is read only
+  by `startAnimation` and `initializeDigimonObject`, and battle start did not reset it (GAME.md 7.11).
+- **Effects anchor per species.** A move's EFE script carries lists of {type, bone, offset}. The caster's effect type
+  must be on the list, and the entry says where on that body the effect starts. Off the list, the move animates and
+  never hits (GAME.md 7.11, 11.2).
+- **How many stock Digimon could learn a variant (disc, 2026-12-09).** For each stock technique, its effect's lists
+  cover the effect types of the Digimon that hold it, with two exceptions: Fire Tower's lists miss 13 holders'
+  types (the WereGarurumon stub, 116-127 and one with no type) and Spit Fire's misses 76. Holders among the raisable 1-65 run from 1 (Horizontal Kick 57) to 23 (Megaton
+  Punch, Dynamite Kick); most techniques have 8-18. 63 of 65 partner-line rows have a free list slot: Digitamamon and
+  the WereGarurumon stub are full. So a pack move that "plays like" a stock move reaches a useful set of Digimon
+  without any new art.
+- **Readers of the species row outside fights.** The evolution's best-move pick (`evl.c:1418-1449`), the finisher pick
+  (`partner_impl.c:511`, `evl.c:1462`), the Tech grid's sort (`game_menu.c:3229`), battle learning (`battle_ui.c:255`),
+  and the menus (`game_menu.c:2332-2354`, `main_menu.c:3238`). All skip or tolerate a 0xFF hole. None stops at the
+  first 0xFF except the port's own `finisher_byte`.
+- **Battle learning** (`battleMoveLearning`, `src/main/battle_ui.c:223-276`, main executable) reads `usedMoves` (techs
+  below 0x3A an enemy fired), `hasMove`, the move row's element, the partner's species row and `MOVE_LEARN_CHANCES`
+  (58x3). A lent number fed to it unchanged could teach the stock move it stands for.
+- **Existing rulings that bind** (INTERNALS 3.6 "The move pages"):
+  - pack moves live at list index 64 and up, learned bits in `LEARNED_EXTRA`, kept by key as `moves_learned`;
+  - `hasMove` and `learnMove` overrides take only ids 64 and up;
+  - `unlearnMove` (losing all lives) is given ids below 0x3A only, so pack moves are never forgotten;
+  - the native choosers' tech count reads bits 0-63 only (changed below, Ruling M4).
+- Savestates, rewind and netplay need every run-time choice in guest memory (the arena) and made deterministically
+  (master spec, section 13).
+- psxrecomp changes only if generic, in their own commit, with a framework test (INTERNALS section 8). None is expected.
+
+## Approaches
+
+1. **Lend a regular number per fight, with an aliased animation entry** (chosen). At each `*_initializeEFEEngine`,
+   each pack move a fighter has equipped borrows a number L from 0x00-0x39 that no fighter has equipped. The port
+   then:
+   - writes the move's row and name into `MOVE_DATA[L]` and `MOVE_NAMES[L]`;
+   - writes L into a slot k of the fighter species' arena row;
+   - points the equipped slot at `0x2E + k`;
+   - repoints the fighter's `animPtr` at an arena copy of its animation table, where entry `0x2E + k` is the
+     animation the move names;
+   - serves the move's effect for 0x100 + L.
+
+   Everything is put back at fight end, the way finishers are. Every one of the 133 readers sees the right numbers,
+   and the spike proved the alias. There is no cap: at most 16 numbers are equipped in a fight, so at least 32 are
+   free.
+2. **Relocate and grow `MOVE_DATA`.** Rejected: 133 inline sites, the baby-move rows and the `< 0x71` finisher tests.
+   The converter spec rejected it for the same reasons.
+3. **Resolve per entity in `entityGetTechFromAnim`.** Rejected: the direct row readers above bypass it.
+4. **Overwrite the slot of the stock move the pack move plays like** (no alias). Rejected: a Digimon could not equip
+   the variant and the original together, which is the kind of restriction the owner rules out.
+
+## Design
+
+### 1. The move folder
+
+`moves/<name>/move.toml`, schema-checked like every content type, with one complete example in CONTENT.md and in
+`content new`.
+
+| Field | Req. | Range | What it is |
+|---|---|---|---|
+| `name` | yes | 1-16 bytes | Its name: battle shout, Tech screen, learned box. The game font's glyphs (CONTENT.md, Text). |
+| `element` | yes | `fire` `battle` `air` `earth` `ice` `mech` `filth` | `Move.special`: damage's type factor, the Tech grid row, the learning rule's element match. |
+| `animation` | yes | `stock:move/<name>`, a regular stock move 0x00-0x39 except Counter | Each stock-model Digimon plays its own animation for that stock move. A Digimon can learn the move only if its list holds this move. |
+| `effect` | no | `stock:move/<name>` (any regular stock move), or an `.efe` file | The effect it plays, served for its lent number. Default: `animation`'s own effect. A file follows the `[finisher]` effect rules (52 B-20,480 B, header fits). |
+| `[numbers]` | yes | as `[finisher.numbers]` without `multiplier` | `distance`, `power`, `mp`, `iframes`, `range` (1-3: 4 is the buff range, a non-goal), `status`, `accuracy`, `status_chance`, `flags`. `special` is `element`. |
+| `learn` | no | three whole numbers 0-100 | Its `MOVE_LEARN_CHANCES` row: the chance, by which of the partner's three specials matches `element`, of learning it from an enemy's cast (Phase B). Default `[0, 0, 0]`: not learnable in battle. |
+| `learners` | no | list of Digimon keys | Narrows who can learn it. Default: everyone the rule below allows. |
+
+**Who can learn it (the learner rule).** A Digimon (stock, roster or pack) can learn and equip move X when either:
+- its own `moves` list names X by key, so it plays its own slot's animation (a pack Digimon with its own model; a
+  stock-model Digimon only if that slot's animation exists, which `content_check` already enforces for moves); or
+- its live move list holds X's `animation` move, and the effect type it fights with is on one of X's effect's species
+  lists.
+
+`learners`, when given, intersects with this. `content_check --disc` prints each move's learners in the mod report, and
+warns on a move that no Digimon can learn. Without a disc it says the learners are unknown.
+
+### 2. The lend in a fight
+
+At each `*_initializeEFEEngine`, after the finisher lend (`content_finisher.cpp` `lend_fighters`, extended, not
+duplicated):
+
+1. **Collect.** For each fighter (0..ENEMY_COUNT): its equipped pack moves (Section 4 says where they are recorded),
+   each with its key.
+2. **Pick numbers.** Pool: 0x00-0x39, minus 0x15, 0x1E, 0x22, 0x29, 0x2A (buffs), 0x2D (Counter) and 0x2C, 0x30,
+   0x37, 0x39 (paired learned bits, odd Tech grid handling). From the pool, remove every technique any fighter has
+   equipped (`entityGetTechFromAnim` of its four slots). Take the lowest free, deterministically, in fighter and slot
+   order. One move shared by several fighters of one species uses one number.
+3. **Slot.** In the species' arena row take the lowest 0xFF slot k. If the row has none, borrow the last slot whose
+   technique no fighter of that species has equipped. Write L there. A borrowed slot's own technique is restored at the
+   end, and learning reads the pristine row (Section 5).
+4. **Rows.** `MOVE_DATA[L]` = the move's numbers, `MOVE_NAMES[L]` = an arena name buffer (as finishers do).
+5. **Animation.**
+   - The fighter's `animPtr` points at an arena copy of its table, extended to `0x2E + k`. Entry `0x2E + k` = the
+     entry of its `animation` move's slot. Offsets are rebased to the copy, and zero stays zero.
+   - A Digimon listing X in its own `moves` needs no alias: its slot is X's.
+   - One copy per species in the fight, at most four. Each holds up to 0x2E + 16 entries.
+6. **Equip.** The fighter's `stats.base.moves[i]` = `0x2E + k`.
+7. **Record.** Lend records in the arena: {L, species, slot k, the borrowed slot's old byte, the move's entry index},
+   plus the original `animPtr` values.
+
+`*_handleEFEFileLoaded` serves effect 0x100 + L: the stock move's EFEDAT bytes from the disc, or the pack file
+(`content_finisher_effect`, generalised to both lend kinds).
+
+**Restore.** At every fight exit (the finisher hooks):
+- rows, names, slot bytes and `animPtr`s go back;
+- equipped slots return to their at-rest value (Section 4).
+
+A boot snapshot covers a soft reset, as finishers do. If no number or slot can be had (it cannot happen by the counts
+above, but it is still guarded), that slot fights empty, with `ERROR` in the log and `content.move.lend_failed`.
+
+**Hits.** The served effect anchors on the caster's effect type (`getOriginalType`, which the port already answers),
+so the learner rule's list test is exactly what makes it hit.
+
+**Damage, status, AI.** Untouched: lent rows are read by the stock code.
+- An enemy's AI weights its slots as stock.
+- The partner's Attack and Moderate commands rank by the lent row's power and cost, which are the move's own.
+
+### 3. The Tech screen
+
+- Page 2+ cells of learned pack moves that the partner can learn by the rule are equipped and unequipped like stock
+  cells. `battle_ok` becomes "has a move folder that resolves". Cells of moves the partner cannot learn show as stock
+  shows a move outside its list.
+- **TECH DATA panel and Techset names.** These use the same lend-for-the-call trick `moves_view` uses for finishers: a
+  per-call lend of a number, restored before the call returns, so nothing lives past a frame.
+- Page 1 is unchanged: the stock body over the arena row, quirks included.
+
+### 4. Equipped pack moves at rest, and saves
+
+- **At rest** (outside fights) an equipped pack move's slot in `stats.base.moves` holds 0xFF. The arena records
+  {slot, move index}. So the card never holds an animation id that names a slot past the model's table. A stock reader
+  outside fights sees an empty slot. The port's Tech screen shows the move.
+- **Evolution** clears equipped pack moves exactly where it resets the stock slots (`evl.c:1455-1458`,
+  `partner_impl.c:508-509`), so the new form starts as stock does. **Rebirth** does the same.
+- **Content record:**
+  - `moves_equipped = ["<slot> <pack> <name>"]`, slot 0-2;
+  - `moves_learned` is already there;
+  - a record holding `moves_equipped` is the next record format.
+
+  Loaded without the pack, or with a version that dropped the move, the slot stays empty and the line is kept, so the
+  move comes back equipped with the pack. Loaded with a partner that cannot learn it, the line is dropped and the
+  slot is empty: the move stays learned.
+- **Versus and tournaments** use the same at-rest record. In Versus, the second card's partner fights with its own
+  record's equipped pack moves when its record can be read. Otherwise those slots are empty. Never a crash.
+- **Savestates, rewind, netplay:** lend records, alias tables and at-rest records live in the arena, and the choices
+  are deterministic.
+
+### 5. Learning (Phase B)
+
+- **In battle.** `battleMoveLearning` is overridden in C (main executable).
+  - A fired number that is a live lend L is translated to its pack move before any test, so the stock move L never
+    enters the stock path.
+  - The pack move is learnable when: the partner lacks it, its element is one of the partner's specials, the partner
+    is a learner by the rule (not "in the species row"), and the `learn` chance passes.
+  - It joins the stock candidates, and one winner is picked at random as stock does.
+  - The learned box names it. Its name is read from the move, not from `MOVE_NAMES[L]`, so it does not matter whether
+    the restore has run by then.
+  - Stock candidates are tested against the pristine rows (the borrowed slots of Section 2.3 restored first).
+  - Firing records (`usedMoves`, `battle_main.c:2551`) are untouched: lends are below 0x3A, so they are recorded.
+- **Items.** A new item effect `teach`, field only, with a `move` key field. It teaches the partner if it is a learner.
+  Otherwise it is refused with the stock "can't use" path and the item is kept. Effect vocabulary 2.
+- **Map scripts.**
+  - `teach <move key>` teaches the move (silently if not a learner, setting the condition below false);
+  - `if knows <move key>` / `if not knows <move key>` test whether the partner knows it.
+- **Map characters.** `[[character]] moves = [<key or stock move>, ...]` (up to 4) overrides the record's equipped moves.
+  Pack moves fight through the lend. A stock Digimon with a pack move must pass the learner rule, else the folder is
+  refused, naming the move.
+- **Evolution's tech count (Ruling M4, a change).** The native choosers' and the Evolution Guide's tech count adds
+  learned pack moves. A player who learns new moves gets the same credit as for stock ones. Saves without the pack
+  count only what they hold.
+
+### 6. The port's own moves (Phase C)
+
+- **The pack.** `dw.moves`, a preloaded pack like `dw.glade`, toggled in the launcher under Content and on by default.
+  About 14 moves, two per element.
+  - Each is a combination the stock game lacks: an effect played on another move's animation where the lists allow
+    it (the spike's Winter Blast on Spit Fire), with its own numbers and status.
+  - Names and numbers are ours. Effects and animations are stock keys only.
+  - The builder picks the set by running the learner rule over the disc, so every move reaches at least 6 raisable
+    Digimon. Balance follows the effect and power bands of stock moves at each tier.
+- **How players get them** (no new maps, so no new art beyond item icons):
+  - a "Tech Disk" shelf in the Black Market back room (pack items with `teach`, priced like the market's goods);
+  - the hard fights' one-time hauls (the Hidden Glade boss, Machinedramon, MetalEtemon) each add a rare disk, as the
+    owner's generous-rewards rule asks;
+  - the Abandoned Factory's machine enemies use two of the mech moves, so they can also be learned in battle.
+- **Docs.** README Mods row, CHANGELOG, CONTENT.md Moves section (built), GAME.md for anything newly read.
+
+### Order of work
+
+- **Phase A, a move exists and fights:**
+  - schema, registry, `content_check` learners and report;
+  - the move list's `battle_ok`;
+  - Tech screen equip and panels;
+  - the lend in BTL, STD and VS;
+  - at-rest equips and `moves_equipped`;
+  - a test-only `content move teach <key>` command;
+  - `tools/verify_moves.py` modes for a stock-model learner and a pack-model learner, both through a real fight.
+- **Phase B, players learn them:** battle learning, the `teach` item effect, the script statements, character moves,
+  the tech count.
+- **Phase C, the port's own moves:** `dw.moves`, the shelf, the hauls, the factory enemies, docs, release notes.
+
+Each phase merges on its own, on the owner's word.
+
+## Left to the builder
+
+- Exact arena offsets and sizes: the lend records, four alias tables of 0x3E words, the at-rest records, name buffers.
+  Done through the layout generator.
+- Whether the at-rest record lives beside `MOVE_STATE` or in its own arena row.
+- The STD and VS addresses of each hook and their four-word guards (the finisher hooks give the pattern), and whether
+  `battleMoveLearning` runs before or after the fight-exit restore. The Phase B design already reads names from the
+  move either way.
+- How Versus reads the second card's content record (Part 6 saves). Empty slots are the floor.
+- The precise effect-list read for the learner rule in C (`Disc.efe_lists`' method, in `content_stock.cpp`).
+- `dw.moves`' exact list, names, numbers, prices and icons, within Section 6's rules.
+- Test seeds and verify-tool modes beyond the two named, and the parity check that no-pack runs are stock.
