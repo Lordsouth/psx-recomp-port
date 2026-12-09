@@ -9,6 +9,21 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ---
 
+## Unreleased
+
+**Fixed: an update unpacked over an older install kept running the older game.**
+The setup exe in the game folder started whatever game it found already built in
+`build-release`, without checking which version had built it. So a new release
+extracted over an old one kept launching the old game, with its old mods: a player
+updating to 0.8.0 still had VSync locked off by Smooth 60 FPS, which 0.8.0 had
+fixed. The game build now records the version it was built from. When that record
+is missing or older than the release, the setup exe opens setup at **Generate &
+rebuild** instead, and the game is rebuilt in the same folder, so memory cards and
+settings beside it stay. A build from 0.8.0 or earlier has no record, so the first
+start after this update rebuilds once (10 to 30 minutes).
+
+---
+
 ## 0.8.0
 
 **New: map packs get chests, pickups, shops and a map tool.** A content pack's screen can now hold:
