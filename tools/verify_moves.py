@@ -56,6 +56,36 @@ is still learned. Agumon again, equipped again, then the test pack's evo_greymon
     py -3.12 tools/verify_moves.py --mode equip --build <abs build-debug> --seed <cards> --port 11030 \
         [--base <abs build-p2-base> --out <scratch>]
     py -3.12 tools/verify_moves.py --mode evolve_clears --build <abs build-debug> --seed <cards> --port 11040
+
+The lend in a fight (Part 9 Phase A Task 4, content/content_move_lend.h; DW_TEST_HOOKS for the teach verb). Extra test
+moves go into a temp copy of packs/dw.test written at run time (temp_pack): frost_file, whose effect is Winter Blast's
+20,480 EFEDAT bytes copied from the user's disc, kit_a and kit_b (Fire Tower's and Magma Bomb's animations), and with
+tester_own the tester's `moves` listing frost_file (slot 5) and frost_spit (slot 6) and a [finisher] table (Pepper
+Breath's numbers and EFEDAT bytes). Nothing derived from the disc is committed.
+- `fight_stock`: Agumon, frost_spit equipped in slot 0. In the fight: MOVE_NAMES[L] reads "Frost Spit", MOVE_DATA[L] is
+  its row, L is no foe's equipped technique, the row's slot k holds L, slot 0 equips 0x2E + k, animPtr is inside
+  MOVE_ALIAS with entry 0x2E + k playing Spit Fire's; it casts with damage events. After the win: every MOVE_DATA and
+  MOVE_NAMES row 0x00-0x79 is the disc's, the arena row, animPtr and slot 0 are at rest, MOVE_EQUIP still names it,
+  content.move.lend_failed is 0.
+- `fight_pack`: the tester casts frost_spit and frost_file from its own slots (6, 5): animPtr unchanged; its finisher is
+  lent at slot 7 past the holes; frost_file's EFE slot holds its file's bytes with +0x30 = 0x100 + L.
+- `same_species`: the partner made the battle room's wild species (Rockmon or Vermilimon, through the Expanded Roster;
+  a fight with neither is fled and the partner remade), with a move it learns (pick_move: content_check's learners):
+  one L, only the partner's animPtr repointed, the same-species foe keeps its table and slots.
+- `full_row`: Digitamamon (a full list): slot 15 borrowed, its byte back after; the next fight's stock moves hit.
+- `full_kit`: the tester with frost_file, frost_spit and kit_a and its [finisher]: four lends, both restores clean.
+- `exits`: a flee, then a loss: each exit restores as a win does.
+- `cup`: verify_cups.py's Grade D cup (its a.hooks) with frost_spit beside two stock moves, then a pack-only loadout: a
+  lent move casts with damage in round one, every round's intro starts by itself, the rows are at rest after.
+- `savestate_nopack`: a mid-fight state whose block is another pack set's (the stored hash zeroed: the framework
+  refuses a slot saved under another pack set, so this is dw.content's refill backstop), loaded: the fight plays on
+  with its lend; won, the rows, the row byte and animPtr are at rest.
+- `soft_reset`: a re-boot mid-fight (a savestate from before the executable loaded: the game has no soft reset and the
+  runtime no guest reset): after initializeHeap the rows are at rest.
+
+    py -3.12 tools/verify_moves.py --mode fight_stock --build <abs build-debug> --seed <cards> --port 11100
+    (fight_pack 11110, same_species 11120, full_row 11130, full_kit 11140, exits 11150, cup 11160,
+     savestate_nopack 11170, soft_reset 11180)
 """
 import argparse
 import os
@@ -578,12 +608,12 @@ PANEL_NUMBERS = (222, 146, 305, 211)               # TECH DATA's numbers box, th
 EVO_GREYMON = "dw.test:item/evo_greymon"
 
 
-def pack_run(a, name, items=()):
-    """packs/dw.test installed, the field entered, the partner Agumon (a frost_spit learner), the bag holding `items`
-    [(key, count)] from slot 0."""
+def pack_run(a, name, items=(), pack=None):
+    """packs/dw.test (or `pack`, a folder installed as dw.test) installed, the field entered, the partner Agumon (a
+    frost_spit learner), the bag holding `items` [(key, count)] from slot 0."""
     from verify_content import AGUMON, TEST_PACK, install_packs, setup
     from verify_items import give
-    cleanup = install_packs(a, {"dw.test": TEST_PACK})
+    cleanup = install_packs(a, {"dw.test": pack or TEST_PACK})
     r = None
     try:
         r = MovesRun(a, name, "")
@@ -621,11 +651,16 @@ def teach(r, key):
     got = r.cmd("move teach " + key).strip()
     if not r.check(got.startswith("queued"), "`content move teach %s` is queued (%s)" % (key, got)):
         return None
-    for _ in range(100):
-        m = re.search(r"move teach %s (?:-> (\d+)|refused)\n" % re.escape(key), r.slot_log()[at:])
+    log = ""
+    for _ in range(300):
+        log = r.slot_log()[at:]
+        m = re.search(r"move teach %s (?:-> (\d+)|refused)\n" % re.escape(key), log)
+        if m and m.group(1):
+            return int(m.group(1))
         if m:
-            return int(m.group(1)) if m.group(1) else None
+            break
         time.sleep(0.1)
+    print("teach %s: refused or no result in 30 s; slot log since: %r" % (key, log[-300:]), flush=True)
     return None
 
 
@@ -838,6 +873,704 @@ def evolve_clears(a):
     return pack_finish(r, "moves evolve_clears")
 
 
+# ---- the lend in a fight (Part 9 Phase A Task 4; content/content_move_lend.h) --------------------------------------
+LEND_AT = ARENA + L["CONTENT_OFF_MOVE_LEND"]       # row 0 {u8 count}; rows 1-16 the records
+ALIAS_AT = ARENA + L["CONTENT_OFF_MOVE_ALIAS"]
+ALIAS_END = ALIAS_AT + L["CONTENT_ROWS_MOVE_ALIAS"] * L["CONTENT_STRIDE_MOVE_ALIAS"]
+FIN_LEND_AT = ARENA + L["CONTENT_OFF_FINISHER_LEND"]   # 4 records {id, type, multiplier, flags}
+ENT_ANIM, ENT_MOVES = 8, 0x44                       # Entity.animPtr; DigimonEntity stats.base.moves[4]
+OPPONENT = 0x801350E8                               # a tournament match's foe entity (verify_cups)
+AGUMON_ANIM_MOVES = {"fire_tower": 0, "magma_bomb": 4}  # kit_a, kit_b: Agumon plays these from its own list
+_DISC = []
+
+
+def the_disc():
+    if not _DISC:
+        from dw_tables import DEFAULT_BIN, Disc
+        _DISC.append(Disc(DEFAULT_BIN))
+    return _DISC[0]
+
+
+def u32(b, at=0):
+    return struct.unpack_from("<I", b, at)[0]
+
+
+def records(g):
+    """The live lend records: [(L, species, k, old byte, move index, fighter, equip slot, own animPtr, entity)]."""
+    n = g.d.read(LEND_AT, 1)[0]
+    return [struct.unpack_from("<BBBBHBBII", g.d.read(LEND_AT + 16 * i, 16)) for i in range(1, n + 1)]
+
+
+def arena_row(g, t):
+    return g.d.read(ARENA + L["CONTENT_OFF_DIGIMON_DATA"] + t * DD_STRIDE + DD_MOVES, 16)
+
+
+def snapshot(g):
+    """What a fight's exit must give back: the move rows and names, the partner's arena row, animPtr and slots."""
+    t = g.partner_type
+    return dict(t=t, data=g.d.read(MOVE_DATA, 122 * 16), names=g.d.read(MOVE_NAMES, 122 * 4), row=arena_row(g, t),
+                anim=u32(g.d.read(PARTNER + ENT_ANIM, 4)), moves=g.d.read(BASE_MOVES, 4))
+
+
+def toml_row(element):
+    """move_toml's 16 MOVE_DATA bytes: distance, power, mp, iframes, range, element (fire 0, ice 4), status, accuracy,
+    status chance, flags."""
+    return struct.pack("<ihBBBBBBBBBB", 360000, 140, 20, 1, 3, {"fire": 0, "ice": 4}[element], 0, 90, 0, 2, 0, 0)
+
+
+def move_toml(name, element, anim, effect=None):
+    return ('format = 1\nname = "%s"\nelement = "%s"\nanimation = "stock:move/%s"\n%s\n[numbers]\ndistance = 360000\n'
+            'power = 140\nmp = 20\niframes = 1\nrange = 3\nstatus = 0\naccuracy = 90\nstatus_chance = 0\nflags = 2\n'
+            % (name, element, anim, 'effect = "%s"\n' % effect if effect else ""))
+
+
+def temp_pack(tmp, tester_own=False, extra=()):
+    """packs/dw.test copied (maps/screen only, as install_packs copies it) into tmp/dw.test, plus moves frost_file
+    (effect: winter_blast.efe, Winter Blast's 20,480 EFEDAT bytes from the user's disc), kit_a (Fire Tower's animation),
+    kit_b (Magma Bomb's) and extra [(folder, move.toml text)]. tester_own: the tester's `moves` list frost_file (slot 5)
+    and frost_spit (slot 6) by key, and its finisher is a [finisher] table (Pepper Breath's numbers and EFEDAT bytes).
+    Nothing here is committed. -> the folder."""
+    from verify_content import TEST_PACK
+    dst = os.path.join(tmp, "dw.test")
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(TEST_PACK, dst, ignore=lambda d, names: [n for n in names if n != "screen"]
+                    if os.path.basename(d) == "maps" else [])
+    efedat = the_disc().read("EFEDAT.EFE")
+    entry = lambda m: efedat[m * 0x5000:(m + 1) * 0x5000]
+    moves = [("frost_file", move_toml("Frost File", "ice", "spit_fire", "winter_blast.efe")),
+             ("kit_a", move_toml("Kit Tower", "fire", "fire_tower")),
+             ("kit_b", move_toml("Kit Bomb", "fire", "magma_bomb"))] + list(extra)
+    for folder, text in moves:
+        os.makedirs(os.path.join(dst, "moves", folder))
+        with open(os.path.join(dst, "moves", folder, "move.toml"), "w", newline="\n") as fh:
+            fh.write(text)
+    with open(os.path.join(dst, "moves", "frost_file", "winter_blast.efe"), "wb") as fh:
+        fh.write(entry(18))
+    if tester_own:
+        path = os.path.join(dst, "digimon", "tester", "digimon.toml")
+        text = open(path, encoding="utf-8").read()
+        text, n = re.subn(r"(?m)^moves = \[2, 0, 4, 5, 3, 43, 41\]$",
+                          'moves = [2, 0, 4, 5, 3, "dw.test:move/frost_file", "dw.test:move/frost_spit"]', text)
+        text, m = re.subn(r"(?m)^finisher = 59\n", "", text)
+        assert n == 1 and m == 1, "the tester's moves and finisher lines moved"
+        r = the_disc().ex(MOVE_DATA + 16 * 59, 16)
+        text += ('\n[finisher]\neffect = "finisher.efe"\nname = "Test Breath"\ntwo_hit = false\n'
+                 'stand_in = "stock:move/pepper_breath"\n\n[finisher.numbers]\ndistance = %d\npower = %d\nmp = %d\n'
+                 "iframes = %d\nrange = %d\nspecial = %d\nstatus = %d\naccuracy = %d\nstatus_chance = %d\nflags = %d\n"
+                 "multiplier = 0\n" % (*struct.unpack_from("<ih", r), *r[6:14]))
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        with open(os.path.join(dst, "digimon", "tester", "finisher.efe"), "wb") as fh:
+            fh.write(entry(59))
+    return dst
+
+
+def stock_names(build):
+    """content_check stock-keys: (move names by id, Digimon names by id)."""
+    import subprocess
+    out = subprocess.run([os.path.join(build, "content_check.exe"), "stock-keys"], capture_output=True,
+                         text=True).stdout
+    return re.findall(r"stock:move/(\w+)", out), re.findall(r"stock:digimon/(\w+)", out)
+
+
+def pick_move(a, tmp, species):
+    """A move a species can learn by the learner rule's second branch: one candidate per regular stock move in its row
+    (Counter out), each playing that move's animation and effect; the first whose learners (content_check check
+    --disc) name the species. -> (stock move name, its id) or None."""
+    import subprocess
+    moves, digimon = stock_names(a.build)
+    row = list(the_disc().ex(0x8012CEB4 + species * DD_STRIDE + DD_MOVES, 16))
+    cands = [m for m in row if m < 0x3A and m != 0x2D]
+    pack = os.path.join(tmp, "pick", "dw.pick")
+    shutil.rmtree(os.path.dirname(pack), ignore_errors=True)
+    for m in cands:
+        os.makedirs(os.path.join(pack, "moves", "m%d" % m))
+        with open(os.path.join(pack, "moves", "m%d" % m, "move.toml"), "w", newline="\n") as fh:
+            fh.write(move_toml("Pick %d" % m, "fire", moves[m]))
+    with open(os.path.join(pack, "pack.toml"), "w", newline="\n") as fh:
+        fh.write('format = 1\nid = "dw.pick"\nversion = "1.0.0"\ncontent_system = "1.0"\n')
+    out = subprocess.run([os.path.join(a.build, "content_check.exe"), "check", os.path.dirname(pack), "--disc",
+                          os.path.join(ROOT, "disc", "Digimon World (USA).bin")], capture_output=True, text=True)
+    text = out.stdout + out.stderr
+    for m in cands:
+        line = re.search(r"(?m)^learners: dw\.pick:move/m%d: (.*)$" % m, text)
+        if line and "stock:digimon/%s" % digimon[species] in line.group(1).split(", "):
+            return moves[m], m
+    print("pick_move: no candidate for %d (%s): %s" % (species, digimon[species], text[-600:]), flush=True)
+    return None
+
+
+def equip_pack(r, equip, fin_anim=None):
+    """equip {slot 0-2: key}: each taught (`content move teach`) and equipped at rest as page 2's equip leaves it
+    (MOVE_EQUIP {index, species}, the slot's byte 0xFF); the other slots empty unless `stock` names their animation.
+    fin_anim: moves[3] (None keeps it). -> {slot: index}."""
+    g = r.g
+    idx = {}
+    for s, key in sorted(equip.items()):
+        if isinstance(key, int):
+            continue
+        idx[s] = teach(r, key)
+        r.check(bool(idx[s]), "%s taught (index %s)" % (key, idx[s]))
+    base = [equip[s] if isinstance(equip.get(s), int) else 0xFF for s in range(3)]
+    set_moves(r, base)
+    if fin_anim is not None:
+        g.d.write_bytes(bytes([fin_anim]), BASE_MOVES + 3)
+    for s, i in idx.items():
+        g.d.write_bytes(struct.pack("<HBB", i or 0, g.partner_type, 0), EQUIP_AT + 4 * s)
+    r.check(equipped(r) == [idx.get(s, 0) or 0 for s in range(3)], "equipped at rest: %s (%s)" % (equipped(r), idx))
+    return idx
+
+
+def battle_with(r, equip, fin_anim=None):
+    """equip_pack, the partner's HP and MP full, then verify_content.Run.battle(). -> (started, the at-rest snapshot,
+    {slot: index}, counters before)."""
+    g = r.g
+    idx = equip_pack(r, equip, fin_anim)
+    g.d.write_bytes(bytes([3]), PARTNER + 0x7C)                     # lives: a loss must not end the line
+    g.d.write_bytes(struct.pack("<4h", 400, 400, 400, 500), 0x801557E0)
+    g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), 0x801557F0)
+    rest, c0 = snapshot(g), r.counters()
+    ok = r.check(r.battle(), "a battle starts (partner %d)" % g.partner_type)
+    return ok, rest, idx, c0
+
+
+def foes(g):
+    """The fight's fighters after the partner: [(entity, type)] (ENTITY_TABLE[entityIds[i]], i = 1..ENEMY_COUNT)."""
+    from finisher_verify_common import COMBAT_DATA_PTR, ENTITY_IDS
+    from verify_content import ENTITY_TABLE
+    n = struct.unpack("<h", g.d.read(0x80134D6C, 2))[0]
+    cd = u32(g.d.read(COMBAT_DATA_PTR, 4))
+    out = []
+    for i in g.d.read(cd + ENTITY_IDS, 4)[1:n + 1]:
+        p = u32(g.d.read(ENTITY_TABLE + 4 * i, 4))
+        out.append((p, struct.unpack("<i", g.d.read(p, 4))[0]))
+    return out
+
+
+def check_lent(r, label, rest, idx, names, alias):
+    """In a running fight: each equipped pack move's record, row, name, slot and animation. names {slot: (name, row
+    bytes)}; alias {slot: the source slot of its animation, or None (its own slot)}. -> {slot: (L, k)}."""
+    g, check = r.g, r.check
+    recs = {rec[6]: rec for rec in records(g)}
+    t = rest["t"]
+    out = {}
+    ptr = u32(g.d.read(PARTNER + ENT_ANIM, 4))
+    held = set()
+    for p, ft in foes(g):
+        row = arena_row(g, ft)
+        held |= {row[x - 0x2E] for x in g.d.read(p + ENT_MOVES, 4) if 0x2E <= x < 0x3E and row[x - 0x2E] != 0xFF}
+    for s, i in sorted(idx.items()):
+        rec = recs.get(s)
+        if not check(rec is not None and rec[4] == i and rec[1] == t and rec[5] == 0,
+                     "%s: slot %d's move %d has a record for the partner (%s)" % (label, s, i, rec)):
+            continue
+        Lid, _t, k, old = rec[:4]
+        name, want = names[s]
+        data = g.d.read(MOVE_DATA + 16 * Lid, 16)
+        p = u32(g.d.read(MOVE_NAMES + 4 * Lid, 4))
+        got = g.d.read(p, 20).split(b"\0")[0] if 0x80000000 <= p < 0xA0000000 else b"?"
+        check(got == name, "%s: MOVE_NAMES[%#x] reads %r (%r)" % (label, Lid, name, got))
+        check(data == want, "%s: MOVE_DATA[%#x] is its 16 bytes (%s)" % (label, Lid, data.hex()))
+        check(Lid < 0x3A and Lid not in held, "%s: L %#x is no foe's equipped technique (%s)" % (label, Lid,
+                                                                                      sorted(held)))
+        check(arena_row(g, t)[k] == Lid, "%s: the row's slot %d holds L (%s)" % (label, k, arena_row(g, t).hex()))
+        check(g.d.read(BASE_MOVES + s, 1)[0] == 0x2E + k, "%s: slot %d equips animation %#x" % (label, s, 0x2E + k))
+        src = alias.get(s)
+        e_new = (u32(g.d.read(ptr + 4 * (0x2E + k), 4)) + ptr - rest["anim"]) & 0xFFFFFFFF   # in the model's terms
+        if src is None and not any(v is not None for v in alias.values()):
+            check(ptr == rest["anim"], "%s: slot %d plays its own slot: animPtr unchanged (%08X)" % (label, s, ptr))
+        elif src is None:                     # another slot's alias: the copy keeps this slot's own entry
+            check(e_new == u32(g.d.read(rest["anim"] + 4 * (0x2E + k), 4)),
+                  "%s: slot %d plays its own slot: entry %#x of the alias copy %08X is the model's" % (label, s,
+                                                                                               0x2E + k, ptr))
+        else:
+            e_src = u32(g.d.read(rest["anim"] + 4 * (0x2E + src), 4))
+            check(ALIAS_AT <= ptr < ALIAS_END and e_new == e_src,
+                  "%s: animPtr %08X is inside MOVE_ALIAS, entry %#x plays slot %d's animation" % (label, ptr, 0x2E + k,
+                                                                                            src))
+        out[s] = (Lid, k)
+    return out
+
+
+def at_rest(r, label, rest, slots, equips_kept=True):
+    """After a fight: every MOVE_DATA / MOVE_NAMES row 0x00-0x79 the disc's, the partner's arena row, animPtr and
+    pack slots as at rest, the records clear, MOVE_EQUIP still live (equips_kept False: cleared, as a refill from
+    another pack set leaves it), no lend failed."""
+    g, check, d = r.g, r.check, the_disc()
+    data, names = g.d.read(MOVE_DATA, 122 * 16), g.d.read(MOVE_NAMES, 122 * 4)
+    pd, pn = d.ex(MOVE_DATA, 122 * 16), d.ex(MOVE_NAMES, 122 * 4)
+    bad = [m for m in range(122) if data[16 * m:16 * m + 16] != pd[16 * m:16 * m + 16] or
+           names[4 * m:4 * m + 4] != pn[4 * m:4 * m + 4]]
+    check(not bad, "%s: every MOVE_DATA and MOVE_NAMES row 0x00-0x79 is the disc's (differing %s)"
+          % (label, [hex(m) for m in bad]))
+    check(arena_row(g, rest["t"]) == rest["row"], "%s: the arena row is at rest (%s, at rest %s)"
+          % (label, arena_row(g, rest["t"]).hex(), rest["row"].hex()))
+    ptr = u32(g.d.read(PARTNER + ENT_ANIM, 4))
+    check(ptr == rest["anim"], "%s: animPtr is the model's (%08X, at rest %08X)" % (label, ptr, rest["anim"]))
+    mv = g.d.read(BASE_MOVES, 4)
+    check(all(mv[s] == 0xFF for s in slots), "%s: the pack slots %s are 0xFF (%s)" % (label, sorted(slots), mv.hex()))
+    check(g.d.read(LEND_AT, 1)[0] == 0 and not any(g.d.read(LEND_AT, 16 * 17)),
+          "%s: the lend records are clear" % label)
+    live = equipped(r)
+    if equips_kept:
+        check(all(live[s] == i for s, i in slots.items()), "%s: MOVE_EQUIP still names them (%s, %s)"
+              % (label, live, slots))
+    else:
+        check(live == [0, 0, 0], "%s: MOVE_EQUIP is clear: the refill dropped the other set's equips (%s)" % (label, live))
+    check(r.counters().get("content.move.lend_failed", 0) == 0, "%s: content.move.lend_failed is 0" % label)
+
+
+def win_out(r, label):
+    """Every foe to 1 HP until the battle is over and the Tamer is free (Fin.control)."""
+    from finisher_verify_common import Fin
+    fin = Fin(r, r.a, {}, the_disc(), r.g.partner_type)
+    return fin.control(label, hold=fin.win)
+
+
+def cast_and_hit(r, label, v, anims):
+    """land_moves with the lend's slots left as they are: each animation cast, with damage events."""
+    from verify_content import land_moves
+    seen, hits = land_moves(r, v, anims, equip=False, timeout=240)
+    print("MEASURE %s: casts %s, damage events %s" % (label, seen, hits), flush=True)
+    for x in anims:
+        r.check(seen.get(x, 0) >= 1 and hits.get(x, 0) >= 1, "%s: animation %#x cast with damage events (%d casts, "
+                "%d events)" % (label, x, seen.get(x, 0), hits.get(x, 0)))
+
+
+def fight_stock(a):
+    """`fight_stock`: Agumon, frost_spit taught and equipped in slot 0: lent for the fight with an alias of Spit Fire's
+    animation; it casts and hits; after the fight everything is at rest."""
+    from verify_content import game_text
+    a.roster = False
+    r = pack_run(a, "moves_fight_stock")
+    try:
+        ok, rest, idx, c0 = battle_with(r, {0: FROST})
+        if ok:
+            lent = check_lent(r, "in the fight", rest, idx, {0: (game_text(a.build, FROST_NAME), FROST_ROW)},
+                              {0: list(rest["row"]).index(2)})
+            if 0 in lent:
+                cast_and_hit(r, "frost_spit", rest["t"], [0x2E + lent[0][1]])
+            win_out(r, "won")
+            at_rest(r, "after the fight", rest, idx)
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return pack_finish(r, "moves fight_stock")
+
+
+def served_effect(r, label, Lid, want):
+    """The EFE model slot of 0x100 + L holds the served bytes: want's header, +0x30 = 0x100 + L, and its body nearer
+    want than the stock slot L's file (the setup rewrites parts in place: finisher_verify_common.Fin.effects)."""
+    from finisher_verify_common import EFE, MODEL_SIZE, UNKNOWN_MODEL
+    g = r.g
+    comps = {u32(g.d.read(UNKNOWN_MODEL + MODEL_SIZE * i, 4)): u32(g.d.read(UNKNOWN_MODEL + MODEL_SIZE * i + 12, 4))
+             for i in range(16)}
+    buf = comps.get(0x100 + Lid)
+    if not r.check(buf is not None, "%s: an EFE model slot holds 0x%X" % (label, 0x100 + Lid)):
+        return
+    mem, stock = g.d.read(buf, EFE), the_disc().read("EFEDAT.EFE")[Lid * EFE:(Lid + 1) * EFE]
+    end = min(EFE, 0x34 + struct.unpack_from("<i", want, 0x18)[0])
+    near = sum(mem[i] == want[i] for i in range(0x34, end)), sum(mem[i] == stock[i] for i in range(0x34, end))
+    r.check(mem[:0x30] == want[:0x30] and u32(mem, 0x30) == 0x100 + Lid and near[0] > near[1],
+            "%s: slot 0x%X holds the file's bytes, +0x30 = 0x%X, body %d bytes equal to the file's (%d to stock %#x's)"
+            % (label, 0x100 + Lid, u32(mem, 0x30), near[0], near[1], Lid))
+
+
+def tester_run(a, name, tmp):
+    """temp_pack with tester_own installed, the tester bound and made the partner. -> (run, value)."""
+    from verify_content import TESTER, bind, setup
+    r = pack_run(a, name, pack=temp_pack(tmp, tester_own=True))
+    try:
+        v = bind(r, [TESTER]).get(TESTER)
+        if not r.check(isinstance(v, int), "the tester is bound (%s)" % v):
+            raise RuntimeError("no tester")
+        setup(r.g, v)
+    except Exception as e:                    # never leave the game running
+        r.check(False, "the tester is the partner (%r)" % (e,))
+        pack_finish(r, name)
+        raise SystemExit(1)
+    return r, v
+
+
+def fin_record(g, v):
+    b = g.d.read(FIN_LEND_AT, 16)
+    return [tuple(b[4 * i:4 * i + 4]) for i in range(4) if b[4 * i] and b[4 * i + 1] == v]
+
+
+def fight_pack(a):
+    """`fight_pack`: the tester (its `moves` list frost_file in slot 5 and frost_spit in slot 6, its finisher a
+    [finisher] table) casts both from its own slots: no alias, animPtr unchanged; its finisher is still lent (the
+    finisher byte after the holes, Task 2's finisher_byte); frost_file's served effect is its file's bytes."""
+    from verify_content import game_text
+    a.roster = False
+    tmp = os.path.join(a.build, "verify_content", "moves_fight_pack_tmp")
+    r, v = tester_run(a, "moves_fight_pack", tmp)
+    try:
+        ok, rest, idx, c0 = battle_with(r, {0: FROST, 1: "dw.test:move/frost_file"})
+        if ok:
+            frow = FROST_ROW
+            lent = check_lent(r, "in the fight", rest, idx, {0: (game_text(a.build, FROST_NAME), frow),
+                                                             1: (game_text(a.build, "Frost File"), toml_row("ice"))},
+                              {0: None, 1: None})
+            r.check(lent.get(0, (0, 0))[1] == 6 and lent.get(1, (0, 0))[1] == 5,
+                    "each plays its own slot: frost_spit 6, frost_file 5 (%s)" % lent)
+            fr = fin_record(r.g, v)
+            row = arena_row(r.g, v)
+            r.check(len(fr) == 1 and 0x3A <= fr[0][0] <= 0x6F and row[7] == fr[0][0],
+                    "the tester's finisher is lent after the pack slots' holes: record %s, slot 7 = %#x" % (fr, row[7]))
+            if 1 in lent:
+                served_effect(r, "frost_file", lent[1][0], the_disc().read("EFEDAT.EFE")[18 * 0x5000:19 * 0x5000])
+            if lent:
+                cast_and_hit(r, "own slots", v, sorted(0x2E + k for _L, k in lent.values()))
+            win_out(r, "won")
+            at_rest(r, "after the fight", rest, idx)
+            r.check(not fin_record(r.g, v) and arena_row(r.g, v)[7] == 59, "the finisher is at rest too (slot 7 %d)"
+                    % arena_row(r.g, v)[7])
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return pack_finish(r, "moves fight_pack")
+
+
+def species_run(a, name, kinds, tmp):
+    """A temp pack with, per species in kinds, a move it learns by the second branch (pick_move: dw.test:move/pick_<t>),
+    the partner forced to kinds[0] (an enemy-only species through the Expanded Roster).
+    -> (run, {species: (move key, its name, its row bytes, the animation's stock id)})."""
+    from verify_content import setup
+    picks, extra = {}, []
+    for t in kinds:
+        got = pick_move(a, tmp, t)
+        if got is None:
+            raise SystemExit("no move for species %d" % t)
+        extra.append(("pick_%d" % t, move_toml("Pick %d" % t, "fire", got[0])))
+        picks[t] = ("dw.test:move/pick_%d" % t, "Pick %d" % t, toml_row("fire"), got[1])
+    a.roster = any(t > 65 for t in kinds)
+    r = pack_run(a, name, pack=temp_pack(tmp, extra=extra))
+    try:
+        setup(r.g, kinds[0])
+    except Exception as e:                    # never leave the game running
+        r.check(False, "the partner is made species %d (%r)" % (kinds[0], e))
+        pack_finish(r, name)
+        raise SystemExit(1)
+    return r, picks
+
+
+ROOM_KINDS = (108, 88)                        # BATTLE_ROOM's wild Rockmon and Vermilimon (a run meets either)
+
+
+def same_species(a):
+    """`same_species`: the partner made the wild species it meets (Expanded Roster: both are enemy-only), a move it
+    learns equipped: one L for the shared row, only the partner's animPtr repointed, the same-species foe keeps its
+    slots and table. A fight with no foe of its species is fled and the partner remade the foe's species."""
+    from finisher_verify_common import Fin
+    from verify_content import game_text, setup
+    a.roster = False
+    tmp = os.path.join(a.build, "verify_content", "moves_same_species_tmp")
+    r, picks = species_run(a, "moves_same_species", ROOM_KINDS, tmp)
+    g = r.g
+    try:
+        for attempt in range(4):
+            key, name, row, m = picks[g.partner_type]
+            ok, rest, idx, c0 = battle_with(r, {0: key})
+            if not ok:
+                break
+            kinds = [t for _p, t in foes(g)]
+            same = [(p, t) for p, t in foes(g) if t == rest["t"]]
+            if not same and attempt < 3 and kinds and kinds[0] in picks:
+                print("same_species: met %s as %d; fled, remade %d" % (kinds, rest["t"], kinds[0]), flush=True)
+                fin = Fin(r, a, {}, the_disc(), g.partner_type)
+                fin.flee("flee")
+                fin.control("fled")
+                at_rest(r, "after the flight", rest, idx)
+                setup(g, kinds[0])
+                continue
+            r.check(bool(same), "a foe of the partner's species %d is in the fight (%s)" % (rest["t"], kinds))
+            before = {p: (u32(g.d.read(p + ENT_ANIM, 4)), g.d.read(p + ENT_MOVES, 4)) for p, _t in same}
+            lent = check_lent(r, "in the fight", rest, idx, {0: (game_text(a.build, name), row)},
+                              {0: list(rest["row"]).index(m)})
+            r.check(len(records(g)) == 1, "one L for the species row (%s)" % records(g))
+            for p, _t in same:
+                anim = u32(g.d.read(p + ENT_ANIM, 4))
+                r.check(not ALIAS_AT <= anim < ALIAS_END, "the same-species foe's animPtr %08X is its own" % anim)
+            if 0 in lent:
+                cast_and_hit(r, "the pick", rest["t"], [0x2E + lent[0][1]])
+            for p, _t in same:
+                r.check((u32(g.d.read(p + ENT_ANIM, 4)), g.d.read(p + ENT_MOVES, 4)) == before[p],
+                        "the same-species foe kept its animPtr and its stock slots through the fight")
+            win_out(r, "won")
+            at_rest(r, "after the fight", rest, idx)
+            break
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return pack_finish(r, "moves same_species")
+
+
+def full_row(a):
+    """`full_row`: Digitamamon (56, a full move list) with a move it learns: the lend borrows the last slot no fighter
+    of it equips and puts its byte back; in the next fight its stock moves cast as before."""
+    from verify_content import game_text, land_moves
+    a.roster = False
+    tmp = os.path.join(a.build, "verify_content", "moves_full_row_tmp")
+    r, picks = species_run(a, "moves_full_row", [56], tmp)
+    key, name, row, m = picks[56]
+    g = r.g
+    try:
+        ok, rest, idx, c0 = battle_with(r, {0: key}, fin_anim=0xFF)
+        if ok:
+            lent = check_lent(r, "in the fight", rest, idx, {0: (game_text(a.build, name), row)},
+                              {0: list(rest["row"]).index(m)})
+            rec = records(g)
+            r.check(len(rec) == 1 and rec[0][2] == 15 and rec[0][3] == rest["row"][15],
+                    "the full row lends the last slot no fighter equips (15), its byte %#x kept (%s)"
+                    % (rest["row"][15], rec))
+            if 0 in lent:
+                cast_and_hit(r, "the pick", 56, [0x2E + lent[0][1]])
+            win_out(r, "won")
+            at_rest(r, "after the fight", rest, idx)
+            # The next fight: stock moves only, as before.
+            set_moves(r, [0x2E, 0x2F, 0x30])
+            g.d.write_bytes(bytes([0xFF]), BASE_MOVES + 3)
+            if r.check(r.battle(), "a second battle starts"):
+                seen, hits = land_moves(r, 56, [0x2E, 0x2F, 0x30], timeout=240)
+                r.check(all(seen.get(x) for x in (0x2E, 0x2F, 0x30)) and sum(hits.values()) >= 1,
+                        "the next fight: its stock moves cast and hit (%s, %s)" % (seen, hits))
+                win_out(r, "the second fight won")
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return pack_finish(r, "moves full_row")
+
+
+def full_kit(a):
+    """`full_kit`: the tester with frost_file, frost_spit (its own slots) and kit_a (Fire Tower's animation, an alias)
+    equipped, and its [finisher] table: four lends in one fight, the finisher's L from 0x3A, the three regular L's
+    distinct; both restores clean."""
+    from verify_content import game_text
+    a.roster = False
+    tmp = os.path.join(a.build, "verify_content", "moves_full_kit_tmp")
+    r, v = tester_run(a, "moves_full_kit", tmp)
+    g = r.g
+    try:
+        ok, rest, idx, c0 = battle_with(r, {0: "dw.test:move/frost_file", 1: FROST, 2: "dw.test:move/kit_a"},
+                                        fin_anim=0x2E + 7)
+        if ok:
+            kit = toml_row("fire")
+            lent = check_lent(r, "in the fight", rest, idx,
+                              {0: (game_text(a.build, "Frost File"), toml_row("ice")), 1: (game_text(a.build, FROST_NAME),
+                                                                                     FROST_ROW),
+                               2: (game_text(a.build, "Kit Tower"), kit)},
+                              {2: list(rest["row"]).index(0)})
+            fr = fin_record(g, v)
+            Ls = [x[0] for x in lent.values()]
+            r.check(len(lent) == 3 and len(set(Ls)) == 3 and len(fr) == 1 and fr[0][0] >= 0x3A,
+                    "four lends: regular L's %s distinct, the finisher's %s from 0x3A" % ([hex(x) for x in Ls], fr))
+            win_out(r, "won")
+            at_rest(r, "after the fight", rest, idx)
+            r.check(not fin_record(g, v) and arena_row(g, v)[7] == 59, "the finisher restored too (slot 7 %d)"
+                    % arena_row(g, v)[7])
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return pack_finish(r, "moves full_kit")
+
+
+def exits(a):
+    """`exits`: frost_spit lent, then a flee; lent again, then a loss (HP 1 and a foe's hit): each restores as a win."""
+    from finisher_verify_common import Fin
+    a.roster = False
+    r = pack_run(a, "moves_exits")
+    g = r.g
+    try:
+        ok, rest, idx, c0 = battle_with(r, {0: FROST})
+        if ok:
+            r.check(len(records(g)) == 1, "lent for the fight (%s)" % records(g))
+            fin = Fin(r, a, {}, the_disc(), g.partner_type)
+            fin.flee("flee")
+            fin.control("fled")
+            at_rest(r, "after the flight", rest, idx)
+        ok, rest, idx, c0 = battle_with(r, {0: FROST})
+        if ok:
+            r.check(len(records(g)) == 1, "lent for the second fight (%s)" % records(g))
+            fin = Fin(r, a, {}, the_disc(), g.partner_type)
+            fin.control("lost", hold=fin.lose_hold)
+            r.check(g.d.read(PARTNER + 0x7C, 1)[0] == 2, "it was a loss: a life gone (%d)" % g.d.read(PARTNER + 0x7C, 1)[0])
+            at_rest(r, "after the loss", rest, idx)
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return pack_finish(r, "moves exits")
+
+
+class CupHooks:
+    """verify_cups._run's hooks: the partner Agumon with `equip` at rest, the first match held until a pack move
+    casts with a damage event, the rows at rest after the cup."""
+
+    def __init__(self, a, name, pack, equip):
+        self.a, self.name, self.packs, self.equip = a, name, {"dw.test": pack}, equip
+        self.idx, self.rest, self.done, self.checked, self.t0 = {}, None, False, False, None
+        self.casts, self.hits, self.held, self.last = {}, 0, None, None
+
+    def cmd(self, g, args):
+        from verify_evoguide import named
+        return named(g, "mod_cmd", name="content", args=args)["reply"]
+
+    def ready(self, g, f, check):
+        from verify_content import AGUMON, setup, slot_log
+        from verify_cups import LOBBY
+        if g.partner_type != AGUMON:
+            setup(g, AGUMON)
+            g.warp(LOBBY)
+        shim = type("R", (), {})()
+        shim.g, shim.cmd = g, lambda args: self.cmd(g, args)
+        shim.check = lambda cond, msg: check(cond, msg) or bool(cond)   # verify_cups.check returns None
+        shim.slot_log = lambda: slot_log(shim)
+        self.shim = shim
+        self.idx = equip_pack(shim, self.equip)
+        g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), 0x801557F0)
+        self.rest = snapshot(g)
+        self.anims = None
+
+    def match(self, g, f, check, matches):
+        if self.done or matches != 1:
+            return False
+        if not self.checked:                      # the round's lend
+            self.checked = True
+            self.t0 = time.time()
+            recs = records(g)
+            check(len(recs) == len(self.idx), "cup: the round lends each pack slot (%s)" % recs)
+            ptr = u32(g.d.read(PARTNER + ENT_ANIM, 4))
+            check(ALIAS_AT <= ptr < ALIAS_END, "cup: the partner's animPtr %08X is inside MOVE_ALIAS" % ptr)
+            self.anims = {0x2E + rec[2] for rec in recs}
+            check(all(g.d.read(BASE_MOVES + rec[6], 1)[0] == 0x2E + rec[2] for rec in recs),
+                  "cup: the slots equip the lent animations (%s)" % g.d.read(BASE_MOVES, 4).hex())
+        g.d.write_bytes(struct.pack("<hh", 9999, 9999), 0x801557F0 + 4)
+        g.d.write_bytes(bytes([60]), STD_TIMER)    # held: a round judged at 0 would go to the HP lead
+        anim = g.d.read(PARTNER_ANIM_AT, 1)[0]
+        if anim in self.anims and anim != self.last:
+            self.casts[anim] = self.casts.get(anim, 0) + 1
+        if anim in self.anims:
+            self.held = anim
+        self.last = anim
+        opp = u32(g.d.read(OPPONENT, 4))
+        if 0x80000000 <= opp < 0x80200000:
+            hp = struct.unpack("<h", g.d.read(opp + 0x4C, 2))[0]
+            if self.held is not None and self.hp is not None and hp < self.hp:
+                self.hits += 1
+            if hp < 5000:
+                g.d.write_bytes(struct.pack("<h", 9000), opp + 0x4C)
+                hp = 9000
+            self.hp = hp
+        if self.hits or time.time() - self.t0 > 150:
+            check(self.casts and self.hits, "cup: a lent move cast in the round with damage events (casts %s, %d "
+                  "events)" % (self.casts, self.hits))
+            self.done = True
+            return False
+        return True
+
+    hp = None
+
+    def after(self, g, f, check):
+        shim = self.shim
+        shim.counters = lambda: {c["name"]: c["count"] for c in g.d.cmd("mod_counters")["counters"]}
+        at_rest(shim, "after the cup", self.rest, self.idx)
+
+
+PARTNER_ANIM_AT = PARTNER + 0x2E
+STD_TIMER = 0x80135110                      # u8 seconds left in a round (dw_decomp config/us/symbols.txt)
+
+
+def cup(a):
+    """`cup`: a Grade D cup through verify_cups.py's own path with frost_spit equipped (slot 0, two stock moves beside
+    it), then again with a pack-only loadout (frost_spit, kit_a, kit_b): a lent move casts in round one, every round's
+    intro starts with no input (three matches fought), the rows are at rest after the cup."""
+    import argparse as ap
+    import verify_cups
+    from verify_content import TEST_PACK
+    tmp = os.path.join(a.build, "verify_content", "moves_cup_tmp")
+    rc = 0
+    for name, pack, equip in (("moves_frost", TEST_PACK, {0: FROST, 1: 0x2F, 2: 0x30}),
+                              ("moves_packonly", temp_pack(tmp),
+                               {0: FROST, 1: "dw.test:move/kit_a", 2: "dw.test:move/kit_b"})):
+        ns = ap.Namespace(seed=a.seed, port=a.port, build=a.build, out=None, roster=None, partner=None,
+                          revert_fix=False, tester=False, wide=False, smooth60=False, savestate=False, cup=0,
+                          refuse=False, desk_state=False, script102=False, bin=None,
+                          hooks=CupHooks(a, name, pack, equip))
+        rc |= verify_cups._run(ns)
+        a.port += 1
+    return rc
+
+
+def savestate_nopack(a):
+    """`savestate_nopack`: a mid-fight savestate whose block is another pack set's, loaded. The framework refuses a slot
+    saved under another pack set outright (verify_content.py overrides: "slot 9 is not offered"), so the reachable case
+    is dw.content's backstop, made the way overrides makes it: the stored registry hash zeroed, saved and loaded in the
+    same session, so the block is refilled (content.savestate_other_packs). The lend's records ride through the refill:
+    the fight plays on with its lend, and once won the rows, the row byte and animPtr are at rest."""
+    a.roster = False
+    r = pack_run(a, "moves_savestate_nopack")
+    g = r.g
+    try:
+        ok, rest, idx, c0 = battle_with(r, {0: FROST})
+        if ok and r.check(len(records(g)) == 1, "lent for the fight (%s)" % records(g)):
+            g.advance(30)
+            hash_at = ARENA + L["CONTENT_OFF_REGISTRY_HASH"]
+            mine, recs = g.d.read(hash_at, 32), records(g)
+            g.d.write_bytes(bytes(32), hash_at)
+            g.savestate("save", 3)
+            g.savestate("load", 3)
+            g.advance(30)
+            r.check(r.counters().get("content.savestate_other_packs", 0) - c0.get("content.savestate_other_packs", 0)
+                    == 1 and g.d.read(hash_at, 32) == mine, "the loaded block was another set's: refilled and counted")
+            t = rest["t"]
+            r.check(r.f.gstate() in BATTLE_STATES and records(g) == recs and arena_row(g, t)[recs[0][2]] == recs[0][0],
+                    "the fight plays on with its lend: records kept, the refilled row lent again (state %d, %s, %s)"
+                    % (r.f.gstate(), records(g), arena_row(g, t).hex()))
+            win_out(r, "won after the load")
+            at_rest(r, "after the fight", rest, idx, equips_kept=False)
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return pack_finish(r, "moves savestate_nopack")
+
+
+BATTLE_STATES = (1, 2, 3)
+
+
+def soft_reset(a):
+    """`soft_reset`: the game re-boots mid-fight (a savestate from before the executable loaded, verify_content
+    boot_state's way: neither the game nor the runtime has another reset): after initializeHeap the rows are at rest."""
+    from verify_content import AGUMON, TEST_PACK, install_packs, setup
+    a.roster = False
+    cleanup = install_packs(a, {"dw.test": TEST_PACK})
+    r = MovesRun(a, "moves_soft_reset", "")
+    r.cleanup = cleanup
+    g = r.g
+    try:
+        r.check(struct.unpack("<I", g.d.read(L["CONTENT_STOCK_PROBE"], 4))[0] != L["CONTENT_STOCK_PROBE_WORD"],
+                "a state is taken before the executable loaded")
+        g.savestate("save", 5)
+        r.check(r.wait_filled(), "dw.content filled the arena")
+        r.f.enter()
+        if g.partner_type != AGUMON:
+            setup(g, AGUMON)
+        ok, rest, idx, c0 = battle_with(r, {0: FROST})
+        if ok and r.check(len(records(g)) == 1, "lent for the fight (%s)" % records(g)):
+            g.savestate("load", 5)
+            end = time.time() + 180
+            while time.time() < end and struct.unpack("<I", g.d.read(L["CONTENT_STOCK_PROBE"], 4))[0] != \
+                    L["CONTENT_STOCK_PROBE_WORD"]:
+                time.sleep(0.5)
+            r.f.enter()
+            d = the_disc()
+            r.check(g.d.read(MOVE_DATA, 122 * 16) == d.ex(MOVE_DATA, 122 * 16) and
+                    g.d.read(MOVE_NAMES, 122 * 4) == d.ex(MOVE_NAMES, 122 * 4), "after the re-boot the move rows are "
+                    "the disc's")
+            r.check(not records(g) and arena_row(g, AGUMON) == d.ex(0x8012CEB4 + AGUMON * DD_STRIDE + DD_MOVES, 16),
+                    "the records are clear and Agumon's arena row is the stock row")
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return pack_finish(r, "moves soft_reset")
+
+
+FIGHT_MODES = {"fight_stock": fight_stock, "fight_pack": fight_pack, "same_species": same_species,
+               "full_row": full_row, "full_kit": full_kit, "exits": exits, "cup": cup,
+               "savestate_nopack": savestate_nopack, "soft_reset": soft_reset}
+
+
 def relaunch(r, a, name, state_body):
     r.g.shutdown()
     a.port += 1
@@ -848,7 +1581,8 @@ def relaunch(r, a, name, state_body):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", required=True, choices=("parity", "learned_round_trip", "pages", "equip", "evolve_clears"))
+    ap.add_argument("--mode", required=True, choices=("parity", "learned_round_trip", "pages", "equip", "evolve_clears")
+                    + tuple(FIGHT_MODES))
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--base", help="parity (and equip's last stage, with --out): a baseline build whose move screen is "
                     "stock (build-p2-base)")
@@ -875,6 +1609,8 @@ def main():
             return equip(a)
         if a.mode == "evolve_clears":
             return evolve_clears(a)
+        if a.mode in FIGHT_MODES:
+            return FIGHT_MODES[a.mode](a)
         return learned_round_trip(a)
     finally:
         open(state, "wb").write(keep)

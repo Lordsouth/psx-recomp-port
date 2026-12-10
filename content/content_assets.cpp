@@ -530,8 +530,9 @@ int content_lender_move_slots(int stock_id, const ContentEntry* e, const Content
     return -1;
 }
 
-bool content_finisher_effect_bytes(const ContentEntry& e, const std::string& rel, std::vector<uint8_t>* out) try {
-    return read_pack_file(e, "finisher", rel, out) && out->size() >= CONTENT_EFFECT_MIN &&
+bool content_finisher_effect_bytes(const ContentEntry& e, const std::string& rel, std::vector<uint8_t>* out,
+                                   const char* field) try {
+    return read_pack_file(e, field, rel, out) && out->size() >= CONTENT_EFFECT_MIN &&
            out->size() <= CONTENT_EFFECT_MAX && content_effect_header_problem(out->data(), out->size()).empty();
 } catch (...) {
     return false;

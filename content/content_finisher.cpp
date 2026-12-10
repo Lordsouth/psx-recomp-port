@@ -3,6 +3,7 @@
  * ../dw_decomp/. */
 #include "content_finisher.h"
 #include "content_assets.h"
+#include "content_move_lend.h"
 #include "content_slots.h"
 
 #include "cpu_state.h"
@@ -10,6 +11,7 @@
 
 #include "dw_content_layout.inc"
 #include "../dw_evolution.h"
+#include "../dw_moves.h"
 extern "C" {
 #include "../dw_hook_count.h"
 }
@@ -47,6 +49,11 @@ void log_line(const std::string& s) {
 }
 
 bool active() { return g_any && dw_content_ready(); }
+/* The pack-move lend's hooks run (content_move_lend.h): a pack move exists, or a record is live (a savestate made with
+ * one, loaded in a session without it, still restores at its fight's exit). */
+bool moves_on() {
+    return dw_content_ready() && (dw_move_count() > DW_MOVE_STOCK || psx_mod_read_byte(A + CONTENT_OFF_MOVE_LEND));
+}
 
 /* Species value t's entry: a bound slot's pack Digimon, or a stock Digimon a pack overrides; else nullptr. */
 const ContentEntry* entry_of(int t) {
@@ -199,21 +206,46 @@ bool content_finisher_effect(int efe_id, uint32_t buf) try {
 }
 
 namespace {
-/* Lend to the fight's fighters: ENTITY_TABLE[COMBAT_DATA->player.entityIds[i]]->type, i = 0..ENEMY_COUNT. Every mode
+/* Lend to the fight's fighters: ENTITY_TABLE[COMBAT_DATA->player.entityIds[i]]->type, i = 0..ENEMY_COUNT, the finishers
+ * then the pack moves (moves restored first: finisher_byte must see the rows at rest). partner_moves: the partner's
+ * at-rest pack moves are lent (a field battle, a tournament round; a versus fighter is a card registration). Every mode
  * sets them before its *_initializeEFEEngine and builds its EFE list from them and DIGIMON_DATA's move rows after it:
  * BTL loadBattleData (src/main/btl.c:455-475; its caller picked the fighters), STD STD_initializeCombat then
  * STD_combatSetup each round (src/std/std_main.c:4170-4172, 3966-3980), VS VS__combatInit then VS__combatSetup
  * (src/vs/vs_combat.c:321-324, 799-813). */
-void lend_fighters() {
+void lend_fighters(bool partner_moves) {
     const uint32_t cd = psx_mod_read_word(COMBAT_DATA_PTR);
     const int last = (int16_t)psx_mod_read_half(ENEMY_COUNT);
     int types[MAX_LENDS], n = 0;
+    uint32_t entities[MAX_LENDS];
     for (int i = 0; i <= last && i < MAX_LENDS && cd >= 0x80000000u && cd < 0x80200000u; ++i) {
         const uint8_t id = psx_mod_read_byte(cd + ENTITY_IDS + (uint32_t)i);
         const uint32_t p = id < 10 ? psx_mod_read_word(ENTITY_TABLE + id * 4u) : 0;
-        types[n++] = p >= 0x80000000u && p < 0x80200000u ? (int)psx_mod_read_word(p) : -1;
+        const bool ok = p >= 0x80000000u && p < 0x80200000u;
+        entities[n] = ok ? p : 0;
+        types[n++] = ok ? (int)psx_mod_read_word(p) : -1;
     }
+    content_move_restore();
     content_finisher_lend(types, n);
+    content_move_lend(types, entities, partner_moves ? n : 0);
+}
+
+/* STD_runMatch(Entity* opponent) (a0): the round's intro (STD_runIntro, src/std/std_setup.c:404-407) starts the partner's
+ * first equipped move (src/std/std_main.c:2699-2705) before STD_combatMain's STD_combatSetup reaches the lend (:5590-5591):
+ * the pack moves are lent now for the partner and its opponent, so a pack-only loadout's intro has a move to start and
+ * needs no CONFIRM. STD_initializeEFEEngine then restores and lends again, finishers first, as every mode does. */
+void lend_intro(uint32_t opponent) {
+    const uint32_t partner = psx_mod_read_word(ENTITY_TABLE + 4);
+    const bool ok = opponent >= 0x80000000u && opponent < 0x80200000u;
+    const int types[2] = {(int)psx_mod_read_word(partner), ok ? (int)psx_mod_read_word(opponent) : -1};
+    const uint32_t entities[2] = {partner, ok ? opponent : 0};
+    content_move_lend(types, entities, 2);
+}
+
+/* Every fight exit: the pack moves first, then the finishers. */
+void restore_all() {
+    content_move_restore();
+    content_finisher_restore();
 }
 
 /* *_handleEFEFileLoaded(EfeLoad* ld) (a0): the file queue's finish callback (a jalr, tickFileReadQueue) once the CD
@@ -225,15 +257,16 @@ void serve(uint32_t ld) {
     if (moves < 0x80000002u || moves >= 0x80200000u || model < 0x80000000u || model >= 0x80200000u) return;
     const uint32_t buf = psx_mod_read_word(model + 0xC);
     if (buf >= 0x80000000u && buf + CONTENT_EFFECT_MAX <= 0x80200000u)
-        content_finisher_effect((int16_t)psx_mod_read_half(moves - 2), buf);
+        content_move_effect((int16_t)psx_mod_read_half(moves - 2), buf) ||
+            content_finisher_effect((int16_t)psx_mod_read_half(moves - 2), buf);
 }
 
-/* Each override: inert unless active(), counted by its caller's backend (a literal name per hook: DW_HOOK_COUNT keeps
+/* Each override: inert unless active() or moves_on(), counted by its caller's backend (a literal name per hook: DW_HOOK_COUNT keeps
  * it static), then the action. Declines, so the stock body runs. */
 #define FINISHER_HOOK(fn, counter, action)               \
     int fn(struct CPUState* cpu) {                       \
         (void)cpu;                                       \
-        if (!active()) return 0;                         \
+        if (!active() && !moves_on()) return 0;          \
         DW_HOOK_COUNT("content.finisher.hook." counter); \
         action;                                          \
         return 0;                                        \
@@ -241,17 +274,19 @@ void serve(uint32_t ld) {
 
 /* *_initializeEFEEngine(char* base): restore, then lend. BTL_REL 0x8006605C (src/btl/battle_effect.c:2122), STD_REL
  * 0x8006E744 (src/std/std_effect.c:2227), VS_REL 0x80064814 (src/vs/vs_effect.c:1858). */
-FINISHER_HOOK(ov_efe_init_btl, "efe_init", lend_fighters())
-FINISHER_HOOK(ov_efe_init_std, "efe_init_std", lend_fighters())
-FINISHER_HOOK(ov_efe_init_vs, "efe_init_vs", lend_fighters())
+FINISHER_HOOK(ov_efe_init_btl, "efe_init", lend_fighters(true))
+FINISHER_HOOK(ov_efe_init_std, "efe_init_std", lend_fighters(true))
+FINISHER_HOOK(ov_efe_init_vs, "efe_init_vs", lend_fighters(false))
+/* STD_runMatch (STD_REL 0x80057510, src/std/std_setup.c:400): the intro's lend. */
+FINISHER_HOOK(ov_run_match_std, "run_match_std", lend_intro(cpu->gpr[4]))
 /* Every exit of a fight (win, loss, flight; each tournament round; a versus result) passes these: restore.
  * BTL_removeCombatObjects (BTL_REL 0x80058F98, src/btl/battle_main.c:818, from BTL_deinitializeCombat);
  * STD_removeCombatObjects (STD_REL 0x80060998, std_main.c:1546, from STD_deinitializeCombat, :4532);
  * VS__deinitializeStatusEffects (the USA main executable's 0x800F4AA8, vs_combat.c:1370, from VS__deinitializeCombat,
  * :1268). */
-FINISHER_HOOK(ov_combat_end_btl, "combat_end", content_finisher_restore())
-FINISHER_HOOK(ov_combat_end_std, "combat_end_std", content_finisher_restore())
-FINISHER_HOOK(ov_combat_end_vs, "combat_end_vs", content_finisher_restore())
+FINISHER_HOOK(ov_combat_end_btl, "combat_end", restore_all())
+FINISHER_HOOK(ov_combat_end_std, "combat_end_std", restore_all())
+FINISHER_HOOK(ov_combat_end_vs, "combat_end_vs", restore_all())
 /* *_handleEFEFileLoaded: serve. BTL_REL 0x800657EC (battle_effect.c:1859), STD_REL 0x8006DED4 (std_effect.c:1964),
  * VS_REL 0x80063FA4 (vs_effect.c:1595). */
 FINISHER_HOOK(ov_efe_loaded_btl, "efe_loaded", serve(cpu->gpr[4]))
@@ -343,6 +378,7 @@ int ov_sleep(struct CPUState* cpu) {
 #define FN_STD_EFE_INIT 0x8006E744u    /* STD_initializeEFEEngine */
 #define FN_STD_COMBAT_END 0x80060998u  /* STD_removeCombatObjects */
 #define FN_STD_EFE_LOADED 0x8006DED4u  /* STD_handleEFEFileLoaded */
+#define FN_STD_RUN_MATCH 0x80057510u   /* STD_runMatch */
 #define FN_VS_EFE_INIT 0x80064814u     /* VS_initializeEFEEngine */
 #define FN_VS_COMBAT_END 0x800F4AA8u   /* VS__deinitializeStatusEffects (main executable) */
 #define FN_VS_EFE_LOADED 0x80063FA4u   /* VS_handleEFEFileLoaded */
@@ -373,6 +409,10 @@ PSX_MOD_CONSTRUCTOR(content_finisher_register) {
                                        0);
     psx_mod_register_function_override("dw.content:efe_loaded_std", FN_STD_EFE_LOADED, ov_efe_loaded_std, g_loaded_std,
                                        4, 0);
+    /* STD_runMatch: its stock prologue (no other overlay holds these words at its address: checked over every *_REL.BIN). */
+    static const uint32_t g_run_match[] = {0x27BDFFE8u, 0x3C018013u, 0xAFBF0014u, 0xAFB00010u};
+    psx_mod_register_function_override("dw.content:run_match_std", FN_STD_RUN_MATCH, ov_run_match_std, g_run_match, 4,
+                                       0);
     psx_mod_register_function_override("dw.content:efe_init_vs", FN_VS_EFE_INIT, ov_efe_init_vs, g_efe_init, 4, 0);
     psx_mod_register_function_override("dw.content:combat_end_vs", FN_VS_COMBAT_END, ov_combat_end_vs, g_end_vs, 4, 0);
     psx_mod_register_function_override("dw.content:efe_loaded_vs", FN_VS_EFE_LOADED, ov_efe_loaded_vs, g_loaded_vs, 4,

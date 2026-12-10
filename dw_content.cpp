@@ -27,6 +27,7 @@
 #include "content/content_assets.h"
 #include "content/content_chart.h"
 #include "content/content_finisher.h"
+#include "content/content_move_lend.h"
 #include "content/content_flags.h"
 #include "content/content_icons.h"
 #include "content/content_items.h"
@@ -1116,6 +1117,7 @@ void content_heap_entry(struct CPUState*, uint32_t) {
     psx_mod_counter_add("content.hook.heap", 1);  /* verify_content.py boot_state: the re-boot reached it */
     g_wait_heap = false;
     ensure_filled(true);
+    content_move_restore();  /* a re-boot whose arena kept a mid-fight lend: its rows back (content_move_lend.h) */
 }
 
 /* ---- the slot sweep and the `content slot` debug command ---------------------------------------------------------
@@ -1505,10 +1507,13 @@ void content_savestate() {
     plan_log("this savestate was made with other content packs (hash " + hex(h, 8) + ", this session " +
              hex(g_hash, 8) + "): its species rows are replaced with this session's; content it names that these "
              "packs lack is not restored");
-    try {
-        fill();
-    } catch (...) {
-    }
+    /* a mid-fight lend plays on with the state's records, names and alias tables; its exit restores them */
+    content_move_across_fill([] {
+        try {
+            fill();
+        } catch (...) {
+        }
+    });
     /* the other set's egg pick, box and starter choice name its list: dropped, the baby table back to stock */
     content_egg_reset();
     for (uint32_t i = 0; i < CONTENT_STRIDE_STARTER_STATE; ++i) psx_mod_write_byte(A + CONTENT_OFF_STARTER_STATE + i, 0);

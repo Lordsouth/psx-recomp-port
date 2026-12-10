@@ -5451,6 +5451,17 @@ class Moves(unittest.TestCase):
         code, out, err = run(CHECK_TEST, "efe-bounds")
         self.assertEqual((code, out), (0, ["1 0 1 0 0 0 0 0"]), err)
 
+    def test_move_pick(self):
+        """content_move_pick (content_move_lend.h): the fight lend's pool (0x00-0x39 less 0x15, 0x1E, 0x22, 0x29,
+        0x2A, 0x2D, 0x2C, 0x30, 0x37, 0x39) less the equipped techniques, lowest first. content_check_test move-pick
+        <hex ids, comma-separated, or -> <n> prints the count found, then the numbers in hex."""
+        pool = [m for m in range(0x3A) if m not in (0x15, 0x1E, 0x22, 0x29, 0x2A, 0x2D, 0x2C, 0x30, 0x37, 0x39)]
+        all_but_two = ",".join("%x" % m for m in pool[:-2])
+        for equipped, n, want in (("-", "3", "3 0 1 2"),
+                                  (",".join("%x" % m for m in range(0x15)), "3", "3 16 17 18"),
+                                  (all_but_two, "3", "2 %x %x" % tuple(pool[-2:]))):
+            self.assertEqual(run(CHECK_TEST, "move-pick", equipped, n)[:2], (0, [want]), (equipped, n))
+
     def test_efe_types_parser(self):
         with tempfile.TemporaryDirectory() as tmp:
             for lists, want in (([[3, 7], [5]], "3 5 7"), ([[200]], ""), ([], "")):

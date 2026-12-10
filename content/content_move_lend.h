@@ -1,0 +1,57 @@
+/* A pack move in a fight: the lend, the restore and the effect (docs/superpowers/specs/2026-12-09-moves-from-files-design.md
+ * section 2; content_moves.h for the move, dw_moves.h for the at-rest equips).
+ *
+ * THE LEND (content_finisher.cpp's lend_fighters calls it at each *_initializeEFEEngine, after the finisher lend; a
+ * tournament round also lends at STD_runMatch, whose intro starts the partner's first equipped move before that). The
+ * partner (fighter 0, when it is the partner entity: field battles and tournaments; versus fighters are card
+ * registrations, whose pack moves Phase A leaves empty) has its MOVE_EQUIP slots' pack moves lent:
+ *   1. every fighter's equipped animation naming an empty slot of its row is cleared (the evolution guard: evl.c can
+ *      leave moves[0] at the first 0xFF slot, the one the lend fills);
+ *   2. L = content_move_pick over the fighters' equipped techniques; slot k = the move's own slot when the species'
+ *      `moves` names it by key, else the row's lowest 0xFF slot, else the last slot no fighter of the species has
+ *      equipped (borrowed, its byte kept in the record);
+ *   3. MOVE_DATA[L] = its row, MOVE_NAMES[L] = its MOVE_LEND_NAMES row, the arena row's slot k = L;
+ *   4. a move found by the learner rule's second branch plays its `animation` move's animation: the fighter's animPtr
+ *      table is copied into a MOVE_ALIAS row (one per species, entries 0..0x3D, offsets rebased, zero kept) with entry
+ *      0x2E + k = the entry of `animation`'s slot, and Entity.animPtr (+8) points at the copy;
+ *   5. stats.base.moves[slot] = 0x2E + k;
+ *   6. the record (MOVE_LEND row 1 + n): {L, species, k, the borrowed byte or 0xFF, u16 move index, fighter, equip
+ *      slot, u32 the entity's own animPtr, u32 the entity}; row 0 byte 0 = the count.
+ * A move that gets no number or slot, or whose animation is not in the live row, fights empty: ERROR in the log and
+ * content.move.lend_failed. Every choice reads guest state only, so peers and replayed savestates agree.
+ *
+ * THE RESTORE (before the finisher restore at every fight end, at every lend, and at initializeHeap: a re-boot whose arena
+ * kept a mid-fight lend): from the records and the disc's rows only, never the registry's moves, so a session without
+ * the pack heals a state that has them. Each record's row slot gets its byte back, MOVE_DATA[L] and MOVE_NAMES[L] the
+ * disc's, the entity's slot 0xFF (only while it still holds 0x2E + k) and its animPtr its own (only while it points into
+ * MOVE_ALIAS); then the records are cleared.
+ *
+ * THE EFFECT (*_handleEFEFileLoaded): for 0x100 + L of a record, the move's effect: the stock effect's 10 sectors of
+ * ETCHI\EFEDAT.EFE, or its file (content_finisher_effect_bytes' checks), zero-padded to 20,480 B, +0x30 = efe_id.
+ * Emulation thread only. */
+#pragma once
+#include <cstdint>
+
+/* The lend pool (0x00-0x39 less the buffs 0x15 0x1E 0x22 0x29 0x2A, Counter 0x2D and the paired ids 0x2C 0x30 0x37
+ * 0x39) less every technique marked in equipped, lowest first: up to n numbers into out. Returns how many it found. */
+inline int content_move_pick(const bool equipped[0x3A], int n, uint8_t out[16]) {
+    int got = 0;
+    for (int m = 0; m < 0x3A && got < n && got < 16; ++m) {
+        const bool fixed = m == 0x15 || m == 0x1E || m == 0x22 || m == 0x29 || m == 0x2A || m == 0x2D || m == 0x2C ||
+                           m == 0x30 || m == 0x37 || m == 0x39;
+        if (!fixed && !equipped[m]) out[got++] = (uint8_t)m;
+    }
+    return got;
+}
+
+/* types, entities: the fight's fighters (count, fighter order; a type -1 or entity 0 is no fighter). Restores first.
+ * count 0 only restores (versus). */
+void content_move_lend(const int* types, const uint32_t* entities, int count);
+/* Every record put back, then cleared. Idempotent; writes nothing when no record is live. */
+void content_move_restore(void);
+/* For 0x100 + L of a live record: the move's effect written at buf. False (nothing written) for any other id. */
+bool content_move_effect(int efe_id, uint32_t buf);
+/* A savestate from other packs is refilled (dw_content.cpp content_savestate): fill() runs with the lend's records, names
+ * and alias tables kept across it and the refilled rows lent again, so the fight plays on as saved and its exit
+ * restores (the records keep the refilled bytes to put back). */
+void content_move_across_fill(void (*fill)(void));

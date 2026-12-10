@@ -3246,18 +3246,19 @@ def equip_moves(g, s, fin_anim=None):
     g.d.write_bytes(bytes([34, 33, 33, 0] + s + [0xFF if fin_anim is None else fin_anim]), PARTNER_STATS + 8)
 
 
-def land_moves(r, v, anims, fin_anim=None, timeout=360):
+def land_moves(r, v, anims, fin_anim=None, timeout=360, equip=True):
     """In a battle with value v as the partner: its move animations anims, three equipped at a time (fin_anim in the
     finisher slot, pressed with square whenever its meter is full), until each has played. The enemies' HP is held up
     meanwhile; a damage event is an enemy's HP falling below what the tool last wrote, credited to the partner's last
     move animation. Once every move has played the enemies are let fall, and events are still counted until the battle
     state has left the fight, so a hit that lands after its animation (the finisher's) is not lost. Returns (casts by
-    animation, damage events by animation)."""
+    animation, damage events by animation). equip False: the slots are left as they are (a fight lend set them)."""
     g, f = r.g, r.f
     h16 = lambda at: struct.unpack("<h", g.d.read(at, 2))[0]
     moves = anims + ([fin_anim] if fin_anim is not None else [])
-    sets = [(anims * 2)[k:k + 3] for k in range(0, len(anims), 3)]   # three at a time, every move once
-    equip_moves(g, sets[0], fin_anim)
+    sets = [(anims * 2)[k:k + 3] for k in range(0, len(anims), 3)] if equip else [anims]   # three at a time
+    if equip:
+        equip_moves(g, sets[0], fin_anim)
     enemies = f.enemies()
     seen, last, phase = {}, None, 0
     written, hits, playing = {}, {}, None   # the HP last written per enemy; damage events by animation

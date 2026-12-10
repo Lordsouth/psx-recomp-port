@@ -29,6 +29,10 @@ quad must then be the stock one (as with no mods) (sheet type/64; for 112 and up
 --tester the partner is a content-system slot (180) and its quad must be its model lender's, Agumon's (3), drawn by
 the stock read: dw.content's bracket override runs the portrait with the lender in PARTICIPANT_TYPES (docs/INTERNALS.md
 3.6). Screenshots are artifacts only. Writes build-debug/mods/state.toml.
+
+A caller (verify_moves.py cup) may give `a.hooks`: packs (folder name -> source) installed for the run, ready(g, f, check)
+once in the lobby, match(g, f, check, matches) every poll of a match (True holds it: no win poke yet) and after(g, f,
+check) once the cup is over; the Grade C loss is skipped.
 """
 import argparse
 import json
@@ -112,12 +116,14 @@ def main():
 
 def _run(a):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    hooks = getattr(a, "hooks", None)
     species = a.roster or a.partner
     mode = ("roster%d" % a.roster if a.roster else "partner%d" % a.partner if a.partner else
             "tester" if a.tester else "stock") + \
         ("_revert" if a.revert_fix else "") + ("_wide" if a.wide else "") + \
         ("_s60" if a.smooth60 else "") + ("_state" if a.savestate else "") + \
-        ("_cup%d" % a.cup if a.cup else "") + ("_refuse" if a.refuse else "") + ("_desk" if a.desk_state else "")
+        ("_cup%d" % a.cup if a.cup else "") + ("_refuse" if a.refuse else "") + ("_desk" if a.desk_state else "") + \
+        ("_" + hooks.name if hooks else "")
     out = a.out or os.path.join(a.build, "cups_" + mode)
     cards = os.path.join(out, "cards")
     shutil.rmtree(out, ignore_errors=True)
@@ -130,6 +136,11 @@ def _run(a):
         if os.path.isdir(packs) and os.listdir(packs):
             raise SystemExit("--tester needs an empty packs folder: %s" % packs)
         shutil.copytree(os.path.join(root, "packs", "dw.test"), os.path.join(packs, "dw.test"))
+    if hooks:                                        # the caller's packs, removed again at the end
+        if os.path.isdir(packs) and os.listdir(packs):
+            raise SystemExit("a.hooks needs an empty packs folder: %s" % packs)
+        for name, src in hooks.packs.items():
+            shutil.copytree(src, os.path.join(packs, name))
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
         fh.write(OFF + (ROSTER if a.roster else "") + (WIDE if a.wide else "")
                  + (SMOOTH if a.smooth60 else ""))
@@ -312,7 +323,7 @@ def _run(a):
         best, reverted, k, saved, loaded = [], False, 0, False, False
         dumps = 0
         t0 = time.time()
-        while time.time() - t0 < 300:
+        while time.time() - t0 < 300 + (200 if hooks else 0):     # a caller may hold a match
             s = f.gstate()
             seen.add(s)
             parts = list(rd(PARTICIPANTS, 8))
@@ -357,7 +368,9 @@ def _run(a):
                 if last_s != 4:                     # a match is a stretch of GAME_STATE 4
                     matches += 1
                     shot("%s_match%d" % (tag, matches))
-                if win:
+                if hooks and hooks.match(g, f, check, matches):
+                    pass                            # the caller holds this match
+                elif win:
                     if 0x80000000 <= opp < 0x80200000 and struct.unpack("<h", rd(opp + 0x4C, 2))[0] > 1:
                         g.d.write_bytes(struct.pack("<h", 1), opp + 0x4C)
                     g.set("current_hp", max(g.hp, 1))
@@ -408,6 +421,8 @@ def _run(a):
             check("the Expanded Roster's rows" in text, "the roster runs")
         g.warp(LOBBY)
         check(f.screen() == LOBBY, "warped to the Arena Lobby (%d)" % LOBBY)
+        if hooks:
+            hooks.ready(g, f, check)
         if a.tester:
             from verify_evoguide import named
             named(g, "mod_cmd", name="content", args="slot bind dw.test:digimon/tester")
@@ -470,12 +485,14 @@ def _run(a):
         print("hour after the cup: %s" % (i16s(HOUR, 2),), flush=True)
         shot("win_after")
         judge_bracket(rec, g.partner_type)
+        if hooks:
+            hooks.after(g, f, check)
         if a.tester:
             c = {x["name"]: x["count"] for x in g.d.cmd("mod_counters")["counters"]}
             n = {k: v for k, v in c.items() if k.startswith("content.serve.bracket.")}
             check(sum(n.values()) >= 1, "dw.content's bracket override drew the tester's portrait (%s)" % n)
             check(c.get("content.slot.unbound_ref", 0) == 0, "no reference named an unbound value")
-        if not (species or a.wide or a.smooth60):        # a loss, on the plain stock run only
+        if not (species or a.wide or a.smooth60 or hooks):        # a loss, on the plain stock run only
             how = register(CUP + 1, 1)
             check(trig(37) and pstat(3) == CUP + 1, "registered for Grade C by %s" % how)
             mid = i16s(COUNTERS, 3)
@@ -532,6 +549,9 @@ def _run(a):
         g.shutdown()
         if a.tester:
             shutil.rmtree(packs, ignore_errors=True)
+        if hooks:                                    # the packs folder itself stays
+            for name in hooks.packs:
+                shutil.rmtree(os.path.join(packs, name), ignore_errors=True)
         print("RESULT cups %s: %s" % (mode, "FAIL %s" % fails if fails else "PASS"), flush=True)
     return 1 if fails else 0
 

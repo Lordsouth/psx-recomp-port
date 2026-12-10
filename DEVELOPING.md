@@ -106,6 +106,7 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file content/content_text.cpp --project-file content/content_text.h \
   --project-file content/content_check.cpp --project-file content/content_disc.cpp \
   --project-file content/content_finisher.cpp --project-file content/content_finisher.h \
+  --project-file content/content_move_lend.cpp --project-file content/content_move_lend.h \
   --project-file content/content_voice.cpp --project-file content/content_voice.h \
   --project-file content/content_starter.cpp --project-file content/content_starter.h \
   --project-file content/content_egg.cpp --project-file content/content_egg.h \

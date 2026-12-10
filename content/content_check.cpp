@@ -55,6 +55,7 @@
 #include "content_effects.h"
 #include "content_icons.h"
 #include "content_mapscript.h"
+#include "content_move_lend.h"
 #include "content_moves.h"
 #include "content_services.h"
 #include "content_record.h"
@@ -530,6 +531,22 @@ int main(int argc, char** argv) {
         std::string line;
         for (const auto& [m, t] : q) line += std::string(line.empty() ? "" : " ") + (content_stock_effect_lists(st, m, t) ? "1" : "0");
         return std::printf("%s %d\n", line.c_str(), content_stock_effect_lists(none, 0, 3) ? 1 : 0), 0;
+    }
+    if (argc == 4 && std::string(argv[1]) == "move-pick") {  /* <hex ids,... or -> <n>: the count, then the ids */
+        bool eq[0x3A] = {};
+        for (const char* p = argv[2]; *p && *p != '-';) {
+            char* end;
+            const long m = std::strtol(p, &end, 16);
+            if (end == p) break;
+            if (m >= 0 && m < 0x3A) eq[m] = true;
+            p = *end == ',' ? end + 1 : end;
+        }
+        uint8_t out[16];
+        const int got = content_move_pick(eq, std::atoi(argv[3]), out);
+        std::string line = std::to_string(got);
+        char h[8];
+        for (int i = 0; i < got; ++i) std::snprintf(h, sizeof h, " %x", out[i]), line += h;
+        return std::printf("%s\n", line.c_str()), 0;
     }
     if (argc >= 3 && std::string(argv[1]) == "chart-layout") {
         ChartInputs in{false, nullptr, nullptr};
