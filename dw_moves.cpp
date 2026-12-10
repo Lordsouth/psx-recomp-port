@@ -107,7 +107,9 @@ constexpr int LABEL_U = 192, LABEL_V = 176, LABEL_W = 48, LABEL_H = 8;  /* its t
 constexpr uint32_t A = CONTENT_ARENA_BASE;
 constexpr uint32_t DDATA = A + CONTENT_OFF_DIGIMON_DATA, EXTRA = A + CONTENT_OFF_LEARNED_EXTRA;
 constexpr uint32_t ST_PAGE = A + CONTENT_OFF_MOVE_STATE, ST_ROW = ST_PAGE + 2;  /* u16 page, i16 the row left */
-constexpr uint32_t EQUIP = A + CONTENT_OFF_MOVE_EQUIP;  /* three {u16 move index, 0 none; u8 species; u8 pad} */
+constexpr uint32_t EQUIP = A + CONTENT_OFF_MOVE_EQUIP;  /* three {u16 move index, 0 none; u8 species; u8 pad}; bytes
+                                                         * 12-15 are content_saves.cpp's (KEPT_EQUIP: the last load's
+                                                         * kept lines and fill), never written here */
 constexpr uint32_t LEND = A + CONTENT_OFF_MOVE_LEND;    /* row 0 {u8 count}; rows 1-16 {.., fighter +6, equip slot +7} */
 constexpr uint32_t EXTRA_BITS = CONTENT_ROWS_LEARNED_EXTRA * 8;
 static_assert(EXTRA_BITS >= (uint32_t)CONTENT_LAUNCH_MAX_PACKS * CONTENT_PACK_MAX_FOLDERS,

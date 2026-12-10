@@ -75,7 +75,9 @@ LOW = [
     #                                   0xFF, u16 move index, u8 fighter, u8 equip slot, u32 the fighter entity's
     #                                   original animPtr, u32 the fighter entity}
     ("MOVE_LEND_NAMES", 20, 16),      # the lent moves' names, as drawString reads them
-    ("MOVE_EQUIP", 16, 1),            # three {u16 move index, 0 none; u8 species; u8 pad} for equip slots 0-2
+    ("MOVE_EQUIP", 16, 1),            # three {u16 move index, 0 none; u8 species; u8 pad} for equip slots 0-2 (dw_moves),
+    #                                   then the last load's kept lines (content_saves.cpp KEPT_EQUIP): u8 species,
+    #                                   u8 kept slot bits, u8 1 + the fill's slot (0 none), u8 the fill's byte
     ("MOVE_ALIAS", 0x3E * 4, 4),      # one animation table copy per species, entries 0..0x3D: u32 offsets from the
     #                                   table's base, as startAnimation reads them (src/main/anim.c:212-218)
 ]
