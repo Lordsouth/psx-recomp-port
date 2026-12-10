@@ -125,13 +125,13 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
                     "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
                     "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\n"
                     "format = ";
-    /* The oldest format that holds what is there, so older ports read it: 7 with flags, 6 with a map line, 5 with
-     * items, 4 with learned moves, 3 with raised. */
+    /* The oldest format that holds what is there, so older ports read it: 8 with equipped pack moves, 7 with flags,
+     * 6 with a map line, 5 with items, 4 with learned moves, 3 with raised. */
     const auto any = [&](std::vector<std::string> RecordEntry::*f) {
         return std::any_of(entries.begin(), entries.end(), [&](const RecordEntry& e) { return !(e.*f).empty(); });
     };
     const bool maps = std::any_of(entries.begin(), entries.end(), [](const RecordEntry& e) { return !e.map.empty(); });
-    t += std::to_string(any(&RecordEntry::flags) ? 7 : maps ? 6 : any(&RecordEntry::items) ? 5
+    t += std::to_string(any(&RecordEntry::moves_equipped) ? 8 : any(&RecordEntry::flags) ? 7 : maps ? 6 : any(&RecordEntry::items) ? 5
                         : any(&RecordEntry::moves_learned) ? 4 : any(&RecordEntry::raised) ? 3 : 2) + "\n";
     for (const RecordEntry& e : entries) {
         t += "\n[[save]]\nslot = " + std::to_string(e.slot) + "\nchecksum = " + std::to_string(e.checksum) +
@@ -151,6 +151,7 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
         if (!e.items.empty()) t += list_text("items", e.items);
         if (!e.flags.empty()) t += list_text("flags", e.flags);
         if (!e.map.empty()) t += "map = " + quote(e.map) + "\n";
+        if (!e.moves_equipped.empty()) t += list_text("moves_equipped", e.moves_equipped);
     }
     return t;
 }
@@ -162,7 +163,7 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
         std::vector<RecordEntry> got;
         const Table& t = root.as_table();
         const long long format = whole(need(t, "format"), "format", 1, 1 << 20);
-        if (format < 2 || format > CONTENT_RECORD_FORMAT)  /* 2: before raised; 3: moves_learned; 4: items; 5: map; 6: flags */
+        if (format < 2 || format > CONTENT_RECORD_FORMAT)  /* 2: before raised; 3: moves_learned; 4: items; 5: map; 6: flags; 7: moves_equipped */
             throw std::runtime_error("format " + std::to_string(format) + ", not 2 to " +
                                      std::to_string(CONTENT_RECORD_FORMAT));
         const auto saves = t.find("save");
@@ -222,6 +223,19 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
                         x > 32767 || z < -32768 || z > 32767 || facing < 0 || facing > 4095)
                         throw std::runtime_error("map '" + e.map.substr(0, 80) + "' is not a map key, an arrival or -, "
                                                  "x, z and a facing");
+                }
+                e.moves_equipped = strings(m, "moves_equipped");
+                if (e.moves_equipped.size() > 3) throw std::runtime_error("moves_equipped holds more than 3 lines");
+                bool taken[3] = {};
+                for (const std::string& r : e.moves_equipped) {  /* "<slot 0-2> <pack> <name>", one line a slot */
+                    std::istringstream rs(r);
+                    int slot = -1;
+                    std::string pack, name, extra;
+                    if (!(rs >> slot >> pack >> name) || (rs >> extra) || slot < 0 || slot > 2 || taken[slot] ||
+                        !content_pack_id_valid(pack) || name.size() > CONTENT_NAME_MAX || !content_name_valid(name))
+                        throw std::runtime_error("moves_equipped '" + r.substr(0, 80) + "' is not a free slot 0-2, a "
+                                                 "pack and a move name");
+                    taken[slot] = true;
                 }
                 e.partner = place(m, "partner");
                 e.pstat4 = place(m, "pstat4");

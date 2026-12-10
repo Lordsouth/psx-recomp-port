@@ -86,6 +86,20 @@ Breath's numbers and EFEDAT bytes). Nothing derived from the disc is committed.
     py -3.12 tools/verify_moves.py --mode fight_stock --build <abs build-debug> --seed <cards> --port 11100
     (fight_pack 11110, same_species 11120, full_row 11130, full_kit 11140, exits 11150, cup 11160,
      savestate_nopack 11170, bad_effect 11180)
+
+Saves (Part 9 Phase A Task 5, content_saves.cpp; the record's moves_equipped, format 8). Each mode makes its own save:
+packs/dw.test, Agumon with frost_spit equipped in slot 1 (stock moves in 0 and 2), Save Anywhere; the card's slot 1 is
+0xFF, the entry has moves_equipped = ["1 dw.test frost_spit"] and moves_learned names it.
+- `save_equipped`: relaunched and Continued, frost_spit is equipped again and is lent and casts in a fight.
+- `stock_load`: the card on the stock game (dw.core off, no packs): it loads, slot 1 empty, slots 0 and 2 cast.
+- `pack_only`: frost_spit and kit_a in slots 0 and 1, slot 2 empty: the card's slot 0 holds Agumon's first learned
+  regular stock move (Ruling M9); with the pack both come back; with no packs slot 0 is that move and a Grade D cup
+  plays with no input.
+- `missing_pack`: no packs, Continue is not refused and slot 1 is empty; saved again the line is carried; the pack
+  back, frost_spit is equipped again.
+
+    py -3.12 tools/verify_moves.py --mode save_equipped --build <abs build-debug> --seed <cards> --port 11200
+    (stock_load 11210, pack_only 11220, missing_pack 11230)
 """
 import argparse
 import os
@@ -608,15 +622,15 @@ PANEL_NUMBERS = (222, 146, 305, 211)               # TECH DATA's numbers box, th
 EVO_GREYMON = "dw.test:item/evo_greymon"
 
 
-def pack_run(a, name, items=(), pack=None):
+def pack_run(a, name, items=(), pack=None, state=""):
     """packs/dw.test (or `pack`, a folder installed as dw.test) installed, the field entered, the partner Agumon (a
-    frost_spit learner), the bag holding `items` [(key, count)] from slot 0."""
+    frost_spit learner), the bag holding `items` [(key, count)] from slot 0. state: the mods/state.toml body."""
     from verify_content import AGUMON, TEST_PACK, install_packs, setup
     from verify_items import give
     cleanup = install_packs(a, {"dw.test": pack or TEST_PACK})
     r = None
     try:
-        r = MovesRun(a, name, "")
+        r = MovesRun(a, name, state)
         r.cleanup = cleanup
         if not r.check(r.wait_filled(), "dw.content filled the arena"):
             raise RuntimeError("no arena")
@@ -1569,6 +1583,231 @@ def bad_effect(a):
     return pack_finish(r, "moves bad_effect")
 
 
+# ---- saves (Part 9 Phase A Task 5) ----------------------------------------------------------------------------------
+P_MOVES, P_LEARNED = 0x27C, 0x1BC                 # a save payload's partner moves[4], learned moves (GAME.md 9.1)
+KIT_A = "dw.test:move/kit_a"
+
+
+def need(r, cond, msg):
+    """check, and stop the mode at the first failure (each later step needs this one)."""
+    if not r.check(cond, msg):
+        raise RuntimeError("stopped at: " + msg)
+
+
+def lines(e):
+    return e.get("moves_equipped", [])
+
+
+def learned_keys(e):
+    return {"%s:move/%s" % (x.split()[0], n) for x in e.get("moves_learned", []) for n in x.split()[1:]}
+
+
+def saved_frost(a, name):
+    """packs/dw.test, Agumon with frost_spit equipped in slot 1 (stock 0x2F and 0x30 in slots 0 and 2), Save Anywhere.
+    -> (run, slot 0 payload, the record's newest entry, frost_spit's index)."""
+    from verify_content import save_anywhere as save
+    r = pack_run(a, name, state=SAVE_ANYWHERE)
+    idx = equip_pack(r, {0: 0x2F, 1: FROST, 2: 0x30})
+    need(r, idx.get(1), "frost_spit taught and equipped in slot 1")
+    s0, _rec = save(r)
+    return r, s0, newest_entry(r.cards), idx[1]
+
+
+def frost_saved_ok(r, s0, e):
+    need(r, s0[P_MOVES:P_MOVES + 3] == bytes([0x2F, 0xFF, 0x30]),
+         "the card's slots: 0x2F, 0xFF (frost_spit at rest), 0x30 (%s)" % s0[P_MOVES:P_MOVES + 3].hex())
+    need(r, e.get("checksum") == struct.unpack_from("<I", s0, 0x4FC)[0] and lines(e) == ["1 dw.test frost_spit"],
+         "the record's entry: moves_equipped = [\"1 dw.test frost_spit\"] (%s)" % lines(e))
+    need(r, FROST in learned_keys(e), "its moves_learned names frost_spit (%s)" % e.get("moves_learned"))
+
+
+def save_equipped(a):
+    """`save_equipped`: frost_spit equipped in slot 1, Save Anywhere: the card's slot 1 is 0xFF, the record has
+    moves_equipped = ["1 dw.test frost_spit"] and moves_learned names it. Relaunched and Continued: equipped again (slot
+    1's byte 0xFF, MOVE_EQUIP live), and in a fight it is lent and casts with damage events."""
+    from verify_content import TEST_PACK, repack
+    a.roster = False
+    r, s0, e, i = saved_frost(a, "moves_save_equipped")
+    try:
+        frost_saved_ok(r, s0, e)
+        r = repack(r, a, "moves_save_equipped_continue", SAVE_ANYWHERE, {"dw.test": TEST_PACK}, 1)
+        need(r, r.wait_filled(), "the relaunch filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, g.partner_type == 3 and g.d.read(BASE_MOVES, 3) == bytes([0x2F, 0xFF, 0x30]) and
+             equipped(r) == [0, i, 0], "Continued: Agumon with frost_spit equipped in slot 1 again (%d, %s, %s)"
+             % (g.partner_type, g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
+        g.d.write_bytes(bytes([3]), PARTNER + 0x7C)
+        g.d.write_bytes(struct.pack("<4h", 400, 400, 400, 500), 0x801557E0)
+        g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), 0x801557F0)
+        rest = snapshot(g)
+        need(r, r.battle(), "a battle starts")
+        recs = {rec[6]: rec for rec in records(g)}
+        need(r, 1 in recs and recs[1][4] == i, "slot 1's frost_spit is lent for the fight (%s)" % recs)
+        cast_and_hit(r, "frost_spit after the load", rest["t"], [0x2E + recs[1][2]])
+        win_out(r, "won")
+        at_rest(r, "after the fight", rest, {1: i})
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves save_equipped")
+
+
+def stock_load(a):
+    """`stock_load`: save_equipped's card on the stock game (dw.core off, no packs: verify_content.py
+    stock_reads_card's switch): it loads, slot 1 is empty, and in a fight the partner casts slots 0 and 2 with damage
+    events."""
+    from verify_content import PKG, land_moves, repack
+    a.roster = False
+    r, s0, e, i = saved_frost(a, "moves_stock_load")
+    try:
+        frost_saved_ok(r, s0, e)
+        r = repack(r, a, "moves_stock_load_core_off", PKG("dw.core", "core", on=False), {}, 1)
+        r.f.enter()
+        g = r.g
+        lui = struct.unpack("<I", g.d.read(0x800A9150, 4))[0]
+        need(r, lui == 0x3C028013, "dw.core is off: 0x800A9150 reads the stock lui (%08X)" % lui)
+        need(r, g.partner_type == 3 and g.d.read(BASE_MOVES, 3) == bytes([0x2F, 0xFF, 0x30]),
+             "the stock game loads the card: Agumon, slot 1 empty (%d, %s)" % (g.partner_type,
+                                                                            g.d.read(BASE_MOVES, 3).hex()))
+        g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), 0x801557F0)
+        need(r, r.battle(), "a battle starts")
+        seen, hits = land_moves(r, 3, [0x2F, 0x30], equip=False, timeout=240)
+        print("MEASURE stock: casts %s, damage events %s" % (seen, hits), flush=True)
+        r.check(all(seen.get(x) and hits.get(x) for x in (0x2F, 0x30)),
+                "the stock game fights with slots 0 and 2: both cast with damage events (%s, %s)" % (seen, hits))
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves stock_load")
+
+
+def card_fill(row, learned, power):
+    """Ruling M9 as content_saves.cpp makes it, written here independently: the animation of the row's first regular
+    stock move (0x00-0x39, with power) whose learned bit is set (0x30 is 0x2C's cell, 0x39 0x37's), or None."""
+    for k, m in enumerate(row):
+        b = {0x30: 0x2C, 0x39: 0x37}.get(m, m)
+        if m <= 0x39 and power(m) and learned[b // 8] >> (b % 8) & 1:
+            return 0x2E + k
+    return None
+
+
+class StockCup:
+    """verify_cups._run's hooks for a card with no packs: the partner as the card holds it (slot 0 the fill), the cup
+    played with no input."""
+
+    def __init__(self, name, fill):
+        self.name, self.packs, self.fill = name, {}, fill
+
+    def ready(self, g, f, check):
+        check(g.partner_type == 3 and g.d.read(BASE_MOVES, 3) == bytes([self.fill, 0xFF, 0xFF]),
+              "cup: Agumon as the card holds it, slot 0 the stock move %#x (%s)" % (self.fill,
+                                                                                g.d.read(BASE_MOVES, 3).hex()))
+
+    def match(self, g, f, check, matches):
+        return False
+
+    def after(self, g, f, check):
+        pass
+
+
+def pack_only(a):
+    """`pack_only`: frost_spit and kit_a (temp_pack) in slots 0 and 1, slot 2 empty, Agumon's row's regular moves all
+    unlearned but its second: saved, the card's slot 0 holds that move (Ruling M9), the live slots stay 0xFF. Loaded
+    with the pack: slots 0 and 1 are the pack moves. Loaded with no packs: slot 0 is that stock move; a Grade D cup
+    (verify_cups.py, the card's .mcd only) fights three matches, each round's intro starting with no input."""
+    import argparse as ap
+    import verify_cups
+    from verify_content import repack, save_anywhere as save
+    a.roster = False
+    tmp = os.path.join(a.build, "verify_content", "moves_pack_only_tmp")
+    pack = temp_pack(tmp)
+    r = pack_run(a, "moves_pack_only", pack=pack, state=SAVE_ANYWHERE)
+    rc = 1
+    try:
+        g = r.g
+        row = arena_row(g, 3)
+        power = lambda m: struct.unpack_from("<h", g.d.read(MOVE_DATA + 16 * m + 4, 2))[0] != 0
+        regular = [m for m in row if m <= 0x39 and power(m)]
+        need(r, len(regular) >= 2, "Agumon's row has two regular moves (%s)" % row.hex())
+        q = struct.unpack("<Q", g.d.read(LEARNED, 8))[0]
+        for m in regular:
+            q &= ~bit({0x30: 0x2C, 0x39: 0x37}.get(m, m))
+        q |= bit({0x30: 0x2C, 0x39: 0x37}.get(regular[1], regular[1]))
+        g.d.write_bytes(struct.pack("<Q", q), LEARNED)
+        idx = equip_pack(r, {0: FROST, 1: KIT_A})
+        need(r, idx.get(0) and idx.get(1), "frost_spit and kit_a taught and equipped in slots 0 and 1 (%s)" % idx)
+        s0, _rec = save(r)
+        fill = card_fill(row, s0[P_LEARNED:P_LEARNED + 8], power)
+        need(r, fill == 0x2E + list(row).index(regular[1]), "the fill is the row's second regular move (%s)" % fill)
+        need(r, s0[P_MOVES:P_MOVES + 3] == bytes([fill, 0xFF, 0xFF]),
+             "the card's slot 0 holds Agumon's first learned regular stock move %#x (%s)"
+             % (fill, s0[P_MOVES:P_MOVES + 3].hex()))
+        e = newest_entry(r.cards)
+        need(r, lines(e) == ["0 dw.test frost_spit", "1 dw.test kit_a"], "the record names both (%s)" % lines(e))
+        need(r, g.d.read(BASE_MOVES, 3) == b"\xff\xff\xff" and equipped(r) == [idx[0], idx[1], 0],
+             "the live slots are untouched by the card copy (%s, %s)" % (g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
+        r = repack(r, a, "moves_pack_only_with_pack", SAVE_ANYWHERE, {"dw.test": pack}, 1)
+        need(r, r.wait_filled(), "the relaunch filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, g.d.read(BASE_MOVES, 3) == b"\xff\xff\xff" and equipped(r) == [idx[0], idx[1], 0],
+             "loaded with the pack: slots 0 and 1 are the pack moves (%s, %s)" % (g.d.read(BASE_MOVES, 3).hex(),
+                                                                                  equipped(r)))
+        r = repack(r, a, "moves_pack_only_no_packs", SAVE_ANYWHERE, {}, 1)
+        need(r, r.wait_filled(), "the relaunch filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, g.d.read(BASE_MOVES, 3) == bytes([fill, 0xFF, 0xFF]) and equipped(r) == [0, 0, 0],
+             "loaded with no packs: slot 0 is the stock move %#x (%s, %s)" % (fill, g.d.read(BASE_MOVES, 3).hex(),
+                                                                             equipped(r)))
+        cards = r.cards
+        rc = 0
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    rc = pack_finish(r, "moves pack_only") or rc
+    if rc:
+        return rc
+    a.port += 1
+    ns = ap.Namespace(seed=cards, port=a.port, build=a.build, out=None, roster=None, partner=None, revert_fix=False,
+                      tester=False, wide=False, smooth60=False, savestate=False, cup=0, refuse=False, desk_state=False,
+                      script102=False, bin=None, hooks=StockCup("moves_packonly_stock", fill))
+    return verify_cups._run(ns)
+
+
+def missing_pack(a):
+    """`missing_pack`: save_equipped's save, then no packs: Continue is not refused, slot 1 is empty; saved again, the
+    entry still has the line; the pack back, Continue has frost_spit equipped in slot 1 again."""
+    from verify_content import TEST_PACK, repack, save_anywhere as save
+    a.roster = False
+    r, s0, e, i = saved_frost(a, "moves_missing_pack")
+    try:
+        frost_saved_ok(r, s0, e)
+        r = repack(r, a, "moves_missing_pack_none", SAVE_ANYWHERE, {}, 1)
+        need(r, r.wait_filled(), "the relaunch with no packs filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, g.partner_type == 3 and not r.counters().get("content.save.refused") and
+             g.d.read(BASE_MOVES, 3) == bytes([0x2F, 0xFF, 0x30]) and equipped(r) == [0, 0, 0],
+             "Continue is not refused: Agumon, slot 1 empty (%d, %s, %s)" % (g.partner_type,
+                                                                           g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
+        s1, _rec = save(r)
+        e = newest_entry(r.cards)
+        need(r, e.get("checksum") == struct.unpack_from("<I", s1, 0x4FC)[0] and lines(e) == ["1 dw.test frost_spit"],
+             "saved with no packs, the entry carries the line (%s)" % lines(e))
+        r = repack(r, a, "moves_missing_pack_back", SAVE_ANYWHERE, {"dw.test": TEST_PACK}, 1)
+        need(r, r.wait_filled(), "the relaunch with the pack back filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, g.d.read(BASE_MOVES, 3) == bytes([0x2F, 0xFF, 0x30]) and equipped(r) == [0, i, 0],
+             "the pack back: frost_spit equipped in slot 1 again (%s, %s)" % (g.d.read(BASE_MOVES, 3).hex(),
+                                                                            equipped(r)))
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves missing_pack")
+
+
+SAVE_MODES = {"save_equipped": save_equipped, "stock_load": stock_load, "pack_only": pack_only,
+              "missing_pack": missing_pack}
+
 FIGHT_MODES = {"fight_stock": fight_stock, "fight_pack": fight_pack, "same_species": same_species,
                "full_row": full_row, "full_kit": full_kit, "exits": exits, "cup": cup,
                "savestate_nopack": savestate_nopack, "bad_effect": bad_effect}
@@ -1585,7 +1824,7 @@ def relaunch(r, a, name, state_body):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", required=True, choices=("parity", "learned_round_trip", "pages", "equip", "evolve_clears")
-                    + tuple(FIGHT_MODES))
+                    + tuple(FIGHT_MODES) + tuple(SAVE_MODES))
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--base", help="parity (and equip's last stage, with --out): a baseline build whose move screen is "
                     "stock (build-p2-base)")
@@ -1614,6 +1853,8 @@ def main():
             return evolve_clears(a)
         if a.mode in FIGHT_MODES:
             return FIGHT_MODES[a.mode](a)
+        if a.mode in SAVE_MODES:
+            return SAVE_MODES[a.mode](a)
         return learned_round_trip(a)
     finally:
         open(state, "wb").write(keep)

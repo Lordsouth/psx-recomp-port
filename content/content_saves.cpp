@@ -3,6 +3,7 @@
 #include "content_flags.h"
 #include "content_items.h"
 #include "content_maps.h"
+#include "content_moves.h"
 #include "content_record.h"
 #include "content_slots.h"
 
@@ -12,6 +13,7 @@
 #include "mod_plugins.h"
 
 #include "dw_content_layout.inc"
+#include "../dw_moves.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -37,7 +39,8 @@ static_assert(CONTENT_VAR_ROWS <= CONTENT_TOML_ITEMS, "an entry's vars list hold
 
 /* SAVE_FILE (docs/GAME.md 9.1): saves[0] and saves[1], 0xF00 each; payload offsets. */
 constexpr uint32_t S0 = 0x80131B2Cu, S1 = S0 + 0xF00u;
-constexpr uint32_t P_TYPE = 0x1B8u, P_MOVES = 0x27Cu, P_PSTAT4 = 0x3EDu, P_PSTAT5 = 0x3EEu, P_CHECKSUM = 0x4FCu;
+constexpr uint32_t P_TYPE = 0x1B8u, P_LEARNED = 0x1BCu, P_MOVES = 0x27Cu, P_PSTAT4 = 0x3EDu, P_PSTAT5 = 0x3EEu,
+                   P_CHECKSUM = 0x4FCu;
 constexpr uint32_t P_REGS = 0x500u, R_ID = 0x1Cu, R_SIZE = 0x40u, N_REGS = 40u;
 /* Return addresses (docs/GAME.md 9.2): createSavegameChecksum's save calls, MemCardSync after each save's write, and
  * Continue's two compares (menu 0x19, main_menu.c:3757-3776: copy 0, then copy 1). */
@@ -408,6 +411,48 @@ std::string missing(const Entry& e, const std::string& key, std::string* toast =
     return why;
 }
 
+/* ---- equipped pack moves (Part 9 spec section 4; dw_moves.h) ------------------------------------------------ */
+constexpr uint32_t MOVE_DATA = 0x8012623Cu;            /* 16 B a technique; +4 its power (i16) */
+constexpr uint32_t EQUIP = A + CONTENT_OFF_MOVE_EQUIP;  /* dw_moves.cpp's MOVE_EQUIP: three {u16 move index, u8 species,
+                                                         * u8 pad} */
+
+/* A record line, "<slot 0-2> <pack> <name>", and its move key "<pack>:move/<name>". */
+std::string equip_line(int slot, const std::string& key) {
+    return std::to_string(slot) + " " + key_pack(key) + " " + key.substr(key.find('/') + 1);
+}
+std::string line_key(const std::string& line, int* slot) {
+    std::istringstream in(line);
+    std::string pack, name;
+    in >> *slot >> pack >> name;
+    return pack + ":move/" + name;
+}
+
+/* The list index of the pack move key names in this session (dw_moves.h), or 0. */
+uint32_t pack_move(const std::string& key) {
+    for (uint32_t i = DW_MOVE_FIRST_EXTRA; i < dw_move_count(); ++i)
+        if (const ContentMove* mv = dw_move_pack(i))
+            if (mv->key == key) return i;
+    return 0;
+}
+
+/* Ruling M9: a card copy (payload p) whose slots 0-2 are all 0xFF because pack moves fill them gets, in slot 0, the
+ * first move of its species' row that is a regular stock move (0x00-0x39) with power and learned (the cell 0x2C stands
+ * for 0x30 and 0x37 for 0x39, as equipMove maps them), so a load without the pack, or the stock game, can fight and a
+ * tournament intro does not wait on CONFIRM (docs/GAME.md 15.7). A load with the pack puts the record's move back. */
+void card_fill(uint32_t p) {
+    const uint32_t t = psx_mod_read_word(p + P_TYPE);
+    for (uint32_t s = 0; s < 3; ++s)
+        if (psx_mod_read_byte(p + P_MOVES + s) != 0xFF) return;
+    for (uint32_t k = 0; k < 16 && t < CONTENT_N_ROWS; ++k) {
+        const uint32_t m = dd_byte(t, 35 + k), b = m == 0x30 ? 0x2C : m == 0x39 ? 0x37 : m;
+        if (m <= 0x39 && psx_mod_read_half(MOVE_DATA + 16 * m + 4) &&
+            psx_mod_read_byte(p + P_LEARNED + b / 8) >> (b & 7) & 1) {
+            psx_mod_write_byte(p + P_MOVES, (uint8_t)(0x2E + k));
+            return;
+        }
+    }
+}
+
 /* ---- the save ------------------------------------------------------------------------------------------------- */
 struct Pending {
     bool on = false;
@@ -415,6 +460,7 @@ struct Pending {
     std::vector<Reg> regs;
     std::vector<std::string> items;  /* the card copy's pack stacks, stripped (content_items_strip) */
     std::string map;                 /* the record's map line: saved on a pack screen */
+    std::vector<std::string> moves_equipped;  /* the pack moves equipped at rest, the card's slots 0xFF */
 };
 Pending g_pending;
 
@@ -586,6 +632,9 @@ void content_save_remap(uint32_t ra) {
     std::vector<std::string> unbound;
     g_pending.items = content_items_strip(S0, &unbound);  /* the card never holds a pack item (docs/GAME.md 17.1) */
     for (const std::string& u : unbound) say("ERROR: " + u);
+    for (int s = 0; s < 3; ++s)  /* at rest their slot bytes are 0xFF (Ruling M8), on the card too */
+        if (const ContentMove* mv = dw_move_pack((uint32_t)dw_move_equipped(s)))
+            g_pending.moves_equipped.push_back(equip_line(s, mv->key));
     const uint32_t type = psx_mod_read_word(S0 + P_TYPE);
     uint32_t partner_s = 0;
     if (slot_value(type)) {
@@ -603,6 +652,7 @@ void content_save_remap(uint32_t ra) {
         (n == 4 ? g_pending.pstat4 : g_pending.pstat5) = take(v, s);
         psx_mod_write_byte(at, (uint8_t)s);
     }
+    if (!g_pending.moves_equipped.empty()) card_fill(S0);  /* the species the card holds, after its stand-in */
     /* Registrations: a slot value becomes its stand-in here and stays one in RAM. One the card already holds as a
      * stand-in keeps its key while the record's hash of it matches (it is the registration that was saved). */
     std::vector<Entry> old;
@@ -645,6 +695,7 @@ void content_save_record(uint32_t ra) {
     e.regs = g_pending.regs;
     e.items = g_pending.items;
     e.map = g_pending.map;
+    e.moves_equipped = g_pending.moves_equipped;
     g_pending = {};
     for (uint32_t i = 0; i < CONTENT_VAR_ROWS; ++i) {
         const uint8_t p = psx_mod_read_byte(var_row(i));
@@ -678,6 +729,18 @@ void content_save_record(uint32_t ra) {
         if (rec.ok) {
             carry(&raised, st.raised);
             carry(&learned, st.moves_learned);
+            /* equipped: a line whose move this session lacks is carried while its slot holds no live pack move, so it
+             * comes back equipped with the pack; a move this session has is live or was unequipped */
+            for (const std::string& l : st.moves_equipped) {
+                int slot = -1;
+                const std::string key = line_key(l, &slot);
+                const bool taken = std::any_of(e.moves_equipped.begin(), e.moves_equipped.end(), [&](const auto& x) {
+                    int s2 = -1;
+                    line_key(x, &s2);
+                    return s2 == slot;
+                });
+                if (!taken && !pack_move(key)) e.moves_equipped.push_back(l);
+            }
             /* flags: a pack not loaded is carried whole; a pack with maps refused, its names the table lacks (a loaded
              * pack's clear flag stays clear, a stale name stays gone) */
             const RecordFlags rc = read_flags(st.flags, {});
@@ -753,7 +816,8 @@ void content_save_record(uint32_t ra) {
     what += " " + std::to_string(e.vars.size()) + " variables; raised of " + std::to_string(e.raised.size()) +
             " packs; learned moves of " + std::to_string(e.moves_learned.size()) + " packs; flags of " +
             std::to_string(e.flags.size()) + " packs; " +
-            std::to_string(e.items.size()) + " items (" + std::to_string(carried.size()) + " carried)";
+            std::to_string(e.items.size()) + " items (" + std::to_string(carried.size()) + " carried); " +
+            std::to_string(e.moves_equipped.size()) + " equipped moves";
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)e.checksum);
     std::string why;
@@ -980,6 +1044,37 @@ void content_load_restore(uint32_t p) {
             say("WARNING: " + std::to_string(unset) + " learned moves of " + pack + " are not set: no such move in "
                 "this session; carried into the next save");
     }
+    /* Equipped pack moves (record format 8): each back in its slot at rest (the payload's byte 0xFF over the card's,
+     * Ruling M9's fill included; MOVE_EQUIP {index, the payload's species}) when this session has the move and the
+     * partner can learn it by the rule. A move this session lacks leaves the slot as the card holds it, and the next
+     * save carries its line (the stamp); one the partner cannot learn is dropped and stays learned. */
+    uint32_t equips = 0, equips_kept = 0, equips_dropped = 0;
+    const uint32_t ptype = psx_mod_read_word(p + P_TYPE);
+    for (const std::string& l : e->moves_equipped) {
+        int slot = -1;
+        const std::string key = line_key(l, &slot);
+        const uint32_t index = pack_move(key);
+        const ContentMove* mv = index ? dw_move_pack(index) : nullptr;
+        if (!mv) {
+            ++equips_kept;
+            say("WARNING: equipped move " + key + " (slot " + std::to_string(slot) + ") is not put back: " +
+                missing(*e, key) + "; carried into the next save");
+            continue;
+        }
+        uint8_t row[16];
+        for (uint32_t i = 0; i < 16; ++i) row[i] = ptype < CONTENT_N_ROWS ? dd_byte(ptype, 35 + i) : 0xFF;
+        const ContentEntry* pe = slot_value(ptype) ? content_slot_entry((uint8_t)ptype) : nullptr;
+        if (!content_move_learnable(*g_reg, g_reg->stock, *mv, (int)ptype, row, INT_MIN,
+                                    pe ? pe->key.c_str() : nullptr)) {
+            ++equips_dropped;
+            say("WARNING: equipped move " + key + " (slot " + std::to_string(slot) + ") is dropped: partner " +
+                std::to_string(ptype) + " cannot learn it; it stays learned");
+            continue;
+        }
+        psx_mod_write_byte(p + P_MOVES + (uint32_t)slot, 0xFF);
+        psx_mod_write_word(EQUIP + 4u * (uint32_t)slot, index | (ptype & 0xFFu) << 16);
+        ++equips;
+    }
     /* Items: each line back into the payload's bag before the game copies it (after find_save hashed it). A line that
      * cannot go in never blocks the load: it is kept, and the next save carries it (Kept). */
     uint32_t items = 0, in_part = 0;
@@ -1014,6 +1109,8 @@ void content_load_restore(uint32_t p) {
         (from_bak ? "; its entry from the record's backup" : "") + "):" + done + " " + std::to_string(n) +
         " variables; " + std::to_string(rf.set.size()) + " flags; " + std::to_string(raised) + " raised (" + std::to_string(kept) + " kept); " +
         std::to_string(learned) + " learned moves (" + std::to_string(learned_kept) + " kept); " +
+        std::to_string(equips) + " equipped moves (" + std::to_string(equips_kept) + " kept, " +
+        std::to_string(equips_dropped) + " dropped); " +
         std::to_string(items) + " items (" + std::to_string(in_part) + " in part; " +
         std::to_string(items_kept.size()) + " lines kept); " +
         std::to_string(e->regs.size()) + " registrations keep their stand-ins until Versus mode reads "
