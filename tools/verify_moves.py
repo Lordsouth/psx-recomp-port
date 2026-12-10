@@ -96,10 +96,15 @@ packs/dw.test, Agumon with frost_spit equipped in slot 1 (stock moves in 0 and 2
   regular stock move (Ruling M9); with the pack both come back; with no packs slot 0 is that move and a Grade D cup
   plays with no input.
 - `missing_pack`: no packs, Continue is not refused and slot 1 is empty; saved again the line is carried; the pack
-  back, frost_spit is equipped again.
+  back, frost_spit is equipped again. No packs again with a stock move equipped into slot 1: the line is no longer
+  carried, and with the pack back slot 1 keeps the stock move (Ruling M8).
+- `save_slot1`: frost_spit alone in slot 1: the card's slot 1 holds the fill (the lowest slot with a pack line); with
+  the pack FF, frost_spit, FF; with no packs FF, the fill, FF, and it fights.
+- `pack_dropped`: the tester with frost_spit alone, reloaded with frost_spit narrowed to Agumon's learners: the line is
+  dropped and slot 0 holds the fill against the tester's row (put() wrote the record's 0xFF over the card's).
 
     py -3.12 tools/verify_moves.py --mode save_equipped --build <abs build-debug> --seed <cards> --port 11200
-    (stock_load 11210, pack_only 11220, missing_pack 11230)
+    (stock_load 11210, pack_only 11220, missing_pack 11230, save_slot1 11240, pack_dropped 11250)
 """
 import argparse
 import os
@@ -1681,13 +1686,105 @@ def stock_load(a):
 
 
 def card_fill(row, learned, power):
-    """Ruling M9 as content_saves.cpp makes it, written here independently: the animation of the row's first regular
-    stock move (0x00-0x39, with power) whose learned bit is set (0x30 is 0x2C's cell, 0x39 0x37's), or None."""
-    for k, m in enumerate(row):
-        b = {0x30: 0x2C, 0x39: 0x37}.get(m, m)
-        if m <= 0x39 and power(m) and learned[b // 8] >> (b % 8) & 1:
-            return 0x2E + k
+    """Ruling M9 as content_saves.cpp makes it, written here independently: the animation of the row's first stock move
+    (0x00-0x39) with power whose learned bit is set (0x30 is 0x2C's cell, 0x39 0x37's: game_menu.c equipMove), else the
+    first learned one with none, else None."""
+    for need_power in (True, False):
+        for k, m in enumerate(row):
+            b = {0x30: 0x2C, 0x39: 0x37}.get(m, m)
+            if m <= 0x39 and (power(m) or not need_power) and learned[b // 8] >> (b % 8) & 1:
+                return 0x2E + k
     return None
+
+
+def power_of(g):
+    return lambda m: struct.unpack_from("<h", g.d.read(MOVE_DATA + 16 * m + 4, 2))[0] != 0
+
+
+def save_slot1(a):
+    """`save_slot1` (controller ruling, fix round 1): frost_spit alone in slot 1, slots 0 and 2 empty. Saved, the
+    card's slot 1 (the lowest slot holding a pack line) holds the fill; loaded with the pack: FF, frost_spit, FF;
+    loaded with no packs: FF, the fill, FF, and the fill casts with damage events in a fight."""
+    from verify_content import TEST_PACK, land_moves, repack, save_anywhere as save
+    a.roster = False
+    r = pack_run(a, "moves_save_slot1", state=SAVE_ANYWHERE)
+    try:
+        g = r.g
+        row = arena_row(g, 3)
+        idx = equip_pack(r, {1: FROST})
+        need(r, idx.get(1), "frost_spit alone in slot 1")
+        s0, _rec = save(r)
+        fill = card_fill(row, s0[P_LEARNED:P_LEARNED + 8], power_of(g))
+        need(r, fill is not None and s0[P_MOVES:P_MOVES + 3] == bytes([0xFF, fill, 0xFF]),
+             "the card's slot 1 holds the fill %s (%s)" % (fill, s0[P_MOVES:P_MOVES + 3].hex()))
+        e = newest_entry(r.cards)
+        need(r, lines(e) == ["1 dw.test frost_spit"], "the record names it in slot 1 (%s)" % lines(e))
+        r = repack(r, a, "moves_save_slot1_with_pack", SAVE_ANYWHERE, {"dw.test": TEST_PACK}, 1)
+        need(r, r.wait_filled(), "the relaunch filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, g.d.read(BASE_MOVES, 3) == b"\xff\xff\xff" and equipped(r) == [0, idx[1], 0],
+             "loaded with the pack: FF, frost_spit, FF (%s, %s)" % (g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
+        r = repack(r, a, "moves_save_slot1_no_packs", SAVE_ANYWHERE, {}, 1)
+        need(r, r.wait_filled(), "the relaunch filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, g.d.read(BASE_MOVES, 3) == bytes([0xFF, fill, 0xFF]) and equipped(r) == [0, 0, 0],
+             "loaded with no packs: FF, the fill, FF (%s, %s)" % (g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
+        g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), 0x801557F0)
+        need(r, r.battle(), "a battle starts")
+        seen, hits = land_moves(r, 3, [fill], equip=False, timeout=240)
+        print("MEASURE fill: casts %s, damage events %s" % (seen, hits), flush=True)
+        r.check(seen.get(fill) and hits.get(fill), "the fill casts with damage events (%s, %s)" % (seen, hits))
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves save_slot1")
+
+
+def pack_dropped(a):
+    """`pack_dropped` (fix round 1): the tester (a pack Digimon) with frost_spit alone in slot 0, saved. Relaunched
+    with a dw.test whose frost_spit has `learners = ["stock:digimon/agumon"]`: the partner comes back as the tester
+    (put() writes the record's slots, 0xFF, over the card's fill), the line is dropped (the tester cannot learn it),
+    and slot 0 holds the fill against the tester's own row: it never loads with no move (Ruling M9)."""
+    from verify_content import TESTER, bind, repack, save_anywhere as save, setup
+    a.roster = False
+    tmp = os.path.join(a.build, "verify_content", "moves_pack_dropped_tmp")
+    r = pack_run(a, "moves_pack_dropped", state=SAVE_ANYWHERE)
+    try:
+        g = r.g
+        v = bind(r, [TESTER]).get(TESTER)
+        need(r, isinstance(v, int), "the tester is bound (%s)" % v)
+        setup(g, v)
+        row = arena_row(g, v)
+        first = next(m for m in row if m <= 0x39 and power_of(g)(m))
+        learn_stock(r, {0x30: 0x2C, 0x39: 0x37}.get(first, first))
+        idx = equip_pack(r, {0: FROST})
+        need(r, idx.get(0), "frost_spit alone in slot 0 of the tester")
+        s0, _rec = save(r)
+        e = newest_entry(r.cards)
+        need(r, e.get("partner", {}).get("key") == TESTER and lines(e) == ["0 dw.test frost_spit"],
+             "the record names the tester and the line (%s, %s)" % (e.get("partner"), lines(e)))
+        narrowed = temp_pack(tmp)
+        path = os.path.join(narrowed, "moves", "frost_spit", "move.toml")
+        text = open(path, encoding="utf-8").read().replace(
+            "format = 1\n", 'format = 1\nlearners = ["stock:digimon/agumon"]\n', 1)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        r = repack(r, a, "moves_pack_dropped_narrowed", SAVE_ANYWHERE, {"dw.test": narrowed}, 1)
+        need(r, r.wait_filled(), "the relaunch filled the arena")
+        r.f.enter()
+        g = r.g
+        t = g.partner_type
+        m = re.findall(r"loaded slot 0 .*?(\d+) equipped moves \((\d+) kept, (\d+) dropped\)", save_log(r))
+        need(r, t >= 180 and m and m[-1] == ("0", "0", "1"), "the tester is back and its line is dropped (%d; %s)"
+             % (t, m))
+        fill = card_fill(arena_row(g, t), g.d.read(LEARNED, 8), power_of(g))
+        need(r, fill is not None and g.d.read(BASE_MOVES, 3) == bytes([fill, 0xFF, 0xFF]) and equipped(r) == [0, 0, 0],
+             "slot 0 holds the fill %s against the tester's row, never no move (%s, %s)"
+             % (fill, g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves pack_dropped")
 
 
 class StockCup:
@@ -1800,13 +1897,33 @@ def missing_pack(a):
         need(r, g.d.read(BASE_MOVES, 3) == bytes([0x2F, 0xFF, 0x30]) and equipped(r) == [0, i, 0],
              "the pack back: frost_spit equipped in slot 1 again (%s, %s)" % (g.d.read(BASE_MOVES, 3).hex(),
                                                                             equipped(r)))
+        # Fix round 1 (Ruling M8 for a carried line): no packs again, a stock move equipped into slot 1, saved: the
+        # line is no longer carried, and with the pack back slot 1 keeps the stock move.
+        r = repack(r, a, "moves_missing_pack_none2", SAVE_ANYWHERE, {}, 1)
+        need(r, r.wait_filled(), "the second relaunch with no packs filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, g.d.read(BASE_MOVES, 3) == bytes([0x2F, 0xFF, 0x30]), "slot 1 empty again (%s)"
+             % g.d.read(BASE_MOVES, 3).hex())
+        g.d.write_bytes(bytes([0x2E]), BASE_MOVES + 1)
+        s2, _rec = save(r)
+        e = newest_entry(r.cards)
+        need(r, e.get("checksum") == struct.unpack_from("<I", s2, 0x4FC)[0] and lines(e) == [] and
+             s2[P_MOVES:P_MOVES + 3] == bytes([0x2F, 0x2E, 0x30]),
+             "a stock move in slot 1: the line is not carried (%s, card %s)" % (lines(e), s2[P_MOVES:P_MOVES + 3].hex()))
+        r = repack(r, a, "moves_missing_pack_back2", SAVE_ANYWHERE, {"dw.test": TEST_PACK}, 1)
+        need(r, r.wait_filled(), "the second relaunch with the pack back filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, g.d.read(BASE_MOVES, 3) == bytes([0x2F, 0x2E, 0x30]) and equipped(r) == [0, 0, 0],
+             "the pack back: slot 1 keeps the stock move (%s, %s)" % (g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
     except Exception as ex:
         r.check(False, "exception: %r" % (ex,))
     return pack_finish(r, "moves missing_pack")
 
 
 SAVE_MODES = {"save_equipped": save_equipped, "stock_load": stock_load, "pack_only": pack_only,
-              "missing_pack": missing_pack}
+              "missing_pack": missing_pack, "save_slot1": save_slot1, "pack_dropped": pack_dropped}
 
 FIGHT_MODES = {"fight_stock": fight_stock, "fight_pack": fight_pack, "same_species": same_species,
                "full_row": full_row, "full_kit": full_kit, "exits": exits, "cup": cup,

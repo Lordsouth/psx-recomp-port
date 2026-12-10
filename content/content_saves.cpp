@@ -435,22 +435,81 @@ uint32_t pack_move(const std::string& key) {
     return 0;
 }
 
-/* Ruling M9: a card copy (payload p) whose slots 0-2 are all 0xFF because pack moves fill them gets, in slot 0, the
- * first move of its species' row that is a regular stock move (0x00-0x39) with power and learned (the cell 0x2C stands
- * for 0x30 and 0x37 for 0x39, as equipMove maps them), so a load without the pack, or the stock game, can fight and a
- * tournament intro does not wait on CONFIRM (docs/GAME.md 15.7). A load with the pack puts the record's move back. */
-void card_fill(uint32_t p) {
+/* MOVE_EQUIP's spare bytes 12-15 (dw_moves.cpp uses 0-11): the lines the last load kept, for the next save's carry.
+ * +12 + slot: the partner's species when that load kept the slot's line; +15: bit `slot` set when it did. Cleared at
+ * every load and new game; savestates carry them with the stamp. */
+constexpr uint32_t KEPT_EQUIP = EQUIP + 12;
+
+/* The slots of record lines, as bits; the lowest slot of a nonzero set. */
+unsigned line_slots(const std::vector<std::string>& lines) {
+    unsigned bits = 0;
+    for (const std::string& l : lines) {
+        int slot = -1;
+        line_key(l, &slot);
+        if (slot >= 0 && slot <= 2) bits |= 1u << slot;
+    }
+    return bits;
+}
+int lowest(unsigned bits) { return bits & 1 ? 0 : bits & 2 ? 1 : 2; }
+
+/* Ruling M9's move for payload p's partner: the first move of its species' row that is a stock move (0x00-0x39) with
+ * power and learned, else the first learned one without power (controller ruling, fix round 1); 0xFF when none is
+ * learned. A row's 0x30 is learned as cell 0x2C and 0x39 as 0x37: equipMove tests hasMove of the cell's id, then takes
+ * the row's 0x30 for 0x2C and 0x39 for 0x37 (game_menu.c:2324-2350). */
+uint32_t fill_move(uint32_t p) {
     const uint32_t t = psx_mod_read_word(p + P_TYPE);
+    for (int any = 0; any < 2 && t < CONTENT_N_ROWS; ++any)
+        for (uint32_t k = 0; k < 16; ++k) {
+            const uint32_t m = dd_byte(t, 35 + k), b = m == 0x30 ? 0x2C : m == 0x39 ? 0x37 : m;
+            if (m <= 0x39 && (any || psx_mod_read_half(MOVE_DATA + 16 * m + 4)) &&
+                psx_mod_read_byte(p + P_LEARNED + b / 8) >> (b & 7) & 1)
+                return 0x2E + k;
+        }
+    return 0xFF;
+}
+
+/* Ruling M9: a card copy (payload p) whose slots 0-2 are all 0xFF while pack lines name `slots` gets fill_move in the
+ * lowest of them (controller ruling, fix round 1), so a load without the pack, or the stock game, can fight and a
+ * tournament intro does not wait on CONFIRM (docs/GAME.md 15.7), and a load with the pack puts the line's move back
+ * over it: the loadout round-trips. */
+void card_fill(uint32_t p, unsigned slots) {
+    if (!slots) return;
     for (uint32_t s = 0; s < 3; ++s)
         if (psx_mod_read_byte(p + P_MOVES + s) != 0xFF) return;
-    for (uint32_t k = 0; k < 16 && t < CONTENT_N_ROWS; ++k) {
-        const uint32_t m = dd_byte(t, 35 + k), b = m == 0x30 ? 0x2C : m == 0x39 ? 0x37 : m;
-        if (m <= 0x39 && psx_mod_read_half(MOVE_DATA + 16 * m + 4) &&
-            psx_mod_read_byte(p + P_LEARNED + b / 8) >> (b & 7) & 1) {
-            psx_mod_write_byte(p + P_MOVES, (uint8_t)(0x2E + k));
-            return;
-        }
+    const uint32_t m = fill_move(p);
+    if (m != 0xFF) psx_mod_write_byte(p + P_MOVES + (uint32_t)lowest(slots), (uint8_t)m);
+}
+
+/* Ruling M8 for a carried line: of the stamped entry's lines, those the last load kept (KEPT_EQUIP) go on into *out
+ * while still true: the partner is that species, this session lacks the move, no live pack move holds the slot, and
+ * the slot's card byte is 0xFF, or is Ruling M9's fill in the lowest pack-line slot with every other slot empty (what
+ * that load left). Anything else (a stock move equipped there, an evolution) voids it as it voids an at-rest equip.
+ * S0: the card copy before its stand-in, the live partner's. */
+void carry_equipped(std::vector<std::string>* out) {
+    const uint32_t kept = psx_mod_read_byte(KEPT_EQUIP + 3) & 7u;
+    if (!kept) return;
+    const int card = card_now();
+    const std::string path = record_path(card);
+    const Record rec = read_record(path);
+    if (!rec.ok) return;
+    const Entry st = stamped_entry(rec.entries, path, card);
+    const uint32_t type = psx_mod_read_word(S0 + P_TYPE);
+    unsigned packs = line_slots(*out);
+    std::vector<std::pair<int, std::string>> cand;
+    for (const std::string& l : st.moves_equipped) {
+        int slot = -1;
+        const std::string key = line_key(l, &slot);
+        if (slot < 0 || slot > 2 || !(kept >> slot & 1) || packs >> slot & 1 || pack_move(key) ||
+            psx_mod_read_byte(KEPT_EQUIP + (uint32_t)slot) != (type & 0xFFu))
+            continue;
+        cand.emplace_back(slot, l);
+        packs |= 1u << slot;
     }
+    const int low = lowest(packs);
+    bool filled = psx_mod_read_byte(S0 + P_MOVES + (uint32_t)low) == fill_move(S0);
+    for (int s = 0; s < 3; ++s) filled = filled && (s == low || psx_mod_read_byte(S0 + P_MOVES + (uint32_t)s) == 0xFF);
+    for (const auto& [slot, l] : cand)
+        if (psx_mod_read_byte(S0 + P_MOVES + (uint32_t)slot) == 0xFF || (slot == low && filled)) out->push_back(l);
 }
 
 /* ---- the save ------------------------------------------------------------------------------------------------- */
@@ -635,6 +694,7 @@ void content_save_remap(uint32_t ra) {
     for (int s = 0; s < 3; ++s)  /* at rest their slot bytes are 0xFF (Ruling M8), on the card too */
         if (const ContentMove* mv = dw_move_pack((uint32_t)dw_move_equipped(s)))
             g_pending.moves_equipped.push_back(equip_line(s, mv->key));
+    carry_equipped(&g_pending.moves_equipped);
     const uint32_t type = psx_mod_read_word(S0 + P_TYPE);
     uint32_t partner_s = 0;
     if (slot_value(type)) {
@@ -652,7 +712,7 @@ void content_save_remap(uint32_t ra) {
         (n == 4 ? g_pending.pstat4 : g_pending.pstat5) = take(v, s);
         psx_mod_write_byte(at, (uint8_t)s);
     }
-    if (!g_pending.moves_equipped.empty()) card_fill(S0);  /* the species the card holds, after its stand-in */
+    card_fill(S0, line_slots(g_pending.moves_equipped));  /* the species the card holds, after its stand-in */
     /* Registrations: a slot value becomes its stand-in here and stays one in RAM. One the card already holds as a
      * stand-in keeps its key while the record's hash of it matches (it is the registration that was saved). */
     std::vector<Entry> old;
@@ -729,18 +789,6 @@ void content_save_record(uint32_t ra) {
         if (rec.ok) {
             carry(&raised, st.raised);
             carry(&learned, st.moves_learned);
-            /* equipped: a line whose move this session lacks is carried while its slot holds no live pack move, so it
-             * comes back equipped with the pack; a move this session has is live or was unequipped */
-            for (const std::string& l : st.moves_equipped) {
-                int slot = -1;
-                const std::string key = line_key(l, &slot);
-                const bool taken = std::any_of(e.moves_equipped.begin(), e.moves_equipped.end(), [&](const auto& x) {
-                    int s2 = -1;
-                    line_key(x, &s2);
-                    return s2 == slot;
-                });
-                if (!taken && !pack_move(key)) e.moves_equipped.push_back(l);
-            }
             /* flags: a pack not loaded is carried whole; a pack with maps refused, its names the table lacks (a loaded
              * pack's clear flag stays clear, a stale name stays gone) */
             const RecordFlags rc = read_flags(st.flags, {});
@@ -892,6 +940,7 @@ void content_load_restore(uint32_t p) {
     content_flags_clear();
     dw_content_raised_clear();
     dw_content_learned_clear();
+    psx_mod_write_word(KEPT_EQUIP, 0);  /* the kept equipped lines (carry_equipped) are that save's too */
     stamp_clear();  /* a new game, or a save with no entry, came from no entry */
     kept_clear();
     if (p != S0 && p != S1) return;
@@ -1057,6 +1106,8 @@ void content_load_restore(uint32_t p) {
         const ContentMove* mv = index ? dw_move_pack(index) : nullptr;
         if (!mv) {
             ++equips_kept;
+            psx_mod_write_byte(KEPT_EQUIP + (uint32_t)slot, (uint8_t)ptype);
+            psx_mod_write_byte(KEPT_EQUIP + 3, (uint8_t)(psx_mod_read_byte(KEPT_EQUIP + 3) | 1u << slot));
             say("WARNING: equipped move " + key + " (slot " + std::to_string(slot) + ") is not put back: " +
                 missing(*e, key) + "; carried into the next save");
             continue;
@@ -1075,9 +1126,9 @@ void content_load_restore(uint32_t p) {
         psx_mod_write_word(EQUIP + 4u * (uint32_t)slot, index | (ptype & 0xFFu) << 16);
         ++equips;
     }
-    /* Ruling M9 again when no pack move came back (a restored one fights through the lend, and a fill in its slot would
-     * void it): a pack partner's put() wrote the record's 0xFF over the card's fill */
-    if (equips_kept && !equips) card_fill(p);
+    /* Ruling M9 again when no pack move came back, kept or dropped (a restored one fights through the lend, and a fill
+     * in its slot would void it): a pack partner's put() wrote the record's 0xFF over the card's fill */
+    if (!equips && (equips_kept || equips_dropped)) card_fill(p, line_slots(e->moves_equipped));
     /* Items: each line back into the payload's bag before the game copies it (after find_save hashed it). A line that
      * cannot go in never blocks the load: it is kept, and the next save carries it (Kept). */
     uint32_t items = 0, in_part = 0;
