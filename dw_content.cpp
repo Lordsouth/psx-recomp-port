@@ -1117,7 +1117,6 @@ void content_heap_entry(struct CPUState*, uint32_t) {
     psx_mod_counter_add("content.hook.heap", 1);  /* verify_content.py boot_state: the re-boot reached it */
     g_wait_heap = false;
     ensure_filled(true);
-    content_move_restore();  /* a re-boot whose arena kept a mid-fight lend: its rows back (content_move_lend.h) */
 }
 
 /* ---- the slot sweep and the `content slot` debug command ---------------------------------------------------------

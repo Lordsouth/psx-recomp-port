@@ -17,11 +17,11 @@
  *   5. stats.base.moves[slot] = 0x2E + k;
  *   6. the record (MOVE_LEND row 1 + n): {L, species, k, the borrowed byte or 0xFF, u16 move index, fighter, equip
  *      slot, u32 the entity's own animPtr, u32 the entity}; row 0 byte 0 = the count.
- * A move that gets no number or slot, or whose animation is not in the live row, fights empty: ERROR in the log and
- * content.move.lend_failed. Every choice reads guest state only, so peers and replayed savestates agree.
+ * A move whose effect cannot be read (probed before anything is written), or that gets no number or slot (its
+ * animation not in the live row among the causes), fights empty: ERROR in the log and content.move.lend_failed. Every
+ * choice reads guest state only, so peers and replayed savestates agree.
  *
- * THE RESTORE (before the finisher restore at every fight end, at every lend, and at initializeHeap: a re-boot whose arena
- * kept a mid-fight lend): from the records and the disc's rows only, never the registry's moves, so a session without
+ * THE RESTORE (before the finisher restore at every fight end and at every lend): from the records and the disc's rows only, never the registry's moves, so a session without
  * the pack heals a state that has them. Each record's row slot gets its byte back, MOVE_DATA[L] and MOVE_NAMES[L] the
  * disc's, the entity's slot 0xFF (only while it still holds 0x2E + k) and its animPtr its own (only while it points into
  * MOVE_ALIAS); then the records are cleared.

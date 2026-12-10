@@ -69,6 +69,23 @@ std::vector<std::pair<std::string, int>> own_slots(const ContentRegistry& reg, i
     return out;
 }
 
+/* mv's effect into b (b null: only whether it reads): its file through content_finisher_effect_bytes' checks, or its
+ * stock entry's 10 sectors of EFEDAT, which the file must hold whole. */
+bool effect_of(const ContentRegistry* reg, const ContentMove& mv, std::vector<uint8_t>* b) {
+    std::vector<uint8_t> probe;
+    if (!mv.effect_file.empty()) {
+        const ContentEntry* e = content_find(reg, mv.key.c_str());
+        return e && content_finisher_effect_bytes(*e, mv.effect_file, b ? b : &probe, "effect");
+    }
+    uint32_t lba = 0, size = 0;
+    if (mv.effect_stock < 0 || !psx_mod_disc_file_extent(EFEDAT, &lba, &size) ||
+        (uint32_t)(mv.effect_stock + 1) * CONTENT_EFFECT_MAX > size)
+        return false;
+    if (!b) return true;
+    b->resize(CONTENT_EFFECT_MAX);
+    return psx_mod_read_disc_sectors(lba + (uint32_t)mv.effect_stock * 10, 10, b->data()) != 0;
+}
+
 void failed(const ContentMove& mv, int slot, const char* why) {
     psx_mod_counter_add("content.move.lend_failed", 1);
     log_line("ERROR: " + mv.key + " (equip slot " + std::to_string(slot) + "): " + why + "; the slot fights empty");
@@ -148,6 +165,10 @@ void content_move_lend(const int* types, const uint32_t* entities, int count) {
     int n = 0, nextL = 0;
     for (const Want& w : want) {
         const ContentMove& mv = *w.mv;
+        if (!effect_of(reg, mv, nullptr)) {  /* before anything is written: the move would cast another's effect */
+            failed(mv, w.slot, "its effect cannot be read");
+            continue;
+        }
         int k = -1, src = -1;
         for (const auto& o : own)
             if (o.first == mv.key) k = o.second;
@@ -216,18 +237,7 @@ bool content_move_effect(int efe_id, uint32_t buf) try {
         if (0x100 + L != efe_id) continue;
         const ContentMove* mv = dw_move_pack(psx_mod_read_half(rec + 4));
         std::vector<uint8_t> b;
-        bool ok = false;
-        if (mv && !mv->effect_file.empty()) {
-            const ContentEntry* e = content_find(reg, mv->key.c_str());
-            ok = e && content_finisher_effect_bytes(*e, mv->effect_file, &b, "effect");
-        } else if (mv && mv->effect_stock >= 0) {
-            uint32_t lba = 0, size = 0;
-            b.resize(CONTENT_EFFECT_MAX);
-            ok = psx_mod_disc_file_extent(EFEDAT, &lba, &size) &&
-                 (uint32_t)(mv->effect_stock + 1) * CONTENT_EFFECT_MAX <= size &&
-                 psx_mod_read_disc_sectors(lba + (uint32_t)mv->effect_stock * 10, 10, b.data());
-        }
-        if (!ok) {
+        if (!mv || !effect_of(reg, *mv, &b)) {
             psx_mod_counter_add("content.move.effect_failed", 1);
             log_line("ERROR: move id " + std::to_string(L) + " (" + (mv ? mv->key : std::string("?")) +
                      "): its effect could not be read or its header does not fit it; stock effect " +

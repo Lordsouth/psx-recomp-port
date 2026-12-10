@@ -80,12 +80,12 @@ Breath's numbers and EFEDAT bytes). Nothing derived from the disc is committed.
 - `savestate_nopack`: a mid-fight state whose block is another pack set's (the stored hash zeroed: the framework
   refuses a slot saved under another pack set, so this is dw.content's refill backstop), loaded: the fight plays on
   with its lend; won, the rows, the row byte and animPtr are at rest.
-- `soft_reset`: a re-boot mid-fight (a savestate from before the executable loaded: the game has no soft reset and the
-  runtime no guest reset): after initializeHeap the rows are at rest.
+- `bad_effect`: frost_file's effect file cut to 40 bytes after it is equipped (the pack loaded whole): in the fight its
+  slot stays 0xFF with no record, content.move.lend_failed is 1, the log names the effect; frost_spit beside it is lent.
 
     py -3.12 tools/verify_moves.py --mode fight_stock --build <abs build-debug> --seed <cards> --port 11100
     (fight_pack 11110, same_species 11120, full_row 11130, full_kit 11140, exits 11150, cup 11160,
-     savestate_nopack 11170, soft_reset 11180)
+     savestate_nopack 11170, bad_effect 11180)
 """
 import argparse
 import os
@@ -1021,11 +1021,13 @@ def equip_pack(r, equip, fin_anim=None):
     return idx
 
 
-def battle_with(r, equip, fin_anim=None):
-    """equip_pack, the partner's HP and MP full, then verify_content.Run.battle(). -> (started, the at-rest snapshot,
-    {slot: index}, counters before)."""
+def battle_with(r, equip, fin_anim=None, then=None):
+    """equip_pack, then() if given, the partner's HP and MP full, then verify_content.Run.battle(). -> (started, the
+    at-rest snapshot, {slot: index}, counters before)."""
     g = r.g
     idx = equip_pack(r, equip, fin_anim)
+    if then:
+        then()
     g.d.write_bytes(bytes([3]), PARTNER + 0x7C)                     # lives: a loss must not end the line
     g.d.write_bytes(struct.pack("<4h", 400, 400, 400, 500), 0x801557E0)
     g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), 0x801557F0)
@@ -1530,45 +1532,46 @@ def savestate_nopack(a):
 BATTLE_STATES = (1, 2, 3)
 
 
-def soft_reset(a):
-    """`soft_reset`: the game re-boots mid-fight (a savestate from before the executable loaded, verify_content
-    boot_state's way: neither the game nor the runtime has another reset): after initializeHeap the rows are at rest."""
-    from verify_content import AGUMON, TEST_PACK, install_packs, setup
+def bad_effect(a):
+    """`bad_effect`: temp_pack's frost_file (slot 0) and frost_spit (slot 1) equipped, then frost_file's installed
+    effect file cut to 40 bytes (below the 52-byte header; the pack was checked whole at launch and the file is first
+    read at the lend). In the fight: slot 0 is 0xFF with no record, content.move.lend_failed rose by 1, the log names
+    the effect, slot 1 is lent. After the win the rows are at rest."""
     a.roster = False
-    cleanup = install_packs(a, {"dw.test": TEST_PACK})
-    r = MovesRun(a, "moves_soft_reset", "")
-    r.cleanup = cleanup
-    g = r.g
+    tmp = os.path.join(a.build, "verify_content", "moves_bad_effect_tmp")
+    r = pack_run(a, "moves_bad_effect", pack=temp_pack(tmp))
+    efe = os.path.join(a.build, "mods", "packs", "dw.test", "moves", "frost_file", "winter_blast.efe")
+
+    def cut():
+        with open(efe, "r+b") as fh:
+            fh.truncate(40)
+        r.check(os.path.getsize(efe) == 40, "frost_file's effect file is cut to 40 bytes")
     try:
-        r.check(struct.unpack("<I", g.d.read(L["CONTENT_STOCK_PROBE"], 4))[0] != L["CONTENT_STOCK_PROBE_WORD"],
-                "a state is taken before the executable loaded")
-        g.savestate("save", 5)
-        r.check(r.wait_filled(), "dw.content filled the arena")
-        r.f.enter()
-        if g.partner_type != AGUMON:
-            setup(g, AGUMON)
-        ok, rest, idx, c0 = battle_with(r, {0: FROST})
-        if ok and r.check(len(records(g)) == 1, "lent for the fight (%s)" % records(g)):
-            g.savestate("load", 5)
-            end = time.time() + 180
-            while time.time() < end and struct.unpack("<I", g.d.read(L["CONTENT_STOCK_PROBE"], 4))[0] != \
-                    L["CONTENT_STOCK_PROBE_WORD"]:
-                time.sleep(0.5)
-            r.f.enter()
+        ok, rest, idx, c0 = battle_with(r, {0: "dw.test:move/frost_file", 1: FROST}, then=cut)
+        if ok:
+            g = r.g
+            recs = {rec[6]: rec for rec in records(g)}
+            r.check(0 not in recs and g.d.read(BASE_MOVES, 1)[0] == 0xFF,
+                    "slot 0 (frost_file) fights empty: no record, its byte 0xFF (%s, %s)" % (recs, g.d.read(BASE_MOVES, 4).hex()))
+            r.check(1 in recs and g.d.read(BASE_MOVES + 1, 1)[0] == 0x2E + recs[1][2],
+                    "slot 1 (frost_spit) is lent beside it (%s)" % (recs.get(1),))
+            n = r.counters().get("content.move.lend_failed", 0) - c0.get("content.move.lend_failed", 0)
+            r.check(n == 1, "content.move.lend_failed rose by 1 (%d)" % n)
+            log = open(r.log, encoding="utf-8", errors="replace").read()
+            r.check("dw.test:move/frost_file (equip slot 0): its effect cannot be read" in log,
+                    "the log names frost_file's unreadable effect")
+            win_out(r, "won")
             d = the_disc()
-            r.check(g.d.read(MOVE_DATA, 122 * 16) == d.ex(MOVE_DATA, 122 * 16) and
-                    g.d.read(MOVE_NAMES, 122 * 4) == d.ex(MOVE_NAMES, 122 * 4), "after the re-boot the move rows are "
-                    "the disc's")
-            r.check(not records(g) and arena_row(g, AGUMON) == d.ex(0x8012CEB4 + AGUMON * DD_STRIDE + DD_MOVES, 16),
-                    "the records are clear and Agumon's arena row is the stock row")
+            r.check(g.d.read(MOVE_DATA, 122 * 16) == d.ex(MOVE_DATA, 122 * 16) and not records(g) and
+                    arena_row(g, rest["t"]) == rest["row"], "after the fight the rows, records and arena row are at rest")
     except Exception as e:
         r.check(False, "exception: %r" % (e,))
-    return pack_finish(r, "moves soft_reset")
+    return pack_finish(r, "moves bad_effect")
 
 
 FIGHT_MODES = {"fight_stock": fight_stock, "fight_pack": fight_pack, "same_species": same_species,
                "full_row": full_row, "full_kit": full_kit, "exits": exits, "cup": cup,
-               "savestate_nopack": savestate_nopack, "soft_reset": soft_reset}
+               "savestate_nopack": savestate_nopack, "bad_effect": bad_effect}
 
 
 def relaunch(r, a, name, state_body):

@@ -73,7 +73,7 @@ LOW = [
     # Part 9 Phase A (move lend, dw_moves / content_moves): the arena blocks the learnable-move lend uses
     ("MOVE_LEND", 16, 17),            # row 0 {u8 count}; rows 1-16 {u8 L, u8 species, u8 slot k, u8 borrowed old byte or
     #                                   0xFF, u16 move index, u8 fighter, u8 equip slot, u32 the fighter entity's
-    #                                   original animPtr, u32 pad}
+    #                                   original animPtr, u32 the fighter entity}
     ("MOVE_LEND_NAMES", 20, 16),      # the lent moves' names, as drawString reads them
     ("MOVE_EQUIP", 16, 1),            # three {u16 move index, 0 none; u8 species; u8 pad} for equip slots 0-2
     ("MOVE_ALIAS", 0x3E * 4, 4),      # one animation table copy per species, entries 0..0x3D: u32 offsets from the
