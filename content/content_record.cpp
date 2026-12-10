@@ -131,7 +131,8 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
         return std::any_of(entries.begin(), entries.end(), [&](const RecordEntry& e) { return !(e.*f).empty(); });
     };
     const bool maps = std::any_of(entries.begin(), entries.end(), [](const RecordEntry& e) { return !e.map.empty(); });
-    t += std::to_string(any(&RecordEntry::moves_equipped) ? 8 : any(&RecordEntry::flags) ? 7 : maps ? 6 : any(&RecordEntry::items) ? 5
+    t += std::to_string(any(&RecordEntry::moves_equipped) ? 8 : any(&RecordEntry::flags) ? 7 : maps ? 6
+                        : any(&RecordEntry::items) ? 5
                         : any(&RecordEntry::moves_learned) ? 4 : any(&RecordEntry::raised) ? 3 : 2) + "\n";
     for (const RecordEntry& e : entries) {
         t += "\n[[save]]\nslot = " + std::to_string(e.slot) + "\nchecksum = " + std::to_string(e.checksum) +
@@ -163,7 +164,8 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
         std::vector<RecordEntry> got;
         const Table& t = root.as_table();
         const long long format = whole(need(t, "format"), "format", 1, 1 << 20);
-        if (format < 2 || format > CONTENT_RECORD_FORMAT)  /* 2: before raised; 3: moves_learned; 4: items; 5: map; 6: flags; 7: moves_equipped */
+        /* 2: before raised; 3: moves_learned; 4: items; 5: map; 6: flags; 7: moves_equipped */
+        if (format < 2 || format > CONTENT_RECORD_FORMAT)
             throw std::runtime_error("format " + std::to_string(format) + ", not 2 to " +
                                      std::to_string(CONTENT_RECORD_FORMAT));
         const auto saves = t.find("save");

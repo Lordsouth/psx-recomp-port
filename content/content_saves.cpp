@@ -1075,6 +1075,9 @@ void content_load_restore(uint32_t p) {
         psx_mod_write_word(EQUIP + 4u * (uint32_t)slot, index | (ptype & 0xFFu) << 16);
         ++equips;
     }
+    /* Ruling M9 again when no pack move came back (a restored one fights through the lend, and a fill in its slot would
+     * void it): a pack partner's put() wrote the record's 0xFF over the card's fill */
+    if (equips_kept && !equips) card_fill(p);
     /* Items: each line back into the payload's bag before the game copies it (after find_save hashed it). A line that
      * cannot go in never blocks the load: it is kept, and the next save carries it (Kept). */
     uint32_t items = 0, in_part = 0;
