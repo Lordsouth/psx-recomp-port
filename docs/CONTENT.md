@@ -11,8 +11,8 @@ of it is `docs/INTERNALS.md` §3.6.
 N** (the spec's order of work). Part 1, the foundation, is built: the game reads the packs folder at launch, and a pack
 Digimon is given a slot, drawn, evolved into and out of, fought with and saved (the test pack below shows it end to
 end). Part 2 is built too: the evolution chart's pages with every Digimon on them, hiding a Digimon from the chart and
-the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves on
-the Tech screen). Part 8 Phase A has begun: a `maps/<name>/` folder is defined, checked and played (Maps), and the Hidden Glade is
+the Evolution Guide (`[chart]`), per-save raised flags for pack Digimon (Saves), and the Tech screen's pages (Moves). Part 9 Phase A is built: a pack can add techniques that the partner
+equips on the Tech screen's page 2 and fights with (Moves). Part 8 Phase A has begun: a `maps/<name>/` folder is defined, checked and played (Maps), and the Hidden Glade is
 the first one the port ships (the pack `dw.glade`); the Abandoned Factory (`dw.factory`) is the second and the Black Market (`dw.market`) the third (Phase B). Part 7 Phases A, B and C are built as well: a pack can add items that load, sit in the bag with their
 name, icon and description, sell, save and are used, with effects; they are bought at the stock shops and the merit
 shop and dropped by Digimon, and a pack can override items (Items). `content_check
@@ -335,7 +335,7 @@ and names the part of the work that reads it.
 | `drop_item` | no | item key or stock item 0-127 | `DigimonPara.dropItem` (`params.h:28`). A pack item key binds when the row is filled (Items: Drops). |
 | `drop_chance` | no | 0-100 % | `DigimonPara.dropChance` (`params.h:29`). Default 0. |
 | `stats` | no | `hp`, `mp` 1-9999; `off`, `def`, `speed`, `brains` 1-999 | Not a stock table: its base stats when it starts a new game as a starter (written once the intro is over: the intro script sets the stock starting stats for any partner, GAME.md §3.2), and, with Part 4's eggs, when it hatches. Omitted: what the game gives. The caps are the game's (`EVL_clampBaseStats`, `src/evl/evl.c:1534-1554`). |
-| `moves` | yes | 1-16 move keys or stock moves 0-121 | `DigimonPara.moves[16]` (`params.h:30`). Stock moves are `MOVE_DATA`'s 122 rows (`src/main/item.c:124`). |
+| `moves` | yes | 1-16 move keys or stock moves 0-121 | `DigimonPara.moves[16]` (`params.h:30`). Stock moves are `MOVE_DATA`'s 122 rows (`src/main/item.c:124`). A pack move's key (`<pack>:move/<name>`) leaves its entry empty (0xFF) outside fights and is lent a stock number in a fight; this Digimon can then learn it and plays its own animation for that slot (Moves). |
 | `finisher` | no | move key or stock finisher 58-112 (0x3A-0x70), or a `[finisher]` table | The last entry of the same `moves[16]` row. In every stock row that has a finisher, it is the last entry (92 rows, read from the game). `moves` plus the finisher can be 16 at most. A `[finisher]` table (below) gives it a finisher of its own, and the row holds its `stand_in`. |
 | `model` | yes | `.mmd` file of at most 100,352 B (0x18800), or `stock:model/<name>` | What `loadMMD` (0x800A1F68) and the evolution scene's `loadMMDAsync` read. A file must fit the partner buffer, or the folder is refused. A file draws with its `skeleton`; a stock model lends its own skeleton and the battle screens' rows (Assets, below). |
 | `skeleton` | no | 1-34 `[object, parent]` pairs | Only beside a model file (a stock model lends its own: writing one there is an error). `DIGIMON_SKELETONS[type]`, one `{s8 object, s8 parent}` per bone (`include/dw/model.h:10-13`), read by `initializeDigimonObject` (`src/main/model.c:2800`) when the Digimon becomes the partner or appears on a map; the bone count goes to `DigimonPara.boneCount` (`params.h:22`). Each object is -1 (no mesh) or one of the model's TMD objects, each parent -1 (the root) or an earlier bone. 34 bones at most: the partner's `PARTNER_POSITION_DATA` slots. A model file without one is served but not drawn, and `content_check` and the mod report warn. |
@@ -772,6 +772,8 @@ number, only keys.
   record, `map = "<key> - <x> <z> <facing>"`; a record holding one is `format = 6` (Maps, "Saves").
 - **Set pack flags** are kept by name, `flags = ["<pack> <name> ..."]`; a record holding one is `format = 7` (Map
   scripts, "Pack flags and variables").
+- **Equipped pack moves** are empty slots on the card and kept by key, `moves_equipped = ["<slot 0-2> <pack> <name>"]`,
+  at most one line a slot; a record holding one is `format = 8`, which older ports refuse (Moves, "Saves").
 - Save states and rewind carry all content state automatically. Save-state slots belong to one pack set: add, remove
   or change a pack (any file in it, models included) and the slots you saved before are not offered; put the same
   packs back and they load again. Because the content system is always on, the same goes for the mods you tick: each
@@ -779,11 +781,12 @@ number, only keys.
 - **Save converters** are a general mechanism. The first is 1.5's (part 6). A pack version that renames keys ships a
   rename map, and old saves follow it.
 
-## Moves: `move.toml` — built in Part 9 Phase A (the folder and the learner rule)
+## Moves — built in Part 9 Phase A
 
-A pack can add techniques: `moves/<name>/move.toml`, key `<pack>:move/<name>`, format 1. Phase A defines the folder,
-checks it and says who can learn the move (`content_check check` prints them). Learning it in battle, from items and from
-people, the Tech screen and fighting with it come in the next phases, so a move that loads does nothing in the game yet.
+A pack can add techniques: `moves/<name>/move.toml`, key `<pack>:move/<name>`, format 1. A pack move is learned and
+equipped on the Tech screen's page 2 and up, and fights in field battles and tournaments with a stock technique's
+number lent to it for the fight. Phase A has no way to learn one in play: battle learning, a `teach` item effect and
+map scripts come with Phase B. Until then a debug build teaches one with `content move teach` (Testing, below).
 
 | Field | Required | Values | What it is |
 |---|---|---|---|
@@ -802,27 +805,64 @@ move's `animation` move and the effect type it fights with is on one of the spec
 Fire with Winter Blast's effect, for instance, is learnable by exactly the Spit Fire holders that Winter Blast's effect
 reaches (Agumon among them). `content_check check` with your disc lists each move's learners, and warns "no Digimon can
 learn it" when there are none; without a disc it says they are unknown. An effect file's own species lists count as
-the effect's (`content_check` reads them as it reads the disc's).
+the effect's (`content_check` reads them as it reads the disc's). The game asks the same rule of the partner as it is
+now (its live move list), on the Tech screen, in a fight and at a load.
 
 **In a Digimon's `moves`.** A Digimon can list a pack move by key. Its slot holds nothing (0xFF) outside fights, and
-still counts against its model's animations (see Moves and a borrowed model). Pack moves cannot be overridden yet
-(`[override."<key>"]` of a move is refused, stock moves included).
+still counts against its model's animations (see Moves and a borrowed model). A pack move cannot be a `finisher` or a
+starter's move. Pack moves cannot be overridden yet (`[override."<key>"]` of a move is refused, stock moves included).
 
-## Moves on the Tech screen — the pages built; adding moves planned (the moves part)
-
+**The Tech screen.**
 - **Page 1 is the stock grid:** the 58 stock techniques at their stock places (`stock:move/<name>`, ids 0-57, the
-  Appendix), equipped and learned as in the stock game.
-- **The move list** the screen pages through holds those 58; the moves part adds moves to it, after them. Until a move
-  is added there is one page and no page label: the screen is the stock one.
-- **Added moves start at index 64.** Indices 58-63 (0x3A-0x3F) hold no move: the port's `dw_move_get` gives NULL for
-  them (once a move is added they are below `dw_move_count`, which is 58 until then). The card's learned-move bits
-  0-63 are the stock techniques', so bits 58-63 never name an added move, and every added move is saved by key.
-- **Pages 2 and up** appear once the list holds an added move, laid out as Digimon World 1.5's second page: the same
-  8x7 grid, each move on the row of its element, filling that row left to right in list order, eight to a row, the
-  rest on the next page. A "PAGE n" label under "Techs" turns them: Left from the first column selects it, X turns the
-  page, Right goes back to the grid.
-- **Learned** added moves show their element's icon and are saved by key in the content record (Saves above).
-  Equipping one is refused until it has battle data (the moves part).
+  Appendix), equipped and learned as in the stock game. With no pack move there is one page and no page label: the
+  screen is the stock one.
+- **Pack moves start at index 64** of the move list, in key order. Indices 58-63 (0x3A-0x3F) hold no move, and the
+  card's learned-move bits 0-63 are the stock techniques', so every pack move is saved by key (Saves).
+- **Pages 2 and up** appear once a pack move loads, laid out as Digimon World 1.5's second page: the same 8x7 grid,
+  each move on the row of its element, filling that row left to right in key order, eight to a row, the rest on the
+  next page. A "PAGE n" label under "Techs" turns them: Left from the first column selects it, X turns the page, Right
+  goes back to the grid.
+- **A cell** shows its element's icon once learned, and the stock grey box while the partner cannot learn it by the
+  rule. X on a learned one the partner can learn equips it into the first free slot; X on an equipped one unequips it.
+  The three slots are one budget across all pages: page 1 skips a slot a pack move holds. The Techset line shows its
+  name and numbers, and the TECH DATA panel its numbers, as for a stock move. An equipped pack move counts as a
+  damaging move for the check that keeps the screen from closing with none.
+- **An equip lasts** while the partner stays the species it was equipped on and the slot stays empty in the game's own
+  data. Whatever writes that slot (an evolution, a rebirth, an item's `evolve`, a script) ends it, as it would replace
+  a stock move there; the move stays learned.
+
+**In a fight.** At the start of every field battle and tournament round, each pack move the partner has equipped is
+lent a stock technique number (one of 0-57 that no fighter has equipped and that is not a buff, Counter or one of the
+paired ids), with the move's numbers and name in that number's row and its animation and effect behind it. The fight
+reads it as any stock move: damage, status, the enemy's AI, and the partner's Attack and Moderate commands, which rank
+it by its power and cost. Every lent row is put back when the fight ends (a win, a loss, a flight, each round's end),
+so a lent number never shows anywhere else. A tournament also lends before each round's intro, so a partner whose
+equipped moves are all pack moves starts its intro as with stock ones.
+- **What the lend cannot do** leaves that slot empty for the fight, with an `ERROR` line in the log and the counter
+  `content.move.lend_failed`, never a crash: an effect that cannot be read, an `animation` move the partner's list
+  no longer holds, a move list with no slot to lend (all 16 entries in use and equipped), or no free number.
+- **Only the partner's moves are lent** in Phase A. Enemies, map characters and Battle Mode fighters fight with stock
+  moves only: a Battle Mode registration made with a pack move equipped has that slot empty until Phase B.
+- **Save states** made mid-fight carry the lend. One loaded in a session with other packs plays the fight on as saved,
+  and its end puts the rows back.
+
+**Saves.** On the card an equipped pack move's slot is empty (0xFF), so the card loads anywhere; the record keeps it,
+`moves_equipped = ["<slot 0-2> <pack> <name>"]` (Saves, above). A card is never left with no move: when the card's three
+slots would all be empty because pack moves hold them, the lowest slot holding a pack move gets the partner's first
+move in its list that is learned, a stock technique and has power (else its first learned one). A load with the pack
+puts the record's move back over it, so the loadout comes back as saved; the unmodded game, or a load without the
+pack, fights with that stock move.
+- **Loaded without the pack,** or with a version that no longer has the move, the save loads, the slot stays as the
+  card holds it, and the next save keeps the line while the slot is still empty (or still holds that stock move) and
+  the partner is still that species. Equip something there, or evolve, and the line is dropped, as an equip is.
+- **Loaded with a partner that cannot learn it** (another pack's override changed its list, say), the line is dropped
+  and the move stays learned.
+
+**Testing** (debug builds with `DW_TEST_HOOKS`, DEVELOPING.md). `content move teach <key>` teaches the partner a pack
+move: queued like `content slot bind` and run at the next VBlank, its line in `content slot log` is
+`move teach <key> -> <index>` or `refused` (no such pack move). `content moves equipped` (every build) prints
+`equipped <a> <b> <c>`: the list index of the pack move each slot holds at rest, 0 for none.
+`tools/verify_moves.py` plays them in the game; its docstring lists every mode.
 
 ## Pack variables — built in Part 1; used by content from parts 7-8
 
@@ -1744,8 +1784,10 @@ pstat 45 and jumps to script 252, which dw.content serves (docs/INTERNALS.md 3.5
   `content_check` (in the repo, `build-debug/../disc/`) when that file exists. With no disc it uses the USA name list
   committed in `content/content_stock_names.inc` (the appendix), and says
   `using the committed USA name list (no disc)` on the error stream and in the report.
-- `content_check schema <type>`: the JSON Schema for `pack`, `digimon` or `item`.
-- `content_check new <folder> <pack-id>`: a template pack with one complete Digimon and one item.
+- `content_check schema <type>`: the JSON Schema for `pack`, `digimon`, `item`, `map` or `move`.
+- `content_check new <folder> <pack-id>`: a template pack with one complete Digimon, one item and one move.
+- `content_check efe-lists [--disc <image.bin>]`: each stock move 0-57 with the effect types its effect's species
+  lists hold, the lists the learner rule reads (Moves); `unknown` with no disc.
 - `content_check stock-keys [--disc <image.bin>]`: prints every stock key, from the disc or the committed list as
   above: the appendix below, word for word (Digimon, moves, items and models). `tools/gen_stock_keys.py` refreshes the
   committed list from a disc.
@@ -2119,6 +2161,31 @@ and on):
 | `bun` | field | food: energy 20 | `food` |
 | `evo_greymon` | field | evolve into Greymon, from Agumon | `evolve` |
 | `evo_tester` | field | evolve into the tester (no `from`: one level up) | `evolve` |
+
+**Its move** (Part 9 Phase A). `dw.test/moves/frost_spit/move.toml` is the move `tools/verify_moves.py` teaches the
+partner (`content move teach`), equips on page 2 and fights with; the modes that need more moves write them into a
+copy of the pack at run time, and an effect file a mode needs is built from your disc then, never committed:
+
+```toml
+# One move: Spit Fire's animation with Winter Blast's effect. The folder name is its key: dw.test:move/frost_spit
+format = 1
+
+name = "Frost Spit"
+element = "ice"
+animation = "stock:move/spit_fire"
+effect = "stock:move/winter_blast"
+
+[numbers]
+distance = 360000
+power = 140
+mp = 20
+iframes = 1
+range = 3
+status = 3
+accuracy = 90
+status_chance = 20
+flags = 2
+```
 
 ## Appendix: stock keys — built in Part 1
 

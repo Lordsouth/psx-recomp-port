@@ -168,12 +168,17 @@ duplicated):
    - The fighter's `animPtr` points at an arena copy of its table, extended to `0x2E + k`. Entry `0x2E + k` = the
      entry of its `animation` move's slot. Offsets are rebased to the copy, and zero stays zero.
    - A Digimon listing X in its own `moves` needs no alias: its slot is X's.
-   - One copy per species in the fight, at most four. Each holds up to 0x2E + 16 entries.
+   - One copy per species in the fight, at most four. Each holds 0x3E entries, u32 offsets as `startAnimation` reads
+     them (Phase A ruling: the tables are u32, `src/main/anim.c:212-218`).
 6. **Equip.** The fighter's `stats.base.moves[i]` = `0x2E + k`. Guard: after an evolution with no move of the new
    form's element, `evl.c` can leave `moves[0]` at the first 0xFF slot, the slot this step writes into; an equipped
    animation that names an empty slot is cleared before the lend picks k.
 7. **Record.** Lend records in the arena: {L, species, slot k, the borrowed slot's old byte, the move's entry index},
    plus the original `animPtr` values.
+
+**Tournament intros (Phase A ruling).** `STD_runMatch` lends a second time, before `STD_runIntro`, which starts the
+partner's first equipped move before `STD_initializeEFEEngine` runs (GAME.md 15.2); the EFE init then restores and
+lends again. Without it a pack-only loadout stalls in the round intro.
 
 `*_handleEFEFileLoaded` serves effect 0x100 + L: the stock move's EFEDAT bytes from the disc, or the pack file
 (`content_finisher_effect`, generalised to both lend kinds).
@@ -183,8 +188,11 @@ port's `finisher_byte` stops at the first 0xFF, so it must see the row at rest):
 - rows, names, slot bytes and `animPtr`s go back;
 - equipped slots return to their at-rest value (Section 4).
 
-A boot snapshot covers a soft reset, as finishers do. If no number or slot can be had (it cannot happen by the counts
-above, but it is still guarded), that slot fights empty, with `ERROR` in the log and `content.move.lend_failed`.
+DW1 has no soft reset (GAME.md 10.1), so no reset restore exists (Phase A ruling): the restore runs at every fight
+exit and at every lend, and a savestate from other packs is refilled with the lend carried over, its exit restoring.
+If no number or slot can be had (it cannot happen by the counts above, but it is still guarded), or the move's effect
+cannot be read (probed before anything is written; Phase A ruling), that slot fights empty, with `ERROR` in the log
+and `content.move.lend_failed`.
 
 **Hits.** The served effect anchors on the caster's effect type (`getOriginalType`, which the port already answers),
 so the learner rule's list test is exactly what makes it hit.
@@ -216,7 +224,9 @@ so the learner rule's list test is exactly what makes it hit.
   the arena row) treats a slot holding a pack move as taken. The stock check that keeps the Tech screen from closing
   with no damaging move equipped (`game_menu.c:1747-1766`) counts a pack move.
 - **A card is never left with no move (Ruling M9).** When every slot 0-2 of the card copy would be 0xFF because
-  pack moves fill them, the card copy's slot 0 gets the partner's first learned regular stock move in its row. A
+  pack moves fill them, the lowest slot that holds a pack line gets the partner's first learned regular stock move in
+  its row (Phase A ruling: not literally slot 0, so the line's move goes back over it). "Regular" is a stock move
+  0x00-0x39 with power != 0; with none learned, the first learned 0x00-0x39. A
   load with the pack puts the record's move back over it. A load without the pack, or in the unmodded game, can
   fight, and a tournament intro does not wait on CONFIRM (GAME.md 15.7). In the live game a pack-only loadout is fine:
   the lend fills the slots before every fight.
@@ -226,8 +236,9 @@ so the learner rule's list test is exactly what makes it hit.
   - a record holding `moves_equipped` is the next record format.
 
   Loaded without the pack, or with a version that dropped the move, the slot stays empty and the line is kept, so the
-  move comes back equipped with the pack. Loaded with a partner that cannot learn it, the line is dropped and the
-  slot is empty: the move stays learned.
+  move comes back equipped with the pack. A kept line follows Ruling M8 too (Phase A ruling): it is carried only while
+  the partner is still that species and its slot is still 0xFF or holds the recorded fill. Loaded with a partner that
+  cannot learn it, the line is dropped and the slot is empty: the move stays learned.
 - **Tournaments** use the same at-rest record (the live partner fights).
 - **Battle Mode registrations (Ruling M7, after the builder check).** Versus fights a card's registrations (GAME.md
   15.6), which `registerBattleData` copies from the partner's three slots (+0x1D), so an at-rest 0xFF would be
@@ -327,8 +338,8 @@ Each phase merges on its own, on the owner's word.
 
 ## Left to the builder
 
-- Exact arena offsets and sizes: the lend records, four alias tables of 0x3E words, the at-rest records, name buffers.
-  Done through the layout generator.
+- Exact arena offsets and sizes: the lend records, four alias tables of 0x3E u32 entries, the at-rest records, name
+  buffers. Done through the layout generator.
 - Whether the at-rest record lives beside `MOVE_STATE` or in its own arena row.
 - The STD and VS addresses of each hook and their four-word guards (the finisher hooks give the pattern), and whether
   `battleMoveLearning` runs before or after the fight-exit restore. The Phase B design already reads names from the

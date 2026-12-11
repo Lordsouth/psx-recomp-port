@@ -9,6 +9,29 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ---
 
+## Unreleased
+
+**New for modders: packs can add techniques (Part 9 Phase A).** A pack's `moves/<name>/move.toml` gives a move its
+name, element, numbers, the stock move whose animation each Digimon plays for it and the effect it plays (a stock
+move's, or an effect file). `content_check` lists which Digimon can learn each move with your disc. A learned pack
+move shows on the Tech screen's page 2, is equipped there into one of the same three slots, and fights in field
+battles and tournaments: each fight lends it an unused stock technique number and puts everything back at its end. A
+move that cannot be lent (its effect unreadable, say) leaves its slot empty for that fight and logs an error; the game
+never stops on it.
+
+Not yet: nothing in play teaches a pack move. Battle learning, a `teach` item effect and map scripts come with Phase
+B, so for now only a debug build's `content move teach` command does. Enemies and map characters use stock moves only,
+and a Battle Mode registration made with a pack move equipped has that slot empty.
+
+**Saves.** The memory card holds an equipped pack move as an empty slot, and the content record keeps it
+(`moves_equipped`). A record holding one is written as format 8, which older ports refuse. A card whose three slots
+would all be empty keeps one stock move in the slot of the lowest pack move, so it still fights in an unmodded game;
+with the pack, the pack move goes back over it. Loaded without the pack, the move comes back the next time the pack is
+installed, as long as that slot was left alone and the partner did not evolve. `docs/CONTENT.md` "Moves" has the
+details.
+
+---
+
 ## 0.8.1
 
 **Fixed: an update unpacked over an older install kept running the older game.**
