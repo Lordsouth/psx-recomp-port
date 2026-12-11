@@ -57,6 +57,8 @@ COUNTERS = 0x80134FCC                                # TOURNAMENTS_WON, TOURNAME
 SCRIPT_STATE_PTR = 0x80134FB8                        # triggers at +0xF5, pstats at +0x159 (stock and 1.5)
 PARTICIPANTS, PLAYER_SLOT, OPPONENT = 0x80135150, 0x8013514D, 0x801350E8
 DGET_BUFFER, SCHED_COL = 0x801353A8, 0x801353AC      # the schedule's buffer; its column, then row
+UI_BOX, UI_BOX_SIZE = 0x8013D390, 0x24               # UIBoxData[6]: state i16 +0x12, tick +0x1C (include/dw/ui.h)
+SCHEDULE_TICK = 0x80081344                           # DGET's tickTournamentSchedule (USA)
 SPRITE_CLUT, PROJ_ICONS = 0x8007A49C, 0x8007A50C     # STD's 112-entry tables, resident during a cup
 ICON_REFS = [(0x8005E250, 0x8005E254), (0x8005E29C, 0x8005E2A0), (0x8005E3B8, 0x8005E3BC), (0x8005E404, 0x8005E408)]
 OFF = ('format_version = 2\n\n[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n'
@@ -227,6 +229,16 @@ def _run(a):
         g.set("evolution_target", -1)
         return g.partner_type == t
 
+    def schedule_box(open_=False):
+        """DGET's schedule box: UI_BOX_DATA[2] with tick tickTournamentSchedule, opening (state not 0) or, with open_,
+        taking input (state 1, box 3 shut: the tick's own test, src/dget/dget.c:472-474). The tick stays after the box
+        closes, so the state is what tells a later visit's box."""
+        b = UI_BOX + 2 * UI_BOX_SIZE
+        state2 = i16s(b + 0x12, 1)[0]
+        if word(b + 0x1C) != SCHEDULE_TICK or state2 == 0:
+            return False
+        return not open_ or (state2 == 1 and i16s(UI_BOX + 3 * UI_BOX_SIZE + 0x12, 1)[0] == 0)
+
     def register(cup, row=None):
         """Greymon, Yes, the schedule; today's column, the row holding `cup`; enter. -> how it registered."""
         g.d.write_bytes(struct.pack("<hh", 9, 0), HOUR)
@@ -235,9 +247,16 @@ def _run(a):
         if not trig(91):                             # Greymon's first-visit speech
             g.route("6:cross,40:none")
             clear_text()
-        for pause in (1.0, 1.0, 1.5):                # talk, the Yes/No, Yes: the schedule opens
+        for _ in range(8):                           # talk, the Yes/No, Yes, a press more for a box still typing
             g.route("6:cross,40:none")
-            time.sleep(pause)
+            end = g.d.frame() + 90                   # guest frames: a slow host gets no fewer
+            while g.d.frame() < end and not schedule_box():
+                time.sleep(0.05)
+            if schedule_box():                       # opening or open: no further press, it would pick a row
+                break
+        end = g.d.frame() + 120
+        while g.d.frame() < end and not schedule_box(open_=True):
+            time.sleep(0.05)
         buf = rd(word(DGET_BUFFER), 30)
         print("schedule (5 days x 6, bit 0x80 open to the partner, 0x40 open with a penalty):", buf.hex(), flush=True)
         shot("schedule")
