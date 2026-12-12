@@ -68,6 +68,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -269,16 +270,16 @@ void equip_set(int slot, int index, int species) {
     if (psx_mod_read_word(e) != (uint32_t)(index | species << 16)) psx_mod_write_word(e, (uint32_t)(index | species << 16));
 }
 
-/* The learner rule for the partner now (its live row, getOriginalType's answer, its key when a pack Digimon). It can
- * read an .efe file, so the answer is kept until the partner, its row or the list changes. */
-bool can_learn(Guest& g, const List& l, int index) {
+/* The learner rule for the partner now (its live row, the effect type `type`, its key when a pack Digimon; INT_MIN:
+ * the type the rule derives, as a record's load does). It can read an .efe file, so the answer is kept until the
+ * partner, its row or the list changes. */
+bool can_learn(const List& l, int index, int type) {
     const ContentMove* mv = pack_of(l, index);
     const ContentRegistry* reg = dw_content_registry();
     if (!mv || !reg) return false;
     const uint32_t t = psx_mod_read_word(PARTNER);
     uint8_t row[16];
     for (uint32_t i = 0; i < 16; ++i) row[i] = psx_mod_read_byte(DDATA + t * 0x34u + 35u + i);
-    const int type = (int)g.call(ORIGINAL_TYPE, {(int32_t)t});
     static std::map<std::string, bool> cache;  /* emulation thread only */
     static uint64_t sig = 0;
     if (sig != l.sig) cache.clear(), sig = l.sig;
@@ -289,6 +290,10 @@ bool can_learn(Guest& g, const List& l, int index) {
     const ContentEntry* e = t >= CONTENT_N_STOCK && t < CONTENT_N_ROWS ? content_slot_entry((uint8_t)t) : nullptr;
     return cache[k] = content_move_learnable(*reg, reg->stock, *mv, (int)t, row, type, e ? e->key.c_str() : nullptr,
                                              content_moves_kept((int)t));
+}
+/* The same with the guest's getOriginalType answer for the partner. */
+bool can_learn(Guest& g, const List& l, int index) {
+    return can_learn(l, index, (int)g.call(ORIGINAL_TYPE, {(int32_t)psx_mod_read_word(PARTNER)}));
 }
 
 /* A name as drawString takes it, written at the call's scratch past its RECTs; its address. */
@@ -1031,6 +1036,24 @@ bool dw_content_learn_key(const std::string& key) {
             return true;
         }
     return false;
+}
+
+/* No guest call here (a refusal test and a script statement have none to hand): the learner rule gets the effect type
+ * it derives (INT_MIN), as a record's load does; the Tech screen's own test asks getOriginalType, which answers from
+ * the same ORIGINAL_TYPES rows. */
+int dw_move_teach_check(const char* key) {
+    if (!key || !dw_content_registry()) return DW_TEACH_UNKNOWN;
+    const List& l = list();
+    for (uint32_t i = DW_MOVE_FIRST_EXTRA; i < l.moves.size(); ++i)
+        if (l.keys[i] == key && pack_of(l, (int)i))
+            return learned(i) ? DW_TEACH_KNOWN : can_learn(l, (int)i, INT_MIN) ? DW_TEACH_TAUGHT : DW_TEACH_NOT_LEARNER;
+    return DW_TEACH_UNKNOWN;
+}
+
+int dw_move_teach(const char* key) {
+    const int r = dw_move_teach_check(key);
+    if (r == DW_TEACH_TAUGHT) dw_content_learn_key(key);
+    return r;
 }
 
 void dw_content_learned_clear() {

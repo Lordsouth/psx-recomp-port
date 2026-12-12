@@ -1,4 +1,4 @@
-/* content_effects.h: effect vocabulary 1. */
+/* content_effects.h: effect vocabulary 2. */
 #include "content_effects.h"
 
 #include <algorithm>
@@ -6,7 +6,7 @@
 #include <cstring>
 
 namespace {
-enum Kind { Num, Flag, HalfFull, Key, Keys, Name };
+enum Kind { Num, Flag, HalfFull, Key, Keys, Name, MoveKey };
 struct Field {
     const char* name;
     Kind kind;
@@ -36,11 +36,13 @@ constexpr Field FOOD[] = {{"energy", Num, 0, 100, false},        {"weight", Num,
 constexpr Field EVOLVE[] = {{"into", Key, 0, 0, true}, {"from", Keys, 1, 64, false}};
 constexpr Field SET_VAR[] = {{"name", Name, 1, 24, true}, {"value", Num, INT32_MIN, INT32_MAX, false},
                              {"add", Num, INT32_MIN, INT32_MAX, false}};
+constexpr Field TEACH[] = {{"move", MoveKey, 0, 0, true}};
 #define N(a) (sizeof(a) / sizeof((a)[0]))
 constexpr Type TYPES[] = {{"heal", EffectType::Heal, HEAL, N(HEAL)},         {"cure", EffectType::Cure, CURE, N(CURE)},
                           {"revive", EffectType::Revive, REVIVE, N(REVIVE)}, {"stat", EffectType::Stat, STAT, N(STAT)},
                           {"food", EffectType::Food, FOOD, N(FOOD)},         {"evolve", EffectType::Evolve, EVOLVE, N(EVOLVE)},
-                          {"set_var", EffectType::SetVar, SET_VAR, N(SET_VAR)}};
+                          {"set_var", EffectType::SetVar, SET_VAR, N(SET_VAR)},
+                          {"teach", EffectType::Teach, TEACH, N(TEACH)}};
 
 const Type* type_of(const std::string& name) {
     for (const Type& t : TYPES)
@@ -52,6 +54,12 @@ bool digimon_key(const ContentValue& v) {
     std::string type;
     return v.is_string() && v.as_string().str.size() <= CONTENT_KEY_MAX && content_key_type(v.as_string().str, &type) &&
            type == "digimon";
+}
+/* A pack's move key: a stock technique is not taught this way (its bit is the card's, learnMove's) */
+bool pack_move_key(const ContentValue& v) {
+    std::string type;
+    return v.is_string() && v.as_string().str.size() <= CONTENT_KEY_MAX && v.as_string().str.compare(0, 6, "stock:") &&
+           content_key_type(v.as_string().str, &type) && type == "move";
 }
 }  // namespace
 
@@ -117,6 +125,9 @@ void content_effect_check(const ContentValue& t, size_t n, std::vector<std::stri
                     for (size_t k = 0; k < v.as_array().size(); ++k)
                         key(v.as_array()[k], std::string(f.name) + "[" + std::to_string(k) + "]");
                 }
+                break;
+            case MoveKey:
+                if (!pack_move_key(v)) add(f.name, "expected a pack move key (<pack>:move/<name>, not stock)");
                 break;
             case Name:
                 if (!v.is_string()) add(f.name, "expected text in quotes");
@@ -196,6 +207,9 @@ std::vector<ItemEffect> content_item_effects(const ContentEntry& e) {
                 break;
             case EffectType::SetVar:
                 x.var = str("name"), x.has_add = tab.count("add") > 0, x.value = num(x.has_add ? "add" : "value");
+                break;
+            case EffectType::Teach:
+                x.move = str("move");
                 break;
             }
             out.push_back(std::move(x));

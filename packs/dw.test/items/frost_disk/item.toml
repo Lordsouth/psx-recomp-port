@@ -1,0 +1,14 @@
+# dw.test:item/frost_disk -- teaches the partner the test pack's Frost Spit. Synthetic icon, no game data.
+format = 1
+name = "Frost Disk"
+description = "Teaches Frost Spit."
+price = 100
+merit_price = 0
+use = "field"
+droppable = true
+sort = "misc"
+icon = "icon.tim"
+
+[[effect]]
+type = "teach"
+move = "dw.test:move/frost_spit"

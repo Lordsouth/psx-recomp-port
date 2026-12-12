@@ -88,8 +88,9 @@ ContentProblem entry_problem(const ContentEntry& e, const std::string& field, co
     const size_t slash = e.folder.rfind('/', e.folder.rfind('/') - 1);
     return {e.folder.substr(0, slash), e.folder.substr(slash + 1) + "/" + e.type->file, field, message};
 }
-/* The keys an item's [[effect]] list names (an evolve's into and from), as (field, key) under where ("effect"): the
- * loader resolves them as it does a field's keys. A table its own check refuses names none (it is refused already). */
+/* The keys an item's [[effect]] list names (an evolve's into and from, a teach's move), as (field, key) under where
+ * ("effect"): the loader resolves them as it does a field's keys. A table its own check refuses names none (it is
+ * refused already). */
 void effect_refs(const ContentValue& list, const std::string& where,
                  std::vector<std::pair<std::string, std::string>>* out) {
     if (!list.is_array()) return;
@@ -97,8 +98,10 @@ void effect_refs(const ContentValue& list, const std::string& where,
         const ContentValue& t = list.as_array()[i];
         std::vector<std::string> bad;
         content_effect_check(t, i, &bad);
-        if (!bad.empty() || t.as_table().at("type").as_string().str != "evolve") continue;
-        const std::string at = where + "[" + std::to_string(i) + "]";
+        if (!bad.empty()) continue;
+        const std::string at = where + "[" + std::to_string(i) + "]", type = t.as_table().at("type").as_string().str;
+        if (type == "teach") out->push_back({at + ".move", t.as_table().at("move").as_string().str});
+        if (type != "evolve") continue;
         out->push_back({at + ".into", t.as_table().at("into").as_string().str});
         if (const ContentValue* from = get(t, "from"))
             for (size_t k = 0; k < from->as_array().size(); ++k)
@@ -580,8 +583,8 @@ void check_sleep_anim(const ContentFields& f, const StockCatalog* stock, const f
  * checked alone: the name and the description fit their boxes in pixels (content_text_width), the icon file (relative
  * to dir) is a 16 x 16 4-bit TIM (content_icon_problem), each [[effect]] passes content_effect_check. With `rules` (a
  * pack item), the merged fields are then checked as one item: one evolve at most, and only with use = "field" (an
- * evolution started in battle corrupts the fight, recon 5); then what loads but is likely a mistake is warned, when
- * this table set it. Problems and warnings point at prefix + field. */
+ * evolution started in battle corrupts the fight, recon 5), a teach only with use = "field" too; then what loads but is
+ * likely a mistake is warned, when this table set it. Problems and warnings point at prefix + field. */
 void check_item(const ContentFields& f, const std::set<std::string>* here, bool rules, const fs::path& dir,
                 const std::string& pack, const std::string& path, const std::string& prefix,
                 std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
@@ -637,8 +640,11 @@ void check_item(const ContentFields& f, const std::set<std::string>* here, bool 
     bool food = false;
     for (size_t i = 0; i < list.size(); ++i) food |= type(i) == "food";
     for (size_t i = 0, evolves = 0; i < list.size(); ++i) {
-        if (type(i) != "evolve") continue;
         const std::string at = prefix + "effect[" + std::to_string(i) + "]";
+        if (type(i) == "teach" && use != "field")
+            problems.push_back({pack, path, at, "a teach effect needs use = \"field\" (this item's use is \"" + use +
+                                                    "\")"});
+        if (type(i) != "evolve") continue;
         if (use != "field")
             problems.push_back({pack, path, at, "an evolve effect needs use = \"field\" (this item's use is \"" + use +
                                                     "\")"});

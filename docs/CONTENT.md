@@ -1021,7 +1021,7 @@ the disc is stored in the repository. The Gems of a 1.5 save come back with the 
   -1 for not handable); the port reads format 1 too. A development build older than Phase C refuses format 2 and
   converts nothing.
 
-**Effects** (effect vocabulary 1). Each `[[effect]]` table has a `type` and that type's fields; a field left out is 0,
+**Effects** (effect vocabulary 2). Each `[[effect]]` table has a `type` and that type's fields; a field left out is 0,
 or false, unless the table gives another default. The game runs them in file order on the partner.
 
 | `type` | Fields | Where it applies | What it does |
@@ -1033,22 +1033,23 @@ or false, unless the table gives another default. The game runs them in file ord
 | `food` | `energy` 0-100, `weight` -99 to 99, `happiness`, `discipline` and `tiredness` -100 to 100, `lifetime` -999 to 999 (hours); `hunger` (default true), `refuse_when_full` (default false) | field only | Food and hunger, below. |
 | `evolve` | `into`: a Digimon key (required); `from`: a list of 1-64 Digimon keys | field only | Evolve, below. |
 | `set_var` | `name`: a pack variable (1-24 of `a-z`, `0-9` and `_`; Pack variables); exactly one of `value` or `add`, a 32-bit whole number | field and battle | Sets the pack's variable to `value`, or adds `add` to it: an unset variable counts as 0, and the sum stops at the 32-bit limits. |
+| `teach` | `move`: a pack move key (`<pack>:move/<name>`, not `stock:`; required) | field only | Teach, below. |
 
 A problem in an `[[effect]]` refuses the item, with its file, `effect[<n>].<field>` and why: an unknown type (`unknown
-effect type 'x': this build knows effect vocabulary version 1`), a field its type does not have (`unknown key: a heal
+effect type 'x': this build knows effect vocabulary version 2`), a field its type does not have (`unknown key: a heal
 effect's fields are hp, mp`), a value out of range, a key that does not resolve, or a table that would do nothing (`a
 heal effect needs hp or mp above 0`). An item holds one `evolve` at most, only with `use = "field"`, and never beside a
-`food`. These load with a warning: a `stat` or `food` in an item usable in battle (`effect[<n>]: a stat effect does
-nothing in battle`), `status = true` in a field-only item (`only cured in battle, and this item is used only in the
-field`), and the two `use` warnings above. `content_check schema item` gives the vocabulary in `effect`'s description,
-and `content_check check` prints each pack item's effects as the game reads them (`effects: <key>: heal hp 700 mp 300`)
-with the mod report.
+`food`; a `teach` needs `use = "field"` too. These load with a warning: a `stat` or `food` in an item usable in battle
+(`effect[<n>]: a stat effect does nothing in battle`), `status = true` in a field-only item (`only cured in battle, and
+this item is used only in the field`), and the two `use` warnings above. `content_check schema item` gives the
+vocabulary in `effect`'s description, and `content_check check` prints each pack item's effects as the game reads them
+(`effects: <key>: heal hp 700 mp 300`) with the mod report.
 
 **Using an item.** A pack item is used as a stock one is: the bag's Use in the field, the battle's item box. The log
 says `used <key>` once a key.
-- **In battle** `stat`, `food` and `evolve` do nothing: a stat raised in a fight is put back when it ends, and an
-  evolution would break the fight. `heal`, `cure`, `revive` and `set_var` apply. A thrown item leaves the bag when it is
-  thrown, so one thrown at a fallen partner is lost unless it revives, as a stock one is.
+- **In battle** `stat`, `food`, `evolve` and `teach` do nothing: a stat raised in a fight is put back when it ends,
+  and an evolution would break the fight. `heal`, `cure`, `revive` and `set_var` apply. A thrown item leaves the bag
+  when it is thrown, so one thrown at a fallen partner is lost unless it revives, as a stock one is.
 - **An effect that fails** (a `set_var` past the pack's 32 variables) logs `item <key>: effect <n> (<type>) not
   applied: <why>` and counts `content.item.effect_failed`; the effects after it still run.
 - **No stock extras.** A pack item gets no discipline roll (an undisciplined partner may refuse a stock heal or chip,
@@ -1058,9 +1059,10 @@ says `used <key>` once a key.
 
 **Refusal.** In the field the partner may shake its head: the item stays in the bag and nothing happens. The game's own
 test runs first, unchanged, so stock items behave as before; then a pack item it accepted is refused when a `food` has
-`refuse_when_full = true` and the partner is not hungry, or when an `evolve` cannot happen (Evolve, below). The log
-says `refused <key>: <why>`, once a key until the next map. The item right after a scold is accepted by the stock
-rule; a pack refusal leaves that grace for the next item. Nothing refuses an item thrown in battle.
+`refuse_when_full = true` and the partner is not hungry, when an `evolve` cannot happen (Evolve, below), or when a
+`teach` cannot teach (Teach, below). The log says `refused <key>: <why>`, once a key until the next map. The item right
+after a scold is accepted by the stock rule; a pack refusal leaves that grace for the next item. Nothing refuses an item
+thrown in battle.
 
 **Food and hunger.** A `food` effect does what a stock food does, with its numbers, in this order: energy (capped at
 the Digimon's energy cap); tiredness, where a positive value tires and a negative one rests, floored at 0
@@ -1084,6 +1086,13 @@ Fix). The feed is refused and the item kept when:
 
 The target is bound only once the feed is accepted. The loader refuses an `evolve` in an item whose `use` is not
 `field`, a second one, and one beside a `food`.
+
+**Teach.** A `teach` effect teaches the partner the pack move `move` (Moves): it is learned, as one learned in battle
+is, and the Tech screen can equip it. The log says `taught <move> (item <key>)`. The feed is refused and the item kept
+when the partner knows the move already (`teach: the partner knows <move> already`) or cannot learn it by the learner
+rule against its moves now (`teach: the partner (<Digimon key>) cannot learn <move>`). The loader refuses a `teach` in
+an item whose `use` is not `field`, a key that is not a pack move (`expected a pack move key`), and one that does not
+resolve (`unknown key`).
 
 **Fishing.** Fishing offers every bag item of the `food` sort as bait, and draws the bait on the water by a rule that has
 no art for an id over 127 (GAME.md 17.10). So a pack item is never bait: `sort = "food"` sorts it as misc, and the
@@ -2149,7 +2158,7 @@ and on):
 | `save_load`, `missing_pack`, `versus` | Saving and loading it, a save that needs a pack that is gone, and a Battle Mode registration of it (Saves). |
 | `roster_parity` | With the Expanded Roster on and the pack installed, every roster and stock Digimon keeps its rows, and the roster's own evolution check passes. |
 
-**Its items** (Part 7). Beside the gem (Items, above: no effects, never used), eleven items each hold what one
+**Its items** (Part 7). Beside the gem (Items, above: no effects, never used), twelve items each hold what one
 `tools/verify_item_effects.py` mode uses, with a synthetic icon:
 
 | Item | `use` | Effects | Mode |
@@ -2165,6 +2174,7 @@ and on):
 | `bun` | field | food: energy 20 | `food` |
 | `evo_greymon` | field | evolve into Greymon, from Agumon | `evolve` |
 | `evo_tester` | field | evolve into the tester (no `from`: one level up) | `evolve` |
+| `frost_disk` | field | teach `dw.test:move/frost_spit` (Part 9 Phase B) | `teach`, `teach_refused` |
 
 **Its move** (Part 9 Phase A). `dw.test/moves/frost_spit/move.toml` is the move `tools/verify_moves.py` teaches the
 partner (`content move teach`), equips on page 2 and fights with; the modes that need more moves write them into a

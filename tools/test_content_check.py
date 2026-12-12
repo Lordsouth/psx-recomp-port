@@ -2462,11 +2462,12 @@ class Schema(unittest.TestCase):
         self.assertFalse(doc["additionalProperties"])
         # the effect vocabulary, every type with its fields and ranges (docs/CONTENT.md, "Items")
         vocab = doc["properties"]["effect"]["description"]
-        for part in ("effect vocabulary 1", "heal: hp 0-9999, mp 0-9999", "cure: status, injury, sickness",
+        for part in ("effect vocabulary 2", "heal: hp 0-9999, mp 0-9999", "cure: status, injury, sickness",
                      'revive: hp "half" or "full"', "stat: offense, defense, speed, brain 0-999; hp_max, mp_max 0-9999",
                      "food: energy 0-100, weight -99-99, happiness, discipline, tiredness -100-100, lifetime -999-999, "
                      "hunger (default true), refuse_when_full (default false)",
-                     "evolve: into (a Digimon key), from (1-64 Digimon keys)", "set_var: name, value or add"):
+                     "evolve: into (a Digimon key), from (1-64 Digimon keys)", "set_var: name, value or add",
+                     "teach: move (a pack move key)"):
             self.assertIn(part, vocab)
 
     def test_move_schema(self):
@@ -2679,11 +2680,16 @@ class Items(unittest.TestCase):
         fields.update(edits)
         return "format = 1\n" + "".join("%s = %s\n" % kv for kv in fields.items())
 
-    def check(self, text, icon=None, extra=""):
-        """Check a pack x holding one item folder a: text (plus extra lines after it) and its icon file."""
+    def check(self, text, icon=None, extra="", move=False):
+        """Check a pack x holding one item folder a: text (plus extra lines after it) and its icon file; with move,
+        the move x:move/frost_spit (MOVE_TOML) beside it."""
         with tempfile.TemporaryDirectory() as tmp:
             folder = os.path.join(tmp, "x", "items", "a")
             os.makedirs(folder)
+            if move:
+                os.makedirs(os.path.join(tmp, "x", "moves", "frost_spit"))
+                with open(os.path.join(tmp, "x", "moves", "frost_spit", "move.toml"), "w", newline="\n") as f:
+                    f.write(MOVE_TOML)
             with open(os.path.join(tmp, "x", "pack.toml"), "w", newline="\n") as f:
                 f.write(pack_toml("x"))
             with open(os.path.join(folder, "item.toml"), "w", encoding="utf-8", newline="\n") as f:
@@ -2757,6 +2763,7 @@ class Items(unittest.TestCase):
         "dw.test:item/chip": "stat offense 30 defense 0 speed 0 brain 0 hp_max 200 mp_max 0",
         "dw.test:item/evo_greymon": "evolve into stock:digimon/greymon from stock:digimon/agumon",
         "dw.test:item/evo_tester": "evolve into dw.test:digimon/tester",
+        "dw.test:item/frost_disk": "teach dw.test:move/frost_spit",
         "dw.test:item/gem": None,
         "dw.test:item/phoenix": "revive full",
         "dw.test:item/salve": "cure injury sickness",
@@ -2766,10 +2773,10 @@ class Items(unittest.TestCase):
         "dw.test:item/tonic": "heal hp 700 mp 300",
     }
 
-    def effects(self, *tables, **edits):
-        """Check item a holding these [[effect]] tables (TOML body text each); use defaults to field."""
+    def effects(self, *tables, move=False, **edits):
+        """Check item a holding these [[effect]] tables (TOML body text each); use defaults to field. move: as check."""
         edits.setdefault("use", '"field"')
-        return self.check(self.item(**edits), extra="".join("[[effect]]\n%s\n" % t for t in tables))
+        return self.check(self.item(**edits), extra="".join("[[effect]]\n%s\n" % t for t in tables), move=move)
 
     def packs(self, packs, disc=True):
         """packs: {folder: (pack.toml text, {item folder: item.toml text})}; each item folder and each pack folder
@@ -2798,7 +2805,7 @@ class Items(unittest.TestCase):
     def test_effect_unknown_type(self):
         self.assertEqual(self.effects('type = "teleport"')[:2],
                          (1, [self.W + "effect[0].type: unknown effect type 'teleport': this build knows effect "
-                                       "vocabulary version 1"]))
+                                       "vocabulary version 2"]))
         self.assertEqual(self.effects("hp = 5")[:2], (1, [self.W + "effect[0].type: missing required field"]))
 
     def test_effect_unknown_field(self):
@@ -2861,6 +2868,29 @@ class Items(unittest.TestCase):
         self.assertEqual(self.effects(evolve + "\nfrom = []")[:2],
                          (1, [self.W + "effect[0].from: 1 to 64 Digimon keys (has 0)"]))
         self.assertEqual(self.effects('type = "evolve"')[:2], (1, [self.W + "effect[0].into: missing required field"]))
+
+    TEACH = 'type = "teach"\nmove = "x:move/frost_spit"'
+
+    def test_teach_effect_loads(self):
+        code, out, err = self.effects(self.TEACH, move=True)
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("  x:item/a\n", err)
+        self.assertIn("effects: x:item/a: teach x:move/frost_spit\n", err)
+
+    def test_teach_refused(self):
+        not_move = "effect[0].move: expected a pack move key (<pack>:move/<name>, not stock)"
+        needs = 'effect[0]: a teach effect needs use = "field" (this item\'s use is "%s")'
+        for tables, use, expect in (
+                (['type = "teach"'], "field", "effect[0].move: missing required field"),
+                (['type = "teach"\nmove = "stock:item/meat"'], "field", not_move),
+                (['type = "teach"\nmove = "x:digimon/frost_spit"'], "field", not_move),
+                (['type = "teach"\nmove = "stock:move/spit_fire"'], "field", not_move),
+                (['type = "teach"\nmove = 3'], "field", not_move),
+                ([self.TEACH], "battle", needs % "battle"),
+                ([self.TEACH], "both", needs % "both"),
+                (['type = "teach"\nmove = "x:move/nothing"'], "field", "effect[0].move: unknown key 'x:move/nothing'")):
+            code, out, err = self.effects(*tables, move=True, use='"%s"' % use)
+            self.assertEqual((code, out), (1, [self.W + expect]), tables)
 
     def test_effect_warnings(self):
         self.assertEqual(self.effects('type = "heal"\nhp = 5', use='"none"')[:2],

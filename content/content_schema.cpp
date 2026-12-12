@@ -357,7 +357,7 @@ constexpr ContentField ITEM[] = {
                                      "(content_icon_problem)"),
     L(R("sold_at", false, "shop", 0, -1, "port-defined: the shops that list it, 1-7 stock:shop keys (content_stock.h)"), 1, 7),
     L({"effect", K::Table, false, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr, 0,
-       "port-defined: what using it does, effect vocabulary 1, run in order; each table's type is one of: "
+       "port-defined: what using it does, effect vocabulary 2, run in order; each table's type is one of: "
        "heal: hp 0-9999, mp 0-9999 (one above 0), field and battle; "
        "cure: status, injury, sickness (true or false, one true), status only in battle; "
        "revive: hp \"half\" or \"full\", field and battle; "
@@ -368,7 +368,9 @@ constexpr ContentField ITEM[] = {
        "and no food effect; "
        "without from, the target's level must be the partner's + 1; "
        "set_var: name, value or add (one of them, a 32-bit whole number), the pack variable set or added to, field "
-       "and battle (content_effects.h)", nullptr}, 0, 16),
+       "and battle; "
+       "teach: move (a pack move key), field only, with use = \"field\": the partner learns it, refused when it knows "
+       "it or cannot learn it (content_effects.h)", nullptr}, 0, 16),
 };
 
 /* A pack move (docs/CONTENT.md, "Moves"; content_moves.h): the Move row of a regular technique, a fight lends it a free

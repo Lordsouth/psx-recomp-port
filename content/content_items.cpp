@@ -8,6 +8,7 @@
 #include "content_slots.h"
 #include "content_text.h"
 #include "../dw_guest.h"
+#include "../dw_moves.h"
 
 #include "cpu_state.h"
 #include "func_override.h"
@@ -505,6 +506,20 @@ std::string evolve_refusal(const ContentEntry& e, const ItemEffect& x) {
     return "";
 }
 
+/* Why a teach would not teach (dw_move_teach_check, which changes nothing): "" teaches. */
+std::string teach_why(const ItemEffect& x) {
+    switch (dw_move_teach_check(x.move.c_str())) {
+    case DW_TEACH_TAUGHT: return "";
+    case DW_TEACH_KNOWN: return "the partner knows " + x.move + " already";
+    case DW_TEACH_NOT_LEARNER: {
+        const int32_t partner = (int32_t)psx_mod_read_word(PARTNER);
+        const std::string pkey = dw_content_key_of(partner);
+        return "the partner (" + (pkey.empty() ? std::to_string(partner) : pkey) + ") cannot learn " + x.move;
+    }
+    default: return x.move + " is not loaded in this session";
+    }
+}
+
 /* The stock buy list's flag rule (shopFillBuyItemList, src/main/script_common.c:719-757) for value v at `price`
  * against `budget`: 0 when it costs more; with a free bag slot 1 unless a stack of it holds 99; with none, 1 when a
  * stack of it holds under 99 (giveItem keeps one stack a type). The stock merit list skips the 99 test with a free slot
@@ -752,12 +767,13 @@ bool content_items_refuse(uint8_t v, std::string* why) {
         if (x.type == EffectType::Food && x.refuse_when_full && !(psx_mod_read_word(PARA) & 4))
             return *why = "the partner is full (refuse_when_full)", true;
         if (x.type == EffectType::Evolve && !(*why = evolve_refusal(*e, x)).empty()) return true;
+        if (x.type == EffectType::Teach && !(*why = teach_why(x)).empty()) return *why = "teach: " + *why, true;
     }
     return false;
 }
 
 /* The stock handlers' work (recon 1; src/main/item.c) on the partner, effect by effect in file order. In battle stat,
- * food and evolve do nothing, and the floating numbers and BTL_ calls run only there. */
+ * food, evolve and teach do nothing, and the floating numbers and BTL_ calls run only there. */
 void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battle) {
     std::vector<ItemEffect> fx;
     try {
@@ -765,7 +781,7 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
     } catch (const std::exception& ex) {
         return plan_log("ERROR: item " + e.key + ": its effects do not read: " + ex.what());
     }
-    static const char* const TYPES[] = {"heal", "cure", "revive", "stat", "food", "evolve", "set_var"};
+    static const char* const TYPES[] = {"heal", "cure", "revive", "stat", "food", "evolve", "set_var", "teach"};
     Guest g(cpu);
     const int32_t partner = (int32_t)psx_mod_read_word(ENTITY_TABLE + 4);
     const auto text = [&](int32_t value, int icon) { g.call(ADD_ENTITY_TEXT, {partner, 0, 0xB, value, icon}); };
@@ -858,6 +874,16 @@ void content_effects_run(struct CPUState* cpu, const ContentEntry& e, bool battl
             }
             break;
         }
+        case EffectType::Teach:  /* the refusal let it through; a second teach of the move in one item does not teach */
+            if (battle) break;
+            if (dw_move_teach(x.move.c_str()) == DW_TEACH_TAUGHT) {
+                plan_log("taught " + x.move + " (item " + e.key + ")");
+                break;
+            }
+            plan_log("item " + e.key + ": effect " + std::to_string(n) + " (" + TYPES[(int)x.type] + ") not applied: " +
+                     teach_why(x));
+            psx_mod_counter_add("content.item.effect_failed", 1);
+            break;
         }
     }
     if (fed && !evolved) hunger(g, partner);

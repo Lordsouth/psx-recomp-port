@@ -42,6 +42,14 @@ int dw_move_equipped(int slot);
 /* Every at-rest record cleared (a load or a new game: dw_content_learned_clear calls it). */
 void dw_move_equip_clear(void);
 
+/* Teaching the partner a pack move (an item's `teach` effect, a map script's `teach`). key: "<pack>:move/<name>". */
+enum DwTeach { DW_TEACH_TAUGHT, DW_TEACH_KNOWN, DW_TEACH_NOT_LEARNER, DW_TEACH_UNKNOWN };
+/* Teaches it (its learned bit) when the move is loaded this session, not learned, and the partner can learn it (the
+ * learner rule against its live row); returns DW_TEACH_TAUGHT then. Otherwise changes nothing and says why. */
+int dw_move_teach(const char* key);
+/* dw_move_teach's answer, changing nothing: DW_TEACH_TAUGHT says it would teach it. */
+int dw_move_teach_check(const char* key);
+
 #ifdef DW_TEST_HOOKS
 /* Test builds only (CMake -DDW_TEST_HOOKS=ON; `content move test add <key> <name>`, queued to a VBlank): a fake
  * technique, name and icon only (no battle data), appended to the list at DW_MOVE_FIRST_EXTRA + n; its icon (the row

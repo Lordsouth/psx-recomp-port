@@ -1024,6 +1024,7 @@ int main(int argc, char** argv) {
                 case EffectType::SetVar:
                     s = "set_var " + x.var + (x.has_add ? " add " : " value ") + std::to_string(x.value);
                     break;
+                case EffectType::Teach: s = "teach " + x.move; break;
                 }
                 line += (line.empty() ? "" : "; ") + s;
             }

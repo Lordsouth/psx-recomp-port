@@ -41,6 +41,10 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
            generated pack of 75 Digimon, every slot pinned by `content slot bind`: Agumon fed evo_tester is refused for
            the level with no bind tried (no ERROR); Koromon fed evo_tester is refused, kept, an ERROR names the item and
            the target, and nothing evolves.
+  teach    Agumon fed the frost_disk (Frost Spit not learned) learns it: its LEARNED_EXTRA bit set, one fewer, no head
+           shake, the plan log's `taught` line.
+  teach_refused  Agumon knowing Frost Spit fed the frost_disk, then (after a map load) Gabumon (not a learner) not
+           knowing it: each a head shake, the stack kept, the bit unchanged, and the refusal's reason logged.
   override A throwaway pack dw.xstock overrides stock:item/sm_recovery (name "Tiny Tonic", description "Restores a
            little HP.", price 60, use "field", an icon) and stock:item/auto_pilot (merit_price 7, sort "food",
            droppable false): ITEM_PARA[0] holds the name, price and gate 0 over the stock row, ITEM_PARA[22] merit 7,
@@ -66,7 +70,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from dwgame import kept_state                                                   # noqa: E402
 from field_drive import PARTNER_ANIM, PARTNER_MAX_HP, PARTNER_STATS     # noqa: E402
-from verify_content import (ARENA, FIRST_SLOT, KOROMON, AGUMON, GREYMON, L, N_SLOTS, ROOT, TEST_PACK, TESTER, Run,  # noqa: E402
+from verify_content import (ARENA, FIRST_SLOT, GABUMON, KOROMON, AGUMON, GREYMON, L, N_SLOTS, ROOT, TEST_PACK, TESTER, Run,  # noqa: E402
                             bind, install_packs, relaunch, setup, slot_finish, slot_table, tester_copy, var_get, var_set)
 from verify_roster_training import fresh                                        # noqa: E402
 from verify_items import (COMBAT_DATA_PTR, HEALING_VALUES, TAMER_ITEM, bag_cursor_to, bag_view, box_state,  # noqa: E402
@@ -969,6 +973,86 @@ def evolve_pinned(a):
     return finish(r, "evolve_pinned")
 
 
+# ---- teach (Part 9 Phase B) -------------------------------------------------------------------------------------
+
+FROST_DISK, FROST = "frost_disk", "dw.test:move/frost_spit"
+EXTRA = ARENA + L["CONTENT_OFF_LEARNED_EXTRA"]    # bit i: move 64 + i learned; Frost Spit, dw.test's only move, is 64
+
+
+def frost_learned(g):
+    return g.d.read(EXTRA, 1)[0] & 1
+
+
+def set_frost(g, on):
+    b = g.d.read(EXTRA, 1)[0]
+    g.d.write_bytes(bytes([b | 1 if on else b & 0xFE]), EXTRA)
+
+
+def teach_feed(r, slot):
+    """Bag `slot` fed in the field (refusable). -> (stack before, after), or None when the bag does not open."""
+    n0 = r.f.bag()[30 + slot]
+    r.shook = False                           # use() sets it only once Use is taken
+    if not goto_bag(r.f):
+        return None
+    use(r, slot, False, refusable=True)
+    return n0, r.f.bag()[30 + slot]
+
+
+def teach(a):
+    r = session(a, "teach", [(FROST_DISK, 3)])
+    g, check = r.g, r.check
+    try:
+        if evo_ready(r, AGUMON):
+            set_frost(g, False)
+            check(not frost_learned(g), "Agumon does not know Frost Spit before")
+            at = len(log_text(r))
+            got = teach_feed(r, 0)
+            if check(got, "Agumon, frost_disk: the bag opened"):
+                n0, n1 = got
+                check(not r.shook and n1 == n0 - 1, "Agumon, frost_disk: used (head shake %s, stack %d -> %d)"
+                      % (r.shook, n0, n1))
+                check(frost_learned(g), "Agumon learned Frost Spit (LEARNED_EXTRA[0] 0x%02X)" % g.d.read(EXTRA, 1)[0])
+                taught = re.findall(r"dw\.content: (taught .*)", log_text(r)[at:])
+                check(taught == ["taught %s (item %s)" % (FROST, key(FROST_DISK))], "the log says it: %s" % taught)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return finish(r, "teach")
+
+
+def teach_refused(a):
+    r = session(a, "teach_refused", [(FROST_DISK, 3)])
+    g, f, check = r.g, r.f, r.check
+
+    def refused_leg(label, bit):
+        got = teach_feed(r, 0)
+        if check(got, "%s: the bag opened" % label):
+            n0, n1 = got
+            check(r.shook and n1 == n0 and frost_learned(g) == bit, "%s: refused (head shake %s, stack %d -> %d, "
+                  "learned bit %d, want %d)" % (label, r.shook, n0, n1, frost_learned(g), bit))
+    try:
+        # 1: Agumon (a learner) knowing it already
+        if evo_ready(r, AGUMON):
+            set_frost(g, True)
+            refused_leg("Agumon, Frost Spit known", 1)
+            lines = refused_lines(r, key(FROST_DISK))
+            check(lines == ["teach: the partner knows %s already" % FROST], "refused as known (%s)" % lines)
+        g.warp(112 if g.current_screen != 112 else 106)                  # a map load: the refusal is logged again
+        f.enter()
+        # 2: Gabumon (Spit Fire not in its list: not a learner), not knowing it
+        if evo_ready(r, GABUMON):
+            set_frost(g, False)
+            if check(not frost_learned(g), "Gabumon does not know Frost Spit before"):
+                refused_leg("Gabumon, not a learner", 0)
+            lines = refused_lines(r, key(FROST_DISK))
+            check(lines[1:] == ["teach: the partner (stock:digimon/gabumon) cannot learn %s" % FROST],
+                  "refused as not a learner (%s)" % lines)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    return finish(r, "teach_refused")
+
+
 # ---- stock item overrides (Task 5) -------------------------------------------------------------------------------
 
 ITEM_PARA_SRC, ITEM_DESCS_SRC = 0x801269DC, 0x801279DC   # the executable's stock tables (the disc's bytes)
@@ -1107,7 +1191,8 @@ def override(a):
 
 
 MODES = {"gate": gate, "heal": heal, "cure": cure, "revive": revive, "stat": stat, "set_var": set_var_mode,
-         "food": food, "refuse": refuse, "evolve": evolve, "override": override}
+         "food": food, "refuse": refuse, "evolve": evolve, "override": override, "teach": teach,
+         "teach_refused": teach_refused}
 
 
 def main():
