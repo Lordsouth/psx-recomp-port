@@ -43,8 +43,9 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
            the target, and nothing evolves.
   teach    Agumon fed the frost_disk (Frost Spit not learned) learns it: its LEARNED_EXTRA bit set, one fewer, no head
            shake, the plan log's `taught` line.
-  teach_refused  Agumon knowing Frost Spit fed the frost_disk, then (after a map load) Gabumon (not a learner) not
-           knowing it: each a head shake, the stack kept, the bit unchanged, and the refusal's reason logged.
+  teach_refused  Agumon fed the frost_disk (taught: one fewer, the bit set), then fed it again: refused, as it knows
+           the move; then (after a map load) Gabumon (not a learner) not knowing it: refused. Each refusal a head shake,
+           the stack kept, the bit unchanged, and its reason logged.
   override A throwaway pack dw.xstock overrides stock:item/sm_recovery (name "Tiny Tonic", description "Restores a
            little HP.", price 60, use "field", an icon) and stock:item/auto_pilot (merit_price 7, sort "food",
            droppable false): ITEM_PARA[0] holds the name, price and gate 0 over the stock row, ITEM_PARA[22] merit 7,
@@ -1031,9 +1032,14 @@ def teach_refused(a):
             check(r.shook and n1 == n0 and frost_learned(g) == bit, "%s: refused (head shake %s, stack %d -> %d, "
                   "learned bit %d, want %d)" % (label, r.shook, n0, n1, frost_learned(g), bit))
     try:
-        # 1: Agumon (a learner) knowing it already
+        # 1: Agumon (a learner) taught by the disk, then fed it again: it knows it already
         if evo_ready(r, AGUMON):
-            set_frost(g, True)
+            set_frost(g, False)
+            got = teach_feed(r, 0)
+            if check(got, "Agumon, first frost_disk: the bag opened"):
+                n0, n1 = got
+                check(not r.shook and n1 == n0 - 1 and frost_learned(g), "Agumon, first frost_disk: taught (head shake "
+                      "%s, stack %d -> %d, learned bit %d)" % (r.shook, n0, n1, frost_learned(g)))
             refused_leg("Agumon, Frost Spit known", 1)
             lines = refused_lines(r, key(FROST_DISK))
             check(lines == ["teach: the partner knows %s already" % FROST], "refused as known (%s)" % lines)

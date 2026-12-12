@@ -1039,8 +1039,9 @@ bool dw_content_learn_key(const std::string& key) {
 }
 
 /* No guest call here (a refusal test and a script statement have none to hand): the learner rule gets the effect type
- * it derives (INT_MIN), as a record's load does; the Tech screen's own test asks getOriginalType, which answers from
- * the same ORIGINAL_TYPES rows. */
+ * it derives (INT_MIN), as a record's load does (content_saves.cpp). The Tech screen's own test asks getOriginalType;
+ * the two are expected to agree (both from the ORIGINAL_TYPES rows and the Digimon's effect_type or model lender), not
+ * proven to. */
 int dw_move_teach_check(const char* key) {
     if (!key || !dw_content_registry()) return DW_TEACH_UNKNOWN;
     const List& l = list();
