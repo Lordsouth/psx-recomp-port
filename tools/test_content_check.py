@@ -4650,6 +4650,25 @@ class MapCast(unittest.TestCase):
         self.assertEqual((code, out), (1, ["x/maps/c/map.toml:character[0].moves[0]: 'x:move/frost_spit' is a move "
                                            "stock:digimon/gabumon cannot learn (the learner rule)"]))
 
+    def test_character_moves_with_an_override_load(self):
+        """An admitted pack's [override] of the species' `moves` merges at stage 5, after the cast checks: a character
+        naming a move the override adds loads with --disc (the serve reads the live row; the lend is the floor).
+        Agumon with tremar put in its list; Gabumon with Spit Fire put in its list, so frost_spit (Spit Fire's
+        animation) is one it can learn. The refusals without an override stay (test_character_moves_refused)."""
+        if not os.path.isfile(DISC):
+            self.skipTest("no disc")
+        cases = [("agumon", "moves = [2, 0, 4, 5, 3, 43, 40]",
+                  self.char("foe", 0, "stock:digimon/agumon") + self.moves("stock:move/spit_fire", "stock:move/tremar")),
+                 ("gabumon", "moves = [2]",
+                  self.char("foe", 0, "stock:digimon/gabumon") + self.moves("x:move/frost_spit"))]
+        for what, ov, cast in cases:
+            with self.subTest(what), tempfile.TemporaryDirectory() as tmp:
+                root = self.move_packs(tmp, cast + self.LIGHT)
+                with open(os.path.join(root, "x", "pack.toml"), "a", newline="\n") as f:
+                    f.write('\n[override."stock:digimon/%s"]\n%s\n' % (what, ov))
+                code, out, err = run(CHECK, "check", root, "--disc", DISC)
+                self.assertEqual((code, [l for l in out if "map.toml" in l]), (0, []), (out, err))
+
     def test_fight_with_characters_not_standing(self):
         """At serve time a character not standing (content_check_test's script-unbound: a bare name) is left out of its
         fight, the rest moving up; a fight none of whose characters stands compiles to nothing, with a skip line. In a

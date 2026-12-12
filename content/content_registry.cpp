@@ -1057,10 +1057,14 @@ bool model_weight(const std::string& key, const std::vector<ContentEntry>& found
 
 /* A [[character]]'s `moves` against its species (Part 9 Phase B), with a disc: each stock move in its move list (a pack
  * Digimon's own `moves`, else the disc's row), and for a stock-model species each pack move one it can learn
- * (content_move_learnable). A key nothing resolves is stage 4's. An override's `moves` (stage 5) is not seen here: the
- * fight's lend checks the live row again, its floor. */
+ * (content_move_learnable). A key nothing resolves is stage 4's. A species whose `moves` or `model` an admitted pack's
+ * [override] sets (`overridden`) is not checked: overrides merge at stage 5, after a map can still be refused (stage 4
+ * resolves its referrers and the script call table already holds it), so the row checked here would not be the one
+ * served; the serve then reads the live row and the fight's lend checks each move again, the floor. */
 void check_character_moves(const MapCharacter& c, const std::string& at, const std::vector<ContentEntry>& found,
-                           const StockCatalog& st, const std::function<void(const std::string&, const std::string&)>& bad) {
+                           const StockCatalog& st, const std::set<std::string>& overridden,
+                           const std::function<void(const std::string&, const std::string&)>& bad) {
+    if (overridden.count(c.digimon)) return;
     const auto entry = [&](const std::string& key) -> const ContentEntry* {
         for (const ContentEntry& e : found)
             if (e.key == key) return &e;
@@ -1115,8 +1119,8 @@ void check_character_moves(const MapCharacter& c, const std::string& at, const s
  * together within CAST_HEAP_MAX (needs the disc: without it a screen with characters is warned about, not refused). A
  * key that resolves nowhere is stage 4's (its `digimon` is a reference). Refuses the folder whole, before its script's
  * uses reach the call table. */
-void refuse_casts(std::vector<ContentEntry>& found, const StockCatalog* st, std::vector<ContentProblem>& problems,
-                  std::vector<ContentProblem>& warnings) {
+void refuse_casts(std::vector<ContentEntry>& found, const StockCatalog* st, const std::set<std::string>& overridden,
+                  std::vector<ContentProblem>& problems, std::vector<ContentProblem>& warnings) {
     std::set<std::string> refused;
     for (const ContentEntry& e : found) {
         if (std::strcmp(e.type->type, "map")) continue;
@@ -1148,7 +1152,7 @@ void refuse_casts(std::vector<ContentEntry>& found, const StockCatalog* st, std:
                                         (keys.empty() ? ")" : ", 0-" + std::to_string(keys.size() - 1) + ")"));
             else
                 keys[(size_t)chars[i].record] = chars[i].digimon;
-            if (st && !st->digimon_moves.empty()) check_character_moves(chars[i], at, found, *st, bad);
+            if (st && !st->digimon_moves.empty()) check_character_moves(chars[i], at, found, *st, overridden, bad);
         }
         if (problems.size() == before) {
             std::vector<std::string> species;
@@ -1688,7 +1692,12 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
     }
 
     refuse_entrance_conflicts(found, problems);
-    refuse_casts(found, stock, problems, report->warnings);
+    std::set<std::string> overridden;  /* Digimon whose `moves` or `model` an admitted pack's [override] sets */
+    for (Pack* p : admitted)
+        if (const ContentValue* ov = get(p->root, "override"); ov && ov->is_table())
+            for (const auto& [key, t] : ov->as_table())
+                if (t.is_table() && (get(t, "moves") || get(t, "model"))) overridden.insert(key);
+    refuse_casts(found, stock, overridden, problems, report->warnings);
     std::map<std::string, std::vector<std::pair<std::string, std::string>>> script_refs;  /* map key -> its script's */
     refuse_bad_scripts(found, stock, problems, &script_refs, admitted, &out->calls);
 

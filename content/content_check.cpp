@@ -800,9 +800,10 @@ int main(int argc, char** argv) {
         MapShape shape;
         content_map_shape(b.data(), b.size(), &shape);
         for (const MapCharacter& c : content_map_characters(*e)) {
+            if (c.digimon.compare(0, 14, "stock:digimon/")) continue;
             const auto it = std::find(stock.digimon.begin(), stock.digimon.end(), c.digimon.substr(14));
             const size_t id = (size_t)(it - stock.digimon.begin());
-            if (c.digimon.compare(0, 14, "stock:digimon/") || id >= stock.digimon_moves.size()) continue;
+            if (id >= stock.digimon_moves.size()) continue;
             const uint32_t at = shape.record_at[(size_t)c.record];
             int16_t built[4], out[8];
             for (uint32_t j = 0; j < 4; ++j) built[j] = (int16_t)(b[at + 0x34 + 2 * j] | b[at + 0x35 + 2 * j] << 8);
