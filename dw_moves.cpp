@@ -60,6 +60,7 @@
 #include "content/content_move_lend.h"
 #include "content/content_moves.h"
 #include "content/content_registry.h"
+#include "content/content_saves.h"
 #include "content/content_slots.h"
 #include "content/content_text.h"
 #include "content/dw_content_layout.inc"
@@ -87,6 +88,7 @@ const ContentRegistry* dw_content_registry();  /* dw_content.cpp: null while dw.
 #define FN_LEARN_MOVE 0x800E5F14u     /* learnMove */
 #define FN_MOVES_TEXT 0x800BF20Cu     /* drawDigimonMovesText (wrapped) */
 #define FN_MOVES_VIEW 0x800BC2E0u     /* renderDigimonMovesView (wrapped) */
+#define FN_BATTLE_LEARNING 0x800ED3B4u /* battleMoveLearning */
 
 namespace {
 /* ---- the game (USA executable; decomp config/us/symbols.txt) ------------------------------------------------- */
@@ -761,6 +763,88 @@ int moves_scope(CPUState* cpu, bool text) {
 int ov_moves_text(CPUState* cpu) { return moves_scope(cpu, true); }
 int ov_moves_view(CPUState* cpu) { return moves_scope(cpu, false); }
 
+/* ---- battleMoveLearning (src/main/battle_ui.c:223-276): a won field battle teaches pack moves -------------------- */
+/* BTL_handleVictorySequence calls it after BTL_deinitializeCombat's exit restore (src/btl/battle_main.c:749, :768),
+ * which set MOVE_FOUGHT to the fight's lent numbers {L, move index} (content_move_lend.h). With MOVE_FOUGHT empty it
+ * declines and the stock body runs (no pack move was lent: every no-pack fight). Otherwise it is the stock body over
+ * usedMoves (the enemies' techniques, 0xFF-ended), with a fought L standing for its pack move:
+ *   - a fought L is a candidate when its move is loaded this session (one that is not is skipped, never read as the
+ *     stock move L), not learned, of the element of the partner's special j (the stock loop's first match, :243-248),
+ *     learnable by the partner (the learner rule against its live row, at rest after the restore), and its learn[j]
+ *     beats randomLimit(limit);
+ *   - any other entry is stock's: hasMove, the special j, the species row (DIGIMON_DATA where dw.core moved it, the
+ *     arena), MOVE_LEARN_CHANCES[id][j] > randomLimit(limit).
+ * limit is the immediate of `addiu a0, zero, imm` at 0x800ED528 (dw.vanilla.gameplay's tech-mastery rewrites it), 100
+ * when that word is anything else. Every draw is the game's randomLimit, in usedMoves order, then one for the winner
+ * as stock draws it: a stock winner gets learnMove and BTL_appendMoveLearnedText; a pack winner its learned bit
+ * (dw_content_learn_key) and the box line, drawn with MOVE_NAMES[L] pointed at its name for the call. MOVE_FOUGHT is
+ * then cleared. */
+constexpr uint32_t RANDOM_LIMIT = 0x800A36D4u, LEARNED_TEXT = 0x80062D70u /* BTL_appendMoveLearnedText, BTL_REL */,
+                   COMBAT_DATA_PTR = 0x80134D4Cu, USED_MOVES = 0x675u /* CombatData.player.usedMoves[12] */,
+                   LEARN_CHANCES = 0x80125FA4u /* MOVE_LEARN_CHANCES[58][3] */, LIMIT_WORD = 0x800ED528u,
+                   FOUGHT = A + CONTENT_OFF_MOVE_FOUGHT, LEARN_NAME = A + CONTENT_OFF_MOVE_LEND_NAMES;
+
+int ov_battle_learning(CPUState* cpu) {
+    if (!ready()) return 0;
+    if (!psx_mod_read_byte(FOUGHT)) {
+        count("content.move.learn_declined");
+        return 0;
+    }
+    count("content.move.learn");
+    const List& l = list();
+    Guest g(cpu);
+    const uint32_t w = psx_mod_read_word(LIMIT_WORD);
+    const int32_t limit = (w >> 16) == 0x2404u ? (int16_t)(w & 0xFFFF) : 100;
+    const uint32_t row = DDATA + psx_mod_read_word(psx_mod_read_word(ENTITY_TABLE + 4)) * 0x34u;  /* the partner's */
+    const auto special = [&](int element) {
+        for (uint32_t j = 0; j < 3; ++j)
+            if (psx_mod_read_byte(row + 30 + j) == element) return (int)j;
+        return -1;
+    };
+    struct Cand {
+        int id;  /* the technique (stock), or L (pack) */
+        const ContentMove* mv;
+    };
+    std::vector<Cand> cands;
+    const uint32_t used = psx_mod_read_word(COMBAT_DATA_PTR) + USED_MOVES;
+    for (uint32_t i = 0; i < 12; ++i) {
+        const uint8_t id = psx_mod_read_byte(used + i);
+        if (id == 0xFF) break;
+        if (const int index = content_move_fought(id)) {
+            const ContentMove* mv = pack_of(l, index);
+            const int j = mv ? special(mv->element) : -1;
+            if (j < 0 || learned((uint32_t)index) || !can_learn(g, l, index)) continue;
+            if (mv->learn[j] > (int32_t)g.call(RANDOM_LIMIT, {limit})) cands.push_back({id, mv});
+            continue;
+        }
+        if (g.call(FN_HAS_MOVE, {id}) == 1) continue;
+        const int j = special(psx_mod_read_byte(MOVE_DATA + 16u * id + 9));
+        bool listed = false;
+        for (uint32_t k = 0; k < 16; ++k) listed = listed || psx_mod_read_byte(row + 35 + k) == id;
+        if (j < 0 || !listed) continue;
+        if (psx_mod_read_byte(LEARN_CHANCES + 3u * id + (uint32_t)j) > (int32_t)g.call(RANDOM_LIMIT, {limit}))
+            cands.push_back({id, nullptr});
+    }
+    if (!cands.empty()) {
+        const Cand& win = cands[std::min<size_t>(g.call(RANDOM_LIMIT, {(int32_t)cands.size()}), cands.size() - 1)];
+        if (!win.mv) {
+            g.call(FN_LEARN_MOVE, {win.id});
+            g.call(LEARNED_TEXT, {win.id});
+        } else {
+            dw_content_learn_key(win.mv->key);
+            uint8_t nb[CONTENT_STRIDE_MOVE_LEND_NAMES] = {};  /* the records are cleared: their name rows are free */
+            std::copy_n(win.mv->name_game.begin(), std::min<size_t>(win.mv->name_game.size(), sizeof nb - 1), nb);
+            for (uint32_t i = 0; i < sizeof nb; ++i) psx_mod_write_byte(LEARN_NAME + i, nb[i]);
+            const uint32_t at = MOVE_NAMES + 4u * (uint32_t)win.id, keep = psx_mod_read_word(at);
+            psx_mod_write_word(at, LEARN_NAME);
+            g.call(LEARNED_TEXT, {win.id});
+            psx_mod_write_word(at, keep);
+        }
+    }
+    content_move_fought_clear();
+    return 1;
+}
+
 /* ---- the oracle (`content moves oracle`): the stock bodies against the replacements --------------------------- */
 std::mutex g_oracle_mu;
 int g_oracle_queued = 0;  /* 1: the whole oracle; 2: ids past 63 only (a test build with fakes, `moves past63`) */
@@ -1021,4 +1105,10 @@ PSX_MOD_CONSTRUCTOR(dw_moves_register) {
                                        FO_CREDIT_SELF);
     psx_mod_register_function_override("dw.content:moves_view", FN_MOVES_VIEW, ov_moves_view, g_moves_view, 4,
                                        FO_CREDIT_SELF);
+    /* battleMoveLearning: its stock prologue (dw.core and dw.vanilla.gameplay patch words further in, which the
+     * replacement reads: tools/check_mod_collisions.py ALLOW). Not gated on pack moves: a savestate can carry a lend
+     * into a session without them. Its guest calls charge their own cycles. */
+    static const uint32_t g_learning[] = {0x27BDFFC8u, 0xAFBF0024u, 0xAFB40020u, 0xAFB3001Cu};
+    psx_mod_register_function_override("dw.content:move_learning", FN_BATTLE_LEARNING, ov_battle_learning, g_learning,
+                                       4, FO_CREDIT_SELF);
 }

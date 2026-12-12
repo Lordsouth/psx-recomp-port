@@ -444,11 +444,9 @@ std::string effect_file_problem(const fs::path& dir, const std::string& rel) {
 }
 
 /* A move folder's fields f, resolved against the catalog (content_move_resolve), its effect file within one EFEDAT entry.
- * `learn` above 0 is accepted and kept, and warned: battle learning comes with Part 9 Phase B. Problems point at the
- * field of move.toml. */
+ * Problems point at the field of move.toml. */
 void check_move(const ContentFields& f, const StockCatalog* stock, const fs::path& dir, const std::string& pack,
-                const std::string& path, const std::string& key, std::vector<ContentProblem>& problems,
-                std::vector<ContentProblem>& warnings) {
+                const std::string& path, const std::string& key, std::vector<ContentProblem>& problems) {
     static const StockCatalog none;
     ContentMove mv;
     std::string field, why;
@@ -458,8 +456,6 @@ void check_move(const ContentFields& f, const StockCatalog* stock, const fs::pat
         const std::string bad = effect_file_problem(dir, mv.effect_file);
         if (!bad.empty()) return problems.push_back({pack, path, "effect", bad});
     }
-    if (mv.learn[0] || mv.learn[1] || mv.learn[2])
-        warnings.push_back({pack, path, "learn", "battle learning comes with Part 9 Phase B"});
 }
 
 /* A [finisher] table on a Digimon's fields f (entry key: a stock Digimon's own finisher is its default): resolved
@@ -1477,7 +1473,7 @@ void read_content(const Pack& p, const StockCatalog* stock, std::vector<ContentE
             if (problems.size() == before && !std::strcmp(t.type, "move")) {
                 ContentEntry probe{"", &t, p.id, "", "", data, {}};
                 check_move(content_fields(probe), stock, fs::u8path(p.base) / fs::u8path(p.folder + "/" + dir), p.folder,
-                           dir + t.file, p.id + ":move/" + key.second, problems, warnings);
+                           dir + t.file, p.id + ":move/" + key.second, problems);
             }
             if (problems.size() == before)
                 entries.push_back({p.id + ":" + t.type + "/" + key.second, &t, p.id,

@@ -726,13 +726,15 @@ def check_hooked(patches):
     assert sum(1 for w in hooked.values() if w.startswith("function override")) >= 4, hooked
     # A wrap that calls the original runs dw.core's patches in its body: check_mod_collisions.ALLOW names each one
     # (with why), and that one list is honoured here too.
+    # A replacement that reads named sites (ALLOW's address sets) lets those words alone in.
     from check_mod_collisions import ALLOW
     wraps = {hook for (hook, pkg), sites in ALLOW.items() if pkg == "dw.core" and sites is None}
+    reads = {hook: sites for (hook, pkg), sites in ALLOW.items() if pkg == "dw.core" and sites is not None}
     for start, why in hooked.items():
         if why in wraps:
             continue
         end = addrs[bisect.bisect_right(addrs, start)]
-        hit = sorted(va for tag, va in patches if tag == "EXE" and start <= va < end)
+        hit = sorted(va for tag, va in patches if tag == "EXE" and start <= va < end and va not in reads.get(why, ()))
         assert not hit, "core patches %s land inside %s (0x%08X, %s)" % (
             ["0x%08X" % v for v in hit], function_of(syms, start), start, why)
     return hooked

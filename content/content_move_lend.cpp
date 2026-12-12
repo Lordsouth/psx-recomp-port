@@ -26,6 +26,8 @@ constexpr uint32_t ANIM_PTR = 8, MOVES = 0x44;
 constexpr uint32_t LEND = A + CONTENT_OFF_MOVE_LEND, NAMES = A + CONTENT_OFF_MOVE_LEND_NAMES;
 constexpr uint32_t ALIAS = A + CONTENT_OFF_MOVE_ALIAS, ALIAS_END = ALIAS + CONTENT_ROWS_MOVE_ALIAS * CONTENT_STRIDE_MOVE_ALIAS;
 constexpr uint32_t CHAR_EQUIP = A + CONTENT_OFF_CHAR_EQUIP, VS_EQUIP = A + CONTENT_OFF_VS_EQUIP;
+constexpr uint32_t FOUGHT = A + CONTENT_OFF_MOVE_FOUGHT;  /* u8 count, pad, then {u8 L, u8 pad, u16 move index} */
+constexpr int MAX_FOUGHT = (int)(CONTENT_STRIDE_MOVE_FOUGHT - 4) / 4;
 constexpr uint32_t CURRENT_SCREEN = 0x80134DA8u;  /* u8: the map loadMap last loaded (src/main/map.c:4088) */
 constexpr uint32_t ENTRIES = 0x3E;  /* animation table entries 0..0x2E + 15, u32 offsets from the table (anim.c:212-218) */
 constexpr int MAX_LENDS = (int)CONTENT_ROWS_MOVE_LEND - 1;
@@ -115,14 +117,34 @@ int content_moves_kept(int t) try {
     return 16;
 }
 
-void content_move_restore(void) {
+int content_move_fought(uint8_t L) {
+    const int n = std::min<int>(psx_mod_read_byte(FOUGHT), MAX_FOUGHT);
+    for (int i = 0; i < n; ++i)
+        if (psx_mod_read_byte(FOUGHT + 4 + 4u * (uint32_t)i) == L) return psx_mod_read_half(FOUGHT + 6 + 4u * (uint32_t)i);
+    return 0;
+}
+
+void content_move_fought_clear(void) {
+    for (uint32_t o = 0; o < CONTENT_STRIDE_MOVE_FOUGHT; o += 4)
+        if (psx_mod_read_word(FOUGHT + o)) psx_mod_write_word(FOUGHT + o, 0);
+}
+
+void content_move_restore(bool fought) {
     const ContentRegistry* reg = dw_content_registry();
     const int n = std::min<int>(psx_mod_read_byte(LEND), MAX_LENDS);
     if (!reg || !n) return;
     const StockCatalog& st = reg->stock;
+    if (fought) content_move_fought_clear();
     for (int r = 1; r <= n; ++r) {
         const uint32_t rec = LEND + (uint32_t)r * 16;
         const uint8_t L = psx_mod_read_byte(rec), t = psx_mod_read_byte(rec + 1), k = psx_mod_read_byte(rec + 2);
+        const int count = psx_mod_read_byte(FOUGHT);
+        if (fought && count < MAX_FOUGHT && !content_move_fought(L)) {  /* fighters sharing one L: one entry */
+            const uint32_t e = FOUGHT + 4 + 4u * (uint32_t)count;
+            psx_mod_write_byte(e, L);
+            psx_mod_write_half(e + 2, psx_mod_read_half(rec + 4));
+            psx_mod_write_byte(FOUGHT, (uint8_t)(count + 1));
+        }
         const uint8_t old = psx_mod_read_byte(rec + 3), slot = psx_mod_read_byte(rec + 7);
         const uint32_t own = psx_mod_read_word(rec + 8), ent = psx_mod_read_word(rec + 12);
         if (t < CONTENT_N_ROWS && k < 16) write_bytes(row_of(t) + k, &old, 1);

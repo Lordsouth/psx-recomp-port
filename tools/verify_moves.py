@@ -104,6 +104,23 @@ mode writes a temp pack: maps/foe on AFAC2's built pair, record 0 stock Agumon w
     py -3.12 tools/verify_moves.py --mode enemy_casts --build <abs build-debug> --seed <cards> --port 11300
     (enemy_same_species 11310)
 
+Battle learning (Part 9 Phase B Task 2; dw_moves.cpp's battleMoveLearning replacement, MOVE_FOUGHT). foe_pack plus four
+moves of Spit Fire's animation (learn_extra): learn_fire (fire) and learn_ice (ice) with learn = [100, 100, 100],
+learn_one [1, 1, 1], learn_zero [0, 0, 0]. Each fight sets the foe's CHAR_EQUIP slot to its move, the foe casts it,
+the end box's text is read from BTL_END_BOX_TEXTBUFFER.
+- `learn_battle` (gameplay odds guaranteed): Agumon wins against learn_fire, whose L is a stock move the stock body
+  would teach (the partner's row holds it, its special is the partner's, unlearned, limit 1): learn_fire is learned,
+  the box has its line, the stock bits 0-63 are unchanged, MOVE_FOUGHT is empty.
+- `learn_refused`: nothing learned, no line: a loss (MOVE_FOUGHT keeps the entry until the next start), learn_zero,
+  learn_ice (no special of Agumon's), Gabumon (no learner), learn_fire already known.
+- `learn_gameplay`: guaranteed, learn_one is learned; a launch at normal odds: a stock fight's learning declines
+  (content.move.learn_declined).
+- `learn_savestate_nopack` (Ruling B): savestate_nopack's refill backstop mid-fight, then the foe's record names a move
+  index no move holds: won, the rows at rest, the stock L not learned, nothing learned, no ERROR.
+
+    py -3.12 tools/verify_moves.py --mode learn_battle --build <abs build-debug> --seed <cards> --port 11400
+    (learn_refused 11410, learn_gameplay 11420 and 11421, learn_savestate_nopack 11430)
+
 Saves (Part 9 Phase A Task 5, content_saves.cpp; the record's moves_equipped, format 8). Each mode makes its own save:
 packs/dw.test, Agumon with frost_spit equipped in slot 1 (stock moves in 0 and 2), Save Anywhere; the card's slot 1 is
 0xFF, the entry has moves_equipped = ["1 dw.test frost_spit"] and moves_learned names it.
@@ -1997,12 +2014,13 @@ CHAR_LEN = L["CONTENT_STRIDE_CHAR_EQUIP"]
 GCAN05 = 40                                         # stock Great Canyon: its Agumon is NPC slot 0, talk 5 fights
 
 
-def foe_pack(tmp, moves):
-    """temp_pack (frost_spit given `learn = [0, 0, 0]`) with maps/screen swapped for maps/foe: the screen's map.toml
-    (its door on MAYO03 slot 4, the arrival at AFAC2's warp slot 0 spawn) on AFAC2's built pair, record 0 stock Agumon
-    with `moves`, records 1-4 Koromon (the model heap's cap), talk 5 `fight foe`. Nothing here is committed."""
+def foe_pack(tmp, moves, extra=()):
+    """temp_pack (frost_spit given `learn = [0, 0, 0]`; extra its extra moves) with maps/screen swapped for maps/foe: the
+    screen's map.toml (its door on MAYO03 slot 4, the arrival at AFAC2's warp slot 0 spawn) on AFAC2's built pair,
+    record 0 stock Agumon with `moves`, records 1-4 Koromon (the model heap's cap), talk 5 `fight foe`. Nothing here is
+    committed."""
     from verify_maps import AFAC
-    dst = temp_pack(tmp)
+    dst = temp_pack(tmp, extra=extra)
     frost = os.path.join(dst, "moves", "frost_spit", "move.toml")
     text = open(frost, encoding="utf-8").read()
     assert "\n[numbers]" in text, "frost_spit's move.toml moved"
@@ -2026,12 +2044,13 @@ def foe_pack(tmp, moves):
     return dst
 
 
-def foe_run(a, name, moves):
-    """foe_pack installed (verify_maps' STATE: the glade off, whose door is MAYO03 slot 4 too), the partner Agumon, the
-    foe screen bound by a MAYO03 load. -> (run, its row or None)."""
+def foe_run(a, name, moves, extra=(), state=""):
+    """foe_pack installed (verify_maps' STATE: the glade off, whose door is MAYO03 slot 4 too; then state), the partner
+    Agumon, the foe screen bound by a MAYO03 load. -> (run, its row or None)."""
     from verify_maps import STATE, HOST, SLOT, HOUR, map_rows, row_of
     a.roster = False
-    r = pack_run(a, name, pack=foe_pack(os.path.join(a.build, "verify_content", name + "_tmp"), moves), state=STATE)
+    r = pack_run(a, name, pack=foe_pack(os.path.join(a.build, "verify_content", name + "_tmp"), moves, extra),
+                 state=STATE + state)
     r.g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
     r.g.warp(HOST, SLOT)
     v = row_of(map_rows(r), FOE_KEY)
@@ -2118,8 +2137,9 @@ FOE_MOVES = ("frost_file", "frost_spit", "kit_a", "kit_b")   # foe_pack's moves:
 
 
 def pack_index(key):
-    """A foe_pack move's list index: from 64 (DW_MOVE_FIRST_EXTRA), in key order."""
-    return 64 + FOE_MOVES.index(key.rsplit("/", 1)[1])
+    """A foe_pack move's list index: from 64 (DW_MOVE_FIRST_EXTRA), in key order (the learning modes' moves sort after
+    FOE_MOVES)."""
+    return 64 + (FOE_MOVES + LEARN_MOVES).index(key.rsplit("/", 1)[1])
 
 
 def served(r, v, slot0):
@@ -2264,13 +2284,364 @@ def enemy_same_species(a):
     return pack_finish(r, "moves enemy_same_species")
 
 
+# ---- battle learning (Part 9 Phase B Task 2; dw_moves.cpp ov_battle_learning, content_move_lend.h MOVE_FOUGHT) -----
+LEARN_MOVES = ("learn_fire", "learn_ice", "learn_one", "learn_zero")   # after FOE_MOVES in key order
+LEARN_FIRE, LEARN_ICE, LEARN_ONE, LEARN_ZERO = ("dw.test:move/" + m for m in LEARN_MOVES)
+LEARN_NAMES = {LEARN_FIRE: "Learn Fire", LEARN_ICE: "Learn Ice", LEARN_ONE: "Learn One", LEARN_ZERO: "Learn Zero"}
+FOUGHT_AT = ARENA + L["CONTENT_OFF_MOVE_FOUGHT"]   # u8 count, pad, then 16 x {u8 L, u8 pad, u16 move index}
+FOUGHT_LEN = L["CONTENT_STRIDE_MOVE_FOUGHT"]
+EXTRA_AT = ARENA + L["CONTENT_OFF_LEARNED_EXTRA"]  # learned pack moves: bit i is list index 64 + i
+BOX_TEXT, LEARNED_STR = 0x80073EA0, 0x80072FE4     # BTL_END_BOX_TEXTBUFFER, BTL_STR_LEARNED (BTL_REL)
+USED_MOVES = 0x675                                 # CombatData.player.usedMoves[12], 0xFF-ended (include/dw/combat.h)
+LIMIT_WORD, LEARN_CHANCES = 0x800ED528, 0x80125FA4  # battleMoveLearning's `addiu a0, zero, 100`; MOVE_LEARN_CHANCES
+GABUMON = 17
+UNKNOWN_INDEX = 300                                # a list index no move holds in these sessions
+
+
+def odds(value):
+    """dw.vanilla.gameplay's tech-mastery feature with its learning odds (gen_gameplay_mods.py TECH_CHOICES)."""
+    from verify_content import PKG
+    return PKG("dw.vanilla.gameplay", "tech-mastery") + 'values = { odds = "%s" }\n' % value
+
+
+def learn_extra():
+    """The learning modes' moves: Spit Fire's animation and effect (Agumon learns them by the rule's second branch, not
+    Gabumon, whose list lacks it), learn_fire of Agumon's first special (fire) and learn_ice of none of its, both
+    learn = [100, 100, 100]; learn_one [1, 1, 1], learn_zero [0, 0, 0], both fire."""
+    out = []
+    for key, element, chance in ((LEARN_FIRE, "fire", 100), (LEARN_ICE, "ice", 100), (LEARN_ONE, "fire", 1),
+                                 (LEARN_ZERO, "fire", 0)):
+        text = move_toml(LEARN_NAMES[key], element, "spit_fire")
+        out.append((key.rsplit("/", 1)[1], text.replace("\n[numbers]", "learn = [%d, %d, %d]\n\n[numbers]"
+                                                         % (chance, chance, chance), 1)))
+    return out
+
+
+def extra_bit(g, index):
+    i = index - 64
+    return g.d.read(EXTRA_AT + i // 8, 1)[0] >> (i % 8) & 1
+
+
+def learn_run(a, name, state=""):
+    """foe_run with the learning moves installed, the foe's served move learn_fire (each fight sets its own)."""
+    return foe_run(a, name, [LEARN_FIRE], extra=learn_extra(), state=state)
+
+
+def stock_slots(r):
+    """The partner's slots 0-1 equip its row's techniques from 0x20 up, slot 2 empty: the lend's lowest free number L
+    is then a low fire technique of its row (the discriminating case: the stock body would teach stock move L)."""
+    row = arena_row(r.g, r.g.partner_type)
+    hi = [0x2E + i for i, m in enumerate(row) if 0x20 <= m < 0x3A][:2]
+    set_moves(r, hi + [0xFF] * (3 - len(hi)))
+
+
+def stock_would_teach(r, label, Lid):
+    """The four conditions under which the stock body would teach stock move L, from the disc and the game: the
+    partner's species row holds L, its specials hold MOVE_DATA[L].special (j, the first match) with a nonzero
+    MOVE_LEARN_CHANCES[L][j], L is not learned, and dw.vanilla.gameplay's word is `addiu a0, zero, 1` (guaranteed)."""
+    g, d = r.g, the_disc()
+    t = g.partner_type
+    dd = d.ex(0x8012CEB4 + t * DD_STRIDE, DD_STRIDE)
+    special = d.ex(MOVE_DATA + 16 * Lid + 9, 1)[0]
+    j = list(dd[30:33]).index(special) if special in dd[30:33] else None
+    chance = d.ex(LEARN_CHANCES + 3 * Lid + j, 1)[0] if j is not None else 0
+    q = struct.unpack("<Q", g.d.read(LEARNED, 8))[0]
+    word = u32(g.d.read(LIMIT_WORD, 4))
+    r.check(Lid in dd[DD_MOVES:DD_MOVES + 16] and j is not None and chance > 0 and not q >> Lid & 1 and
+            word == 0x24040001,
+            "%s: the stock body would teach stock move L %#x: partner %d's row %s holds it, special %d is its special "
+            "j %s (chance %d), it is not learned, the limit word is %08X (guaranteed)"
+            % (label, Lid, t, dd[DD_MOVES:DD_MOVES + 16].hex(), special, j, chance, word))
+
+
+def end_fight(r, label, lose=False):
+    """Fin.control with every foe at 1 HP (or the partner at 1, lose), the end box's text kept as battleMoveLearning
+    leaves it (BTL_END_BOX_TEXTBUFFER, read while the battle overlay is in). -> its bytes, or None when none was made."""
+    from finisher_verify_common import Fin
+    fin = Fin(r, r.a, {}, the_disc(), r.g.partner_type)
+    box = [None]
+
+    def hold():
+        (fin.lose_hold if lose else fin.win)()
+        if r.f.gstate() in BATTLE_STATES:
+            b = r.g.d.read(BOX_TEXT, 0x200)
+            if b[0]:
+                box[0] = b.split(b"\0")[0]
+    fin.control(label, hold=hold)
+    return box[0]
+
+
+def learn_fight(r, v, key, label, mid=None, lose=False, stock=None):
+    """The foe screen entered again (its serve rewrites CHAR_EQUIP), record 0 slot 0 set to key's move, the foe talked
+    into a fight. In it: the foe is lent the move, MOVE_FOUGHT is empty (Ruling A: cleared at the start), the foe casts
+    it so its L enters usedMoves; mid(L) runs; then the fight is won (or lost). stock: a slot i of the foe's row (Agumon,
+    record 0, entity 2) it also equips in slot 1 and casts (its weight that of slot 0). -> dict(L, box, learned text)
+    or None."""
+    from verify_content import ENTITY_TABLE
+    g = r.g
+    g.warp(v, 0)
+    g.advance(30)
+    g.d.write_bytes(struct.pack("<H", pack_index(key)), CHAR_AT + 4)
+    if stock is not None:
+        npc0 = u32(g.d.read(ENTITY_TABLE + 4 * 2, 4))
+        g.d.write_bytes(bytes([0x2E + stock]), npc0 + ENT_MOVES + 1)
+        g.d.write_bytes(g.d.read(npc0 + ENT_MOVES - 4, 1), npc0 + ENT_MOVES - 3)   # movesPrio[1] = movesPrio[0]
+    full_hp(g)
+    if not talk_fight(r, FOE_AT):
+        return None
+    from finisher_verify_common import COMBAT_DATA_PTR
+    g.d.write_bytes(b"\0", BOX_TEXT)
+    out = None
+    fs = foes(g)
+    e = fs[0][0] if fs else 0
+    rec = by_fighter(g).get((1, 0))
+    if r.check(rec is not None and rec[4] == pack_index(key),
+               "%s: the foe is lent %s (%s)" % (label, key, by_fighter(g))):
+        Lid, k = rec[0], rec[2]
+        r.check(not any(g.d.read(FOUGHT_AT, FOUGHT_LEN)), "%s: MOVE_FOUGHT is empty in the fight (%s)"
+                % (label, g.d.read(FOUGHT_AT, 8).hex()))
+        seen, hits = duel(r, e, [], [0x2E + k] + ([0x2E + stock] if stock is not None else []))
+        used = g.d.read(u32(g.d.read(COMBAT_DATA_PTR, 4)) + USED_MOVES, 12).split(b"\xff")[0]
+        r.check(Lid in used, "%s: the foe cast it: L %#x is in usedMoves (%s; casts %s)" % (label, Lid, used.hex(),
+                                                                                         seen["foe"]))
+        out = dict(L=Lid, text=g.d.read(LEARNED_STR, 32).split(b"\0")[0])
+        if mid:
+            mid(Lid)
+    box = end_fight(r, label, lose)
+    if out:
+        out["box"] = box
+        print("MEASURE %s: L %#x, end box %r" % (label, out["L"], box), flush=True)
+    return out
+
+
+def learned_line(out, name):
+    return bool(out and out["box"] and name + out["text"] in out["box"])
+
+
+def learn_battle(a):
+    """`learn_battle` (dw.vanilla.gameplay guaranteed): the partner Agumon wins against the foe casting learn_fire
+    (fire, its special 0; learn = [100, 100, 100]). The lent L is a stock move the stock body would teach (asserted
+    before the win). After it: learn_fire is learned, the end box holds "Learn Fire" with the stock learned text, the
+    stock learned bits 0-63 are unchanged (L too), MOVE_FOUGHT is empty. Then stock_leg_learning: the replacement's
+    stock half teaches a stock move the foe cast beside learn_fire."""
+    from verify_content import game_text
+    r, v = learn_run(a, "moves_learn_battle", odds("guaranteed"))
+    g = r.g
+    try:
+        if v is None:
+            raise RuntimeError("no row")
+        idx = pack_index(LEARN_FIRE)
+        stock_slots(r)
+        bits = []
+
+        def mid(Lid):
+            q = struct.unpack("<Q", g.d.read(LEARNED, 8))[0] & ~bit(Lid)
+            g.d.write_bytes(struct.pack("<Q", q), LEARNED)
+            stock_would_teach(r, "learn_battle", Lid)
+            bits.append(g.d.read(LEARNED, 8))
+        r.check(not extra_bit(g, idx), "learn_fire is not learned before the fight")
+        out = learn_fight(r, v, LEARN_FIRE, "learn_battle", mid=mid)
+        if r.check(bool(out and bits), "the fight ran (%s)" % (out,)):
+            r.check(extra_bit(g, idx) == 1, "learn_fire is learned (LEARNED_EXTRA bit %d)" % (idx - 64))
+            r.check(learned_line(out, game_text(a.build, LEARN_NAMES[LEARN_FIRE])),
+                    "the end box holds learn_fire's learned line (%r)" % (out["box"],))
+            r.check(g.d.read(LEARNED, 8) == bits[0], "the stock learned bits 0-63 are unchanged, L %#x not learned "
+                    "(%s, before %s)" % (out["L"], g.d.read(LEARNED, 8).hex(), bits[0].hex()))
+            r.check(not any(g.d.read(FOUGHT_AT, FOUGHT_LEN)), "MOVE_FOUGHT is empty after (%s)"
+                    % g.d.read(FOUGHT_AT, 8).hex())
+            stock_leg_learning(r, v)
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves learn_battle")
+
+
+def stock_leg_learning(r, v):
+    """learn_battle's second fight: learn_fire now known, the foe also casts S, a fire technique of Agumon's row the
+    partner does not equip, with S and L unlearned: the replacement takes the call (MOVE_FOUGHT holds L) and S is the
+    one candidate, judged as the stock body judges it: S is learned with its stock line (MOVE_NAMES[S]), L is not."""
+    g, d = r.g, the_disc()
+    row = arena_row(g, AGUMON_T)
+    equipped_techs = {row[x - 0x2E] for x in g.d.read(BASE_MOVES, 3) if 0x2E <= x < 0x3E}
+    spec = d.ex(0x8012CEB4 + AGUMON_T * DD_STRIDE + 30, 3)
+    i = next(i for i, m in enumerate(row) if m < 0x3A and m not in equipped_techs and m != 0 and
+             d.ex(MOVE_DATA + 16 * m + 9, 1)[0] == spec[0] and d.ex(LEARN_CHANCES + 3 * m, 1)[0] > 0)
+    S = row[i]
+    c0 = r.counters()
+    bits = []
+
+    def mid(Lid):
+        q = struct.unpack("<Q", g.d.read(LEARNED, 8))[0] & ~bit(Lid) & ~bit(S)
+        g.d.write_bytes(struct.pack("<Q", q), LEARNED)
+        bits.append(q)
+    out = learn_fight(r, v, LEARN_FIRE, "stock leg", mid=mid, stock=i)
+    if not r.check(bool(out and bits), "stock leg: the fight ran (%s)" % (out,)):
+        return
+    q = struct.unpack("<Q", g.d.read(LEARNED, 8))[0]
+    r.check(q == bits[0] | bit(S), "stock leg: stock move S %#x is learned and nothing else (L %#x not): %016x, before "
+            "%016x" % (S, out["L"], q, bits[0]))
+    name = g.d.read(u32(g.d.read(MOVE_NAMES + 4 * S, 4)), 32).split(b"\0")[0]
+    r.check(learned_line(out, name), "stock leg: the end box holds S's stock line %r (%r)" % (name, out["box"]))
+    c1 = r.counters()
+    took = c1.get("content.move.learn", 0) - c0.get("content.move.learn", 0)
+    dec = c1.get("content.move.learn_declined", 0) - c0.get("content.move.learn_declined", 0)
+    r.check(took == 1 and dec == 0, "stock leg: the replacement took the call (learn +%d, learn_declined +%d)"
+            % (took, dec))
+
+
+def learn_refused(a):
+    """`learn_refused` (the stock odds): five fights against the foe, each with nothing learned (the stock bits 0-63 and
+    the pack bits unchanged) and no learned line in the end box: learn_fire lost (MOVE_FOUGHT keeps its L until the next
+    fight's start, Ruling A); learn_zero (learn = [0, 0, 0]); learn_ice (ice: none of Agumon's specials); Gabumon
+    against learn_fire (fire is its special 2, but not a learner: its list lacks Spit Fire); learn_fire already known."""
+    from verify_content import AGUMON, setup
+    r, v = learn_run(a, "moves_learn_refused")
+    g = r.g
+    d = the_disc()
+    try:
+        if v is None:
+            raise RuntimeError("no row")
+        def refused(label, key, lose=False):
+            before = (g.d.read(LEARNED, 8), g.d.read(EXTRA_AT, 8))
+            out = learn_fight(r, v, key, label, lose=lose)
+            if not r.check(out is not None, "%s: the fight ran" % label):
+                return None
+            after = (g.d.read(LEARNED, 8), g.d.read(EXTRA_AT, 8))
+            r.check(after == before, "%s: nothing is learned (stock %s, pack %s; before %s, %s)"
+                    % (label, after[0].hex(), after[1].hex(), before[0].hex(), before[1].hex()))
+            r.check(not (out["box"] and out["text"] in out["box"]), "%s: the end box has no learned line (%r)"
+                    % (label, out["box"]))
+            return out
+        out = refused("lost", LEARN_FIRE, lose=True)
+        if out:
+            got = g.d.read(FOUGHT_AT, 8)
+            r.check(got[0] == 1 and got[4] == out["L"] and struct.unpack_from("<H", got, 6)[0] == pack_index(LEARN_FIRE),
+                    "lost: MOVE_FOUGHT keeps {L, learn_fire} until the next start (%s)" % got.hex())
+        refused("learn = [0, 0, 0]", LEARN_ZERO)            # its fight asserts MOVE_FOUGHT empty at the start
+        dd = lambda t: d.ex(0x8012CEB4 + t * DD_STRIDE + 30, 3)
+        r.check(4 not in dd(AGUMON), "ice is none of Agumon's specials (%s)" % dd(AGUMON).hex())
+        refused("ice", LEARN_ICE)
+        setup(g, GABUMON)
+        r.check(0 in dd(GABUMON) and 2 not in d.ex(0x8012CEB4 + GABUMON * DD_STRIDE + DD_MOVES, 16),
+                "Gabumon: fire is one of its specials (%s), Spit Fire not in its list" % dd(GABUMON).hex())
+        refused("Gabumon", LEARN_FIRE)
+        setup(g, AGUMON)
+        r.check(teach(r, LEARN_FIRE) == pack_index(LEARN_FIRE), "learn_fire taught")
+        refused("already known", LEARN_FIRE)
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves learn_refused")
+
+
+def learn_gameplay(a):
+    """`learn_gameplay`: dw.vanilla.gameplay guaranteed (limit 1): the foe casts learn_one (learn = [1, 1, 1]), won: it is
+    learned, with its line. Then a launch with the odds normal (the stock word): a stock fight with no pack move lent,
+    won: the replacement declines (content.move.learn_declined rises, content.move.learn does not)."""
+    from verify_content import game_text
+    r, v = learn_run(a, "moves_learn_gameplay", odds("guaranteed"))
+    g = r.g
+    try:
+        if v is None:
+            raise RuntimeError("no row")
+        idx = pack_index(LEARN_ONE)
+        r.check(u32(g.d.read(LIMIT_WORD, 4)) == 0x24040001, "the limit word is guaranteed's (%08X)"
+                % u32(g.d.read(LIMIT_WORD, 4)))
+        out = learn_fight(r, v, LEARN_ONE, "guaranteed")
+        if r.check(out is not None, "the fight ran"):
+            r.check(extra_bit(g, idx) == 1 and learned_line(out, game_text(a.build, LEARN_NAMES[LEARN_ONE])),
+                    "learn_one is learned, with its line (%r)" % (out["box"],))
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    fails = list(r.fails)
+    pack_finish(r, "moves learn_gameplay (guaranteed)")
+    a.port += 1
+    r = pack_run(a, "moves_learn_gameplay_normal", state=odds("normal"))
+    r.fails[:0] = fails
+    g = r.g
+    try:
+        r.check(u32(g.d.read(LIMIT_WORD, 4)) == 0x24040064, "the limit word is the stock one (%08X)"
+                % u32(g.d.read(LIMIT_WORD, 4)))
+        c0 = r.counters()
+        if r.check(r.battle(), "a stock battle starts"):
+            r.check(not records(g), "no pack move is lent (%s)" % records(g))
+            win_out(r, "won")
+            c1 = r.counters()
+            dec = c1.get("content.move.learn_declined", 0) - c0.get("content.move.learn_declined", 0)
+            took = c1.get("content.move.learn", 0) - c0.get("content.move.learn", 0)
+            r.check(dec >= 1 and took == 0, "the replacement declined (learn_declined +%d, learn +%d)" % (dec, took))
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves learn_gameplay")
+
+
+def learn_savestate_nopack(a):
+    """`learn_savestate_nopack` (Ruling B; guaranteed): the foe casts learn_fire, its L a stock move the stock body would
+    teach (asserted before the win). Then savestate_nopack's backstop: the stored registry hash zeroed, saved and loaded
+    in one session, so the block is refilled from another pack set's (content.savestate_other_packs). Then the foe's
+    record names a move index this session does not have (UNKNOWN_INDEX), which the exit copies into MOVE_FOUGHT: the
+    pack move is unknown. Won: the rows are at rest, nothing is learned (stock L included), no learned line, MOVE_FOUGHT
+    is empty, no ERROR in the log since the load, and the game runs on."""
+    r, v = learn_run(a, "moves_learn_savestate_nopack", odds("guaranteed"))
+    g = r.g
+    try:
+        if v is None:
+            raise RuntimeError("no row")
+        stock_slots(r)
+        row = arena_row(g, AGUMON_T)
+        state = {}
+
+        def mid(Lid):
+            q = struct.unpack("<Q", g.d.read(LEARNED, 8))[0] & ~bit(Lid)
+            g.d.write_bytes(struct.pack("<Q", q), LEARNED)
+            stock_would_teach(r, "savestate", Lid)
+            c0 = r.counters()
+            hash_at = ARENA + L["CONTENT_OFF_REGISTRY_HASH"]
+            mine, recs = g.d.read(hash_at, 32), records(g)
+            g.d.write_bytes(bytes(32), hash_at)
+            g.savestate("save", 3)
+            g.savestate("load", 3)
+            g.advance(30)
+            r.check(r.counters().get("content.savestate_other_packs", 0) - c0.get("content.savestate_other_packs", 0)
+                    == 1 and g.d.read(hash_at, 32) == mine and records(g) == recs,
+                    "the loaded block was another set's: refilled and counted, the records kept")
+            n = [i for i, rec in enumerate(records(g), 1) if rec[5] == 1]
+            if r.check(len(n) == 1, "one foe record (%s)" % records(g)):
+                g.d.write_bytes(struct.pack("<H", UNKNOWN_INDEX), LEND_AT + 16 * n[0] + 4)
+            state.update(bits=g.d.read(LEARNED, 8), extra=g.d.read(EXTRA_AT, 8),
+                         log=os.path.getsize(r.log))
+        out = learn_fight(r, v, LEARN_FIRE, "savestate", mid=mid)
+        if r.check(bool(out and state), "the fight ran (%s)" % (out,)):
+            d = the_disc()
+            r.check(not records(g) and g.d.read(MOVE_DATA, 122 * 16) == d.ex(MOVE_DATA, 122 * 16) and
+                    g.d.read(MOVE_NAMES, 122 * 4) == d.ex(MOVE_NAMES, 122 * 4) and arena_row(g, AGUMON_T) == row,
+                    "the rows are at rest: no record, MOVE_DATA and MOVE_NAMES the disc's, Agumon's row (%s)"
+                    % arena_row(g, AGUMON_T).hex())
+            r.check(g.d.read(LEARNED, 8) == state["bits"] and g.d.read(EXTRA_AT, 8) == state["extra"],
+                    "nothing is learned: stock move L %#x not, the unknown pack move not (%s, %s)"
+                    % (out["L"], g.d.read(LEARNED, 8).hex(), g.d.read(EXTRA_AT, 8).hex()))
+            r.check(not (out["box"] and out["text"] in out["box"]), "no learned line (%r)" % (out["box"],))
+            r.check(not any(g.d.read(FOUGHT_AT, FOUGHT_LEN)), "MOVE_FOUGHT is empty after (%s)"
+                    % g.d.read(FOUGHT_AT, 8).hex())
+            with open(r.log, "rb") as fh:
+                fh.seek(state["log"])
+                tail = fh.read().decode("utf-8", "replace")
+            r.check("ERROR" not in tail, "no ERROR in the log since the load (%s)"
+                    % [x for x in tail.splitlines() if "ERROR" in x][:3])
+            g.advance(60)
+            r.check(r.f.gstate() == 0, "the game runs on (state %d)" % r.f.gstate())
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves learn_savestate_nopack")
+
+
 SAVE_MODES = {"save_equipped": save_equipped, "stock_load": stock_load, "pack_only": pack_only,
               "missing_pack": missing_pack, "save_slot1": save_slot1, "pack_dropped": pack_dropped}
 
 FIGHT_MODES = {"fight_stock": fight_stock, "fight_pack": fight_pack, "same_species": same_species,
                "full_row": full_row, "full_kit": full_kit, "exits": exits, "cup": cup,
                "savestate_nopack": savestate_nopack, "bad_effect": bad_effect, "past_kept": past_kept,
-               "enemy_casts": enemy_casts, "enemy_same_species": enemy_same_species}
+               "enemy_casts": enemy_casts, "enemy_same_species": enemy_same_species, "learn_battle": learn_battle,
+               "learn_refused": learn_refused, "learn_gameplay": learn_gameplay,
+               "learn_savestate_nopack": learn_savestate_nopack}
 
 
 def relaunch(r, a, name, state_body):

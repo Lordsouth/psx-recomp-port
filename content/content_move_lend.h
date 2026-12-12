@@ -65,8 +65,16 @@ void content_move_lend(const int* types, const uint32_t* entities, const LendSou
  * rule's first clause does not hold for it. 16 when nothing was dropped or t has no `moves` of its own. Read again at
  * each call (a restored state may bind other entries). Emulation thread. */
 int content_moves_kept(int t);
-/* Every record put back, then cleared. Idempotent; writes nothing when no record is live. */
-void content_move_restore(void);
+/* Every record put back, then cleared. Idempotent; writes nothing when no record is live. fought (the field battle's
+ * exit, BTL_removeCombatObjects, before BTL_handleVictorySequence's battleMoveLearning): MOVE_FOUGHT is first set to
+ * each record's {L, move index}, one entry per L. */
+void content_move_restore(bool fought = false);
+/* MOVE_FOUGHT (Part 9 Phase B battle learning): the move index lent as L in the last field battle, or 0. Cleared at
+ * every combat start (content_finisher.cpp lend_fighters, Ruling A: a lost fight's entries never reach the next won
+ * one) and by battleMoveLearning's replacement once it has read it (dw_moves.cpp). */
+int content_move_fought(uint8_t L);
+/* MOVE_FOUGHT emptied. */
+void content_move_fought_clear(void);
 /* For 0x100 + L of a live record: the move's effect written at buf. False (nothing written) for any other id. */
 bool content_move_effect(int efe_id, uint32_t buf);
 /* A savestate from other packs is refilled (dw_content.cpp content_savestate): fill() runs with the lend's records, names

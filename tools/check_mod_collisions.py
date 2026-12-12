@@ -110,6 +110,15 @@ ALLOW = {
     # shopFillMeritItemList: dw.content's shop_merit wrap (ov_shop_merit) likewise; dw.core's ITEM_PARA retarget inside
     # it is at 0x8010732C/0x80107330.
     ("function override dw.content:shop_merit", "dw.core"): None,
+    # battleMoveLearning: dw.content's move_learning replacement (dw_moves.cpp ov_battle_learning) declines when the
+    # fight lent no pack move (MOVE_FOUGHT empty), so the stock body runs these patches as they are. When it takes the
+    # call it does the body's work itself and reads what each site says:
+    #  - dw.core's two lui/addiu pairs move DIGIMON_DATA[partner].special and .moves to the arena: the replacement reads
+    #    the partner's row there (DDATA). A replacement that stops reading the arena's row loses this entry.
+    ("function override dw.content:move_learning", "dw.core"): {0x800ED458, 0x800ED45C, 0x800ED4CC, 0x800ED4D0},
+    #  - tech-mastery's 0x800ED528 rewrites randomLimit's limit (`addiu a0, zero, 100` to 50 or 1): the replacement reads
+    #    that word from guest memory and rolls against its immediate (100 for any other word), pack moves included.
+    ("function override dw.content:move_learning", "dw.vanilla.gameplay"): {0x800ED528},
 }
 
 

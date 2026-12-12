@@ -5454,10 +5454,9 @@ class Moves(unittest.TestCase):
             self.assertTrue(out[0].startswith(MWHERE + field + ":"), (field, out))
             self.assertIn(part, out[0])
 
-    def test_learn_warns(self):
+    def test_learn_loads(self):
         code, out, err = self.run_pack(self.top("learn = [10, 0, 0]"))
-        self.assertEqual(code, 0, out)
-        self.assertEqual(out, ["warning: " + MWHERE + "learn: battle learning comes with Part 9 Phase B"])
+        self.assertEqual((code, out), (0, []), err)  # Part 9 Phase B: battle learning is live, no warning
         code, out, err = self.run_pack(self.top("learn = [0, 0, 0]"))
         self.assertEqual((code, out), (0, []), err)
         code, out, _ = self.run_pack(self.top("learn = [0, 101, 0]"))

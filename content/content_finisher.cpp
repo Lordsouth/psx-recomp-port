@@ -218,6 +218,7 @@ namespace {
  * goes above the gate). */
 enum class Fight { Btl, Std, Vs };
 void lend_fighters(Fight mode) {
+    content_move_fought_clear();  /* Ruling A: every combat start, lent or not, so no lost fight's entry is learned */
     if (!active() && !moves_on()) return;
     const uint32_t cd = psx_mod_read_word(COMBAT_DATA_PTR);
     const int last = (int16_t)psx_mod_read_half(ENEMY_COUNT);
@@ -253,9 +254,10 @@ void lend_intro(uint32_t opponent) {
     content_move_lend(types, entities, sources, 2);
 }
 
-/* Every fight exit: the pack moves first, then the finishers. */
-void restore_all() {
-    content_move_restore();
+/* Every fight exit: the pack moves first, then the finishers. fought: a field battle's, whose lent numbers MOVE_FOUGHT
+ * keeps for its battleMoveLearning (content_move_lend.h). */
+void restore_all(bool fought = false) {
+    content_move_restore(fought);
     content_finisher_restore();
 }
 
@@ -305,7 +307,7 @@ FINISHER_HOOK(ov_run_match_std, "run_match_std", lend_intro(cpu->gpr[4]))
  * STD_removeCombatObjects (STD_REL 0x80060998, std_main.c:1546, from STD_deinitializeCombat, :4532);
  * VS__deinitializeStatusEffects (the USA main executable's 0x800F4AA8, vs_combat.c:1370, from VS__deinitializeCombat,
  * :1268). */
-FINISHER_HOOK(ov_combat_end_btl, "combat_end", restore_all())
+FINISHER_HOOK(ov_combat_end_btl, "combat_end", restore_all(true))
 FINISHER_HOOK(ov_combat_end_std, "combat_end_std", restore_all())
 FINISHER_HOOK(ov_combat_end_vs, "combat_end_vs", restore_all())
 /* *_handleEFEFileLoaded: serve. BTL_REL 0x800657EC (battle_effect.c:1859), STD_REL 0x8006DED4 (std_effect.c:1964),
