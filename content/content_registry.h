@@ -126,8 +126,17 @@ struct MapCharacter {
     std::string digimon;  /* a Digimon key */
     std::string when;     /* "", "flag <name>", "not flag <name>", "trigger <n>" or "not trigger <n>" */
     int autotalk = 0;
+    std::vector<std::string> moves;  /* its `moves`: 1-4 move keys, or empty (the record's own) */
 };
 std::vector<MapCharacter> content_map_characters(const ContentEntry& e);
+/* A character's `moves` served into its record (Part 9 Phase B; docs/GAME.md 3.8 and 7.4). row: its species' 16 move-list
+ * bytes as the fight reads them; built: the record's own movesPrio (+0x34). out[0..3], moves[4] (+0x2C): 0x2E + k for a
+ * stock move in row slot k, 0xFF for a pack move (the fight's lend fills it) or a stock move the row lacks, 0xFF past
+ * the list. out[4..7], movesPrio: a listed slot keeps its built weight, or takes the record's largest when that is 0 (1
+ * when every weight is 0), so the pick can take it; an unlisted slot gets 0, so it draws no idle waits. False (out
+ * untouched) when c lists no moves. */
+bool content_character_moves(const MapCharacter& c, const StockCatalog& st, const uint8_t row[16], const int16_t built[4],
+                             int16_t out[8]);
 /* A pack screen's chests (docs/CONTENT.md, "Chests and pickups"): its [[chest]] tables in order, each flag named
  * (`<folder>_<name>` when map.toml names none). */
 std::vector<MapChest> content_map_chests(const ContentEntry& e);

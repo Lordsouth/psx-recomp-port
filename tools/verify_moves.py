@@ -90,6 +90,19 @@ Breath's numbers and EFEDAT bytes). Nothing derived from the disc is committed.
     (fight_pack 11110, same_species 11120, full_row 11130, full_kit 11140, exits 11150, cup 11160,
      savestate_nopack 11170, bad_effect 11180, past_kept 11190)
 
+Enemies (Part 9 Phase B Task 1; a map character's `moves`, lent per fighter, content_move_lend.h LendSource). Each
+mode writes a temp pack: maps/foe on AFAC2's built pair, record 0 stock Agumon with `moves`, records 1-4 Koromon, talk 5
+`fight foe`, reached by MAYO03's door row; the moves are temp_pack's.
+- `enemy_casts`: the foe has frost_spit alone (`learn = [0, 0, 0]`): CHAR_EQUIP holds it under the row's id; in the
+  fight one record (fighter 1, slot 0), the foe aliased, and frost_spit cast with damage events against the partner;
+  after the win every row at rest, CHAR_EQUIP unchanged, content.move.lend_failed 0. Then stock GCAN05's Agumon
+  (NPC slot 0, CHAR_EQUIP's record 0 under another id) is fought: no lend, it casts only its stock moves.
+- `enemy_same_species`: the partner Agumon equips frost_spit, the foe Agumon kit_a: two records, one alias row, each
+  fighter's slots name only its own move, both cast with damage events; all at rest after.
+
+    py -3.12 tools/verify_moves.py --mode enemy_casts --build <abs build-debug> --seed <cards> --port 11300
+    (enemy_same_species 11310)
+
 Saves (Part 9 Phase A Task 5, content_saves.cpp; the record's moves_equipped, format 8). Each mode makes its own save:
 packs/dw.test, Agumon with frost_spit equipped in slot 1 (stock moves in 0 and 2), Save Anywhere; the card's slot 1 is
 0xFF, the entry has moves_equipped = ["1 dw.test frost_spit"] and moves_learned names it.
@@ -1975,12 +1988,280 @@ def missing_pack(a):
     return pack_finish(r, "moves missing_pack")
 
 
+# ---- enemies fight with pack moves (Part 9 Phase B Task 1; content_move_lend.h LendSource) --------------------------
+FOE_KEY = "dw.test:map/foe"
+FOE_AT = (-2000, 0, -2700)                          # AFAC2 record 0 (script id 5), as verify_maps.GUARD_A
+CHAR_AT = ARENA + L["CONTENT_OFF_CHAR_EQUIP"]       # u16 map id, u16 pad, 8 records x 4 slots x u16 move index
+CHAR_LEN = L["CONTENT_STRIDE_CHAR_EQUIP"]
+GCAN05 = 40                                         # stock Great Canyon: its Agumon is NPC slot 0, talk 5 fights
+
+
+def foe_pack(tmp, moves):
+    """temp_pack (frost_spit given `learn = [0, 0, 0]`) with maps/screen swapped for maps/foe: the screen's map.toml
+    (its door on MAYO03 slot 4, the arrival at AFAC2's warp slot 0 spawn) on AFAC2's built pair, record 0 stock Agumon
+    with `moves`, records 1-4 Koromon (the model heap's cap), talk 5 `fight foe`. Nothing here is committed."""
+    from verify_maps import AFAC
+    dst = temp_pack(tmp)
+    frost = os.path.join(dst, "moves", "frost_spit", "move.toml")
+    text = open(frost, encoding="utf-8").read()
+    assert "\n[numbers]" in text, "frost_spit's move.toml moved"
+    with open(frost, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text.replace("\n[numbers]", "learn = [0, 0, 0]\n\n[numbers]", 1))
+    good = open(os.path.join(dst, "maps", "screen", "map.toml"), encoding="utf-8").read()
+    shutil.rmtree(os.path.join(dst, "maps", "screen"))
+    d = os.path.join(dst, "maps", "foe")
+    os.makedirs(d)
+    cast = ('\n[[character]]\nname = "foe"\nrecord = 0\ndigimon = "stock:digimon/agumon"\nmoves = [%s]\n'
+            % ", ".join('"%s"' % m for m in moves))
+    cast += "".join('\n[[character]]\nname = "k%d"\nrecord = %d\ndigimon = "stock:digimon/koromon"\n' % (i, i)
+                    for i in (1, 2, 3, 4))
+    with open(os.path.join(d, "map.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(good.replace('name = "Test screen"', 'name = "Foe screen"').replace("x = -100\n", "x = 0\n", 1) + cast)
+    with open(os.path.join(d, "script.txt"), "w", newline="\n") as fh:
+        fh.write('section arrival\nend\n\nsection talk 5\nsay "En garde."\nfight foe\nend\n'
+                 + "".join("\nsection talk %d\nend\n" % n for n in (6, 7, 8, 9)))
+    for built in ("screen.map", "screen.tfs"):
+        shutil.copyfile(os.path.join(AFAC, built), os.path.join(d, built))
+    return dst
+
+
+def foe_run(a, name, moves):
+    """foe_pack installed (verify_maps' STATE: the glade off, whose door is MAYO03 slot 4 too), the partner Agumon, the
+    foe screen bound by a MAYO03 load. -> (run, its row or None)."""
+    from verify_maps import STATE, HOST, SLOT, HOUR, map_rows, row_of
+    a.roster = False
+    r = pack_run(a, name, pack=foe_pack(os.path.join(a.build, "verify_content", name + "_tmp"), moves), state=STATE)
+    r.g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+    r.g.warp(HOST, SLOT)
+    v = row_of(map_rows(r), FOE_KEY)
+    r.check(v is not None, "the MAYO03 load bound %s (row %s)" % (FOE_KEY, v))
+    return r, v
+
+
+def full_hp(g):
+    g.d.write_bytes(bytes([3]), PARTNER + 0x7C)                     # lives: a loss must not end the line
+    g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), 0x801557F0)
+
+
+def talk_fight(r, at):
+    """Talk to the Digimon standing at `at` until its talk's `fight` starts the battle; then the fight is on."""
+    from field_drive import BATTLE
+    g, f = r.g, r.f
+    vec = f.calibrate()
+    f.open_talk(vec, at, (at[0], at[2] - 700))
+    end = time.time() + 60
+    while time.time() < end and f.gstate() not in BATTLE:
+        g.route("4:cross,20:none")
+    return r.check(f.gstate() in BATTLE and f.wait_for(lambda: f.gstate() == 1, 90),
+                   "the talk at %s starts a battle (game state %d)" % (at, f.gstate()))
+
+
+def duel(r, foe, partner_anims, foe_anims, timeout=300):
+    """Until each animation has played with a damage event: the partner's partner_anims and entity foe's foe_anims,
+    counted at each start; a damage event is the other side's HP falling below what the tool last wrote, credited to
+    the attacker's last listed animation. Both sides' HP are held up meanwhile. -> ({side: {anim: casts}},
+    {side: {anim: damage events}}), side "partner" or "foe"."""
+    from field_drive import BATTLE
+    g, f = r.g, r.f
+    h16 = lambda at: struct.unpack("<h", g.d.read(at, 2))[0]
+    sides = {"partner": (PARTNER + 0x2E, partner_anims, foe + 0x4C), "foe": (foe + 0x2E, foe_anims, PARTNER + 0x4C)}
+    seen, hits = {s: {} for s in sides}, {s: {} for s in sides}
+    last, playing, written = {}, {}, {}
+    t0 = time.time()
+    while time.time() - t0 < timeout and f.gstate() in BATTLE:
+        for s, (anim_at, anims, victim) in sides.items():
+            anim = g.d.read(anim_at, 1)[0]
+            if anim != last.get(s) and anim in anims:
+                seen[s][anim] = seen[s].get(anim, 0) + 1
+            if anim in anims:
+                playing[s] = anim
+            last[s] = anim
+            hp = h16(victim)
+            if s in written and hp < written[s] and s in playing:
+                hits[s][playing[s]] = hits[s].get(playing[s], 0) + 1
+            if s not in written or hp < written[s]:
+                g.d.write_bytes(struct.pack("<h", 9000), victim)
+                written[s] = 9000
+        if all(seen[s].get(x) and hits[s].get(x) for s, (_a, anims, _v) in sides.items() for x in anims):
+            break
+        time.sleep(0.02)
+    print("MEASURE duel: casts %s, damage events %s" % (seen, hits), flush=True)
+    return seen, hits
+
+
+def by_fighter(g):
+    """The live lend records by (fighter, equip slot)."""
+    return {(rec[5], rec[6]): rec for rec in records(g)}
+
+
+def lent_name(g, Lid):
+    return g.d.read(u32(g.d.read(MOVE_NAMES + 4 * Lid, 4)), 20).split(b"\0")[0]
+
+
+def all_rest(r, label, row, char):
+    """After a fight: no record, MOVE_DATA / MOVE_NAMES the disc's, Agumon's arena row as before it, CHAR_EQUIP as before
+    it, no lend failed."""
+    g, d = r.g, the_disc()
+    r.check(not records(g) and not any(g.d.read(LEND_AT, 16 * 17)), "%s: the lend records are clear" % label)
+    r.check(g.d.read(MOVE_DATA, 122 * 16) == d.ex(MOVE_DATA, 122 * 16) and
+            g.d.read(MOVE_NAMES, 122 * 4) == d.ex(MOVE_NAMES, 122 * 4), "%s: MOVE_DATA and MOVE_NAMES are the disc's"
+            % label)
+    r.check(arena_row(g, AGUMON_T) == row, "%s: Agumon's arena row is at rest (%s)" % (label, arena_row(g, AGUMON_T).hex()))
+    got = g.d.read(CHAR_AT, CHAR_LEN)
+    r.check(got == char, "%s: CHAR_EQUIP is unchanged (%s)" % (label, got.hex()))
+    r.check(r.counters().get("content.move.lend_failed", 0) == 0, "%s: content.move.lend_failed is 0" % label)
+
+
+AGUMON_T = 3
+FOE_MOVES = ("frost_file", "frost_spit", "kit_a", "kit_b")   # foe_pack's moves: dw_moves lists them in key order
+
+
+def pack_index(key):
+    """A foe_pack move's list index: from 64 (DW_MOVE_FIRST_EXTRA), in key order."""
+    return 64 + FOE_MOVES.index(key.rsplit("/", 1)[1])
+
+
+def served(r, v, slot0):
+    """CHAR_EQUIP as the foe screen's serve wrote it: the row's id, record 0 slot 0 = slot0's index, nothing else."""
+    char = r.g.d.read(CHAR_AT, CHAR_LEN)
+    head, slots = struct.unpack_from("<H", char)[0], struct.unpack_from("<32H", char, 4)
+    r.check(head == v and slots[0] == slot0 and not any(slots[1:]),
+            "CHAR_EQUIP holds row %d's id and record 0 slot 0's pack move %d alone (%s)" % (v, slot0, char.hex()))
+    return char
+
+
+def enemy_casts(a):
+    """`enemy_casts`: the foe screen's record 0 is Agumon with frost_spit alone (learn = [0, 0, 0]); the partner equips
+    no pack move. Served: CHAR_EQUIP names frost_spit for record 0 slot 0 under the row's id. Fought: one record, the
+    foe's (fighter 1, slot 0); its slot 0 equips 0x2E + k and its animPtr is in MOVE_ALIAS; frost_spit casts with damage
+    events against the partner. After the win every row is at rest, CHAR_EQUIP unchanged, content.move.lend_failed 0.
+    Then stock GCAN05's Agumon (NPC slot 0: CHAR_EQUIP's record 0, under another map's id) is fought: no lend
+    (MOVE_LEND count 0), its slots stay its record's, and it casts only stock moves."""
+    from verify_content import game_text
+    r, v = foe_run(a, "moves_enemy_casts", [FROST])
+    g = r.g
+    try:
+        if v is None:
+            raise RuntimeError("no row")
+        frost = pack_index(FROST)
+        g.warp(v, 0)
+        g.advance(30)
+        char = served(r, v, frost)
+        row = arena_row(g, AGUMON_T)
+        full_hp(g)
+        if talk_fight(r, FOE_AT):
+            fs = foes(g)
+            e = fs[0][0] if fs else 0
+            recs = by_fighter(g)
+            rec = recs.get((1, 0))
+            r.check(len(recs) == 1 and rec is not None and rec[4] == frost and rec[1] == AGUMON_T and rec[8] == e,
+                    "one record: fighter 1 (the foe, entity %08X) slot 0, frost_spit (%s)" % (e, recs))
+            if rec:
+                Lid, k = rec[0], rec[2]
+                r.check(lent_name(g, Lid) == game_text(a.build, FROST_NAME) and
+                        g.d.read(MOVE_DATA + 16 * Lid, 16) == FROST_ROW,
+                        "MOVE_NAMES[%#x] and MOVE_DATA[%#x] are frost_spit's (%r)" % (Lid, Lid, lent_name(g, Lid)))
+                anim = u32(g.d.read(e + ENT_ANIM, 4))
+                r.check(arena_row(g, AGUMON_T)[k] == Lid and g.d.read(e + ENT_MOVES, 4) == bytes([0x2E + k, 255, 255, 255])
+                        and ALIAS_AT <= anim < ALIAS_END,
+                        "the row's slot %d holds L; the foe's slots are %s (0x2E + k alone); its animPtr %08X is in "
+                        "MOVE_ALIAS" % (k, g.d.read(e + ENT_MOVES, 4).hex(), anim))
+                pm = g.d.read(PARTNER + ENT_MOVES, 4)
+                r.check(0x2E + k not in pm[:3], "the partner's slots do not name it (%s)" % pm.hex())
+                seen, hits = duel(r, e, [], [0x2E + k])
+                r.check(seen["foe"].get(0x2E + k, 0) >= 1 and hits["foe"].get(0x2E + k, 0) >= 1,
+                        "the foe casts frost_spit (animation %#x) with damage events against the partner (%s, %s)"
+                        % (0x2E + k, seen["foe"], hits["foe"]))
+            win_out(r, "won")
+            all_rest(r, "after the fight", row, char)
+            if e:
+                anim = u32(g.d.read(e + ENT_ANIM, 4))
+                r.check(not ALIAS_AT <= anim < ALIAS_END, "the foe's animPtr %08X is its own again" % anim)
+        stock_leg(r, char)
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves enemy_casts")
+
+
+def stock_leg(r, char):
+    """On stock GCAN05, with CHAR_EQUIP still the pack screen's: its Agumon fought lends nothing, keeps its record's
+    slots and casts only stock moves (slots of its row holding stock techniques)."""
+    g, f = r.g, r.f
+    g.warp(GCAN05, 0)
+    g.advance(30)
+    n = f.npc(0)
+    if not r.check(f.screen() == GCAN05 and bool(n) and n["script"] == 5, "on stock GCAN05, NPC 0 stands (%s)" % (n,)):
+        return
+    r.check(g.d.read(CHAR_AT, CHAR_LEN) == char, "CHAR_EQUIP is still the foe screen's on GCAN05")
+    full_hp(g)
+    if not talk_fight(r, n["pos"]):
+        return
+    fs = foes(g)
+    e, t = fs[0] if fs else (0, -1)
+    mv = g.d.read(e + ENT_MOVES, 4)
+    row = arena_row(g, t)
+    stock = [x for x in mv if 0x2E <= x < 0x2E + 16 and row[x - 0x2E] < 0x3A]
+    r.check(g.d.read(LEND_AT, 1)[0] == 0 and not records(g) and len(stock) == len([x for x in mv if x != 0xFF]),
+            "on GCAN05 no lend is made (MOVE_LEND count 0) and every slot of its Agumon is a stock move (%s)" % mv.hex())
+    seen, _hits = duel(r, e, [], stock, timeout=120)
+    r.check(bool(seen["foe"]) and g.d.read(LEND_AT, 1)[0] == 0 and g.d.read(e + ENT_MOVES, 4) == mv,
+            "GCAN05's Agumon casts its stock moves %s (%s), its slots unchanged, still no lend"
+            % ([hex(x) for x in stock], seen["foe"]))
+    win_out(r, "won on GCAN05")
+
+
+def enemy_same_species(a):
+    """`enemy_same_species`: the partner Agumon equips frost_spit (slot 0); the foe screen's record 0 is Agumon with
+    kit_a (Fire Tower's animation) alone. Fought: two records, (0, 0) frost_spit and (1, 0) kit_a, each its own L and
+    k; one MOVE_ALIAS row holds both entries; each fighter's slots name only its own move. Both cast with damage
+    events. After the win every row is at rest, CHAR_EQUIP unchanged, content.move.lend_failed 0."""
+    r, v = foe_run(a, "moves_enemy_same_species", [KIT_A])
+    g = r.g
+    try:
+        if v is None:
+            raise RuntimeError("no row")
+        idx = equip_pack(r, {0: FROST})
+        kit = pack_index(KIT_A)
+        g.warp(v, 0)
+        g.advance(30)
+        char = served(r, v, kit)
+        row = arena_row(g, AGUMON_T)
+        full_hp(g)
+        if talk_fight(r, FOE_AT):
+            fs = foes(g)
+            e = fs[0][0] if fs else 0
+            recs = by_fighter(g)
+            p, q = recs.get((0, 0)), recs.get((1, 0))
+            r.check(len(recs) == 2 and p and q and p[4] == idx.get(0) and q[4] == kit and p[8] == PARTNER and q[8] == e
+                    and p[0] != q[0] and p[2] != q[2],
+                    "two records: the partner's frost_spit and the foe's kit_a, each its own L and slot (%s)" % recs)
+            if p and q:
+                kp, kq = p[2], q[2]
+                pa, fa = u32(g.d.read(PARTNER + ENT_ANIM, 4)), u32(g.d.read(e + ENT_ANIM, 4))
+                print("MEASURE own animPtrs: partner %08X, foe %08X" % (p[7], q[7]), flush=True)
+                r.check(pa == fa and ALIAS_AT <= pa < ALIAS_AT + L["CONTENT_STRIDE_MOVE_ALIAS"],
+                        "one alias row: both animPtrs are MOVE_ALIAS row 0 (%08X, %08X)" % (pa, fa))
+                pm, fm = g.d.read(PARTNER + ENT_MOVES, 3), g.d.read(e + ENT_MOVES, 4)
+                r.check(pm[0] == 0x2E + kp and 0x2E + kq not in pm and fm[0] == 0x2E + kq and 0x2E + kp not in fm,
+                        "each fighter's slots name only its own move (partner %s, foe %s)" % (pm.hex(), fm.hex()))
+                seen, hits = duel(r, e, [0x2E + kp], [0x2E + kq])
+                for s, x in (("partner", 0x2E + kp), ("foe", 0x2E + kq)):
+                    r.check(seen[s].get(x, 0) >= 1 and hits[s].get(x, 0) >= 1, "the %s casts %#x with damage events "
+                            "(%s, %s)" % (s, x, seen[s], hits[s]))
+            win_out(r, "won")
+            all_rest(r, "after the fight", row, char)
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves enemy_same_species")
+
+
 SAVE_MODES = {"save_equipped": save_equipped, "stock_load": stock_load, "pack_only": pack_only,
               "missing_pack": missing_pack, "save_slot1": save_slot1, "pack_dropped": pack_dropped}
 
 FIGHT_MODES = {"fight_stock": fight_stock, "fight_pack": fight_pack, "same_species": same_species,
                "full_row": full_row, "full_kit": full_kit, "exits": exits, "cup": cup,
-               "savestate_nopack": savestate_nopack, "bad_effect": bad_effect, "past_kept": past_kept}
+               "savestate_nopack": savestate_nopack, "bad_effect": bad_effect, "past_kept": past_kept,
+               "enemy_casts": enemy_casts, "enemy_same_species": enemy_same_species}
 
 
 def relaunch(r, a, name, state_body):

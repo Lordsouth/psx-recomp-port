@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,8 @@ constexpr uint32_t PARTNER = 0x801557A8u;  /* the partner entity: animPtr +8, st
 constexpr uint32_t ANIM_PTR = 8, MOVES = 0x44;
 constexpr uint32_t LEND = A + CONTENT_OFF_MOVE_LEND, NAMES = A + CONTENT_OFF_MOVE_LEND_NAMES;
 constexpr uint32_t ALIAS = A + CONTENT_OFF_MOVE_ALIAS, ALIAS_END = ALIAS + CONTENT_ROWS_MOVE_ALIAS * CONTENT_STRIDE_MOVE_ALIAS;
+constexpr uint32_t CHAR_EQUIP = A + CONTENT_OFF_CHAR_EQUIP, VS_EQUIP = A + CONTENT_OFF_VS_EQUIP;
+constexpr uint32_t CURRENT_SCREEN = 0x80134DA8u;  /* u8: the map loadMap last loaded (src/main/map.c:4088) */
 constexpr uint32_t ENTRIES = 0x3E;  /* animation table entries 0..0x2E + 15, u32 offsets from the table (anim.c:212-218) */
 constexpr int MAX_LENDS = (int)CONTENT_ROWS_MOVE_LEND - 1;
 static_assert(CONTENT_STRIDE_MOVE_ALIAS >= ENTRIES * 4, "a MOVE_ALIAS row holds a whole table");
@@ -127,7 +130,7 @@ void content_move_restore(void) {
             write_bytes(MOVE_DATA + L * 16u, st.move_data.data() + L * 16u, 16);
             if (psx_mod_read_word(MOVE_NAMES + L * 4u) != st.move_names[L]) psx_mod_write_word(MOVE_NAMES + L * 4u, st.move_names[L]);
         }
-        if (ram(ent) && slot < 3 && k < 16) {  /* only what the lend wrote: an entity re-made since keeps its own */
+        if (ram(ent) && slot < 4 && k < 16) {  /* only what the lend wrote: an entity re-made since keeps its own */
             if (psx_mod_read_byte(ent + MOVES + slot) == 0x2E + k) psx_mod_write_byte(ent + MOVES + slot, 0xFF);
             const uint32_t p = psx_mod_read_word(ent + ANIM_PTR);
             if (p >= ALIAS && p < ALIAS_END) psx_mod_write_word(ent + ANIM_PTR, own);
@@ -137,30 +140,46 @@ void content_move_restore(void) {
     psx_mod_counter_add("content.move.restore", 1);
 }
 
-void content_move_lend(const int* types, const uint32_t* entities, int count) {
+void content_move_lend(const int* types, const uint32_t* entities, const LendSource* sources, int count) {
     const ContentRegistry* reg = dw_content_registry();
     if (!reg) return;
     content_move_restore();
-    if (count <= 0 || entities[0] != PARTNER || types[0] < 0 || types[0] >= (int)CONTENT_N_ROWS || !pristine(reg->stock))
-        return;
+    if (count <= 0 || !pristine(reg->stock)) return;
     struct Want {
-        int slot;
-        int index;
+        int fighter, slot, index;
         const ContentMove* mv;
     };
     std::vector<Want> want;
-    for (int s = 0; s < 3; ++s) {
-        const int index = dw_move_equipped(s);
-        if (const ContentMove* mv = index ? dw_move_pack((uint32_t)index) : nullptr) want.push_back({s, index, mv});
+    const bool map_ok = psx_mod_read_half(CHAR_EQUIP) == psx_mod_read_byte(CURRENT_SCREEN);
+    for (int i = 0; i < count; ++i) {
+        const LendSource s = sources[i];
+        if (!ram(entities[i]) || types[i] < 0 || types[i] >= (int)CONTENT_N_ROWS) continue;
+        for (int k = 0; k < 4; ++k) {
+            int index = 0;
+            const bool empty = psx_mod_read_byte(entities[i] + MOVES + (uint32_t)k) == 0xFF;
+            if (s.kind == LendSource::Partner && entities[i] == PARTNER && k < 3) index = dw_move_equipped(k);
+            else if (!empty) continue;
+            else if (s.kind == LendSource::Record && map_ok && s.index < 8)
+                index = psx_mod_read_half(CHAR_EQUIP + 4 + (uint32_t)(s.index * 4 + k) * 2);
+            else if (s.kind == LendSource::Versus && s.index < CONTENT_ROWS_VS_EQUIP && k < 3)
+                index = psx_mod_read_half(VS_EQUIP + (uint32_t)s.index * CONTENT_STRIDE_VS_EQUIP + (uint32_t)k * 2);
+            if (const ContentMove* mv = index ? dw_move_pack((uint32_t)index) : nullptr) want.push_back({i, k, index, mv});
+        }
     }
     if (want.empty()) return;
     /* 1. The evolution guard, then 2. the pool: the fighters' equipped techniques (entityGetTechFromAnim's raw read;
-     * its one special case, type 0x3C anim 0x3C, is a finisher). */
+     * its one special case, type 0x3C anim 0x3C, is a finisher), and per species the slots any fighter of it equips. */
+    struct Species {
+        uint8_t row[16];
+        std::vector<std::pair<std::string, int>> own;
+        bool taken[16] = {}, held[16] = {};
+        uint32_t tab = 0, base = 0;  /* its MOVE_ALIAS row, and the table it was copied from */
+    };
+    std::map<int, Species> sp;
     bool eq[0x3A] = {};
-    std::vector<bool> held(16, false);  /* the partner species' slots any fighter of it has equipped */
-    const int t = types[0];
     for (int i = 0; i < count; ++i) {
         if (!ram(entities[i]) || types[i] < 0 || types[i] >= (int)CONTENT_N_ROWS) continue;
+        Species& S = sp[types[i]];
         for (uint32_t j = 0; j < 4; ++j) {
             const uint8_t a = psx_mod_read_byte(entities[i] + MOVES + j);
             if (a < 0x2E || a >= 0x2E + 16) continue;
@@ -170,78 +189,99 @@ void content_move_lend(const int* types, const uint32_t* entities, int count) {
                 continue;
             }
             if (tech < 0x3A) eq[tech] = true;
-            if (types[i] == t) held[a - 0x2E] = true;
+            S.held[a - 0x2E] = true;
         }
     }
+    for (auto& [t, S] : sp) {
+        for (uint32_t i = 0; i < 16; ++i) S.row[i] = psx_mod_read_byte(row_of(t) + i);
+        S.own = own_slots(*reg, t);
+        for (const auto& o : S.own) S.taken[o.second] = true;  /* each pack move's own slot is its alone */
+    }
     uint8_t Ls[16];
-    const int nL = content_move_pick(eq, (int)want.size(), Ls);
-    uint8_t row[16];
-    for (uint32_t i = 0; i < 16; ++i) row[i] = psx_mod_read_byte(row_of(t) + i);
-    const auto own = own_slots(*reg, t);
-    std::vector<bool> taken(16, false);
-    for (const auto& o : own) taken[o.second] = true;  /* each pack move's own slot is its alone */
-    const uint32_t e = entities[0], orig = psx_mod_read_word(e + ANIM_PTR);
-    bool aliased = false;
-    int n = 0, nextL = 0;
+    const int nL = content_move_pick(eq, std::min<int>((int)want.size(), 16), Ls);
+    std::vector<uint32_t> orig(count);  /* each fighter's own animPtr, before any repoint */
+    for (int i = 0; i < count; ++i) orig[i] = ram(entities[i]) ? psx_mod_read_word(entities[i] + ANIM_PTR) : 0;
+    struct Lent {
+        uint8_t L, k, old;
+        int src;
+    };
+    std::map<std::pair<int, int>, Lent> lent;  /* (species, move index): one L and one slot k for the species' fighters */
+    uint32_t next_alias = ALIAS;
+    int n = 0, nextL = 0, names = 0;
     for (const Want& w : want) {
         const ContentMove& mv = *w.mv;
+        const int t = types[w.fighter];
+        const uint32_t e = entities[w.fighter];
+        Species& S = sp[t];
+        if (n >= MAX_LENDS) {
+            failed(mv, w.slot, "every lend record is taken");
+            continue;
+        }
         if (!effect_of(reg, mv, nullptr)) {  /* before anything is written: the move would cast another's effect */
             failed(mv, w.slot, "its effect cannot be read");
             continue;
         }
-        int k = -1, src = -1;
-        for (const auto& o : own)
-            if (o.first == mv.key) k = o.second;
+        auto it = lent.find({t, w.index});
+        int k = -1, src = it == lent.end() ? -1 : it->second.src;
         uint8_t old = 0xFF;
-        if (k < 0) {
-            for (int i = 0; i < 16 && src < 0; ++i)
-                if (mv.animation >= 0 && row[i] == mv.animation) src = i;
-            if (src < 0) {
-                failed(mv, w.slot, "its animation move is not in the species' move list");
-                continue;
-            }
-            for (int i = 0; i < 16 && k < 0; ++i)
-                if (row[i] == 0xFF && !taken[i]) k = i;
-            for (int i = 15; i >= 0 && k < 0; --i)  /* a full row: borrow the last slot no fighter of it equips */
-                if (!taken[i] && !held[i]) k = i, old = row[i];
+        if (it == lent.end()) {
+            for (const auto& o : S.own)
+                if (o.first == mv.key) k = o.second;
             if (k < 0) {
-                failed(mv, w.slot, "its species' move list has no slot to lend");
-                continue;
-            }
-            if (!ram(orig)) {
-                failed(mv, w.slot, "the fighter has no animation table");
-                continue;
+                for (int i = 0; i < 16 && src < 0; ++i)
+                    if (mv.animation >= 0 && S.row[i] == mv.animation) src = i;
+                if (src < 0) {
+                    failed(mv, w.slot, "its animation move is not in the species' move list");
+                    continue;
+                }
+                for (int i = 0; i < 16 && k < 0; ++i)
+                    if (S.row[i] == 0xFF && !S.taken[i]) k = i;
+                for (int i = 15; i >= 0 && k < 0; --i)  /* a full row: borrow the last slot no fighter of it equips */
+                    if (!S.taken[i] && !S.held[i]) k = i, old = S.row[i];
+                if (k < 0) {
+                    failed(mv, w.slot, "its species' move list has no slot to lend");
+                    continue;
+                }
             }
         }
-        if (nextL >= nL) {
-            failed(mv, w.slot, "no technique number is free");
+        if (src >= 0 && (!ram(orig[w.fighter]) || (!S.tab && next_alias >= ALIAS_END))) {
+            failed(mv, w.slot, !ram(orig[w.fighter]) ? "the fighter has no animation table" : "no alias row is free");
             continue;
         }
-        const uint8_t L = Ls[nextL++];
-        taken[k] = true;
-        write_bytes(MOVE_DATA + L * 16u, mv.row, 16);
-        const uint32_t name = NAMES + (uint32_t)n * CONTENT_STRIDE_MOVE_LEND_NAMES;
-        uint8_t nb[CONTENT_STRIDE_MOVE_LEND_NAMES] = {};
-        std::copy_n(mv.name_game.begin(), std::min<size_t>(mv.name_game.size(), sizeof nb - 1), nb);
-        write_bytes(name, nb, sizeof nb);
-        psx_mod_write_word(MOVE_NAMES + L * 4u, name);
-        psx_mod_write_byte(row_of(t) + (uint32_t)k, L);
-        if (src >= 0) {  /* 4. the alias: one table copy for the species, rebased; entry 0x2E + k plays src's */
-            const uint32_t tab = ALIAS;
-            const auto rebased = [&](uint32_t v) { return v ? v + orig - tab : 0; };
-            if (!aliased) {
-                for (uint32_t i = 0; i < ENTRIES; ++i) psx_mod_write_word(tab + i * 4, rebased(psx_mod_read_word(orig + i * 4)));
-                psx_mod_write_word(e + ANIM_PTR, tab);
-                aliased = true;
+        if (it == lent.end()) {
+            if (nextL >= nL) {
+                failed(mv, w.slot, "no technique number is free");
+                continue;
             }
-            psx_mod_write_word(tab + (0x2Eu + k) * 4, rebased(psx_mod_read_word(orig + (0x2Eu + src) * 4)));
+            const uint8_t L = Ls[nextL++];
+            S.taken[k] = true;
+            write_bytes(MOVE_DATA + L * 16u, mv.row, 16);
+            const uint32_t name = NAMES + (uint32_t)names++ * CONTENT_STRIDE_MOVE_LEND_NAMES;
+            uint8_t nb[CONTENT_STRIDE_MOVE_LEND_NAMES] = {};
+            std::copy_n(mv.name_game.begin(), std::min<size_t>(mv.name_game.size(), sizeof nb - 1), nb);
+            write_bytes(name, nb, sizeof nb);
+            psx_mod_write_word(MOVE_NAMES + L * 4u, name);
+            psx_mod_write_byte(row_of(t) + (uint32_t)k, L);
+            it = lent.emplace(std::make_pair(t, w.index), Lent{L, (uint8_t)k, old, src}).first;
         }
-        psx_mod_write_byte(e + MOVES + (uint32_t)w.slot, (uint8_t)(0x2E + k));
+        const Lent& l = it->second;
+        if (l.src >= 0) {  /* 4. the alias: one table copy for the species, rebased; entry 0x2E + k plays src's */
+            const auto rebased = [&](uint32_t v) { return v ? v + S.base - S.tab : 0; };
+            if (!S.tab) {
+                S.tab = next_alias, S.base = orig[w.fighter];
+                next_alias += CONTENT_STRIDE_MOVE_ALIAS;
+                for (uint32_t i = 0; i < ENTRIES; ++i) psx_mod_write_word(S.tab + i * 4, rebased(psx_mod_read_word(S.base + i * 4)));
+            }
+            psx_mod_write_word(S.tab + (0x2Eu + l.k) * 4, rebased(psx_mod_read_word(S.base + (0x2Eu + l.src) * 4)));
+            psx_mod_write_word(e + ANIM_PTR, S.tab);
+        }
+        psx_mod_write_byte(e + MOVES + (uint32_t)w.slot, (uint8_t)(0x2E + l.k));
         ++n;
         const uint32_t rec = LEND + (uint32_t)n * 16;
-        const uint8_t b[8] = {L, (uint8_t)t, (uint8_t)k, old, (uint8_t)w.index, (uint8_t)(w.index >> 8), 0, (uint8_t)w.slot};
+        const uint8_t b[8] = {l.L, (uint8_t)t, l.k, l.old, (uint8_t)w.index, (uint8_t)(w.index >> 8), (uint8_t)w.fighter,
+                              (uint8_t)w.slot};
         write_bytes(rec, b, 8);
-        psx_mod_write_word(rec + 8, orig);
+        psx_mod_write_word(rec + 8, orig[w.fighter]);
         psx_mod_write_word(rec + 12, e);
         psx_mod_write_byte(LEND, (uint8_t)n);  /* each record counts at once: dw_move_equipped keeps its slot live */
     }
@@ -290,7 +330,12 @@ void content_move_across_fill(void (*fill)(void)) {
         const uint32_t rec = LEND + (uint32_t)r * 16;
         const uint8_t t = psx_mod_read_byte(rec + 1), k = psx_mod_read_byte(rec + 2);
         if (t >= CONTENT_N_ROWS || k >= 16) continue;
-        psx_mod_write_byte(rec + 3, psx_mod_read_byte(row_of(t) + k));
+        int first = r;  /* fighters of one species sharing a slot: the first record's fresh byte is theirs too */
+        for (int q = 1; q < r && first == r; ++q)
+            if (psx_mod_read_byte(LEND + (uint32_t)q * 16 + 1) == t && psx_mod_read_byte(LEND + (uint32_t)q * 16 + 2) == k)
+                first = q;
+        psx_mod_write_byte(rec + 3, first < r ? psx_mod_read_byte(LEND + (uint32_t)first * 16 + 3)
+                                              : psx_mod_read_byte(row_of(t) + k));
         psx_mod_write_byte(row_of(t) + k, psx_mod_read_byte(rec));
     }
 }

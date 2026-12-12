@@ -463,6 +463,9 @@ constexpr ContentField MAP_CHARACTER[] = {
     SC("when", false, 1, 34, is_when, "^(not )?(flag [a-z0-9_]{1,24}|trigger ([0-9]|[1-9][0-9]|[1-7][0-9][0-9]))$",
        "port-defined: placed only while this holds, tested at each entry: a pack flag of this pack, or a stock trigger "
        "0-799; omitted: always"),
+    L(R("moves", false, "move", 0, -1, "port-defined: the moves it fights with, the record's moves[4] in order (docs/GAME.md "
+                                       "3.8): a stock move of its species' move list (stock:move/<name>) or a pack move "
+                                       "it can learn, lent for each fight; omitted: the record's own"), 1, 4),
 };
 constexpr ContentField MAP_CHEST[] = {
     SC("name", true, 1, 24, is_name, "^[a-z0-9_]+$", "port-defined: the chest's name, unique on the screen"),

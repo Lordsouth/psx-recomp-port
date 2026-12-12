@@ -13,6 +13,7 @@
 #include "mod_plugins.h"
 
 #include "dw_content_layout.inc"
+#include "../dw_moves.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -793,6 +794,7 @@ bool serve_failed(int row, const std::string& ext, const std::string& why, std::
     const uint32_t sec = MAPHEAD + SECTIONS + SECTION_MAX * pool_index((uint32_t)row);
     psx_mod_write_byte(sec + 12, 0xFE);  /* after FB, the pstat and SET_BGM (fill_row) */
     psx_mod_write_byte(sec + 13, 0x00);
+    psx_mod_write_half(A + CONTENT_OFF_CHAR_EQUIP, 0xFFFF);  /* no map id: its characters' moves are not this file's */
     const std::string path = "\\MAP\\MAP1\\MAYO03" + ext;
     uint32_t size = 0;
     out->clear();
@@ -831,6 +833,33 @@ bool content_maps_serve(uint32_t path_ptr, std::vector<uint8_t>* out) {
 }
 
 namespace {
+/* The characters' `moves` (Part 9 Phase B): each placed record's moves[4] and movesPrio[4] (content_character_moves over
+ * its species' arena row), and CHAR_EQUIP, written whole at every serve: this row's id, then each record's pack moves by
+ * list index (0 none), which the fight's lend reads while the screen loaded is this row (content_move_lend.h). */
+void serve_moves(const ContentEntry& e, int row, const MapShape& shape, const std::vector<int>& types, uint8_t* b) {
+    uint16_t equip[CONTENT_STRIDE_CHAR_EQUIP / 2] = {(uint16_t)row};
+    for (const MapCharacter& c : content_map_characters(e)) {
+        const size_t r = (size_t)c.record;
+        if (c.moves.empty() || r >= 8 || r >= types.size() || types[r] < 0 || types[r] >= (int)CONTENT_N_ROWS) continue;
+        uint8_t live[16];
+        for (uint32_t k = 0; k < 16; ++k)
+            live[k] = psx_mod_read_byte(A + CONTENT_OFF_DIGIMON_DATA + (uint32_t)types[r] * CONTENT_STRIDE_DIGIMON_DATA + 35 + k);
+        uint8_t* at = b + shape.record_at[r];
+        int16_t built[4], out[8];
+        for (int j = 0; j < 4; ++j) built[j] = (int16_t)(at[0x34 + 2 * j] | at[0x35 + 2 * j] << 8);
+        if (!content_character_moves(c, g_reg->stock, live, built, out)) continue;
+        for (int j = 0; j < 8; ++j) at[0x2C + 2 * j] = (uint8_t)out[j], at[0x2D + 2 * j] = (uint8_t)((uint16_t)out[j] >> 8);
+        for (size_t j = 0; j < c.moves.size(); ++j)
+            for (uint32_t i = DW_MOVE_FIRST_EXTRA; i < dw_move_count() && c.moves[j].compare(0, 6, "stock:"); ++i)
+                if (dw_move_pack(i) && dw_move_get(i)->key == c.moves[j]) {
+                    equip[2 + r * 4 + j] = (uint16_t)i;
+                    break;
+                }
+    }
+    for (uint32_t i = 0; i < CONTENT_STRIDE_CHAR_EQUIP / 2; ++i)
+        psx_mod_write_half(A + CONTENT_OFF_CHAR_EQUIP + 2 * i, equip[i]);
+}
+
 bool serve_bound(const ContentEntry& entry, const std::string& ext, std::vector<uint8_t>* out, std::string* why) {
     const ContentEntry* e = &entry;
     const MapFiles f = content_map_files(*e);
@@ -842,9 +871,11 @@ bool serve_bound(const ContentEntry& entry, const std::string& ext, std::vector<
     uint8_t* b = out->data();
     /* each record's type as the row's section places it (bound at the row's bind, never here: SET_DIGIMON needs the
      * record's type to match, GAME.md 3.2), -1 for a record it does not place */
-    const std::vector<int> types = section_types((uint32_t)content_map_row(e->key), shape.record_at.size());
+    const int row = content_map_row(e->key);
+    const std::vector<int> types = section_types((uint32_t)row, shape.record_at.size());
     for (size_t i = 0; i < types.size(); ++i)
         b[shape.record_at[i]] = (uint8_t)types[i], b[shape.record_at[i] + 1] = (uint8_t)(types[i] >> 8);
+    serve_moves(*e, row, shape, types, b);
     const auto put = [&](uint32_t field, uint32_t slot, int v) {  /* MapWarps field k of slot n (GAME.md 3.7) */
         b[shape.entities + field * 0x14 + slot * 2] = (uint8_t)v;
         b[shape.entities + field * 0x14 + slot * 2 + 1] = (uint8_t)(v >> 8);

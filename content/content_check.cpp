@@ -782,6 +782,37 @@ int main(int argc, char** argv) {
         for (const std::string& s : out.skipped) std::printf("skip %s\n", s.c_str());
         return 0;
     }
+    /* map-moves <packs-dir> <key>: each stock-species [[character]] with `moves`, its record as the serve writes it
+     * (content_character_moves over the disc's row): "record <n> " and the 16 bytes at +0x2C, moves[4] then movesPrio[4]
+     * as i16 */
+    if (argc == 4 && std::string(argv[1]) == "map-moves") {
+        StockCatalog stock;
+        std::string source;
+        if (!stock_catalog(disc, argv[0], &stock, &source)) return 2;
+        ContentRegistry reg;
+        ContentReport report;
+        const auto dir = fs::u8path(argv[2]).u8string();
+        content_load(std::string(dir.begin(), dir.end()).c_str(), &stock, &reg, &report, {});
+        const ContentEntry* e = content_find(&reg, argv[3]);
+        if (!e || std::string(e->type->type) != "map") return std::printf("%s: not a loaded map\n", argv[3]), 1;
+        std::ifstream in(fs::u8path(content_map_files(*e).map_path), std::ios::binary);
+        const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        MapShape shape;
+        content_map_shape(b.data(), b.size(), &shape);
+        for (const MapCharacter& c : content_map_characters(*e)) {
+            const auto it = std::find(stock.digimon.begin(), stock.digimon.end(), c.digimon.substr(14));
+            const size_t id = (size_t)(it - stock.digimon.begin());
+            if (c.digimon.compare(0, 14, "stock:digimon/") || id >= stock.digimon_moves.size()) continue;
+            const uint32_t at = shape.record_at[(size_t)c.record];
+            int16_t built[4], out[8];
+            for (uint32_t j = 0; j < 4; ++j) built[j] = (int16_t)(b[at + 0x34 + 2 * j] | b[at + 0x35 + 2 * j] << 8);
+            if (!content_character_moves(c, stock, stock.digimon_moves[id].data(), built, out)) continue;
+            std::vector<uint8_t> bytes;
+            for (int16_t v : out) bytes.push_back((uint8_t)v), bytes.push_back((uint8_t)((uint16_t)v >> 8));
+            std::printf("record %d %s\n", c.record, hex_of(bytes).c_str());
+        }
+        return 0;
+    }
     /* flag-bits <packs-dir>: each pack flag's FLAG_BITS bit from the registry's call table, "<pack> <name> <bit>" */
     if (argc == 3 && std::string(argv[1]) == "flag-bits") {
         StockCatalog stock;

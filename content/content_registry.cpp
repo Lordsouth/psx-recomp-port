@@ -1055,6 +1055,60 @@ bool model_weight(const std::string& key, const std::vector<ContentEntry>& found
     return true;
 }
 
+/* A [[character]]'s `moves` against its species (Part 9 Phase B), with a disc: each stock move in its move list (a pack
+ * Digimon's own `moves`, else the disc's row), and for a stock-model species each pack move one it can learn
+ * (content_move_learnable). A key nothing resolves is stage 4's. An override's `moves` (stage 5) is not seen here: the
+ * fight's lend checks the live row again, its floor. */
+void check_character_moves(const MapCharacter& c, const std::string& at, const std::vector<ContentEntry>& found,
+                           const StockCatalog& st, const std::function<void(const std::string&, const std::string&)>& bad) {
+    const auto entry = [&](const std::string& key) -> const ContentEntry* {
+        for (const ContentEntry& e : found)
+            if (e.key == key) return &e;
+        return nullptr;
+    };
+    const auto stock_id = [](const std::vector<std::string>& names, const std::string& key, size_t pre) {
+        const auto it = std::find(names.begin(), names.end(), key.substr(std::min(pre, key.size())));
+        return it == names.end() ? -1 : (int)(it - names.begin());
+    };
+    const ContentEntry* d = entry(c.digimon);
+    const ContentFields f = d ? content_fields(*d) : ContentFields{};
+    const int sid = c.digimon.compare(0, 14, "stock:digimon/") ? -1 : stock_id(st.digimon, c.digimon, 14);
+    std::vector<int> row;
+    if (const ContentValue* m = content_field(f, "moves")) {
+        for (const ContentValue& v : m->as_array())
+            if (v.is_integer()) row.push_back((int)v.as_integer());
+            else if (!v.as_string().str.compare(0, 11, "stock:move/")) row.push_back(stock_id(st.moves, v.as_string().str, 11));
+    } else if (sid >= 0 && (size_t)sid < st.digimon_moves.size()) {
+        for (const uint8_t b : st.digimon_moves[(size_t)sid])
+            if (b != 0xFF) row.push_back(b);
+    } else {
+        return;
+    }
+    const ContentValue* model = content_field(f, "model");
+    const bool stock_model = !d || (model && model->is_string() && !model->as_string().str.compare(0, 12, "stock:model/"));
+    uint8_t live[16];
+    std::fill(live, live + 16, 0xFF);
+    std::copy_n(row.begin(), std::min<size_t>(row.size(), 16), live);
+    for (size_t j = 0; j < c.moves.size(); ++j) {
+        const std::string& k = c.moves[j], field = at + ".moves[" + std::to_string(j) + "]";
+        if (!k.compare(0, 6, "stock:")) {
+            const int id = stock_id(st.moves, k, 11);
+            if (k.compare(0, 11, "stock:move/") || id < 0 || std::find(row.begin(), row.end(), id) == row.end())
+                bad(field, quoted(k) + " is not in " + c.digimon + "'s move list");
+            continue;
+        }
+        const ContentEntry* me = entry(k);
+        ContentMove mv;
+        std::string mfield, why;
+        if (!me || !stock_model || content_move_resolve(content_fields(*me), st, &mv, &mfield, &why, k) < 0) continue;
+        ContentRegistry one;  /* the rule reads the move's folder and the Digimon's own fields: nothing else is loaded yet */
+        one.entries.emplace(k, *me);
+        if (d) one.entries.emplace(d->key, *d);
+        if (!content_move_learnable(one, st, mv, sid, live, INT_MIN, c.digimon.c_str()))
+            bad(field, quoted(k) + " is a move " + c.digimon + " cannot learn (the learner rule)");
+    }
+}
+
 /* Casts (docs/CONTENT.md, "Characters and fights"), once every pack's entries are read so a character may name any
  * pack's Digimon: each [[character]]'s name and record once, its record in screen.map, at most 4 species among the
  * records, the row's MAPHEAD section within CONTENT_MAP_SECTION_MAX, and the model heap estimate of what can stand
@@ -1094,6 +1148,7 @@ void refuse_casts(std::vector<ContentEntry>& found, const StockCatalog* st, std:
                                         (keys.empty() ? ")" : ", 0-" + std::to_string(keys.size() - 1) + ")"));
             else
                 keys[(size_t)chars[i].record] = chars[i].digimon;
+            if (st && !st->digimon_moves.empty()) check_character_moves(chars[i], at, found, *st, bad);
         }
         if (problems.size() == before) {
             std::vector<std::string> species;
@@ -2004,12 +2059,34 @@ std::vector<MapCharacter> content_map_characters(const ContentEntry& e) {
     const ContentValue* list = get(e.data, "character");
     for (size_t i = 0; list && i < list->as_array().size(); ++i) {
         const ContentValue& t = list->as_array()[i];
-        const ContentValue *when = get(t, "when"), *talk = get(t, "autotalk");
+        const ContentValue *when = get(t, "when"), *talk = get(t, "autotalk"), *moves = get(t, "moves");
         out.push_back({get(t, "name")->as_string().str, (int)get(t, "record")->as_integer(),
                        get(t, "digimon")->as_string().str, when ? when->as_string().str : "",
-                       talk ? (int)talk->as_integer() : 0});
+                       talk ? (int)talk->as_integer() : 0, {}});
+        for (size_t j = 0; moves && j < moves->as_array().size(); ++j)
+            out.back().moves.push_back(moves->as_array()[j].as_string().str);
     }
     return out;
+}
+
+bool content_character_moves(const MapCharacter& c, const StockCatalog& st, const uint8_t row[16], const int16_t built[4],
+                             int16_t out[8]) {
+    if (c.moves.empty()) return false;
+    uint8_t w[4], top = 1;  /* the weights as the loader keeps them: u8 (src/main/overworld.c:1065-1068) */
+    for (int j = 0; j < 4; ++j) top = std::max(top, w[j] = (uint8_t)built[j]);
+    for (size_t j = 0; j < 4; ++j) {
+        out[j] = 0xFF, out[4 + j] = 0;
+        if (j >= c.moves.size()) continue;
+        out[4 + j] = w[j] ? w[j] : top;
+        const std::string& k = c.moves[j];
+        const auto id = std::find(st.moves.begin(), st.moves.end(), k.compare(0, 11, "stock:move/") ? "" : k.substr(11));
+        for (int s = 0; s < 16 && id != st.moves.end(); ++s)
+            if (row[s] == id - st.moves.begin()) {
+                out[j] = (int16_t)(0x2E + s);
+                break;
+            }
+    }
+    return true;
 }
 
 std::vector<MapChest> content_map_chests(const ContentEntry& e) { return map_chests(e.data, e.key); }

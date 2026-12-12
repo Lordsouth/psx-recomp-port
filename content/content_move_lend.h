@@ -2,21 +2,22 @@
  * section 2; content_moves.h for the move, dw_moves.h for the at-rest equips).
  *
  * THE LEND (content_finisher.cpp's lend_fighters calls it at each *_initializeEFEEngine, after the finisher lend; a
- * tournament round also lends at STD_runMatch, whose intro starts the partner's first equipped move before that). The
- * partner (fighter 0, when it is the partner entity: field battles and tournaments; versus fighters are card
- * registrations, whose pack moves Phase A leaves empty) has its MOVE_EQUIP slots' pack moves lent:
+ * tournament round also lends at STD_runMatch, whose intro starts the partner's first equipped move before that). Each
+ * fighter's LendSource (below) names its pack moves: the partner's MOVE_EQUIP slots, a field enemy's map record's
+ * CHAR_EQUIP row; they are lent:
  *   1. every fighter's equipped animation naming an empty slot of its row is cleared (the evolution guard: evl.c can
  *      leave moves[0] at the first 0xFF slot, the one the lend fills);
  *   2. L = content_move_pick over the fighters' equipped techniques; slot k = the move's own slot when the species'
  *      `moves` names it by key in a slot its row kept (content_moves_kept), else the row's lowest 0xFF slot, else the
  *      last slot no fighter of the species has equipped (borrowed, its byte kept in the record);
  *   3. MOVE_DATA[L] = its row, MOVE_NAMES[L] = its MOVE_LEND_NAMES row, the arena row's slot k = L;
- *   4. a move found by the learner rule's second branch plays its `animation` move's animation: the fighter's animPtr
- *      table is copied into a MOVE_ALIAS row (one per species, entries 0..0x3D, offsets rebased, zero kept) with entry
- *      0x2E + k = the entry of `animation`'s slot, and Entity.animPtr (+8) points at the copy;
+ *   4. a move found by the learner rule's second branch plays its `animation` move's animation: the animPtr table of
+ *      the species' first fighter to need one is copied into a MOVE_ALIAS row (one per species, entries 0..0x3D,
+ *      offsets rebased onto that table, zero kept) with entry 0x2E + k = the entry of `animation`'s slot, and each
+ *      fighter casting such a move has Entity.animPtr (+8) point at the copy (one species, one model);
  *   5. stats.base.moves[slot] = 0x2E + k;
- *   6. the record (MOVE_LEND row 1 + n): {L, species, k, the borrowed byte or 0xFF, u16 move index, fighter, equip
- *      slot, u32 the entity's own animPtr, u32 the entity}; row 0 byte 0 = the count.
+ *   6. the record (MOVE_LEND row 1 + n), one per fighter slot: {L, species, k, the borrowed byte or 0xFF, u16 move
+ *      index, fighter, equip slot, u32 the entity's own animPtr, u32 the entity}; row 0 byte 0 = the count.
  * A move whose effect cannot be read (probed before anything is written), or that gets no number or slot (its
  * animation not in the live row among the causes), fights empty: ERROR in the log and content.move.lend_failed. Every
  * choice reads guest state only, so peers and replayed savestates agree.
@@ -44,9 +45,21 @@ inline int content_move_pick(const bool equipped[0x3A], int n, uint8_t out[16]) 
     return got;
 }
 
-/* types, entities: the fight's fighters (count, fighter order; a type -1 or entity 0 is no fighter). Restores first.
- * count 0 only restores (versus). */
-void content_move_lend(const int* types, const uint32_t* entities, int count);
+/* Where a fighter's pack moves come from (Part 9 Phase B). Partner: MOVE_EQUIP's three slots (the fighter must be the
+ * partner entity). Record: CHAR_EQUIP row `index`, the map record the fighter stands as (COMBAT_DATA's entityIds[i] - 2,
+ * src/main/btl.c:276), four slots, read only while the screen loaded (CURRENT_SCREEN) is the map id its serve wrote.
+ * Versus: VS_EQUIP row `index` (card x 40 + registration), three slots. None: nothing. A slot is lent only while the
+ * fighter's stats.base.moves byte for it is 0xFF, as at rest. */
+struct LendSource {
+    enum Kind : uint8_t { None, Partner, Record, Versus } kind;
+    uint8_t index;
+};
+/* types, entities, sources: the fight's fighters (count, fighter order; a type -1 or entity 0 is no fighter). Restores
+ * first. Every fighter's pack moves are lent in fighter order, then slot order: one move of one species shares one L
+ * and one slot k; each species gets its own MOVE_ALIAS row; a fighter's animPtr is repointed only when it casts an
+ * aliased move; the records hold the fighter index and its slot. At most CONTENT_ROWS_MOVE_LEND - 1 records: one more
+ * fails as any failed lend. */
+void content_move_lend(const int* types, const uint32_t* entities, const LendSource* sources, int count);
 /* How many entries of species t's own `moves` its arena row kept: plan_entry drops those past its model's animations
  * (content_lender_move_slots, the finisher kept last), so a pack move past them has no slot of its own and the learner
  * rule's first clause does not hold for it. 16 when nothing was dropped or t has no `moves` of its own. Read again at

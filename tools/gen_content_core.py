@@ -80,6 +80,12 @@ LOW = [
     #                                   u8 kept slot bits, u8 1 + the fill's slot (0 none), u8 the fill's byte
     ("MOVE_ALIAS", 0x3E * 4, 4),      # one animation table copy per species, entries 0..0x3D: u32 offsets from the
     #                                   table's base, as startAnimation reads them (src/main/anim.c:212-218)
+    # Part 9 Phase B (battle learning, registrations; content_move_lend.h LendSource)
+    ("CHAR_EQUIP", 0x44, 1),          # u16 the map id it was served for, u16 pad, then 8 records x 4 slots x u16 move
+    #                                   index, 0 none: the pack moves of a pack map's characters (content_maps.cpp)
+    ("MOVE_FOUGHT", 0x44, 1),         # u8 count, then 16 x {u8 L, u8 pad, u16 move index}: the fight's lent numbers
+    ("REG_EQUIP", 10, 40),            # 40 registrations x {3 slots x u16 move index, u32 stamp}
+    ("VS_EQUIP", 6, 80),              # 2 cards x 40 registrations x 3 slots x u16 move index
 ]
 SPECIES = [
     ("DIGIMON_DATA", 0x34, N_ROWS), ("SKELETONS", 4, N_ROWS), ("MMD_NAMES", 4, N_ROWS),

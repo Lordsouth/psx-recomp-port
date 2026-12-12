@@ -207,27 +207,37 @@ bool content_finisher_effect(int efe_id, uint32_t buf) try {
 
 namespace {
 /* Lend to the fight's fighters: ENTITY_TABLE[COMBAT_DATA->player.entityIds[i]]->type, i = 0..ENEMY_COUNT, the finishers
- * then the pack moves (moves restored first: finisher_byte must see the rows at rest). partner_moves: the partner's
- * at-rest pack moves are lent (a field battle, a tournament round; a versus fighter is a card registration). Every mode
- * sets them before its *_initializeEFEEngine and builds its EFE list from them and DIGIMON_DATA's move rows after it:
- * BTL loadBattleData (src/main/btl.c:455-475; its caller picked the fighters), STD STD_initializeCombat then
- * STD_combatSetup each round (src/std/std_main.c:4170-4172, 3966-3980), VS VS__combatInit then VS__combatSetup
- * (src/vs/vs_combat.c:321-324, 799-813). */
-void lend_fighters(bool partner_moves) {
+ * then the pack moves (moves restored first: finisher_byte must see the rows at rest). Each fighter's pack moves come
+ * from its LendSource (content_move_lend.h): a field battle's fighter 0 is the partner and its enemies are map records
+ * (entityIds[i] - 2, src/main/btl.c:276); a tournament round's opponent comes from the cup pools, not a map record, so
+ * only the partner lends; a versus fighter is a card registration (None for now). Every mode sets the fighters before
+ * its *_initializeEFEEngine and builds its EFE list from them and DIGIMON_DATA's move rows after it: BTL loadBattleData
+ * (src/main/btl.c:455-475; its caller picked the fighters), STD STD_initializeCombat then STD_combatSetup each round
+ * (src/std/std_main.c:4170-4172, 3966-3980), VS VS__combatInit then VS__combatSetup (src/vs/vs_combat.c:321-324,
+ * 799-813). Every combat start enters here while dw.content is ready, lent or not (Ruling A: a clear every fight needs
+ * goes above the gate). */
+enum class Fight { Btl, Std, Vs };
+void lend_fighters(Fight mode) {
+    if (!active() && !moves_on()) return;
     const uint32_t cd = psx_mod_read_word(COMBAT_DATA_PTR);
     const int last = (int16_t)psx_mod_read_half(ENEMY_COUNT);
     int types[MAX_LENDS], n = 0;
     uint32_t entities[MAX_LENDS];
+    LendSource sources[MAX_LENDS];
     for (int i = 0; i <= last && i < MAX_LENDS && cd >= 0x80000000u && cd < 0x80200000u; ++i) {
         const uint8_t id = psx_mod_read_byte(cd + ENTITY_IDS + (uint32_t)i);
         const uint32_t p = id < 10 ? psx_mod_read_word(ENTITY_TABLE + id * 4u) : 0;
         const bool ok = p >= 0x80000000u && p < 0x80200000u;
         entities[n] = ok ? p : 0;
+        sources[n] = mode == Fight::Vs ? LendSource{LendSource::None, 0}
+                     : i == 0          ? LendSource{LendSource::Partner, 0}
+                     : mode == Fight::Btl && id >= 2 ? LendSource{LendSource::Record, (uint8_t)(id - 2)}
+                                                     : LendSource{LendSource::None, 0};
         types[n++] = ok ? (int)psx_mod_read_word(p) : -1;
     }
     content_move_restore();
     content_finisher_lend(types, n);
-    content_move_lend(types, entities, partner_moves ? n : 0);
+    content_move_lend(types, entities, sources, n);
 }
 
 /* STD_runMatch(Entity* opponent) (a0): the round's intro (STD_runIntro, src/std/std_setup.c:404-407) starts the partner's
@@ -239,7 +249,8 @@ void lend_intro(uint32_t opponent) {
     const bool ok = opponent >= 0x80000000u && opponent < 0x80200000u;
     const int types[2] = {(int)psx_mod_read_word(partner), ok ? (int)psx_mod_read_word(opponent) : -1};
     const uint32_t entities[2] = {partner, ok ? opponent : 0};
-    content_move_lend(types, entities, 2);
+    const LendSource sources[2] = {{LendSource::Partner, 0}, {LendSource::None, 0}};
+    content_move_lend(types, entities, sources, 2);
 }
 
 /* Every fight exit: the pack moves first, then the finishers. */
@@ -273,10 +284,20 @@ void serve(uint32_t ld) {
     }
 
 /* *_initializeEFEEngine(char* base): restore, then lend. BTL_REL 0x8006605C (src/btl/battle_effect.c:2122), STD_REL
- * 0x8006E744 (src/std/std_effect.c:2227), VS_REL 0x80064814 (src/vs/vs_effect.c:1858). */
-FINISHER_HOOK(ov_efe_init_btl, "efe_init", lend_fighters(true))
-FINISHER_HOOK(ov_efe_init_std, "efe_init_std", lend_fighters(true))
-FINISHER_HOOK(ov_efe_init_vs, "efe_init_vs", lend_fighters(false))
+ * 0x8006E744 (src/std/std_effect.c:2227), VS_REL 0x80064814 (src/vs/vs_effect.c:1858). Each combat start reaches
+ * lend_fighters while dw.content is ready (its own gate follows); counted as FINISHER_HOOK counts. Declines. */
+#define EFE_INIT_HOOK(fn, counter, mode)                                                      \
+    int fn(struct CPUState* cpu) {                                                            \
+        (void)cpu;                                                                            \
+        if (!dw_content_ready()) return 0;                                                    \
+        if (active() || moves_on()) DW_HOOK_COUNT("content.finisher.hook." counter);          \
+        lend_fighters(mode);                                                                  \
+        return 0;                                                                             \
+    }
+EFE_INIT_HOOK(ov_efe_init_btl, "efe_init", Fight::Btl)
+EFE_INIT_HOOK(ov_efe_init_std, "efe_init_std", Fight::Std)
+EFE_INIT_HOOK(ov_efe_init_vs, "efe_init_vs", Fight::Vs)
+#undef EFE_INIT_HOOK
 /* STD_runMatch (STD_REL 0x80057510, src/std/std_setup.c:400): the intro's lend. */
 FINISHER_HOOK(ov_run_match_std, "run_match_std", lend_intro(cpu->gpr[4]))
 /* Every exit of a fight (win, loss, flight; each tournament round; a versus result) passes these: restore.

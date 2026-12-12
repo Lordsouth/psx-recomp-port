@@ -4586,6 +4586,70 @@ class MapCast(unittest.TestCase):
         self.assertEqual(self.section(giro("a", 2) + giro("b", 4)),
                          head + guarded(first, bytes([0x46, R, 0x47, R, 4, 0])) + bytes([0xFE, 0]))
 
+    def move_packs(self, tmp, cast):
+        """packs() with pack x's move frost_spit (MOVE_TOML: Spit Fire's animation) beside the map."""
+        root = self.packs(tmp, cast)
+        os.makedirs(os.path.join(root, "x", "moves", "frost_spit"))
+        with open(os.path.join(root, "x", "moves", "frost_spit", "move.toml"), "w", newline="\n") as f:
+            f.write(MOVE_TOML)
+        return root
+
+    @staticmethod
+    def moves(*keys):
+        return "moves = %s\n" % json.dumps(list(keys))
+
+    # records 1-4 as Koromon: AFAC2's Guardromon and Giromon beside an Agumon pass the model heap cap
+    LIGHT = "".join('\n[[character]]\nname = "k%d"\nrecord = %d\ndigimon = "stock:digimon/koromon"\n' % (i, i)
+                    for i in (1, 2, 3, 4))
+
+    def test_character_moves_load(self):
+        """A character's `moves` (Part 9 Phase B): the served record's moves[4] at +0x2C hold 0x2E + k for a stock move
+        in its species' row slot k and 0xFF for a pack move (the fight's lend fills it), then 0xFF; its movesPrio at
+        +0x34 keep the built weight of a listed slot, its largest where that is 0, and 0 for an unlisted slot
+        (docs/GAME.md 7.4). AFAC2's record 0 is built with weights 35, 35, 30, 0. Agumon's row: Spit Fire, Fire Tower,
+        Magma Bomb, ... (the disc's)."""
+        if not os.path.isfile(DISC):
+            self.skipTest("Agumon's move list comes from the disc")
+        agumon = self.char("foe", 0, "stock:digimon/agumon")
+        for keys, want in (
+                (("stock:move/fire_tower", "stock:move/spit_fire", "x:move/frost_spit"),
+                 [0x2F, 0x2E, 0xFF, 0xFF, 35, 35, 30, 0]),
+                (("x:move/frost_spit", "stock:move/fire_tower", "stock:move/spit_fire", "stock:move/magma_bomb"),
+                 [0xFF, 0x2F, 0x2E, 0x30, 35, 35, 30, 35])):
+            with self.subTest(keys), tempfile.TemporaryDirectory() as tmp:
+                root = self.move_packs(tmp, agumon + self.moves(*keys) + self.LIGHT)
+                self.assertEqual(run(CHECK, "check", root)[:2], (0, []))
+                code, out, err = run(CHECK_TEST, "map-moves", root, "x:map/c")
+                self.assertEqual((code, out), (0, ["record 0 " + struct.pack("<8h", *want).hex()]), err)
+
+    def test_character_moves_refused(self):
+        """Each refusal names the field: more than 4 entries, a stock move not in the species' row, `moves` without
+        `digimon`, an unknown key (stage 4), and with --disc a pack move the species cannot learn (Gabumon: frost_spit
+        plays Spit Fire's animation, which Gabumon's row does not hold)."""
+        five = ["stock:move/spit_fire"] * 5
+        cases = [("five", self.char("foe", 0, "stock:digimon/agumon") + self.moves(*five),
+                  "character[0].moves: at most 4 entries (has 5)"),
+                 ("no digimon", '\n[[character]]\nname = "foe"\nrecord = 0\n' + self.moves("stock:move/spit_fire"),
+                  "character[0].digimon: missing required field"),
+                 ("unknown", self.char("foe", 0, "stock:digimon/agumon") + self.moves("x:move/nobody"),
+                  "character[0].moves[0]: unknown key 'x:move/nobody'")]
+        if os.path.isfile(DISC):
+            cases += [("not in the row", self.char("foe", 0, "stock:digimon/agumon")
+                       + self.moves("stock:move/spit_fire", "stock:move/tremar"),
+                       "character[0].moves[1]: 'stock:move/tremar' is not in stock:digimon/agumon's move list")]
+        for what, cast, expect in cases:
+            with self.subTest(what), tempfile.TemporaryDirectory() as tmp:
+                code, out, _ = run(CHECK, "check", self.move_packs(tmp, cast + self.LIGHT))
+                self.assertEqual((code, out), (1, ["x/maps/c/map.toml:" + expect]))
+        if not os.path.isfile(DISC):
+            return
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.move_packs(tmp, self.char("foe", 0, "stock:digimon/gabumon") + self.moves("x:move/frost_spit")
+                                   + self.LIGHT)
+            code, out, _ = run(CHECK, "check", root, "--disc", DISC)
+        self.assertEqual((code, out), (1, ["x/maps/c/map.toml:character[0].moves[0]: 'x:move/frost_spit' is a move "
+                                           "stock:digimon/gabumon cannot learn (the learner rule)"]))
+
     def test_fight_with_characters_not_standing(self):
         """At serve time a character not standing (content_check_test's script-unbound: a bare name) is left out of its
         fight, the rest moving up; a fight none of whose characters stands compiles to nothing, with a skip line. In a
