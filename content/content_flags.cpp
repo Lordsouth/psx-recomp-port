@@ -9,6 +9,7 @@
 
 #include "dw_content_layout.inc"
 #include "../dw_evolution.h"
+#include "../dw_moves.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -60,13 +61,20 @@ int ov_trigger_offset(struct CPUState* cpu) {
         const CallEntry& c = g_reg->calls[id - CALL_BAND];
         const std::string& pack = g_reg->packs[(size_t)c.pack - 1].id;
         int32_t v = 0;  /* a variable's value (a missing row: 0); a flag reads its bit instead */
-        if (c.kind != CallKind::Flag) content_var_get(pack, c.var, &v);
+        if (c.kind != CallKind::Flag && c.kind != CallKind::Teach && c.kind != CallKind::Knows)
+            content_var_get(pack, c.var, &v);
         switch (c.kind) {
             case CallKind::Flag:
                 if (set || unset) content_flag_put(c.bit, set);
                 else bit = content_flag_get(c.bit);
                 break;
             case CallKind::VarTest: bit = compare(v, c.cmp, c.value); break;
+            case CallKind::Teach:  /* a no-op when the partner cannot learn it or knows it: a statement, not an item */
+                if (set)
+                    psx_mod_counter_add(dw_move_teach(c.var.c_str()) == DW_TEACH_TAUGHT ? "content.move.script_taught"
+                                                                                       : "content.move.script_teach_none", 1);
+                break;
+            case CallKind::Knows: bit = dw_move_teach_check(c.var.c_str()) == DW_TEACH_KNOWN; break;
             case CallKind::VarSet:
             case CallKind::VarAdd:
                 if (set)

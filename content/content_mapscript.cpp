@@ -308,6 +308,13 @@ std::string shop(const std::vector<Tok>& t, const std::vector<MapShop>* shops, i
     return "unknown shop " + t[1].s + " (a [[shop]] name of this screen)";
 }
 
+/* `<pack>:move/<name>` (a stock: key too: it names no pack move, so it teaches nothing and is never known); whether
+ * some pack holds it is stage 4's question. */
+bool move_key(const Tok& t) {
+    const size_t at = t.s.find(":move/");
+    return !t.quoted && at != std::string::npos && at > 0 && at + 6 < t.s.size();
+}
+
 struct Section {
     int id; int line; std::vector<Stmt> body; bool closed = false;
     Bytes head;                     /* before the body: the spawns */
@@ -343,11 +350,12 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
     /* A use's call id, *id; else false with the error. */
     const auto call_id = [&](CallUse use, unsigned* id) {
         use.line = n;
-        if (use.var.empty() || use.var.size() > NAME_MAX || !content_name_valid(use.var))
+        const bool move = use.kind == CallKind::Teach || use.kind == CallKind::Knows;  /* its key was checked by the caller */
+        if (!move && (use.var.empty() || use.var.size() > NAME_MAX || !content_name_valid(use.var)))
             return fail("a flag or variable name is 1 to " + std::to_string(NAME_MAX) + " of a-z, 0-9 and _");
         const int v = keys.call ? keys.call(use) : -1;
         if (v < CALL_BAND || v >= CALL_BAND + (int)CALL_MAX)
-            return fail("no call id for " + std::string(use.kind == CallKind::Flag ? "flag " : "variable ") + use.var +
+            return fail("no call id for " + std::string(move ? "move " : use.kind == CallKind::Flag ? "flag " : "variable ") + use.var +
                         ": the script is compiled without its pack's call table");
         return *id = (unsigned)v, true;
     };
@@ -558,6 +566,10 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             if (t.size() != 2 || t[1].quoted) return fail("expected `service <name>`");
             if (!content_service_known(t[1].s)) return fail("unknown service " + t[1].s + " (the one service is market_evolution)");
             if (sec.id == ARRIVAL) return fail("`service` needs a talk section: the arrival has no one to speak");
+        } else if (k == "teach") {
+            st.kind = Stmt::TRIGGER, st.op = 0x1C;
+            if (t.size() != 2 || !move_key(t[1])) return fail("expected `teach <move key>`");
+            if (!call_id({CallKind::Teach, t[1].s}, &st.id)) return false;
         } else if (k == "set" || k == "clear" || k == "add") {
             st.kind = Stmt::TRIGGER;
             st.op = k == "clear" ? 0x1D : 0x1C;
@@ -611,6 +623,9 @@ bool run(const std::string& text, const std::string& file, const MapKeyResolver&
             } else if (what == "flag") {
                 if (t.size() != i + 2) return fail(usage);
                 if (!call_id({CallKind::Flag, t[i + 1].s}, &st.id)) return false;
+            } else if (what == "knows") {
+                if (t.size() != i + 2 || !move_key(t[i + 1])) return fail("expected `if [not] knows <move key>`");
+                if (!call_id({CallKind::Knows, t[i + 1].s}, &st.id)) return false;
             } else if (what == "var" && !neg) {
                 CallUse use{CallKind::VarTest, t.size() > 2 ? t[2].s : ""};
                 const auto op = t.size() == 5 ? std::find(std::begin(OPS), std::end(OPS), t[3].s) : std::end(OPS);

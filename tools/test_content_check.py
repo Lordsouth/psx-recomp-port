@@ -3631,6 +3631,38 @@ class MapScriptFlags(unittest.TestCase):
         self.assertIn(b"\x1c\x00" + struct.pack("<H", flag) + b"\x1d\x00" + struct.pack("<H", flag) +
                       b"\x19\x00\x01\x00" + struct.pack("<H", flag), b)
 
+    def test_teach_compiles(self):
+        """`teach <move key>` is SET_TRIGGER on a call id, `if [not] knows <move key>` an IF on one: each in the band,
+        the key's own entry (the same id for the same key, the teach's and the test's apart)."""
+        key = "x:move/frost_spit"
+        b = self.bytes_of('section talk 5\nif knows %s\nsay "A"\nendif\nif not knows %s\nsay "B"\nendif\n'
+                          'teach %s\nend\n' % (key, key, key))
+        trig = [(t.split()[0], int(re.search(r"(\d+)", t).group(1)))
+                for _, t, _ in self.ops(b) if t.startswith(("SET_TRIGGER", "IF"))]
+        self.assertEqual([t for t, _ in trig], ["IF", "IF", "SET_TRIGGER"])
+        self.assertTrue(all(i >= self.BAND for _, i in trig), trig)
+        self.assertEqual(trig[0][1], trig[1][1])          # one test entry for both polarities
+        self.assertNotEqual(trig[0][1], trig[2][1])       # teach is its own entry
+
+    def test_teach_unknown_key(self):
+        """A key no pack holds refuses the folder at load (stage 4), as an unknown `give item` key does."""
+        for line in ("teach x:move/nope", "if knows x:move/nope\nendif"):
+            with self.subTest(line):
+                with tempfile.TemporaryDirectory() as tmp:
+                    packs = self.packs(tmp, {"x": {"a": "section talk 5\n%s\nend\n" % line}})
+                    code, out, _ = run(CHECK, "check", packs)
+                self.assertEqual((code, out), (1, ["x/maps/a/script.txt: unknown key 'x:move/nope'"]))
+
+    def test_knows_needs_key(self):
+        for text, expect in (("section talk 5\nif knows\nendif\nend\n", "2: expected `if [not] knows <move key>`"),
+                             ("section talk 5\nif not knows\nendif\nend\n", "2: expected `if [not] knows <move key>`"),
+                             ("section talk 5\nteach\nend\n", "2: expected `teach <move key>`"),
+                             ("section talk 5\nteach gate\nend\n", "2: expected `teach <move key>`"),
+                             ("section talk 5\nif knows x:item/a\nendif\nend\n", "2: expected `if [not] knows <move key>`")):
+            with self.subTest(text):
+                code, out, _ = self.compile(text)
+                self.assertEqual((code, out), (1, ["script.txt:" + expect]))
+
     def test_stock_trigger(self):
         b = self.bytes_of('section talk 5\nset trigger 627\nclear trigger 628\nif not trigger 629\nsay "A"\nendif\nend\n')
         self.assertIn(bytes.fromhex("1c00 7302 1d00 7402 1900 0100 7502 1800"), b)

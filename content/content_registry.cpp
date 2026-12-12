@@ -1280,6 +1280,7 @@ void refuse_storage(std::vector<ContentEntry>& found, const std::vector<Pack*>& 
             auto mine = names;
             const std::string file = script_problem(e, "").path;
             for (const CallUse& u : uses.at(e.key)) {  /* line 0: map.toml's (a [[character]]'s `when`, a chest's flag) */
+                if (u.kind == CallKind::Teach || u.kind == CallKind::Knows) continue;  /* a move key, no name */
                 const bool flag = u.kind == CallKind::Flag;
                 const std::string where = u.line ? file + " line " + std::to_string(u.line)
                                                  : entry_problem(e, "", "").path + " " + u.field;
@@ -1368,6 +1369,7 @@ void refuse_bad_scripts(std::vector<ContentEntry>& found, const StockCatalog* st
     std::map<std::string, std::vector<CallUse>> uses;  /* map key -> its script's flag and variable uses */
     std::vector<CallUse>* used = nullptr;
     keys.call = [&](const CallUse& u) {  /* recorded for refuse_storage; the ids come from the table it builds */
+        if ((u.kind == CallKind::Teach || u.kind == CallKind::Knows) && pack(u.var)) named->push_back({"script.txt", u.var});
         used->push_back(u);
         return CALL_BAND;
     };

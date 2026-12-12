@@ -105,6 +105,9 @@ Script statements (Part 8 Phase C; the glade off), screen dw.test:map/ops on AFA
   ops             the keeper's `choice` (buy / sell / leave), spoken by the tamer: each row gives or takes meat and
                   bits behind `if money` and `if item` as its branch says, the toll past the purse leaves 0, and a
                   Triangle press runs the last case.
+  teach_script    the ops screen's keeper with a script that teaches dw.test's frost_spit (`if not knows`, `teach`): Agumon's
+                  first talk teaches it and says so, the second says nothing of it; Gabumon (not a learner) is taught
+                  nothing, however often it is talked to, and `if knows` stays false.
   music           dw.test's screen on the glade's pair (3 palettes: AFAC2's has 1, so its dusk is never a palette),
                   a talk that runs `music 12`: the font plays, the TFS is served again and is resident whole after
                   the talk, after a walk that scrolls the camera and after the clock passes 16:00, whose dusk palette
@@ -2350,6 +2353,95 @@ def ops(a):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+FROST = "dw.test:move/frost_spit"
+TEACH_SCRIPT = ('section arrival\nend\n' + "".join("\nsection talk %d\nend\n" % n for n in (5, 6, 8, 9))
+                + '\nsection talk 7\nsay "Hello."\nif not knows %s\nsay "Taught."\nteach %s\nendif\nend\n' % (FROST, FROST))
+
+
+def teach_script(a):
+    """dw.test's ops screen's folder with the keeper's talk 7 = TEACH_SCRIPT (`say "Hello."` first, so every talk shows a
+    box and the second one has something to confirm; then `if not knows K`, `say "Taught."`, `teach K`, `endif`), K
+    dw.test's frost_spit, the glade off:
+      - Agumon (a learner), K not known: the first talk shows "Hello." and "Taught." and K's learned bit is set;
+      - the second talk shows "Hello." only, the bit still set and content.move.script_taught still 1;
+      - Gabumon (not a learner) with the bit clear: a talk shows both lines and teaches nothing, a second talk shows
+        both again (`if knows` stays false), the bit clear, content.move.script_teach_none 2; no ERROR line."""
+    from field_drive import ACTIVE_INSTRUCTION
+    from verify_content import AGUMON, GABUMON, setup
+    extra = ARENA + L["CONTENT_OFF_LEARNED_EXTRA"]
+    learned = lambda g: g.d.read(extra, 1)[0] & 1
+    tmp = tempfile.mkdtemp()
+    src = ops_pack(tmp)
+    with open(os.path.join(src, "maps", "ops", "script.txt"), "w", newline="\n") as fh:
+        fh.write(TEACH_SCRIPT)
+    cleanup = install_packs(a, {"dw.test": src})
+    r = None
+    try:
+        r = Run(a, "maps_teach_script", STATE)
+        g, f, check = r.g, r.f, r.check
+        try:
+            if not check(r.wait_filled(), "dw.content filled the arena"):
+                return finish(r, "teach_script")
+            f.enter()
+            setup(g, AGUMON)
+            g.d.write_bytes(struct.pack("<hh", 10, 0), HOUR)
+            g.warp(HOST, SLOT)
+            v = row_of(map_rows(r), OPS_KEY)
+            if not check(v in POOL and walk_in(r, "walking in", target=v), "walked into the screen (row %s)" % v):
+                return finish(r, "teach_script")
+            g.advance(20)
+            n = f.npc(2)
+            if not check(bool(n) and n["script"] == 7, "record 2 stands as the keeper: talk 7 (%s)" % n):
+                return finish(r, "teach_script")
+            x, z = n["pos"][0], n["pos"][2]
+            vec = f.calibrate()
+            lines = {"hello": "Hello.", "taught": "Taught."}
+
+            def talk(label):
+                """One talk to the keeper, a press on each box until the script is idle: the lines shown, in order."""
+                g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+                f.open_talk(vec, (x, 0, z), (x, z - 700))
+                seen, end = [], time.time() + 40
+                while time.time() < end and f.i32(IS_SCRIPT_PAUSED) != 1:
+                    text = g.d.read(*TEXT_LINES)
+                    seen += [k for k, t in lines.items() if k not in seen and text.find(E.dialog_text([t])) >= 0]
+                    if g.d.read(ACTIVE_INSTRUCTION, 1)[0] == 0x1A:
+                        g.route("4:cross,20:none")
+                    time.sleep(0.2)
+                g.advance(30)
+                print("MEASURE %s: lines %s, learned bit %d" % (label, seen, learned(g)), flush=True)
+                return seen
+
+            set_bit = lambda on: g.d.write_bytes(bytes([g.d.read(extra, 1)[0] & 0xFE | on]), extra)
+            set_bit(0)
+            seen = talk("agumon_first")
+            check(seen == ["hello", "taught"] and learned(g) == 1 and counter(r, "content.move.script_taught") == 1,
+                  "Agumon, first talk: %s, learned bit %d (want 1), script_taught %d (want 1)"
+                  % (seen, learned(g), counter(r, "content.move.script_taught")))
+            seen = talk("agumon_second")
+            check(seen == ["hello"] and learned(g) == 1 and counter(r, "content.move.script_taught") == 1,
+                  "Agumon, second talk shows no teaching: %s, learned bit %d, script_taught %d (want 1)"
+                  % (seen, learned(g), counter(r, "content.move.script_taught")))
+            setup(g, GABUMON)
+            set_bit(0)
+            for label in ("gabumon_first", "gabumon_second"):
+                seen = talk(label)
+                check(seen == ["hello", "taught"] and learned(g) == 0,
+                      "%s: not a learner, `if knows` stays false: %s, learned bit %d (want 0)" % (label, seen, learned(g)))
+            check(counter(r, "content.move.script_teach_none") == 2 and counter(r, "content.move.script_taught") == 1,
+                  "script_teach_none %d (want 2), script_taught %d (want 1)"
+                  % (counter(r, "content.move.script_teach_none"), counter(r, "content.move.script_taught")))
+            log = [l for l in open(r.log, encoding="utf-8", errors="replace").read().splitlines() if "ERROR" in l and "teach" in l.lower()]
+            check(not log, "no ERROR line about the teach: %s" % log)
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        return finish(r, "teach_script")
+    finally:
+        cleanup()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+
 MUSIC_SCRIPT = 'section arrival\nend\n\nsection talk 5\nsay "Music."\nmusic 12\nend\n'
 CURRENT_SEQ_FONT, ACTIVE_BGM_FONT, MAP_CLUTS = 0x80134D96, 0x80135006, 0x80150C70   # dw_decomp config/us/symbols.txt
 
@@ -2923,7 +3015,7 @@ MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entr
          "serve": serve, "rows_exhausted": rows_exhausted, "bad_script": bad_script, "script_warp": script_warp,
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
          "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight,
-         "chest": chest, "pickup": pickup, "ops": ops, "music": music, "shop": shop,
+         "chest": chest, "pickup": pickup, "ops": ops, "teach_script": teach_script, "music": music, "shop": shop,
          "mapmaker": mapmaker_mode, "example": example}
 
 

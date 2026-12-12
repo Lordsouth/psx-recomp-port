@@ -26,7 +26,9 @@ constexpr int MAP_KEY_UNBOUND = -2;
  * every pack script, in pack load order, then folder, then source order) holds one entry per flag name, serving test,
  * set and clear, and one per distinct variable test or action; entry i is trigger id CALL_BAND + i, which the script's
  * SET_TRIGGER, UNSET_TRIGGER and IF name and dw.content's getTriggerOffset override answers (content_flags.h). */
-enum class CallKind : uint8_t { Flag, VarTest, VarSet, VarAdd };
+enum class CallKind : uint8_t { Flag, VarTest, VarSet, VarAdd, Teach, Knows };
+/* Teach and Knows name a pack move, not a flag or variable: var is its key ("<pack>:move/<name>"), run by dw_moves
+ * (Teach on a set, Knows on a test). They take no flag bit and no variable row. */
 enum class Cmp : uint8_t { Eq, Ne, Lt, Le, Gt, Ge };
 struct CallUse {
     CallKind kind = CallKind::Flag;

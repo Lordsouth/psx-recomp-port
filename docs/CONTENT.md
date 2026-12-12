@@ -1643,6 +1643,8 @@ the line (`content_check check` prints it; `content_check script <folder>` print
 | `if var <name> <op> <n>` | the same while the variable compares true; `<op>` is one of `== != < <= > >=` |
 | `if item <key> <op> <0-99>` | the same while the bag's count of that item compares true (the game counts the first bag slot holding it) |
 | `if money <op> <0-999999>` | the same while the purse compares true |
+| `if knows <move key>`, `if not knows <move key>` | the same while the partner has learned that pack move (`<pack>:move/<name>`, Moves), or has not; false for a move no loaded pack holds |
+| `teach <move key>` | teaches the partner that pack move, as a `teach` item does. It does nothing, with no error, when the partner cannot learn it (the learner rule), already knows it, or the move is not loaded; test with `if not knows` to say so. A key no pack holds refuses the folder at load (`script.txt: unknown key`) |
 | `give item <key> <1-99>`, `take item <key> <1-99>` | puts that many of the item in the bag, or takes them out (a take of more than the bag holds takes all it holds) |
 | `give money <1-999999>`, `take money <1-999999>` | adds bits to the purse (it stops at 999,999), or takes them (it stops at 0) |
 | `choice "<row>" "<row>" ["<row>"]` | a box of 2 or 3 rows (the `say` rules) the player picks from, spoken by the tamer; each row runs its `case`, in order |
