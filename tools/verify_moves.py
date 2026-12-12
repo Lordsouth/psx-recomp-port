@@ -117,9 +117,11 @@ the end box's text is read from BTL_END_BOX_TEXTBUFFER.
   (content.move.learn_declined).
 - `learn_savestate_nopack` (Ruling B): savestate_nopack's refill backstop mid-fight, then the foe's record names a move
   index no move holds: won, the rows at rest, the stock L not learned, nothing learned, no ERROR.
+- `learn_savestate_pose`: the same backstop in the victory pose (MOVE_FOUGHT filled, the end box not yet made): the
+  refill keeps MOVE_FOUGHT as {L, 0xFFFF}; neither stock L nor the pack move is learned, no ERROR.
 
     py -3.12 tools/verify_moves.py --mode learn_battle --build <abs build-debug> --seed <cards> --port 11400
-    (learn_refused 11410, learn_gameplay 11420 and 11421, learn_savestate_nopack 11430)
+    (learn_refused 11410, learn_gameplay 11420 and 11421, learn_savestate_nopack 11430, learn_savestate_pose 11490)
 
 Saves (Part 9 Phase A Task 5, content_saves.cpp; the record's moves_equipped, format 8). Each mode makes its own save:
 packs/dw.test, Agumon with frost_spit equipped in slot 1 (stock moves in 0 and 2), Save Anywhere; the card's slot 1 is
@@ -2295,7 +2297,7 @@ BOX_TEXT, LEARNED_STR = 0x80073EA0, 0x80072FE4     # BTL_END_BOX_TEXTBUFFER, BTL
 USED_MOVES = 0x675                                 # CombatData.player.usedMoves[12], 0xFF-ended (include/dw/combat.h)
 LIMIT_WORD, LEARN_CHANCES = 0x800ED528, 0x80125FA4  # battleMoveLearning's `addiu a0, zero, 100`; MOVE_LEARN_CHANCES
 GABUMON = 17
-UNKNOWN_INDEX = 300                                # a list index no move holds in these sessions
+UNKNOWN_INDEX = 0xFFFF                             # the never-loaded index (content_move_lend.h CONTENT_MOVE_UNKNOWN)
 
 
 def odds(value):
@@ -2354,24 +2356,32 @@ def stock_would_teach(r, label, Lid):
             % (label, Lid, t, dd[DD_MOVES:DD_MOVES + 16].hex(), special, j, chance, word))
 
 
-def end_fight(r, label, lose=False):
+def end_fight(r, label, lose=False, pose=None):
     """Fin.control with every foe at 1 HP (or the partner at 1, lose), the end box's text kept as battleMoveLearning
-    leaves it (BTL_END_BOX_TEXTBUFFER, read while the battle overlay is in). -> its bytes, or None when none was made."""
+    leaves it (BTL_END_BOX_TEXTBUFFER, read while the battle overlay is in). pose: run once in the victory pose's
+    window, the first tick MOVE_FOUGHT is filled (the BTL exit restore ran) while the box is still empty (before
+    handleBattleEndBox). -> its bytes, or None when none was made."""
     from finisher_verify_common import Fin
     fin = Fin(r, r.a, {}, the_disc(), r.g.partner_type)
-    box = [None]
+    box, posed = [None], []
 
     def hold():
         (fin.lose_hold if lose else fin.win)()
+        if (pose and not posed and r.f.gstate() in BATTLE_STATES and r.g.d.read(FOUGHT_AT, 1)[0] and
+                not r.g.d.read(BOX_TEXT, 1)[0]):
+            posed.append(1)
+            pose()
         if r.f.gstate() in BATTLE_STATES:
             b = r.g.d.read(BOX_TEXT, 0x200)
             if b[0]:
                 box[0] = b.split(b"\0")[0]
     fin.control(label, hold=hold)
+    if pose:
+        r.check(bool(posed), "%s: the victory pose's window was caught" % label)
     return box[0]
 
 
-def learn_fight(r, v, key, label, mid=None, lose=False, stock=None):
+def learn_fight(r, v, key, label, mid=None, lose=False, stock=None, pose=None):
     """The foe screen entered again (its serve rewrites CHAR_EQUIP), record 0 slot 0 set to key's move, the foe talked
     into a fight. In it: the foe is lent the move, MOVE_FOUGHT is empty (Ruling A: cleared at the start), the foe casts
     it so its L enters usedMoves; mid(L) runs; then the fight is won (or lost). stock: a slot i of the foe's row (Agumon,
@@ -2407,7 +2417,7 @@ def learn_fight(r, v, key, label, mid=None, lose=False, stock=None):
         out = dict(L=Lid, text=g.d.read(LEARNED_STR, 32).split(b"\0")[0])
         if mid:
             mid(Lid)
-    box = end_fight(r, label, lose)
+    box = end_fight(r, label, lose, pose)
     if out:
         out["box"] = box
         print("MEASURE %s: L %#x, end box %r" % (label, out["L"], box), flush=True)
@@ -2633,6 +2643,65 @@ def learn_savestate_nopack(a):
     return pack_finish(r, "moves learn_savestate_nopack")
 
 
+def learn_savestate_pose(a):
+    """`learn_savestate_pose` (the controller's ruling on Task 2's concern 1; guaranteed): the foe casts learn_fire, its
+    L a stock move the stock body would teach (asserted before the win). Won, and in the victory pose's window (the BTL
+    exit restore has filled MOVE_FOUGHT, handleBattleEndBox has not run): savestate_nopack's backstop, the stored
+    registry hash zeroed, saved and loaded in one session (content.savestate_other_packs + 1). MOVE_FOUGHT is kept across
+    the refill with its index replaced by the never-loaded one: {L, 0xFFFF}. Then: the stock move L is not learned,
+    learn_fire is not learned, no learned line, MOVE_FOUGHT empty, no ERROR in the log since the load."""
+    r, v = learn_run(a, "moves_learn_savestate_pose", odds("guaranteed"))
+    g = r.g
+    try:
+        if v is None:
+            raise RuntimeError("no row")
+        stock_slots(r)
+        state = {}
+
+        def mid(Lid):
+            q = struct.unpack("<Q", g.d.read(LEARNED, 8))[0] & ~bit(Lid)
+            g.d.write_bytes(struct.pack("<Q", q), LEARNED)
+            stock_would_teach(r, "pose", Lid)
+            state.update(L=Lid, bits=g.d.read(LEARNED, 8))
+
+        def pose():
+            got = g.d.read(FOUGHT_AT, 8)
+            r.check(got[0] == 1 and got[4] == state.get("L") and
+                    struct.unpack_from("<H", got, 6)[0] == pack_index(LEARN_FIRE),
+                    "pose: the exit restore filled MOVE_FOUGHT with {L, learn_fire} (%s)" % got.hex())
+            c0 = r.counters()
+            hash_at = ARENA + L["CONTENT_OFF_REGISTRY_HASH"]
+            mine = g.d.read(hash_at, 32)
+            g.d.write_bytes(bytes(32), hash_at)
+            g.savestate("save", 3)
+            g.savestate("load", 3)
+            state.update(log=os.path.getsize(r.log), extra=g.d.read(EXTRA_AT, 8))
+            got = g.d.read(FOUGHT_AT, 8)
+            r.check(r.counters().get("content.savestate_other_packs", 0) - c0.get("content.savestate_other_packs", 0)
+                    == 1 and g.d.read(hash_at, 32) == mine, "pose: the loaded block was another set's: refilled, counted")
+            r.check(not g.d.read(BOX_TEXT, 1)[0], "pose: the state was taken before handleBattleEndBox (box empty)")
+            r.check(got[0] == 1 and got[4] == state.get("L") and struct.unpack_from("<H", got, 6)[0] == UNKNOWN_INDEX,
+                    "pose: MOVE_FOUGHT is kept across the refill as {L %s, %#x} (%s)"
+                    % (state.get("L"), UNKNOWN_INDEX, got.hex()))
+        out = learn_fight(r, v, LEARN_FIRE, "pose", mid=mid, pose=pose)
+        if r.check(bool(out and "log" in state), "the fight ran and the pose was saved and loaded (%s)" % (out,)):
+            r.check(g.d.read(LEARNED, 8) == state["bits"], "the stock move L %#x is not learned (%s, before %s)"
+                    % (out["L"], g.d.read(LEARNED, 8).hex(), state["bits"].hex()))
+            r.check(not extra_bit(g, pack_index(LEARN_FIRE)) and g.d.read(EXTRA_AT, 8) == state["extra"],
+                    "the pack move is not learned (%s)" % g.d.read(EXTRA_AT, 8).hex())
+            r.check(not (out["box"] and out["text"] in out["box"]), "no learned line (%r)" % (out["box"],))
+            r.check(not any(g.d.read(FOUGHT_AT, FOUGHT_LEN)), "MOVE_FOUGHT is empty after (%s)"
+                    % g.d.read(FOUGHT_AT, 8).hex())
+            with open(r.log, "rb") as fh:
+                fh.seek(state["log"])
+                tail = fh.read().decode("utf-8", "replace")
+            r.check("ERROR" not in tail, "no ERROR in the log since the load (%s)"
+                    % [x for x in tail.splitlines() if "ERROR" in x][:3])
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "moves learn_savestate_pose")
+
+
 SAVE_MODES = {"save_equipped": save_equipped, "stock_load": stock_load, "pack_only": pack_only,
               "missing_pack": missing_pack, "save_slot1": save_slot1, "pack_dropped": pack_dropped}
 
@@ -2641,7 +2710,7 @@ FIGHT_MODES = {"fight_stock": fight_stock, "fight_pack": fight_pack, "same_speci
                "savestate_nopack": savestate_nopack, "bad_effect": bad_effect, "past_kept": past_kept,
                "enemy_casts": enemy_casts, "enemy_same_species": enemy_same_species, "learn_battle": learn_battle,
                "learn_refused": learn_refused, "learn_gameplay": learn_gameplay,
-               "learn_savestate_nopack": learn_savestate_nopack}
+               "learn_savestate_nopack": learn_savestate_nopack, "learn_savestate_pose": learn_savestate_pose}
 
 
 def relaunch(r, a, name, state_body):

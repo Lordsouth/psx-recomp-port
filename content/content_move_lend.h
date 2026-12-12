@@ -75,9 +75,15 @@ void content_move_restore(bool fought = false);
 int content_move_fought(uint8_t L);
 /* MOVE_FOUGHT emptied. */
 void content_move_fought_clear(void);
+/* A move index no move ever holds (past DW_MOVE_FIRST_EXTRA + every learned bit): a kept MOVE_FOUGHT entry of another
+ * pack set's block names it (content_move_across_fill), so its L is still not taught as the stock move L and the
+ * pack move is skipped. */
+constexpr uint16_t CONTENT_MOVE_UNKNOWN = 0xFFFF;
 /* For 0x100 + L of a live record: the move's effect written at buf. False (nothing written) for any other id. */
 bool content_move_effect(int efe_id, uint32_t buf);
 /* A savestate from other packs is refilled (dw_content.cpp content_savestate): fill() runs with the lend's records, names
  * and alias tables kept across it and the refilled rows lent again, so the fight plays on as saved and its exit
- * restores (the records keep the refilled bytes to put back). */
+ * restores (the records keep the refilled bytes to put back). MOVE_FOUGHT is kept too (a state from the victory pose,
+ * between the exit restore and battleMoveLearning), each entry's L with CONTENT_MOVE_UNKNOWN for its index: the other
+ * set's index means nothing reliable here, so its pack move is skipped and the stock move L is still not taught. */
 void content_move_across_fill(void (*fill)(void));

@@ -28,6 +28,7 @@ constexpr uint32_t ALIAS = A + CONTENT_OFF_MOVE_ALIAS, ALIAS_END = ALIAS + CONTE
 constexpr uint32_t CHAR_EQUIP = A + CONTENT_OFF_CHAR_EQUIP, VS_EQUIP = A + CONTENT_OFF_VS_EQUIP;
 constexpr uint32_t FOUGHT = A + CONTENT_OFF_MOVE_FOUGHT;  /* u8 count, pad, then {u8 L, u8 pad, u16 move index} */
 constexpr int MAX_FOUGHT = (int)(CONTENT_STRIDE_MOVE_FOUGHT - 4) / 4;
+static_assert(CONTENT_MOVE_UNKNOWN >= DW_MOVE_FIRST_EXTRA + CONTENT_ROWS_LEARNED_EXTRA * 8, "no move holds it");
 constexpr uint32_t CURRENT_SCREEN = 0x80134DA8u;  /* u8: the map loadMap last loaded (src/main/map.c:4088) */
 constexpr uint32_t ENTRIES = 0x3E;  /* animation table entries 0..0x2E + 15, u32 offsets from the table (anim.c:212-218) */
 constexpr int MAX_LENDS = (int)CONTENT_ROWS_MOVE_LEND - 1;
@@ -343,10 +344,14 @@ void content_move_across_fill(void (*fill)(void)) {
     std::vector<uint32_t> keep;
     for (uint32_t p = lo; p < hi; p += 4) keep.push_back(psx_mod_read_word(p));
     for (uint32_t p = ALIAS; p < ALIAS_END; p += 4) keep.push_back(psx_mod_read_word(p));
+    for (uint32_t o = 0; o < CONTENT_STRIDE_MOVE_FOUGHT; o += 4) keep.push_back(psx_mod_read_word(FOUGHT + o));
     fill();
     size_t i = 0;
     for (uint32_t p = lo; p < hi; p += 4) psx_mod_write_word(p, keep[i++]);
     for (uint32_t p = ALIAS; p < ALIAS_END; p += 4) psx_mod_write_word(p, keep[i++]);
+    for (uint32_t o = 0; o < CONTENT_STRIDE_MOVE_FOUGHT; o += 4) psx_mod_write_word(FOUGHT + o, keep[i++]);
+    for (int f = 0; f < std::min<int>(psx_mod_read_byte(FOUGHT), MAX_FOUGHT); ++f)  /* L kept, the index unknown */
+        psx_mod_write_half(FOUGHT + 6 + 4u * (uint32_t)f, CONTENT_MOVE_UNKNOWN);
     const int n = std::min<int>(psx_mod_read_byte(LEND), MAX_LENDS);
     for (int r = 1; r <= n; ++r) {  /* the refilled rows lent again; each record keeps the fresh byte to restore */
         const uint32_t rec = LEND + (uint32_t)r * 16;
