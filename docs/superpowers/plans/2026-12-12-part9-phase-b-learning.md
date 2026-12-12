@@ -42,10 +42,10 @@ this plan extends.
 
   | Block | Size | Rows |
   |---|---|---|
-  | `CHAR_EQUIP` | 0x40 | 8 records × 4 slots × u16 move index, 0 = none |
+  | `CHAR_EQUIP` | 0x44 | header u16 map id + pad, then 8 records × 4 slots × u16 move index, 0 = none |
   | `MOVE_FOUGHT` | 0x44 | header u8 count + 16 × {u8 L, u8 pad, u16 move index} |
-  | `REG_EQUIP` | 0xF0 | 40 registrations × 3 slots × u16 |
-  | `VS_EQUIP` | 0x1E0 | 2 cards × 40 × 3 × u16 |
+  | `REG_EQUIP` | 0x190 | 40 registrations × {3 slots × u16 index, u32 stamp} |
+  | `VS_EQUIP` | 0x1E0 | 2 cards × 40 registrations × 3 slots × u16 index |
 
   If they do not fit, stop and report.
 - **`MOVE_ALIAS`** already has 4 rows. Phase B uses one row per species in the fight, at most 4. Phase A used row 0 only.
@@ -70,7 +70,7 @@ this plan extends.
 - **Character moves.** `[[character]] moves`: 1-4 entries, each a `stock:move/<name>` in the character's species row, or a pack move key.
   - It requires `digimon` in the same table.
   - A stock-model species with a pack move must pass the learner rule. With a disc, a failure refuses the folder, naming the move. Without one, the folder loads and the lend's own check is the floor.
-- **Record format 9.** A record holding `registration_moves = ["<reg 0-39> <slot 0-2> <pack> <name>"]` is format 9. It is written only when such a line exists, as `moves_equipped` is. Any bad line refuses the record whole.
+- **Record format 9.** A record holding `registration_moves = ["<reg 0-39> <slot 0-2> <pack> <name>"]` is format 9. The line in full is `"<reg 0-39> <slot 0-2> <stamp> <pack> <name>"`: stamp is 8 hex digits, the FNV-1a of the registration's first 0x20 bytes as written to the card, fill included (the hash `RecordReg` uses). A line counts only while that registration still hashes to its stamp. Stock-species registrations have no `registrations` entry, so the stamp is their only proof, and a slot re-registered as another Digimon drops the line. The format is written only when such a line exists, as `moves_equipped` is. Any bad line refuses the record whole.
 - **Ruling M4.** The tech count adds learned pack moves loaded this session: the popcount of `LEARNED_EXTRA`. A save without the pack counts only what it holds.
 - **The no-pack floor** holds for every new path. A key that cannot be resolved, or a pack that is missing, leaves the slot empty or the line carried. Never a crash.
 
@@ -103,7 +103,7 @@ this plan extends.
 
 **Interfaces — Produces:**
 - `MapCharacter::moves` (`std::vector<std::string>` of keys).
-- `CHAR_EQUIP` is cleared at each map serve and filled from the served map's characters.
+- `CHAR_EQUIP` is filled at each pack map serve, with its header holding the map id. The lend reads a fighter's `Record` row only while the current map id equals the header, so a stock map visited after a pack map lends nothing from a stale table. (`serve_bound` runs for pack maps only, and stock maps are never cleared.)
 - `struct LendSource { enum Kind : uint8_t { None, Partner, Record, Versus } kind; uint8_t index; }` (`content_move_lend.h`). Each kind reads a different block:
 
   | Kind | Reads | `index` |
@@ -113,7 +113,7 @@ this plan extends.
   | `Versus` | `VS_EQUIP[index]` | card × 40 + registration (Task 6 fills it) |
   | `None` | nothing | unused |
 
-- `void content_move_lend(const int* types, const uint32_t* entities, const LendSource* sources, int count)`. It replaces Phase A's signature. `lend_fighters` builds the sources: BTL and STD enemies are `Record`; VS gets `None` until Task 6.
+- `void content_move_lend(const int* types, const uint32_t* entities, const LendSource* sources, int count)`. It replaces Phase A's signature. `lend_fighters` builds the sources: BTL enemies are `Record`. STD enemies are `None`: tournament opponents come from the cup pools, not map records. VS gets `None` until Task 6.
 - The served record:
   - the moves are written at `record_at[r] + 0x2C` (4 × i16);
   - a stock move is `0x2E + k`, k its index in the species row;
@@ -139,7 +139,7 @@ this plan extends.
   - an enemy's `animPtr` is repointed only when it casts an aliased move;
   - the restore walks every `MOVE_LEND` row, as today.
 - [ ] **Game modes first.** Each writes a temp pack at run time, modeled on `verify_maps.py stock_fight`: a map character fought by the partner.
-  - `enemy_casts`: the character is Agumon with frost_spit only, `learn = [0, 0, 0]`. In the fight, frost_spit is cast with damage events against the partner. After the fight, every row is at rest, `CHAR_EQUIP` is unchanged, and `content.move.lend_failed` is 0.
+  - `enemy_casts`: the character is Agumon with frost_spit only, `learn = [0, 0, 0]`. In the fight, frost_spit is cast with damage events against the partner. After the fight, every row is at rest, `CHAR_EQUIP` is unchanged, and `content.move.lend_failed` is 0. Then the partner walks to a stock map and fights a stock enemy there: no lend is made (`MOVE_LEND` count 0), and that enemy casts only stock moves.
   - `enemy_same_species`: the partner is Agumon with frost_spit; the enemy is Agumon with a second test move. Both cast. One alias row is used. Each fighter's slots name only its own move.
 
   Run: they fail. Implement. The modes pass.
@@ -159,13 +159,15 @@ this plan extends.
 
 **Interfaces — Produces:** `int content_move_fought(uint8_t L)`, the move index lent as L in the last BTL fight, or 0. It is cleared when consumed.
 
+**Not gated on `moves_on()`.** The `MOVE_FOUGHT` fill and the replacement's registration are always active. Phase A gated every hook on `moves_on()`, which is false with no move packs loaded, but a savestate taken mid-fight can carry lends into a session with no packs (`learn_savestate_nopack`). The replacement still declines whenever `MOVE_FOUGHT` is empty, which keeps the no-pack path stock.
+
 **The replacement:**
 1. It declines when `MOVE_FOUGHT` holds nothing.
 2. Otherwise it walks `usedMoves` in order until 0xFF.
 3. **An entry that is a fought L** is a pack candidate when all of these hold:
    - its move is loaded;
    - its move is not learned;
-   - its element is the partner's special j, for the lowest such j;
+   - its element is the partner's special j, with j chosen as the stock loop at `battle_ui.c:243-248` chooses it, whether that is the first or the last match;
    - the partner is a learner by `content_move_learnable` against the live, pristine row;
    - `learn[j] > randomLimit(limit)`.
 4. **Any other entry** is tested exactly as stock does, `battle_ui.c:236-266`: `hasMove`, the special j, in the species row, then `MOVE_LEARN_CHANCES[id][j] > randomLimit(limit)`. It reads the partner's species row where `dw.core` moved it. `check_mod_collisions.py` names any `dw.core` word inside the function, and each one goes in `ALLOW` as a read site.
@@ -191,7 +193,7 @@ this plan extends.
   - `learn_gameplay`: `dw.vanilla.gameplay` set to guaranteed, with `learn = [1, 1, 1]`. The move is learned. With the setting at normal and a stock move fight with no pack moves, the replacement declines: counter `content.move.learn_declined` goes up.
   - `learn_savestate_nopack`: a savestate taken mid-fight, relaunched with no packs, the state loaded, the fight won.
     - Rows are at rest.
-    - The stock move numbered L is not learned.
+    - The stock move numbered L is not learned. This only proves something when the stock body would have taught L: the mode reads L from the lend, uses the disc to choose a partner whose species row holds L and whose specials include `MOVE_DATA[L].special`, leaves L unlearned, and sets `dw.vanilla.gameplay` to guaranteed. It asserts all four before the fight. `learn_battle` checks the same.
     - Nothing crashes, and the log has no `ERROR`.
 
   Run: they fail.
@@ -277,9 +279,11 @@ this plan extends.
 - Modify `content/content_record.{h,cpp}`: `RecordEntry::registration_moves`, format 9, and the writer's format ladder.
 - Modify `content/content_saves.cpp`:
   - at a save, write the lines from `REG_EQUIP`;
-  - carry the lines of registrations left unchanged (the same index, hash and stand-in test as `registrations`), including keys this session cannot resolve;
+  - carry each line whose registration still hashes to its stamp, including keys this session cannot resolve;
   - at a load, fill `REG_EQUIP`;
-  - in `content_versus(buf)`, fill `VS_EQUIP[card]` for that card.
+  - in `content_versus(buf)`, fill `VS_EQUIP[card]` for that card. The mechanism that puts a pack move back over the M9 fill byte works per line:
+    - when the line's key resolves and its stamp matches, write 0xFF into that slot of the buffer (at rest, as the partner's slot is), and the VS lend fills it;
+    - when the key does not resolve, leave the fill byte, so the fighter fights with the stock move.
 - Modify `content/content_finisher.cpp`: `lend_fighters` gives VS fighters `LendSource{Versus, card * 40 + reg}` (Task 1's `LendSource`).
 - Modify `docs/GAME.md` 15.6: how a VS fighter maps to its card and registration index.
 - Test: `tools/test_content_check.py` class `Record`; `tools/verify_versus.py` modes `reg_moves`, `vs_moves`, `vs_missing_pack`.
@@ -296,7 +300,7 @@ this plan extends.
 
   Run: they fail.
 - [ ] **Game modes first** (`verify_versus.py`):
-  - `reg_moves`: frost_spit is equipped in slot 1 and registered through the Save Machine (the `card` path). The registration's +0x1E is 0xFF, the record holds `registration_moves = ["<reg> 1 dw.test frost_spit"]`, and a re-save carries it.
+  - `reg_moves`: frost_spit is equipped in slot 1 and registered through the Save Machine (the `card` path). The registration's +0x1E is 0xFF, the record holds `registration_moves = ["<reg> 1 <stamp> dw.test frost_spit"]`, and a re-save carries it. Then Gabumon is registered in the same slot with no pack moves: the re-save drops the line. Run the mode once more with the Expanded Roster on and a roster species registered: the stand-in translation of the move bytes keeps the fill, and the line's stamp matches the bytes as written.
   - `vs_moves`: that card as player 1. In the match, P1's fighter casts frost_spit with damage events, and rows are at rest after the match.
   - `vs_missing_pack`: a pack-only registration, then Versus with no packs. The fill move is in its slot and the match starts with no input wait. The pack back: frost_spit fights again.
 
