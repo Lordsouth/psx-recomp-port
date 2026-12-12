@@ -45,6 +45,15 @@ Fix round 1:
     match --p1 rA2 --p2 rB --mods off --pick 0,0 | --mods roster
     card --from rB --name rBs --types 3 --slot0 1 --mods off     re-register over a tagged slot on stock
     match --p1 rA --p2 rBs --mods roster --pick 0,1
+Part 9 Phase B, registrations keep pack moves (Ruling M7; packs/dw.test installed by the mode, --seed a card with no
+registrations, e.g. C:/Users/boura/hdb-world, so registration 1 is the fighter screen's place 0):
+reg_moves --name N   frost_spit registered through the Save Machine (the record's registration_moves line, its stamp,
+      REG_EQUIP, the carry with and without the pack, a re-registration dropping it); keeps <out>/N and <out>/N_b.
+      --mods roster: a roster species' pack-only registration (the fill on the card, translated, and its tag).
+vs_moves --name N    N against N_b (reg_moves' cards): VS_EQUIP, player 1's command menu, frost_spit cast with damage
+      events, the rows at rest after the match.
+vs_missing_pack --name N   a pack-only registration (the fill), then Versus with no packs (the fill fights) and with
+      dw.test back (frost_spit fights).
 """
 import argparse
 import hashlib
@@ -73,6 +82,7 @@ JIJIMON, MACHINE_CELL = 205, 85         # Jijimon's house; the collision value t
 MAP_COLLISION = 0x801AF398              # 100 x 100 collision bytes (docs/GAME.md 3.9)
 MENU_CURSOR_POS = 0x801316B8            # MENU_HIGHLIGHTS[i].pos, 0x10 bytes apart; [0] is the title cursor
 TARGET_MENU, VS_PLAYER_INDEX = 0x80135068, 0x8013505C
+COMBAT_DATA_PTR = 0x80134D4C            # CombatData*: player.currentCommand[2] at +0x64E
 VS_BUFFER_PTR = 0x801346D4              # VS__REGISTERED_DIGIMON_BUFFER (a pointer): 80 records, player 2 from 40
 ENTITY_TABLE, PARTNER, NPC0 = 0x8012F344, 0x801557A8, 0x80155828
 CUR_HP = 0x38 + 0x14                    # Stats.current.currentHP from the entity start
@@ -138,7 +148,7 @@ def portraits(entries, tpage_x=0x380):
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("card", "match", "resave"))
+    ap.add_argument("mode", choices=("card", "match", "resave", "reg_moves", "vs_moves", "vs_missing_pack"))
     ap.add_argument("--card", help="resave: the card to Continue from (a name under --out)")
     ap.add_argument("--from", dest="from_card", help="card: start from this card (a name under --out), not the seed")
     ap.add_argument("--slot0", type=int, default=0, help="card: the first slot to register into")
@@ -155,7 +165,17 @@ def main():
     ap.add_argument("--seed", default=r"C:\Users\boura\hdb-rewind")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
+    a.build = os.path.abspath(a.build)
     with kept_state(a.build):
+        if a.mode == "reg_moves":
+            return reg_moves(a)
+        if a.mode == "vs_missing_pack":
+            return vs_missing_pack(a)
+        if a.mode == "vs_moves":     # reg_moves' two cards (same --name, --out): frost_spit against Gabumon
+            from verify_content import TEST_PACK
+            a.mode, a.p1, a.p2, a.pick, a.win = "match", a.name, a.name + "_b", "0,0", 1
+            a.packs = {"dw.test": TEST_PACK}
+            a.watch = lambda g, c: Cast(g, c, "vs_moves", 9, slot=1, index=FROST_INDEX, expect=vs_moves_expect)
         return _run(a)
 
 
@@ -176,8 +196,10 @@ def _run(a):
     elif a.mode == "resave":
         shutil.copy(os.path.join(out, a.card, "card1.mcd"), os.path.join(card_dir, "card1.mcd"))
     else:
-        for n, who in (("card1.mcd", a.p1), ("card2.mcd", a.p2)):
-            shutil.copy(os.path.join(out, who, "card1.mcd"), os.path.join(card_dir, n))
+        for n, who in (("card1", a.p1), ("card2", a.p2)):
+            shutil.copy(os.path.join(out, who, "card1.mcd"), os.path.join(card_dir, n + ".mcd"))
+            if os.path.exists(os.path.join(out, who, "card1.content.toml")):    # the card's content record
+                shutil.copy(os.path.join(out, who, "card1.content.toml"), os.path.join(card_dir, n + ".content.toml"))
     before = {n: hashlib.sha1(open(os.path.join(card_dir, n), "rb").read()).hexdigest()
               for n in ("card1.mcd", "card2.mcd") if os.path.exists(os.path.join(card_dir, n))}
     with open(os.path.join(a.build, "mods", "state.toml"), "w") as fh:
@@ -190,6 +212,18 @@ def _run(a):
             fails.append(msg)
         return cond
 
+    packs = getattr(a, "packs", None)
+    if packs is not None:
+        from verify_content import install_packs
+        cleanup = install_packs(a, packs)
+        try:
+            return _launch(a, out, tag, run, cards, card_dir, before, fails, check)
+        finally:
+            cleanup()
+    return _launch(a, out, tag, run, cards, card_dir, before, fails, check)
+
+
+def _launch(a, out, tag, run, cards, card_dir, before, fails, check):
     log = os.path.join(run, "game.log")
     g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port, memcard_dir=cards,
                     extra_args=["--headless-opengl"], log_path=log,
@@ -267,68 +301,8 @@ def card(a, g, f, check, shot, press, until, menu, rd, u8, card_dir, out):
     for slot, t in enumerate(types, a.slot0):
         if g.partner_type != t and not check(force(g, t), "partner evolved to %d" % t):
             continue
-        fresh(g)
-        g.warp(JIJIMON)
-        coll = rd(MAP_COLLISION, 10000)
-        cells = [i for i, b in enumerate(coll) if b == MACHINE_CELL]
-        if not check(bool(cells), "map %d has collision cells %d (the Save Machine): %s" % (JIJIMON, MACHINE_CELL, cells)):
+        if not register(g, f, check, shot, card_dir, slot, "%s_%d" % (a.name, t)):
             return
-        # The strip runs along a wall; the tamer's centre cannot stand in a cell touching it (GAME.md 3.9), so aim
-        # at the cell of the strip farthest from walls: the middle row, the column with the most floor around it.
-        def clear(i):
-            return sum(coll[i + dx + dz * 100] < 0x80 for dx in (-1, 0, 1) for dz in (-1, 0, 1))
-        best = max(cells, key=lambda i: (clear(i), -abs(i // 100 - sum(c // 100 for c in cells) / len(cells))))
-        tx, tz = best % 100, best // 100
-        target = ((tx - 50) * 100 + 50, (50 - tz) * 100 - 50)
-        p = f.pos()
-        on_cell = lambda: (lambda q: q is not None and coll[(int(q[0] / 100) + 50 - (q[0] < 0))
-                                                            + (50 - int(q[2] / 100) - (q[2] > 0)) * 100]
-                           == MACHINE_CELL)(f.pos())
-        close = lambda: on_cell() and (lambda q: abs(q[0] - target[0]) + abs(q[2] - target[1]) < 45)(f.pos())
-        walk_to(g, f, target, close)
-        check(on_cell(), "walked onto the Save Machine cell (from %s toward %s, now %s)" % (p, target, f.pos()))
-        # The cell runs on a fresh confirm: the first time Jijimon explains the machine (trigger 94), then it asks.
-        # If nothing answers (the tamer drifted, or a box was still closing), walk back onto the cell and try again.
-        seen = []
-        for k in range(40):
-            m = menu()
-            seen.append(m)
-            if k % 5 == 0:
-                print("  try %d: menu %d tamer %d script paused %d pos %s on cell %s" % (k, m, g.tamer_state, f.i32(IS_SCRIPT_PAUSED), f.pos(), on_cell()), flush=True)
-            if m == 0x3C:
-                break
-            if k % 6 == 5 and m == -1 and g.tamer_state == 0:
-                g.route("20:up,4:none" if k % 12 == 5 else "20:down,4:none")   # step off and back on: a fresh arrival
-                walk_to(g, f, target, close)
-            press("cross", after=40)
-        shot("%s_machine_%d" % (a.name, t))
-        if not check(menu() == 0x3C, "the Save Machine opened menu 0x3C (register for battle?) (menus %s)"
-                     % sorted(set(seen))):
-            return
-        shot("%s_register_%d" % (a.name, t))
-        press("cross", after=40)                      # yes
-        until(lambda: menu() == 0x3D, 10)
-        check(menu() == 0x3D, "slot list open (0x3D)")
-        for _ in range(slot):
-            press("down", after=20)
-        press("cross", after=40)                      # this slot
-        until(lambda: menu() == 0x3E, 10)
-        check(menu() == 0x3E and struct.unpack("<i", rd(0x80135060, 4))[0] == slot,
-              "confirm screen (0x3E) for slot %d" % slot)
-        before = open(os.path.join(card_dir, "card1.mcd"), "rb").read()
-        press("cross", after=40)                      # yes: registerBattleData, then the card write
-        end, seen = time.time() + 20, []
-        while time.time() < end and menu() != -1:
-            if not seen or seen[-1] != menu():
-                seen.append(menu())
-            time.sleep(0.2)
-        if menu() != -1 and open(os.path.join(card_dir, "card1.mcd"), "rb").read() != before:
-            press("cross", after=60)                  # the card is written; close what is left of the menu
-            seen.append(menu())
-        print("menus after the confirm: %s" % ["0x%X" % m for m in seen], flush=True)
-        check(menu() == -1, "the save machine's menu closed (menu 0x%X)" % (menu() & 0xFFFF))
-        check(open(os.path.join(card_dir, "card1.mcd"), "rb").read() != before, "the Save Machine wrote the card")
-        until(lambda: g.tamer_state == 0 and f.i32(IS_SCRIPT_PAUSED) == 1, 20)
         live = rd(SAVE_FILE_S0 + 0x500 + slot * 0x40 + 0x1C, 1)[0]
         cr = card_regs(os.path.join(card_dir, "card1.mcd"))
         print("REGISTERED slot %d: partner %d; SAVE_FILE now %d; card %s" % (slot, t, live, cr["s0"]), flush=True)
@@ -357,6 +331,79 @@ def card(a, g, f, check, shot, press, until, menu, rd, u8, card_dir, out):
                   % (slot, t, r[0x1C], want, tag.hex()))
 
 
+def register(g, f, check, shot, card_dir, slot, label):
+    """The partner registered in `slot` through the game's own Save Machine for Memory Card Battle in Jijimon's house
+    (registerBattleData, then the card write); the card is card_dir/card1.mcd. -> whether the machine wrote the card."""
+    rd, menu = g.d.read, lambda: f.i32(CURRENT_MENU)
+    until = f.wait_for
+
+    def press(btn, after=30):
+        g.route("6:%s,%d:none" % (btn, after))
+    fresh(g)
+    g.warp(JIJIMON)
+    coll = rd(MAP_COLLISION, 10000)
+    cells = [i for i, b in enumerate(coll) if b == MACHINE_CELL]
+    if not check(bool(cells), "map %d has collision cells %d (the Save Machine): %s" % (JIJIMON, MACHINE_CELL, cells)):
+        return False
+    # The strip runs along a wall; the tamer's centre cannot stand in a cell touching it (GAME.md 3.9), so aim
+    # at the cell of the strip farthest from walls: the middle row, the column with the most floor around it.
+    def clear(i):
+        return sum(coll[i + dx + dz * 100] < 0x80 for dx in (-1, 0, 1) for dz in (-1, 0, 1))
+    best = max(cells, key=lambda i: (clear(i), -abs(i // 100 - sum(c // 100 for c in cells) / len(cells))))
+    tx, tz = best % 100, best // 100
+    target = ((tx - 50) * 100 + 50, (50 - tz) * 100 - 50)
+    p = f.pos()
+    on_cell = lambda: (lambda q: q is not None and coll[(int(q[0] / 100) + 50 - (q[0] < 0))
+                                                        + (50 - int(q[2] / 100) - (q[2] > 0)) * 100]
+                       == MACHINE_CELL)(f.pos())
+    close = lambda: on_cell() and (lambda q: abs(q[0] - target[0]) + abs(q[2] - target[1]) < 45)(f.pos())
+    walk_to(g, f, target, close)
+    check(on_cell(), "walked onto the Save Machine cell (from %s toward %s, now %s)" % (p, target, f.pos()))
+    # The cell runs on a fresh confirm: the first time Jijimon explains the machine (trigger 94), then it asks.
+    # If nothing answers (the tamer drifted, or a box was still closing), walk back onto the cell and try again.
+    seen = []
+    for k in range(40):
+        m = menu()
+        seen.append(m)
+        if k % 5 == 0:
+            print("  try %d: menu %d tamer %d script paused %d pos %s on cell %s" % (k, m, g.tamer_state, f.i32(IS_SCRIPT_PAUSED), f.pos(), on_cell()), flush=True)
+        if m == 0x3C:
+            break
+        if k % 6 == 5 and m == -1 and g.tamer_state == 0:
+            g.route("20:up,4:none" if k % 12 == 5 else "20:down,4:none")   # step off and back on: a fresh arrival
+            walk_to(g, f, target, close)
+        press("cross", after=40)
+    shot("%s_machine" % label)
+    if not check(menu() == 0x3C, "the Save Machine opened menu 0x3C (register for battle?) (menus %s)"
+                 % sorted(set(seen))):
+        return False
+    shot("%s_register" % label)
+    press("cross", after=40)                      # yes
+    until(lambda: menu() == 0x3D, 10)
+    check(menu() == 0x3D, "slot list open (0x3D)")
+    for _ in range(slot):
+        press("down", after=20)
+    press("cross", after=40)                      # this slot
+    until(lambda: menu() == 0x3E, 10)
+    check(menu() == 0x3E and struct.unpack("<i", rd(0x80135060, 4))[0] == slot,
+          "confirm screen (0x3E) for slot %d" % slot)
+    before = open(os.path.join(card_dir, "card1.mcd"), "rb").read()
+    press("cross", after=40)                      # yes: registerBattleData, then the card write
+    end, seen = time.time() + 20, []
+    while time.time() < end and menu() != -1:
+        if not seen or seen[-1] != menu():
+            seen.append(menu())
+        time.sleep(0.2)
+    if menu() != -1 and open(os.path.join(card_dir, "card1.mcd"), "rb").read() != before:
+        press("cross", after=60)                  # the card is written; close what is left of the menu
+        seen.append(menu())
+    print("menus after the confirm: %s" % ["0x%X" % m for m in seen], flush=True)
+    check(menu() == -1, "the save machine's menu closed (menu 0x%X)" % (menu() & 0xFFFF))
+    wrote = check(open(os.path.join(card_dir, "card1.mcd"), "rb").read() != before, "the Save Machine wrote the card")
+    until(lambda: g.tamer_state == 0 and f.i32(IS_SCRIPT_PAUSED) == 1, 20)
+    return wrote
+
+
 def resave(a, g, f, check, rd, card_dir, out, counters):
     """Continue from another card (copied into the card folder), check what the load put in SAVE_FILE,
     save with Save Anywhere, and keep the card as --name. The card's registrations as made (card.json "types") travel
@@ -365,16 +412,7 @@ def resave(a, g, f, check, rd, card_dir, out, counters):
     # A card made by `card` was saved by the Save Machine, so Continue puts the tamer back on its confirm cell: a
     # stray CROSS there registers the partner over slot 0 and saves. So no CROSS mash (Game.enter_game stops at
     # the first sign of a partner), and the tamer walks off the cell before anything else.
-    g.enter_game()
-    g.settle(timeout_frames=1800)
-    coll = rd(MAP_COLLISION, 10000)
-    cell = lambda: (lambda q: coll[(int(q[0] / 100) + 50 - (q[0] < 0)) + (50 - int(q[2] / 100) - (q[2] > 0)) * 100]
-                    if q else 0)(f.pos())
-    for d in ("right", "up", "left", "down") * 3:
-        if not 80 <= cell() < 110:
-            break
-        g.route("30:%s,10:none" % d)
-    check(not 80 <= cell() < 110, "the tamer is off any confirm cell (collision %d)" % cell())
+    off_cells(g, f, check)
     check("dw.roster.saves.regs" not in counters() and "dw.roster.saves.remapped" not in counters(),
           "nothing was saved while entering the game (counters %s)" % counters())
     roster = a.mods == "roster"
@@ -408,6 +446,311 @@ def resave(a, g, f, check, rd, card_dir, out, counters):
               "card slot %d after the save: names %d (want %d, stock-safe), tail %s" % (slot, r[0x1C], w,
                                                                                        r[0x20:0x26].hex()))
     print("CARD %s: %s" % (a.name, cr), flush=True)
+
+
+def off_cells(g, f, check):
+    """Continue with no CROSS mash (Game.enter_game), then the tamer walked off any confirm cell: a card the Save
+    Machine wrote Continues on the machine's cell, where a stray CROSS registers the partner and saves."""
+    g.enter_game()
+    g.settle(timeout_frames=1800)
+    coll = g.d.read(MAP_COLLISION, 10000)
+    cell = lambda: (lambda q: coll[(int(q[0] / 100) + 50 - (q[0] < 0)) + (50 - int(q[2] / 100) - (q[2] > 0)) * 100]
+                    if q else 0)(f.pos())
+    for d in ("right", "up", "left", "down") * 3:
+        if not 80 <= cell() < 110:
+            break
+        g.route("30:%s,10:none" % d)
+    return check(not 80 <= cell() < 110, "the tamer is off any confirm cell (collision %d)" % cell())
+
+
+# ---- registrations keep pack moves into Versus (Part 9 Phase B Task 6, Ruling M7) -----------------------------------
+REG_SLOT = 1           # the registration the modes make: the seed card holds none, so it is the fighter screen's place
+                       # 0 while its index is 1 (VS_BATTLE_SETUP holds the index, GAME.md 15.6)
+FROST, FROST_INDEX = "dw.test:move/frost_spit", 64   # dw.test's only move: the list's first past 63
+ROSTER_SPECIES = 105   # a roster species (Garurumon's look-alike) whose card stand-in is another species
+
+
+def fnv1a(b):
+    h = 0x811C9DC5
+    for c in b:
+        h = ((h ^ c) * 0x01000193) & 0xFFFFFFFF
+    return h
+
+
+def equip_blocks():
+    from verify_content import L, ARENA
+    return ARENA + L["CONTENT_OFF_REG_EQUIP"], ARENA + L["CONTENT_OFF_VS_EQUIP"]
+
+
+def reg_equip(g, i):
+    """REG_EQUIP row i: ([3 move indexes], stamp)."""
+    b = g.d.read(equip_blocks()[0] + 10 * i, 10)
+    return list(struct.unpack_from("<3H", b)), struct.unpack_from("<I", b, 6)[0]
+
+
+def vs_equip(g, i):
+    """VS_EQUIP row i (card x 40 + registration): three move indexes."""
+    return list(struct.unpack("<3H", g.d.read(equip_blocks()[1] + 6 * i, 6)))
+
+
+def reg_lines(cards):
+    from verify_content import newest_entry
+    return newest_entry(cards).get("registration_moves", [])
+
+
+def keep_card(r, out, name):
+    """The run's card and its record into <out>/<name> (card1.mcd, card1.content.toml), for the Versus modes."""
+    d = os.path.join(out, name)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    for n in ("card1.mcd", "card1.content.toml"):
+        shutil.copy(os.path.join(r.cards, n), d)
+    cr = card_regs(os.path.join(d, "card1.mcd"))
+    cr.update(types=[x[1] for x in cr["s0"]], mods="off", from_card=None)
+    json.dump(cr, open(os.path.join(d, "card.json"), "w"), indent=1)
+    print("CARD %s: %s; lines %s" % (name, card_regs(os.path.join(d, "card1.mcd")), reg_lines(d)), flush=True)
+
+
+def registered(r, label, moves, line_slot, move="frost_spit"):
+    """After a Save Machine registration in REG_SLOT: SAVE_FILE's and the card's registration hold `moves` (the RAM
+    copy and, without the roster, the card alike), the record's newest entry has the one line for it, stamped with
+    the FNV-1a of the card's first 0x20 bytes, and REG_EQUIP's row holds the RAM copy's hash. -> (card record, ram)."""
+    g = r.g
+    ram = g.d.read(SAVE_FILE_S0 + 0x500 + REG_SLOT * 0x40, 0x20)
+    rec = card_records(os.path.join(r.cards, "card1.mcd"))[REG_SLOT]
+    r.check(list(ram[0x1D:0x20]) == moves, "%s: SAVE_FILE's registration %d holds %s (%s)"
+            % (label, REG_SLOT, bytes(moves).hex(), ram[0x1C:0x20].hex()))
+    want = ["%d %d %08x dw.test %s" % (REG_SLOT, line_slot, fnv1a(rec[:0x20]), move)]
+    r.check(reg_lines(r.cards) == want, "%s: the record's entry has registration_moves = %s (%s)"
+            % (label, want, reg_lines(r.cards)))
+    r.check(reg_equip(g, REG_SLOT)[1] == fnv1a(ram), "%s: REG_EQUIP's stamp is the RAM copy's hash (%s, %08x)"
+            % (label, reg_equip(g, REG_SLOT), fnv1a(ram)))
+    return rec, ram
+
+
+def reg_moves(a):
+    """`reg_moves` (dw.test, Save Anywhere): Agumon with frost_spit in slot 1 (stock 0x2F, 0x30 in 0 and 2) registered
+    in slot 1 through the Save Machine: +0x1E is 0xFF in SAVE_FILE and on the card, the record holds
+    registration_moves = ["1 1 <stamp> dw.test frost_spit"] (the card bytes' FNV-1a), REG_EQUIP holds it, and a Save
+    Anywhere re-save carries it. The card is kept as <out>/<name>. Relaunched with no packs and Continued: REG_EQUIP
+    is empty (the key does not resolve), a re-save carries the line by its stamp; Gabumon registered in the same slot
+    with no pack moves (the machine's own save) drops it. That card is kept as <out>/<name>_b.
+    --mods roster: Garurumon's look-alike (105) with a move it learns (pick_move) alone in slot 0, registered: the
+    wrap's fill (Ruling M9) is in slot 0 of SAVE_FILE's copy, the card names its stand-in with the fill's technique
+    translated into the stand-in's list (dw_roster_saves.c) and the true bytes in its tag, and the line's stamp is
+    the card bytes' hash."""
+    from verify_content import repack, save_anywhere
+    from verify_moves import equip_pack, need, pack_finish, pack_run
+    a.roster = a.mods == "roster"
+    out = os.path.abspath(a.out or os.path.join(a.build, "versus"))
+    if a.roster:
+        return reg_moves_roster(a, out)
+    r = pack_run(a, "versus_reg_moves", state=SAVE_ANYWHERE)
+    try:
+        idx = equip_pack(r, {0: 0x2F, 1: FROST, 2: 0x30})
+        need(r, idx.get(1) == FROST_INDEX, "frost_spit (index %d) taught and equipped in slot 1 (%s)"
+             % (FROST_INDEX, idx))
+        need(r, register(r.g, r.f, r.check, r.shot, r.cards, REG_SLOT, "frost"), "registered through the Save Machine")
+        rec, ram = registered(r, "registered", [0x2F, 0xFF, 0x30], 1)
+        r.check(rec[:0x20] == ram, "the card's registration is SAVE_FILE's, byte for byte (%s, %s)"
+                % (rec[:0x20].hex(), ram.hex()))
+        r.check(reg_equip(r.g, REG_SLOT)[0] == [0, FROST_INDEX, 0], "REG_EQUIP's row: frost_spit in slot 1 (%s)"
+                % (reg_equip(r.g, REG_SLOT),))
+        want = reg_lines(r.cards)
+        save_anywhere(r)
+        r.check(want and reg_lines(r.cards) == want, "a Save Anywhere re-save carries the line (%s)" % reg_lines(r.cards))
+        keep_card(r, out, a.name)
+        r = repack(r, a, "versus_reg_moves_none", SAVE_ANYWHERE, {}, 1)
+        need(r, r.wait_filled(), "the relaunch with no packs filled the arena")
+        need(r, off_cells(r.g, r.f, r.check), "Continued with no packs")
+        r.check(reg_equip(r.g, REG_SLOT) == ([0, 0, 0], 0), "no packs: REG_EQUIP's row is empty (%s)"
+                % (reg_equip(r.g, REG_SLOT),))
+        save_anywhere(r)
+        r.check(want and reg_lines(r.cards) == want, "no packs: a re-save carries the line by its stamp (%s)"
+                % reg_lines(r.cards))
+        need(r, force(r.g, 17), "the partner is Gabumon")
+        need(r, register(r.g, r.f, r.check, r.shot, r.cards, REG_SLOT, "gabumon"), "Gabumon registered in slot %d"
+             % REG_SLOT)
+        rec = card_records(os.path.join(r.cards, "card1.mcd"))[REG_SLOT]
+        r.check(want and rec[0x1C] == 17 and reg_lines(r.cards) == [],
+                "Gabumon in the same slot with no pack moves: the machine's save drops the line (%d, %s)"
+                % (rec[0x1C], reg_lines(r.cards)))
+        keep_card(r, out, a.name + "_b")
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "versus reg_moves")
+
+
+def reg_moves_roster(a, out):
+    from verify_content import setup
+    from verify_moves import (LEARNED, arena_row, card_fill, equip_pack, learn_stock, move_toml, need, pack_finish,
+                              pack_run, pick_move, power_of, temp_pack)
+    tmp = os.path.join(a.build, "verify_content", "versus_reg_roster_tmp")
+    got = pick_move(a, tmp, ROSTER_SPECIES)
+    if not got:
+        print("RESULT versus reg_moves --mods roster: FAIL no move %d learns" % ROSTER_SPECIES, flush=True)
+        return 1
+    pack = temp_pack(tmp, extra=[("roster_move", move_toml("Roster Move", "fire", got[0]))])
+    r = pack_run(a, "versus_reg_moves_roster", pack=pack)
+    try:
+        g = r.g
+        setup(g, ROSTER_SPECIES)
+        row = arena_row(g, ROSTER_SPECIES)
+        first = next(m for m in row if m <= 0x39 and power_of(g)(m))
+        learn_stock(r, {0x30: 0x2C, 0x39: 0x37}.get(first, first))
+        fill = card_fill(row, g.d.read(LEARNED, 8), power_of(g))
+        idx = equip_pack(r, {0: "dw.test:move/roster_move"})
+        need(r, idx.get(0) and fill is not None, "roster_move (%s) alone in slot 0 of %d, the fill %s"
+             % (got, ROSTER_SPECIES, fill))
+        need(r, register(g, r.f, r.check, r.shot, r.cards, REG_SLOT, "roster"), "registered through the Save Machine")
+        rec, ram = registered(r, "roster", [fill, 0xFF, 0xFF], 0, "roster_move")
+        stand = mapping(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).get(ROSTER_SPECIES)
+        tech = row[fill - 0x2E]
+        srow = list(arena_row(g, stand))
+        want = 0x2E + srow.index(tech) if tech in srow else None
+        r.check(ram[0x1C] == ROSTER_SPECIES and rec[0x1C] == stand and rec[0x1D] != 0xFF
+                and (want is None or rec[0x1D] == want),
+                "the card names the stand-in %d with the fill's technique %#x in slot 0 (%s; want %s), SAVE_FILE "
+                "%d" % (stand, tech, rec[0x1C:0x20].hex(), want, ram[0x1C]))
+        r.check(rec[0x20:0x26] == bytes([0x52, 0x56, ROSTER_SPECIES, fill, 0xFF, 0xFF]),
+                "the card's tag holds the registration as made, fill included (%s)" % rec[0x20:0x26].hex())
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return pack_finish(r, "versus reg_moves --mods roster")
+
+
+class Cast:
+    """In a match: player 1's fighter (PARTNER_ENTITY), its brains 500 before VS__combatInit (the full command menu),
+    whose command menu offers `command` (8 + the equip slot) and which, the command held there as player 1 picks it,
+    casts `anim`, or the move lent into its equip slot `slot` (a MOVE_LEND record of
+    fighter 0 for move `index`: 0x2E + its k), with damage events (player 2's fighter's HP falling within 3 s of the
+    animation; both fighters' HP and MP held at their maximum until then). before() snapshots the rows a lend
+    writes (MOVE_DATA, MOVE_NAMES, the fighters' arena rows), after() wants them back and no record live."""
+
+    def __init__(self, g, check, label, command, anim=None, slot=None, index=None, expect=None):
+        self.g, self.check, self.label, self.anim, self.slot, self.index = g, check, label, anim, slot, index
+        self.command = command
+        self.expect, self.rec, self.casts, self.hits, self.last, self.seen_at, self.hp = expect, None, 0, 0, None, 0, None
+        self.done, self.played, self.menu = False, set(), None
+
+    def before(self, vsb):
+        from verify_moves import MOVE_DATA, MOVE_NAMES, arena_row
+        g = self.g
+        if self.expect:
+            self.expect(g, self.check, vsb)
+        self.rest = (g.d.read(MOVE_DATA, 122 * 16), g.d.read(MOVE_NAMES, 122 * 4),
+                     [arena_row(g, t) for t in range(1, 66)])
+
+    def tick(self):
+        from verify_moves import records
+        g = self.g
+        if self.anim is None:
+            mine = [x for x in records(g) if x[5] == 0 and x[6] == self.slot and x[4] == self.index]
+            if mine:
+                self.rec, self.anim = mine[0], 0x2E + mine[0][2]
+        if self.done:
+            return
+        cd = struct.unpack("<I", g.d.read(COMBAT_DATA_PTR, 4))[0]
+        if 0x80000000 <= cd < 0x80200000:     # player 1's command: the equip slot's move (vs_combat.c:1051)
+            n = min(9, g.d.read(cd + 0x666, 1)[0])
+            if self.menu is None and n:        # availableCommands[0][numCommands[0]], as VS__combatInit built it
+                self.menu = list(g.d.read(cd + 0x654, n))
+            elif self.menu is None:            # before it: brains 500 give the full menu, a command a slot (:384-436)
+                g.d.write_bytes(struct.pack("<h", 500), PARTNER + 0x3E)
+            for at in (0x64E, 0x650):          # currentCommand[0], bufferedCommand[0]
+                g.d.write_bytes(bytes([self.command]), cd + at)
+        now = g.d.read(PARTNER + 0x2E, 1)[0]
+        self.played.add(now)
+        if self.anim is not None and now == self.anim:
+            self.casts += now != self.last
+            self.seen_at = time.time()
+        self.last = now
+        hp = struct.unpack("<h", g.d.read(NPC0 + CUR_HP, 2))[0]
+        if self.hp is not None and hp < self.hp and time.time() - self.seen_at < 3:
+            self.hits += 1
+        self.done = self.casts >= 1 and self.hits >= 1
+        self.hp = struct.unpack("<h", g.d.read(NPC0 + CUR_HP - 4, 2))[0]
+        if not self.done:        # both fighters' HP and MP held at their maximum until the cast landed
+            for e in (PARTNER, NPC0):
+                g.d.write_bytes(g.d.read(e + CUR_HP - 4, 4), e + CUR_HP)
+
+    def after(self):
+        from verify_moves import MOVE_DATA, MOVE_NAMES, arena_row, records
+        g, check = self.g, self.check
+        print("MEASURE %s: record %s, animation %s, casts %d, damage events %d; player 1's animations %s" % (
+            self.label, self.rec, self.anim, self.casts, self.hits, sorted(self.played)), flush=True)
+        check(self.menu is not None and self.command in self.menu, "%s: player 1's command menu offers command %d, "
+              "the slot's move (menu %s)" % (self.label, self.command, self.menu))
+        if self.slot is not None:
+            check(self.rec is not None, "%s: player 1's slot %d has a lend record for move %d (%s)"
+                  % (self.label, self.slot, self.index, self.rec))
+        check(self.casts >= 1 and self.hits >= 1, "%s: player 1's fighter casts animation %s with damage events "
+              "(%d casts, %d damage events)" % (self.label, self.anim, self.casts, self.hits))
+        rest = (g.d.read(MOVE_DATA, 122 * 16), g.d.read(MOVE_NAMES, 122 * 4), [arena_row(g, t) for t in range(1, 66)])
+        check(not records(g) and rest == self.rest, "%s: after the match no lend record is live and MOVE_DATA, "
+              "MOVE_NAMES and the arena rows are as before it (records %s; equal %s)"
+              % (self.label, records(g), [x == y for x, y in zip(rest, self.rest)]))
+
+
+def vs_moves_expect(g, check, vsb):
+    """vs_moves: the cards as read (reg_moves' <name> and <name>_b)."""
+    p1 = g.d.read(vsb + REG_SLOT * 0x40, 0x20)
+    check(p1[0x1C:0x20] == bytes([3, 0x2F, 0xFF, 0x30]) and vs_equip(g, REG_SLOT) == [0, FROST_INDEX, 0],
+          "player 1's registration %d: Agumon 2F FF 30, VS_EQUIP row %d frost_spit in slot 1 (%s, %s)"
+          % (REG_SLOT, REG_SLOT, p1[0x1C:0x20].hex(), vs_equip(g, REG_SLOT)))
+    check(vs_equip(g, 40 + REG_SLOT) == [0, 0, 0], "player 2's VS_EQUIP row %d is empty (Gabumon, no line: %s)"
+          % (40 + REG_SLOT, vs_equip(g, 40 + REG_SLOT)))
+
+
+def vs_missing_pack(a):
+    """`vs_missing_pack`: Agumon with frost_spit alone in slot 0 registered in slot 1: the wrap's fill (Ruling M9, the
+    first learned regular stock move) is in slot 0 on the card, the line names slot 0. Versus mode with no packs (the
+    card as both players): the fill is in its slot, VS_EQUIP is empty, and player 1's fighter casts it with damage
+    events with no input. With dw.test back: slot 0 is 0xFF in the buffer, VS_EQUIP names frost_spit for both
+    cards, and player 1's fighter casts frost_spit with damage events; the rows at rest after each match."""
+    import copy
+    from verify_content import TEST_PACK
+    from verify_moves import LEARNED, arena_row, card_fill, equip_pack, need, pack_finish, pack_run, power_of
+    out = os.path.abspath(a.out or os.path.join(a.build, "versus"))
+    a.roster = False
+    r = pack_run(a, "versus_missing_pack")
+    fill = None
+    try:
+        g = r.g
+        fill = card_fill(arena_row(g, 3), g.d.read(LEARNED, 8), power_of(g))
+        idx = equip_pack(r, {0: FROST})
+        need(r, idx.get(0) == FROST_INDEX and fill is not None, "frost_spit alone in slot 0; the fill %s" % fill)
+        need(r, register(g, r.f, r.check, r.shot, r.cards, REG_SLOT, "packonly"), "registered through the Save Machine")
+        rec, _ram = registered(r, "pack-only", [fill, 0xFF, 0xFF], 0)
+        r.check(list(rec[0x1D:0x20]) == [fill, 0xFF, 0xFF], "the card's registration holds the fill in slot 0 (%s)"
+                % rec[0x1D:0x20].hex())
+        keep_card(r, out, a.name)
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    rc = pack_finish(r, "versus vs_missing_pack (registration)")
+    if rc:
+        return rc
+
+    def none_expect(g, check, vsb):
+        p1 = g.d.read(vsb + REG_SLOT * 0x40, 0x20)
+        check(list(p1[0x1D:0x20]) == [fill, 0xFF, 0xFF] and vs_equip(g, REG_SLOT) == [0, 0, 0],
+              "no packs: the fill is in its slot and VS_EQUIP is empty (%s, %s)" % (p1[0x1D:0x20].hex(),
+                                                                                  vs_equip(g, REG_SLOT)))
+
+    def pack_expect(g, check, vsb):
+        p1 = g.d.read(vsb + REG_SLOT * 0x40, 0x20)
+        check(p1[0x1D:0x20] == b"\xff\xff\xff" and vs_equip(g, REG_SLOT) == [FROST_INDEX, 0, 0] ==
+              vs_equip(g, 40 + REG_SLOT), "the pack back: slot 0 is 0xFF and VS_EQUIP names frost_spit for both cards "
+              "(%s, %s, %s)" % (p1[0x1D:0x20].hex(), vs_equip(g, REG_SLOT), vs_equip(g, 40 + REG_SLOT)))
+    for packs, watch in (({}, lambda g, c: Cast(g, c, "no packs", 8, anim=fill, expect=none_expect)),
+                         ({"dw.test": TEST_PACK},
+                          lambda g, c: Cast(g, c, "the pack back", 8, slot=0, index=FROST_INDEX, expect=pack_expect))):
+        b = copy.copy(a)
+        b.mode, b.p1, b.p2, b.packs, b.watch, b.win = "match", a.name, a.name, packs, watch, 1
+        a.port += 1
+        b.port = a.port
+        rc |= _run(b)
+    return rc
 
 
 def walk_to(g, f, target, done, steps=120):
@@ -479,6 +822,9 @@ def match(a, g, f, check, shot, press, until, menu, rd, u8, i16, card_dir, out, 
     buf = rd(vsb, 0xA00 * 2)
     got1, got2 = regs_of(buf[:0xA00]), regs_of(buf[0xA00:])
     print("VS buffer: player 1 %s; player 2 %s; counters %s" % (got1, got2, counters()), flush=True)
+    cast = a.watch(g, check) if getattr(a, "watch", None) else None
+    if cast:
+        cast.before(vsb)
 
     # With the roster Versus mode must hold what was registered; without it, what the card says, and that must be
     # a stock partner the stock tables cover (1..62, or 115, the stock Machinedramon).
@@ -548,6 +894,11 @@ def match(a, g, f, check, shot, press, until, menu, rd, u8, i16, card_dir, out, 
     ended_at, t_loaded = None, None
     end = time.time() + 300
     while time.time() < end and menu() != 0:
+        if cast and loaded_seen and not cast.done and not poked and ended_at is None:
+            cast.tick()           # the fighters' HP held: no frame dump between ticks while the cast is awaited
+            time.sleep(0.03)
+            if time.time() - t_loaded < 120:
+                continue
         q = [x for x in portraits(g.d.cmd("gpu_frame_dump", frame=g.d.frame() - 1, count=20000).get("entries", []))
              if x[2] not in sel_xy]
         if len(q) > len(plate):
@@ -563,7 +914,8 @@ def match(a, g, f, check, shot, press, until, menu, rd, u8, i16, card_dir, out, 
             if time.time() - t_loaded > 6 and "match" not in shots:
                 shot("match")
                 shots.add("match")
-            if a.win and not poked and time.time() - t_loaded > 8:
+            if a.win and not poked and time.time() - t_loaded > 8 and (not cast or cast.done
+                                                                        or time.time() - t_loaded > 120):
                 victim = NPC0 if a.win == 1 else PARTNER
                 if struct.unpack("<h", rd(victim + CUR_HP, 2))[0] > 1:
                     g.d.write_bytes(struct.pack("<h", 1), victim + CUR_HP)
@@ -597,6 +949,8 @@ def match(a, g, f, check, shot, press, until, menu, rd, u8, i16, card_dir, out, 
         back = menu() == 0
     shot("after")
     check(back, "back at the title menu after the result (menu %d)" % menu())
+    if cast:
+        cast.after()
 
 
 def judge_portraits(a, check, where, quads, types, table, remap):

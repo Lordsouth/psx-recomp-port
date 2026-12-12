@@ -82,6 +82,9 @@ int content_load_check(struct CPUState* cpu);     /* createSavegameChecksum over
 int content_load_error(struct CPUState* cpu);     /* setMemoryCardReadError override: 1 = handled */
 void content_load_restore(uint32_t payload);      /* loadSavegame entry */
 void content_versus(uint32_t buffer);             /* countRegisteredDigimon entry: Versus mode's copied registrations */
+/* registerBattleData's wrap (dw_moves.cpp), after the original wrote SAVE_FILE copy 0's registration `slot` from the
+ * partner: REG_EQUIP's row from the live equipped pack moves, Ruling M9's fill when they leave the three slots 0xFF. */
+void content_registration_made(uint32_t slot);
 
 /* The per-save raised set by key (dw_content.cpp; the bits: dw_evolution.h dw_key_raised). Guest memory. */
 std::vector<std::string> dw_content_raised_keys();       /* the keys set, for a save's record entry */

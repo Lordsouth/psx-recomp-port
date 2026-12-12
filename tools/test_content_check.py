@@ -26,7 +26,7 @@ CHECK = os.path.join(BIN, "content_check" + EXE)
 CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
 # content_check reads stock names from this disc (../disc/ from its folder), or the committed list without it
 DISC = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
-RECORD_CAP = 56 * 1024 * 1024  # CONTENT_RECORD_MAX_BYTES
+RECORD_CAP = 57 * 1024 * 1024  # CONTENT_RECORD_MAX_BYTES
 
 # A model file with neither skeleton nor effect_type: two warnings, in this order (content_registry.cpp check_asset).
 def model_warns(where, rel):
@@ -946,7 +946,8 @@ def record_text(entries):
     t = ("# The content record of the memory card beside it, written by the port (docs/CONTENT.md, Saves).\n"
          "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
          "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\nformat = %d\n"
-         % (8 if any(e.get("moves_equipped") for e in entries) else 7 if any(e.get("flags") for e in entries)
+         % (9 if any(e.get("registration_moves") for e in entries)
+            else 8 if any(e.get("moves_equipped") for e in entries) else 7 if any(e.get("flags") for e in entries)
             else 6 if any(e.get("map") for e in entries)
             else 5 if any(e.get("items") for e in entries)
             else 4 if any(e.get("moves_learned") for e in entries) else 3 if any(e.get("raised") for e in entries)
@@ -976,6 +977,8 @@ def record_text(entries):
             t += "map = %s\n" % q(e["map"])
         if e.get("moves_equipped"):
             t += "moves_equipped = [%s]\n" % ", ".join(q(k) for k in e["moves_equipped"])
+        if e.get("registration_moves"):
+            t += "registration_moves = [%s]\n" % ", ".join(q(k) for k in e["registration_moves"])
     return t
 
 
@@ -1002,7 +1005,8 @@ class Record(unittest.TestCase):
         or one move, so the registry's maximum (64 packs of 256 folders) is shared by the two lists: the most bytes
         are every pack in both, 255 Digimon and one move each, 48-character names, and the three stock Digimon. Each
         entry also holds CONTENT_RECORD_ITEMS_MAX (128) item lines of 128-character keys, two-digit slots and 99, and
-        an equipped pack move in each of the three slots (64-character pack ids, 48-character names)."""
+        an equipped pack move in each of the three slots (64-character pack ids, 48-character names) and in each slot
+        of the 40 registrations (120 registration_moves lines)."""
         pid = lambda i: ("p%02d." % i + "x" * 64)[:64]
         key = lambda i: (pid(i % 64) + ":digimon/" + "k%03d" % i + "y" * 128)[:128]
         raised = ["%s %s" % (pid(p), " ".join(("n%03d" % n + "z" * 48)[:48] for n in range(255))) for p in range(64)]
@@ -1013,6 +1017,9 @@ class Record(unittest.TestCase):
         flags = ["%s %s" % (pid(p), " ".join(("f%04d" % (p * 64 + n) + "z" * 24)[:24] for n in range(64)))
                  for p in range(64)]
         equipped = ["%d %s %s" % (s, pid(s), ("e%d" % s + "z" * 48)[:48]) for s in range(3)]   # three slots
+        # a pack move in every slot of every registration (Part 9 Phase B), stamps the largest
+        reg_moves = ["%d %d %08x %s %s" % (i, s, 0xFFFFFFFF - i, pid(i % 64), ("r%02d%d" % (i, s) + "z" * 48)[:48])
+                     for i in range(40) for s in range(3)]
         out = []
         for slot in range(15):
             for gen in range(4):
@@ -1025,6 +1032,7 @@ class Record(unittest.TestCase):
                     vars=["%s %s %d" % (pid(i % 64), ("v%03d" % i + "z" * 24)[:24], -2147483648) for i in range(128)],
                     flags=flags,
                     raised=raised, moves_learned=learned, items=items, moves_equipped=equipped,
+                    registration_moves=reg_moves,
                     map=("%s:map/" % pid(slot) + "s" * 128)[:128] + " " + "a" * 32 + " -32768 32767 4095"))
         return out
 
@@ -1182,13 +1190,52 @@ class Record(unittest.TestCase):
             self.assertEqual(run(CHECK_TEST, "record-add", rec, "0", "1", "a")[:2], (0, ["saved 2"]))
             self.assertIn('packs = ["dw.gone 2.0.0"]\nmoves_equipped = ["2 dw.gone ice_spike"]\n', read(rec))
 
+    def test_registration_moves_round_trip(self):
+        """An entry's registration lines (Part 9 Phase B, Ruling M7), "<reg 0-39> <slot 0-2> <stamp> <pack> <name>" a
+        pack move registered in a slot, read and are written back as they were, format 9; with none the record stays
+        format 8 or older, so older ports read it, and a format 8 record still reads. An entry holding only them is an
+        entry, and a line of a pack the record cannot know is installed is kept when another save is recorded beside
+        it."""
+        e = dict(slot=0, checksum=103672, payload=0x1234abcd, packs=["dw.test 1.0.0"],
+                 moves_equipped=["1 dw.test frost_spit"],
+                 registration_moves=["0 1 1a2b3c4d dw.test frost_spit", "39 0 00000000 dw.gone ice_spike"])
+        text = record_text([e])
+        self.assertIn("format = 9\n", text)
+        self.assertIn('registration_moves = ["0 1 1a2b3c4d dw.test frost_spit", "39 0 00000000 dw.gone ice_spike"]\n',
+                      text)
+        self.assertEqual(self.roundtrip(text)[:3], (0, ["entries 1"], text))
+        eight = record_text([dict(e, registration_moves=[])])
+        self.assertIn("format = 8\n", eight)
+        self.assertEqual(self.roundtrip(eight)[:3], (0, ["entries 1"], eight))
+        only = dict(slot=1, checksum=9, payload=0xf, packs=["dw.gone 2.0.0"],
+                    registration_moves=["7 2 deadbeef dw.gone ice_spike"])
+        self.assertEqual(self.roundtrip(record_text([only]))[:3], (0, ["entries 1"], record_text([only])))
+        with tempfile.TemporaryDirectory() as d:
+            rec = os.path.join(d, "card1.content.toml")
+            with open(rec, "w", encoding="utf-8", newline="\n") as f:
+                f.write(record_text([only]))
+            self.assertEqual(run(CHECK_TEST, "record-add", rec, "0", "1", "a")[:2], (0, ["saved 2"]))
+            self.assertIn('packs = ["dw.gone 2.0.0"]\nregistration_moves = ["7 2 deadbeef dw.gone ice_spike"]\n',
+                          read(rec))
+
     def test_unreadable_records_are_refused_whole(self):
         good = record_text(self.worst_card()[:2])
         m = ("m255" + "z" * 48)[:48]
         cases = {
             "not TOML": "this is [not toml\n",
-            "an older format": good.replace("format = 8", "format = 1"),
-            "a newer format": good.replace("format = 8", "format = 9"),
+            "an older format": good.replace("format = 9", "format = 1"),
+            "a newer format": good.replace("format = 9", "format = 10"),
+            "a registration past 39": good.replace('registration_moves = ["0 0 ', 'registration_moves = ["40 0 ', 1),
+            "a registration slot of 3": good.replace('registration_moves = ["0 0 ', 'registration_moves = ["0 3 ', 1),
+            "two registration lines of one slot": good.replace('registration_moves = ["0 0 ',
+                                                               'registration_moves = ["0 1 ', 1),
+            "a registration line of a non-move key": good.replace('registration_moves = ["0 0 ffffffff p00.' + "x" * 60,
+                                                                  'registration_moves = ["0 0 ffffffff dw.test:item/x',
+                                                                  1),
+            "a registration line with a short stamp": good.replace('registration_moves = ["0 0 ffffffff ',
+                                                                   'registration_moves = ["0 0 fffffff ', 1),
+            "a registration line with more": good.replace('registration_moves = ["0 0 ffffffff ',
+                                                          'registration_moves = ["0 0 ffffffff x ', 1),
             "an equipped slot of 3": good.replace('moves_equipped = ["0 ', 'moves_equipped = ["3 ', 1),
             "two equipped lines of one slot": good.replace('moves_equipped = ["0 ', 'moves_equipped = ["1 ', 1),
             "an equipped line of a non-move key": good.replace('moves_equipped = ["0 p00.' + "x" * 60 + " ",
@@ -1227,6 +1274,8 @@ class Record(unittest.TestCase):
             code, out, back, _ = self.roundtrip(text)
             self.assertEqual(code, 1, what)
             self.assertTrue(out and out[0].startswith("unreadable: "), (what, out))
+            if what.startswith("a registration") or what.startswith("two registration"):
+                self.assertIn("registration_moves", out[0], what)   # refused for the line, not for the format
             self.assertIsNone(back, what)                # nothing of it taken
 
 

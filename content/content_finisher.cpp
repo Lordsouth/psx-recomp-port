@@ -210,13 +210,32 @@ namespace {
  * then the pack moves (moves restored first: finisher_byte must see the rows at rest). Each fighter's pack moves come
  * from its LendSource (content_move_lend.h): a field battle's fighter 0 is the partner and its enemies are map records
  * (entityIds[i] - 2, src/main/btl.c:276); a tournament round's opponent comes from the cup pools, not a map record, so
- * only the partner lends; a versus fighter is a card registration (None for now). Every mode sets the fighters before
+ * only the partner lends; a versus fighter is its card's registration (vs_source). Every mode sets the fighters before
  * its *_initializeEFEEngine and builds its EFE list from them and DIGIMON_DATA's move rows after it: BTL loadBattleData
  * (src/main/btl.c:455-475; its caller picked the fighters), STD STD_initializeCombat then STD_combatSetup each round
  * (src/std/std_main.c:4170-4172, 3966-3980), VS VS__combatInit then VS__combatSetup (src/vs/vs_combat.c:321-324,
  * 799-813). Every combat start enters here while dw.content is ready, lent or not (Ruling A: a clear every fight needs
  * goes above the gate). */
 enum class Fight { Btl, Std, Vs };
+
+/* A Versus fighter's registration (docs/GAME.md 15.6): entity 1 is player 1, card 1; entity 2 player 2, card 2; each
+ * fights its card's registration VS_BATTLE_SETUP.fighters[player][VS_CURRENT_BATTLE], VS_EQUIP row card x 40 + it.
+ * None unless the battle number is one of the setup's and the entity's species is that registration's as Versus mode
+ * read it (VS_DIGIMON_P1/P2_PTR): the attract demo fights no registration, so stale rows never reach it. */
+LendSource vs_source(uint8_t id, uint32_t entity) {
+    constexpr uint32_t VS_BATTLE_SETUP = 0x800716A8u, VS_CURRENT_BATTLE = 0x80135264u, VS_DIGIMON_PTR = 0x8013526Cu;
+    const int battle = (int16_t)psx_mod_read_half(VS_CURRENT_BATTLE);
+    if ((id != 1 && id != 2) || !entity || battle < 0 || battle >= 5 ||
+        battle >= psx_mod_read_byte(VS_BATTLE_SETUP + 11))
+        return {LendSource::None, 0};
+    const uint32_t player = id - 1u, reg = psx_mod_read_byte(VS_BATTLE_SETUP + player * 5 + (uint32_t)battle);
+    const uint32_t half = psx_mod_read_word(VS_DIGIMON_PTR + player * 4);
+    if (reg >= 40 || half < 0x80000000u || half >= 0x80200000u ||
+        psx_mod_read_byte(half + reg * 0x40 + 0x1C) != (psx_mod_read_word(entity) & 0xFFu))
+        return {LendSource::None, 0};
+    return {LendSource::Versus, (uint8_t)(player * 40 + reg)};
+}
+
 void lend_fighters(Fight mode) {
     content_move_fought_clear();  /* Ruling A: every combat start, lent or not, so no lost fight's entry is learned */
     if (!active() && !moves_on()) return;
@@ -230,7 +249,7 @@ void lend_fighters(Fight mode) {
         const uint32_t p = id < 10 ? psx_mod_read_word(ENTITY_TABLE + id * 4u) : 0;
         const bool ok = p >= 0x80000000u && p < 0x80200000u;
         entities[n] = ok ? p : 0;
-        sources[n] = mode == Fight::Vs ? LendSource{LendSource::None, 0}
+        sources[n] = mode == Fight::Vs ? vs_source(id, entities[n])
                      : i == 0          ? LendSource{LendSource::Partner, 0}
                      : mode == Fight::Btl && id >= 2 ? LendSource{LendSource::Record, (uint8_t)(id - 2)}
                                                      : LendSource{LendSource::None, 0};
@@ -251,6 +270,27 @@ void lend_intro(uint32_t opponent) {
     const int types[2] = {(int)psx_mod_read_word(partner), ok ? (int)psx_mod_read_word(opponent) : -1};
     const uint32_t entities[2] = {partner, ok ? opponent : 0};
     const LendSource sources[2] = {{LendSource::Partner, 0}, {LendSource::None, 0}};
+    content_move_lend(types, entities, sources, 2);
+}
+
+/* VS__runIntro (src/vs/vs_intro.c:360, each battle after VS_loadFighterEntities, src/vs/vs_scene.c:1083-1095): the
+ * intro's camera chase starts each fighter's first equipped move that is not 0xFF, and with none the fighter walks on
+ * until CONFIRM (src/vs/vs_camera.c:604-611, vs_intro.c:395-406); then VS__combatInit gives a player's command menu a
+ * command for each slot that is not 0xFF (vs_combat.c:384-436), before VS__combatSetup's VS_initializeEFEEngine reaches
+ * the lend (:799). The registrations' pack moves (vs_source) are lent now, so a pack-only registration's intro has a
+ * move to start and its slot is a command a player can give; the lend there restores and lends again, finishers
+ * first, as every mode does. */
+void lend_vs_init() {
+    int types[2];
+    uint32_t entities[2];
+    LendSource sources[2];
+    for (uint32_t i = 0; i < 2; ++i) {
+        const uint32_t p = psx_mod_read_word(ENTITY_TABLE + (i + 1) * 4u);
+        const bool ok = p >= 0x80000000u && p < 0x80200000u;
+        entities[i] = ok ? p : 0;
+        types[i] = ok ? (int)psx_mod_read_word(p) : -1;
+        sources[i] = vs_source((uint8_t)(i + 1), entities[i]);
+    }
     content_move_lend(types, entities, sources, 2);
 }
 
@@ -302,6 +342,8 @@ EFE_INIT_HOOK(ov_efe_init_vs, "efe_init_vs", Fight::Vs)
 #undef EFE_INIT_HOOK
 /* STD_runMatch (STD_REL 0x80057510, src/std/std_setup.c:400): the intro's lend. */
 FINISHER_HOOK(ov_run_match_std, "run_match_std", lend_intro(cpu->gpr[4]))
+/* VS__runIntro (the main executable's 0x800F23D0): the intro's and the command menu's lend. */
+FINISHER_HOOK(ov_run_intro_vs, "run_intro_vs", lend_vs_init())
 /* Every exit of a fight (win, loss, flight; each tournament round; a versus result) passes these: restore.
  * BTL_removeCombatObjects (BTL_REL 0x80058F98, src/btl/battle_main.c:818, from BTL_deinitializeCombat);
  * STD_removeCombatObjects (STD_REL 0x80060998, std_main.c:1546, from STD_deinitializeCombat, :4532);
@@ -403,6 +445,7 @@ int ov_sleep(struct CPUState* cpu) {
 #define FN_STD_EFE_LOADED 0x8006DED4u  /* STD_handleEFEFileLoaded */
 #define FN_STD_RUN_MATCH 0x80057510u   /* STD_runMatch */
 #define FN_VS_EFE_INIT 0x80064814u     /* VS_initializeEFEEngine */
+#define FN_VS_RUN_INTRO 0x800F23D0u    /* VS__runIntro (main executable) */
 #define FN_VS_COMBAT_END 0x800F4AA8u   /* VS__deinitializeStatusEffects (main executable) */
 #define FN_VS_EFE_LOADED 0x80063FA4u   /* VS_handleEFEFileLoaded */
 #define FN_BTL_DAMAGE 0x8005BEB8u      /* BTL_calculateDamage */
@@ -437,6 +480,8 @@ PSX_MOD_CONSTRUCTOR(content_finisher_register) {
     psx_mod_register_function_override("dw.content:run_match_std", FN_STD_RUN_MATCH, ov_run_match_std, g_run_match, 4,
                                        0);
     psx_mod_register_function_override("dw.content:efe_init_vs", FN_VS_EFE_INIT, ov_efe_init_vs, g_efe_init, 4, 0);
+    static const uint32_t g_intro_vs[] = {0x27BDFFE0u, 0xAFBF001Cu, 0xAFB20018u, 0xAFB10014u};
+    psx_mod_register_function_override("dw.content:run_intro_vs", FN_VS_RUN_INTRO, ov_run_intro_vs, g_intro_vs, 4, 0);
     psx_mod_register_function_override("dw.content:combat_end_vs", FN_VS_COMBAT_END, ov_combat_end_vs, g_end_vs, 4, 0);
     psx_mod_register_function_override("dw.content:efe_loaded_vs", FN_VS_EFE_LOADED, ov_efe_loaded_vs, g_loaded_vs, 4,
                                        0);

@@ -2268,6 +2268,31 @@ Versus mode uses the id for the model, `DIGIMON_DATA` (180 rows) and the two por
 tables, 15.5's kind of bug: 12.2 "Cup bracket sprites"), and the slots against that species' own move list. The game
 clear awards a Machinedramon registration (115, slots 0x2E/0x30/0x32) in slot 39 (`awardMachinedramonData`, `:5299`).
 
+**Which registration a match's fighter is** [decomp]. Player 1 is memory card slot 1 (`MEMORY_CARD_ID` 0) and its 40
+registrations are the buffer's records 0-39; player 2 is card slot 2 (0x10), records 40-79 (`main_menu.c:4160-4196`:
+`VS_PLAYER_INDEX * 0x28`, and `VS__initialize(buffer, buffer + 0x28)`). `VS__initialize` keeps the two halves in
+`VS_DIGIMON_P1_PTR` (0x8013526C) and `VS_DIGIMON_P2_PTR` (0x80135270) (`src/vs/vs_select.c:446-447`). The fighter
+screen lists each card's non-empty registrations by index (`slotIds[]`, `:318-323`) and a pick stores that index,
+never the place on the page, in `VS_BATTLE_SETUP.fighters[player][battle]` (VS_REL 0x800716A8, `u8 fighters[2][5]`,
+then `stage`, `battleCount`; `:532-562`, refused when already picked, `:365-380`). Each battle,
+`VS_loadFighterEntities(VS_CURRENT_BATTLE)` (`VS_CURRENT_BATTLE` i16 0x80135264, 0 to `battleCount - 1` during the
+battles; `src/vs/vs_scene.c:1076-1083`) loads `P1_PTR[fighters[0][battle]]` into `PARTNER_ENTITY` (fighter 0, entity 1)
+and `P2_PTR[fighters[1][battle]]` into `NPC_ENTITIES[0]` (fighter 1, entity 2), its three move bytes into
+`stats.base.moves[0..2]` and the species' first finisher into `moves[3]` (`:1194-1260`). So fighter i fights card i's
+registration `fighters[i][VS_CURRENT_BATTLE]`, buffer record `i * 40 + fighters[i][VS_CURRENT_BATTLE]`. Each battle
+runs `VS__runIntro` (the main executable's 0x800F23D0, `src/vs/vs_intro.c:360-437`) after `VS_loadFighterEntities`
+(`src/vs/vs_scene.c:1083-1095`). Like a tournament's (15.7), the intro needs an equipped move: each fighter's camera
+chase starts its first slot that is not 0xFF when it arrives (`src/vs/vs_camera.c:604-611`), and the intro waits while
+that animation plays (`vs_intro.c:395-406`); with all three 0xFF the fighter keeps walking (0x23) and the intro waits on
+CONFIRM [decomp; run 2026-12-12: a registration whose three slots were 0xFF in Versus mode's buffer stood on its stats
+panel until the 300 s cap, `tools/verify_versus.py vs_missing_pack` before the port's intro lend]. `VS__combatInit`
+(the main executable's 0x800F2E80, `src/vs/vs_combat.c:280`) builds
+each player's command menu before `VS__combatSetup` loads the moves' effects (`:780-813`): brains under 500 give
+`VS__COMMANDS[brains / 100]` commands, 500 and up all 7, and only the 7-command menu has move commands, one (10, 9, 8:
+`moves[2]`, `[1]`, `[0]`) for each slot that is not 0xFF then (`:384-436`); a held command 8-10 casts
+`moves[command - 8]` (`VS__tickDigimonAI`, `:1047-1060`), and `currentCommand` takes `bufferedCommand` each tick while
+`commandDelay` is 0 (`:985-990`) [decomp].
+
 **In the port** [run 2026-11-15, `tools/verify_versus.py`, verdicts from guest memory and the card files]:
 - The port was built for one controller (`game.toml` `players = 1`, CMake `MAX_PLAYERS 1`, so `PSX_MAX_PLAYERS` 1): pad
   2 did not exist and Battle Mode stopped at player 2's card prompt, for a real second controller and for the debug

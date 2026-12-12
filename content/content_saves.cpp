@@ -454,17 +454,17 @@ unsigned line_slots(const std::vector<std::string>& lines) {
 }
 int lowest(unsigned bits) { return bits & 1 ? 0 : bits & 2 ? 1 : 2; }
 
-/* Ruling M9's move for payload p's partner: the first move of its species' row that is a stock move (0x00-0x39) with
- * power and learned, else the first learned one without power (controller ruling, fix round 1); 0xFF when none is
- * learned. A row's 0x30 is learned as cell 0x2C and 0x39 as 0x37: equipMove tests hasMove of the cell's id, then takes
- * the row's 0x30 for 0x2C and 0x39 for 0x37 (game_menu.c:2324-2350). */
-uint32_t fill_move(uint32_t p) {
-    const uint32_t t = psx_mod_read_word(p + P_TYPE);
+/* Ruling M9's move for species t with its learned bits at `learned` (a payload's +0x1BC, or the live partner's): the
+ * first move of its row that is a stock move (0x00-0x39) with power and learned, else the first learned one without
+ * power (controller ruling, fix round 1); 0xFF when none is learned. A row's 0x30 is learned as cell 0x2C and 0x39 as
+ * 0x37: equipMove tests hasMove of the cell's id, then takes the row's 0x30 for 0x2C and 0x39 for 0x37
+ * (game_menu.c:2324-2350). */
+uint32_t fill_move(uint32_t t, uint32_t learned) {
     for (int any = 0; any < 2 && t < CONTENT_N_ROWS; ++any)
         for (uint32_t k = 0; k < 16; ++k) {
             const uint32_t m = dd_byte(t, 35 + k), b = m == 0x30 ? 0x2C : m == 0x39 ? 0x37 : m;
             if (m <= 0x39 && (any || psx_mod_read_half(MOVE_DATA + 16 * m + 4)) &&
-                psx_mod_read_byte(p + P_LEARNED + b / 8) >> (b & 7) & 1)
+                psx_mod_read_byte(learned + b / 8) >> (b & 7) & 1)
                 return 0x2E + k;
         }
     return 0xFF;
@@ -478,8 +478,52 @@ void card_fill(uint32_t p, unsigned slots) {
     if (!slots) return;
     for (uint32_t s = 0; s < 3; ++s)
         if (psx_mod_read_byte(p + P_MOVES + s) != 0xFF) return;
-    const uint32_t m = fill_move(p);
+    const uint32_t m = fill_move(psx_mod_read_word(p + P_TYPE), p + P_LEARNED);
     if (m != 0xFF) psx_mod_write_byte(p + P_MOVES + (uint32_t)lowest(slots), (uint8_t)m);
+}
+
+/* ---- registrations' pack moves (Part 9 Phase B, Ruling M7) ----------------------------------------------------------
+ * REG_EQUIP row i: the pack moves registration i of SAVE_FILE copy 0 was made with, {u16 move index x 3 (0: none),
+ * u32 stamp}, the stamp the FNV-1a of the registration's first 0x20 bytes in RAM as the row was set (at +6, so read
+ * and written a byte at a time). Set by registerBattleData's wrap and a load, judged and spent by a save (a row whose
+ * registration no longer hashes to it was made over by code that does not set rows). The record keeps each as a
+ * registration_moves line stamped with the bytes as written to the card instead (the two stamps are never compared).
+ * VS_EQUIP row card x 40 + i: Versus mode's copy of a card's registration i, for the lend (LendSource::Versus). */
+constexpr uint32_t REG_EQUIP = A + CONTENT_OFF_REG_EQUIP, VS_EQUIP = A + CONTENT_OFF_VS_EQUIP;
+constexpr uint32_t PARTNER_TYPE = 0x801557A8u, PARTNER_LEARNED = 0x80155800u;  /* PARTNER_ENTITY, its +0x58 */
+static_assert(CONTENT_ROWS_REG_EQUIP == N_REGS && CONTENT_STRIDE_REG_EQUIP == 10 &&
+              CONTENT_ROWS_VS_EQUIP == 2 * N_REGS && CONTENT_STRIDE_VS_EQUIP == 6, "REG_EQUIP and VS_EQUIP rows");
+
+uint32_t reg_at(uint32_t copy, uint32_t i) { return copy + P_REGS + i * R_SIZE; }
+uint32_t req_row(uint32_t i) { return REG_EQUIP + i * CONTENT_STRIDE_REG_EQUIP; }
+uint32_t req_index(uint32_t i, uint32_t slot) { return psx_mod_read_half(req_row(i) + 2 * slot); }
+uint32_t req_stamp(uint32_t i) {
+    uint32_t h = 0;
+    for (uint32_t k = 0; k < 4; ++k) h |= (uint32_t)psx_mod_read_byte(req_row(i) + 6 + k) << 8 * k;
+    return h;
+}
+void req_set(uint32_t i, uint32_t slot, uint32_t index) { psx_mod_write_half(req_row(i) + 2 * slot, (uint16_t)index); }
+void req_stamp_set(uint32_t i, uint32_t h) {
+    for (uint32_t k = 0; k < 4; ++k) psx_mod_write_byte(req_row(i) + 6 + k, (uint8_t)(h >> 8 * k));
+}
+void req_clear(uint32_t i) {
+    for (uint32_t k = 0; k < CONTENT_STRIDE_REG_EQUIP; ++k) psx_mod_write_byte(req_row(i) + k, 0);
+}
+bool req_any(uint32_t i) { return req_index(i, 0) || req_index(i, 1) || req_index(i, 2); }
+
+/* A registration_moves line, "<reg> <slot> <stamp> <pack> <name>", and its parts. */
+std::string reg_line(uint32_t reg, uint32_t slot, uint32_t stamp, const std::string& key) {
+    char h[16];
+    std::snprintf(h, sizeof h, "%08x", (unsigned)stamp);
+    return std::to_string(reg) + " " + std::to_string(slot) + " " + h + " " + key_pack(key) + " " +
+           key.substr(key.find('/') + 1);
+}
+std::string reg_line_key(const std::string& line, int* reg, int* slot, uint32_t* stamp) {
+    std::istringstream in(line);
+    std::string h, pack, name;
+    in >> *reg >> *slot >> h >> pack >> name;
+    *stamp = (uint32_t)std::strtoul(h.c_str(), nullptr, 16);
+    return pack + ":move/" + name;
 }
 
 /* Ruling M8 for a carried line: of the stamped entry's lines, those the last load kept (KEPT_EQUIP) go on into *out
@@ -517,6 +561,7 @@ struct Pending {
     std::vector<std::string> items;  /* the card copy's pack stacks, stripped (content_items_strip) */
     std::string map;                 /* the record's map line: saved on a pack screen */
     std::vector<std::string> moves_equipped;  /* the pack moves equipped at rest, the card's slots 0xFF */
+    std::vector<std::pair<uint32_t, std::string>> reg_moves;  /* REG_EQUIP's live moves: {reg * 3 + slot, key} */
 };
 Pending g_pending;
 
@@ -710,6 +755,19 @@ void content_save_remap(uint32_t ra) {
         psx_mod_write_byte(at, (uint8_t)s);
     }
     card_fill(S0, line_slots(g_pending.moves_equipped));  /* the species the card holds, after its stand-in */
+    /* Registrations' pack moves (Ruling M7): a REG_EQUIP row counts while its registration hashes to its stamp; its
+     * moves this session has become the record's lines (stamped with the bytes as written: content_save_record). */
+    bool req_live[N_REGS] = {};
+    for (uint32_t i = 0; i < N_REGS; ++i) {
+        if (!req_any(i)) continue;
+        if (req_stamp(i) != fnv(reg_at(S0, i), 0x20)) {  /* registered again where no wrap ran: stale */
+            req_clear(i);
+            continue;
+        }
+        for (uint32_t s = 0; s < 3; ++s)
+            if (const ContentMove* mv = dw_move_pack(req_index(i, s)))
+                g_pending.reg_moves.emplace_back(i * 3 + s, mv->key), req_live[i] = true;
+    }
     /* Registrations: a slot value becomes its stand-in here and stays one in RAM. One the card already holds as a
      * stand-in keeps its key while the record's hash of it matches (it is the registration that was saved). */
     std::vector<Entry> old;
@@ -739,6 +797,30 @@ void content_save_remap(uint32_t ra) {
             break;
         }
     }
+    for (uint32_t i = 0; i < N_REGS; ++i)  /* a pack Digimon's stand-in stays in RAM: the row follows it */
+        if (req_live[i]) req_stamp_set(i, fnv(reg_at(S0, i), 0x20));
+}
+
+void content_registration_made(uint32_t slot) {
+    if (!g_reg || slot >= N_REGS) return;
+    const uint32_t r = reg_at(S0, slot);
+    unsigned bits = 0;
+    req_clear(slot);
+    for (uint32_t s = 0; s < 3; ++s) {
+        const uint32_t index = (uint32_t)dw_move_equipped((int)s);
+        if (!dw_move_pack(index)) continue;
+        req_set(slot, s, index);
+        bits |= 1u << s;
+    }
+    if (!bits) return;
+    /* Ruling M9: a registration of pack moves alone gets the fill in the lowest of their slots, so it fights where the
+     * pack is missing; Versus mode with the pack puts the line's move back over it (content_versus) */
+    bool empty = true;
+    for (uint32_t s = 0; s < 3; ++s) empty = empty && psx_mod_read_byte(r + R_ID + 1 + s) == 0xFF;
+    const uint32_t m = empty ? fill_move(psx_mod_read_word(PARTNER_TYPE), PARTNER_LEARNED) : 0xFF;
+    if (m != 0xFF) psx_mod_write_byte(r + R_ID + 1 + (uint32_t)lowest(bits), (uint8_t)m);
+    req_stamp_set(slot, fnv(r, 0x20));
+    psx_mod_counter_add("content.save.registration_moves", 1);
 }
 
 void content_save_record(uint32_t ra) {
@@ -753,6 +835,12 @@ void content_save_record(uint32_t ra) {
     e.items = g_pending.items;
     e.map = g_pending.map;
     e.moves_equipped = g_pending.moves_equipped;
+    unsigned reg_held[N_REGS] = {};  /* each line stamped with its registration as written (the card's bytes) */
+    for (const auto& rm : g_pending.reg_moves) {
+        const uint32_t i = rm.first / 3, s = rm.first % 3;
+        e.registration_moves.push_back(reg_line(i, s, fnv(reg_at(S0, i), 0x20), rm.second));
+        reg_held[i] |= 1u << s;
+    }
     g_pending = {};
     for (uint32_t i = 0; i < CONTENT_VAR_ROWS; ++i) {
         const uint8_t p = psx_mod_read_byte(var_row(i));
@@ -786,6 +874,18 @@ void content_save_record(uint32_t ra) {
         if (rec.ok) {
             carry(&raised, st.raised);
             carry(&learned, st.moves_learned);
+            /* registration lines this session cannot resolve, while their registration as written is the one they
+             * were stamped with and no live line holds their slot */
+            for (const std::string& l : st.registration_moves) {
+                int i = -1, s = -1;
+                uint32_t stamp = 0;
+                const std::string key = reg_line_key(l, &i, &s, &stamp);
+                if (i < 0 || i >= (int)N_REGS || s < 0 || s > 2 || reg_held[i] >> s & 1 || pack_move(key) ||
+                    fnv(reg_at(S0, (uint32_t)i), 0x20) != stamp)
+                    continue;
+                e.registration_moves.push_back(l);
+                reg_held[i] |= 1u << s;
+            }
             /* flags: a pack not loaded is carried whole; a pack with maps refused, its names the table lacks (a loaded
              * pack's clear flag stays clear, a stale name stays gone) */
             const RecordFlags rc = read_flags(st.flags, {});
@@ -862,7 +962,8 @@ void content_save_record(uint32_t ra) {
             " packs; learned moves of " + std::to_string(e.moves_learned.size()) + " packs; flags of " +
             std::to_string(e.flags.size()) + " packs; " +
             std::to_string(e.items.size()) + " items (" + std::to_string(carried.size()) + " carried); " +
-            std::to_string(e.moves_equipped.size()) + " equipped moves";
+            std::to_string(e.moves_equipped.size()) + " equipped moves; " +
+            std::to_string(e.registration_moves.size()) + " registration moves";
     char cs[16];
     std::snprintf(cs, sizeof cs, "%08x", (unsigned)e.checksum);
     std::string why;
@@ -938,6 +1039,7 @@ void content_load_restore(uint32_t p) {
     dw_content_raised_clear();
     dw_content_learned_clear();
     psx_mod_write_word(KEPT_EQUIP, 0);  /* the kept equipped lines (carry_equipped) are that save's too */
+    for (uint32_t i = 0; i < N_REGS; ++i) req_clear(i);  /* and the registrations' pack moves */
     stamp_clear();  /* a new game, or a save with no entry, came from no entry */
     kept_clear();
     if (p != S0 && p != S1) return;
@@ -1123,6 +1225,19 @@ void content_load_restore(uint32_t p) {
         psx_mod_write_word(EQUIP + 4u * (uint32_t)slot, index | (ptype & 0xFFu) << 16);
         ++equips;
     }
+    /* Registrations' pack moves (record format 9): the entry matched this save, registrations included (its checksum
+     * covers them), so each line this session resolves goes back into REG_EQUIP, stamped with the registration as it
+     * now is in RAM; one it does not stays in the record (the next save carries it by its stamp). */
+    uint32_t reg_moves = 0;
+    for (const std::string& l : e->registration_moves) {
+        int i = -1, s = -1;
+        uint32_t stamp = 0;
+        const uint32_t index = pack_move(reg_line_key(l, &i, &s, &stamp));
+        if (!index || i < 0 || i >= (int)N_REGS || s < 0 || s > 2) continue;
+        req_set((uint32_t)i, (uint32_t)s, index);
+        req_stamp_set((uint32_t)i, fnv(reg_at(p, (uint32_t)i), 0x20));
+        ++reg_moves;
+    }
     /* Ruling M9 again when no pack move came back, kept or dropped (a restored one fights through the lend, and a fill
      * in its slot would void it): a pack partner's put() wrote the record's 0xFF over the card's fill */
     if (!equips && (equips_kept || equips_dropped)) card_fill(p, line_slots(e->moves_equipped));
@@ -1166,7 +1281,8 @@ void content_load_restore(uint32_t p) {
         " variables; " + std::to_string(rf.set.size()) + " flags; " + std::to_string(raised) + " raised (" + std::to_string(kept) + " kept); " +
         std::to_string(learned) + " learned moves (" + std::to_string(learned_kept) + " kept); " +
         std::to_string(equips) + " equipped moves (" + std::to_string(equips_kept) + " kept, " +
-        std::to_string(equips_dropped) + " dropped); " +
+        std::to_string(equips_dropped) + " dropped); " + std::to_string(reg_moves) + " of " +
+        std::to_string(e->registration_moves.size()) + " registration moves; " +
         std::to_string(items) + " items (" + std::to_string(in_part) + " in part; " +
         std::to_string(items_kept.size()) + " lines kept); " +
         std::to_string(e->regs.size()) + " registrations keep their stand-ins until Versus mode reads "
@@ -1176,9 +1292,12 @@ void content_load_restore(uint32_t p) {
 
 void content_versus(uint32_t buf) {
     if (!g_reg) return;
+    const int card = card_now();  /* player 1 is card 1 (records 0-39), player 2 card 2 (docs/GAME.md 15.6) */
+    for (uint32_t o = 0; o < N_REGS * CONTENT_STRIDE_VS_EQUIP; o += 2)  /* this card's rows: what it now says only */
+        psx_mod_write_half(VS_EQUIP + (uint32_t)card * N_REGS * CONTENT_STRIDE_VS_EQUIP + o, 0);
     const uint32_t p = copy_taken();
     const int slot = (int)psx_mod_read_word(MEMORY_CARD_SLOT);
-    const std::string path = record_path(card_now());
+    const std::string path = record_path(card);
     const Record rec = read_record(path);
     if (!rec.ok) {
         say("ERROR: the content record " + path + " cannot be read (" + rec.err + "): Versus mode shows the stand-ins");
@@ -1186,10 +1305,12 @@ void content_versus(uint32_t buf) {
     }
     Entry found;
     const Entry* e = find_save(rec.entries, path, slot, p, &found) ? &found : nullptr;
-    if (!e || e->regs.empty()) return;
+    if (!e) return;
     std::string done;
+    bool bound[N_REGS] = {}, keyed[N_REGS] = {};
     for (const Reg& g : e->regs) {
         const uint32_t r = buf + (uint32_t)g.index * R_SIZE;
+        if (g.index >= 0 && g.index < (int)N_REGS) keyed[g.index] = true;
         if (psx_mod_read_byte(r + R_ID) != g.p.stand_in || fnv(r, 0x20) != g.hash) continue;  /* registered again */
         std::string why = missing(*e, g.p.key);
         const int v = why.empty() ? g_bind(g.p.key, &why) : -1;
@@ -1201,9 +1322,50 @@ void content_versus(uint32_t buf) {
         for (size_t k = 0; k < 3 && k < g.p.moves.size(); ++k)
             if (move_slot(g.p.moves[k])) psx_mod_write_byte(r + R_ID + 1 + (uint32_t)k, (uint8_t)g.p.moves[k]);
         done += " " + std::to_string(g.index) + " " + g.p.key + " -> " + std::to_string(v) + ";";
+        if (g.index >= 0 && g.index < (int)N_REGS) bound[g.index] = true;
         psx_mod_counter_add("content.save.versus_bound", 1);
     }
     if (!done.empty()) say("versus: slot " + std::to_string(slot) + "'s registrations" + done);
+    /* Registrations' pack moves (Ruling M7): a line whose registration as written still hashes to its stamp and whose
+     * move this session has and the fighter's species can learn: its slot 0xFF in the buffer (over the fill, if there)
+     * and VS_EQUIP names the move, for the lend. Else the slot stays as the card holds it: the fill or a stock move.
+     * Skipped whole: a registration whose bytes are still a stand-in's (a pack Digimon not bound above, or the
+     * roster's tag not read back: the roster off), whose slots the stand-in's list renumbered. */
+    std::string moves;
+    for (const std::string& l : e->registration_moves) {
+        int i = -1, s = -1;
+        uint32_t stamp = 0;
+        const std::string key = reg_line_key(l, &i, &s, &stamp);
+        if (i < 0 || i >= (int)N_REGS || s < 0 || s > 2) continue;
+        const uint32_t r = buf + (uint32_t)i * R_SIZE, w = reg_at(p, (uint32_t)i);
+        if (fnv(w, 0x20) != stamp) continue;  /* registered again since */
+        const bool tagged = psx_mod_read_byte(w + 0x20) == 'R' && psx_mod_read_byte(w + 0x21) == 'V' &&
+                            psx_mod_read_byte(r + R_ID) == psx_mod_read_byte(w + R_ID);
+        const uint32_t index = pack_move(key);
+        const ContentMove* mv = index ? dw_move_pack(index) : nullptr;
+        std::string why = (keyed[i] && !bound[i]) || tagged ? "its Digimon is still a stand-in"
+                          : mv ? "" : missing(*e, key);
+        const uint32_t t = psx_mod_read_byte(r + R_ID);
+        if (why.empty()) {
+            uint8_t row[16];
+            for (uint32_t k = 0; k < 16; ++k) row[k] = t < CONTENT_N_ROWS ? dd_byte(t, 35 + k) : 0xFF;
+            const ContentEntry* pe = slot_value(t) ? content_slot_entry((uint8_t)t) : nullptr;
+            if (!content_move_learnable(*g_reg, g_reg->stock, *mv, (int)t, row, INT_MIN, pe ? pe->key.c_str() : nullptr,
+                                        content_moves_kept((int)t)))
+                why = "Digimon " + std::to_string(t) + " cannot learn it";
+        }
+        if (!why.empty()) {
+            say("WARNING: Versus registration " + std::to_string(i) + "'s move " + key + " (slot " + std::to_string(s) +
+                ") fights as the card holds the slot: " + why);
+            continue;
+        }
+        psx_mod_write_byte(r + R_ID + 1 + (uint32_t)s, 0xFF);
+        psx_mod_write_half(VS_EQUIP + ((uint32_t)card * N_REGS + (uint32_t)i) * CONTENT_STRIDE_VS_EQUIP + 2u * (uint32_t)s,
+                           (uint16_t)index);
+        moves += " " + std::to_string(i) + "/" + std::to_string(s) + " " + key + ";";
+        psx_mod_counter_add("content.save.versus_moves", 1);
+    }
+    if (!moves.empty()) say("versus: slot " + std::to_string(slot) + "'s registration moves" + moves);
 }
 
 std::string content_save_flags(bool set) {

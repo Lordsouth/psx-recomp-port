@@ -92,6 +92,8 @@ const ContentRegistry* dw_content_registry();  /* dw_content.cpp: null while dw.
 #define FN_MOVES_VIEW 0x800BC2E0u     /* renderDigimonMovesView (wrapped) */
 #define FN_BATTLE_LEARNING 0x800ED3B4u /* battleMoveLearning */
 #define FN_MASTERED 0x800E3510u       /* getNumMasteredMoves (wrapped) */
+#define FN_REGISTER 0x801135F4u       /* registerBattleData (wrapped) */
+#define BATTLE_REGISTRATION_SLOT 0x80135060u  /* i32: the Save Machine's chosen registration */
 
 namespace {
 /* ---- the game (USA executable; decomp config/us/symbols.txt) ------------------------------------------------- */
@@ -780,6 +782,17 @@ int ov_mastered(CPUState* cpu) {
     return 1;
 }
 
+/* ---- registerBattleData (main_menu.c:5230): a registration keeps its pack moves (Part 9 Phase B, Ruling M7) ------ */
+/* A wrap: the original writes SAVE_FILE copy 0's registration BATTLE_REGISTRATION_SLOT from the partner, its equipped
+ * pack moves' slots 0xFF as they are at rest; then content_registration_made records them in REG_EQUIP and gives a
+ * registration of pack moves alone Ruling M9's fill. The Save Machine's card write follows (content_saves.cpp). */
+int ov_register(CPUState* cpu) {
+    if (!ready()) return 0;
+    func_override_call_original(cpu);
+    content_registration_made(psx_mod_read_word(BATTLE_REGISTRATION_SLOT));
+    return 1;
+}
+
 int ov_moves_text(CPUState* cpu) { return moves_scope(cpu, true); }
 int ov_moves_view(CPUState* cpu) { return moves_scope(cpu, false); }
 
@@ -1154,6 +1167,10 @@ PSX_MOD_CONSTRUCTOR(dw_moves_register) {
     /* getNumMasteredMoves: a wrap (func_override_call_original); its prologue is stock's. */
     static const uint32_t g_mastered[] = {0x00001021u, 0x00002021u, 0x10000015u, 0x00003821u};
     psx_mod_register_function_override("dw.content:tech_count", FN_MASTERED, ov_mastered, g_mastered, 4,
+                                       FO_CREDIT_SELF);
+    /* registerBattleData: a wrap; its stock prologue (no mod patches its body: tools/check_mod_collisions.py). */
+    static const uint32_t g_register[] = {0x8F829534u, 0x27BDFFE8u, 0x00021980u, 0x3C028013u};
+    psx_mod_register_function_override("dw.content:register_battle", FN_REGISTER, ov_register, g_register, 4,
                                        FO_CREDIT_SELF);
     /* battleMoveLearning: its stock prologue (dw.core and dw.vanilla.gameplay patch words further in, which the
      * replacement reads: tools/check_mod_collisions.py ALLOW). Not gated on pack moves: a savestate can carry a lend

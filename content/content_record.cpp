@@ -125,13 +125,15 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
                     "# Each save names the packs it was made with and the key of every pack Digimon the card holds a\n"
                     "# stock stand-in for. Keyed by slot, checksum and a hash of the save. Do not edit.\n"
                     "format = ";
-    /* The oldest format that holds what is there, so older ports read it: 8 with equipped pack moves, 7 with flags,
+    /* The oldest format that holds what is there, so older ports read it: 9 with registration lines, 8 with equipped
+     * pack moves, 7 with flags,
      * 6 with a map line, 5 with items, 4 with learned moves, 3 with raised. */
     const auto any = [&](std::vector<std::string> RecordEntry::*f) {
         return std::any_of(entries.begin(), entries.end(), [&](const RecordEntry& e) { return !(e.*f).empty(); });
     };
     const bool maps = std::any_of(entries.begin(), entries.end(), [](const RecordEntry& e) { return !e.map.empty(); });
-    t += std::to_string(any(&RecordEntry::moves_equipped) ? 8 : any(&RecordEntry::flags) ? 7 : maps ? 6
+    t += std::to_string(any(&RecordEntry::registration_moves) ? 9 : any(&RecordEntry::moves_equipped) ? 8
+                        : any(&RecordEntry::flags) ? 7 : maps ? 6
                         : any(&RecordEntry::items) ? 5
                         : any(&RecordEntry::moves_learned) ? 4 : any(&RecordEntry::raised) ? 3 : 2) + "\n";
     for (const RecordEntry& e : entries) {
@@ -153,6 +155,7 @@ std::string content_record_text(const std::vector<RecordEntry>& entries) {
         if (!e.flags.empty()) t += list_text("flags", e.flags);
         if (!e.map.empty()) t += "map = " + quote(e.map) + "\n";
         if (!e.moves_equipped.empty()) t += list_text("moves_equipped", e.moves_equipped);
+        if (!e.registration_moves.empty()) t += list_text("registration_moves", e.registration_moves);
     }
     return t;
 }
@@ -164,7 +167,7 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
         std::vector<RecordEntry> got;
         const Table& t = root.as_table();
         const long long format = whole(need(t, "format"), "format", 1, 1 << 20);
-        /* 2: before raised; 3: moves_learned; 4: items; 5: map; 6: flags; 7: moves_equipped */
+        /* 2: before raised; 3: moves_learned; 4: items; 5: map; 6: flags; 7: moves_equipped; 8: registration_moves */
         if (format < 2 || format > CONTENT_RECORD_FORMAT)
             throw std::runtime_error("format " + std::to_string(format) + ", not 2 to " +
                                      std::to_string(CONTENT_RECORD_FORMAT));
@@ -238,6 +241,24 @@ bool content_record_parse(const std::string& text, std::vector<RecordEntry>* out
                         throw std::runtime_error("moves_equipped '" + r.substr(0, 80) + "' is not a free slot 0-2, a "
                                                  "pack and a move name");
                     taken[slot] = true;
+                }
+                e.registration_moves = strings(m, "registration_moves");
+                if (e.registration_moves.size() > 120)
+                    throw std::runtime_error("registration_moves holds more than 120 lines");
+                std::vector<bool> held(40 * 3);
+                for (const std::string& r : e.registration_moves) {  /* one line a (registration, slot) */
+                    std::istringstream rs(r);
+                    int reg = -1, slot = -1;
+                    std::string stamp, pack, name, extra;
+                    const bool ok = (rs >> reg >> slot >> stamp >> pack >> name) && !(rs >> extra) && reg >= 0 &&
+                                    reg < 40 && slot >= 0 && slot <= 2 && !held[reg * 3 + slot] && stamp.size() == 8 &&
+                                    stamp.find_first_not_of("0123456789abcdef") == std::string::npos &&
+                                    content_pack_id_valid(pack) && name.size() <= CONTENT_NAME_MAX &&
+                                    content_name_valid(name);
+                    if (!ok)
+                        throw std::runtime_error("registration_moves '" + r.substr(0, 80) + "' is not a registration "
+                                                 "0-39, a free slot 0-2, a stamp, a pack and a move name");
+                    held[reg * 3 + slot] = true;
                 }
                 e.partner = place(m, "partner");
                 e.pstat4 = place(m, "pstat4");

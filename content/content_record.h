@@ -40,6 +40,13 @@
  *                                the pack moves equipped at rest (<pack>:move/<name>; Part 9 spec section 4), which
  *                                the card holds as empty slots (0xFF), at most 3 lines of distinct slots; a missing
  *                                pack's line is carried, the slot staying empty
+ *   registration_moves = ["<registration 0-39> <slot 0-2> <stamp> <pack> <name>"]
+ *                                the pack moves a Battle Mode registration was made with (Part 9 Phase B, Ruling M7),
+ *                                which the card holds as the slot's 0xFF or, the lowest such slot when the three would
+ *                                all be, as Ruling M9's fill; stamp: 8 hex digits, the FNV-1a of the registration's
+ *                                first 0x20 bytes as written (RecordReg's hash): a line counts only while the card's
+ *                                registration still hashes to it. At most 120 lines of distinct (registration, slot); a
+ *                                missing pack's line is carried while its stamp holds
  *
  * THE CAPS. Fifteen slots of CONTENT_RECORD_PER_SLOT worst-case entries (64 packs of 64-character ids, a partner and two
  * pstats with 128-character keys, 40 registrations, 128 variables, all 4,096 pack flags set (64 packs of 64 24-character
@@ -47,7 +54,7 @@
  * pack folder is one Digimon or one move, so the registry's maximum, 64 packs of 256 folders, is shared by the two
  * lists, at most bytes with every pack in both, 48-character names, plus stock; and CONTENT_RECORD_ITEMS_MAX item
  * lines of 128-character keys, a map line of a 128-character key and a 32-character arrival, and three equipped
- * lines of 64-character pack ids and 48-character names) fit both caps
+ * lines of 64-character pack ids and 48-character names, and 120 registration lines of the same) fit both caps
  * (tools/test_content_check.py worst_card); a file past them is unreadable, and an unreadable record is never written
  * over (content_saves.cpp). */
 #pragma once
@@ -57,10 +64,10 @@
 #include <string>
 #include <vector>
 
-#define CONTENT_RECORD_FORMAT 8
+#define CONTENT_RECORD_FORMAT 9
 #define CONTENT_RECORD_PER_SLOT 4                /* the newest save and the three before it */
-#define CONTENT_RECORD_MAX_BYTES (56 * 1024 * 1024)  /* the worst full card is 57,786,727 B, nearly all names */
-#define CONTENT_RECORD_FILE_ITEMS 36864              /* the worst full card is 34,981 */
+#define CONTENT_RECORD_MAX_BYTES (57 * 1024 * 1024)  /* the worst full card is 58,729,447 B, nearly all names */
+#define CONTENT_RECORD_FILE_ITEMS 45056              /* the worst full card is 42,181 */
 #define CONTENT_RECORD_RAISED_MAX CONTENT_TOML_ITEMS  /* 256 pack strings a list (raised, moves_learned): the most one
                                                        * TOML list may hold */
 #define CONTENT_RECORD_ITEMS_MAX 128                  /* item lines an entry: a bag's 30 stacks and carried ones */
@@ -88,10 +95,11 @@ struct RecordEntry {
     std::vector<std::string> flags;          /* "<pack> <name>..." strings of the set pack flags, as written */
     std::string map;                         /* "<key> <arrival|-> <x> <z> <facing>", as written; empty: none */
     std::vector<std::string> moves_equipped; /* "<slot 0-2> <pack> <name>" lines, as written */
+    std::vector<std::string> registration_moves; /* "<reg 0-39> <slot 0-2> <stamp> <pack> <name>" lines, as written */
     bool empty() const {
         return partner.key.empty() && pstat4.key.empty() && pstat5.key.empty() && regs.empty() && vars.empty() &&
                raised.empty() && moves_learned.empty() && items.empty() && map.empty() && flags.empty() &&
-               moves_equipped.empty();
+               moves_equipped.empty() && registration_moves.empty();
     }
 };
 
