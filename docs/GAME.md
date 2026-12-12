@@ -1281,6 +1281,15 @@ That last chance is HP lost % for HP; hits*10 % for MP and Off; big hits*10 % fo
 
 **Learning** (`:223-276`): each tech an enemy fired, below 0x3A, up to 12 distinct (`src/btl/battle_main.c:2551-2561`), that the partner lacks, whose element is one of its 3 specials, and which is in its species list. Roll `MOVE_LEARN_CHANCES[tech][index of the matching special]`; one winner at random.
 
+The details of that roll [decomp]:
+- **The matching special.** It is the first of the 3 that matches. The loop breaks there: `bne` at 0x800ED470, then a branch out with `foundIdx = j` in its delay slot.
+- **The roll.** A candidate needs `chance > randomLimit(100)`. The 100 is the immediate of `addiu a0, zero, 100` (0x24040064) at 0x800ED528, in the delay slot of `jal randomLimit`; dw.vanilla.gameplay's tech-mastery rewrites it to 50 or 1.
+- **The winner.** It is `randomLimit(count)`, drawn even when there is one candidate.
+- **The box line.** `BTL_appendMoveLearnedText` strcats yellow, `MOVE_NAMES[move]` and `BTL_STR_LEARNED` (0x80072FE4) into `BTL_END_BOX_TEXTBUFFER` (BTL_REL 0x80073EA0, 0x400 bytes; `src/btl/battle_hud.c:383-390`).
+- **Timing.** `handleBattleEndBox` runs the learning (`src/main/battle_ui.c:335`). It is called by `BTL_handleVictorySequence` only after the victory pose's `BTL_battleTickFrame` loops (`src/btl/battle_main.c:885-919`), many frames after `BTL_deinitializeCombat`'s `BTL_removeCombatObjects`.
+
+In the game, the box read `#C7Fire Tower#R#C1learned!#W` [run].
+
 **Injury:** if the partner is not injured and any hit landed in the fight, on either side, since `HAS_TAKEN_DAMAGE` is set for every defender, chance tiredness minus HP % (`src/main/battle_ui.c:209-221,323-331`, `src/btl/battle_main.c:2143`).
 
 **End box stall:** when a gain carries Brains to 800 or 999, the box text gains "10" or "20", the US reader returns without advancing on the character '0', and the box never reports finished, so the game hangs on the win (`src/btl/battle_hud.c:337-348,463-466,523-530`, `src/main/battle_ui.c:392-398`). Crossing 700 or 900 adds 4 to the line count for text with one row break (`src/btl/battle_hud.c:378`), so the reader runs on past the text until a stray '0' stalls it or stale row breaks make up the count: and it froze in the game at both [run]. A stock bug, with an optional fix in 12.1. The freeze symptom is reported by Vicen [Vice], and Horizon patches a soft lock from this message [Horizon].
