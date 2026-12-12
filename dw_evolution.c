@@ -44,6 +44,7 @@
 #include "cpu_state.h"
 #include "dw_evolution.h"
 #include "dw_hook_count.h"
+#include "dw_moves.h"
 #include "mod_plugins.h"
 
 #include "content/dw_content_layout.inc"
@@ -236,6 +237,7 @@ static void read_partner(DwEvoModel* m) {
     for (i = 0; i < 2; i++)
         for (b = 0; b < 32; b++)
             if (moves[i] & (1u << b)) m->techs++;
+    m->techs += dw_moves_extra_count(); /* learned pack moves count too (Ruling M4) */
 }
 
 int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, int bind) {

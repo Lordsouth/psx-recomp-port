@@ -48,9 +48,10 @@
  * pack: content_saves.cpp), a load sets them again, and a key this session cannot set is kept by the record. The set
  * is cleared at the fill and at every load or new game; savestates, rewind and netplay carry it, and the page.
  *
- * Who else reads learnedMoves (docs/INTERNALS.md 3.6 has the table): getNumMasteredMoves (the evolution tech count)
- * and the port's native choosers (dw_evolution.c) count bits 0-63 only; loadSavegame/writeSavegame copy the 16 bytes;
- * unlearnMove (dw.vanilla.qol's tech-wipe fix patches it) is only ever given an id below 0x3A. None is changed.
+ * Who else reads learnedMoves (docs/INTERNALS.md 3.6 has the table): the evolution tech count (Ruling M4) adds the
+ * popcount of LEARNED_EXTRA to the bits 0-63: getNumMasteredMoves is wrapped here and dw_evolution.c's native choosers
+ * call dw_moves_extra_count. loadSavegame/writeSavegame copy the 16 bytes; unlearnMove (dw.vanilla.qol's tech-wipe fix
+ * patches it) is only ever given an id below 0x3A. Those two are not changed.
  *
  * CYCLES. The screen's guest calls charge their own; its override bodies are credited as free (FO_CREDIT_SELF), as
  * the chart's are. hasMove and learnMove on an id past 63 are charged their stock bodies' straight-line length. */
@@ -90,6 +91,7 @@ const ContentRegistry* dw_content_registry();  /* dw_content.cpp: null while dw.
 #define FN_MOVES_TEXT 0x800BF20Cu     /* drawDigimonMovesText (wrapped) */
 #define FN_MOVES_VIEW 0x800BC2E0u     /* renderDigimonMovesView (wrapped) */
 #define FN_BATTLE_LEARNING 0x800ED3B4u /* battleMoveLearning */
+#define FN_MASTERED 0x800E3510u       /* getNumMasteredMoves (wrapped) */
 
 namespace {
 /* ---- the game (USA executable; decomp config/us/symbols.txt) ------------------------------------------------- */
@@ -765,6 +767,19 @@ int moves_scope(CPUState* cpu, bool text) {
     return 1;
 }
 
+/* ---- getNumMasteredMoves (evolution.c:1038): the tech count, Ruling M4 ------------------------------------------ */
+/* A wrap: with no pack move learned it declines and the stock body runs untouched; otherwise the original runs and the
+ * learned pack moves are added to its count (the guest returns an int8_t: held at 127). */
+int ov_mastered(CPUState* cpu) {
+    if (!ready()) return 0;
+    const int extra = dw_moves_extra_count();
+    if (!extra) return 0;
+    count("content.moves.tech_count");
+    func_override_call_original(cpu);
+    cpu->gpr[2] = (uint32_t)std::min(127, (int)(int8_t)cpu->gpr[2] + extra);
+    return 1;
+}
+
 int ov_moves_text(CPUState* cpu) { return moves_scope(cpu, true); }
 int ov_moves_view(CPUState* cpu) { return moves_scope(cpu, false); }
 
@@ -985,6 +1000,13 @@ const ContentMove* dw_move_pack(uint32_t index) {
     return dw_content_registry() ? pack_of(list(), (int)index) : nullptr;
 }
 
+int dw_moves_extra_count(void) {
+    if (!ready()) return 0;
+    int n = 0;
+    for (uint32_t i = 0; i < CONTENT_ROWS_LEARNED_EXTRA; ++i) n += __builtin_popcount(psx_mod_read_byte(EXTRA + i));
+    return n;
+}
+
 int dw_move_equipped(int slot) {
     if (slot < 0 || slot > 2 || !dw_content_registry()) return 0;
     const int m = equip_live(list(), slot);
@@ -1128,6 +1150,10 @@ PSX_MOD_CONSTRUCTOR(dw_moves_register) {
     psx_mod_register_function_override("dw.content:moves_text", FN_MOVES_TEXT, ov_moves_text, g_moves_text, 4,
                                        FO_CREDIT_SELF);
     psx_mod_register_function_override("dw.content:moves_view", FN_MOVES_VIEW, ov_moves_view, g_moves_view, 4,
+                                       FO_CREDIT_SELF);
+    /* getNumMasteredMoves: a wrap (func_override_call_original); its prologue is stock's. */
+    static const uint32_t g_mastered[] = {0x00001021u, 0x00002021u, 0x10000015u, 0x00003821u};
+    psx_mod_register_function_override("dw.content:tech_count", FN_MASTERED, ov_mastered, g_mastered, 4,
                                        FO_CREDIT_SELF);
     /* battleMoveLearning: its stock prologue (dw.core and dw.vanilla.gameplay patch words further in, which the
      * replacement reads: tools/check_mod_collisions.py ALLOW). Not gated on pack moves: a savestate can carry a lend

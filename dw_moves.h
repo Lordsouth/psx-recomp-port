@@ -37,6 +37,10 @@ const DwMove* dw_move_get(uint32_t index);
  * across the pages. An entry counts while the partner is that species and the slot's byte is 0xFF, or while a fight's
  * lend (MOVE_LEND) holds that slot for fighter 0. */
 
+/* The partner's learned pack moves (the popcount of LEARNED_EXTRA; 0 while dw.content is inert). The evolution tech
+ * count adds it to the 64 stock bits (Ruling M4): getNumMasteredMoves' wrap and dw_evolution.c. */
+int dw_moves_extra_count(void);
+
 /* Slot 0-2's at-rest pack move index, or 0. An entry that no longer counts is cleared (no evolution hook needed). */
 int dw_move_equipped(int slot);
 /* Every at-rest record cleared (a load or a new game: dw_content_learned_clear calls it). */

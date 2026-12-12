@@ -49,12 +49,16 @@ stock moves equipped from page 1, a third stock equip is refused and slot 0 stil
 Cancel leaves the grid. Partner Gabumon (no learner) with it taught: refused. With --base and --out, `parity` follows
 (no packs: page 1 against the stock bodies).
 
+Mode `tech_count` (packs/dw.test + a temp frost_two, DW_TEST_HOOKS; Ruling M4): the Evolution Guide's `techs` is the
+stock count with no pack move learned and the stock count + 2 after frost_spit and frost_two are taught.
+
 Mode `evolve_clears` (packs/dw.test, DW_TEST_HOOKS): frost_spit equipped on Agumon, then a forced evolution into
 Greymon: `content moves equipped` answers 0 for every slot, the record is cleared at the next field frame, and the move
 is still learned. Agumon again, equipped again, then the test pack's evo_greymon fed: the same.
 
     py -3.12 tools/verify_moves.py --mode equip --build <abs build-debug> --seed <cards> --port 11030 \
         [--base <abs build-p2-base> --out <scratch>]
+    py -3.12 tools/verify_moves.py --mode tech_count --build <abs build-debug> --seed <cards> --port 11700
     py -3.12 tools/verify_moves.py --mode evolve_clears --build <abs build-debug> --seed <cards> --port 11040
 
 The lend in a fight (Part 9 Phase A Task 4, content/content_move_lend.h; DW_TEST_HOOKS for the teach verb). Extra test
@@ -149,6 +153,7 @@ import re
 import shutil
 import struct
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -885,6 +890,39 @@ def equip(a):
         a.port += 1
         rc |= parity(a)
     return rc
+
+
+def tech_count(a):
+    """`tech_count` (Ruling M4): the Evolution Guide's `techs` (dw_evo_model, the native choosers' count) is the stock
+    count of bits 0-63 with no pack move learned, and that count + 2 after two pack moves are taught (frost_spit and a
+    second ice move, frost_two, written into a temp copy of packs/dw.test at run time)."""
+    from verify_content import TEST_PACK
+    from verify_evoguide import guide, wait_fresh_model
+    tmp = tempfile.mkdtemp(prefix="dw_tech_count_")
+    dst = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dst, ignore=lambda d, names: [n for n in names if n != "screen"]
+                    if os.path.basename(d) == "maps" else [])
+    os.makedirs(os.path.join(dst, "moves", "frost_two"))
+    with open(os.path.join(dst, "moves", "frost_two", "move.toml"), "w", newline="\n") as fh:
+        fh.write(move_toml("Frost Two", "ice", "spit_fire"))
+    r = pack_run(a, "moves_tech_count", pack=dst, state='[[feature]]\npackage_id = "dw.evoguide"\nid = "evoguide"\n'
+                 'enabled = true\n')
+    check, g = r.check, r.g
+    try:
+        stock = bin(struct.unpack("<Q", g.d.read(LEARNED, 8))[0]).count("1")
+        guide(g, "open")
+        t0 = wait_fresh_model(g)["techs"]
+        check(t0 == stock, "no pack move learned: techs %d is the stock count %d" % (t0, stock))
+        for key in (FROST, "dw.test:move/frost_two"):
+            check(teach(r, key) is not None, "%s taught" % key)
+        t2 = wait_fresh_model(g)["techs"]
+        check(t2 == stock + 2, "two pack moves learned: techs %d is the stock count + 2 (%d)" % (t2, stock + 2))
+        check(bin(struct.unpack("<Q", g.d.read(LEARNED, 8))[0]).count("1") == stock, "bits 0-63 are unchanged")
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return pack_finish(r, "moves tech_count")
 
 
 def evolve_clears(a):
@@ -2723,7 +2761,8 @@ def relaunch(r, a, name, state_body):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", required=True, choices=("parity", "learned_round_trip", "pages", "equip", "evolve_clears")
+    ap.add_argument("--mode", required=True, choices=("parity", "learned_round_trip", "pages", "equip", "evolve_clears",
+                                                      "tech_count")
                     + tuple(FIGHT_MODES) + tuple(SAVE_MODES))
     ap.add_argument("--build", default=os.path.join(ROOT, "build-debug"))
     ap.add_argument("--base", help="parity (and equip's last stage, with --out): a baseline build whose move screen is "
@@ -2751,6 +2790,8 @@ def main():
             return equip(a)
         if a.mode == "evolve_clears":
             return evolve_clears(a)
+        if a.mode == "tech_count":
+            return tech_count(a)
         if a.mode in FIGHT_MODES:
             return FIGHT_MODES[a.mode](a)
         if a.mode in SAVE_MODES:

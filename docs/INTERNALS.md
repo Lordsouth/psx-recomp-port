@@ -2542,10 +2542,10 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
 - Learned moves: bits 0-63 stay in `learnedMoves[2]`. `LEARNED_EXTRA` (2,048 B, after `CHART_STATE`) holds one bit per
   index 64 and up, one for every entry a launch can load (64 packs x 256 folders; a static_assert ties it), cleared
   in `fill()` and in `content_load_restore` like `RAISED_SET`. `MOVE_STATE` (16 B: u16 page, i16 the kept row) is the
-  page. Savestates, rewind and netplay carry both. The other readers of the 64 bits are unchanged (GAME.md 16.5):
-  `getNumMasteredMoves` and the native choosers' tech count (`dw_evolution.c`) count bits 0-63 only, the saves copy
-  the 16 bytes, and `unlearnMove` (dw.vanilla.qol's tech-wipe fix patches it; not replaced) is given ids below 0x3A
-  only.
+  page. Savestates, rewind and netplay carry both. The tech count (Ruling M4) adds the popcount of `LEARNED_EXTRA` to the 64
+  stock bits: `getNumMasteredMoves` is wrapped (`dw.content:tech_count`, call-original; it declines at 0 pack moves) and `dw_evolution.c`'s native choosers call
+  `dw_moves_extra_count`. A save without the pack counts only what it holds. The saves still copy the 16 bytes, and
+  `unlearnMove` (dw.vanilla.qol's tech-wipe fix patches it; not replaced) is given ids below 0x3A only (GAME.md 16.5).
 - The record: `moves_learned = ["<pack> <name>..."]` per entry, one string per pack of the keys `<pack>:move/<name>` set
   in `LEARNED_EXTRA`; format 4 when an entry holds one and nothing newer (else 3 with raised, else 2); 2-8 are read since Part 9 Phase A. A save carries
   the stamped entry's keys this session has no move for, as `raised` does (one stamp lookup serves `raised` and
