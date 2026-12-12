@@ -96,7 +96,8 @@ mode writes a temp pack: maps/foe on AFAC2's built pair, record 0 stock Agumon w
 - `enemy_casts`: the foe has frost_spit alone (`learn = [0, 0, 0]`): CHAR_EQUIP holds it under the row's id; in the
   fight one record (fighter 1, slot 0), the foe aliased, and frost_spit cast with damage events against the partner;
   after the win every row at rest, CHAR_EQUIP unchanged, content.move.lend_failed 0. Then stock GCAN05's Agumon
-  (NPC slot 0, CHAR_EQUIP's record 0 under another id) is fought: no lend, it casts only its stock moves.
+  (NPC slot 0, CHAR_EQUIP's record 0 under another id), its slot 0 emptied, is fought: no lend, the slot stays
+  empty and it casts only its stock moves.
 - `enemy_same_species`: the partner Agumon equips frost_spit, the foe Agumon kit_a: two records, one alias row, each
   fighter's slots name only its own move, both cast with damage events; all at rest after.
 
@@ -2184,8 +2185,11 @@ def enemy_casts(a):
 
 
 def stock_leg(r, char):
-    """On stock GCAN05, with CHAR_EQUIP still the pack screen's: its Agumon fought lends nothing, keeps its record's
-    slots and casts only stock moves (slots of its row holding stock techniques)."""
+    """On stock GCAN05, with CHAR_EQUIP still the pack screen's (its record 0 slot 0 names frost_spit): its Agumon (NPC
+    slot 0, record 0) has its slot 0 emptied (0xFF, as a served pack move's) before the talk, so only the map-id guard
+    keeps the lend from filling it. Fought: no lend (MOVE_LEND count 0), slot 0 still 0xFF, the other slots its
+    record's, and it casts only those stock moves."""
+    from verify_content import ENTITY_TABLE
     g, f = r.g, r.f
     g.warp(GCAN05, 0)
     g.advance(30)
@@ -2193,6 +2197,8 @@ def stock_leg(r, char):
     if not r.check(f.screen() == GCAN05 and bool(n) and n["script"] == 5, "on stock GCAN05, NPC 0 stands (%s)" % (n,)):
         return
     r.check(g.d.read(CHAR_AT, CHAR_LEN) == char, "CHAR_EQUIP is still the foe screen's on GCAN05")
+    npc0 = u32(g.d.read(ENTITY_TABLE + 4 * 2, 4))
+    g.d.write_bytes(b"\xff", npc0 + ENT_MOVES)
     full_hp(g)
     if not talk_fight(r, n["pos"]):
         return
@@ -2201,11 +2207,14 @@ def stock_leg(r, char):
     mv = g.d.read(e + ENT_MOVES, 4)
     row = arena_row(g, t)
     stock = [x for x in mv if 0x2E <= x < 0x2E + 16 and row[x - 0x2E] < 0x3A]
-    r.check(g.d.read(LEND_AT, 1)[0] == 0 and not records(g) and len(stock) == len([x for x in mv if x != 0xFF]),
-            "on GCAN05 no lend is made (MOVE_LEND count 0) and every slot of its Agumon is a stock move (%s)" % mv.hex())
-    seen, _hits = duel(r, e, [], stock, timeout=120)
-    r.check(bool(seen["foe"]) and g.d.read(LEND_AT, 1)[0] == 0 and g.d.read(e + ENT_MOVES, 4) == mv,
-            "GCAN05's Agumon casts its stock moves %s (%s), its slots unchanged, still no lend"
+    r.check(e == npc0 and g.d.read(LEND_AT, 1)[0] == 0 and not records(g) and mv[0] == 0xFF and
+            len(stock) == 3 == len([x for x in mv if x != 0xFF]),
+            "on GCAN05 no lend is made (MOVE_LEND count 0): its Agumon's emptied slot 0 stays 0xFF, the rest are stock "
+            "moves (%s, entity %08X)" % (mv.hex(), e))
+    seen, _hits = duel(r, e, [], list(range(0x2E, 0x2E + 16)), timeout=120)
+    r.check(bool(seen["foe"]) and set(seen["foe"]) <= set(stock) and g.d.read(LEND_AT, 1)[0] == 0 and
+            g.d.read(e + ENT_MOVES, 4) == mv,
+            "GCAN05's Agumon casts only its stock moves %s (%s), its slots unchanged, still no lend"
             % ([hex(x) for x in stock], seen["foe"]))
     win_out(r, "won on GCAN05")
 
