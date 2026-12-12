@@ -82,10 +82,13 @@ Breath's numbers and EFEDAT bytes). Nothing derived from the disc is committed.
   with its lend; won, the rows, the row byte and animPtr are at rest.
 - `bad_effect`: frost_file's effect file cut to 40 bytes after it is equipped (the pack loaded whole): in the fight its
   slot stays 0xFF with no record, content.move.lend_failed is 1, the log names the effect; frost_spit beside it is lent.
+- `past_kept` (final review I1): the tester lists kit_b at moves[8], past its model's 8 animations (the finisher kept
+  last at moves[7]), so its slot is dropped and reads 0xFF: kit_b has no own slot, and the lend aliases Magma Bomb's
+  animation into slot 8 instead of playing 0x2E + 8 past the model's table; it casts and hits, and all restores.
 
     py -3.12 tools/verify_moves.py --mode fight_stock --build <abs build-debug> --seed <cards> --port 11100
     (fight_pack 11110, same_species 11120, full_row 11130, full_kit 11140, exits 11150, cup 11160,
-     savestate_nopack 11170, bad_effect 11180)
+     savestate_nopack 11170, bad_effect 11180, past_kept 11190)
 
 Saves (Part 9 Phase A Task 5, content_saves.cpp; the record's moves_equipped, format 8). Each mode makes its own save:
 packs/dw.test, Agumon with frost_spit equipped in slot 1 (stock moves in 0 and 2), Save Anywhere; the card's slot 1 is
@@ -944,11 +947,12 @@ def move_toml(name, element, anim, effect=None):
             % (name, element, anim, 'effect = "%s"\n' % effect if effect else ""))
 
 
-def temp_pack(tmp, tester_own=False, extra=()):
+def temp_pack(tmp, tester_own=False, extra=(), past_kept=False):
     """packs/dw.test copied (maps/screen only, as install_packs copies it) into tmp/dw.test, plus moves frost_file
     (effect: winter_blast.efe, Winter Blast's 20,480 EFEDAT bytes from the user's disc), kit_a (Fire Tower's animation),
     kit_b (Magma Bomb's) and extra [(folder, move.toml text)]. tester_own: the tester's `moves` list frost_file (slot 5)
-    and frost_spit (slot 6) by key, and its finisher is a [finisher] table (Pepper Breath's numbers and EFEDAT bytes).
+    and frost_spit (slot 6) by key, and its finisher is a [finisher] table (Pepper Breath's numbers and EFEDAT bytes);
+    past_kept: then stock move 1 and kit_b after them (moves[7] and [8], past the model's 8 animations).
     Nothing here is committed. -> the folder."""
     from verify_content import TEST_PACK
     dst = os.path.join(tmp, "dw.test")
@@ -970,7 +974,8 @@ def temp_pack(tmp, tester_own=False, extra=()):
         path = os.path.join(dst, "digimon", "tester", "digimon.toml")
         text = open(path, encoding="utf-8").read()
         text, n = re.subn(r"(?m)^moves = \[2, 0, 4, 5, 3, 43, 41\]$",
-                          'moves = [2, 0, 4, 5, 3, "dw.test:move/frost_file", "dw.test:move/frost_spit"]', text)
+                          'moves = [2, 0, 4, 5, 3, "dw.test:move/frost_file", "dw.test:move/frost_spit"%s]'
+                          % (', 1, "dw.test:move/kit_b"' if past_kept else ""), text)
         text, m = re.subn(r"(?m)^finisher = 59\n", "", text)
         assert n == 1 and m == 1, "the tester's moves and finisher lines moved"
         r = the_disc().ex(MOVE_DATA + 16 * 59, 16)
@@ -1197,10 +1202,10 @@ def served_effect(r, label, Lid, want):
             % (label, 0x100 + Lid, u32(mem, 0x30), near[0], near[1], Lid))
 
 
-def tester_run(a, name, tmp):
-    """temp_pack with tester_own installed, the tester bound and made the partner. -> (run, value)."""
+def tester_run(a, name, tmp, **kw):
+    """temp_pack with tester_own (and kw) installed, the tester bound and made the partner. -> (run, value)."""
     from verify_content import TESTER, bind, setup
-    r = pack_run(a, name, pack=temp_pack(tmp, tester_own=True))
+    r = pack_run(a, name, pack=temp_pack(tmp, tester_own=True, **kw))
     try:
         v = bind(r, [TESTER]).get(TESTER)
         if not r.check(isinstance(v, int), "the tester is bound (%s)" % v):
@@ -1390,6 +1395,30 @@ def full_kit(a):
     except Exception as e:
         r.check(False, "exception: %r" % (e,))
     return pack_finish(r, "moves full_kit")
+
+
+def past_kept(a):
+    """`past_kept`: the tester's kit_b, listed past its model's animations, is dropped from the row and lent as a
+    second-branch move: an alias of Magma Bomb's slot, never its listed slot 8 played from the model's own table."""
+    from verify_content import game_text
+    a.roster = False
+    tmp = os.path.join(a.build, "verify_content", "moves_past_kept_tmp")
+    r, v = tester_run(a, "moves_past_kept", tmp, past_kept=True)
+    try:
+        row = arena_row(r.g, v)
+        r.check(row[7] == 59 and row[8] == 0xFF, "at rest the finisher is kept at slot 7 and slot 8 (kit_b) dropped "
+                "(%s)" % row.hex())
+        ok, rest, idx, c0 = battle_with(r, {0: "dw.test:move/kit_b"})
+        if ok:
+            lent = check_lent(r, "in the fight", rest, idx, {0: (game_text(a.build, "Kit Bomb"), toml_row("fire"))},
+                              {0: list(rest["row"]).index(4)})
+            if lent:
+                cast_and_hit(r, "past kept", v, [0x2E + lent[0][1]])
+            win_out(r, "won")
+            at_rest(r, "after the fight", rest, idx)
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return pack_finish(r, "moves past_kept")
 
 
 def exits(a):
@@ -1951,7 +1980,7 @@ SAVE_MODES = {"save_equipped": save_equipped, "stock_load": stock_load, "pack_on
 
 FIGHT_MODES = {"fight_stock": fight_stock, "fight_pack": fight_pack, "same_species": same_species,
                "full_row": full_row, "full_kit": full_kit, "exits": exits, "cup": cup,
-               "savestate_nopack": savestate_nopack, "bad_effect": bad_effect}
+               "savestate_nopack": savestate_nopack, "bad_effect": bad_effect, "past_kept": past_kept}
 
 
 def relaunch(r, a, name, state_body):

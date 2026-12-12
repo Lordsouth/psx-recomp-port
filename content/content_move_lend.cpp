@@ -54,14 +54,16 @@ const ContentEntry* entry_of(const ContentRegistry& reg, int t) {
     return content_find(&reg, ("stock:digimon/" + reg.stock.digimon[t]).c_str());
 }
 
-/* The slots of species t's row its own `moves` holds pack moves at (0xFF at rest): key -> slot. */
+/* The slots of species t's row its own `moves` holds pack moves at (0xFF at rest): key -> slot. Only the slots the row
+ * kept (content_moves_kept): a pack move dropped past the model's animations has none, and lends as any other. */
 std::vector<std::pair<std::string, int>> own_slots(const ContentRegistry& reg, int t) {
     std::vector<std::pair<std::string, int>> out;
     const ContentEntry* e = entry_of(reg, t);
     const ContentFields f = e ? content_fields(*e) : ContentFields{};
     const ContentValue* moves = content_field(f, "moves");
     if (!moves || !moves->is_array()) return out;
-    for (size_t i = 0; i < moves->as_array().size() && i < 16; ++i) {
+    const size_t keep = (size_t)content_moves_kept(t);
+    for (size_t i = 0; i < moves->as_array().size() && i < keep; ++i) {
         const ContentValue& m = moves->as_array()[i];
         if (m.is_string() && m.as_string().str.compare(0, 6, "stock:") && psx_mod_read_byte(row_of(t) + (uint32_t)i) == 0xFF)
             out.emplace_back(m.as_string().str, (int)i);
@@ -91,6 +93,24 @@ void failed(const ContentMove& mv, int slot, const char* why) {
     log_line("ERROR: " + mv.key + " (equip slot " + std::to_string(slot) + "): " + why + "; the slot fights empty");
 }
 }  // namespace
+
+int content_moves_kept(int t) try {
+    const ContentRegistry* reg = dw_content_registry();
+    const ContentEntry* e = reg && t >= 0 && t < (int)CONTENT_N_ROWS ? entry_of(*reg, t) : nullptr;
+    const ContentFields f = e ? content_fields(*e) : ContentFields{};
+    if (!content_field(f, "moves")) return 16;  /* no list of its own: no pack move in it */
+    const int slots = t >= (int)CONTENT_N_STOCK ? content_lender_move_slots(-1, e, content_field(f, "model"))
+                                                : content_lender_move_slots(t, e, nullptr);  /* it keeps its own model */
+    if (slots < 0) return 16;  /* plan_entry dropped nothing */
+    bool fin = false;          /* plan_entry's finisher, kept last (a fight's finisher lend keeps it in 0x3A-0x70) */
+    for (uint32_t i = 0; i < 16; ++i) {
+        const uint8_t b = psx_mod_read_byte(row_of(t) + i);
+        fin = fin || (b >= 0x3A && b <= 0x70);
+    }
+    return std::max(0, std::min(16, slots - (int)fin));
+} catch (...) {
+    return 16;
+}
 
 void content_move_restore(void) {
     const ContentRegistry* reg = dw_content_registry();

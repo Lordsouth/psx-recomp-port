@@ -6,8 +6,8 @@
  * in a fight, the Tech screen and learning come after it. Host-safe: content_check links this file, no guest memory.
  *
  * THE LEARNER RULE. A Digimon (stock, roster or pack) can learn and equip move X when either
- *   - its own `moves` list names X by key (a pack Digimon with its own model; a stock-model Digimon only if that slot's
- *     animation exists, which content_check checks as it does for stock moves); or
+ *   - its own `moves` list names X by key in a slot its row kept (a move past its model's animations is dropped from the
+ *     row, dw_content.cpp plan_entry, and content_check names it); or
  *   - its live move list holds X's `animation` move, and the effect type it fights with (what getOriginalType answers
  *     for it: effect_type, else its model lender's, else its own stock id's row of ORIGINAL_DIGIMON_TYPES) is on one of
  *     the species lists of X's effect (StockCatalog::efe_types for a stock effect, the file's own lists for an .efe).
@@ -18,6 +18,7 @@
 
 #include <climits>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -44,11 +45,15 @@ int content_move_resolve(const ContentFields& f, const StockCatalog& st, Content
  * applied); live_row: its 16 move bytes now (0xFF empty: a pack move at rest is 0xFF, so it never matches the second
  * clause). effect_type: the type it fights with when the caller knows it (the guest's getOriginalType answer); omitted,
  * it is derived as the rule above says. digimon_key: the Digimon's key, for the first clause and `learners` (a pack
- * Digimon's species is not a stock id: its key is how it is named); omitted for a stock species, its own. */
+ * Digimon's species is not a stock id: its key is how it is named); omitted for a stock species, its own. keep: the
+ * entries of its `moves` its row kept (dw_content_moves_kept), so the first clause holds only below it. */
 bool content_move_learnable(const ContentRegistry& reg, const StockCatalog& st, const ContentMove& mv, int species,
-                            const uint8_t live_row[16], int effect_type = INT_MIN, const char* digimon_key = nullptr);
+                            const uint8_t live_row[16], int effect_type = INT_MIN, const char* digimon_key = nullptr,
+                            int keep = 16);
 
 /* Every Digimon the rule lets learn mv, as keys in a fixed order: the catalog's stock Digimon by id, then the registry's
  * pack Digimon by key. Empty is a move nobody can learn; without a disc (st.digimon_moves empty) only the first clause
- * can name one. */
-std::vector<std::string> content_move_learners(const ContentRegistry& reg, const StockCatalog& st, const ContentMove& mv);
+ * can name one. keep: per Digimon key, the `moves` entries its row keeps (content_check's check_move_slots); a key not in
+ * it keeps all. */
+std::vector<std::string> content_move_learners(const ContentRegistry& reg, const StockCatalog& st, const ContentMove& mv,
+                                               const std::map<std::string, int>* keep = nullptr);

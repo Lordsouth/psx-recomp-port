@@ -2754,7 +2754,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   rows a savestate brought back without one heal at the next fight at the latest. Rulings: a mid-fight savestate loaded
   in a session with no `[finisher]` pack keeps its lent row until the game restarts (restoring with no tables would
   break "stock stays stock"); a soft reset or quit mid-fight leaves it until the next fight (CONTENT.md, known limits).
-  `tools/test_check_mod_collisions.py` `FinisherRows` asserts that no manifest patches rows 0x3A-0x70 of either table.
+  `tools/test_check_mod_collisions.py` `LentRows` asserts that no manifest patches rows 0x00-0x70 of either table
+  (0x00-0x39 are the move lend's, Part 9).
 - **The multiplier** (`damage_btl/_std/_vs`, wraps of `BTL_calculateDamage` 0x8005BEB8, `STD_calculateDamage`
   0x80063EA0 and `VS_rollAttackOutcome` 0x8005BB24, `FO_CREDIT_SELF`). When the move is a lent L cast by its lender's
   type and k > 1 (k = 2 with two_hit, else max(1, byte 15)), the wrap calls the original (`func_override_call_original`)
@@ -2779,7 +2780,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   and `sleep_anim` for the stub's types.
 - **Tests.** Offline: `test_content_check.py` `Finisher` (the effect's header bounds among them), `SleepAnim`,
   `Dw15Convert` (`test_finishers_written`, `test_sleep_written`), `test_check_mod_collisions.py` (the damage wraps'
-  entries, `FinisherRows`). In the game, `tools/verify_finishers.py`: `lend` (a normal fight: the lend, the effect, the
+  entries, `LentRows`). In the game, `tools/verify_finishers.py`: `lend` (a normal fight: the lend, the effect, the
   hit, savestate, record loss, scribbled rows, lose, flee; a no-table launch moves no counter), `lend_std` (a cup's
   rounds) and `lend_vs` (a versus match), both declaring x3 and replaying the cast against a record poked to x1 (3.0
   measured through each wrap [run 2026-11-29, ports 17288, 17233]), `lend_two` (two pack fighters and a stock finisher
@@ -3556,8 +3557,12 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   2. the effect is probed first (`effect_of`); one that cannot be read fails the lend before anything is written;
   3. L = `content_move_pick`: 0x00-0x39 less 0x15, 0x1E, 0x22, 0x29, 0x2A, 0x2D, 0x2C, 0x30, 0x37, 0x39 and every
      technique a fighter has equipped (the raw `entityGetTechFromAnim` read of its four slots), lowest first;
-  4. slot k: the move's own slot when the species' `moves` names it by key (no alias), else the row's lowest 0xFF slot,
-     else the last slot no fighter of the species has equipped (borrowed: its byte goes into the record);
+  4. slot k: the move's own slot when the species' `moves` names it by key in a slot the row kept (no alias;
+     `content_moves_kept`: `content_lender_move_slots` less the finisher, as `plan_entry` drops the moves past the
+     model's animations, read again at each lend), else the row's lowest 0xFF slot, else the last slot no fighter of
+     the species has equipped (borrowed: its byte goes into the record). The lend does not ask the learner rule: it
+     checks only the own slot, or that the `animation` move is in the live row (Ruling M8 keeps the species fixed);
+     the Tech screen and a load ask the rule, its first clause bounded the same way;
   5. `MOVE_DATA[L]` = the move's row, `MOVE_NAMES[L]` = its `MOVE_LEND_NAMES` row, the arena row's slot k = L;
   6. the alias, for a move found by the rule's second branch: the entity's table is copied into `MOVE_ALIAS` row 0
      (offsets rebased, zero kept), entry 0x2E + k = the entry of the `animation` move's slot, and `Entity.animPtr`
@@ -3598,7 +3603,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
 - **Counters.** `content.move.lend`, `.restore`, `.lend_failed`, `.effect`, `.effect_failed`,
   `content.moves.pack_scope`, `content.finisher.hook.run_match_std.<backend>`.
 - **Tests.** Offline: `test_content_check.py` `Moves` (the schema, the learner rule with and without a disc, effect
-  file lists, pack moves in `moves` and refused as finisher or starter, `test_move_pick`), `EfeLists`, the record's
+  file lists, pack moves in `moves` and refused as finisher or starter, `test_own_slot_past_the_model_is_dropped`,
+  `test_move_pick`), `EfeLists`, the record's
   `test_moves_equipped_round_trip` and `test_worst_full_card_round_trips`. In the game, `tools/verify_moves.py`:
   `equip`, `evolve_clears`; `fight_stock`, `fight_pack`, `same_species`, `full_row`, `full_kit`, `exits`, `cup`,
   `savestate_nopack`, `bad_effect`; `save_equipped`, `stock_load`, `pack_only`, `missing_pack`, `save_slot1`,

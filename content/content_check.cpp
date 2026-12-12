@@ -285,9 +285,12 @@ static bool stock_catalog(const char* disc, const char* argv0, StockCatalog* out
 
 /* With a disc: each Digimon whose merged move list (moves, then the finisher) is longer than its model has animations
  * for (content_mmd_move_slots), as the game drops those moves when it writes the row (docs/CONTENT.md, "Moves and a
- * borrowed model"; dw_content.cpp plan_entry). */
-static void check_move_slots(const std::string& bin, const StockCatalog& st, const ContentRegistry& reg) {
-    if (bin.empty() || st.model_extents.size() != st.models.size()) return;
+ * borrowed model"; dw_content.cpp plan_entry), and each pack move among them, which then has no slot of its own.
+ * Returns the entries of its `moves` each such Digimon keeps, for the learner rule's first clause. */
+static std::map<std::string, int> check_move_slots(const std::string& bin, const StockCatalog& st,
+                                                   const ContentRegistry& reg) {
+    std::map<std::string, int> keep;
+    if (bin.empty() || st.model_extents.size() != st.models.size()) return keep;
     for (const auto& [key, e] : reg.entries) {
         if (std::string(e.type->type) != "digimon") continue;
         const ContentFields f = content_fields(e);
@@ -331,10 +334,21 @@ static void check_move_slots(const std::string& bin, const StockCatalog& st, con
             std::printf("warning: %s: moves: the move count of its model cannot be read; no moves are dropped\n",
                         key.c_str());
         if (slots < 0 || n + fin <= (size_t)slots) continue;
+        const int kept = std::max(0, slots - (int)fin);
+        keep[key] = kept;
+        std::string pack_moves;  /* the pack moves past the kept slots, by key */
+        for (size_t i = kept; moves && i < moves->as_array().size(); ++i) {
+            const ContentValue& m = moves->as_array()[i];
+            if (m.is_string() && m.as_string().str.compare(0, 6, "stock:"))
+                pack_moves += (pack_moves.empty() ? "" : ", ") + m.as_string().str;
+        }
         std::printf("warning: %s: moves: its model has animations for %d moves, but it lists %zu%s; the game drops the "
-                    "moves past %d%s\n", key.c_str(), slots, n, fin ? " and the finisher" : "",
-                    std::max(0, slots - (int)fin), fin && slots ? " and keeps the finisher last" : "");
+                    "moves past %d%s%s\n", key.c_str(), slots, n, fin ? " and the finisher" : "", kept,
+                    fin && slots ? " and keeps the finisher last" : "",
+                    pack_moves.empty() ? "" : ("; dropped pack moves (no slot of their own): " +
+                                               pack_moves).c_str());
     }
+    return keep;
 }
 
 static void key_table(const char* type, const std::vector<std::string>& names) {
@@ -926,7 +940,7 @@ int main(int argc, char** argv) {
         for (const ContentProblem& p : report.problems) std::printf("%s\n", content_problem_text(p).c_str());
         for (const ContentProblem& p : report.conflicts) std::printf("%s\n", content_problem_text(p).c_str());
         for (const ContentProblem& p : report.warnings) std::printf("warning: %s\n", content_problem_text(p).c_str());
-        check_move_slots(bin, stock, reg);
+        const std::map<std::string, int> keep = check_move_slots(bin, stock, reg);
         /* Each [finisher] as the game resolves it (content_finisher_resolve), with the mod report. */
         for (const auto& [key, e] : reg.entries) {
             ContentFinisher fin;
@@ -995,7 +1009,8 @@ int main(int argc, char** argv) {
                 continue;
             }
             std::string who;
-            for (const std::string& k : content_move_learners(reg, stock, mv)) who += (who.empty() ? "" : ", ") + k;
+            for (const std::string& k : content_move_learners(reg, stock, mv, &keep))
+                who += (who.empty() ? "" : ", ") + k;
             if (who.empty()) std::printf("warning: %s: no Digimon can learn it\n", key.c_str());
             else std::fprintf(stderr, "learners: %s: %s\n", key.c_str(), who.c_str());
         }

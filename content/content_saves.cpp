@@ -3,6 +3,7 @@
 #include "content_flags.h"
 #include "content_items.h"
 #include "content_maps.h"
+#include "content_move_lend.h"
 #include "content_moves.h"
 #include "content_record.h"
 #include "content_slots.h"
@@ -1112,7 +1113,7 @@ void content_load_restore(uint32_t p) {
         for (uint32_t i = 0; i < 16; ++i) row[i] = ptype < CONTENT_N_ROWS ? dd_byte(ptype, 35 + i) : 0xFF;
         const ContentEntry* pe = slot_value(ptype) ? content_slot_entry((uint8_t)ptype) : nullptr;
         if (!content_move_learnable(*g_reg, g_reg->stock, *mv, (int)ptype, row, INT_MIN,
-                                    pe ? pe->key.c_str() : nullptr)) {
+                                    pe ? pe->key.c_str() : nullptr, content_moves_kept((int)ptype))) {
             ++equips_dropped;
             say("WARNING: equipped move " + key + " (slot " + std::to_string(slot) + ") is dropped: partner " +
                 std::to_string(ptype) + " cannot learn it; it stays learned");

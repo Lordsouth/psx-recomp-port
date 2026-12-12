@@ -25,8 +25,8 @@ std::string text_of(const ContentValue& v) { return v.is_string() ? "'" + v.as_s
 /* What the rule reads of one Digimon. */
 struct View {
     std::string key;
-    std::vector<int> stock;     /* the stock moves of its list: every entry that is a stock id */
-    std::set<std::string> own;  /* the pack moves its own `moves` names */
+    std::vector<int> stock;     /* the stock moves of its list (the slots the row kept): every entry that is a stock id */
+    std::set<std::string> own;  /* the pack moves its own `moves` names in the slots the row kept */
     int type = -1;              /* the effect type it fights with, -1 none */
 };
 
@@ -36,15 +36,19 @@ int stock_digimon(const StockCatalog& st, const std::string& key) {
     return it == st.digimon.end() ? -1 : (int)(it - st.digimon.begin());
 }
 
-View view_of(const ContentRegistry& reg, const StockCatalog& st, const std::string& key) {
+/* keep: the `moves` entries its row kept (dw_content.cpp plan_entry drops those past its model's animations); a pack
+ * move past it has no slot of its own. */
+View view_of(const ContentRegistry& reg, const StockCatalog& st, const std::string& key, int keep = 16) {
     View v;
     v.key = key;
     const ContentEntry* e = key.empty() ? nullptr : content_find(&reg, key.c_str());
     const ContentFields f = e ? content_fields(*e) : ContentFields{};
     const int d = stock_digimon(st, key);
     if (const ContentValue* moves = content_field(f, "moves")) {
+        int i = 0;
         for (const ContentValue& m : moves->as_array()) {
             const int id = id_of(m, st.moves, MOVE);
+            if (i++ >= keep) break;  /* dropped from the row */
             if (id >= 0) v.stock.push_back(id);
             else if (m.is_string() && m.as_string().str.compare(0, 6, "stock:")) v.own.insert(m.as_string().str);
         }
@@ -148,24 +152,26 @@ int content_move_resolve(const ContentFields& f, const StockCatalog& st, Content
 }
 
 bool content_move_learnable(const ContentRegistry& reg, const StockCatalog& st, const ContentMove& mv, int species,
-                            const uint8_t live_row[16], int effect_type, const char* digimon_key) {
+                            const uint8_t live_row[16], int effect_type, const char* digimon_key, int keep) {
     const std::string key = digimon_key ? digimon_key
                             : species >= 0 && (size_t)species < st.digimon.size() ? DIGI + st.digimon[species] : "";
-    const View v = view_of(reg, st, key);
+    const View v = view_of(reg, st, key, keep);
     std::vector<int> list;
     for (int i = 0; i < 16; ++i)
         if (live_row[i] != 0xFF) list.push_back(live_row[i]);
     return rule(st, mv, file_types(reg, mv), v, list, effect_type != INT_MIN ? effect_type : v.type);
 }
 
-std::vector<std::string> content_move_learners(const ContentRegistry& reg, const StockCatalog& st, const ContentMove& mv) {
+std::vector<std::string> content_move_learners(const ContentRegistry& reg, const StockCatalog& st, const ContentMove& mv,
+                                               const std::map<std::string, int>* keep) {
     std::vector<std::string> keys, out;
     for (const std::string& n : st.digimon) keys.push_back(DIGI + n);
     for (const auto& [key, e] : reg.entries)
         if (e.pack != "stock" && std::string(e.type->type) == "digimon") keys.push_back(key);
     const std::vector<int16_t> lists = file_types(reg, mv);
     for (const std::string& key : keys) {
-        const View v = view_of(reg, st, key);
+        const auto k = keep ? keep->find(key) : std::map<std::string, int>::const_iterator{};
+        const View v = view_of(reg, st, key, keep && k != keep->end() ? k->second : 16);
         if (rule(st, mv, lists, v, v.stock, v.type)) out.push_back(key);
     }
     return out;

@@ -57,6 +57,7 @@
 #include "dw_moves.h"
 
 #include "content/content_finisher.h"
+#include "content/content_move_lend.h"
 #include "content/content_moves.h"
 #include "content/content_registry.h"
 #include "content/content_slots.h"
@@ -284,7 +285,8 @@ bool can_learn(Guest& g, const List& l, int index) {
     const auto it = cache.find(k);
     if (it != cache.end()) return it->second;
     const ContentEntry* e = t >= CONTENT_N_STOCK && t < CONTENT_N_ROWS ? content_slot_entry((uint8_t)t) : nullptr;
-    return cache[k] = content_move_learnable(*reg, reg->stock, *mv, (int)t, row, type, e ? e->key.c_str() : nullptr);
+    return cache[k] = content_move_learnable(*reg, reg->stock, *mv, (int)t, row, type, e ? e->key.c_str() : nullptr,
+                                             content_moves_kept((int)t));
 }
 
 /* A name as drawString takes it, written at the call's scratch past its RECTs; its address. */

@@ -5448,6 +5448,25 @@ class Moves(unittest.TestCase):
         self.assertEqual((code, out), (0, []), err)
         self.assertIn("x:digimon/a", [l for l in err.splitlines() if l.startswith("learners: ")][0].split(", "))
 
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_own_slot_past_the_model_is_dropped(self):
+        """AGUM.MMD holds 8 moves, the finisher kept last: a pack move at moves[7] is dropped with the moves past 7,
+        named, and has no slot of its own, so the first clause does not hold (its animation, Spit Fire, is not in the
+        list, so the second does not either). At moves[6] it is kept and learnable."""
+        def learners(moves):
+            code, out, err = self.run_pack(digimons={"a": digimon(moves=moves)}, extra=("--disc", DISC))
+            self.assertEqual(code, 0, (out, err))
+            line = [l for l in err.splitlines() if l.startswith("learners: x:move/frost_spit: ")]
+            return out, line[0].split(": ", 2)[2].split(", ") if line else []
+        out, who = learners('[0, 4, 5, 3, 43, 41, "x:move/frost_spit"]')
+        self.assertEqual(out, [])
+        self.assertIn("x:digimon/a", who)
+        out, who = learners('[0, 4, 5, 3, 43, 41, 1, "x:move/frost_spit"]')
+        self.assertEqual(out, ["warning: x:digimon/a: moves: its model has animations for 8 moves, but it lists 8 and "
+                               "the finisher; the game drops the moves past 7 and keeps the finisher last; dropped "
+                               "pack moves (no slot of their own): x:move/frost_spit"])
+        self.assertNotIn("x:digimon/a", who)
+
     def run_digimon(self, text, effect=False):
         """Pack x with move frost_spit and Digimon a (text), a finisher.efe beside it when effect."""
         with tempfile.TemporaryDirectory() as tmp:

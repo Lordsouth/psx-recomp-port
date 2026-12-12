@@ -8,8 +8,8 @@
  *   1. every fighter's equipped animation naming an empty slot of its row is cleared (the evolution guard: evl.c can
  *      leave moves[0] at the first 0xFF slot, the one the lend fills);
  *   2. L = content_move_pick over the fighters' equipped techniques; slot k = the move's own slot when the species'
- *      `moves` names it by key, else the row's lowest 0xFF slot, else the last slot no fighter of the species has
- *      equipped (borrowed, its byte kept in the record);
+ *      `moves` names it by key in a slot its row kept (content_moves_kept), else the row's lowest 0xFF slot, else the
+ *      last slot no fighter of the species has equipped (borrowed, its byte kept in the record);
  *   3. MOVE_DATA[L] = its row, MOVE_NAMES[L] = its MOVE_LEND_NAMES row, the arena row's slot k = L;
  *   4. a move found by the learner rule's second branch plays its `animation` move's animation: the fighter's animPtr
  *      table is copied into a MOVE_ALIAS row (one per species, entries 0..0x3D, offsets rebased, zero kept) with entry
@@ -47,6 +47,11 @@ inline int content_move_pick(const bool equipped[0x3A], int n, uint8_t out[16]) 
 /* types, entities: the fight's fighters (count, fighter order; a type -1 or entity 0 is no fighter). Restores first.
  * count 0 only restores (versus). */
 void content_move_lend(const int* types, const uint32_t* entities, int count);
+/* How many entries of species t's own `moves` its arena row kept: plan_entry drops those past its model's animations
+ * (content_lender_move_slots, the finisher kept last), so a pack move past them has no slot of its own and the learner
+ * rule's first clause does not hold for it. 16 when nothing was dropped or t has no `moves` of its own. Read again at
+ * each call (a restored state may bind other entries). Emulation thread. */
+int content_moves_kept(int t);
 /* Every record put back, then cleared. Idempotent; writes nothing when no record is live. */
 void content_move_restore(void);
 /* For 0x100 + L of a live record: the move's effect written at buf. False (nothing written) for any other id. */

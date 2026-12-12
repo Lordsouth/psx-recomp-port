@@ -799,17 +799,21 @@ map scripts come with Phase B. Until then a debug build teaches one with `conten
 | `learners` | no | Digimon keys | Narrows who can learn it to these Digimon, of those the rule allows. Default: everyone the rule allows. |
 
 **Who can learn it.** A Digimon (stock or pack) can learn and equip a move when either its own `moves` list names the
-move by key (a pack Digimon with its own model plays its own slot's animation for it), or its move list holds the
+move by key in a slot its model has animations for (it plays its own slot's animation for it), or its move list holds the
 move's `animation` move and the effect type it fights with is on one of the species lists of the move's effect
 (`getOriginalType`'s answer: `effect_type`, else the model lender's; a stock Digimon's own). A move that plays like Spit
 Fire with Winter Blast's effect, for instance, is learnable by exactly the Spit Fire holders that Winter Blast's effect
 reaches (Agumon among them). `content_check check` with your disc lists each move's learners, and warns "no Digimon can
 learn it" when there are none; without a disc it says they are unknown. An effect file's own species lists count as
 the effect's (`content_check` reads them as it reads the disc's). The game asks the same rule of the partner as it is
-now (its live move list), on the Tech screen, in a fight and at a load.
+now (its live move list) on the Tech screen and at a load. A fight does not ask it again: an equip lasts only while the
+partner stays the species it was equipped on, and the lend checks only that the move has its own slot, or that its
+`animation` move is in the partner's live move list (In a fight, below).
 
 **In a Digimon's `moves`.** A Digimon can list a pack move by key. Its slot holds nothing (0xFF) outside fights, and
-still counts against its model's animations (see Moves and a borrowed model). A pack move cannot be a `finisher` or a
+still counts against its model's animations (see Moves and a borrowed model). One listed past them is dropped with the
+other moves there (`content_check --disc` names it), so it has no slot of its own: the Digimon can learn it only by the
+rule's second branch, and then plays its `animation` move's animation for it. A pack move cannot be a `finisher` or a
 starter's move. Pack moves cannot be overridden yet (`[override."<key>"]` of a move is refused, stock moves included).
 
 **The Tech screen.**
