@@ -147,6 +147,16 @@ packs/dw.test, Agumon with frost_spit equipped in slot 1 (stock moves in 0 and 2
 
     py -3.12 tools/verify_moves.py --mode save_equipped --build <abs build-debug> --seed <cards> --port 11200
     (stock_load 11210, pack_only 11220, missing_pack 11230, save_slot1 11240, pack_dropped 11250)
+
+dw.moves, the port's own moves (Part 9 Phase C Task 2; tools/gen_moves.py), turned on by mods/state.toml
+(`PKG("dw.moves", "moves")`, no map feature), no packs installed:
+- `dwmoves_cast`: all 12 moves, a launch per partner (CAST_GROUPS, each checked against content_check's learners
+  lines): taught, equipped, cast in a field fight with damage events on the foe, the fight won, all at rest.
+- `dwmoves_off`: ember_volley in slot 1 beside two stock moves, saved; dw.moves off, Continue plays and saves again
+  with the record's lines kept; dw.moves on, it is learned and equipped again.
+
+    py -3.12 tools/verify_moves.py --mode dwmoves_cast --build <abs build-debug> --seed <cards> --port 11500
+    (dwmoves_off 11520; each mode moves to the next port per relaunch)
 """
 import argparse
 import os
@@ -1123,9 +1133,9 @@ def equip_pack(r, equip, fin_anim=None):
     return idx
 
 
-def battle_with(r, equip, fin_anim=None, then=None):
-    """equip_pack, then() if given, the partner's HP and MP full, then verify_content.Run.battle(). -> (started, the
-    at-rest snapshot, {slot: index}, counters before)."""
+def battle_with(r, equip, fin_anim=None, then=None, start=None):
+    """equip_pack, then() if given, the partner's HP and MP full, then start() (default verify_content.Run.battle).
+    -> (started, the at-rest snapshot, {slot: index}, counters before)."""
     g = r.g
     idx = equip_pack(r, equip, fin_anim)
     if then:
@@ -1134,7 +1144,7 @@ def battle_with(r, equip, fin_anim=None, then=None):
     g.d.write_bytes(struct.pack("<4h", 400, 400, 400, 500), 0x801557E0)
     g.d.write_bytes(struct.pack("<4h", 9999, 9999, 9999, 9999), 0x801557F0)
     rest, c0 = snapshot(g), r.counters()
-    ok = r.check(r.battle(), "a battle starts (partner %d)" % g.partner_type)
+    ok = r.check((start or r.battle)(), "a battle starts (partner %d)" % g.partner_type)
     return ok, rest, idx, c0
 
 
@@ -2125,11 +2135,11 @@ def talk_fight(r, at):
                    "the talk at %s starts a battle (game state %d)" % (at, f.gstate()))
 
 
-def duel(r, foe, partner_anims, foe_anims, timeout=300):
+def duel(r, foe, partner_anims, foe_anims, timeout=300, tick=None):
     """Until each animation has played with a damage event: the partner's partner_anims and entity foe's foe_anims,
     counted at each start; a damage event is the other side's HP falling below what the tool last wrote, credited to
-    the attacker's last listed animation. Both sides' HP are held up meanwhile. -> ({side: {anim: casts}},
-    {side: {anim: damage events}}), side "partner" or "foe"."""
+    the attacker's last listed animation. Both sides' HP are held up meanwhile; tick() runs each poll. -> ({side: {anim:
+    casts}}, {side: {anim: damage events}}), side "partner" or "foe"."""
     from field_drive import BATTLE
     g, f = r.g, r.f
     h16 = lambda at: struct.unpack("<h", g.d.read(at, 2))[0]
@@ -2151,6 +2161,8 @@ def duel(r, foe, partner_anims, foe_anims, timeout=300):
             if s not in written or hp < written[s]:
                 g.d.write_bytes(struct.pack("<h", 9000), victim)
                 written[s] = 9000
+        if tick:
+            tick()
         if all(seen[s].get(x) and hits[s].get(x) for s, (_a, anims, _v) in sides.items() for x in anims):
             break
         time.sleep(0.02)
@@ -2788,15 +2800,180 @@ def learn_savestate_pose(a):
     return pack_finish(r, "moves learn_savestate_pose")
 
 
+# ---- dw.moves, the port's own moves (Part 9 Phase C Task 2) ---------------------------------------------------------
+MOVES_PACK = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.moves", "1.0.0", "moves-pack")
+# Each dw.moves move by the partner that casts it: a Rookie where its raisable learners hold one (Agumon, Betamon,
+# Patamon, Kunemon), else a learner for as many as it can (Kabuterimon, Garurumon, Andromon). Checked against
+# content_check's learners lines at run time.
+CAST_GROUPS = ((3, ("ember_volley",)), (4, ("frost_burst",)), (31, ("rapid_jab", "gale_spiral")),
+               (32, ("static_tempest", "thorn_barrage")), (19, ("sunflare_lance", "bramble_snare")),
+               (22, ("glacier_lance",)), (40, ("meteor_fist", "arc_cannon", "pulse_driver")))
+LEVEL, ROOKIE = 29, 3          # DigimonPara.level (include/dw/params.h): 3 a Rookie
+CAST_AT = PARTNER + 0x50       # stats.current.unk1: tech + 0x100 at each of its casts (battle_main.c:2564)
+
+
+def dwmoves_learners(build):
+    """content_check's learners lines for dw.moves over the disc -> {move name: {stock Digimon id}}."""
+    import subprocess
+    digimon = stock_names(build)[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        out = subprocess.run([os.path.join(build, "content_check.exe"), "check", tmp, "--pack", MOVES_PACK, "--disc",
+                              os.path.join(ROOT, "disc", "Digimon World (USA).bin")], capture_output=True, text=True)
+    return {k: {digimon.index(w.split("/")[1]) for w in who.split(", ")}
+            for k, who in re.findall(r"(?m)^learners: dw\.moves:move/(\w+): (.*)$", out.stdout + out.stderr)}
+
+
+def field_fight(r, timeout=150):
+    """Run.battle's walk into a wild Digimon of the battle room, waiting out startBattle's transient state 1 as
+    talk_fight does: the load or setup (3 or 2), then the fight's 1."""
+    from field_drive import BATTLE, PARTNER_MAX_HP
+    from verify_content import BATTLE_ROOM
+    from verify_roster_training import fresh
+    g, f = r.g, r.f
+    g.warp(BATTLE_ROOM)
+    fresh(g)
+    g.d.write_bytes(struct.pack("<hh", 9999, 9999), PARTNER_MAX_HP + 4)
+    end = time.time() + timeout
+    while time.time() < end and f.gstate() not in BATTLE:
+        npcs = [n for n in map(f.npc, range(8)) if n and n["on_map"] and n["pos"]]
+        if npcs:
+            e = npcs[0]["pos"]
+            f.go((e[0], e[2]), lambda: f.gstate() in BATTLE, limit=20)
+        else:
+            time.sleep(0.5)
+    return (f.gstate() in BATTLE and f.wait_for(lambda: f.gstate() in (2, 3), 90)
+            and f.wait_for(lambda: f.gstate() == 1, 90))
+
+
+def dwmoves_cast(a):
+    """`dwmoves_cast` (dw.moves on by mods/state.toml, no packs): for each CAST_GROUPS partner, a launch of its own: the
+    partner a raisable learner of its moves (a Rookie where one learns it), each move taught and equipped, a field
+    fight. Each move is lent; the partner casts its L (its cast record, stats.current.unk1, reads 0x100 + L) with at
+    least one damage event on the foe; the fight is won, control returns, and everything is at rest with no lend
+    failed. usedMoves is printed: the game records only foes' casts there (battle_main.c:2545-2561)."""
+    import gen_moves
+    from finisher_verify_common import COMBAT_DATA_PTR
+    from verify_content import PKG, setup
+    a.roster = False
+    assert sorted(k for _t, ks in CAST_GROUPS for k in ks) == sorted(m["key"] for m in gen_moves.MOVES)
+    learners = dwmoves_learners(a.build)
+    level = lambda t: the_disc().ex(0x8012CEB4 + t * DD_STRIDE + LEVEL, 1)[0]
+    r = None
+    for t, keys in CAST_GROUPS:
+        name = "dwmoves_cast_%d" % t
+        r = relaunch(r, a, name, PKG("dw.moves", "moves")) if r else MovesRun(a, name, PKG("dw.moves", "moves"))
+        g = r.g
+        try:
+            for k in keys:
+                who = {x for x in learners.get(k, ()) if 1 <= x <= 65}
+                rookies = {x for x in who if level(x) == ROOKIE}
+                r.check(t in (rookies or who), "%s: partner %d is a raisable learner%s (%s)"
+                        % (k, t, ", a Rookie" if rookies else " (no Rookie learns it)", sorted(rookies or who)))
+            need(r, r.wait_filled(), "dw.content filled the arena")
+            r.f.enter()
+            setup(g, t)
+            ok, rest, idx, c0 = battle_with(r, {s: gen_moves.move_key(k) for s, k in enumerate(keys)},
+                                            start=lambda: field_fight(r))
+            need(r, ok, "partner %d is in a field fight" % t)
+            recs = {rec[6]: rec for rec in records(g)}
+            lent = {}
+            for s, k in enumerate(keys):
+                rec = recs.get(s)
+                if r.check(rec is not None and rec[4] == idx.get(s) and rec[1] == t and rec[5] == 0,
+                           "%s: lent to partner %d from slot %d (%s)" % (k, t, s, rec)):
+                    lent[k] = rec[0], 0x2E + rec[2]
+            fs = foes(g)
+            need(r, bool(fs and lent), "a foe and a lent move (%s, %s)" % (fs, lent))
+            casts = set()
+            seen, hits = duel(r, fs[0][0], [x for _L, x in lent.values()], [],
+                              tick=lambda: casts.add(r.i16(CAST_AT)))
+            used = g.d.read(u32(g.d.read(COMBAT_DATA_PTR, 4)) + USED_MOVES, 12).split(b"\xff")[0]
+            print("MEASURE partner %d: cast records %s, usedMoves %s" % (t, sorted(hex(c) for c in casts), used.hex()),
+                  flush=True)
+            for k, (Lid, anim) in lent.items():
+                n = hits["partner"].get(anim, 0)
+                print("MEASURE %s: partner %d, hits %d (L %#x, animation %#x, %d casts)"
+                      % (k, t, n, Lid, anim, seen["partner"].get(anim, 0)), flush=True)
+                r.check(0x100 + Lid in casts and n >= 1, "%s: partner %d cast its L %#x with %d damage events on the "
+                        "foe" % (k, t, Lid, n))
+            win_out(r, "%s won" % name)
+            at_rest(r, "%s after the fight" % name, rest, idx)
+        except Exception as ex:
+            r.check(False, "%s: exception: %r" % (name, ex))
+    return r.finish("moves dwmoves_cast")
+
+
+def dwmoves_off(a):
+    """`dwmoves_off` (Review Focus 1): with dw.moves on (mods/state.toml), Agumon with stock 0x2F and 0x30 in slots 0
+    and 2 and ember_volley in slot 1, Save Anywhere: the card's slot 1 is 0xFF (no Ruling M9 fill: a stock move beside
+    it), the record has the moves_equipped and moves_learned lines. Relaunched with dw.moves inactive: it is not loaded,
+    Continue plays (slot 1 0xFF, a field fight won with slots 0 and 2), saved again the entry keeps both lines.
+    Relaunched with it on: ember_volley is learned again and equipped in slot 1."""
+    import gen_moves
+    from verify_content import PKG, land_moves, save_anywhere as save, setup
+    a.roster = False
+    key, on = gen_moves.move_key("ember_volley"), SAVE_ANYWHERE + PKG("dw.moves", "moves")
+    want = ["1 dw.moves ember_volley"]
+    r = MovesRun(a, "dwmoves_off", on)
+    try:
+        need(r, r.wait_filled(), "dw.content filled the arena")
+        r.f.enter()
+        if r.g.partner_type != AGUMON_T:
+            setup(r.g, AGUMON_T)
+        i = equip_pack(r, {0: 0x2F, 1: key, 2: 0x30}).get(1)
+        need(r, i, "ember_volley taught and equipped in slot 1")
+        s0, _rec = save(r)
+        e = newest_entry(r.cards)
+        need(r, s0[P_MOVES:P_MOVES + 3] == bytes([0x2F, 0xFF, 0x30]) and lines(e) == want and key in learned_keys(e),
+             "saved with dw.moves: the card's slots %s (2f ff 30), moves_equipped %s, moves_learned %s"
+             % (s0[P_MOVES:P_MOVES + 3].hex(), lines(e), e.get("moves_learned")))
+        r = relaunch(r, a, "dwmoves_off_none", SAVE_ANYWHERE)
+        need(r, r.wait_filled(), "the relaunch with dw.moves off filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, "pack dw.moves" not in r.report(), "dw.moves is not loaded")
+        full_hp(g)
+        need(r, g.partner_type == AGUMON_T and not r.counters().get("content.save.refused") and
+             g.d.read(BASE_MOVES, 3) == bytes([0x2F, 0xFF, 0x30]) and equipped(r) == [0, 0, 0],
+             "Continue is not refused: Agumon, slot 1 reads 0xFF (%d, %s, %s)"
+             % (g.partner_type, g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
+        need(r, field_fight(r), "a field fight starts with dw.moves off")
+        seen, hits = land_moves(r, AGUMON_T, [0x2F, 0x30], equip=False, timeout=240)
+        print("MEASURE dw.moves off: casts %s, damage events %s" % (seen, hits), flush=True)
+        r.check(all(seen.get(x) and hits.get(x) for x in (0x2F, 0x30)),
+                "dw.moves off: slots 0 and 2 cast with damage events (%s, %s)" % (seen, hits))
+        if not win_out(r, "won with dw.moves off"):
+            r.shot("off_fight_end")
+            raise RuntimeError("the fight never ended (partner %d)" % g.partner_type)
+        s1, _rec = save(r)
+        e = newest_entry(r.cards)
+        need(r, e.get("checksum") == struct.unpack_from("<I", s1, 0x4FC)[0] and lines(e) == want and
+             key in learned_keys(e) and s1[P_MOVES:P_MOVES + 3] == bytes([0x2F, 0xFF, 0x30]),
+             "saved again with dw.moves off: slot 1 0xFF (%s), the entry keeps moves_equipped %s and moves_learned %s"
+             % (s1[P_MOVES:P_MOVES + 3].hex(), lines(e), e.get("moves_learned")))
+        r = relaunch(r, a, "dwmoves_off_back", on)
+        need(r, r.wait_filled(), "the relaunch with dw.moves back filled the arena")
+        r.f.enter()
+        g = r.g
+        need(r, extra_bit(g, i) == 1 and g.d.read(BASE_MOVES, 3) == bytes([0x2F, 0xFF, 0x30]) and
+             equipped(r) == [0, i, 0], "dw.moves back: ember_volley (%d) learned again (%d) and equipped in slot 1 "
+             "(%s, %s)" % (i, extra_bit(g, i), g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
+    except Exception as ex:
+        r.check(False, "exception: %r" % (ex,))
+    return r.finish("moves dwmoves_off")
+
+
 SAVE_MODES = {"save_equipped": save_equipped, "stock_load": stock_load, "pack_only": pack_only,
-              "missing_pack": missing_pack, "save_slot1": save_slot1, "pack_dropped": pack_dropped}
+              "missing_pack": missing_pack, "save_slot1": save_slot1, "pack_dropped": pack_dropped,
+              "dwmoves_off": dwmoves_off}
 
 FIGHT_MODES = {"fight_stock": fight_stock, "fight_pack": fight_pack, "same_species": same_species,
                "full_row": full_row, "full_kit": full_kit, "exits": exits, "cup": cup,
                "savestate_nopack": savestate_nopack, "bad_effect": bad_effect, "past_kept": past_kept,
                "enemy_casts": enemy_casts, "enemy_same_species": enemy_same_species, "learn_battle": learn_battle,
                "learn_refused": learn_refused, "learn_gameplay": learn_gameplay,
-               "learn_savestate_nopack": learn_savestate_nopack, "learn_savestate_pose": learn_savestate_pose}
+               "learn_savestate_nopack": learn_savestate_nopack, "learn_savestate_pose": learn_savestate_pose,
+               "dwmoves_cast": dwmoves_cast}
 
 
 def relaunch(r, a, name, state_body):
