@@ -2118,7 +2118,10 @@ def talk_fight(r, at):
     end = time.time() + 60
     while time.time() < end and f.gstate() not in BATTLE:
         g.route("4:cross,20:none")
-    return r.check(f.gstate() in BATTLE and f.wait_for(lambda: f.gstate() == 1, 90),
+    # startBattle sets GAME_STATE 1 for a moment before the load's 3 and the setup's 2 (tamer.c:837, btl.c:391,503):
+    # the fight is on at the 1 after them (verify_roster_battles does the same)
+    return r.check(f.gstate() in BATTLE and f.wait_for(lambda: f.gstate() in (2, 3), 90)
+                   and f.wait_for(lambda: f.gstate() == 1, 90),
                    "the talk at %s starts a battle (game state %d)" % (at, f.gstate()))
 
 
@@ -2340,7 +2343,7 @@ EXTRA_AT = ARENA + L["CONTENT_OFF_LEARNED_EXTRA"]  # learned pack moves: bit i i
 BOX_TEXT, LEARNED_STR = 0x80073EA0, 0x80072FE4     # BTL_END_BOX_TEXTBUFFER, BTL_STR_LEARNED (BTL_REL)
 USED_MOVES = 0x675                                 # CombatData.player.usedMoves[12], 0xFF-ended (include/dw/combat.h)
 LIMIT_WORD, LEARN_CHANCES = 0x800ED528, 0x80125FA4  # battleMoveLearning's `addiu a0, zero, 100`; MOVE_LEARN_CHANCES
-GABUMON = 17
+GABUMON, BAKEMON = 17, 37
 UNKNOWN_INDEX = 0xFFFF                             # the never-loaded index (content_move_lend.h CONTENT_MOVE_UNKNOWN)
 
 
@@ -2546,7 +2549,9 @@ def learn_refused(a):
     """`learn_refused` (the stock odds): five fights against the foe, each with nothing learned (the stock bits 0-63 and
     the pack bits unchanged) and no learned line in the end box: learn_fire lost (MOVE_FOUGHT keeps its L until the next
     fight's start, Ruling A); learn_zero (learn = [0, 0, 0]); learn_ice (ice: none of Agumon's specials); Gabumon
-    against learn_fire (fire is its special 2, but not a learner: its list lacks Spit Fire); learn_fire already known."""
+    against learn_fire (fire is its special 2, but not a learner: its list lacks Spit Fire); learn_fire already known.
+    The loss's stock route can evolve Agumon into Bakemon (10%, GAME.md 7.15), which teaches its own move: then that one
+    bit is allowed and Agumon is set up again."""
     from verify_content import AGUMON, setup
     r, v = learn_run(a, "moves_learn_refused")
     g = r.g
@@ -2560,8 +2565,23 @@ def learn_refused(a):
             if not r.check(out is not None, "%s: the fight ran" % label):
                 return None
             after = (g.d.read(LEARNED, 8), g.d.read(EXTRA_AT, 8))
-            r.check(after == before, "%s: nothing is learned (stock %s, pack %s; before %s, %s)"
-                    % (label, after[0].hex(), after[1].hex(), before[0].hex(), before[1].hex()))
+            t = g.partner_type
+            if lose and t != AGUMON:
+                # The stock loss route, not battle learning: script 212's section 0x48 (a life lost) rolls
+                # randomLimit(100) <= 9 for a Rookie Agumon and evolves it into Bakemon (37) through routine 10, and
+                # the evolution teaches the new form its move (evl.c:1418-1449): Static Elect (12). docs/GAME.md 7.15.
+                q0, q1 = (struct.unpack("<Q", x)[0] for x in (before[0], after[0]))
+                new = [i for i in range(64) if (q1 & ~q0) >> i & 1]
+                row = d.ex(0x8012CEB4 + t * DD_STRIDE + DD_MOVES, 16)
+                print("MEASURE %s: the loss route evolved the partner into %d, new stock bits %s" % (label, t, new),
+                      flush=True)
+                r.check(t == BAKEMON and q1 & q0 == q0 and len(new) == 1 and new[0] in row and new[0] != out["L"]
+                        and after[1] == before[1],
+                        "%s: nothing is learned but the loss route's Bakemon move (partner %d, stock %s, pack %s; "
+                        "before %s, %s)" % (label, t, after[0].hex(), after[1].hex(), before[0].hex(), before[1].hex()))
+            else:
+                r.check(after == before, "%s: nothing is learned (stock %s, pack %s; before %s, %s)"
+                        % (label, after[0].hex(), after[1].hex(), before[0].hex(), before[1].hex()))
             r.check(not (out["box"] and out["text"] in out["box"]), "%s: the end box has no learned line (%r)"
                     % (label, out["box"]))
             return out
@@ -2570,6 +2590,8 @@ def learn_refused(a):
             got = g.d.read(FOUGHT_AT, 8)
             r.check(got[0] == 1 and got[4] == out["L"] and struct.unpack_from("<H", got, 6)[0] == pack_index(LEARN_FIRE),
                     "lost: MOVE_FOUGHT keeps {L, learn_fire} until the next start (%s)" % got.hex())
+        if g.partner_type != AGUMON:                        # the loss route's Bakemon roll: Agumon again
+            setup(g, AGUMON)
         refused("learn = [0, 0, 0]", LEARN_ZERO)            # its fight asserts MOVE_FOUGHT empty at the start
         dd = lambda t: d.ex(0x8012CEB4 + t * DD_STRIDE + 30, 3)
         r.check(4 not in dd(AGUMON), "ice is none of Agumon's specials (%s)" % dd(AGUMON).hex())
