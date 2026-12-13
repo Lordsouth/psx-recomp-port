@@ -5027,6 +5027,52 @@ class FactoryFolder(unittest.TestCase):
                 code, out, err = run(CHECK, "check", os.path.join(tmp, "packs"), *args)
                 self.assertEqual((code, out), (0, []), err)
 
+    # Phase C Task 3: the machines fight with dw.moves' mech moves, by map.toml `moves`, {screen: {record: moves}} (a
+    # record's finisher stays at index 3). AFAC2's guardian Giromon (record 4) keeps its built moves: no line.
+    S, P = "stock:move/", "dw.moves:move/"
+    GUARDROMON = [S + "prominence_beam", S + "megaton_punch", S + "all_range_beam", P + "arc_cannon"]
+    MAMEMON = [S + "megaton_punch", S + "buster_dive", P + "pulse_driver", S + "smiley_bomb"]
+    MECH = {"afac2": dict.fromkeys(range(4), GUARDROMON),
+            "afac3": {**dict.fromkeys(range(4), MAMEMON),
+                      4: [P + "arc_cannon", S + "giga_freeze", S + "dg_dimension", S + "genoside_attack"]},
+            "afac4": {0: [S + "megaton_punch", S + "thunder_justice", P + "arc_cannon", S + "infinity_cannon"]}}
+    # content_check_test map-moves: the served record +0x2C, moves[4] (0x2E + the species row's slot; 0xFF where the
+    # fight's lend puts the pack move) then movesPrio[4] (the built weight; a listed slot weighing 0 takes the largest)
+    MECH_SERVED = {"afac2": dict.fromkeys(range(4), "2e002f003100ff00230023001e002300"),
+                   "afac3": {**dict.fromkeys(range(4), "2e002f00ff0032002800230019002800"),
+                             4: "ff002f00300031002300280019002800"},
+                   "afac4": {0: "2e003000ff003400230023001e002300"}}
+
+    def test_machines_name_the_mech_moves(self):
+        """The fighters' `moves` lines are the plan's loadouts; with the disc the folder loads clean beside dw.moves
+        (the learner rule holds for every character) and each record is served as above."""
+        import tomllib
+        for name, want in self.MECH.items():
+            with open(os.path.join(self.PACK, "maps", name, "map.toml"), "rb") as f:
+                got = {c["record"]: c["moves"] for c in tomllib.load(f)["character"] if "moves" in c}
+            self.assertEqual(got, want, name)
+        if not os.path.isfile(DISC):
+            self.skipTest("the learner rule and the served bytes need the disc")
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = self.packs(tmp)
+            self.assertEqual(run(CHECK, "check", packs)[:2], (0, []))
+            for name, recs in self.MECH_SERVED.items():
+                code, out, err = run(CHECK_TEST, "map-moves", packs, "dw.factory:map/" + name)
+                self.assertEqual((code, out), (0, ["record %d %s" % kv for kv in sorted(recs.items())]), err)
+
+    def test_the_mp_rule_counts_pack_moves(self):
+        """gen_factory.check_cast's MP rule (MP for MIN_PICKS picks of the dearest served move) reads a pack move's
+        numbers.mp: Pulse Driver at mp 87 on Mamemon 137 (7800 MP, 30 picks: at most 86) fails, the real numbers
+        pass."""
+        if not os.path.isfile(DISC):
+            self.skipTest("check_cast reads the species rows from the disc")
+        F = self.gen()
+        from dw_tables import Disc
+        disc = Disc(DISC)
+        with self.assertRaisesRegex(AssertionError, r"Mamemon: MP 7800 is under 30 picks of 261"):
+            F.check_cast(disc, pack_mp={"pulse_driver": 87})
+        F.check_cast(disc)
+
     def test_scripts_compile_to_the_shipped_scripts(self):
         F = self.gen()
         with tempfile.TemporaryDirectory() as tmp:

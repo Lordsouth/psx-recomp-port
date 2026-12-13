@@ -252,6 +252,7 @@ class Rec(NamedTuple):
     xyz: tuple
     words: tuple                     # the map record, i16 (docs/GAME.md 3.8)
     group: int = 0                   # regulars who fight together share a group; a guardian fights alone
+    loadout: tuple = None            # its map.toml `moves` (LOADOUT), or None: it fights with the record's moves
 
 
 GUARD_TRIGGER = {241: 627, 242: 628}  # set when that floor's guardian is beaten (docs/GAME.md 4.8)
@@ -304,6 +305,20 @@ MEGADRAMON = ((9000, 12600, 870, 690, 550, 400, 4000), (0x2E, 0x2F, 0x30, 0x31),
 # Megaton Punch, Giga Freeze, DG Dimension, finisher Genoside Attack
 MACHINEDRAMON = ((9000, 20000, 700, 600, 480, 400, 9999), (0x2E, 0x30, 0x32, 0x34), (35, 35, 30, 0))
 # Megaton Punch, Thunder Justice, All Range Beam, finisher Infinity Cannon: the moves of the stock one on MGEN99
+# What the machines fight with (Phase C): each fighter's map.toml `moves` in slot order, a stock move of its species'
+# row (stock key) or one of dw.moves' two mech moves (gen_moves.FACTORY), lent for each fight. A finisher stays at index
+# 3. The record words keep the built moves: check_cast holds each stock entry to its slot, and fight_sim reads them.
+M1, M2 = gen_moves.FACTORY["M1"], gen_moves.FACTORY["M2"]
+LOADOUT = {92: ("prominence_beam", "megaton_punch", "all_range_beam", M1),      # slot 3 was empty
+           137: ("megaton_punch", "buster_dive", M2, "smiley_bomb"),           # for Metal Sprinter
+           172: (M1, "giga_freeze", "dg_dimension", "genoside_attack"),        # for Megaton Punch, not DG Dimension
+           115: ("megaton_punch", "thunder_justice", M1, "infinity_cannon")}   # for All Range Beam
+PACK_MP = {m["key"]: m["mp"] for m in gen_moves.MOVES}                         # numbers.mp of dw.moves' moves
+
+
+def move_ref(name):
+    """A LOADOUT name's key: dw.moves' for its own moves, else stock."""
+    return gen_moves.move_key(name) if name in PACK_MP else "stock:move/" + name
 
 
 def cast():
@@ -336,7 +351,7 @@ def cast():
             else:
                 role, species, at, (stats, moves, weights), flee, group = p
                 words = fighter(species, at, sid, stats, moves, weights, flee, RANGE[role])
-                out[row].append(Rec(species, slot, sid, role, (at[0], 0, at[1]), words, group))
+                out[row].append(Rec(species, slot, sid, role, (at[0], 0, at[1]), words, group, LOADOUT.get(species)))
     return out
 
 
@@ -353,12 +368,15 @@ def heap_estimate(row, disc, recs=None):
             + sum(disc.species(r.species)["bones"] * (0x88 + 0x52) for r in recs) + 0x4800)
 
 
-def check_cast(disc, cast=None, budget=HEAP_BUDGET):
+def check_cast(disc, cast=None, budget=HEAP_BUDGET, pack_mp=None):
     """Per screen: at most 8 records, 4 species, the heap estimate within `budget` (None: not judged). Workers have their walk.
     Fighters (docs/GAME.md 6): field and battle anims, moves from their own list, each on its EFE list, a finisher only
-    in slot 3, current = base HP and MP, brains over 296, MP for MIN_PICKS of their dearest move. Returns the estimates.
+    in slot 3, current = base HP and MP, brains over 296, MP for MIN_PICKS of their dearest move as served: a loadout's
+    stock entry is the record's move in that slot, and its dw.moves move counts by numbers.mp (pack_mp overrides
+    PACK_MP; the serve gives it a weight, so it counts even where the record weighs 0). Returns the estimates.
     cast: another map's {row: [Rec]} (gen_market.py), else CAST."""
     from dw_tables import is_finisher
+    mp_of, stock = dict(PACK_MP, **(pack_mp or {})), stock_names.keys("STOCK_MOVES")
     heaps = {}
     for row, recs in (CAST if cast is None else cast).items():
         assert len(recs) <= 8 and len({r.species for r in recs}) <= 4, "row %d: at most 8 records and 4 species" % row
@@ -375,11 +393,17 @@ def check_cast(disc, cast=None, budget=HEAP_BUDGET):
             assert (w["chp"], w["cmp"]) == (w["hp"], w["mp"]) and w["brain"] >= 297, "%s: current HP, MP, brains" % sp["name"]
             cost = []
             for k, anim in enumerate(r.words[22:26]):
+                served = r.loadout[k] if r.loadout else None
+                if served in mp_of:
+                    cost.append(mp_of[served] * 3)
+                    continue
                 if anim == 0xFF:
                     assert r.words[26 + k] == 0, "%s: an empty slot must weigh 0" % sp["name"]
                     continue
                 move = sp["moves"][anim - 0x2E] if 0 <= anim - 0x2E < 16 else 0xFF
                 assert move != 0xFF, "%s: anim 0x%x is not in its move list" % (sp["name"], anim)
+                assert served in (None, stock[move]), "%s: slot %d is %s, its moves say %s" % (sp["name"], k,
+                                                                                          stock[move], served)
                 assert k == 3 or not is_finisher(move), "%s: a finisher only in slot 3" % sp["name"]
                 types = disc.efe_lists(move)
                 assert types and all(disc.original_type(r.species) in t for t in types), \
@@ -781,6 +805,8 @@ def map_toml(i):
     for r in CAST[ROWS[i]]:
         out += ["# %s, record %d (talk %d)" % (r.role, r.slot, r.script_id), "[[character]]", 'name = "%s"' % char_name(r),
                 "record = %d" % r.slot, 'digimon = "stock:digimon/%s"' % digimon[r.species]]
+        if r.loadout:
+            out.append("moves = [%s]" % ", ".join('"%s"' % move_ref(m) for m in r.loadout))
         if r.role == "worker":
             out.append("autotalk = 2")
         if r.role == "guardian":

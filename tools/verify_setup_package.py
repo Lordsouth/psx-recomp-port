@@ -244,7 +244,7 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac1/screen.tfs":
         "b49fdb4268e7765849a0163ac60dd4e854d8bd4387599ef4c2d4aec3fcd4f2d2",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/map.toml":
-        "f4dd0dfa85e42f6f7729e993de66edd6d4ba2e322c4f01f28d9dac3cf984cb09",
+        "c00372631c8942e980fe4f83e85956f6984fc88ce8710868ca3e8e2179689a14",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/script.txt":
         "7d3a108574970d227abf1f0be3ee3a7103664dbb8b2d003e2761c71c482d92b0",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/screen.map":
@@ -252,7 +252,7 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac2/screen.tfs":
         "af4a81ea5adb909d601a012a7b270fa43fc7e59ab9a0e51ac14b2959ea792416",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/map.toml":
-        "ad6fb84fe7c09d77e63b825d9fd1cde2e7ca275277267f249e56cab8244117a1",
+        "0d11c41c569cfdcc30296df73ae50951806254f261a20f7bcfa091fcfbd88c32",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/script.txt":
         "7dce5fa5929e6eeb0b5d77606499493b45bac248e8e84178f0789e9c462215a1",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/screen.map":
@@ -260,7 +260,7 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac3/screen.tfs":
         "78274aea205437037fc27e7f611d98c5040abf953f4d734b4c8b0a9c6c3a2771",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/map.toml":
-        "1963e64d4514cd62bc1699c11874fedb2114da2b1255459049cbf96255d5b52e",
+        "72fa52aa5e5b781e75bec6e585159ba07bc256302071ec1036dbb1dc5a42ae80",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/script.txt":
         "2c4f1524bb0fbcc8e4181b5fa481aece9d2f5ae026de78bd709a23e12b7b0811",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/screen.map":

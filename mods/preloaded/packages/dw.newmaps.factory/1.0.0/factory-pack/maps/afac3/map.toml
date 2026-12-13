@@ -60,28 +60,33 @@ spawn = { x = 50, y = 0, z = 1750, facing = 1024 }
 name = "regular_0"
 record = 0
 digimon = "stock:digimon/mamemon_137"
+moves = ["stock:move/megaton_punch", "stock:move/buster_dive", "dw.moves:move/pulse_driver", "stock:move/smiley_bomb"]
 
 # regular, record 1 (talk 6)
 [[character]]
 name = "regular_1"
 record = 1
 digimon = "stock:digimon/mamemon_137"
+moves = ["stock:move/megaton_punch", "stock:move/buster_dive", "dw.moves:move/pulse_driver", "stock:move/smiley_bomb"]
 
 # regular, record 2 (talk 7)
 [[character]]
 name = "regular_2"
 record = 2
 digimon = "stock:digimon/mamemon_137"
+moves = ["stock:move/megaton_punch", "stock:move/buster_dive", "dw.moves:move/pulse_driver", "stock:move/smiley_bomb"]
 
 # regular, record 3 (talk 8)
 [[character]]
 name = "regular_3"
 record = 3
 digimon = "stock:digimon/mamemon_137"
+moves = ["stock:move/megaton_punch", "stock:move/buster_dive", "dw.moves:move/pulse_driver", "stock:move/smiley_bomb"]
 
 # guardian, record 4 (talk 9)
 [[character]]
 name = "guardian_4"
 record = 4
 digimon = "stock:digimon/megadramon_172"
+moves = ["dw.moves:move/arc_cannon", "stock:move/giga_freeze", "stock:move/dg_dimension", "stock:move/genoside_attack"]
 when = "not trigger 628"

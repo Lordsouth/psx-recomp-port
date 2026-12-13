@@ -46,3 +46,4 @@ spawn = { x = 50, y = 0, z = 1750, facing = 1024 }
 name = "boss_0"
 record = 0
 digimon = "stock:digimon/machinedramon"
+moves = ["stock:move/megaton_punch", "stock:move/thunder_justice", "dw.moves:move/arc_cannon", "stock:move/infinity_cannon"]

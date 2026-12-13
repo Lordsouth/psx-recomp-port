@@ -1311,6 +1311,15 @@ The details of that roll [decomp]:
 
 In the game, the box read `#C7Fire Tower#R#C1learned!#W` [run].
 
+**The Abandoned Factory teaches Arc Cannon, run.** With the factory on and the learning odds guaranteed, the first Guardromon pair on AFAC2 (records 0 and 1) fought with dw.moves' Arc Cannon in slot 3:
+- the serve wrote its list index (64) in CHAR_EQUIP records 0-3 slot 3, and both foes were lent it under one L (0, Fire Tower's row) in species slot 5, animation 0x33;
+- held to slot 3 (movesPrio 0, 0, 0, 35, slots 0-2 emptied once no stock move was queued, the partner's moves held), the foes cast it with damage events on the partner, their cast records (`Entity` +0x50) read only 0x100, and L entered `usedMoves`;
+- in one fight the other Guardromon's HP went to 0 while the partner's moves were held, so Arc Cannon's range-3 effect also hits the caster's ally [inferred];
+- won with Andromon (specials mech, battle, air), Arc Cannon was learned (LEARNED_EXTRA bit 0) and the box read `#C7Arc Cannon#R#C1learned!#W` after the drop line, the stock learned bits unchanged;
+- won with Devimon (battle, air, filth: no mech), nothing was learned and no line named it.
+
+[run 2026-12-13: `tools/verify_moves.py --mode factory_learn`, ports 11570-11571]
+
 **Injury:** if the partner is not injured and any hit landed in the fight, on either side, since `HAS_TAKEN_DAMAGE` is set for every defender, chance tiredness minus HP % (`src/main/battle_ui.c:209-221,323-331`, `src/btl/battle_main.c:2143`).
 
 **End box stall:** when a gain carries Brains to 800 or 999, the box text gains "10" or "20", the US reader returns without advancing on the character '0', and the box never reports finished, so the game hangs on the win (`src/btl/battle_hud.c:337-348,463-466,523-530`, `src/main/battle_ui.c:392-398`). Crossing 700 or 900 adds 4 to the line count for text with one row break (`src/btl/battle_hud.c:378`), so the reader runs on past the text until a stray '0' stalls it or stale row breaks make up the count: and it froze in the game at both [run]. A stock bug, with an optional fix in 12.1. The freeze symptom is reported by Vicen [Vice], and Horizon patches a soft lock from this message [Horizon].
