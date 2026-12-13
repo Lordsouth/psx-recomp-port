@@ -177,10 +177,11 @@ Hidden Glade: this project's own map and art (`tools/gen_newmap.py`, from
 `art/newmaps/glade.png`), with no game art or data in them, as are the Abandoned Factory's and the
 Black Market's map files (`afac*`, `bm*`, `tools/gen_factory.py`, `gen_market.py`), and
 `mods/preloaded/packages/dw.moves/1.0.0/moves-pack/` (`pack.toml`, 12 `moves/<name>/move.toml`, and 12
-`items/<name>_disk/` with `item.toml` and `icon.tim`), the port's own moves: stock keys, this project's own numbers and
-synthetic icons (`tools/gen_moves.py`). Those 83 files (`MOD_PAYLOADS` in `tools/verify_setup_package.py`) are the
-only non-manifest files allowed under `mods/preloaded/packages`; the third gate
-below fails on anything else there, on a changed hash, or on one missing.
+`items/<name>_disk/` with `item.toml` and `icon.tim`), the port's own moves: stock keys, power/mp/learn of this
+project's own, effect numbers copied from the stock move row (ruling P4), and synthetic icons (`tools/gen_moves.py`).
+Those 83 files (`MOD_PAYLOADS` in `tools/verify_setup_package.py`) are the only non-manifest files
+allowed under `mods/preloaded/packages`; the third gate below fails on anything else there,
+on a changed hash, or on one missing.
 
 ### Test-only debug verbs (`DW_TEST_HOOKS`)
 

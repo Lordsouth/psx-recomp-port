@@ -2989,15 +2989,17 @@ def dwmoves_load(a):
     dw.moves`, no implicit activation, the stock 58 techniques on one page); the glade on (the log's implicit
     activation, the pack with its 12 moves and 12 disks, the glade's folder, the moves list past index 63, and a disk
     given binds an item slot and lands in the bag); PKG("dw.moves", "moves") alone (the pack, no implicit activation)."""
-    import gen_moves as GM
     from verify_items import give, item_row
     packs = os.path.join(a.build, "mods", "packs")
     if os.path.isdir(packs) and os.listdir(packs):
         raise SystemExit("this mode needs an empty packs folder: %s holds %s" % (packs, os.listdir(packs)))
-    keys = [GM.move_key(m["key"]) for m in GM.MOVES] + [GM.disk_key(m["key"]) for m in GM.MOVES]
+    # literals, not read from tools/gen_moves.py, so a generator change shows here
+    names = ["ember_volley", "sunflare_lance", "rapid_jab", "meteor_fist", "static_tempest", "gale_spiral",
+             "thorn_barrage", "bramble_snare", "frost_burst", "glacier_lance", "arc_cannon", "pulse_driver"]
+    keys = ["dw.moves:move/" + k for k in names] + ["dw.moves:item/%s_disk" % k for k in names]
     # the pack moves sit from DW_MOVE_FIRST_EXTRA, index 64, on pages 2+ (dw_moves.cpp list()): 64 + 12, two pages
-    loaded = "moves count %d pages 2 " % (64 + len(GM.MOVES))
-    disk = GM.disk_key("ember_volley")
+    loaded = "moves count 76 pages 2 "
+    disk = "dw.moves:item/ember_volley_disk"
     bad = 0
     for name, state, on, implicit in (("dwmoves_off", "", False, False),
                                       ("dwmoves_glade", PKG("dw.newmaps", "glade"), True, True),
@@ -3020,6 +3022,11 @@ def dwmoves_load(a):
                     check(" 0 problem(s)" in rep and "refused" not in rep and "problem:" not in rep,
                           "no problem, no refusal")
                     check(st.startswith(loaded), "the moves list: %s(%s)" % (loaded, st))
+                # the implicit-activation line is printed at startup, before the arena fills (stdout is line-buffered)
+                log = open(r.log, encoding="utf-8", errors="replace").read()
+                check((DWMOVES_IMPLICIT in log) == implicit
+                      and ("dw.moves/moves activated implicitly" in log) == implicit,
+                      "the game log %s dw.moves' implicit activation" % ("has" if implicit else "has no"))
                 if name == "dwmoves_glade":
                     check("pack dw.glade 1.0.0" in rep and "  dw.glade:map/glade\n" in rep, "the glade's folder loads")
                     r.f.enter()
@@ -3037,12 +3044,7 @@ def dwmoves_load(a):
             check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
         except Exception as e:
             check(False, "exception: %r" % (e,))
-        code = r.finish("dwmoves_load " + name)
-        log = open(r.log, encoding="utf-8", errors="replace").read()   # read after the exit: stdout is flushed
-        ok = (DWMOVES_IMPLICIT in log) == implicit and ("dw.moves/moves activated implicitly" in log) == implicit
-        print("%s the game log %s dw.moves' implicit activation" % ("PASS" if ok else "FAIL",
-                                                                    "has" if implicit else "has no"), flush=True)
-        bad += code or not ok
+        bad += r.finish("dwmoves_load " + name)
     print("RESULT dwmoves_load: %s" % ("FAIL" if bad else "PASS"), flush=True)
     return 1 if bad else 0
 

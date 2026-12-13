@@ -94,7 +94,9 @@ class Case(unittest.TestCase):
                           ("examples/maps/example.workshop/items/cog/sub/icon.tim", self.icon()),
                           ("examples/maps/example.workshop/items/cog/icon.tim", self.icon(w=8, h=32)),
                           # dw.moves' disk icons (tools/gen_moves.py): only in its moves-pack's item folders
-                          ("mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/x_disk/icon.tim", self.icon(w=8, h=32)),
+                          ("mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/x_disk/icon.tim",
+                           self.icon(w=8, h=32)),
+                          ("mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/x_disk/other.tim", self.icon()),
                           ("mods/preloaded/packages/dw.other/1.0.0/moves-pack/items/x_disk/icon.tim", self.icon()),
                           ("mods/preloaded/packages/dw.moves/1.0.0/other-pack/items/x_disk/icon.tim", self.icon()),
                           ("mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/x/icon.tim", self.icon()),

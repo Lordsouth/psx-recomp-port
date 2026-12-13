@@ -5212,7 +5212,8 @@ class MarketFolder(unittest.TestCase):
 
 class MovesPack(unittest.TestCase):
     """dw.moves, the port's own moves (Part 9 Phase C): the folder moves-pack/ of the launcher package dw.moves, written
-    by tools/gen_moves.py, 12 moves and their Tech Disks. Never skipped: a missing folder fails."""
+    by tools/gen_moves.py, 12 moves and their Tech Disks. A missing folder fails; the disc tests skip without the disc
+    image (and test_loads_beside_dw15 without the 1.5 image)."""
     PKGS = os.path.join(ROOT, "mods", "preloaded", "packages")
     MAPS = [os.path.join(ROOT, "mods", "preloaded", "packages", p, "1.0.0", f)
             for p, f in (("dw.newmaps", "glade-pack"), ("dw.newmaps.factory", "factory-pack"),
@@ -5358,6 +5359,7 @@ class MovesPack(unittest.TestCase):
         sys.path.insert(0, os.path.join(ROOT, "tools"))
         from dw_tables import Disc
         disc = Disc(DISC)
+        self.addCleanup(disc.f.close)
         keys = "\n".join(run(CHECK, "stock-keys", "--disc", DISC)[1])
         ids = {m.group(2): int(m.group(1)) for m in re.finditer(r"\| (\d+) \| `stock:move/(\w+)` \|", keys)}
         for k, t in self.TABLE.items():
@@ -5395,10 +5397,10 @@ class MovesPack(unittest.TestCase):
         """Review Focus 5: the 1.5 edition's generated pack (convert-dw15, into a temp dir) loads beside dw.moves and
         the three map folders with no problems."""
         with tempfile.TemporaryDirectory() as tmp:
-            out = os.path.join(tmp, "packs", "dw15")
-            code, lines, err = run(CHECK, "convert-dw15", out, "--disc", DISC, "--dw15", DW15)
+            dw15_dir = os.path.join(tmp, "packs", "dw15")
+            code, lines, err = run(CHECK, "convert-dw15", dw15_dir, "--disc", DISC, "--dw15", DW15)
             self.assertEqual((code, lines), (0, ["built 42 Digimon"]), err)
-            code, out, err = self.check(self.MAPS, packs_dir=os.path.dirname(out))
+            code, out, err = self.check(self.MAPS, packs_dir=os.path.dirname(dw15_dir))
             self.assertEqual((code, out), (0, []), err)
             self.assertIn("5 pack(s), 5 loaded, 0 problem(s)", err)
 

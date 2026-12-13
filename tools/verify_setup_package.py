@@ -16,8 +16,8 @@ releases went out before a player reported it.
 
 Checks, cheap first (plus a mod-payload check: under mods/preloaded/packages only
 manifests ship, and the few allowed files, the Digimon World 1.5 BPS, the Hidden
-Glade's, the Abandoned Factory's and the Black Market's map folders,
-must match their hashes):
+Glade's, the Abandoned Factory's and the Black Market's map folders, and dw.moves'
+moves-pack (tools/gen_moves.py), must match their hashes):
 
   headers  Every quoted #include in the staged framework's C/C++ resolves to a
            file that is actually in the package. This is the check that would
@@ -210,7 +210,8 @@ def check_canaries(present):
 # Chinese glyphs (Ark Pixel, Cubic 11) require alongside them, and the new maps' folders and
 # files, this port's own maps and art (tools/gen_newmap.py, gen_factory.py and gen_market.py write
 # them and copy no byte of the game: refresh these hashes when they regenerate them), and dw.moves' folder, the port's
-# own moves and their disks' icons (tools/gen_moves.py, stock keys and our own numbers and pixels, likewise).
+# own moves and their disks' icons (tools/gen_moves.py: stock keys, power/mp/learn of our own, effect numbers
+# copied from the stock move row (ruling P4), synthetic icons; likewise).
 # Anything else there is a payload nobody reviewed for redistribution, so it
 # fails the gate.
 MOD_PAYLOADS = {
@@ -309,9 +310,10 @@ MOD_PAYLOADS = {
         "3b3f0ceec8c163c9d5c645a328a6a9e245c159b7a00164d76927f616f3f9e462",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/maps/bmbr1/screen.tfs":
         "84a10f07d6226465af3579d9c9282d8103f089da5ce5b719451b939ab1759656",
-    # the port's own moves, the pack dw.moves (tools/gen_moves.py): stock keys, our own numbers and icons
+    # the port's own moves, the pack dw.moves (tools/gen_moves.py): stock keys, power/mp/learn of our own, effect
+    # numbers copied from the stock move row (ruling P4), synthetic icons
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/pack.toml":
-        "7ba8a8087acdaebefb3b2f97a9f1206c3ef0bfecfc8b954737c4d945c55677e3",
+        "cb8356ab1ffd60bfa3a76e3f10748410e388e3b08f2ededdbb7eca4e81b11fc9",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/ember_volley/move.toml":
         "52acf32c23a8fdb5c252c12779595b57ed4817ab308d004eb661ca3d97f38454",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/ember_volley_disk/item.toml":
