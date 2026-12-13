@@ -3146,7 +3146,9 @@ def factory_fight(r, v, label):
     for p, _t in fs:
         g.d.write_bytes(b"\xff" * 3, p + ENT_MOVES)
     foe_dump(r, label + " pinned")
-    last = {p: r.i16(p + ENT_CAST) for p, _t in fs}   # each foe's cast record
+    for p, _t in fs:        # each foe's cast record reset to -1 (its value before any cast), so a repeat cast shows
+        g.d.write_bytes(b"\xff\xff", p + ENT_CAST)
+    last = dict.fromkeys((p for p, _t in fs), -1)
     casts = set()
 
     def tick():
