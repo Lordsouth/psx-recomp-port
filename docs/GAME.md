@@ -1256,7 +1256,7 @@ Read in the decomp on 2026-12-09 for Part 9 (moves from files), and one run.
   - the lend took a free slot k of the species' row, and `animPtr` pointed into the port's alias copy, whose entry 0x2E + k was the model's own entry for A;
   - the EFE model slot of 0x100 + L held E's own `EFEDAT.EFE` entry, not the effect of stock tech L;
   - the partner's cast record `stats.current.unk1` (`Entity` +0x50) read 0x100 + L, so the game cast the lent tech;
-  - the foes' equipped moves were emptied, and the foe's HP fell while that animation played.
+  - the foes' equipped moves were emptied, and the first foe's HP fell at least once after the partner's animation 0x2E + k had started. The tool holds that HP at 9000 and stops counting once the move has a cast and a fall, so the hit counts are floors.
 
   The pairs, each pose with the effect it fired:
   - Agumon: Spit Fire's with Magma Bomb (Ember Volley);
@@ -1269,10 +1269,10 @@ Read in the decomp on 2026-12-09 for Part 9 (moves from files), and one run.
 
   So a melee pose fires a wide effect (Megaton Punch's, range 1, with All Range Beam, range 3), and a wide pose a melee one (Poison Powder's, range 3, with Danger Sting, range 1).
   - A control fight, with no move equipped and the foes' moves emptied, saw the foe's HP fall 0 times in 30 s, so the falls were the moves'.
-  - With the foes armed, the control saw 10 falls in 30 s once and 0 once, in fights against two wild Rockmon (108) [run]. With the partner unarmed, the likely source is the other Rockmon's moves [inferred]. So a test that counts a partner's hits by a foe's HP must stop the other foes attacking.
-  - `content.move.lend_failed` stayed 0, and every row was at rest after each win [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_cast`, ports 7620-7626; the armed controls: ports 7580 (0 falls) and 7590 (10)].
+  - With the foes armed, an earlier, uncommitted version of the control saw the foe's HP fall 10 times in 30 s once and 0 times once, against two wild Rockmon (108). With the partner unarmed, the likely source is the other Rockmon's moves [inferred]. So a test that counts a partner's hits by a foe's HP must stop the other foes attacking.
+  - `content.move.lend_failed` stayed 0, and after each fight control came back and every row was at rest. Each setup and fight set poopLevel 9999 and cleared the poop bit: without that, the Tamer was once held in state 6 after a win (see the poop bullets in 8) [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_cast`, three passes on ports 7630-7636, 7640-7646 and 7650-7656, each with the control at 0 falls].
   - `CombatData.player.usedMoves` never holds the partner's casts: only a non-partner caster's tech is added (`src/btl/battle_main.c:2545-2561`) [code]. In these fights it never held the lent L [run, same].
-  - A save with a dw.moves move equipped Continues and fights with dw.moves off, keeps the record's lines, and gets the move back when dw.moves is on again [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_off`, ports 7560-7562 and 7600-7602].
+  - A save with a dw.moves move equipped Continues with dw.moves off, and its stock slots 0 and 2 cast with the foes' moves emptied and win the fight. It keeps the record's lines and gets the move back when dw.moves is on again [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_off`, ports 7660-7662 and 7670-7672].
 
 ### 7.12 Flee
 
@@ -1504,6 +1504,7 @@ The battle lump has no age, daily reset or year check, so three battles cost a l
 
 - poopLevel starts at `poopTimer`, stock 18, 24, 36 by stage: 3, 4 and 6 game hours (:40-172). It falls by 1 per 200 ticks. USA doubles it after a toilet or wild poop (:1737-1739, :1766-1768); sleep and the porta potty reset it once.
 - At 0: poopy, poopingTimer = (discipline+20)*12 ticks (:1671-1675), so discipline buys time to reach a toilet. These ticks need tamer state 0 (:1660).
+- Each battle's time advance takes 400 off poopingTimer when poopy, else 2 off poopLevel (`advanceBattleTime`, `src/main/tamer.c:943-946`) [code]. So a partner left at poopLevel 0 goes poopy at the next field tick, and its timer (240 ticks at discipline 0) runs out within a fight or two; wild poop then holds the Tamer in state 6 (`src/main/partner.c:593-631,971-994`) [code].
 - Toilet: collision cell 120 runs MAPHEAD 0x4E2 only when poopy (`src/main/tamer.c:688-712`), routine 0 sets state 6, and `handleToilet` gives happiness +2, discipline +2 (:1730-1743).
 - Timer at 0: state 7, a pile at the partner's tile, care mistake, happiness -10, discipline -5 (:1757-1772), tamer level -1 at 1% (`src/main/partner.c:632`), and the scold flag is armed (:1684). Toilet, wild poop and porta potty, not sleep, take weight by (rand(4) + poopSize)/4 (:1745-1755). Every pile adds 1 to virusBar unless the partner is Sukamon (:1319-1320).
 
