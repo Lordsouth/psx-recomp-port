@@ -3146,7 +3146,10 @@ def factory_fight(r, v, label):
     for p, _t in fs:
         g.d.write_bytes(b"\xff" * 3, p + ENT_MOVES)
     foe_dump(r, label + " pinned")
-    for p, _t in fs:        # each foe's cast record reset to -1 (its value before any cast), so a repeat cast shows
+    # Each foe's cast record reset to -1 (its value before any cast), so a repeat cast shows. A cast already playing
+    # (settled: its queued anim is slot 3's) wrote its record before the reset, so the duel's casts of slot 3 may
+    # show no record; the records only prove no other move was cast after the pin.
+    for p, _t in fs:
         g.d.write_bytes(b"\xff\xff", p + ENT_CAST)
     last = dict.fromkeys((p for p, _t in fs), -1)
     casts = set()
@@ -3162,7 +3165,7 @@ def factory_fight(r, v, label):
     foe_dump(r, "%s after %.0f s" % (label, time.time() - t0))
     g.d.write_bytes(own, PARTNER + ENT_MOVES)
     used = g.d.read(u32(g.d.read(COMBAT_DATA_PTR, 4)) + USED_MOVES, 12).split(b"\xff")[0]
-    r.check(seen["foe"].get(0x2E + k) and hits["foe"].get(0x2E + k) and Lid in used and casts == {0x100 + Lid},
+    r.check(seen["foe"].get(0x2E + k) and hits["foe"].get(0x2E + k) and Lid in used and casts <= {0x100 + Lid},
             "%s: the foes cast it with damage events on the partner, and nothing else: L %#x in usedMoves, cast "
             "records since %s (casts %s, hits %s, used %s)" % (label, Lid, sorted(hex(c) for c in casts), seen["foe"],
                                                               hits["foe"], used.hex()))
