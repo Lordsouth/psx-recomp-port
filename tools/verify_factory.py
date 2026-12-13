@@ -17,7 +17,8 @@ bind`). Every mode reads a screen's row from `content map rows` when it needs it
     saves  fresh sandbox card, Save Anywhere on: walk in and save on AFAC1, save on AFAC2..AFAC4, then walk out to the
            host and save there. Every card names the host, the stock exit and the gate's return spawn, and no card
            names a pool row. The card saved inside is kept as factory-inside. Last, a save on AFAC2 off its spawn and
-           a relaunch: CONTINUE with the factory on puts the tamer back on AFAC2 where he stood.
+           a relaunch: CONTINUE with the factory on puts the tamer back on AFAC2 where he stood, with dw.factory
+           boss_disk (set before that save) still set.
     off    the factory OFF, on the stock game: Continue from factory-inside loads the host (no pool row holds a
            factory screen) and the player walks.
     old_card  a card saved inside the factory by the old DLL package (made from the seed by its rule, dw_newmaps.c
@@ -287,13 +288,19 @@ def _run(a):
 
     def resume_inside():
         """A card saved inside (AFAC2: no entrance there) off its spawn, then CONTINUE with the factory on: the content
-        record beside the card puts the tamer back on AFAC2 where he stood (CHANGELOG; docs/GAME.md 9.5)."""
+        record beside the card puts the tamer back on AFAC2 where he stood (CHANGELOG; docs/GAME.md 9.5), and keeps
+        dw.factory boss_disk, set before the save (the haul's catch-up flag, Phase C)."""
         nonlocal g, f, screen, pos, near, go, wait_for
         g.warp(row(1), 0)
         settled_on(bound(1))
         t = screens[1]["walk"][0]
         go(tuple(t), lambda: near(*t), limit=60, vec=vec)
         at = pos(TAMER)
+        def disk_flag():
+            return named(g, "mod_cmd", name="content", args="flag %s boss_disk" % PACK_ID)["reply"].strip()
+        check(disk_flag() == "0", "%s boss_disk is clear on the fresh card" % PACK_ID)
+        named(g, "mod_cmd", name="content", args="var set %s boss_disk 1" % PACK_ID)
+        check(wait_for(lambda: disk_flag() == "1", 30), "%s boss_disk set before the save" % PACK_ID)
         save("saved inside AFAC2 at %s" % (at,))       # the card itself still names the gate
         g.shutdown()
         g = Game.launch(exe=os.path.join(a.build, "Digimon_World_Recompiled.exe"), port=a.port,
@@ -308,6 +315,7 @@ def _run(a):
         check(v in POOL and screen() == v and p is not None and abs(p[0] - at[0]) <= 60 and abs(p[2] - at[2]) <= 60,
               "CONTINUE with the factory on: back on %s (row %s, map %d) at the saved %s (now %s)"
               % (screens[1]["key"], v, screen(), at, p))
+        check(disk_flag() == "1", "CONTINUE: %s boss_disk is still set (the record keeps it)" % PACK_ID)
 
     def off():
         saved = json.load(open(os.path.join(out, "saved_pos_factory-inside.json")))
