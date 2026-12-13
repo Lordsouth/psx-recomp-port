@@ -19,9 +19,22 @@ battles and tournaments: each fight lends it an unused stock technique number an
 move that cannot be lent (its effect unreadable, say) leaves its slot empty for that fight and logs an error; the game
 never stops on it.
 
-Not yet: nothing in play teaches a pack move. Battle learning, a `teach` item effect and map scripts come with Phase
-B, so for now only a debug build's `content move teach` command does. Enemies and map characters use stock moves only,
-and a Battle Mode registration made with a pack move equipped has that slot empty.
+**New for modders: players learn pack moves, and enemies and registrations fight with them (Part 9 Phase B).** A pack
+move is learned three ways. Win a field battle against a fighter that cast it and the game's own learning step
+considers it, by the move's `learn` chances (three numbers, one for each of the partner's specials that matches its
+`element`; the `dw.vanilla.gameplay` mod's learning setting applies to it as to stock techniques) and the learner rule;
+the end box says `<name> learned!`. A new item effect, `teach` (effect vocabulary 2, field only), teaches the partner
+a pack move and is refused, the item kept, when the partner knows it or cannot learn it. A map script's `teach <move
+key>` does the same, and `if knows <move key>` / `if not knows <move key>` test it. Learned pack moves also count as
+techs for evolutions and the Evolution Guide (a save without the pack counts only what it holds).
+
+A map character can fight with pack moves: `moves` (1 to 4 stock or pack moves) in a `[[character]]` table, each lent
+for the fight like the partner's. Two fighters of one species can each cast their own. A stock-model Digimon given a
+pack move must pass the learner rule, checked with your disc. Battle Mode registrations keep the pack moves they were
+made with: the card still holds a stock move, and the content record keeps the pack move by key,
+`registration_moves`, stamped so that a slot re-registered as another Digimon drops it. A record holding one is written
+as format 9, which older ports refuse. Versus lends each fighter's pack moves for the match, and a registration made
+with only pack moves plays on without the pack, with its stock move.
 
 **Saves.** The memory card holds an equipped pack move as an empty slot, and the content record keeps it
 (`moves_equipped`). A record holding one is written as format 8, which older ports refuse. A card whose three slots

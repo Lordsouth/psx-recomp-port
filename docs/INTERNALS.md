@@ -2043,11 +2043,12 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   an FNV-1a of the record's first 0x20 bytes as written), `vars` ("pack name value"), `raised` and `moves_learned`
   (one "<pack> <name>..." string per pack; "Raised flags" and "The move pages" below), `items` ("<bag slot> <key>
   <count>" lines, at most 128 a save; "Part 7 Phase A: items exist" below), `map` and `flags` (Part 8) and
-  `moves_equipped` ("<slot 0-2> <pack> <name>", at most 3; "Part 9 Phase A: moves fight" below). An entry matches a save only
+  `moves_equipped` ("<slot 0-2> <pack> <name>", at most 3; "Part 9 Phase A: moves fight" below) and `registration_moves`
+  ("<reg 0-39> <slot 0-2> <stamp> <pack> <name>", at most 120; "Part 9 Phase B: players learn" below). An entry matches a save only
   by slot, checksum and payload hash together. Read back through `content_parse_toml` with the record's own caps,
-  `CONTENT_RECORD_MAX_BYTES` 56 MiB and `CONTENT_RECORD_FILE_ITEMS` 36,864 (the pack files' depth and list caps kept;
+  `CONTENT_RECORD_MAX_BYTES` 57 MiB and `CONTENT_RECORD_FILE_ITEMS` 45,056 (the pack files' depth and list caps kept;
   Part 1's were 48 MiB and 24,576, raised to 52 MiB and 32,768 in Part 7 Phase A for the `items` lines and to these in
-  Part 8 Phase C for the `flags` strings, whose worst card is below in "Part 8 Phase C", and with `moves_equipped` in "Part 9 Phase A"). Before the flags:
+  Part 8 Phase C for the `flags` strings, whose worst card is below in "Part 8 Phase C", and with `moves_equipped` in "Part 9 Phase A"; 57 MiB and 45,056 in Part 9 Phase B for `registration_moves`, "Part 9 Phase B: players learn", worst card 58,729,447 B and 42,181 values). Before the flags:
   fifteen slots of four worst-case entries (`CONTENT_RECORD_PER_SLOT`: a slot keeps its three newest other entries,
   so up to three failed card writes in a row keep the card's save; a fourth loses the oldest; 64 packs with
   64-character ids, 128-character keys, 40 registrations, 128 variables, and every Digimon and move a launch can load
@@ -2547,12 +2548,12 @@ was then reverted. Run tags are `spike_t1_<variant>`, ports 7311-7315.
   `dw_moves_extra_count`. A save without the pack counts only what it holds. The saves still copy the 16 bytes, and
   `unlearnMove` (dw.vanilla.qol's tech-wipe fix patches it; not replaced) is given ids below 0x3A only (GAME.md 16.5).
 - The record: `moves_learned = ["<pack> <name>..."]` per entry, one string per pack of the keys `<pack>:move/<name>` set
-  in `LEARNED_EXTRA`; format 4 when an entry holds one and nothing newer (else 3 with raised, else 2); 2-8 are read since Part 9 Phase A. A save carries
+  in `LEARNED_EXTRA`; format 4 when an entry holds one and nothing newer (else 3 with raised, else 2); 2-9 are read since Part 9 Phase B (2-8 since Part 9 Phase A). A save carries
   the stamped entry's keys this session has no move for, as `raised` does (one stamp lookup serves `raised` and
   `moves_learned`); a load sets each key it can and logs the rest ("N learned moves (M kept)"). The caps: a pack folder
   is one Digimon or one move, so the worst full card holds every pack in both lists (50,286,907 B, 23,042 items, within
   the 48 MiB and 24,576 of then; 52 MiB and 32,768 since Part 7 Phase A, 56 MiB and 36,864 since Part 8 Phase C, where the worst card with Part 9 Phase A's three `moves_equipped` lines an
-  entry is 57,786,727 B and 34,981 values). That worst case counts one name per folder: carried keys of a pack that no longer has
+  entry is 57,786,727 B and 34,981 values; 57 MiB and 45,056 since Part 9 Phase B). That worst case counts one name per folder: carried keys of a pack that no longer has
   them (`carry`) can add names past it, with no per-string cap. A record that would pass the caps does
   not read back, so `record_bytes` refuses the write: the record on disk is left as it was, the save logs an ERROR
   and loads with its stand-ins (`content.save.unrecorded`).
@@ -3157,7 +3158,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   only, and each stack gives a line `"<bag slot> <key> <count>"` (a stack of 0, the pickup's room test, gives none; a count
   over 99 is 99). A value no entry binds is stripped too, with an ERROR and `content.save.item_unbound`. The lines go to
   the record entry's `items` (format 5; `CONTENT_RECORD_ITEMS_MAX` 128 an entry, caps 52 MiB and 32,768 values then: the
-  worst full card was 51,358,567 B and 30,841 with a map line an entry, Part 8; 56 MiB and 36,864 since Part 8 Phase C). At `loadSavegame` `content_load_restore` puts each line back with
+  worst full card was 51,358,567 B and 30,841 with a map line an entry, Part 8; 56 MiB and 36,864 since Part 8 Phase C, 57 MiB and 45,056 since Part 9 Phase B). At `loadSavegame` `content_load_restore` puts each line back with
   `content_items_restore` before the game copies the payload: onto the stack of that value if the bag has one (to at most
   99), else into the line's slot if it is free, else the first free slot below the bag's size, with the first name cell
   no slot uses. A line that cannot go in (an unknown key, a failed bind, no room, a stack past 99) never blocks the load: it
@@ -3422,8 +3423,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `set`, `dropped` (a loaded pack's name that is no longer one of its flags: one WARNING a load,
   `content.save.flag_dropped`, and never a variable row), `unloaded` (a pack not loaded: carried whole by the next
   save) and `kept` (a pack whose maps were refused at load, `ContentPack::maps_refused`: its unknown names are carried
-  too, so a broken script never loses a player's flags). The caps are `CONTENT_RECORD_MAX_BYTES` 56 MiB and
-  `CONTENT_RECORD_FILE_ITEMS` 36,864, for the worst card with 4,096 set flags (64 packs x 64 names of 24 characters):
+  too, so a broken script never loses a player's flags). The caps (then `CONTENT_RECORD_MAX_BYTES` 56 MiB and
+  `CONTENT_RECORD_FILE_ITEMS` 36,864; 57 MiB and 45,056 since Part 9 Phase B, see there) were set for the worst card with 4,096 set flags (64 packs x 64 names of 24 characters):
   57,764,227 B and 34,741 values, read and written in about 15 s offline (`test_worst_full_card_round_trips`; with Part
   9 Phase A's three `moves_equipped` lines an entry, 57,786,727 B and 34,981). As
   `raised`, a save keeps at most `CONTENT_RECORD_RAISED_MAX` strings, with an ERROR and
@@ -3523,7 +3524,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   page 2 and up and fights with in field battles and tournaments (CONTENT.md "Moves"; spec
   `docs/superpowers/specs/2026-12-09-moves-from-files-design.md`, rulings M8 and M9; plan
   `docs/superpowers/plans/2026-12-09-part9-phase-a-moves-fight.md`; GAME.md 7.11, 10.1, 15.2, 16.3). Learning in play,
-  enemy and map-character moves and Battle Mode registrations are Phase B.
+  enemy and map-character moves and Battle Mode registrations are Phase B ("Part 9 Phase B: players learn" below).
 - **Files.** `content/content_moves.{h,cpp}`: the type (`content_move_resolve`, shared with `content_check`; host-safe)
   and the learner rule (`content_move_learnable`, `content_move_learners`). `content/content_move_lend.{h,cpp}`: the
   lend, the restore, the effect and the savestate carry. `dw_moves.cpp`: the list's pack entries, page-2 equips, the
@@ -3542,7 +3543,7 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
     records); bytes 12-15, what the last load kept (`content_saves.cpp` `KEPT_EQUIP`): +12 the partner's species, +13
     the kept lines' slot bits, +14 1 + the slot holding Ruling M9's fill (0 none), +15 that fill byte.
   - `MOVE_ALIAS`: one animation table copy per species, entries 0..0x3D, each a u32 offset from the table's base as
-    `startAnimation` reads it (`src/main/anim.c:212-218`). Phase A lends for the partner only, so only row 0 is used.
+    `startAnimation` reads it (`src/main/anim.c:212-218`). Phase A lends for the partner only, so only row 0 is used (Phase B: one row per species in the fight).
 - **At rest** (Ruling M8): an equipped pack move's slot byte and `EQUIPPED_MOVES[slot]` stay 0xFF, and `MOVE_EQUIP`
   records {index, species}. An entry counts while the partner is that species and the byte is 0xFF, or while a
   `MOVE_LEND` record names that equip slot for fighter 0 (`lend_holds`): so every stock writer of the slots
@@ -3611,6 +3612,139 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `pack_dropped`. Test moves beyond `dw.test:move/frost_spit` are written into a temp copy of the pack at run time, and
   any `.efe` is built from the user's disc then. Not covered by a mode: the full-row borrow with the species' finisher
   equipped, a row with every slot held (code only), an evolution mid-fight.
+
+#### Part 9 Phase B: players learn
+
+- **What.** Pack moves are learned in play (battle, the `teach` item effect, map scripts), map characters fight with them
+  and Battle Mode registrations keep them (CONTENT.md "Moves"; spec rulings M4, M7 and the Phase B write-back in
+  `docs/superpowers/specs/2026-12-09-moves-from-files-design.md`; plan
+  `docs/superpowers/plans/2026-12-12-part9-phase-b-learning.md`; GAME.md 7.4, 7.13, 15.6).
+- **Files.** `content/content_move_lend.{h,cpp}` (the per-fighter lend, `MOVE_FOUGHT`), `content/content_maps.cpp`
+  (`serve_moves`), `dw_moves.cpp` (`ov_battle_learning`, `dw_move_teach`, `dw_moves_extra_count`, `ov_mastered`,
+  `ov_register`), `content/content_effects.{h,cpp}` and `content_items.cpp` (`teach`), `content/content_mapscript.{h,cpp}`
+  and `content_flags.cpp` (`teach`, `if knows`), `content/content_saves.{h,cpp}` (`content_registration_made`, the
+  registration lines), `content/content_record.{h,cpp}` (format 9), `content/content_finisher.cpp` (the hooks).
+  No new source file.
+- **Arena blocks** (`gen_content_core.py`'s `LOW` group, after `MOVE_ALIAS`, which ends at 0x7690; `CONTENT_ARENA_SIZE`
+  stays 0x28000, no earlier block moves): `CHAR_EQUIP` 0x7690 (0x44 B), `MOVE_FOUGHT` 0x76E0 (0x44 B), `REG_EQUIP` 0x7730
+  (40 rows of 10 B, 0x190) and `VS_EQUIP` 0x78C0 (80 rows of 6 B, 0x1E0), ending at 0x7AA0: **0x560 B (1,376) are left
+  free** in `LOW` below `DIGIMON_DATA` at 0x8000. `fill()` zeroes them with the rest below `REGISTRY_HASH`.
+  - `CHAR_EQUIP`: u16 the map's row id it was served for (0xFFFF after a failed serve), u16 pad, then 8 records x 4 slots
+    x u16 pack-move list index (0 none). The lend reads a Record row only while `CURRENT_SCREEN` (u8 0x80134DA8) equals
+    the header, so a stock map or a stale block lends nothing.
+  - `MOVE_FOUGHT`: u8 count, then 16 x `{u8 L, u8 pad, u16 move index}`.
+  - `REG_EQUIP`: 40 registrations x `{u16 slot 0-2 move index, u32 stamp}`; the stamp sits at row+6 and is unaligned (stride
+    10), so it is read and written bytewise.
+  - `VS_EQUIP`: 2 cards x 40 registrations x 3 slots x u16 index (card*40 + reg).
+  - `MOVE_ALIAS`: one row per species in the fight, at most 4.
+- **The per-fighter lend** (`content_move_lend(types, entities, sources, count)`). A `LendSource` per fighter is `None`,
+  `Partner` (`dw_move_equipped`, slots 0-2), `Record` (`CHAR_EQUIP[index]`, 4 slots) or `Versus` (`VS_EQUIP[index]`, 3
+  slots); a Record or Versus slot is lent only while the fighter's byte is 0xFF. `lend_fighters(Fight)` builds them: BTL
+  Partner then Record with `entityIds[i]-2`; STD Partner then None; VS all from `vs_source` (a Versus row only while
+  `VS_CURRENT_BATTLE` is within `battleCount`, the registration index is under 40 and the entity's species equals the
+  registration's byte in the VS buffer halves; the attract demo gets None). Species state persists across fighters (row,
+  own slots, taken numbers, borrowed bytes, alias row and base); a move shared by one species `(species, move index)`
+  reuses its L, k and borrowed byte. Each species' alias row is rebased on the first aliasing fighter's table, and each
+  fighter's own `animPtr` is captured before any repoint, so two fighters of one species cast their own moves (the
+  second plays the first's copy of the same model's animations). `MOVE_LEND` holds 16 rows: a 17th lend fails
+  ("every lend record is taken") like any failed lend. Records hold the fighter (+6) and the slot (+7); the restore covers
+  slots 0-3 (an enemy's fourth). `content_move_across_fill` re-lend: a duplicate (species, k) copies the first record's
+  fresh byte instead of reading the row, which already holds L.
+- **Character moves** (`[[character]] moves`, `serve_moves`). The record's `moves[4]` and `movesPrio[4]` are written at
+  `.MAP` serve: a stock move becomes 0x2E + its slot, a pack move 0xFF. Ruling (movesPrio): a listed slot keeps the
+  record's built weight for that slot, or the record's largest when its own is 0 (else 1); unlisted slots get 0. A
+  usable listed move with weight 0 is never picked and all-zero weights run past `moves[]` (`BTL_selectEnemyMove`,
+  GAME.md 7.4). A failed pack lend leaves a weighted empty slot, which only waits 80 ticks. The load checks (`refuse_casts`)
+  need a disc and skip any character whose Digimon an admitted pack's `[override]` changes `moves` or `model` on.
+- **Battle learning: a replacement over a wrap.** `dw.content:move_learning` replaces `battleMoveLearning` (0x800ED3B4,
+  guard `27BDFFC8 AFBF0024 AFB40020 AFB3001C`, `FO_CREDIT_SELF`) instead of wrapping it: the stock body's candidate
+  loop cannot be told to consider another move number, and a wrap would let the stock leg teach the stock move L a
+  pack move stands for. It declines (the stock body runs) when dw.content is inert and when `MOVE_FOUGHT` is empty
+  (`content.move.learn_declined`); it is **not** gated on `moves_on()`, since a savestate can carry a lend into a session
+  without packs. Taking the call counts `content.move.learn`. It walks `COMBAT_DATA->player.usedMoves` (+0x675, ended by
+  0xFF). A fought L is a candidate when its move is loaded (`pack_of`), not learned, its element is one of the partner's
+  specials (the first match j, as the stock loop breaks on it), `can_learn` holds and `learn[j] > randomLimit(limit)`;
+  an L whose move is not loaded is skipped and never treated as the stock move L. Any other entry is the stock test
+  (`hasMove`, the partner's special and moves from the arena's row, `MOVE_LEARN_CHANCES[id][j]`). Every draw is a guest
+  `randomLimit` call in `usedMoves` order, then one `randomLimit(count)` picks the winner (also for one candidate); a
+  stock winner is `learnMove` + `BTL_appendMoveLearnedText`, a pack winner `dw_content_learn_key` with its name written
+  into `MOVE_LEND_NAMES` row 0 and `MOVE_NAMES[L]` pointed there for the text call. **The limit** is the immediate of the
+  word at 0x800ED528, which the gameplay mod rewrites (`ALLOW`, below and 7.2): the immediate when the high half is 0x2404,
+  else 100. Pack candidates roll against the same limit as stock ones, so `learn = [1, 1, 1]` under the "guaranteed" setting
+  (limit 1) is always learned. The `ALLOW` entries: dw.core's four DIGIMON_DATA words and dw.vanilla.gameplay's
+  0x800ED528 (§7.2). `gen_content_core.py` `check_hooked` now lets the dw.core words that `ALLOW` names for a read-site
+  replacement into its body (without it `--check` fails on `battleMoveLearning`'s core patches); the manifests are
+  unchanged.
+- **`MOVE_FOUGHT` (Ruling A).** The field battle's exit restore (`ov_combat_end_btl`, BTL_removeCombatObjects, which runs
+  before `BTL_handleVictorySequence`'s learning) clears it, then fills it from the lend records, one `{L, move index}`
+  per L; STD and VS exits do not fill it. It is **cleared at every combat start** (BTL, STD, VS) by `lend_fighters`'
+  first line, before the `active()/moves_on()` gate, whether or not the fight lends: otherwise a lost pack fight leaves
+  `{L, index}` behind and the next won stock fight that uses stock move L would treat it as the pack move. The replacement
+  clears it when it takes the call. **Across a refill** (`content_move_across_fill`) it is kept with every index replaced
+  by the never-loaded sentinel `CONTENT_MOVE_UNKNOWN` 0xFFFF (a static_assert keeps it past every learnable index), L kept:
+  the refill runs only for another pack set's block, so the index is unreliable, and keeping L stops the stock body
+  from teaching stock L in the pack move's place. The victory pose's window is many frames long
+  (`battle_main.c:885-919`), which is why a savestate there matters (`learn_savestate_pose`). The cost: one pack move
+  not learned after a cross-set savestate in that window.
+- **`teach`.** `CONTENT_EFFECT_VOCABULARY` is 2; `EffectType::Teach`, one `move` field of the new kind `MoveKey`
+  (`pack_move_key`: not `stock:`). `dw_move_teach(key)` and `dw_move_teach_check(key)` answer `DW_TEACH_TAUGHT`, `KNOWN`,
+  `NOT_LEARNER` or `UNKNOWN` in that order of checks (not loaded, learned, learner rule); the check changes nothing, and
+  the item's refusal uses it because `partnerWillRefuseItem` runs before the handler. Ruling: `dw_move_teach` has no CPU, so
+  it derives the effect type itself (as a record load does) instead of calling the guest `getOriginalType`. Ruling: a
+  `stock:move` key is refused at load because only pack moves have learned bits. The stage-4 refs include a teach's
+  `move`, and `check_item` refuses `teach` in an item whose `use` is not `field`.
+- **Map script.** `CallKind::Teach` and `Knows` in the call band (`CALL_BAND` 0x8000), compiled to SET_TRIGGER and IF
+  on the key's call id and run where `content_flags.cpp` runs Flag and VarSet; `CallUse.var` holds the key. Unknown keys
+  refuse the folder through stage 4 (`unknown key`), as `give item` does. Counters `content.move.script_taught` and
+  `script_teach_none`. A `stock:move/...` key is accepted and inert.
+- **The tech count (Ruling M4).** `dw.content:tech_count` wraps `getNumMasteredMoves` (0x800E3510, guard `00001021
+  00002021 10000015 00003821`, call-original): it declines at 0 learned pack moves, else the original's int8 result plus
+  `dw_moves_extra_count()` (the popcount of `LEARNED_EXTRA`), held at 127. `dw_evolution.c`'s `dw_evo_model` adds the same
+  count to `techs`. The guest wrap itself is not reached by a game test (the native choosers answer the evolution
+  decision); the mode `tech_count` proves the native count.
+- **Registrations (Ruling M7).** `dw.content:register_battle` wraps `registerBattleData` (0x801135F4, guard `8F829534
+  27BDFFE8 00021980 3C028013`, call-original, `FO_CREDIT_SELF`); after the original it calls
+  `content_registration_made(BATTLE_REGISTRATION_SLOT)`, which writes the `REG_EQUIP` row from the live `MOVE_EQUIP`
+  and, when all three card bytes are 0xFF, puts Ruling M9's fill into the lowest pack slot (`fill_move(type, learned_at)`,
+  shared with `card_fill`). **Registration fill:** the fill is the partner's first learned stock move in its row, so a
+  registration made with only pack moves holds a stock move on the card and a match with the pack removed starts and
+  plays with no input wait. The stamp is the FNV-1a of the registration's first 0x20 bytes: `REG_EQUIP`'s hashes the
+  RAM image, the record line's the bytes as written to the card (after content's and the roster's remaps); the two are
+  never compared. `content_save_remap` judges each row against the RAM image (a stale row is cleared) and re-stamps
+  after the pack species remap; `content_save_record` writes the lines `"<reg> <slot> <stamp> <pack> <name>"` and carries
+  a stamped entry's lines whose key does not resolve this session while the as-written registration still hashes to
+  the stamp and the slot is free; `content_load_restore` clears `REG_EQUIP` at every load or new game and fills it from
+  the matched entry's resolvable lines (the entry match, whose checksum covers the registrations, is the proof there).
+  `content_versus` zeroes this card's `VS_EQUIP` rows on every path and writes a row only for a line whose stamp
+  matches the as-written copy (`copy_taken`), whose registration is not still a stand-in (an unbound pack species or a
+  roster tag not read back), whose key resolves and which the buffer's species can learn; the buffer slot becomes 0xFF.
+  Otherwise it warns and leaves the slot as the card holds it (a stand-in's remap compacts and renumbers slots).
+- **Record format 9.** `RecordEntry::registration_moves`; the parse refuses a reg outside 0-39, a slot outside 0-2, a
+  duplicate (reg, slot), a stamp that is not exactly 8 lowercase hex digits, a bad key (a non-move key included), extra
+  tokens and more than 120 lines. `CONTENT_RECORD_FORMAT` 9, written only when a line exists, as `moves_equipped` is.
+  Caps: `CONTENT_RECORD_MAX_BYTES` 57 MiB (the worst card is 58,729,447 B) and `CONTENT_RECORD_FILE_ITEMS` 45,056
+  (worst 42,181).
+- **The Versus intro lend.** `dw.content:run_intro_vs` is an entry hook on `VS__runIntro` (0x800F23D0, flag 0), modelled
+  on STD's `lend_intro`: it lends the registrations' pack moves before the intro and before `VS__combatInit`.
+  Needed for two reasons found in the run (GAME.md 15.6): `VS_tickCameraChase` starts the first slot that is not 0xFF
+  and the intro waits while that animation plays (`vs_intro.c:395-406`), so a pack-only registration's intro would wait
+  on CONFIRM; and `VS__combatInit` builds the command menu from the slots that are not 0xFF, before the EFE-init lend,
+  so the pack slot would never be a command (only a 7-command menu, brains 500+, has move commands). The EFE-init lend
+  then restores and lends again, as in every mode. `awardMachinedramonData` has no hook.
+- **Counters.** `content.move.learn`, `.learn_declined`, `.script_taught`, `.script_teach_none`,
+  `content.moves.tech_count`, with Phase A's `content.move.lend`, `.restore`, `.lend_failed`.
+- **Tests.** Offline (`test_content_check.py`): `MapCast` (`test_character_moves_load`, `_refused`,
+  `_with_an_override_load`), `Moves.test_learn_loads`, `Items` (`test_teach_effect_loads`, `test_teach_refused`),
+  `MapScriptFlags.test_teach_*`, `Record` (`test_registration_moves_round_trip`, the worst card). In the game:
+  `verify_moves.py` `enemy_casts`, `enemy_same_species`, `learn_battle`, `learn_refused`, `learn_gameplay`,
+  `learn_savestate_nopack`, `learn_savestate_pose`, `tech_count`; `verify_item_effects.py` `teach`, `teach_refused`;
+  `verify_maps.py teach_script`; `verify_versus.py` `reg_moves`, `vs_moves`, `vs_missing_pack`. The two savestate modes
+  inject: `learn_savestate_nopack` writes an unknown index into the foe's `MOVE_LEND` record (+4; a direct `MOVE_FOUGHT` write
+  would be cleared by the exit) because the framework refuses another pack set's slot, so a real no-pack relaunch cannot
+  load it. Not covered by a mode: Versus with a roster registration's line with the roster on or off, a Versus match
+  under a stand-in, and the guest `getNumMasteredMoves` wrap. Known edges: a savestate loaded across another pack set
+  keeps `REG_EQUIP`'s and `MOVE_EQUIP`'s move indexes, which may name other moves; a stage-5 override that changes
+  a character's `moves` is not seen by the load checks.
 
 ---
 
@@ -5250,14 +5384,15 @@ running, measured the same evening); the debug server's `turbo` adds nothing the
 | `verify_roster_triggers.py` | do the roster's raised flags land clear of the game's story flags? Reads the bits either side of an evolution. Enters with `Field.enter` (`--cards` a copy of the `hdb-rewind` card; `enter_game` ended in Jijimon's opening questions) |
 | `verify_content.py` | the content system (§3.6): `parity`, `chooser_parity`, `hooks`, `overrides`, `perf`; slots, models, saves, Versus and pack variables; the end-to-end test pack modes (`load`, `bad_folder`, `evolve_in`, `evolve_out`, `fight`, `roster_parity`). `--roster` adds the Expanded Roster to any mode; the docstring lists every mode |
 | `verify_items.py` | items in the game (§3.6 Part 7 Phases A and C): the relocation's parity, the bag, shops, Item Keeper, icons and saves, plus the VRAM survey and the stock-game probe behind GAME.md 17.1-17.2; Phase C's `shop_keys`, `buy`, `merit`, `drop` and `kept_toast` (GAME.md 17.11-17.12); `--roster` for `save_strip` |
-| `verify_item_effects.py` | using items (§3.6 Part 7 Phase B): the use gate, each effect, food and hunger, the refusal, evolve and stock item overrides, behind GAME.md 17.7-17.9; `--roster` for any mode; the docstring lists every mode |
+| `verify_item_effects.py` | using items (§3.6 Part 7 Phase B): the use gate, each effect, food and hunger, the refusal, evolve and stock item overrides, behind GAME.md 17.7-17.9; Part 9 Phase B's `teach` and `teach_refused`; `--roster` for any mode; the docstring lists every mode |
 | `content_check` | offline: `check` loads a packs folder with the game's own loader (with a disc, each move's learners); `new`, `schema`, `stock-keys` (CONTENT.md "Tools"), `efe-lists` (each stock move's effect species lists, §3.6 Part 9 Phase A); `tools/test_content_check.py` is its test |
-| `verify_moves.py` | the Tech screen's pages and pack moves (§3.6 "The move pages", Part 9 Phase A): `parity`, `learned_round_trip`, `pages`; page-2 equips (`equip`, `evolve_clears`); the lend in fights and cups (`fight_stock`, `fight_pack`, `same_species`, `full_row`, `full_kit`, `exits`, `cup`, `savestate_nopack`, `bad_effect`); `moves_equipped` in saves (`save_equipped`, `stock_load`, `pack_only`, `missing_pack`, `save_slot1`, `pack_dropped`). A `DW_TEST_HOOKS` build; the docstring lists every mode |
+| `verify_moves.py` | the Tech screen's pages and pack moves (§3.6 "The move pages", Part 9 Phase A): `parity`, `learned_round_trip`, `pages`; page-2 equips (`equip`, `evolve_clears`); the lend in fights and cups (`fight_stock`, `fight_pack`, `same_species`, `full_row`, `full_kit`, `exits`, `cup`, `savestate_nopack`, `bad_effect`); `moves_equipped` in saves (`save_equipped`, `stock_load`, `pack_only`, `missing_pack`, `save_slot1`, `pack_dropped`); Part 9 Phase B: `enemy_casts`, `enemy_same_species`, `learn_battle`, `learn_refused`, `learn_gameplay`, `learn_savestate_nopack`, `learn_savestate_pose`, `tech_count`. A `DW_TEST_HOOKS` build; the docstring lists every mode |
+| `verify_versus.py` | Battle Mode with both pads and two cards (GAME.md 15.6): `card`, `match`, `resave`; Part 9 Phase B's `reg_moves` (a registration's pack moves into the record and back, `--mods roster` too), `vs_moves` (the lend in a match, VS_EQUIP, the Your Call menu) and `vs_missing_pack`; the docstring lists the runs |
 | `verify_roster_training.py` | is the relocated training table what a gym actually reads? |
 | `verify_model.py` | are a model file's bytes resident in guest RAM? |
 | `scan_trigger_ids.py` | which trigger ids do the disc scripts use? Run before widening any guard that writes one |
 | `extract_disc_file.py` | pull a file off the disc image by its ISO path, so a probe comes from the same disc as the build |
-| `verify_maps.py` | pack screens in the game (Part 8): entrances, serving on pool rows, saves, flags, characters, the service, and Phase C's `chest`, `pickup`, `ops`, `music`, `shop`, `mapmaker` and `example` (the example pack as committed, beside the port's maps); the docstring lists every mode |
+| `verify_maps.py` | pack screens in the game (Part 8): entrances, serving on pool rows, saves, flags, characters, the service, and Phase C's `chest`, `pickup`, `ops`, `music`, `shop`, `mapmaker` and `example` (the example pack as committed, beside the port's maps), and Part 9 Phase B's `teach_script`; the docstring lists every mode |
 | `verify_newmap.py` | does the Hidden Glade (the map folder `dw.glade`, on whichever pool row it is bound to) work like a real map? `run1` walks in, runs the map's checks, saves and walks out; `run2` relaunches and continues (back on the glade, by the record), then walks out, in and out and saves next door; `off --card glade\|host` loads those cards with the mod off; `fight [--wide] [--brains N] [--no-end-fix] [--drops]` wins, flees and loses the secret fight, and `--brains` crosses a stock end-box threshold, which freezes only with `--no-end-fix` (`GAME.md` 12.1); `reward` the one-time haul; `measure --stats ... [--heal N]` plays a real fight, with nothing poked but `--heal`'s stand-in for recovery items, and only prints (§3.2, `GAME.md` 7.18). `--map glade` is still accepted |
 | `verify_warp_award.py` | a medal's award box open when `Game.warp` runs: earns medal 7 (`--trigger stats`) or 13 (`money`) just before the warp, wins a wild fight on DGHA01 by a real kill, and checks no UI box world object outlives its box and control comes back; `--raw` forces the warp the old way, the control (§9) |
 | `verify_bugfixes.py` | the four stock bug fixes in `dw.vanilla.qol`: `evoitem`, `sleep`, `techwipe [--set word\|pairs\|late]` and `jukebox` each set the bug up and let the game's code run it; `--off` unticks that fix, the control where the stock bug must show; `--dw15` runs on Digimon World 1.5, `--roster` ticks Expanded Roster too; every run first reads each `main_exe` fix's word back from guest memory, and `evoitem` reads the EVL one while the overlay is resident (`GAME.md` 12.2) |
@@ -5293,7 +5428,14 @@ original, or a replacement that reads the patched site from guest memory and app
 `dw.content:bracket` (a wrap; 18 hits, two roster features), Save Anywhere's 0x800B95A4 inside `tickPlayerMenu`
 under `dw.content:player_menu` (the replacement stores the immediate it reads there; Ruling R15), and the
 `ITEM_CLUT_DATA` retarget inside `setItemTexture` under `dw.content:item_icon` (a declining override: the stock body runs
-for every stock id). With no decomp
+for every stock id). Part 9 Phase B adds two read-site entries under `dw.content:move_learning`, a replacement of
+`battleMoveLearning` (0x800ED3B4): dw.core's four words (0x800ED458, 0x800ED45C, 0x800ED4CC, 0x800ED4D0, the lui/addiu
+pairs that move `DIGIMON_DATA`'s `.special` and `.moves` to the arena, which the replacement reads from the arena's
+row) and `dw.vanilla.gameplay`'s 0x800ED528 (the roll's limit, `addiu a0, zero, 100` rewritten to 50 or 1, which the
+replacement reads from guest memory: the immediate when the high half is 0x2404, else 100). The other two Phase B
+hooks need no entry: `dw.content:tech_count` (a call-original wrap of `getNumMasteredMoves`, 0x800E3510) and
+`dw.content:register_battle` (a call-original wrap of `registerBattleData`, 0x801135F4) have no guarded patch in
+their bodies, and `dw.content:run_intro_vs` (an entry hook on `VS__runIntro`, 0x800F23D0) none either. With no decomp
 symbols it prints SKIPPED. `tools/test_check_mod_collisions.py` is its unit test.
 
 ```

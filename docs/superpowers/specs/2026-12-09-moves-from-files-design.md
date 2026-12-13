@@ -274,6 +274,40 @@ so the learner rule's list test is exactly what makes it hit.
   learned pack moves. A player who learns new moves gets the same credit as for stock ones. Saves without the pack
   count only what they hold.
 
+**Phase B rulings (written back 2026-12-12, after the build; docs/INTERNALS.md "Part 9 Phase B: players learn").**
+- **A replacement over a wrap, and how a lend becomes a pack move.** `battleMoveLearning` is replaced
+  (`dw.content:move_learning`), not wrapped, and the replacement declines (the stock body runs) when dw.content is inert or
+  nothing was fought with a lend. The lend's {L, move index} pairs are kept in `MOVE_FOUGHT` by the fight's exit
+  restore, which runs before the learning (`BTL_removeCombatObjects` before `handleBattleEndBox`): a fired L in
+  `usedMoves` that `MOVE_FOUGHT` names is the pack move, never the stock move L, so the stock move never enters the
+  stock path. Names come from the move, as designed. The restore having run is what makes stock candidates read the
+  pristine rows.
+- **The roll limit is read, not fixed.** It is the immediate of the word at 0x800ED528 (stock 100; dw.vanilla.gameplay
+  writes 50 or 1), read from guest memory; pack candidates roll against it as stock ones do. The replacement sits in
+  `check_mod_collisions.py` `ALLOW` with that site and dw.core's four DIGIMON_DATA words it reads from the arena.
+- **Ruling A: `MOVE_FOUGHT` is cleared at every combat start** (BTL, STD, VS), whether or not the fight lends or
+  `moves_on()` holds, and when the replacement consumes it. Otherwise a lost pack fight leaves {L, index} that a later won
+  stock fight using stock move L would read as the pack move.
+- **The cross-set sentinel.** Across a refill (a savestate from another pack set) `MOVE_FOUGHT` keeps each L and gets the
+  never-loaded index 0xFFFF; an entry whose move is not loaded is skipped silently and never stands for stock L. The
+  cost is one pack move not learned after a cross-set savestate in the victory pose's window.
+- **`movesPrio` for a character with `moves`** (Task 1 ruling): a listed slot keeps the record's own weight for that
+  slot, or the record's largest weight when its own is 0 (else 1); unlisted slots get 0. A usable listed move with weight
+  0 is never picked, and all-zero weights run past `moves[]`.
+- **Registration fill (Ruling M9 applied to registrations) and the stamp.** A registration made with only pack moves gets
+  the partner's first learned stock move in its lowest pack slot on the card, so the card holds a stock move there and a
+  match without the pack plays on. The record line is `<reg> <slot> <stamp> <pack> <name>`; the stamp is the FNV-1a of the
+  registration's first 0x20 bytes as written to the card, fill included, and the line counts only while the registration
+  still hashes to it (a stock registration has no other proof). The live `REG_EQUIP` rows hash the RAM image instead,
+  and the two are never compared.
+- **The Versus intro lend.** Versus lends at `VS__runIntro`'s entry as well as at the EFE init: the intro starts the first
+  slot that is not 0xFF (a pack-only registration would otherwise wait on CONFIRM) and `VS__combatInit` builds the command
+  menu from the slots before the EFE init runs.
+- **Ruling M4 as built.** The count is a call-original wrap of `getNumMasteredMoves` plus the native choosers' own
+  addition, the popcount of `LEARNED_EXTRA`, held at 127.
+- **The `teach` item and script statements.** `stock:move` keys are refused by the `teach` item at load (only pack moves
+  have learned bits) and accepted and inert in a script's `teach` and `if knows`.
+
 ### 6. The port's own moves (Phase C)
 
 - **The pack.** `dw.moves`, a preloaded pack that loads with the content core, with no launcher toggle (Ruling M5,

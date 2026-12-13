@@ -214,7 +214,7 @@ name = "Frost Spit"                   # at most 16 bytes in the game's font
 element = "ice"                       # fire, battle, air, earth, ice, mech, filth
 animation = "stock:move/spit_fire"    # the stock move whose animation a stock-model Digimon plays for it
 effect = "stock:move/winter_blast"    # the effect it plays: any stock move's, or a .efe file here; omitted: the animation's
-learn = [0, 0, 0]                     # battle learning chances, 0 to 100 each (comes with a later part)
+learn = [0, 0, 0]                     # battle learning chances, 0 to 100 each; 0: not learnable in battle
 # learners = ["stock:digimon/agumon"] # narrows who can learn it; omitted: everyone the rule allows
 
 [numbers]

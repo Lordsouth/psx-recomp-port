@@ -25,7 +25,9 @@
  *   - the Rookie chooser falls back to Numemon (11) at evoTimer >= 96;
  *   - Fresh maps the four stock Freshes (1, 15, 29, 43) to their In-Training forms and zeroes evoTimer on every
  *     call -- the zero point every later threshold counts from.
- * What changes: ids are 0-254, never truncated to int8, and a path holds up to eight targets. Stock content has no
+ * What changes: the tech count. getNumMasteredMoves counts the 64 stock bits; the port also counts every learned pack
+ * move (dw_moves_extra_count, the popcount of LEARNED_EXTRA: Ruling M4), here and in its own wrap
+ * (dw.content:tech_count). With no pack move learned it is the stock count. Also: ids are 0-254, never truncated to int8, and a path holds up to eight targets. Stock content has no
  * id above 127 and no row past six, so its answers are the stock ones. And Fresh on any other species (a pack Fresh)
  * picks its first candidate, as 1.5's chooser at 0x801F9940 picks the first to[] entry, or -1 with none; the stock
  * body returns the caller's $v0 there (sll/sra of an uninitialised register), which no stock Fresh reaches.
