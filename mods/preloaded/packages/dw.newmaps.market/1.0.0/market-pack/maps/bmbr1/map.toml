@@ -62,3 +62,18 @@ name = "boss_1"
 record = 1
 digimon = "stock:digimon/metaletemon"
 when = "trigger 631"
+
+# the Tech Disk shelf (script.txt: `shop disks` on both talkers' menus), each disk at its own price
+[[shop]]
+name = "disks"
+goods = [
+  { item = "dw.moves:item/ember_volley_disk" },
+  { item = "dw.moves:item/sunflare_lance_disk" },
+  { item = "dw.moves:item/rapid_jab_disk" },
+  { item = "dw.moves:item/gale_spiral_disk" },
+  { item = "dw.moves:item/thorn_barrage_disk" },
+  { item = "dw.moves:item/frost_burst_disk" },
+  { item = "dw.moves:item/glacier_lance_disk" },
+  { item = "dw.moves:item/arc_cannon_disk" },
+  { item = "dw.moves:item/pulse_driver_disk" },
+]

@@ -5327,7 +5327,19 @@ class MarketFolder(unittest.TestCase):
             "stock:item/def__chip 5, stock:item/brain_chip 5, stock:item/quick_chip 5, stock:item/hp_chip 5, "
             "stock:item/mp_chip 5, dw.moves:item/meteor_fist_disk 1 money 100000 speaker",
             "end", ""])}
-    BMBR1 = {"section arrival": METEOR}
+    # Phase C Task 5 (ruling P7): the Tech Disk shelf, a choice on both back-room talkers. The goon keeps his hint, then
+    # offers the shelf; MetalEtemon's talk 6 is a menu whose case 1 is the service (its jump as before) and case 2 the
+    # shelf.
+    BMBR1 = {
+        "section arrival": METEOR,
+        "section talk 5": "\n".join([
+            "section talk 5", 'say "Looking for the boss?" "Big canyon. Way down deep." "Past the rock fall. Shh."',
+            'choice "Tech Disks" "Leave"', "case 1", "shop disks", "case 2", "endchoice", "end", "", ""]),
+        "section talk 6": "\n".join([
+            "section talk 6", 'choice "Evolve" "Tech Disks" "Leave"', "case 1", "service market_evolution", "case 2",
+            "shop disks", "case 3", "endchoice", "end", ""])}
+    SHELF = ["ember_volley", "sunflare_lance", "rapid_jab", "gale_spiral", "thorn_barrage", "frost_burst",
+             "glacier_lance", "arc_cannon", "pulse_driver"]
 
     @staticmethod
     def gen():
@@ -5418,8 +5430,18 @@ class MarketFolder(unittest.TestCase):
                         self.assertEqual(got, compile_as(packs, folder, swap_sections(
                             read(os.path.join(folder, "script.txt")), self.BMBR1)))
                         self.assertEqual(list(g), [0xFE, 5, 6])
-                        self.assertEqual(g[5], s[5])
-                        self.assertEqual(g[6], self.SERVICE_JUMP)
+                        self.assertTrue(g[5].startswith(s[5][:-2]), "the goon's hint is the shipped bytes")
+                        self.assertIn(self.SERVICE_JUMP, g[6])
+
+    def test_back_room_shelf(self):
+        """BMBR1's [[shop]] disks sells exactly the nine shelf disks (the haul disks never), each at its item.toml price
+        (no `price`, so no warning: test_the_folder_loads_beside_the_glade_and_the_factory loads it clean)."""
+        import tomllib
+        M = self.gen()
+        self.assertEqual(M.gen_moves.SHELF, self.SHELF)
+        with open(os.path.join(self.folder(), "maps", "bmbr1", "map.toml"), "rb") as fh:
+            shops = tomllib.load(fh).get("shop")
+        self.assertEqual(shops, [{"name": "disks", "goods": [{"item": "dw.moves:item/%s_disk" % k} for k in self.SHELF]}])
 
     def test_row_sections_are_the_shipped_sections(self):
         """content_check map-section binds the screen to row 239, script 241, MAPHEAD offset 0x65A8: the shipped section

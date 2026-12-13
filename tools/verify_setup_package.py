@@ -303,9 +303,9 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/maps/bmhd4/screen.tfs":
         "de4eb2f056333b25fcede0a9d5be7a93360eb22dd0b5548b4c193d80619ea311",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/maps/bmbr1/map.toml":
-        "95089c472661b151641770219afbd1a384a767fb63837d5b5575cabf95a214fe",
+        "d54e1b5e3ee8a4ebca7c157f9d5f23cd94052a3f4dca11d2fb3f3f224a51ef1e",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/maps/bmbr1/script.txt":
-        "d1740c6a8d88928e9be0d5ab892a0e5f1efdf8636f27d53726b2c591260110f1",
+        "5744eeaf8dca8c13d16735426a0bac73621845f890f5f0148c440381031e2420",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/maps/bmbr1/screen.map":
         "3b3f0ceec8c163c9d5c645a328a6a9e245c159b7a00164d76927f616f3f9e462",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/maps/bmbr1/screen.tfs":

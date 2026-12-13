@@ -86,6 +86,11 @@ first (`content map bind`). Every mode reads a screen's row from `content map ro
            MetalEtemon without his goon, and his talk 6 is the service
            (served as 252, the price named, the picker open). old_card_room: the same from a card saved in the back
            room (ROOM07 exit 0 at the door's spawn).
+    shelf  the Tech Disk shelf (Phase C Task 5) on a fresh card, 631 clear: the goon's menu, Tech Disks, the buy list
+           exactly the nine shelf disks at their item.toml prices (pstat 46 = 1); Betamon buys frost_burst_disk (-3000)
+           and arc_cannon_disk (-9000), learns Frost Burst from the first, is refused the second (kept), and sells it
+           back for 4500. Then 631 and boss_disk set: MetalEtemon's menu opens Evolve (the picker) and Tech Disks.
+    Every talk to a back-room talker passes its menu (spec.json's menu rows): the service modes take Evolve.
     At a host the tamer stands three cells from the new strip, so the pad is calibrated there with short steps.
 
     py -3.12 tools/gen_market.py
@@ -126,7 +131,7 @@ PKG = lambda pid, fid: '\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n[[feature
     % (pid, pid, fid)
 POOL = list(range(239, 247)) + [250, 251, 252]    # the rows a pack screen binds (content/content_maps.h)
 SPIKE = ("market", "spike", "ultimate_tamer_level", "aged_champion", "evofix_off", "largest_targets")
-ROUTE = ("walk", "saves", "off", "old_card", "old_card_room", "fights", "boss", "measure", "item_ultimates")
+ROUTE = ("walk", "saves", "off", "old_card", "old_card_room", "fights", "boss", "measure", "item_ultimates", "shelf")
 CASES = ("stages", "short_by_one", "cancel_takes_nothing", "refusals", "pending_paid", "sukamon_backup")
 GAMETIME_RUNNING = 0x80134E20               # i8 IS_GAMETIME_RUNNING: 0 holds the responder's evolve (stopGameTime)
 SEQ_FONT, SEQ_TRACK, PREDEFINED = 0x80134D96, 0x80134D98, 0x80134E84   # CURRENT_SEQ_FONT, _TRACK (i16); IS_PREDEFINED_BATTLE
@@ -149,6 +154,10 @@ FILLER = 10                                 # a bag item no price names: a purch
 # arrival on BMHD4 and BMBR1 gives it to a save that took the haul before, keeping dw.market's flag boss_disk.
 DISK, DISK_LINE, DISK_FLAG = "dw.moves:item/meteor_fist_disk", "Take this Meteor Disk too.", ("dw.market", "boss_disk")
 CATCHUP_GOT = ("A Tech Disk was left here.", "Got Meteor Disk x1!")
+# Task 5: both back-room talkers open a menu (spec.json's menu rows); the service modes take Evolve, shelf Tech Disks
+EVOLVE, DISKS = "Evolve", "Tech Disks"
+BETAMON = 4                                 # a frost_burst learner, not an arc_cannon one (content_check's learner lines)
+SHOP_ITEM_PRICE = 0x80134F7C                # i32: the amount box's unit price (verify_maps.py shop)
 SPECIES_CSV = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "tables", "species.csv")
 
 
@@ -198,9 +207,10 @@ def wide(text):
 class Spike:
     """The service spike's cases (plan Task 2). Each step checks through `check`, which stops the case on a FAIL."""
 
-    def __init__(self, a, g, f, check, shot, spec, heap, vec, assets):
+    def __init__(self, a, g, f, check, shot, spec, heap, vec, assets, menu=None):
         self.a, self.g, self.f, self.check, self.shot, self.spec, self.heap, self.vec = a, g, f, check, shot, spec, heap, vec
         self.assets = assets
+        self.menu = menu        # (rows, row): the talk's choice box first (BMBR1's, Task 5) and the row taken; None: none
         self.boss = spec["cast"][0]
         self.setup = "roster" if struct.unpack("<I", self.g.d.read(ROSTER_DETECT, 4))[0] == ROSTER_DETECT_WORD \
             else "stock"
@@ -303,6 +313,11 @@ class Spike:
         self.seen = set()
         x, z = self.boss["at"]
         self.f.open_talk(self.vec, (x, 0, z), (x, z - 700))
+        if self.menu:                                     # the back room's menu: its rows, then the row taken
+            rows, row = self.menu
+            self.check(self.until(self.box(rows)), "the talk's menu shows %s, screenshot %s" % (rows, self.shot("menu")))
+            self.choose(rows.index(row))
+            self.f.wait_for(lambda: self.u8(ACTIVE_INSTRUCTION) != 0x10, 10)
 
     def snap(self):
         buf = self.g.d.read(*TEXT_LINES)
@@ -715,8 +730,7 @@ class Spike:
                                                                                             before["life"], life))
         # now an Ultimate: open answers 1, the talk ends with no box and nothing evolves
         g, f = self.g, self.f
-        x, z = self.boss["at"]
-        f.open_talk(self.vec, (x, 0, z), (x, z - 700))
+        self.talk()                                       # through the menu's Evolve
         seen, end = False, time.time() + 30
         while time.time() < end and f.i32(IS_SCRIPT_PAUSED) != 1:
             op = self.u8(ACTIVE_INSTRUCTION)
@@ -994,7 +1008,8 @@ class Route:
                    "the back room shows MetalEtemon alone: %s" % [m["species"] for m in self.placed(4)])
         folder = os.path.join(self.src, FOLDER, "maps", room["name"].lower())
         s = Spike(self.a, g, f, self.check, self.shot, dict(self.spec, row=self.bound(room), name=room["name"],
-                                                             cast=boss), lambda when: None, f.calibrate(), folder)
+                                                             cast=boss), lambda when: None, f.calibrate(), folder,
+                  menu=(self.spec["menu"]["boss"], EVOLVE))
         level = s.level(s.cur())
         self.check(1 <= level <= 4, "the card's partner (%d) can buy: level %d" % (s.cur(), level))
         served = lambda: {c["name"]: c["count"] for c in g.d.cmd("mod_counters")["counters"]}.get(  # noqa: E731
@@ -1008,6 +1023,138 @@ class Route:
         self.check(s.over(), "Triangle leaves the picker and ends the talk, play in control")
 
     old_card_room = old_card
+
+    def shelf(self):
+        """The Tech Disk shelf (Task 5, ruling P7) on a fresh card, 631 clear: the goon's menu, Tech Disks, the buy list
+        is exactly the nine shelf disks at their item.toml prices (pstat 46 = 1). Betamon buys frost_burst_disk (-3000)
+        and arc_cannon_disk (-9000); the frost disk teaches Frost Burst (one LEARNED_EXTRA bit, the log's `taught`); the
+        arc disk is refused (head shake, kept, no bit, the log's `cannot learn`) and sells back for half, 4500. Then 631
+        and boss_disk set: MetalEtemon's menu opens Evolve (the picker) and Tech Disks (the list)."""
+        import tomllib
+        import types
+        import gen_moves
+        import verify_items as I
+        from verify_content import ARENA, L, setup
+        from verify_item_effects import EXTRA, teach_feed
+        from verify_moves import no_poop
+        f, g, check, room, trig = self.f, self.g, self.check, self.screens[4], self.spec["haul"]["trigger"]
+        log = os.path.join(self.out, "%s.log" % self.a.mode)
+        disks = [gen_moves.disk_key(k) for k in gen_moves.SHELF]
+        items = os.path.join(self.src, "..", "..", gen_moves.PACKAGE, "1.0.0", gen_moves.FOLDER, "items")
+        price = {d: tomllib.load(open(os.path.join(items, d.split("/")[1], "item.toml"), "rb"))["price"] for d in disks}
+        purse = lambda: f.i32(MONEY)                                                       # noqa: E731
+        word = lambda v: struct.unpack("<i", g.d.read(ARENA + L["CONTENT_OFF_ITEM_PARA"] + 32 * v + 0x14, 4))[0]  # noqa: E731
+        bits = lambda: sum(bin(b).count("1") for b in g.d.read(EXTRA, 2048))           # noqa: E731
+        bag = lambda: {t: n for t, n in zip(f.bag()[:30], f.bag()[30:60]) if t != 0xFF}  # noqa: E731
+
+        check(not f.trigger(trig), "trigger %d is clear on the fresh card" % trig)
+        v = self.row(room)
+        g.warp(v, 0)
+        self.settled_on(v)
+        self.models_loaded(4)                                  # the goon alone
+        goon = next(r for r in room["cast"] if r["role"] != "boss")
+        setup(g, BETAMON)
+        no_poop(g)
+        check(g.partner_type == BETAMON, "the partner is Betamon (%d)" % g.partner_type)
+        f.set_bag([])
+        g.d.write_bytes(struct.pack("<i", 20000), MONEY)
+        sspec = dict(self.spec, row=v, name=room["name"])
+        vec = f.calibrate()                                    # once, at the arrival: a later one can start off
+
+        def shelf(who, rows, kind=0):
+            """Talk to `who`, take Tech Disks on his menu, then Buy (kind 0) or Sell (1): the list is up."""
+            g.d.write_bytes(bytes([0xFF]), I.ITEM_MENU_TYPE)
+            Spike(self.a, g, f, check, self.shot, dict(sspec, cast=[who]), lambda w: None, vec, None,
+                  menu=(rows, DISKS)).talk()
+            ok = I.routine_until(f, lambda: I.list_open(g, kind), choose=lambda: I.pick(g, kind))
+            g.advance(20)
+            return ok
+
+        def buy_list(who, rows, what):
+            ok = shelf(who, rows)
+            f.wait_for(lambda: None not in [bound_value(log, d) for d in disks], 10)
+            values = [bound_value(log, d) for d in disks]
+            listed = I.pane(g, I.ITEM_MENU_LEFT) or []
+            check(ok and [t for t, _ in listed] == values and f.pstat(46) == 1
+                  and [word(t) for t in values] == [price[d] for d in disks],
+                  "%s: the buy list is the nine shelf disks %s (values %s, listed %s), priced %s (want %s), pstat 46 %d, "
+                  "screenshot %s" % (what, gen_moves.SHELF, values, listed, [word(t) for t in values if t is not None],
+                                     [price[d] for d in disks], f.pstat(46), self.shot("list_" + what.split()[0])))
+            return values
+
+        def close(what):
+            I.leave_routine(f)
+            g.advance(10)
+            check(f.i32(IS_SCRIPT_PAUSED) == 1 and f.pstat(46) == 0 and not f.trigger(0x180),
+                  "%s: closed, pstat 46 0, trigger 0x180 clear" % what)
+
+        def amount(pane, row):
+            """Row `row` of the open pane, one bought or sold: (the amount box's unit price, the purse's change)."""
+            m0, took = purse(), None
+            if I.pane_to(g, pane, row):
+                I.press(g, "cross", 30)
+                check(f.wait_for(lambda: I.box_state(g, 3) == 1, 10), "the amount box is up for row %d" % row)
+                took = f.i32(SHOP_ITEM_PRICE)
+                I.press(g, "cross", 30)
+                f.wait_for(lambda: purse() != m0, 10)
+            return took, purse() - m0
+
+        # 1-2: the goon's shelf; Betamon buys both disks
+        values = buy_list(goon, self.spec["menu"]["goon"], "goon")
+        frost, arc = (values[disks.index(gen_moves.disk_key(k))] for k in ("frost_burst", "arc_cannon"))
+        for d, t in ((gen_moves.disk_key("frost_burst"), frost), (gen_moves.disk_key("arc_cannon"), arc)):
+            check(I.routine_until(f, lambda: I.list_open(g, 0), choose=lambda: I.pick(g, 0)), "the buy list is up for %s" % d)
+            g.advance(20)                                      # a purchase ends at the routine's Buy/Sell choice
+            took, paid = amount(I.ITEM_MENU_LEFT, values.index(t))
+            check(took == price[d] and paid == -price[d] and bag().get(t) == 1,
+                  "%s bought: the amount box took %s, the purse changed %d (want -%d), the bag holds %s"
+                  % (d, took, paid, price[d], bag()))
+        close("after buying")
+        f.check = lambda cond, msg: check(cond, msg) or True      # verify_items' bag helpers branch on check's answer
+        r = types.SimpleNamespace(g=g, f=f, check=f.check, shook=False)
+        b0, at = bits(), len(open(log, errors="replace").read())
+        got = teach_feed(r, f.bag()[:30].index(frost))
+        taught = re.findall(r"dw\.content: (taught .*)", open(log, errors="replace").read()[at:])
+        check(got is not None and not r.shook and got[1] == got[0] - 1 and bits() == b0 + 1
+              and taught == ["taught dw.moves:move/frost_burst (item %s)" % gen_moves.disk_key("frost_burst")],
+              "Betamon used frost_burst_disk: %s (head shake %s), LEARNED_EXTRA bits %d -> %d, the log %s"
+              % (got, r.shook, b0, bits(), taught))
+        # 3: arc_cannon_disk refused and kept, then sold back for half
+        b0, at = bits(), len(open(log, errors="replace").read())
+        got = teach_feed(r, f.bag()[:30].index(arc))
+        refused = re.findall(r"dw\.content: refused %s: (.*)" % re.escape(gen_moves.disk_key("arc_cannon")),
+                             open(log, errors="replace").read()[at:])
+        check(got is not None and r.shook and got[1] == got[0] and bag().get(arc) == 1 and bits() == b0
+              and any("cannot learn dw.moves:move/arc_cannon" in x for x in refused),
+              "Betamon used arc_cannon_disk: refused %s (head shake %s), kept %s, bits %d -> %d, the log %s"
+              % (got, r.shook, bag(), b0, bits(), refused))
+        ok = shelf(goon, self.spec["menu"]["goon"], kind=1)
+        right = I.pane(g, I.ITEM_MENU_RIGHT) or []
+        row = next((i for i, (t, _) in enumerate(right) if t == arc), None)
+        check(ok and row is not None, "Sell: the list is up, the arc disk on row %s (%s)" % (row, right))
+        took, gain = amount(I.ITEM_MENU_RIGHT, row)
+        half = price[gen_moves.disk_key("arc_cannon")] // 2
+        check(took == half == 4500 and gain == half and arc not in bag(),
+              "arc_cannon_disk sold: the amount box took %s, the purse gained %d (want %d), the bag %s"
+              % (took, gain, half, bag()))
+        close("after selling")
+        # 4: MetalEtemon recruited, the haul's disk had (no catch-up box): his menu opens Evolve and Tech Disks
+        f.set_trigger(trig)
+        check(set_content_flag(g, f, *DISK_FLAG), "%s %s set, as a save that has the haul's disk" % DISK_FLAG)
+        g.warp(self.row(room), 0)
+        self.settled_on(self.bound(room))
+        self.models_loaded(4)                                  # MetalEtemon alone
+        boss = next(r for r in room["cast"] if r["role"] == "boss")
+        s = Spike(self.a, g, f, check, self.shot, dict(sspec, row=self.bound(room), cast=[boss]), lambda w: None,
+                  f.calibrate(), None, menu=(self.spec["menu"]["boss"], EVOLVE))
+        level = s.level(s.cur())
+        s.stock_up(level)
+        page = s.to_picker(level)
+        check(page == s.lst(level + 1)[:self.spec["page"]], "MetalEtemon's Evolve opens the picker: %s" % page)
+        g.route("4:triangle,20:none")
+        check(s.over(), "Triangle leaves the picker and ends the talk")
+        buy_list(boss, self.spec["menu"]["boss"], "MetalEtemon")
+        close("MetalEtemon's shelf")
 
     # ---- the fights (Task 5)
     def placed(self, i):
@@ -1362,6 +1509,7 @@ def _run(a):
         spec = json.load(open(os.path.join(a.build, "newmap", "market", "spec.json")))
         if a.mode in ROUTE:
             check(all(k in spec for k in ("host", "town", "screens")), "spec.json has the route (host, town, screens)")
+        check("menu" in spec, "spec.json has the back room's menu rows (gen_market.py --build)")
     except Stop:
         return result()
     shutil.rmtree(cards, ignore_errors=True)
@@ -1436,7 +1584,7 @@ def _run(a):
               "slot %d, MetalEtemon: placed %s, model k %s" % (boss["slot"], n, f.model(boss["species"])))
         heap("on row %d, MetalEtemon recruited" % v)
         sspec = dict(spec, row=v, name=room["name"], cast=[boss], **({"fg": room["fg"]} if "fg" in room else {}))
-        Spike(a, g, f, check, shot, sspec, heap, f.calibrate(), folder).run()
+        Spike(a, g, f, check, shot, sspec, heap, f.calibrate(), folder, menu=(spec["menu"]["boss"], EVOLVE)).run()
     except Stop:
         pass
     except (Dead, Wedge, AssertionError, RuntimeError) as e:

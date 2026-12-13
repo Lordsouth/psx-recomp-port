@@ -16,8 +16,19 @@ end
 
 section talk 5
 say "Looking for the boss?" "Big canyon. Way down deep." "Past the rock fall. Shh."
+choice "Tech Disks" "Leave"
+case 1
+shop disks
+case 2
+endchoice
 end
 
 section talk 6
+choice "Evolve" "Tech Disks" "Leave"
+case 1
 service market_evolution
+case 2
+shop disks
+case 3
+endchoice
 end

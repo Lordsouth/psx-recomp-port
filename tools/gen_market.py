@@ -18,10 +18,11 @@ The folder (FOLDER, the pack dw.market) holds maps/bmhd1..bmhd4 and maps/bmbr1, 
 entrances on GCAN07 and ROOM07, the [save] a card names, the cast as [[character]]s by stock key, MetalEtemon and the
 back room's goon on trigger 631), screen.map, screen.tfs and script.txt. The package dw.newmaps.market carries it as a
 [[resource]] folder its `market` feature turns on, and dw.content loads it as one more pack (dw_content.cpp), binding
-each screen to a pool row as it is needed. MetalEtemon's talk in the back room is `service market_evolution`, which
-dw.content serves as script 252 from content/content_services.inc, which this script writes too: the service talk
-(service_script), the species ids its responder sells by (partner_lists) and the hand-over's pstats
-(content/content_services.cpp). No game data goes into the package.
+each screen to a pool row as it is needed. MetalEtemon's talk in the back room is a menu: Evolve, `service
+market_evolution`, which dw.content serves as script 252 from content/content_services.inc, which this script writes
+too: the service talk (service_script), the species ids its responder sells by (partner_lists) and the hand-over's
+pstats (content/content_services.cpp); and Tech Disks, `shop disks`, the shelf of dw.moves disks (SHELF), which the
+goon opens too before MetalEtemon is recruited. No game data goes into the package.
 
 It was a DLL package of disc patches until Part 8 (dw_newmaps.c, files and scripts in MMM.DAT, row sections in the
 unread tail of SCRIPT_OFFSET_TABLE): dg_script, section and mh_sections still build the scripts and MAPHEAD sections it
@@ -195,6 +196,12 @@ HINT = ("Looking for the boss?", "Big canyon. Way down deep.", "Past the rock fa
 # paid box names it on a third line.
 DISK, DISK_NAME = gen_moves.haul_disk("market")
 DISK_LINE = "Take this %s too." % DISK_NAME
+# The Tech Disk shelf (Phase C Task 5, ruling P7): the back room's [[shop]] SHELF sells gen_moves.SHELF's disks at their
+# own item.toml prices (no `price`: no warning, and a sale pays half). Both talkers open it from a menu: the goon after
+# his hint (before 631), MetalEtemon beside his service (after). spec.json carries the rows for verify_market.py.
+SHELF = "disks"
+GOON_MENU = ("Tech Disks", "Leave")
+BOSS_MENU = ("Evolve", "Tech Disks", "Leave")
 
 
 def make_cast():
@@ -877,6 +884,10 @@ def map_toml(i):
         if (row, r.slot) in SHOWN:
             out.append('when = "%strigger %d"' % ("" if SHOWN[row, r.slot] else "not ", RECRUIT_TRIGGER))
         out.append("")
+    if i == ROOM:
+        out += ["# the Tech Disk shelf (script.txt: `shop %s` on both talkers' menus), each disk at its own price" % SHELF,
+                "[[shop]]", 'name = "%s"' % SHELF, "goods = ["] + \
+               ['  { item = "%s" },' % gen_moves.disk_key(k) for k in gen_moves.SHELF] + ["]", ""]
     return "\n".join(out)
 
 
@@ -889,8 +900,13 @@ def script_txt(i):
         + [""]
     for r in recs:
         out.append("section talk %d" % r.script_id)
-        if i == ROOM:
-            out.append("service market_evolution" if r.role == "boss" else "say " + quote(HINT))
+        if i == ROOM:                                # the shelf on a menu (P7): the goon's after his hint
+            if r.role == "boss":
+                out += ["choice " + quote(BOSS_MENU), "case 1", "service market_evolution", "case 2", "shop " + SHELF,
+                        "case 3", "endchoice"]
+            else:
+                out += ["say " + quote(HINT), "choice " + quote(GOON_MENU), "case 1", "shop " + SHELF, "case 2",
+                        "endchoice"]
         elif r.role == "boss":                       # a predefined fight of him alone; the haul once, all or nothing
             full = [line if isinstance(line, str) else "Needs {free} free slots." for line in FULL_LINES]
             assert FULL_LINES[1] == E.dialog_text(["Needs "]) + b"\x04" + bytes([HAUL_SCRATCH]) + E.dialog_text([" free slots."])
@@ -1128,7 +1144,8 @@ def main():
            "[[target]]", 'game_id = "SLUS-01032"', 'disc_sha256 = "%s"' % disc_sha, "",
            "[[feature]]", 'id = "%s"' % FEATURE, 'name = "Black Market"',
            'description = "MetalEtemon\'s hideout and his back room, where he sells your partner a forced evolution to any '
-           'Digimon of the next stage, for bits and items. Find the hideout at the dead end of Great Canyon\'s bottom area, past the heap of cut stone blocks at the foot of the '
+           'Digimon of the next stage, for bits and items, and keeps a shelf of Tech Disks that teach this port\'s own '
+           'moves. Find the hideout at the dead end of Great Canyon\'s bottom area, past the heap of cut stone blocks at the foot of the '
            'cliff; the back room is through the door in the Secret Item Shop\'s left wall (the shop opens once Numemon, '
            'Devimon, Mamemon or Mojyamon lives in File City). Needs the '
            'exact disc image listed in DISC.md."',
@@ -1179,6 +1196,7 @@ def main():
                            broke=BROKE_LINES[0], short=SHORT_LINES[0], never=NEVER_LINES[0], head=PRICE_HEAD),
                 spawn=list(F.SPAWN0), cast=[rec(ROWS[PROOF], r) for r in CAST[ROWS[PROOF]]],
                 haul=dict(trigger=RECRUIT_TRIGGER, items=[list(x) for x in HAUL_ITEMS], bits=HAUL_BITS, exit=EXIT_PAGES[0][0]),
+                menu=dict(goon=list(GOON_MENU), boss=list(BOSS_MENU)),
                 host=host(HOST), town=host(TOWN), screens=[])
     for i, name in enumerate(NAMES):
         b, d = built(i), os.path.join(out_dir, name.lower())
