@@ -2823,6 +2823,36 @@ def dwmoves_learners(build):
             for k, who in re.findall(r"(?m)^learners: dw\.moves:move/(\w+): (.*)$", out.stdout + out.stderr)}
 
 
+PARA = 0x80138460              # PARTNER_PARA: condition u32 +0, poopLevel i16 +0x18, poopingTimer +0x20 (params.h)
+UI_BOX_DATA = 0x8013D390       # UIBoxData[6], 0x24 B each, state i16 at +0x12 (include/dw/ui.h)
+
+
+def no_poop(g):
+    """fresh() (and so force()) leaves poopLevel 0: the next field tick sets the poop bit 8 with poopingTimer =
+    (discipline + 20) * 12, each battle takes 400 off it, and at 0 the partner's wild poop (state 7) holds the Tamer in
+    state 6 until it is close (partner_impl.c:1671-1675, tamer.c:943-944, partner.c:593-631,971-994). poopLevel 9999 and
+    the bit cleared: no poop in a dwmoves run (ruling R6: fresh() has callers in other tools, so here)."""
+    g.d.write_bytes(struct.pack("<h", 9999), PARA + 0x18)
+    g.d.write_bytes(struct.pack("<I", u32(g.d.read(PARA, 4)) & ~8), PARA)
+
+
+def no_control(r, label):
+    """A fight that never handed control back: what holds the Tamer, logged, and the screenshot copied out of the run
+    folder (the next launch wipes it) into <build>/verify_content/dwmoves_no_control."""
+    from field_drive import ACTIVE_INSTRUCTION, IS_SCRIPT_PAUSED
+    g, rd = r.g, r.g.d.read
+    cond, (timer,) = u32(rd(PARA, 4)), struct.unpack("<h", rd(PARA + 0x20, 2))
+    boxes = [struct.unpack("<h", rd(UI_BOX_DATA + 0x24 * i + 0x12, 2))[0] for i in range(6)]
+    keep = os.path.join(r.a.build, "verify_content", "dwmoves_no_control")
+    os.makedirs(keep, exist_ok=True)
+    kept = os.path.join(keep, "%s_%s.png" % (os.path.basename(r.out), label))
+    shutil.copyfile(r.shot(label + "_no_control"), kept)
+    print("MEASURE %s: no control: partner %d, partner_state %d sub %d, tamer_state %d, game state %d, poop bit %d, "
+          "poopingTimer %d, poopLevel %d, IS_SCRIPT_PAUSED %d, active op %#x, UI box states %s, shot %s"
+          % (label, g.partner_type, g.partner_state, g.partner_sub_state, g.tamer_state, r.f.gstate(), cond >> 3 & 1,
+             timer, g.poop_level, r.f.i32(IS_SCRIPT_PAUSED), rd(ACTIVE_INSTRUCTION, 1)[0], boxes, kept), flush=True)
+
+
 def field_fight(r, timeout=150):
     """Run.battle's walk into a wild Digimon of the battle room, waiting out startBattle's transient state 1 as
     talk_fight does: the load or setup (3 or 2), then the fight's 1."""
@@ -2832,6 +2862,7 @@ def field_fight(r, timeout=150):
     g, f = r.g, r.f
     g.warp(BATTLE_ROOM)
     fresh(g)
+    no_poop(g)
     g.d.write_bytes(struct.pack("<hh", 9999, 9999), PARTNER_MAX_HP + 4)
     end = time.time() + timeout
     while time.time() < end and f.gstate() not in BATTLE:
@@ -2868,18 +2899,22 @@ def idle_falls(r, secs=30):
     disarm_foes(r)
     at, falls = fs[0][0] + 0x4C, 0
     g.d.write_bytes(struct.pack("<h", 9000), at)
-    end = time.time() + secs
+    t0 = time.time()
+    end = t0 + secs
     while time.time() < end and r.f.gstate() in BATTLE_STATES:
         if struct.unpack("<h", g.d.read(at, 2))[0] < 9000:
             falls += 1
             g.d.write_bytes(struct.pack("<h", 9000), at)
         g.d.write_bytes(struct.pack("<h", 9000), PARTNER + 0x4C)
         time.sleep(0.02)
-    print("MEASURE control: no move equipped, the foe's HP fell %d times in %d s" % (falls, secs), flush=True)
+    print("MEASURE control: no move equipped, the foe's HP fell %d times in %.1f s" % (falls, time.time() - t0),
+          flush=True)
     r.check(falls == 0, "the control: with no move equipped the foe's HP never falls (%d)" % falls)
     fin = Fin(r, r.a, {}, the_disc(), g.partner_type)
     fin.flee("the control")
-    need(r, fin.control("the control fled"), "the control fight is over")
+    if not fin.control("the control fled"):
+        no_control(r, "control")
+        raise RuntimeError("the control fight is over")
 
 
 def cast_alone(r, t, m, stock_moves):
@@ -2917,9 +2952,8 @@ def cast_alone(r, t, m, stock_moves):
           flush=True)
     r.check(0x100 + Lid in casts and n >= 1, "%s: partner %d cast its L %#x with %d damage events on the foe"
             % (key, t, Lid, n))
-    if not win_out(r, "%s won" % key):          # say what held the Tamer
-        print("MEASURE %s: no control: partner %d, partner_state %d, tamer_state %d, shot %s"
-              % (key, g.partner_type, g.partner_state, g.tamer_state, r.shot(key + "_no_control")), flush=True)
+    if not win_out(r, "%s won" % key):
+        no_control(r, key)
     at_rest(r, "%s after the fight" % key, rest, idx)
 
 
@@ -2951,6 +2985,7 @@ def dwmoves_cast(a):
             need(r, r.wait_filled(), "dw.content filled the arena")
             r.f.enter()
             setup(r.g, t)
+            no_poop(r.g)
             if first:
                 idle_falls(r)
         except Exception as ex:
@@ -2968,8 +3003,8 @@ def dwmoves_off(a):
     """`dwmoves_off` (Review Focus 1): with dw.moves on (mods/state.toml), Agumon with stock 0x2F and 0x30 in slots 0
     and 2 and ember_volley in slot 1, Save Anywhere: the card's slot 1 is 0xFF (no Ruling M9 fill: a stock move beside
     it), the record has the moves_equipped and moves_learned lines. Relaunched with dw.moves inactive: it is not loaded,
-    Continue plays (slot 1 0xFF, a field fight won with slots 0 and 2), saved again the entry keeps both lines.
-    Relaunched with it on: ember_volley is learned again and equipped in slot 1."""
+    Continue plays (slot 1 0xFF, a field fight won with slots 0 and 2, the foes disarmed), saved again the entry keeps
+    both lines. Relaunched with it on: ember_volley is learned again and equipped in slot 1."""
     import gen_moves
     from verify_content import PKG, land_moves, save_anywhere as save, setup
     a.roster = False
@@ -2981,6 +3016,7 @@ def dwmoves_off(a):
         r.f.enter()
         if r.g.partner_type != AGUMON_T:
             setup(r.g, AGUMON_T)
+        no_poop(r.g)
         i = equip_pack(r, {0: 0x2F, 1: key, 2: 0x30}).get(1)
         need(r, i, "ember_volley taught and equipped in slot 1")
         s0, _rec = save(r)
@@ -2999,12 +3035,13 @@ def dwmoves_off(a):
              "Continue is not refused: Agumon, slot 1 reads 0xFF (%d, %s, %s)"
              % (g.partner_type, g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
         need(r, field_fight(r), "a field fight starts with dw.moves off")
+        disarm_foes(r)
         seen, hits = land_moves(r, AGUMON_T, [0x2F, 0x30], equip=False, timeout=240)
         print("MEASURE dw.moves off: casts %s, damage events %s" % (seen, hits), flush=True)
         r.check(all(seen.get(x) and hits.get(x) for x in (0x2F, 0x30)),
                 "dw.moves off: slots 0 and 2 cast with damage events (%s, %s)" % (seen, hits))
         if not win_out(r, "won with dw.moves off"):
-            r.shot("off_fight_end")
+            no_control(r, "off")
             raise RuntimeError("the fight never ended (partner %d)" % g.partner_type)
         s1, _rec = save(r)
         e = newest_entry(r.cards)
