@@ -3161,7 +3161,9 @@ def factory_fight(r, v, label):
                 casts.add(c)
                 last[p] = c
     t0 = time.time()
-    seen, hits = duel(r, fs[0][0], [], [0x2E + k], tick=tick)
+    live = [p for p, _t in fs if r.i16(p + ENT_CUR_HP) > 0]    # the duel follows one foe: one the other has not killed
+    need(r, live, "%s: a foe is alive at the pin" % label)
+    seen, hits = duel(r, live[0], [], [0x2E + k], tick=tick)
     foe_dump(r, "%s after %.0f s" % (label, time.time() - t0))
     g.d.write_bytes(own, PARTNER + ENT_MOVES)
     used = g.d.read(u32(g.d.read(COMBAT_DATA_PTR, 4)) + USED_MOVES, 12).split(b"\xff")[0]
