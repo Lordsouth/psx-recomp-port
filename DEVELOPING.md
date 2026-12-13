@@ -186,7 +186,8 @@ docs/CONTENT.md, Maps):
 `content move test add <key> <name>` adds a fake technique (name and icon only, no battle data) to the Tech
 screen's move list, so its pages 2+ can be driven (`tools/verify_moves.py --mode pages`).
 `content move teach <key>` sets a loaded pack move learned (queued; its index in `content slot log`;
-`tools/verify_moves.py --mode equip`, `evolve_clears`), as battle learning will in Part 9 Phase B.
+`tools/verify_moves.py --mode equip`, `evolve_clears`), as battle learning, a `teach` item or a map script's `teach`
+does (docs/CONTENT.md "Moves", Ways to learn).
 `content select test <package> <feature> <0|1>` ticks a feature in the selection as the launcher does and saves
 `mods/state.toml` (`tools/dw15_verify_toggle.py`).
 `content item give <key> <count>` binds a pack item and puts it in the bag by giveItem's rule (queued; its result in

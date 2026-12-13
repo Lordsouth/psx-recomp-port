@@ -814,7 +814,9 @@ Fire with Winter Blast's effect, for instance, is learnable by exactly the Spit 
 reaches (Agumon among them). `content_check check` with your disc lists each move's learners, and warns "no Digimon can
 learn it" when there are none; without a disc it says they are unknown. An effect file's own species lists count as
 the effect's (`content_check` reads them as it reads the disc's). The game asks the same rule of the partner as it is
-now (its live move list) on the Tech screen and at a load. A fight does not ask it again: an equip lasts only while the
+now (its live move list, and for a stock Digimon the effect type the game's own table gives, a preloaded mod's change
+included, such as the Expanded Roster's 114) on the Tech screen, in battle learning, for a `teach`, in Battle Mode and
+at a load; `content_check` reads the disc's table. A fight does not ask it again: an equip lasts only while the
 partner stays the species it was equipped on, and the lend checks only that the move has its own slot, or that its
 `animation` move is in the partner's live move list (In a fight, below).
 
@@ -827,14 +829,15 @@ starter's move. Pack moves cannot be overridden yet (`[override."<key>"]` of a m
 **Ways to learn.** A pack move is learned in one of three ways, and is never learned by a Digimon the learner rule
 (above) rules out. A learned move stays learned (the record keeps it, Saves).
 - **In battle.** After a field battle you win, the game's own learning step (the one that teaches stock techniques)
-  also considers each pack move that was lent to a fighter in that fight and that the partner has not learned, in the
-  order the fight used them. A move is a candidate when the partner can learn it and its `element` is one of the
+  also considers each pack move an enemy cast in that fight (the game's list of the enemies' techniques) that the
+  partner has not learned, in the order they were cast; a pack move two enemy species cast is considered once. A move
+  is a candidate when the partner can learn it and its `element` is one of the
   partner's three specials; `learn[j]` for the first special that matches is its chance, rolled exactly as a stock
-  technique's is (`learn[j]` beats a roll of 0 to 99, so 100 always learns it and 0 never does). Stock techniques the
+  technique's is (`learn[j]` beats a roll of 0 to 99, so 100 always passes the roll and 0 never does). Stock techniques the
   fighters cast roll as they always did, in the same pass; if several candidates succeed one of them is picked, as in
   the stock game, and the box shows `<name> learned!`. The `dw.vanilla.gameplay` mod's learning setting changes
-  the roll's limit (to 50, or 1) for pack moves as it does for stock ones: with limit 1, a move with `learn` above 0 in its column is
-  always learned. A fight you lose or flee, a tournament round and a Battle Mode match teach nothing. A move an enemy
+  the roll's limit (to 50, or 1) for pack moves as it does for stock ones: with limit 1, a move with `learn` above 0
+  in its column always becomes a candidate (one of the candidates is learned). A fight you lose or flee, a tournament round and a Battle Mode match teach nothing. A move an enemy
   cast that this session no longer has (a save state taken with another pack set) is skipped without a line, and never
   stands for a stock technique.
 - **From an item.** A `teach` effect (Items, "Teach"): field only, refused with the stock head-shake (the item kept)
@@ -897,8 +900,8 @@ registration still hashes to its stamp, so a slot re-registered as another Digim
 is `format = 9`, which older ports refuse; the format is written only when a line exists, and a bad line (a
 registration outside 0-39, a slot outside 0-2, a stamp that is not exactly 8 hex digits, the same slot twice, a key
 that is not a move, more than 120 lines) refuses the record whole. In Versus mode (the card read with the pack
-installed) each fighter's pack moves are lent for the match, and the pack slot is a command in the Your Call menu. Without
-the pack the registration fights with the stock move the card holds in that slot: a registration made with only pack
+installed) each fighter's pack moves are lent for the match, and, as a stock move's, the pack slot is a command in the
+Your Call menu when the fighter's brains give the full 7-command menu (500 and up). Without the pack the registration fights with the stock move the card holds in that slot: a registration made with only pack
 moves holds the partner's first learned stock move there (the fill, below), so the match starts and plays with no input
 waiting. A registration whose pack Digimon is not bound fights as its stand-in, with the stand-in's moves, and its lines
 are carried unused. With the Expanded Roster on the stamp is of the card's own bytes (the roster's stand-in), so a
@@ -1406,8 +1409,9 @@ the built file gives it, unless a **`[[character]]`** names it, and then it is t
 [[character]]                  # at most 8
 name = "guard"                 # a-z, 0-9, _, once per screen: what `fight` names
 record = 0                     # the record of screen.map (0-7), once per screen: its place, path and talk script id
-digimon = "stock:digimon/guardromon"   # a Digimon key, stock or pack
-moves = ["stock:move/spit_fire", "my.pack:move/frost_spit"]   # optional, 1-4: what it fights with (below)
+digimon = "stock:digimon/agumon"   # a Digimon key, stock or pack
+moves = ["stock:move/spit_fire", "my.pack:move/frost_spit"]   # optional, 1-4: what it fights with (below; Agumon's
+                                                              # list holds Spit Fire, frost_spit's animation)
 autotalk = 0                   # 0-255, default 0: 0 talks on confirm, 1 as soon as the player touches it, others never
 when = "not flag guard_beaten" # optional: placed only while this holds
 ```
@@ -1426,9 +1430,9 @@ when = "not flag guard_beaten" # optional: placed only while this holds
   cast. A pack move on a stock-model Digimon must pass the learner rule (Moves); a stock move that is not in the
   Digimon's list is refused naming it. Both checks need your disc: without one the folder loads, and a move that
   cannot be lent leaves its slot empty for the fight (`content.move.lend_failed`, never a crash). A stage-5 override
-  of the Digimon's `moves` or `model` skips the load checks for the characters that name it, and the lend's own check
-  stands. Only a screen of a pack serves the list; a stock map's characters are never lent anything, whatever an old
-  record says.
+  of the Digimon's `moves`, `model` or `effect_type` skips the load checks for the characters that name it, and the
+  lend's own check stands. Only a screen of a pack serves the list; a stock map's characters are never lent anything,
+  whatever an old record says.
 - **When its Digimon gets a slot.** A pack Digimon is given its slot when the screen's row is given, and keeps it while
   the row is held, on screen or not. If it can get none, that character is not placed, loudly: `ERROR: map <key>:
   character <name> (<digimon>) not placed: no slot` (`content.map.character_unbound`); the rest of the screen plays.

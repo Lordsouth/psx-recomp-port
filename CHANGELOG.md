@@ -26,7 +26,8 @@ considers it, by the move's `learn` chances (three numbers, one for each of the 
 the end box says `<name> learned!`. A new item effect, `teach` (effect vocabulary 2, field only), teaches the partner
 a pack move and is refused, the item kept, when the partner knows it or cannot learn it. A map script's `teach <move
 key>` does the same, and `if knows <move key>` / `if not knows <move key>` test it. Learned pack moves also count as
-techs for evolutions and the Evolution Guide (a save without the pack counts only what it holds).
+techs for evolutions and the Evolution Guide, up to the game's cap of 127 (a save without the pack counts only what it
+holds).
 
 A map character can fight with pack moves: `moves` (1 to 4 stock or pack moves) in a `[[character]]` table, each lent
 for the fight like the partner's. Two fighters of one species can each cast their own. A stock-model Digimon given a

@@ -304,9 +304,23 @@ so the learner rule's list test is exactly what makes it hit.
   slot that is not 0xFF (a pack-only registration would otherwise wait on CONFIRM) and `VS__combatInit` builds the command
   menu from the slots before the EFE init runs.
 - **Ruling M4 as built.** The count is a call-original wrap of `getNumMasteredMoves` plus the native choosers' own
-  addition, the popcount of `LEARNED_EXTRA`, held at 127.
+  addition, the popcount of `LEARNED_EXTRA`. Both are held at 127, the top of the game's int8 count (the native
+  count too, since the final review's fix wave: unheld, 128 learned moves read -128).
 - **The `teach` item and script statements.** `stock:move` keys are refused by the `teach` item at load (only pack moves
   have learned bits) and accepted and inert in a script's `teach` and `if knows`.
+- **Map character checks** (Task 1 fix round, with the final review's addition). The load checks of a character's
+  `moves` run only with a disc, and skip a Digimon whose `moves`, `model` or `effect_type` an admitted pack's override
+  changes: overrides merge at stage 5, after a map can still be refused, so the checked row would not be the served
+  one. The lend's own check is the floor.
+- **The learner's effect type** (final review, replacing Task 3's "the teach derives the type itself"). Every runtime
+  learner check (the Tech screen, battle learning, the `teach` item, a script's `teach` and `if knows`, Versus, a record
+  load) asks the rows `getOriginalType` reads, a preloaded mod's patch included (the Expanded Roster's type 114 reads
+  115); offline and load-time checks read the disc's table. A stock Digimon keeps its own effect type whatever an
+  override names, in the rule as at run time.
+- **One roll per pack move** (final review). A pack move fought as two lent numbers (two species lent it) rolls once and
+  is one candidate at most in the winner draw, as a stock technique is.
+- **A stale roster tag** (final review). Versus treats a registration as a roster stand-in only while its tag's hash
+  matches the registration (the roster's own rule), so a slot re-registered with the roster off keeps its pack moves.
 
 ### 6. The port's own moves (Phase C)
 
