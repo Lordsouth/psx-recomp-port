@@ -6,7 +6,7 @@ description = "Teaches Bramble Snare."
 price = 9000
 merit_price = 0
 use = "field"
-droppable = true
+droppable = false
 sort = "disk"
 icon = "icon.tim"
 
