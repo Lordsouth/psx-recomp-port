@@ -18,8 +18,8 @@ screen holds the same MAYO03 slot 4).
           HP is poked so the outcome is the one under test: the numbers are not
           judged here. --wide does it at 21:9 with the Expanded Roster on.
           --brains N checks Battle End Freeze Fix on the win (docs/GAME.md 12.1)
-    reward fresh sandbox card, HP poked as fight does: the boss's one-time reward (gen_newmap.py REWARD,
-          docs/GAME.md 6.2). A first win with a full bag takes nothing and leaves the flag clear; the next win
+    reward fresh sandbox card, HP poked as fight does: the boss's one-time reward (gen_newmap.py HAUL and its Tech
+          Disk, 9 kinds; docs/GAME.md 6.2), the paid boxes found in the script the glade was served. A first win with a full bag takes nothing and leaves the flag clear; the next win
           with room pays (bag read from guest memory, flag set, paid box in the script that ran); the one after
           pays nothing. Saves on the glade and keeps that card: `off --card reward` loads it on the stock game
           with the flag and the items still on it
@@ -59,16 +59,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
 from dwgame import kept_state  # noqa: E402
 import newmap_engine as E  # noqa: E402
-from gen_newmap import (BITS, FULL_LINES, HAUL, PAID_PAGES, PURSE_LINES, REWARD_TRIGGER,  # noqa: E402
-                        SCRATCH_PSTAT, STACK_LINES, boss_script)
+from gen_newmap import (BITS, FULL_LINES, HAUL, PURSE_LINES, REWARD_TRIGGER, SCRATCH_PSTAT,  # noqa: E402
+                        STACK_LINES)
 from verify_evoguide import named  # noqa: E402
-from verify_content import newest_entry  # noqa: E402
+from verify_content import bound_value, newest_entry  # noqa: E402
 from field_drive import (  # noqa: E402
     Field, UP, TAMER, NPC0, CAMERA, IS_SCRIPT_PAUSED, PREVIOUS_SCREEN, CURRENT_EXIT, NPC_ON_MAP,
     NPC_STATS, PARTNER_STATS, HOUR, CURRENT_FRAME, MONEY, TRIGGER_BASE)
 
 
 ITEM_PARA = 0x801269DC                            # the item table, 32 B each, the name first
+MAP_SCRIPT_BUFFER = 0x801B9ED8                    # the screen's served script, 0x4000 B (docs/GAME.md 4.1)
+# Part 9 Phase C Task 4: the haul's Tech Disk, a dw.moves item (literals, so a generator change shows here); its bag
+# value is the session's binding, read from the game log
+DISK, DISK_NAME = "dw.moves:item/bramble_snare_disk", "Bramble Disk"
 ROW_122 = 122                                     # a stock map next door in the table, run to see the glade left it alone (TUNN07_2)
 STATE = ('format_version = 2\n\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n'
          '[[package]]\nid = "dw.vanilla.qol"\nversion = "1.0.0"\n\n'
@@ -414,16 +418,24 @@ def _run(a):
 
     def reward():
         names = [g.d.read(ITEM_PARA + 32 * i, 20).split(b"\0")[0].decode("ascii") for i, _, _ in HAUL]   # as the game names them
-        pages = PAID_PAGES(names)
-        script = boss_script(names)        # the bytes the game is served (test_content_check: the folder compiles to them)
+        # the paid boxes: a line per stock item, the disk's, then the bits, three a box (the folder's `text paid`)
+        lines = (["Got %s x%d!" % (name, n) for name, (_, n, _) in zip(names, HAUL)] + ["Got %s x1!" % DISK_NAME]
+                 + ["Got %d bits!" % BITS])
+        pages = [tuple(lines[i:i + 3]) for i in range(0, len(lines), 3)]
         texts = {"p%d" % k: E.dialog_text(pg) for k, pg in enumerate(pages)}
         texts.update(full=E.dialog_text(FULL_LINES), stack=E.dialog_text(STACK_LINES), purse=E.dialog_text(PURSE_LINES))
-        at = {k: script.find(t) + len(t) + 4 for k, t in texts.items()}     # where the pointer sits with that box up
-        assert min(at.values()) > 4 and len(set(at.values())) == len(at), "every box must be in the script, once"
+        at = {}
+
+        def served():                      # the script the game was served on the glade: where each box's pointer sits
+            script = g.d.read(MAP_SCRIPT_BUFFER, 0x4000)
+            at.update({k: script.find(t) + len(t) + 4 for k, t in texts.items()})
+            check(min(at.values()) > 4 and len(set(at.values())) == len(at), "every box is in the served script, once "
+                  "(%s)" % at)
         seen = lambda: [k for o in f.boxes for k, v in at.items() if v == o]     # the boxes shown, in order
         counts = lambda b: {t: k for t, k in zip(b[:30], b[30:60]) if t != 0xFF}
         haul = {i: n for i, n, _ in HAUL}
         kinds = [i for i, _, _ in HAUL]
+        log = os.path.join(out, a.mode + ".log")
         pay_boxes = ["p%d" % k for k in range(len(pages))]
         money = lambda: f.i32(MONEY)
         limit = 999999 - BITS                          # the purse after the fight's own bits must not pass this
@@ -483,9 +495,11 @@ def _run(a):
         to_host()
         walk_in()
         boss_fresh("on arrival")
+        served()
+        stop()
         vec = calibrate()
         size = f.bag()[90]
-        need = len(HAUL)
+        need = len(HAUL) + 1                           # the stock kinds and the disk
         check(size > need and not f.trigger(REWARD_TRIGGER) and not set(haul) & set(counts(f.bag())),
               "a fresh card: bag size %d (the haul needs up to %d slots), none of it held, trigger %d clear"
               % (size, need, REWARD_TRIGGER))
@@ -510,21 +524,24 @@ def _run(a):
         before, after = again(room(need), cash=limit - 5000 + 1)                           # purse 1 over after the fight's bits
         unpaid("next win, room but %d bits in the purse after the fight (limit %d)" % (limit + 1, limit), before, after, "purse")
         before, after = again(room(need), paid=5000 + BITS, cash=100000)                              # exactly enough room
-        want = {**counts(before), **haul}
+        disk = bound_value(log, DISK)
+        want = {**counts(before), **haul, disk: 1}
         check(counts(after) == want and f.trigger(REWARD_TRIGGER) and seen() == pay_boxes,
-              "next win, %d free slots: every haul item arrived (%s), %d bits with them, trigger %d set, boxes shown %s"
-              % (need, {i: counts(after).get(i) for i in haul}, BITS, REWARD_TRIGGER, seen()))
+              "next win, %d free slots: every haul item arrived (%s), %s x1 (item value %s), %d bits with them, "
+              "trigger %d set, boxes shown %s" % (need, {i: counts(after).get(i) for i in haul}, DISK, disk, BITS,
+                                                  REWARD_TRIGGER, seen()))
         stop()
-        before, after = again(None)
-        check(after == before and f.trigger(REWARD_TRIGGER) and seen() == [],
-              "second win: nothing more (%s), trigger %d still set, no box shown (boxes seen %s)"
-              % ("bag the same" if after == before else counts(after), REWARD_TRIGGER, seen()))
-        stop()
+        for _ in range(2):                             # a new save that won the haul: no arrival adds a disk
+            before, after = again(None)
+            check(after == before and counts(after).get(disk) == 1 and f.trigger(REWARD_TRIGGER) and seen() == [],
+                  "next visit and win: nothing more (%s), one %s, trigger %d still set, no box shown (boxes seen %s)"
+                  % ("bag the same" if after == before else counts(after), DISK, REWARD_TRIGGER, seen()))
+            stop()
         # the card as it was before the payment: the stack boundary (94 + 5 is exactly 99) and the purse exactly at the
         # limit, which ADD_MONEY then fills to its 999,999
         clear_trigger()
         before, after = again(room(need, [(23, 99 - haul[23])]), paid=999999 - (limit - 5000), cash=limit - 5000)
-        want = {**counts(before), **haul, 23: 99}
+        want = {**counts(before), **haul, 23: 99, disk: 1}
         check(counts(after) == want and f.trigger(REWARD_TRIGGER) and money() == 999999 and seen() == pay_boxes,
               "flag cleared, item 23 at %d, purse at the limit: paid, item 23 now %d (stack stops at 99), bits %d, boxes %s"
               % (99 - haul[23], counts(after).get(23), money(), seen()))

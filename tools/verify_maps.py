@@ -139,6 +139,16 @@ The glade from its folder (the `glade` feature on, nothing in mods/packs):
                   exit 0 at the glade's resume spot): CONTINUE lands there, the MAYO03 load binds the glade and applies
                   its door, and walking north through it reaches the glade's arrival.
 
+The hauls' Tech Disks (Part 9 Phase C Task 4; that map's feature on, nothing in mods/packs), one mode a boss:
+  catchup_glade, catchup_factory, catchup_market
+                  the seed card with the haul's trigger set (630, 629, 631) and the map pack's flag boss_disk clear, a
+                  save that took the haul before Phase C. Each boss screen entered by the game's door code: a full bag
+                  shows the arrival's bag-full box, changes nothing and leaves the flag clear; with one free slot the
+                  box names the disk, the disk is the bag's only change and the flag is set; again, no box and no
+                  change (the market: BMHD4 refuses, BMBR1 pays, then neither again, one dw.market flag). Then a new
+                  save's path (trigger and flag cleared, the disk taken out): the boss beaten with room pays the haul
+                  with exactly one disk, and two more visits to each screen add none.
+
   py -3.12 tools/verify_maps.py entrance_probe --build <abs build-debug> --seed C:/Users/boura/hdb-world --port 7890
 """
 import argparse
@@ -157,7 +167,7 @@ from dwgame import kept_state                                        # noqa: E40
 from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
                          GENERAL_BUFFER, HOUR, CAMERA, HOVERED_COMMAND, CURRENT_COMMAND, PREVIOUS_SCREEN)
 from verify_content import (Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_MAP, save_log,  # noqa: E402
-                            newest_entry, var_set, var_get, RECORD, L, ARENA, read_record)
+                            newest_entry, var_set, var_get, RECORD, L, ARENA, read_record, bound_value)
 import newmap_engine as E                                            # noqa: E402
 from verify_starters import blank_cards                              # noqa: E402
 
@@ -1206,6 +1216,135 @@ def old_card(a):
     return finish(r, "old_card")
 
 
+# ---- the hauls' Tech Disks: the catch-up (Part 9 Phase C Task 4) ---------------------------------------------------
+# Literals, not read from the generators, so a generator change shows here: per boss its map feature, the pack whose
+# flag boss_disk the catch-up keeps, the screens whose arrival holds it, the haul's stock trigger, the disk, its name,
+# the boss (screen, record slot, bits its win pays with the haul's) and the spec.json that places it.
+CATCHUP_MAPS = {
+    "glade": (PKG("dw.newmaps", "glade"), "dw.glade", ["dw.glade:map/glade"], 630,
+              "dw.moves:item/bramble_snare_disk", "Bramble Disk", ("dw.glade:map/glade", 0, 5000 + 60000), "spec.json"),
+    "factory": (PKG("dw.newmaps.factory", "factory"), "dw.factory", ["dw.factory:map/afac4"], 629,
+                "dw.moves:item/static_tempest_disk", "Static Disk", ("dw.factory:map/afac4", 0, 9999),
+                os.path.join("factory", "spec.json")),
+    "market": (PKG("dw.newmaps.market", "market"), "dw.market", ["dw.market:map/bmhd4", "dw.market:map/bmbr1"], 631,
+               "dw.moves:item/meteor_fist_disk", "Meteor Disk", ("dw.market:map/bmhd4", 0, 9999 + 100000),
+               os.path.join("market", "spec.json")),
+}
+LEFT_HERE, FULL, MAKE_ROOM = "A Tech Disk was left here.", "Your bag is full.", "Make room and come back."
+PARA = 0x80138460                         # PARTNER_PARA
+
+
+def no_poop(g):
+    """verify_moves.no_poop (ledger P-1): poopLevel 9999 and the poop bit cleared, so no wild poop holds the Tamer at a
+    win's return."""
+    g.d.write_bytes(struct.pack("<h", 9999), PARA + 0x18)
+    g.d.write_bytes(struct.pack("<I", struct.unpack("<I", g.d.read(PARA, 4))[0] & ~8), PARA)
+
+
+def arrive(r, key, lines, timeout=40):
+    """Onto pack screen `key` by the game's own door code (tamer state 5, exit 0; the screen bound first), without
+    waiting for control as Game.warp does: an arrival box holds the Tamer in state 6. Every box the arrival shows is
+    read, then pressed. Returns (row, the texts of `lines` the boxes showed, in order)."""
+    g, f = r.g, r.f
+    if row_of(map_rows(r), key) is None:
+        r.cmd("map bind " + key)
+        f.wait_for(lambda: row_of(map_rows(r), key) is not None, 30)
+    v = row_of(map_rows(r), key)
+    g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+    g.set("target_map", v)
+    g.set("current_exit", 0)
+    g.set_atomic(("tamer_state", 5), ("tamer_substate", 0))
+    f.wait_for(lambda: f.screen() == v, 60)
+    seen = f.press_boxes(lines, timeout)
+    idle = f.i32(IS_SCRIPT_PAUSED) == 1 and g.tamer_state == 0 and f.gstate() == 0
+    r.check(f.screen() == v and idle, "onto %s (row %s): in control after its arrival (boxes %s)" % (key, v, seen))
+    return v, seen
+
+
+def catchup(a, boss):
+    """The haul's Tech Disk for a save that took the haul before Phase C (Ruling M6, docs/GAME.md 7.17): the seed card
+    with the haul's trigger N set and the map pack's flag boss_disk clear, the map feature on (nothing in mods/packs).
+    Each screen is entered by the game's door code (arrive). A full bag: the arrival's box says so, the bag is
+    unchanged and the flag clear. One free slot: the box names the disk, it is the only change to the bag and the flag
+    is set. Again: no box, no change. On the market both screens hold the catch-up on dw.market's one flag: the disk
+    comes on BMBR1 after BMHD4's refusal, then neither pays again. Then a new save's path: N and the flag clear, the
+    disk taken out, the boss beaten with room: the whole haul with exactly one disk, N and the flag set, and two more
+    arrivals change nothing."""
+    state, pack, keys, n, disk, name, (boss_key, slot, bits), spec_file = CATCHUP_MAPS[boss]
+    spec = json.load(open(os.path.join(a.build, "newmap", spec_file)))
+    lines = [LEFT_HERE, FULL, MAKE_ROOM, "Got %s x1!" % name]
+    full_box, got_box = [LEFT_HERE, FULL, MAKE_ROOM], [LEFT_HERE, "Got %s x1!" % name]
+    packs = os.path.join(a.build, "mods", "packs")
+    if os.path.isdir(packs) and os.listdir(packs):
+        raise SystemExit("this mode needs an empty packs folder: %s holds %s" % (packs, os.listdir(packs)))
+    r = Run(a, "maps_catchup_" + boss, state)
+    g, f, check = r.g, r.f, r.check
+    counts = lambda: {t: k for t, k in zip(f.bag()[:30], f.bag()[30:60]) if t != 0xFF}   # noqa: E731
+    away = lambda: g.warp(HOST, 0)                                                        # noqa: E731
+
+    def visit(key, want, label):
+        """Onto `key`: the boxes are `want`; the bag before and after."""
+        before = counts()
+        v, seen = arrive(r, key, lines)
+        check(seen == want, "%s: %s's arrival showed %s (%s)" % (label, key, want or "no box", seen))
+        after = counts()
+        away()
+        return before, after
+
+    try:
+        if not check(r.wait_filled(), "dw.content filled the arena"):
+            return finish(r, "catchup_" + boss)
+        f.enter()
+        size = f.bag()[90]
+        f.set_trigger(n)
+        check(f.trigger(n) and flag(r, "boss_disk", pack) == 0, "a save that took the haul before Phase C: trigger %d "
+              "set, %s boss_disk %s" % (n, pack, flag(r, "boss_disk", pack)))
+        fillers = [(t, 1) for t in range(40, 40 + size)]                                 # stock items, none a haul's
+        f.set_bag(fillers)
+        before, after = visit(keys[0], full_box, "a full bag (%d slots)" % size)
+        check(after == before and flag(r, "boss_disk", pack) == 0, "a full bag: the bag unchanged (%s), boss_disk %s"
+              % ("same" if after == before else after, flag(r, "boss_disk", pack)))
+        f.set_bag(fillers[:size - 1])
+        before, after = visit(keys[-1], got_box, "one free slot")
+        v = bound_value(r.log, disk)
+        check(v is not None and after == {**before, v: 1} and flag(r, "boss_disk", pack) == 1,
+              "one free slot: the only change to the bag is %s x1 (item value %s: %s), boss_disk %s"
+              % (disk, v, {t: k for t, k in after.items() if before.get(t) != k}, flag(r, "boss_disk", pack)))
+        for key in keys:
+            before, after = visit(key, [], "again")
+            check(after == before and flag(r, "boss_disk", pack) == 1, "again on %s: the bag unchanged (%s)"
+                  % (key, "same" if after == before else after))
+        # a new save's path: the haul won with room pays the disk once, and no arrival adds another
+        var_set(r, pack, "boss_disk", 0)
+        b = g.d.read(TRIGGERS[0] + n // 8, 1)[0]
+        g.d.write_bytes(bytes([b & ~(1 << n % 8)]), TRIGGERS[0] + n // 8)
+        f.set_bag([])
+        check(not f.trigger(n) and flag(r, "boss_disk", pack) == 0, "a new save: trigger %d clear, boss_disk 0" % n)
+        row, _ = arrive(r, boss_key, lines)
+        vec = f.calibrate()
+        if boss == "glade":
+            x, z, centre = spec["boss"]["at"][0], spec["boss"]["at"][2], tuple(spec["meadow"][1])
+        else:
+            x, z = next(c["at"] for sc in spec["screens"] if sc["key"] == boss_key for c in sc["cast"]
+                        if c["slot"] == slot)
+            centre = (x, z - 700)
+        no_poop(g)
+        f.talk(vec, (x, 0, z), centre)
+        f.win_group([slot], bits, row)
+        got = counts()
+        check(got.get(v) == 1 and f.trigger(n) and flag(r, "boss_disk", pack) == 1,
+              "the win paid the haul with exactly one %s (%s), trigger %d set, boss_disk %s"
+              % (disk, got, n, flag(r, "boss_disk", pack)))
+        away()
+        for key in keys + keys:
+            before, after = visit(key, [], "after the win")
+            check(after == before and after.get(v) == 1, "after the win, on %s: one disk, the bag unchanged (%s)"
+                  % (key, "same" if after == before else after))
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+    return finish(r, "catchup_" + boss)
+
+
 # ---- pack flags and variables (Part 8 Phase B Task 1) ----------------------------------------------------------------
 FLAGS_KEY = "dw.test:map/flags"
 SHUT, OPEN, TWICE, CLOSES = ("The gate is shut.", "The gate is open.", "Talked twice or more.",  # dw.test/maps/flags
@@ -1226,8 +1365,8 @@ def flags_pack(tmp):
     return dest
 
 
-def flag(r, name="gate"):
-    got = r.cmd("flag dw.test %s" % name).strip()
+def flag(r, name="gate", pack="dw.test"):
+    got = r.cmd("flag %s %s" % (pack, name)).strip()
     return int(got) if got in ("0", "1") else got
 
 
@@ -3016,7 +3155,8 @@ MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entr
          "vanished": vanished, "save_here": save_here, "save_missing": save_missing, "old_card": old_card,
          "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight,
          "chest": chest, "pickup": pickup, "ops": ops, "teach_script": teach_script, "music": music, "shop": shop,
-         "mapmaker": mapmaker_mode, "example": example}
+         "mapmaker": mapmaker_mode, "example": example, "catchup_glade": lambda a: catchup(a, "glade"),
+         "catchup_factory": lambda a: catchup(a, "factory"), "catchup_market": lambda a: catchup(a, "market")}
 
 
 def main():

@@ -904,6 +904,14 @@ def bound_item(g, entry):
                 None)
 
 
+def bound_value(log, key):
+    """The item value the game log at path `log` last says pack item `key` was bound to (content_items.cpp's
+    "bound <key> to item value <v>"), or None: a key's value is the session's, never a constant."""
+    text = open(log, encoding="utf-8", errors="replace").read()
+    hits = re.findall(r"dw\.content: bound %s to item value (\d+)" % re.escape(key), text)
+    return int(hits[-1]) if hits else None
+
+
 def expected_tester(disc, v, drop=None):
     """The tester's rows at value v, encoded here from its digimon.toml and the disc (independent of the plugin):
     docs/CONTENT.md's field table, include/dw/params.h, partner.h and evl.h. drop: the value its drop_item key (the

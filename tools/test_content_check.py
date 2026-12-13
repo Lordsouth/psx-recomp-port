@@ -57,6 +57,49 @@ def read(path):
         return f.read()
 
 
+# Phase C Task 4, the hauls' Tech Disks: the catch-up arrival of each boss screen (hauls.md 6(b)), written out here
+# rather than read from the generators, and the win path's flag, set before the reward while the haul is unpaid.
+CATCHUP = """section arrival
+if trigger {n}
+if not flag boss_disk
+set trigger 0
+give item dw.moves:item/{disk} 1
+if trigger 0
+say "A Tech Disk was left here." "Your bag is full." "Make room and come back."
+else
+set flag boss_disk
+say "A Tech Disk was left here." "Got {name} x1!"
+endif
+endif
+endif
+end
+
+"""
+WIN_FLAG = "if not trigger {n}\nset flag boss_disk\nendif\n"
+
+
+def swap_sections(text, snippets):
+    """script.txt text with each section whose `section ...` line is a key of `snippets` replaced by that snippet."""
+    parts = re.split(r"(?m)^(?=section )", text)
+    heads = [p.split("\n", 1)[0] for p in parts]
+    assert set(snippets) <= set(heads), (set(snippets), heads)
+    return "".join(snippets.get(h, p) for h, p in zip(heads, parts))
+
+
+def compile_as(packs, folder, text):
+    """`content_check script` of map folder `folder` (inside the packs dir `packs`) with its script.txt replaced by
+    `text`, in a copy of packs, so the call table (the flags' ids) comes from the same packs: the bytes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = os.path.join(tmp, "packs")
+        shutil.copytree(packs, copy)
+        dest = os.path.join(copy, os.path.relpath(folder, packs))
+        with open(os.path.join(dest, "script.txt"), "w", newline="\n") as fh:
+            fh.write(text)
+        code, out, err = run(CHECK, "script", dest, "--packs", copy)
+        assert code == 0, out + [err]
+        return bytes.fromhex(out[0])
+
+
 def raw(path):
     with open(path, "rb") as f:
         return f.read()
@@ -3427,23 +3470,53 @@ class MapScript(unittest.TestCase):
         code, out, _ = self.compile(text)
         self.assertEqual((code, out), (1, ["script.txt:" + expect]), text)
 
+    # Phase C Task 4: the folder's script is gen_newmap.boss_script but for these two sections, the catch-up arrival
+    # and the boss's talk (its win path sets boss_disk while 630 is clear, the haul adds the Bramble Disk, and the paid
+    # boxes are `text paid` lines, so no item name is encoded at serve time).
+    GLADE_SNIPPETS = {
+        "section arrival": CATCHUP.format(n=630, disk="bramble_snare_disk", name="Bramble Disk"),
+        "section talk 5": "\n".join([
+            "section talk 5", 'say "So you found my glade." "Show me your strength!"', "battle",
+            WIN_FLAG.format(n=630).rstrip("\n"),
+            'text paid "Got Off. Chip x5!" "Got Def. Chip x5!" "Got Brain Chip x5!"',
+            'text paid "Got Quick Chip x5!" "Got HP Chip x5!" "Got MP Chip x5!"',
+            'text paid "Got sup.recovery x5!" "Got Sup.restore x5!" "Got Bramble Disk x1!"',
+            'text paid "Got 60000 bits!"',
+            "reward flag 630 items stock:item/off__chip 5, stock:item/def__chip 5, stock:item/brain_chip 5, "
+            "stock:item/quick_chip 5, stock:item/hp_chip 5, stock:item/mp_chip 5, stock:item/sup_recovery 5, "
+            "stock:item/sup_restore 5, dw.moves:item/bramble_snare_disk 1 money 60000",
+            "end", ""])}
+
     def test_glade_script_is_the_generators_boss_script(self):
-        """The shipped glade folder's script.txt compiles byte for byte to gen_newmap.boss_script (what the old package
-        served as glade.dg), its paid boxes naming the items as the compiler does (content_stock_names.inc). Never
-        skipped: a missing folder fails."""
+        """gen_newmap.boss_script is still what the old package served as glade.dg (its hash), its paid boxes naming
+        the items as the compiler does (content_stock_names.inc). The shipped glade folder's script.txt, compiled with
+        dw.moves beside it, is that script but for GLADE_SNIPPETS: the same sections, the boss's talk starting with the
+        same lines and fight. Never skipped: a missing folder fails."""
         self.assertTrue(os.path.isfile(os.path.join(self.GLADE, "script.txt")), "no glade script.txt in %s" % self.GLADE)
         sys.path.insert(0, os.path.join(ROOT, "tools"))
         import gen_newmap as G
         table = read(os.path.join(ROOT, "content", "content_stock_names.inc")).split("STOCK_ITEMS[128] = {")[1]
         items = re.findall(r'^\s*"([^"]*)",?$', table.split("};")[0], re.M)
         self.assertEqual(len(items), 128)
-        code, out, _ = run(CHECK, "script", self.GLADE)
-        self.assertEqual(code, 0, out)
-        self.assertEqual(bytes.fromhex(out[0]).rstrip(b"\x00"),
-                         G.boss_script([items[i] for i, _, _ in G.HAUL]).rstrip(b"\x00"))
+        legacy = G.boss_script([items[i] for i, _, _ in G.HAUL])
         # the old package's shipped assets/glade.dg, byte for byte
-        self.assertEqual(hashlib.sha256(bytes.fromhex(out[0])).hexdigest(),
+        self.assertEqual(hashlib.sha256(legacy).hexdigest(),
                          "1b5f642c1218e2de1751479ac64e8aeb565f407ca95fc25751bac3fac0181d30")
+        with tempfile.TemporaryDirectory() as tmp:
+            packs = os.path.join(tmp, "packs")
+            shutil.copytree(os.path.dirname(os.path.dirname(self.GLADE)), os.path.join(packs, "dw.glade"))
+            shutil.copytree(MOVES_PACK, os.path.join(packs, "dw.moves"))
+            folder = os.path.join(packs, "dw.glade", "maps", "glade")
+            code, out, err = run(CHECK, "script", folder, "--packs", packs)
+            self.assertEqual(code, 0, out + [err])
+            got = bytes.fromhex(out[0])
+            want = compile_as(packs, folder, swap_sections(read(os.path.join(folder, "script.txt")),
+                                                           self.GLADE_SNIPPETS))
+        self.assertEqual(got, want)
+        g, s = script_sections(got), script_sections(legacy)
+        self.assertEqual(list(g), list(s))
+        head = len(s[5]) - len(s[5].split(bytes.fromhex("2700 6700 0100 6600"), 1)[1])   # its lines, then `battle`
+        self.assertEqual(g[5][:head], s[5][:head])
 
     def test_warp_compiles_to_4b_and_lists_the_key(self):
         code, out, _ = self.compile("section arrival\nwarp stock:map/MAYO03 0\nend\n")
@@ -4996,7 +5069,20 @@ class FactoryFolder(unittest.TestCase):
     # A flee can still land on either: on AFAC1 from AFAC2, on AFAC4 from AFAC3 after walking back from AFAC4. What
     # covers both is the generic stale-0xFA clear in dw_content.cpp, which runs on any screen once no script runs
     # (content.map.stale_fa_cleared); verify_factory.py fights reads 0xFA clear after flees onto AFAC1 and AFAC4.
-    NO_ARRIVAL_CLEAR = {0: 20, 3: 12}
+    # AFAC4's arrival is no longer the bare END (Phase C Task 4, AFAC4 below).
+    NO_ARRIVAL_CLEAR = {0: 20}
+    # Phase C Task 4: AFAC4's script is dg_script(3)'s but for these two sections, the catch-up arrival and the boss's
+    # talk (its win path sets boss_disk while 629 is clear, the reward adds the Static Disk and a paid line naming it).
+    AFAC4 = {
+        "section arrival": CATCHUP.format(n=629, disk="static_tempest_disk", name="Static Disk"),
+        "section talk 5": "\n".join([
+            "section talk 5", 'say "This factory obeys me alone."', "battle", WIN_FLAG.format(n=629).rstrip("\n"),
+            'text paid "The machines fall silent." "Got Metalbanana and 6 chips!" "And a Static Disk!"',
+            'text full "Your bag is full." "Make room and come back."',
+            "reward flag 629 items stock:item/metalbanana 1, stock:item/off__chip 1, stock:item/def__chip 1, "
+            "stock:item/brain_chip 1, stock:item/quick_chip 1, stock:item/hp_chip 1, stock:item/mp_chip 1, "
+            "dw.moves:item/static_tempest_disk 1",
+            "end", ""])}
 
     @staticmethod
     def gen():
@@ -5100,6 +5186,7 @@ class FactoryFolder(unittest.TestCase):
 
     def test_scripts_compile_to_the_shipped_scripts(self):
         F = self.gen()
+        import newmap_engine as E
         with tempfile.TemporaryDirectory() as tmp:
             packs = self.packs(tmp)
             for i, key in enumerate(self.KEYS):
@@ -5108,6 +5195,21 @@ class FactoryFolder(unittest.TestCase):
                                          "--packs", packs)
                     self.assertEqual(code, 0, out + [err])
                     shipped, want = F.dg_script(i), F.dg_script(i)
+                    if i == 3:                      # AFAC4: the listed sections only (AFAC4 above)
+                        folder = os.path.join(packs, "dw.factory", "maps", F.NAMES[i].lower())
+                        got = bytes.fromhex(out[0])
+                        self.assertEqual(got, compile_as(packs, folder, swap_sections(
+                            read(os.path.join(folder, "script.txt")), self.AFAC4)))
+                        g, s = script_sections(got), script_sections(shipped)
+                        self.assertEqual(list(g), list(s))
+                        head = len(s[5]) - len(s[5].split(bytes.fromhex("2700 6700 0100 6600"), 1)[1])
+                        self.assertEqual(g[5][:head], s[5][:head])        # its line, then `battle`
+                        # the reward is newmap_engine's reward_tail with the disk as item 128 (a pack key offline)
+                        items = [(t, 1) for t in F.REWARD] + [(128, 1)]
+                        lines = F.paid_lines(F.REWARD_NAMES[0][1]) + ("And a Static Disk!",)
+                        n = len(E.reward_tail(0, F.REWARD_TRIGGER, items, lines))
+                        self.assertEqual(got[-n:], E.reward_tail(len(got) - n, F.REWARD_TRIGGER, items, lines))
+                        continue
                     if i in self.NO_ARRIVAL_CLEAR:
                         at = self.NO_ARRIVAL_CLEAR[i]
                         self.assertEqual(shipped[at:at + 6], bytes.fromhex("1e00 fa00 fe00"))
@@ -5153,6 +5255,12 @@ def script_sections(dg):
     return {sid: dg[o:end] for (sid, o), end in zip(pairs, ends)}
 
 
+def section_at(dg, sid):
+    """The offset of section `sid`'s bytes in DG script dg."""
+    pairs = [struct.unpack_from("<HH", dg, 2 + 4 * i) for i in range((struct.unpack_from("<H", dg)[0] - 4) // 4)]
+    return dict(pairs)[sid]
+
+
 class MarketFolder(unittest.TestCase):
     """The Black Market as the map folder dw.market (docs/CONTENT.md, "Maps"), in the dw.newmaps.market package's
     market-pack/, written by tools/gen_market.py. The references are the generator's own functions that built the DLL
@@ -5183,13 +5291,34 @@ class MarketFolder(unittest.TestCase):
     # - BMHD4's haul counts the kinds the bag lacks in scratch pstat 90 (the compiler's), where gen_market used 91: the
     #   count's nine `1E 00 pstat 00` / `1F 00 pstat 01` operands and the full box's `04 pstat`, at these offsets from
     #   the haul's start (MapRewards.test_haul_with_text_and_speaker). Both are unsaved and free (docs/GAME.md 4.7).
-    HAUL_SCRATCH_AT = [528 + 18 * k for k in range(9)] + [741]
+    # Re-derived for the 9 kinds of Phase C Task 4 (the Meteor Disk added, the second paid box a line longer): the
+    # count's ten operands and the box's, from the haul's start; the 8 kinds before were 528 + 18k and 741.
+    HAUL_SCRATCH_AT = [608 + 18 * k for k in range(10)] + [839]
     # - BMBR1 has no `fight`, so the compiler gives its arrival no `1E 00 FA 00` before its `FE 00` (the shipped one
     #   had it): nothing on BMBR1 sets 0xFA, and a stale one is cleared by the generic stale-0xFA clear in
     #   dw_content.cpp, which runs on any screen once no script runs (content.map.stale_fa_cleared).
     # - BMBR1's talk 6, MetalEtemon's, is `service market_evolution`: the owner into pstat 45, then JUMP_TO_FILE 252
     #   (Services); the shipped bytes held the service talk itself, which dw.content now serves as script 252.
     SERVICE_JUMP = bytes.fromhex("1e00 2d06 1700 fc00 0600")
+    # Phase C Task 4: BMHD4's script is dg_script(3)'s but for its catch-up arrival and MetalEtemon's talk (his win path
+    # sets boss_disk while 631 is clear, the haul adds the Meteor Disk, the second paid box a line naming it); BMBR1's
+    # but for the same catch-up arrival on dw.market's one flag, so the disk cannot be paid twice.
+    METEOR = CATCHUP.format(n=631, disk="meteor_fist_disk", name="Meteor Disk")
+    BMHD4 = {
+        "section arrival": METEOR,
+        "section talk 5": "\n".join([
+            "section talk 5", 'say "So. You found my stash." "Nobody walks out with it."', "fight boss_0",
+            WIN_FLAG.format(n=631).rstrip("\n"),
+            'text paid "Fine. Fine! You win." "Take the stash. All of it." "I need a new line of work."',
+            'text paid "Find me in town. Back room." "Bring bits. Lots of bits." "Take this Meteor Disk too."',
+            'text full "Your bag is stuffed kid." "Needs {free} free slots." "Clear room. Then beat me."',
+            'text stack "You got too much of that." "Use some up." "Then beat me again."',
+            'text purse "Your purse is stuffed." "Spend some bits first." "Then beat me again."',
+            "reward flag 631 items stock:item/med_recovery 5, stock:item/mp_floppy 3, stock:item/off__chip 5, "
+            "stock:item/def__chip 5, stock:item/brain_chip 5, stock:item/quick_chip 5, stock:item/hp_chip 5, "
+            "stock:item/mp_chip 5, dw.moves:item/meteor_fist_disk 1 money 100000 speaker",
+            "end", ""])}
+    BMBR1 = {"section arrival": METEOR}
 
     @staticmethod
     def gen():
@@ -5245,22 +5374,39 @@ class MarketFolder(unittest.TestCase):
                                          "--packs", packs)
                     self.assertEqual(code, 0, out + [err])
                     got, shipped = bytes.fromhex(out[0]), M.dg_script(i)
+                    folder = os.path.join(packs, "dw.market", "maps", self.NAMES[i])
+                    g, s = script_sections(got), script_sections(shipped)
                     if i < 3:                                   # the goon pairs: identical
                         self.assertEqual(got, shipped)
-                    elif i == M.PROOF:                          # the boss: the scratch pstat only
+                    elif i == M.PROOF:                          # the boss: the listed sections (BMHD4)
+                        self.assertEqual(got, compile_as(packs, folder, swap_sections(
+                            read(os.path.join(folder, "script.txt")), self.BMHD4)))
+                        self.assertEqual(list(g), list(s))
+                        self.assertEqual((g[6], g[7]), (s[6], s[7]))              # the goons' talks as shipped
                         row, recs = M.ROWS[i], M.CAST[M.ROWS[i]]
                         boss = next(r for r in recs if r.role == "boss")
-                        talk = dict(struct.unpack_from("<HH", shipped, 2 + 4 * k) for k in range(len(recs) + 1))[5]
-                        haul = talk + len(M.F.talk_section(row, boss, recs, M.BOSS_LINES)) - 2
-                        want = bytearray(shipped)
+                        # his lines, then the fight; the fight's 0xFA clear (1E 00 FA 00) and `end` follow the win
+                        # path's flag now, the clear right before the reward (content_mapscript.cpp)
+                        head = len(M.F.talk_section(row, boss, recs, M.BOSS_LINES)) - 6
+                        self.assertEqual(g[5][:head], s[5][:head])
+                        # the haul is newmap_engine's haul_tail with the disk as item 128 (a pack key offline), but
+                        # for the scratch pstat
+                        items = list(M.HAUL_ITEMS) + [(128, 1)]
+                        pages = (M.EXIT_PAGES[0], M.EXIT_PAGES[1] + ("Take this Meteor Disk too.",))
+                        tail = lambda at: bytearray(M.E.haul_tail(at, M.RECRUIT_TRIGGER, items, M.HAUL_BITS, pages,
+                                                                  M.FULL_LINES, M.STACK_LINES, M.PURSE_LINES,
+                                                                  M.HAUL_SCRATCH, owner=boss.script_id))
+                        n = len(tail(0))
+                        haul = section_at(got, 5) + len(g[5]) - n
+                        want = tail(haul)
                         for o in self.HAUL_SCRATCH_AT:
-                            self.assertEqual(want[haul + o], M.HAUL_SCRATCH, o)
-                            want[haul + o] = 90
-                        self.assertEqual(got, bytes(want))
+                            self.assertEqual(want[o], M.HAUL_SCRATCH, o)
+                            want[o] = 90
+                        self.assertEqual(g[5][-n:], bytes(want))
                     else:                                       # the back room, section by section
-                        g, s = script_sections(got), script_sections(shipped)
+                        self.assertEqual(got, compile_as(packs, folder, swap_sections(
+                            read(os.path.join(folder, "script.txt")), self.BMBR1)))
                         self.assertEqual(list(g), [0xFE, 5, 6])
-                        self.assertEqual((s[0xFE], g[0xFE]), (bytes.fromhex("1e00 fa00 fe00"), b"\xfe\x00"))
                         self.assertEqual(g[5], s[5])
                         self.assertEqual(g[6], self.SERVICE_JUMP)
 

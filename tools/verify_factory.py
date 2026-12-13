@@ -35,10 +35,11 @@ bind`). Every mode reads a screen's row from `content map rows` when it needs it
            through the gap to the next screen and back: it stays away and the gap is open. AFAC3's second pair: won.
     boss   fresh sandbox card, HP poked. Machinedramon on AFAC4: standing by it starts nothing, confirm opens its
            dialogue and a fight with it alone; fled (AFAC3's spawn 2: Run is offered); lost (row 205 or 218).
-           reward_bag_full: with one free slot in the bag a win leaves the bag exactly as it was and trigger 629 clear.
-           First win, the slots freed: one of each reward item added, 629 set, the bits paid. Second win: the bag
-           unchanged, the bits paid, 629 still set.
-           The paid box's line is read from the script the game ran on AFAC4: it names Metalbanana.
+           reward_bag_full: the reward is 8 kinds (seven stock items and the Static Disk); with 7 free slots a win
+           leaves the bag exactly as it was and trigger 629 clear. First win with 8 free: one of each reward item and
+           the disk added, 629 set, the bits paid. Two more visits and wins: the bag unchanged (one disk), the bits
+           paid, 629 still set. The paid box's lines are read from the script the game ran on AFAC4: they name
+           Metalbanana and the disk.
     --with-glade also ticks the Hidden Glade and checks dw.content loaded its map folder (dw.glade:map/glade).
     measure  a real fight (docs/GAME.md 7.18) with --tier guardian (AFAC2's) or boss: the partner evolved and set to
            --stats, nothing poked but --heal. Prints MEASURE lines and judges nothing.
@@ -71,6 +72,7 @@ from gen_factory import FOLDER, HOST, PACK_ID, REWARD_NAMES, paid_lines  # noqa:
 from newmap_engine import dialog_text, tile_of  # noqa: E402
 from verify_evoguide import named  # noqa: E402
 from verify_maps import old_dll_card  # noqa: E402
+from verify_content import bound_value  # noqa: E402
 
 PACKAGE, FEATURE = "dw.newmaps.factory", "factory"
 STATE = ('format_version = 2\n\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n'
@@ -83,6 +85,9 @@ WIDE = ('\n[[package]]\nid = "psx.enhancement.widescreen"\nversion = "1.0.0"\n\n
 GLADE = ('\n[[package]]\nid = "dw.newmaps"\nversion = "1.0.0"\n\n'
          '[[feature]]\npackage_id = "dw.newmaps"\nid = "glade"\nenabled = true\n')
 MAP_SCRIPT_BUFFER = 0x801B9ED8       # the screen's DG script, 0x4000 B (docs/GAME.md 4.1)
+# Part 9 Phase C Task 4: the reward's Tech Disk, a dw.moves item (literals, so a generator change shows here), and the
+# paid box's line naming it; its bag value is the session's binding, read from the game log
+DISK, DISK_LINE = "dw.moves:item/static_tempest_disk", "And a Static Disk!"
 POOL = list(range(239, 247)) + [250, 251, 252]    # the rows a pack screen binds (content/content_maps.h)
 
 
@@ -511,8 +516,8 @@ def _run(a):
         vec.update(f.calibrate())
         come_in(3)
         models_loaded(3)
-        size = f.bag()[90]
-        check(size > len(reward) and not f.trigger(r["trigger"]), "a fresh card: bag size %d, trigger %d clear"
+        size, need = f.bag()[90], len(reward) + 1      # the stock kinds and the disk
+        check(size > need and not f.trigger(r["trigger"]), "a fresh card: bag size %d, trigger %d clear"
               % (size, r["trigger"]))
         talk(3, r)                                     # standing starts nothing; confirm: its dialogue, it alone
         back_at(3, "the boss")                         # Run is offered
@@ -533,21 +538,26 @@ def _run(a):
             f.win_group([r["slot"]], r["bits"], bound(3))
             return before, f.bag()
 
-        before, after = win(fillers)                   # one free slot
-        check(after == before and not f.trigger(r["trigger"]), "reward_bag_full: with one free slot the win leaves the "
-              "bag as it was (%s) and trigger %d clear" % ("same" if after == before else counts(after), r["trigger"]))
-        before, after = win(fillers[:size - len(reward)])
-        want = {**counts(before), **{t: counts(before).get(t, 0) + 1 for t in reward}}
-        check(counts(after) == want and f.trigger(r["trigger"]), "first win, the slots freed: the bag gained one each "
-              "of %s (now %s), trigger %d set" % (reward, counts(after), r["trigger"]))
+        before, after = win(fillers[:size - need + 1])  # a slot short: the disk's give, the last, fails
+        check(after == before and not f.trigger(r["trigger"]), "reward_bag_full: with %d free slots for %d kinds the "
+              "win leaves the bag as it was (%s) and trigger %d clear" % (need - 1, need, "same" if after == before
+                                                                         else counts(after), r["trigger"]))
+        before, after = win(fillers[:size - need])
+        disk = bound_value(os.path.join(out, a.mode + ".log"), DISK)
+        want = {**counts(before), **{t: counts(before).get(t, 0) + 1 for t in reward}, disk: 1}
+        check(counts(after) == want and f.trigger(r["trigger"]), "first win, %d slots free: the bag gained one each "
+              "of %s and %s (item value %s; now %s), trigger %d set" % (need, reward, DISK, disk, counts(after),
+                                                                       r["trigger"]))
         check(counts(after).get(127, 0) == counts(before).get(127, 0) + 1, "item 127 is in the bag (%d)"
               % counts(after).get(127, 0))
-        name = REWARD_NAMES[0][1]
-        check(dialog_text(paid_lines(name)) in g.d.read(MAP_SCRIPT_BUFFER, 0x4000),
-              "the paid box in the script AFAC4 ran reads %r" % (paid_lines(name),))
-        before, after = win(None)
-        check(after == before and f.trigger(r["trigger"]), "second win: the bag is unchanged (%s), trigger %d still set"
-              % ("same" if after == before else counts(after), r["trigger"]))
+        lines = paid_lines(REWARD_NAMES[0][1]) + (DISK_LINE,)
+        check(dialog_text(lines) in g.d.read(MAP_SCRIPT_BUFFER, 0x4000),
+              "the paid box in the script AFAC4 ran reads %r" % (lines,))
+        for _ in range(2):                             # a new save that won the reward: no arrival adds a disk
+            before, after = win(None)
+            check(after == before and counts(after).get(disk) == 1 and f.trigger(r["trigger"]),
+                  "next visit and win: the bag is unchanged (%s), one %s, trigger %d still set"
+                  % ("same" if after == before else counts(after), DISK, r["trigger"]))
 
     def measure():
         i = 1 if a.tier == "guardian" else 3

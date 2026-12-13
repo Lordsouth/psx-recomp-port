@@ -14,15 +14,17 @@ first (`content map bind`). Every mode reads a screen's row from `content map ro
            GCAN07, whose arrival leaves 0xFA alone: 0xFA reads 0 there all the same (dw.content clears it).
     boss   into BMHD4 from BMHD3: its folder's files and models, the heap. Confirm by
            MetalEtemon starts a fight with him alone, Run offered, battle music font 0x21 track 0; fled (BMHD3's spawn 2,
-           0xFA 0). haul_bag_full: with one free bag slot a win leaves the bag as it was, the purse up by his battle bits
-           only, trigger 631 clear, and he is back on row 250 after walking out and in. The slots freed, a win: the bag
-           gains the haul, the purse the haul's bits and his, 631 set. Then BMHD4 places no MetalEtemon (his model
-           unloaded) and the back room shows him without its goon.
+           0xFA 0). haul_bag_full: the haul is 9 kinds (eight stock and the Meteor Disk); with 8 free bag slots a win
+           leaves the bag as it was, the purse up by his battle bits only, trigger 631 clear, and he is back on row 250
+           after walking out and in. With 9 free, a win: the bag gains the haul and one disk, the purse the haul's bits
+           and his, 631 set. Then BMHD4 places no MetalEtemon (his model unloaded) and the back room shows him
+           without its goon, the bag still as the win left it (one disk).
     measure  a real fight against MetalEtemon (docs/GAME.md 7.18): the partner evolved and set to --stats, nothing poked
            but --heal. Prints MEASURE lines and judges nothing.
 
     The service (Tasks 2 and 6; dw.content's content/content_services.cpp answers his talk), in the back room (BMBR1,
-    `service market_evolution` in its script), MetalEtemon recruited (trigger 631 set). A purchase: the purse and bag hold the stage's price (PRICES) and a little more; his talk names
+    `service market_evolution` in its script), MetalEtemon recruited (trigger 631 set) and the haul's Tech Disk had
+    (dw.market's boss_disk set, so BMBR1's catch-up arrival is silent). A purchase: the purse and bag hold the stage's price (PRICES) and a little more; his talk names
     the price (rows read back from the text buffer), Deal opens the picker (pstats 95.. against the setup's list from
     gen_market.py, the names and More read back against DIGIMON_DATA), a name, then Do it.
     market     each case from the same start (a savestate taken on arrival), --case picks one:
@@ -78,7 +80,9 @@ first (`content map bind`). Every mode reads a screen's row from `content map ro
            screen) and the player walks.
     old_card  a card saved in the hideout by the old DLL package (made from the seed by its rule: GCAN07 exit 0 at the
            rock fall's spawn) with MetalEtemon recruited (trigger 631): CONTINUE resumes there with 631 set and BMHD1
-           bound; through ROOM07's door, BMBR1 shows MetalEtemon without his goon, and his talk 6 is the service
+           bound; through ROOM07's door, BMBR1's catch-up arrival gives the haul's Tech Disk (the card has no
+           record, so boss_disk is clear): its box, the disk in the emptied bag, the flag set. BMBR1 shows
+           MetalEtemon without his goon, and his talk 6 is the service
            (served as 252, the price named, the picker open). old_card_room: the same from a card saved in the back
            room (ROOM07 exit 0 at the door's spawn).
     At a host the tamer stands three cells from the new strip, so the pad is calibrated there with short steps.
@@ -114,6 +118,7 @@ from gen_qol_mods import BUGFIXES  # noqa: E402  Evolution Item Fix's write, to 
 from gen_market import FOLDER, PACK_ID  # noqa: E402
 from gen_roster_mod import ARENA, OFF_EVO_GAINS, OFF_EVO_PATHS  # noqa: E402
 from verify_evoguide import named  # noqa: E402
+from verify_content import bound_value  # noqa: E402
 
 PACKAGE, FEATURE = "dw.newmaps.market", "market"
 PKG = lambda pid, fid: '\n[[package]]\nid = "%s"\nversion = "1.0.0"\n\n[[feature]]\npackage_id = "%s"\nid = "%s"\nenabled = true\n' \
@@ -139,6 +144,11 @@ EVO_PATHS = {"stock": (0x8012B66C, 62, 11, 5, "<6b"), "roster": (ARENA + OFF_EVO
 ITEM_PARA = 0x801269DC                      # 32 B per item, name first
 VIRUS, SUKA_BACKUP = PARA + 0x1E, PARA + 0x76   # PARTNER_PARA.virusBar; sukaBackupHP, MP, Off, Def, Speed, Brain
 FILLER = 10                                 # a bag item no price names: a purchase leaves it be
+# Part 9 Phase C Task 4: MetalEtemon's haul adds this Tech Disk, a dw.moves item (literals, so a generator change shows
+# here), its line in his second paid box; its bag value is the session's binding, read from the game log. The catch-up
+# arrival on BMHD4 and BMBR1 gives it to a save that took the haul before, keeping dw.market's flag boss_disk.
+DISK, DISK_LINE, DISK_FLAG = "dw.moves:item/meteor_fist_disk", "Take this Meteor Disk too.", ("dw.market", "boss_disk")
+CATCHUP_GOT = ("A Tech Disk was left here.", "Got Meteor Disk x1!")
 SPECIES_CSV = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "tables", "species.csv")
 
 
@@ -156,6 +166,18 @@ def bound(g, sc):
     """The row screen sc (a spec screen, by its key) is on now, None when it has none. Never cached: a row the game no
     longer holds is freed at the next map load."""
     return next((v for v, k in map_rows(g).items() if k == sc["key"]), None)
+
+
+def content_flag(g, pack, name):
+    """`content flag <pack> <name>`: 1, 0, or the reply."""
+    got = named(g, "mod_cmd", name="content", args="flag %s %s" % (pack, name))["reply"].strip()
+    return int(got) if got in ("0", "1") else got
+
+
+def set_content_flag(g, f, pack, name):
+    """`content var set <pack> <name> 1` (a flag's bit, at the next VBlank), then read back."""
+    named(g, "mod_cmd", name="content", args="var set %s %s 1" % (pack, name))
+    return f.wait_for(lambda: content_flag(g, pack, name) == 1, 30)
 
 
 def bind(g, f, check, sc):
@@ -802,19 +824,23 @@ class Route:
             vec[d] = ((q[0] - p[0]) * 21 / 9, (q[2] - p[2]) * 21 / 9)
         return vec
 
-    def leave(self, target, row_to, what, vec=None):
+    def leave(self, target, row_to, what, vec=None, lines=None):
         """Walk onto the strip at `target`, to map `row_to`: a market screen's row the screen it leaves (or the host's
-        load, for a door) bound already."""
+        load, for a door) bound already. With `lines`, the arrival's boxes are pressed through and the texts of
+        `lines` they showed kept in self.boxes (Field.press_boxes)."""
         f, g = self.f, self.g
         self.check(row_to is not None, "%s: the map ahead is bound before the walk" % what)
         ok = f.go(tuple(target), lambda: f.screen() == row_to or g.tamer_state == 5, vec=vec or self.vec)
+        if lines is not None:
+            f.wait_for(lambda: f.screen() == row_to, 60)
+            self.boxes = f.press_boxes(lines)
         self.check(ok and f.wait_for(lambda: f.screen() == row_to and g.tamer_state == 0, 120),
                    "%s: walked onto map %s" % (what, row_to))
 
-    def through(self, who, row_to):
+    def through(self, who, row_to, lines=None):
         """From a host's return spawn onto its new strip, the pad calibrated there with short steps."""
         self.arrived(who["row"], who["spawn"], "the return spawn on %s" % who["file"])
-        self.leave(who["strip"], row_to, "through the new way on %s" % who["file"], self.short_calibrate())
+        self.leave(who["strip"], row_to, "through the new way on %s" % who["file"], self.short_calibrate(), lines)
 
     def files(self, sc):
         """The game runs on this screen's folder files (screen.map, screen.tfs; the staged copy is checked equal)."""
@@ -938,16 +964,27 @@ class Route:
         self.check(p is not None and abs(p[0] - at["spawn"][0]) <= 100 and abs(p[2] - at["spawn"][2]) <= 100,
                    "CONTINUE put the tamer on map %d at the save's spawn %s (%s)" % (at["row"], at["spawn"], p))
         self.check(f.trigger(trig), "the card's trigger %d carried over" % trig)
+        # a save that took the haul before Phase C (no record: dw.market's boss_disk clear) meets the catch-up
+        self.check(content_flag(g, *DISK_FLAG) == 0, "%s %s is clear on the old card" % DISK_FLAG)
+        f.set_bag([])                                  # room for the disk
+        g.d.write_bytes(bytes(TEXT_LINES[1]), TEXT_LINES[0])
+        lines = list(CATCHUP_GOT) + ["Your bag is full."]
         if at is self.host:
             self.check(self.bound(self.screens[0]) in POOL, "the GCAN07 load bound %s to pool row %s (its rock fall)"
                        % (self.screens[0]["key"], self.bound(self.screens[0])))
             g.warp(self.town["row"], self.town["exit"])
-            self.through(self.town, self.bound(room))
+            self.through(self.town, self.bound(room), lines)
         else:
             self.check(self.bound(room) in POOL, "the %s load bound %s to pool row %s (its door)"
                        % (self.town["file"], room["key"], self.bound(room)))
             self.leave(self.town["strip"], self.bound(room), "through the door on %s" % self.town["file"],
-                       self.short_calibrate())
+                       self.short_calibrate(), lines)
+        disk = bound_value(os.path.join(self.out, "%s.log" % self.a.mode), DISK)
+        bag = {t: n for t, n in zip(f.bag()[:30], f.bag()[30:60]) if t != 0xFF}
+        self.check(self.boxes == list(CATCHUP_GOT) and disk is not None and bag == {disk: 1}
+                   and content_flag(g, *DISK_FLAG) == 1,
+                   "the catch-up: BMBR1's arrival showed %s, the bag holds %s x1 alone (item value %s: %s), %s %s set"
+                   % (self.boxes, DISK, disk, bag, *DISK_FLAG))
         self.arrived(self.bound(room), room["spawn"][0], "%s, walking in" % room["name"])
         self.settled_on(self.bound(room))
         self.shot("bmbr1")
@@ -1116,7 +1153,8 @@ class Route:
         self.settled_on(self.bound(sc))
         self.check(bool(haul["items"]), "spec.json names the haul: %s" % haul)
         items = {t for t, _ in haul["items"]}
-        fillers = [(t, 1) for t in range(128) if t not in items][:size - len(items) + 1]
+        need = len(items) + 1                              # the stock kinds and the disk
+        fillers = [(t, 1) for t in range(128) if t not in items][:size - need + 1]
         counts = lambda b: {t: n for t, n in zip(b[:30], b[30:60]) if t != 0xFF}
 
         def win(bag, paid):
@@ -1130,7 +1168,7 @@ class Route:
 
         before, after = win(fillers, r["bits"])             # a slot short: the last give fails, his battle bits only
         self.check(after == before and not f.trigger(haul["trigger"]), "haul_bag_full: %d free slots for %d kinds, the win "
-                   "leaves the bag as it was (%s) and trigger %d clear" % (size - len(fillers), len(items),
+                   "leaves the bag as it was (%s) and trigger %d clear" % (size - len(fillers), need,
                                                                           "same" if after == before else counts(after),
                                                                           haul["trigger"]))
         self.leave(sc["strip_back"], self.bound(scs[2]), "BMHD4, the strip back")
@@ -1141,18 +1179,24 @@ class Route:
         self.check(bool(n) and n["on_map"] == 1 and n["type"] == r["species"], "haul_bag_full: MetalEtemon is back on "
                    "row %s after walking out and in (%s)" % (self.bound(sc), n))
         before, after = win(fillers[:-1], r["bits"] + haul["bits"])
+        disk = bound_value(os.path.join(self.out, "%s.log" % self.a.mode), DISK)
         want = dict(counts(before))
-        for t, k in haul["items"]:
+        for t, k in haul["items"] + [[disk, 1]]:
             want[t] = want.get(t, 0) + k
         self.check(counts(after) == want and f.trigger(haul["trigger"]), "the slots freed, a win: the bag gained %s "
-                   "(now %s), trigger %d set" % (haul["items"], counts(after), haul["trigger"]))
-        self.check(wide(haul["exit"]) in g.d.read(MAP_SCRIPT_BUFFER, 0x4000), "his exit line %r is in the script BMHD4 "
-                   "ran" % haul["exit"])
+                   "and %s (item value %s; now %s), trigger %d set" % (haul["items"], DISK, disk, counts(after),
+                                                                      haul["trigger"]))
+        script = g.d.read(MAP_SCRIPT_BUFFER, 0x4000)
+        self.check(wide(haul["exit"]) in script and wide(DISK_LINE) in script, "his exit line %r and %r are in the "
+                   "script BMHD4 ran" % (haul["exit"], DISK_LINE))
+        one_disk = lambda where: self.check(counts(f.bag()) == counts(after), "%s: one %s, the bag as the win left it "  # noqa: E731
+                                            "(%s)" % (where, DISK, counts(f.bag())))
         self.leave(sc["strip_back"], self.bound(scs[2]), "BMHD4, the strip back")
         self.settled_on(self.bound(scs[2]))
         self.leave(scs[2]["strip_fwd"], self.bound(sc), "BMHD3, the forward strip")
         self.settled_on(self.bound(sc))
         self.models_loaded(3)                              # 631 set: no MetalEtemon, his model not loaded
+        one_disk("BMHD4 again")                            # a new save that won the haul: no arrival adds a disk
         self.shot("recruited_bmhd4")
         room = scs[4]
         g.warp(self.town["row"], self.town["exit"])
@@ -1162,6 +1206,7 @@ class Route:
         self.models_loaded(4)
         self.check([m["species"] for m in self.placed(4)] == [r["species"]], "the back room shows MetalEtemon alone: %s"
                    % [m["species"] for m in self.placed(4)])
+        one_disk("the back room")
         self.shot("recruited_bmbr1")
 
     def item_ultimates(self):
@@ -1363,8 +1408,11 @@ def _run(a):
         if a.mode in ROUTE:
             Route(a, g, f, check, shot, spec, out, cards, card_dir, src).run()
             raise Stop("done")
-        # the spike: in the back room with MetalEtemon recruited, his talk the spike talk
+        # the spike: in the back room with MetalEtemon recruited, his talk the spike talk. The haul's Tech Disk is
+        # taken as well (dw.market's boss_disk set), so BMBR1's catch-up arrival shows no box and gives nothing: these
+        # modes are about the service (old_card meets the catch-up)
         f.set_trigger(spec["haul"]["trigger"])
+        check(set_content_flag(g, f, *DISK_FLAG), "%s %s set, as a save that has the haul's disk" % DISK_FLAG)
         boss = next(r for r in room["cast"] if r["when"] == [spec["haul"]["trigger"], True])
         v = bind(g, f, check, room)                    # is the market enabled? its screens bind only if it loaded
         try:

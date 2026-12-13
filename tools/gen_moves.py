@@ -86,6 +86,37 @@ def disk_name(m):
     return DISK_WORD.get(m["key"], m["name"].split(" ")[0]) + " Disk"
 
 
+# The hauls' disks (Task 4): each map generator pays its boss's disk with the haul and gives it to a save that took the
+# haul before Phase C, at the boss screen's arrival. CATCHUP_FLAG is the map pack's own flag (P3: a script's flags are
+# its own pack's), set once the disk is paid either way. A final name: a renamed flag is forgotten by every save.
+CATCHUP_FLAG = "boss_disk"
+
+
+def haul_disk(map_name):
+    """(item key, display name) of that map's haul disk."""
+    m = next(m for m in MOVES if m["key"] == HAUL_DISK[map_name])
+    return disk_key(m["key"]), disk_name(m)
+
+
+def win_flag(trigger):
+    """The boss's win path, before its reward: the flag set while the haul is unpaid, so the catch-up never pays a
+    save the reward pays (a refused reward leaves the trigger clear: the next win with room pays the disk)."""
+    return ["if not trigger %d" % trigger, "set flag " + CATCHUP_FLAG, "endif"]
+
+
+def catchup_arrival(trigger, map_name):
+    """The arrival section's catch-up (hauls.md 6(b)): with the haul's trigger set and the flag clear, the disk; the
+    flag only once it is in the bag. Trigger 0 is set before the give, so a give that compiles to nothing (the disk
+    unbound at serve) reads as a failed one and sets no flag. A full bag (or the disk at 99) says so and is asked again
+    at the next arrival."""
+    key, name = haul_disk(map_name)
+    return ["section arrival", "if trigger %d" % trigger, "if not flag " + CATCHUP_FLAG, "set trigger 0",
+            "give item %s 1" % key, "if trigger 0",
+            'say "A Tech Disk was left here." "Your bag is full." "Make room and come back."', "else",
+            "set flag " + CATCHUP_FLAG, 'say "A Tech Disk was left here." "Got %s x1!"' % name, "endif", "endif",
+            "endif", "end"]
+
+
 def icon_tim(element):
     """A 16 x 16 4-bit TIM, one 16-colour CLUT row (192 B, the item icon shape): a disc with a rim, a highlight, a label
     band and a hub hole, in the element's colours. Colour 0 is transparent."""
