@@ -2344,6 +2344,7 @@ BOX_TEXT, LEARNED_STR = 0x80073EA0, 0x80072FE4     # BTL_END_BOX_TEXTBUFFER, BTL
 USED_MOVES = 0x675                                 # CombatData.player.usedMoves[12], 0xFF-ended (include/dw/combat.h)
 LIMIT_WORD, LEARN_CHANCES = 0x800ED528, 0x80125FA4  # battleMoveLearning's `addiu a0, zero, 100`; MOVE_LEARN_CHANCES
 GABUMON, BAKEMON = 17, 37
+STATIC_ELECT = 12                                  # the move EVL teaches Bakemon (evl.c:1418-1449: its band's lowest power)
 UNKNOWN_INDEX = 0xFFFF                             # the never-loaded index (content_move_lend.h CONTENT_MOVE_UNKNOWN)
 
 
@@ -2575,7 +2576,7 @@ def learn_refused(a):
                 row = d.ex(0x8012CEB4 + t * DD_STRIDE + DD_MOVES, 16)
                 print("MEASURE %s: the loss route evolved the partner into %d, new stock bits %s" % (label, t, new),
                       flush=True)
-                r.check(t == BAKEMON and q1 & q0 == q0 and len(new) == 1 and new[0] in row and new[0] != out["L"]
+                r.check(t == BAKEMON and q1 & q0 == q0 and new == [STATIC_ELECT] and new[0] in row and new[0] != out["L"]
                         and after[1] == before[1],
                         "%s: nothing is learned but the loss route's Bakemon move (partner %d, stock %s, pack %s; "
                         "before %s, %s)" % (label, t, after[0].hex(), after[1].hex(), before[0].hex(), before[1].hex()))
