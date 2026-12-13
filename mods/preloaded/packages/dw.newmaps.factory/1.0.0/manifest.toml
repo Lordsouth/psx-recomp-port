@@ -22,6 +22,12 @@ description = "A new area to explore: an abandoned factory of four screens whose
 group = "New maps"
 default_enabled = false
 
+# dw.moves, the port's own moves, loads while this map is on (Phase C ruling P2, docs/INTERNALS.md 3.6).
+[[requirement]]
+feature = "factory"
+package = "dw.moves"
+requires_feature = "moves"
+
 # dw_content.cpp loads this folder as one more pack while the feature is on (docs/CONTENT.md, "Maps").
 [[resource]]
 feature = "factory"

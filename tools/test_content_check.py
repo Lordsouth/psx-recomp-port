@@ -27,6 +27,8 @@ CHECK_TEST = os.path.join(BIN, "content_check_test" + EXE)
 # content_check reads stock names from this disc (../disc/ from its folder), or the committed list without it
 DISC = os.path.join(ROOT, "disc", "Digimon World (USA).bin")
 RECORD_CAP = 57 * 1024 * 1024  # CONTENT_RECORD_MAX_BYTES
+# dw.moves, the port's own moves (tools/gen_moves.py): the map folders depend on it
+MOVES_PACK = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.moves", "1.0.0", "moves-pack")
 
 # A model file with neither skeleton nor effect_type: two warnings, in this order (content_registry.cpp check_asset).
 def model_warns(where, rel):
@@ -5001,9 +5003,10 @@ class FactoryFolder(unittest.TestCase):
         return gen_factory
 
     def packs(self, tmp):
-        """tmp/packs holding the folder as dw.factory."""
+        """tmp/packs holding the folder as dw.factory, and dw.moves, which it depends on."""
         self.assertTrue(os.path.isfile(os.path.join(self.PACK, "pack.toml")), "no factory folder at %s" % self.PACK)
         shutil.copytree(self.PACK, os.path.join(tmp, "packs", "dw.factory"))
+        shutil.copytree(MOVES_PACK, os.path.join(tmp, "packs", "dw.moves"))
         return os.path.join(tmp, "packs")
 
     def test_the_generator_builds_what_the_dll_package_shipped(self):
@@ -5013,12 +5016,13 @@ class FactoryFolder(unittest.TestCase):
         self.assertEqual(hashlib.sha256(b"".join(b for _, b in F.mh_sections(F.MH_AT))).hexdigest(), self.SHIPPED_SECTIONS)
 
     def test_the_folder_loads_beside_the_glade(self):
-        """The folder loads clean, alone and with the glade's (no entrance clash, every cast within its limits)."""
+        """The folder loads clean, beside dw.moves (which it depends on) alone and with the glade's (no entrance clash,
+        every cast within its limits)."""
         glade = os.path.join(ROOT, "mods", "preloaded", "packages", "dw.newmaps", "1.0.0", "glade-pack")
         self.assertTrue(os.path.isfile(os.path.join(self.PACK, "pack.toml")), "no factory folder at %s" % self.PACK)
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "packs"))
-            for extra in ([self.PACK], [self.PACK, glade]):
+            for extra in ([MOVES_PACK, self.PACK], [MOVES_PACK, self.PACK, glade]):
                 args = [a for p in extra for a in ("--pack", p)]
                 code, out, err = run(CHECK, "check", os.path.join(tmp, "packs"), *args)
                 self.assertEqual((code, out), (0, []), err)
@@ -5127,8 +5131,9 @@ class MarketFolder(unittest.TestCase):
         return self.PACK
 
     def packs(self, tmp):
-        """tmp/packs holding the folder as dw.market."""
+        """tmp/packs holding the folder as dw.market, and dw.moves, which it depends on."""
         shutil.copytree(self.folder(), os.path.join(tmp, "packs", "dw.market"))
+        shutil.copytree(MOVES_PACK, os.path.join(tmp, "packs", "dw.moves"))
         return os.path.join(tmp, "packs")
 
     def test_the_generator_builds_what_the_dll_package_shipped(self):
@@ -5146,14 +5151,15 @@ class MarketFolder(unittest.TestCase):
                                  .hexdigest(), sha, "%s screen.%s" % (name, ext))
 
     def test_the_folder_loads_beside_the_glade_and_the_factory(self):
-        """The folder loads clean alone and with the glade's and the factory's (no entrance clash, every cast within
-        its limits: BMHD4's MetalEtemon and Fugamon pair at the 177,574 B cap, BMBR1's goon and MetalEtemon apart)."""
+        """The folder loads clean beside dw.moves (which it depends on), alone and with the glade's and the factory's
+        (no entrance clash, every cast within its limits: BMHD4's MetalEtemon and Fugamon pair at the 177,574 B cap,
+        BMBR1's goon and MetalEtemon apart)."""
         pkgs = os.path.join(ROOT, "mods", "preloaded", "packages")
         others = [os.path.join(pkgs, "dw.newmaps", "1.0.0", "glade-pack"),
                   os.path.join(pkgs, "dw.newmaps.factory", "1.0.0", "factory-pack")]
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "packs"))
-            for extra in ([self.folder()], [self.folder()] + others):
+            for extra in ([MOVES_PACK, self.folder()], [MOVES_PACK, self.folder()] + others):
                 args = [a for p in extra for a in ("--pack", p)]
                 code, out, err = run(CHECK, "check", os.path.join(tmp, "packs"), *args)
                 self.assertEqual((code, out), (0, []), err)
@@ -5202,6 +5208,208 @@ class MarketFolder(unittest.TestCase):
                     self.assertEqual(ifs, {3: 1, 4: 2}.get(i, 0))
                     self.assertEqual(bytes.fromhex(out[0]), want)
                     self.assertLessEqual(len(want), 64)
+
+
+class MovesPack(unittest.TestCase):
+    """dw.moves, the port's own moves (Part 9 Phase C): the folder moves-pack/ of the launcher package dw.moves, written
+    by tools/gen_moves.py, 12 moves and their Tech Disks. Never skipped: a missing folder fails."""
+    PKGS = os.path.join(ROOT, "mods", "preloaded", "packages")
+    MAPS = [os.path.join(ROOT, "mods", "preloaded", "packages", p, "1.0.0", f)
+            for p, f in (("dw.newmaps", "glade-pack"), ("dw.newmaps.factory", "factory-pack"),
+                         ("dw.newmaps.market", "market-pack"))]
+    # The plan's move table: key -> (name, element, effect E, animation A, power, mp, learn, raisable learners n,
+    # disk price). Phase C rulings P4 (numbers) and P5 (prices).
+    TABLE = {
+        "ember_volley": ("Ember Volley", "fire", "magma_bomb", "spit_fire", 200, 34, [0, 0, 0], 10, 3000),
+        "sunflare_lance": ("Sunflare Lance", "fire", "prominence_beam", "red_inferno", 420, 66, [0, 0, 0], 10, 6000),
+        "rapid_jab": ("Rapid Jab", "battle", "sonic_jab", "dynamite_kick", 150, 22, [0, 0, 0], 14, 3000),
+        "meteor_fist": ("Meteor Fist", "battle", "megaton_punch", "buster_dive", 480, 78, [0, 0, 0], 16, 9000),
+        "static_tempest": ("Static Tempest", "air", "megalo_spark", "static_elect", 450, 72, [0, 0, 0], 12, 9000),
+        "gale_spiral": ("Gale Spiral", "air", "spinning_shot", "wind_cutter", 210, 36, [0, 0, 0], 12, 3000),
+        "thorn_barrage": ("Thorn Barrage", "earth", "danger_sting", "poison_powder", 170, 28, [0, 0, 0], 9, 3000),
+        "bramble_snare": ("Bramble Snare", "earth", "green_trap", "charm_perfume", 400, 70, [0, 0, 0], 7, 9000),
+        "frost_burst": ("Frost Burst", "ice", "winter_blast", "giga_freeze", 150, 42, [0, 0, 0], 14, 3000),
+        "glacier_lance": ("Glacier Lance", "ice", "giga_freeze", "ice_statue", 380, 60, [0, 0, 0], 10, 6000),
+        "arc_cannon": ("Arc Cannon", "mech", "all_range_beam", "megaton_punch", 540, 108, [16, 13, 0], 8, 9000),
+        "pulse_driver": ("Pulse Driver", "mech", "pulse_laser", "metal_sprinter", 400, 62, [40, 30, 22], 8, 9000),
+    }
+    HAUL = {"bramble_snare", "static_tempest", "meteor_fist"}
+    # Ruling (Task 1): "Sunflare Disk" is 98 px in the game's font, past an item name's 96; the word is shortened.
+    DISK_WORD = {"sunflare_lance": "Flare"}
+
+    @staticmethod
+    def gen():
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen_moves
+        return gen_moves
+
+    def toml(self, *parts):
+        import tomllib
+        path = os.path.join(MOVES_PACK, *parts)
+        self.assertTrue(os.path.isfile(path), "no %s" % path)
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+
+    def check(self, packs=(), disc=True, packs_dir=None):
+        """content_check check <empty or packs_dir> --pack moves-pack --pack <each of packs> [--disc]."""
+        with tempfile.TemporaryDirectory() as tmp:
+            if packs_dir is None:
+                packs_dir = os.path.join(tmp, "packs")
+                os.makedirs(packs_dir)
+            args = [a for p in [MOVES_PACK] + list(packs) for a in ("--pack", p)]
+            return run(CHECK, "check", packs_dir, *args, *(("--disc", DISC) if disc else ()))
+
+    def test_generator_check(self):
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "gen_moves.py"), "--check"],
+                           capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_the_table(self):
+        """The generator's table is the plan's, and the folder holds exactly its 12 moves and 12 disks."""
+        G = self.gen()
+        self.assertEqual([m["key"] for m in G.MOVES], list(self.TABLE))
+        for m in G.MOVES:
+            name, el, e, an, power, mp, learn, _n, _price = self.TABLE[m["key"]]
+            self.assertEqual((m["name"], m["element"], m["effect"], m["animation"], m["power"], m["mp"], m["learn"],
+                              m["numbers_from"]), (name, el, e, an, power, mp, learn, e), m["key"])
+            self.assertEqual(G.disk_key(m["key"]), "dw.moves:item/%s_disk" % m["key"])
+            self.assertEqual(G.move_key(m["key"]), "dw.moves:move/%s" % m["key"])
+        self.assertEqual(G.HAUL_DISK, {"glade": "bramble_snare", "factory": "static_tempest", "market": "meteor_fist"})
+        self.assertEqual(G.SHELF, [k for k in self.TABLE if k not in self.HAUL])
+        self.assertEqual(G.FACTORY, {"M1": "arc_cannon", "M2": "pulse_driver"})
+        self.assertEqual(sorted(os.listdir(os.path.join(MOVES_PACK, "moves"))), sorted(self.TABLE))
+        self.assertEqual(sorted(os.listdir(os.path.join(MOVES_PACK, "items"))), sorted(k + "_disk" for k in self.TABLE))
+        for k in self.TABLE:
+            self.assertEqual(sorted(os.listdir(os.path.join(MOVES_PACK, "items", k + "_disk"))),
+                             ["icon.tim", "item.toml"])
+        pack = self.toml("pack.toml")
+        self.assertEqual((pack["id"], pack["version"], pack.get("depends")), ("dw.moves", "1.0.0", None))
+
+    def test_package_manifest(self):
+        """A hidden feature, off by default (P2), the game only (no disc_sha256), no [[dependency]]; and every map
+        manifest requires it, every map folder depends on it."""
+        import tomllib
+        with open(os.path.join(self.PKGS, "dw.moves", "1.0.0", "manifest.toml"), "rb") as f:
+            m = tomllib.load(f)
+        self.assertEqual(m["target"], [{"game_id": "SLUS-01032"}])
+        self.assertEqual([(x["id"], x["hidden"], x["default_enabled"]) for x in m["feature"]], [("moves", True, False)])
+        self.assertEqual([(x["feature"], x["id"], x["default"]) for x in m["resource"]],
+                         [("moves", "pack", "moves-pack")])
+        self.assertNotIn("dependency", m)
+        for (pkg, folder), feature in zip((("dw.newmaps", "glade-pack"), ("dw.newmaps.factory", "factory-pack"),
+                                          ("dw.newmaps.market", "market-pack")), ("glade", "factory", "market")):
+            with open(os.path.join(self.PKGS, pkg, "1.0.0", "manifest.toml"), "rb") as f:
+                req = tomllib.load(f).get("requirement")
+            self.assertEqual(req, [{"feature": feature, "package": "dw.moves", "requires_feature": "moves"}], pkg)
+            with open(os.path.join(self.PKGS, pkg, "1.0.0", folder, "pack.toml"), "rb") as f:
+                self.assertEqual(tomllib.load(f).get("depends"), [{"id": "dw.moves"}], pkg)
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_loads_clean(self):
+        code, out, err = self.check()
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("1 pack(s), 1 loaded, 0 problem(s)", err)
+        self.assertIn("pack dw.moves 1.0.0", err)
+        for k in self.TABLE:
+            self.assertIn("  dw.moves:move/%s\n" % k, err)
+            self.assertIn("  dw.moves:item/%s_disk\n" % k, err)
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_every_move_reaches_six_raisable(self):
+        """The learner rule over the disc: each move's learners, mapped to ids by stock-keys, hold at least 6 raisable
+        ones (ids 1-65), exactly the table's n."""
+        keys = "\n".join(run(CHECK, "stock-keys", "--disc", DISC)[1])
+        ids = {m.group(2): int(m.group(1)) for m in re.finditer(r"\| (\d+) \| `(stock:digimon/\w+)` \|", keys)}
+        code, out, err = self.check()
+        self.assertEqual((code, out), (0, []), err)
+        got = {}
+        for line in err.splitlines():
+            if line.startswith("learners: dw.moves:move/"):
+                key, who = line[len("learners: dw.moves:move/"):].split(": ", 1)
+                got[key] = sum(1 for w in who.split(", ") if 1 <= ids[w] <= 65)
+        self.assertEqual(got, {k: t[7] for k, t in self.TABLE.items()})
+        self.assertTrue(all(n >= 6 for n in got.values()), got)
+
+    def test_two_per_element_except_filth(self):
+        els = [self.toml("moves", k, "move.toml")["element"] for k in self.TABLE]
+        self.assertEqual({e: els.count(e) for e in ("fire", "battle", "air", "earth", "ice", "mech", "filth")},
+                         {"fire": 2, "battle": 2, "air": 2, "earth": 2, "ice": 2, "mech": 2, "filth": 0})
+
+    def test_names(self):
+        """A move name is at most 14 of A-Z a-z 0-9 space . , ! ? -; a disk is "<first word> Disk" in the same glyphs
+        (one word shortened, DISK_WORD); content_check reports no width problem."""
+        for k, t in self.TABLE.items():
+            move = self.toml("moves", k, "move.toml")
+            item = self.toml("items", k + "_disk", "item.toml")
+            self.assertRegex(move["name"], r"^[A-Za-z0-9 .,!?-]{1,14}$")
+            self.assertEqual(move["name"], t[0])
+            word = self.DISK_WORD.get(k, t[0].split(" ")[0])
+            self.assertIn(word.lower(), t[0].split(" ")[0].lower())
+            self.assertEqual(item["name"], word + " Disk")
+            self.assertEqual(item["description"], "Teaches %s." % t[0])
+        code, out, err = self.check(disc=False)
+        self.assertNotIn(" px wide", err + "\n".join(out))
+        self.assertEqual(code, 0, err)
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_copied_numbers_match_the_effect_row(self):
+        """distance, range, iframes, flags, accuracy, status and status_chance are the effect move's stock row (P4);
+        power, mp and learn are the table's."""
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        from dw_tables import Disc
+        disc = Disc(DISC)
+        keys = "\n".join(run(CHECK, "stock-keys", "--disc", DISC)[1])
+        ids = {m.group(2): int(m.group(1)) for m in re.finditer(r"\| (\d+) \| `stock:move/(\w+)` \|", keys)}
+        for k, t in self.TABLE.items():
+            move = self.toml("moves", k, "move.toml")
+            self.assertEqual((move["effect"], move["animation"]), ("stock:move/" + t[2], "stock:move/" + t[3]), k)
+            row = disc.move(ids[t[2]])
+            n = move["numbers"]
+            self.assertEqual([n[f] for f in ("distance", "range", "iframes", "flags", "accuracy", "status",
+                                             "status_chance")],
+                             [row[f] for f in ("dist", "range", "iframes", "flags", "acc", "status", "statusChance")],
+                             k)
+            self.assertEqual((n["power"], n["mp"], move.get("learn", [0, 0, 0])), (t[4], t[5], t[6]), k)
+            self.assertNotIn("learners", move, k)
+
+    def test_prices(self):
+        """Shelf disks at 3000, 6000 or 9000, haul disks at 9000 (P5); merit_price 0 and no sold_at; a field teach."""
+        for k, t in self.TABLE.items():
+            item = self.toml("items", k + "_disk", "item.toml")
+            self.assertEqual(item["price"], 9000 if k in self.HAUL else t[8], k)
+            self.assertIn(item["price"], (3000, 6000, 9000), k)
+            self.assertEqual(item["merit_price"], 0, k)
+            self.assertNotIn("sold_at", item, k)
+            self.assertEqual((item["use"], item["droppable"], item["sort"], item["icon"]),
+                             ("field", True, "disk", "icon.tim"), k)
+            self.assertEqual(item["effect"], [{"type": "teach", "move": "dw.moves:move/" + k}], k)
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_all_four_folders_load_together(self):
+        code, out, err = self.check(self.MAPS)
+        self.assertEqual((code, out), (0, []), err)
+        self.assertIn("4 pack(s), 4 loaded, 0 problem(s)", err)
+
+    @unittest.skipUnless(os.path.isfile(DISC) and os.path.isfile(DW15), "needs the disc and the 1.5 images")
+    def test_loads_beside_dw15(self):
+        """Review Focus 5: the 1.5 edition's generated pack (convert-dw15, into a temp dir) loads beside dw.moves and
+        the three map folders with no problems."""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "packs", "dw15")
+            code, lines, err = run(CHECK, "convert-dw15", out, "--disc", DISC, "--dw15", DW15)
+            self.assertEqual((code, lines), (0, ["built 42 Digimon"]), err)
+            code, out, err = self.check(self.MAPS, packs_dir=os.path.dirname(out))
+            self.assertEqual((code, out), (0, []), err)
+            self.assertIn("5 pack(s), 5 loaded, 0 problem(s)", err)
+
+    def test_icons_are_synthetic(self):
+        G = self.gen()
+        for k, t in self.TABLE.items():
+            b = raw(os.path.join(MOVES_PACK, "items", k + "_disk", "icon.tim"))
+            self.assertEqual(b, G.icon_tim(t[1]), k)
+            self.assertEqual(len(b), 192)
+            self.assertEqual(b[:8], icon_tim()[:8])
+        self.assertEqual(len({G.icon_tim(e) for e in ("fire", "battle", "air", "earth", "ice", "mech")}), 6)
 
 
 class Services(unittest.TestCase):

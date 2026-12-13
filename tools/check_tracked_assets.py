@@ -5,7 +5,8 @@
 
 Checks every tracked file for: disc-derived extensions (.mmd .efe .vhb .vab .tim,
 except tests/**/*.synthetic.* and synthetic item icons: a .tim in packs/dw.test/items/<name>/, in an example pack's
-examples/**/items/<name>/ or under tests/content/ that is exactly a 16 x 16 4-bit item icon), paths under mods/packs|cache|generated, and any
+examples/**/items/<name>/, in dw.moves' mods/preloaded/packages/dw.moves/<version>/moves-pack/items/<name>/ or under
+tests/content/ that is exactly a 16 x 16 4-bit item icon), paths under mods/packs|cache|generated, and any
 2048-byte aligned chunk equal to a non-blank user-data sector of a given disc.
 Default discs: the stock image and the 1.5 image, when present; a --disc that is missing fails.
 Exit 0 clean ("ok (no disc scanned)" when no disc was scanned), 1 with one line per offending file.
@@ -21,18 +22,21 @@ BANNED_DIRS = ("mods/packs/", "mods/cache/", "mods/generated/")
 RAW, DATA_OFF, USER = 2352, 24, 2048
 # The one shape a synthetic item icon has (content_icon_problem; test_content_check.icon_tim): a 4-bit TIM with one
 # 16-colour CLUT row and 4 x 16 halfwords of pixels, 192 B. Only the test pack's item folders, an example pack's item
-# folders (examples/maps) and tests/content hold one.
+# folders (examples/maps), dw.moves' disk folders (tools/gen_moves.py draws them) and tests/content hold one.
 ICON_HEAD = struct.pack("<II", 0x10, 8)
 ICON_SIZE = 192
 
 
 def synthetic_icon(rel, data):
-    """rel (a repo path) is a test item icon: in packs/dw.test/items/<name>/, in an item folder of an example pack
-    (examples/**/items/<name>/) or under tests/content/, a .tim of exactly the 16 x 16 item icon shape. A 192 B icon is
+    """rel (a repo path) is a synthetic item icon: in packs/dw.test/items/<name>/, in an item folder of an example pack
+    (examples/**/items/<name>/), in dw.moves' moves-pack/items/<name>/ or under tests/content/, a .tim of exactly the
+    16 x 16 item icon shape. A 192 B icon is
     smaller than a sector, so the disc scan cannot see one either way."""
     parts = rel.split("/")
     where = ((len(parts) == 5 and parts[:3] == ["packs", "dw.test", "items"]) or rel.startswith("tests/content/")
-             or (parts[0] == "examples" and len(parts) >= 4 and parts[-3] == "items"))
+             or (parts[0] == "examples" and len(parts) >= 4 and parts[-3] == "items")
+             or (len(parts) == 9 and parts[:4] == ["mods", "preloaded", "packages", "dw.moves"]
+                 and parts[5:7] == ["moves-pack", "items"]))
     if not (where and rel.lower().endswith(".tim") and len(data) == ICON_SIZE and data[:8] == ICON_HEAD):
         return False
     clut_bytes, _, _, cw, ch = struct.unpack_from("<IHHHH", data, 8)

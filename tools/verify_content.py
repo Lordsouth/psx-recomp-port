@@ -62,6 +62,10 @@
   load             the report lists dw.test:digimon/tester with no problem or refusal.
   bad_folder       a copy of the pack with a second folder naming an unknown move: refused with file and field; the
                    tester still loads and binds.
+  dwmoves_load     no packs installed: dw.moves (Part 9 Phase C) is not loaded with every map off (58 techniques, no
+                   implicit activation); the glade on activates it implicitly (the log says so), its 12 moves and 12
+                   disks load beside the glade's folder, the moves list counts 76 on two pages and a disk given lands
+                   in the bag; PKG("dw.moves", "moves") alone loads it too.
   evolve_in        Koromon meets the tester's requirements at the decision hour: the native chooser binds it and the
                    game plays the scene to its end (no force, no savestate); model, name, control, the binding held.
   evolve_out       the tester evolves into Greymon by the native Rookie chooser: the shards stay in the arena's
@@ -2976,6 +2980,73 @@ def load(a):
     return slot_finish(r, "load")
 
 
+DWMOVES_IMPLICIT = "psxrecomp: mod feature dw.moves/moves activated implicitly (required by dw.newmaps/glade)"
+
+
+def dwmoves_load(a):
+    """dw.moves, the port's own moves (Part 9 Phase C, ruling P2), loads exactly when a map mod is on, or when the state
+    turns its hidden feature on; no dw.test installed. Three launches, one after the other: every map off (no `pack
+    dw.moves`, no implicit activation, the stock 58 techniques on one page); the glade on (the log's implicit
+    activation, the pack with its 12 moves and 12 disks, the glade's folder, the moves list past index 63, and a disk
+    given binds an item slot and lands in the bag); PKG("dw.moves", "moves") alone (the pack, no implicit activation)."""
+    import gen_moves as GM
+    from verify_items import give, item_row
+    packs = os.path.join(a.build, "mods", "packs")
+    if os.path.isdir(packs) and os.listdir(packs):
+        raise SystemExit("this mode needs an empty packs folder: %s holds %s" % (packs, os.listdir(packs)))
+    keys = [GM.move_key(m["key"]) for m in GM.MOVES] + [GM.disk_key(m["key"]) for m in GM.MOVES]
+    # the pack moves sit from DW_MOVE_FIRST_EXTRA, index 64, on pages 2+ (dw_moves.cpp list()): 64 + 12, two pages
+    loaded = "moves count %d pages 2 " % (64 + len(GM.MOVES))
+    disk = GM.disk_key("ember_volley")
+    bad = 0
+    for name, state, on, implicit in (("dwmoves_off", "", False, False),
+                                      ("dwmoves_glade", PKG("dw.newmaps", "glade"), True, True),
+                                      ("dwmoves_state", PKG("dw.moves", "moves"), True, False)):
+        r = Run(a, name, state)
+        check = r.check
+        try:
+            if check(r.wait_filled(), "dw.content filled the arena"):
+                rep = r.report()
+                print(rep, flush=True)
+                st = r.cmd("moves").strip()
+                check(("pack dw.moves 1.0.0" in rep) == on, "the report %s `pack dw.moves 1.0.0`" % ("has" if on else
+                                                                                                   "has no"))
+                if not on:
+                    check(st.startswith("moves count 58 pages 1 "), "the stock 58 techniques, one page (%s)" % st)
+                else:
+                    missing = [k for k in keys if ("  %s\n" % k) not in rep]
+                    check(not missing, "the report lists the 12 dw.moves:move and 12 dw.moves:item keys (missing %s)"
+                          % missing)
+                    check(" 0 problem(s)" in rep and "refused" not in rep and "problem:" not in rep,
+                          "no problem, no refusal")
+                    check(st.startswith(loaded), "the moves list: %s(%s)" % (loaded, st))
+                if name == "dwmoves_glade":
+                    check("pack dw.glade 1.0.0" in rep and "  dw.glade:map/glade\n" in rep, "the glade's folder loads")
+                    r.f.enter()
+                    r.f.set_bag([])
+                    got = give(r, disk, 1)
+                    if check(isinstance(got, tuple), "the give is made (%s)" % (got,)):
+                        v, slot, n = got
+                        b = r.f.bag()
+                        entry = item_row(r.g, v)[0]
+                        check(128 <= v <= 254 and entry != 0, "%s binds item slot %d (entry %d; 0 is free)"
+                              % (disk, v, entry))
+                        check((n, b[slot], b[30 + slot]) == (1, v, 1), "bag slot %d holds (%d, %d)"
+                              % (slot, b[slot], b[30 + slot]))
+            dead = r.alive()
+            check(dead is None, "the game is still running%s" % ("" if dead is None else ": " + dead))
+        except Exception as e:
+            check(False, "exception: %r" % (e,))
+        code = r.finish("dwmoves_load " + name)
+        log = open(r.log, encoding="utf-8", errors="replace").read()   # read after the exit: stdout is flushed
+        ok = (DWMOVES_IMPLICIT in log) == implicit and ("dw.moves/moves activated implicitly" in log) == implicit
+        print("%s the game log %s dw.moves' implicit activation" % ("PASS" if ok else "FAIL",
+                                                                    "has" if implicit else "has no"), flush=True)
+        bad += code or not ok
+    print("RESULT dwmoves_load: %s" % ("FAIL" if bad else "PASS"), flush=True)
+    return 1 if bad else 0
+
+
 def bad_folder(a):
     """A copy of the test pack (in the build folder, never the repo) with a second folder whose move list names an
     unknown move: that folder is refused, naming its file and field, and the tester still loads and binds."""
@@ -3454,7 +3525,7 @@ def main():
                                      "versus", "vars", "load", "evolve_in", "evolve_out", "fight", "bad_folder",
                                      "roster_parity", "partner_unbound", "moves_drop", "boot_state", "refusal_state",
                                      "activation_fail", "unreadable_pack", "raised", "raised_missing_pack",
-                                     "raised_savestate", "raised_cross"))
+                                     "raised_savestate", "raised_cross", "dwmoves_load"))
     ap.add_argument("--roster", action="store_true")
     ap.add_argument("--baseline", default=None, help="chooser_parity: an earlier run's chooser_parity.json to compare")
     ap.add_argument("--core-off", action="store_true", help="perf: a stale off for dw.core (the pre-Task-4 game)")
@@ -3480,7 +3551,7 @@ def main():
                 "moves_drop": moves_drop, "boot_state": boot_state, "refusal_state": refusal_state,
                 "activation_fail": activation_fail, "unreadable_pack": unreadable_pack, "raised": raised_mode,
                 "raised_missing_pack": raised_missing_pack, "raised_savestate": raised_savestate,
-                "raised_cross": raised_cross}[a.mode](a)
+                "raised_cross": raised_cross, "dwmoves_load": dwmoves_load}[a.mode](a)
     finally:
         if keep is not None:
             open(state, "wb").write(keep)

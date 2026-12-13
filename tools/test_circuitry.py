@@ -3,16 +3,16 @@ the backdrop's pixels and nothing else.
 
     $PY -m unittest tools.test_circuitry -v
 
-The base build (no circuit art) must be byte for byte the package as committed before Phase D (BASE); once circuit art
-is committed, the shipped files may differ from the base build only in the TFS's palettes and tiles and the TIMs' CLUT
-and texels, and the art only inside newmap_circuit.band. The layout art, with no traces in it, must fail MIN_LIT: the
-control that the gate cannot pass on the classifier alone.
+The base build (no circuit art) must be byte for byte the screens as committed before Phase D (BASE_SHA); once circuit
+art is committed, the shipped screen files may differ from the base build only in the TFS's palettes and tiles and the
+TIMs' CLUT and texels, and the art only inside newmap_circuit.band. The folders' other files (map.toml, script.txt,
+pack.toml) are the generators' to guard: their --check and test_content_check.py. The layout art, with no traces in it,
+must fail MIN_LIT: the control that the gate cannot pass on the classifier alone.
 """
 import functools
 import hashlib
 import os
 import struct
-import subprocess
 import sys
 import unittest
 
@@ -28,12 +28,11 @@ import newmap_circuit as C  # noqa: E402
 import paint_market as PM  # noqa: E402
 
 ROOT = F.ROOT
-BASE = "01c2ff4"                      # the last commit before Phase D
 PKGS = "mods/preloaded/packages/"
 FOLDERS = ["dw.newmaps.factory/1.0.0/factory-pack/maps/afac%d" % (i + 1) for i in range(4)] + \
           ["dw.newmaps/1.0.0/glade-pack/maps/glade"]
-PACKS = ("dw.newmaps.factory/1.0.0/factory-pack/pack.toml", "dw.newmaps/1.0.0/glade-pack/pack.toml")
-# sha256 of `git show BASE:<folder>/screen.map` and screen.tfs (the glade's padded across MGEN17's sectors)
+# sha256 of screen.map and screen.tfs as committed before Phase D, at 01c2ff4 (the glade's padded across MGEN17's
+# sectors)
 BASE_SHA = (("80e4e7f4f2ffdad08bcbd8e03a1a5ee9af796ed1e2a567f419a90d20761bd554",
              "c3f31e9e5fb5b9f250d1f6940d16ab55bbec9fbd7463a07b62d5740dd5db1108"),
             ("3010baf33aba0fa912ab39f66714ed37cd80191f602a7fb540fd2fc960eec678",
@@ -44,15 +43,10 @@ BASE_SHA = (("80e4e7f4f2ffdad08bcbd8e03a1a5ee9af796ed1e2a567f419a90d20761bd554",
              "d5cb786079d4524e408b97a28d15c90507137681be24c276e06e6452bd93a64e"),
             ("858369ce8d5e3def667db4306889673d0e40a48a1b31a7af1c0b51a302519b74",
              "11a3c9fbf3743f9452f9808266dbe524477924b120ec23f4008bf15288a130d8"))
-GLADE_SCRIPT_SHA = "1b5f642c1218e2de1751479ac64e8aeb565f407ca95fc25751bac3fac0181d30"   # test_content_check's pin
 
 
 def sha(b):
     return hashlib.sha256(b).hexdigest()
-
-
-def at_base(path):
-    return subprocess.run(["git", "show", "%s:%s" % (BASE, path)], cwd=ROOT, capture_output=True, check=True).stdout
 
 
 @functools.lru_cache(None)
@@ -135,19 +129,6 @@ class Circuitry(unittest.TestCase):
                 cur_tfs = f.read()
             self.assertEqual(map_skeleton(cur_map), map_skeleton(mapb), name + ": the MAP changed outside the TIM art")
             self.assertEqual(tfs_skeleton(cur_tfs), tfs_skeleton(tfsb), name + ": the TFS changed outside its art")
-            for f in ("map.toml", "script.txt"):
-                with open(os.path.join(ROOT, PKGS + folder, f), "rb") as fh:
-                    self.assertEqual(fh.read(), at_base(PKGS + folder + "/" + f), "%s: %s" % (name, f))
-        for p in PACKS:
-            with open(os.path.join(ROOT, PKGS + p), "rb") as fh:
-                self.assertEqual(fh.read(), at_base(PKGS + p), p)
-        import test_content_check as TCC             # the glade script as compiled (the old package's glade.dg), where
-        if not os.path.isfile(TCC.CHECK):            # content_check runs; the script.txt bytes are pinned above anyway
-            self.skipTest("the glade script compile check needs content_check, which is not built (%s)" % TCC.CHECK)
-        code, out, _ = TCC.run(TCC.CHECK, "script", os.path.join(ROOT, PKGS + FOLDERS[4]))
-        self.assertEqual(code, 0, "content_check failed or did not start (exit %s; 0xC0000135: a DLL it needs is not "
-                         "found): %s" % (code, out))
-        self.assertEqual(sha(bytes.fromhex(out[0])), GLADE_SCRIPT_SHA)
 
     def test_layout_art_fails_the_gate(self):
         """The layout art has no traces: gated on each screen's traces it must fail MIN_LIT, and not vacuously (classify

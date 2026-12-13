@@ -74,7 +74,8 @@ class Case(unittest.TestCase):
         """A 16 x 16 4-bit item icon in a test pack item folder, an example pack's item folder or under tests/content is
         a synthetic test icon."""
         for rel in ("packs/dw.test/items/gem/icon.tim", "tests/content/good/example/items/example/icon.tim",
-                    "tests/content/x/i.tim", "examples/maps/example.workshop/items/cog/icon.tim"):
+                    "tests/content/x/i.tim", "examples/maps/example.workshop/items/cog/icon.tim",
+                    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/ember_volley_disk/icon.tim"):
             self.add(rel, self.icon())
         code, out = self.run_tool()
         self.assertEqual(code, 0, out)
@@ -91,7 +92,13 @@ class Case(unittest.TestCase):
                           ("tests/other/icon.tim", self.icon()),
                           ("examples/maps/icon.tim", self.icon()),
                           ("examples/maps/example.workshop/items/cog/sub/icon.tim", self.icon()),
-                          ("examples/maps/example.workshop/items/cog/icon.tim", self.icon(w=8, h=32))):
+                          ("examples/maps/example.workshop/items/cog/icon.tim", self.icon(w=8, h=32)),
+                          # dw.moves' disk icons (tools/gen_moves.py): only in its moves-pack's item folders
+                          ("mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/x_disk/icon.tim", self.icon(w=8, h=32)),
+                          ("mods/preloaded/packages/dw.other/1.0.0/moves-pack/items/x_disk/icon.tim", self.icon()),
+                          ("mods/preloaded/packages/dw.moves/1.0.0/other-pack/items/x_disk/icon.tim", self.icon()),
+                          ("mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/x/icon.tim", self.icon()),
+                          ("mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/x_disk/sub/icon.tim", self.icon())):
             self.add(rel, data)
             code, out = self.run_tool()
             self.assertEqual(code, 1, (rel, out))

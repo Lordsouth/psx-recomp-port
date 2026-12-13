@@ -7,3 +7,6 @@ version = "1.0.0"
 author = "DigimonWorldRecomp"
 content_system = "1.0"
 load_after = []
+
+[[depends]]
+id = "dw.moves"

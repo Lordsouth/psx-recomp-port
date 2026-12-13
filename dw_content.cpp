@@ -997,8 +997,10 @@ void content_activate() {
         /* The pack folders launcher toggles carry, each hashed after the packs, when their feature is in the committed
          * plan: the 1.5 Digimon toggle's (content/dw15_prepare.cpp fills it at Play), the Hidden Glade's, the map
          * folder dw.glade inside the dw.newmaps package (tools/gen_newmap.py), the Abandoned Factory's, the map
-         * folder dw.factory inside the dw.newmaps.factory package (tools/gen_factory.py), and the Black Market's, the
-         * map folder dw.market inside the dw.newmaps.market package (tools/gen_market.py). */
+         * folder dw.factory inside the dw.newmaps.factory package (tools/gen_factory.py), the Black Market's, the
+         * map folder dw.market inside the dw.newmaps.market package (tools/gen_market.py), and the port's own moves, the
+         * pack dw.moves inside the dw.moves package (tools/gen_moves.py), whose hidden feature each map's
+         * [[requirement]] turns on while that map is on. */
         std::vector<std::string> extras;
         char generated[1024] = {0};
         if (psx_mod_resource_path("dw.dw15digimon", "dw15-digimon", "generated", generated, sizeof generated))
@@ -1010,6 +1012,8 @@ void content_activate() {
             extras.push_back(factory);
         char market[1024] = {0};
         if (psx_mod_resource_path("dw.newmaps.market", "market", "pack", market, sizeof market)) extras.push_back(market);
+        char moves[1024] = {0};
+        if (psx_mod_resource_path("dw.moves", "moves", "pack", moves, sizeof moves)) extras.push_back(moves);
         content_load(path, g_have_stock ? &g_stock : nullptr, &g_reg, &rep, extras);
         rep.stock_source = source;  /* after the load, which starts the report afresh */
         std::string edges;

@@ -209,7 +209,8 @@ def check_canaries(present):
 # SHA-256: the Digimon World 1.5 author's own BPS (in the 1.5 Digimon toggle's package), the SIL OFL texts its
 # Chinese glyphs (Ark Pixel, Cubic 11) require alongside them, and the new maps' folders and
 # files, this port's own maps and art (tools/gen_newmap.py, gen_factory.py and gen_market.py write
-# them and copy no byte of the game: refresh these hashes when they regenerate them).
+# them and copy no byte of the game: refresh these hashes when they regenerate them), and dw.moves' folder, the port's
+# own moves and their disks' icons (tools/gen_moves.py, stock keys and our own numbers and pixels, likewise).
 # Anything else there is a payload nobody reviewed for redistribution, so it
 # fails the gate.
 MOD_PAYLOADS = {
@@ -221,7 +222,7 @@ MOD_PAYLOADS = {
         "2b6e5938e5cffa0b9e183bd05f8c363e174e7ebed1a0556e2855fd1707fa2188",
     # the Hidden Glade's folder, the pack dw.glade (tools/gen_newmap.py)
     "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/pack.toml":
-        "9d3b6df36405ba6e757b25bdc625f2a34c7808fac1aa07edcf9b6c2ab2b64442",
+        "f167d25b148d91f63daf2ac2218663036a31fb4f63c337e15161b586d0c38804",
     "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/maps/glade/map.toml":
         "85e58e3497124e1d444b83477dfec5ba472c56cf087ed282179707200427b42b",
     "mods/preloaded/packages/dw.newmaps/1.0.0/glade-pack/maps/glade/script.txt":
@@ -232,7 +233,7 @@ MOD_PAYLOADS = {
         "808b81e736b6705d437439020fb80726e184ab3cf74c8e994c00babc2c6c30c9",
     # the Abandoned Factory's folder, the pack dw.factory (tools/gen_factory.py)
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/pack.toml":
-        "cc04295fada01efd394d6f288cb014d039ac67bb4db8e5a5a13036cfc6c14b74",
+        "deb06a8075507e63b82658790d0848a4d7411dcf55ce80fad332ee7fbed00cba",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac1/map.toml":
         "a495409be07a42f8dd4378d07bdeb58f8d8905e24bab2b325e5847a5734b17c9",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac1/script.txt":
@@ -267,7 +268,7 @@ MOD_PAYLOADS = {
         "c3e2eec9750031a46a63f04482b27a538cc7f47ee9dbfa863c374509743c08b3",
     # the Black Market's folder, the pack dw.market (tools/gen_market.py)
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/pack.toml":
-        "d3c304bc375cb902f40833e4a31b4941f13ec3547810add007f40f70b599f4b9",
+        "38e5749addc5ed30258b9023a63a9c9510e1c43cb20a2cef1daf64d955798f59",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/maps/bmhd1/map.toml":
         "791a4f6c2e7c65e8515cd4a3e564e8ddc639b7fbf78384278e72fd11d8f3c9d1",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/maps/bmhd1/script.txt":
@@ -308,6 +309,81 @@ MOD_PAYLOADS = {
         "3b3f0ceec8c163c9d5c645a328a6a9e245c159b7a00164d76927f616f3f9e462",
     "mods/preloaded/packages/dw.newmaps.market/1.0.0/market-pack/maps/bmbr1/screen.tfs":
         "84a10f07d6226465af3579d9c9282d8103f089da5ce5b719451b939ab1759656",
+    # the port's own moves, the pack dw.moves (tools/gen_moves.py): stock keys, our own numbers and icons
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/pack.toml":
+        "7ba8a8087acdaebefb3b2f97a9f1206c3ef0bfecfc8b954737c4d945c55677e3",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/ember_volley/move.toml":
+        "52acf32c23a8fdb5c252c12779595b57ed4817ab308d004eb661ca3d97f38454",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/ember_volley_disk/item.toml":
+        "cec0ae09830d7b7007326552229a1a15597990cd96cb39323f3969e6bd8c559d",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/ember_volley_disk/icon.tim":
+        "e60b1f8a80bdfb0aeadd9e67f6f40c18994dfaa51c14d4ce2696f8fb692b9aa7",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/sunflare_lance/move.toml":
+        "3fa92a12599180f1f11b7a33b2674d976ea8759d3187055ff404d2277443b619",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/sunflare_lance_disk/item.toml":
+        "c073b63d52aede1cb6204461b30b84565c4fc0c263ed1b9dc049ca3b8d86da3c",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/sunflare_lance_disk/icon.tim":
+        "e60b1f8a80bdfb0aeadd9e67f6f40c18994dfaa51c14d4ce2696f8fb692b9aa7",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/rapid_jab/move.toml":
+        "54f51db14122f7ee15f8a033e6a3dd9cd917698d6f83bd45a8182b171c21b7e7",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/rapid_jab_disk/item.toml":
+        "c556133323fc9d4550b791c3fc02b8e1b81669a4e585ed90a234f2ed26e7f3c4",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/rapid_jab_disk/icon.tim":
+        "4bdce62eab10f1c6bc4a0ba7376503304e2d380e244c00ac1695ca3f201ca514",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/meteor_fist/move.toml":
+        "92937326560480fa638e9fe497d3f0f6431d8363809df1f69876e31a36263e5c",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/meteor_fist_disk/item.toml":
+        "6ab66dda4ad61854b6885f951d398687f935733f4a5703f22f7e120797a57ab2",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/meteor_fist_disk/icon.tim":
+        "4bdce62eab10f1c6bc4a0ba7376503304e2d380e244c00ac1695ca3f201ca514",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/static_tempest/move.toml":
+        "71b32ef15d01c9cfb50292a51e96ae6adf71c1de7f56cb75b45b1d68141ab316",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/static_tempest_disk/item.toml":
+        "809ad4f41c8083f51a62becd3d2f1a1ecacc1eada0c75c3a4cd484a6b7a80957",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/static_tempest_disk/icon.tim":
+        "1d4c96d969a27f05b7727b292730b30676b81edf36af143979b4032e4868cc6e",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/gale_spiral/move.toml":
+        "13f062c7f95cf0815d89049b9d03a2871e2ac3d15c49ea19762b0dd56e9349c7",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/gale_spiral_disk/item.toml":
+        "416abc9105b9a7429b68e8c498e603cb6d75c4026565942356807ab8c5049b1a",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/gale_spiral_disk/icon.tim":
+        "1d4c96d969a27f05b7727b292730b30676b81edf36af143979b4032e4868cc6e",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/thorn_barrage/move.toml":
+        "c9a63b7e1e07fa55e69c878702ff701a28650359495260c358af5d8d0baafcf7",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/thorn_barrage_disk/item.toml":
+        "fc6365b97ac6129cb97bbdbde40dd02d27e6fa4ba1cdce08f7f7bd3d3924d080",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/thorn_barrage_disk/icon.tim":
+        "6679c464ca175987328092b62f6b39870de3a48d8a4b25eeec37a1b6a76e8a2e",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/bramble_snare/move.toml":
+        "8a214f5bb9d81c7d944213dd7a3a5dacc795458064af0d8534058ec33de02a80",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/bramble_snare_disk/item.toml":
+        "60f5a4e583df70ac2b60da752838ad387af52d3c17abc8a72653579e4ce146a4",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/bramble_snare_disk/icon.tim":
+        "6679c464ca175987328092b62f6b39870de3a48d8a4b25eeec37a1b6a76e8a2e",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/frost_burst/move.toml":
+        "4885461c35d2843442a0f84d948085582257999f8fcda9fe50292efbac991d2c",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/frost_burst_disk/item.toml":
+        "e27f5ef2ef9ebb8623bc5c73af2f67e6c98e62c43385ff7e4b3491b4dd4b15c1",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/frost_burst_disk/icon.tim":
+        "09d04e7b1e3cf95e98af7d5f8bb892ac89dd8df08bfb36d42abe00b29c0b6cb8",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/glacier_lance/move.toml":
+        "47ce7d11678b1cbd3c15c5ba079ee2cdb258601f1b87717c28127cb660f367ec",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/glacier_lance_disk/item.toml":
+        "d4b9adf3bc66116b26e086e492f04cb0ad0095376733c4e67d19c122645fded8",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/glacier_lance_disk/icon.tim":
+        "09d04e7b1e3cf95e98af7d5f8bb892ac89dd8df08bfb36d42abe00b29c0b6cb8",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/arc_cannon/move.toml":
+        "c33777a6551c4388018ace5c59d3ac9ef0bb86514f23d05643fc88a0d76cd8e0",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/arc_cannon_disk/item.toml":
+        "2ec1da0dead724cac2e741abd57ef6a2c947e2dd865646999b5c3cecc80459f0",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/arc_cannon_disk/icon.tim":
+        "ae1b867349e26415f69724070e7a31cbf24f97f592373bb911d9c52071b10076",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/pulse_driver/move.toml":
+        "897b7f185defca254579a98fea89e6ce2843a75a4b7979cab45763f39e7a52a2",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/pulse_driver_disk/item.toml":
+        "be155a74d65cb6981c2036f719b558c242c00e186e13e94b271bdb5ca357b26d",
+    "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/pulse_driver_disk/icon.tim":
+        "ae1b867349e26415f69724070e7a31cbf24f97f592373bb911d9c52071b10076",
 }
 
 
