@@ -2845,9 +2845,19 @@ def field_fight(r, timeout=150):
             and f.wait_for(lambda: f.gstate() == 1, 90))
 
 
+def disarm_foes(r):
+    """Every foe's four equipped moves emptied once the fight is on, then 2 s for a queued cast to end: only the partner
+    can lower a foe's HP. Armed, two wild Rockmon lowered each other's: the control saw 10 falls in 30 s once, 0 once
+    [run 2026-12-13]."""
+    for p, _t in foes(r.g):
+        r.g.d.write_bytes(b"\xff" * 4, p + ENT_MOVES)
+    time.sleep(2)
+
+
 def idle_falls(r, secs=30):
-    """The control: the partner with no move equipped in a field fight, the foe's HP held at 9000 for secs: how often
-    it fell (a move's damage events mean nothing unless this is 0). Then the Tamer runs: the foe never falls."""
+    """The control: the partner with no move equipped in a field fight, the foes disarmed, the foe's HP held at 9000 for
+    secs: how often it fell (a move's damage events mean nothing unless this is 0). Then the Tamer runs: the foe never
+    falls."""
     from finisher_verify_common import Fin
     g = r.g
     set_moves(r, [0xFF] * 3)
@@ -2855,6 +2865,7 @@ def idle_falls(r, secs=30):
     need(r, field_fight(r), "the control: a field fight starts with no move equipped")
     fs = foes(g)
     need(r, bool(fs), "the control: a foe (%s)" % fs)
+    disarm_foes(r)
     at, falls = fs[0][0] + 0x4C, 0
     g.d.write_bytes(struct.pack("<h", 9000), at)
     end = time.time() + secs
@@ -2873,8 +2884,8 @@ def idle_falls(r, secs=30):
 
 def cast_alone(r, t, m, stock_moves):
     """Move m (a gen_moves.MOVES entry) alone in slot 0 of partner t in a field fight: lent; its slot's animation is
-    A's from the partner's own table; the partner's cast record reads 0x100 + L with a damage event on the foe; won,
-    all at rest."""
+    A's from the partner's own table; the EFE slot of 0x100 + L holds E's effect; the foes disarmed, the partner's
+    cast record reads 0x100 + L with a damage event on the foe; won, all at rest."""
     import gen_moves
     from finisher_verify_common import COMBAT_DATA_PTR
     g, key = r.g, m["key"]
@@ -2892,8 +2903,11 @@ def cast_alone(r, t, m, stock_moves):
     e_a = u32(g.d.read(rest["anim"] + 4 * (0x2E + row.index(a_id)), 4))
     r.check(e_new == e_a, "%s: animation %#x plays %s's (the model's entry %#x; animPtr %08X)"
             % (key, 0x2E + k, m["animation"], 0x2E + row.index(a_id), ptr))
+    e_id = stock_moves.index(m["effect"])         # E: its EFEDAT entry, as served for 0x100 + L
+    served_effect(r, "%s serves %s" % (key, m["effect"]), Lid, the_disc().read("EFEDAT.EFE")[e_id * 0x5000:][:0x5000])
     fs = foes(g)
     need(r, bool(fs), "%s: a foe (%s)" % (key, fs))
+    disarm_foes(r)
     casts = set()
     seen, hits = duel(r, fs[0][0], [0x2E + k], [], tick=lambda: casts.add(r.i16(CAST_AT)))
     used = g.d.read(u32(g.d.read(COMBAT_DATA_PTR, 4)) + USED_MOVES, 12).split(b"\xff")[0]
@@ -2903,17 +2917,19 @@ def cast_alone(r, t, m, stock_moves):
           flush=True)
     r.check(0x100 + Lid in casts and n >= 1, "%s: partner %d cast its L %#x with %d damage events on the foe"
             % (key, t, Lid, n))
-    win_out(r, "%s won" % key)
+    if not win_out(r, "%s won" % key):          # say what held the Tamer
+        print("MEASURE %s: no control: partner %d, partner_state %d, tamer_state %d, shot %s"
+              % (key, g.partner_type, g.partner_state, g.tamer_state, r.shot(key + "_no_control")), flush=True)
     at_rest(r, "%s after the fight" % key, rest, idx)
 
 
 def dwmoves_cast(a):
     """`dwmoves_cast` (dw.moves on by mods/state.toml, no packs): a launch per CAST_GROUPS partner, a raisable learner
-    of its moves (a Rookie where one learns it). The first launch first fights a control with no move equipped: the foe's
-    HP never falls. Then each move alone (cast_alone; alone, so a damage event is that move's): taught, equipped, a
-    field fight; lent, its slot plays A's animation, the partner's cast record (stats.current.unk1) reads 0x100 + L
-    with a damage event on the foe; won, control back, all at rest, no lend failed. usedMoves is printed: the game
-    records only foes' casts there (battle_main.c:2545-2561)."""
+    of its moves (a Rookie where one learns it). The first launch first fights a control with no move equipped: the
+    foe's HP never falls. Then each move alone (cast_alone; alone and the foes disarmed, so a damage event is that
+    move's): taught, equipped, a field fight; lent, its slot plays A's animation, its EFE slot holds E's effect, the
+    partner's cast record (stats.current.unk1) reads 0x100 + L with a damage event on the foe; won, control back, all
+    at rest, no lend failed. usedMoves is printed: the game records only foes' casts there (battle_main.c:2545-2561)."""
     import gen_moves
     from verify_content import PKG, setup
     a.roster = False

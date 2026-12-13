@@ -1254,8 +1254,9 @@ Read in the decomp on 2026-12-09 for Part 9 (moves from files), and one run.
 - **A move list slot past the model's table, run.** Agumon's live row with tech 18 (Winter Blast, whose list holds type 3) in slot 8, after its finisher, and the partner's `animPtr` (`Entity` +8, read only by `startAnimation` and `initializeDigimonObject`: `src/main/anim.c:216`, `src/main/model.c:2834,2851`) pointed at a copy of its table with entry 0x36 (0x2E + 8) set to Spit Fire's entry, the offsets rebased: equipped as 0x36 alone in the battle room, it played twice with two damage events, and battle start left the pointer alone [run 2026-12-09, a throwaway spike on `build-debug`].
 - **dw.moves' borrowed animations fire other moves' effects, run.** Each of dw.moves' 12 moves plays one stock move's animation (A) with another's effect (E). Each was equipped alone on a raisable learner (a Rookie where one learns it) in a field fight in the battle room, and each hit. In every fight:
   - the lend took a free slot k of the species' row, and `animPtr` pointed into the port's alias copy, whose entry 0x2E + k was the model's own entry for A;
+  - the EFE model slot of 0x100 + L held E's own `EFEDAT.EFE` entry, not the effect of stock tech L;
   - the partner's cast record `stats.current.unk1` (`Entity` +0x50) read 0x100 + L, so the game cast the lent tech;
-  - the foe's HP fell while that animation played.
+  - the foes' equipped moves were emptied, and the foe's HP fell while that animation played.
 
   The pairs, each pose with the effect it fired:
   - Agumon: Spit Fire's with Magma Bomb (Ember Volley);
@@ -1267,10 +1268,11 @@ Read in the decomp on 2026-12-09 for Part 9 (moves from files), and one run.
   - Andromon: Buster Dive's with Megaton Punch (Meteor Fist), Megaton Punch's with All Range Beam (Arc Cannon), and Metal Sprinter's with Pulse Laser (Pulse Driver).
 
   So a melee pose fires a wide effect (Megaton Punch's, range 1, with All Range Beam, range 3), and a wide pose a melee one (Poison Powder's, range 3, with Danger Sting, range 1).
-  - A control fight with no move equipped saw the foe's HP fall 0 times in 30 s, so the falls were the moves'.
-  - `content.move.lend_failed` stayed 0, and every row was at rest after each win [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_cast`, ports 7580-7586].
+  - A control fight, with no move equipped and the foes' moves emptied, saw the foe's HP fall 0 times in 30 s, so the falls were the moves'.
+  - With the foes armed, the control saw 10 falls in 30 s once and 0 once, in fights against two wild Rockmon (108) [run]. With the partner unarmed, the likely source is the other Rockmon's moves [inferred]. So a test that counts a partner's hits by a foe's HP must stop the other foes attacking.
+  - `content.move.lend_failed` stayed 0, and every row was at rest after each win [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_cast`, ports 7620-7626; the armed controls: ports 7580 (0 falls) and 7590 (10)].
   - `CombatData.player.usedMoves` never holds the partner's casts: only a non-partner caster's tech is added (`src/btl/battle_main.c:2545-2561`) [code]. In these fights it never held the lent L [run, same].
-  - A save with a dw.moves move equipped Continues and fights with dw.moves off, keeps the record's lines, and gets the move back when dw.moves is on again [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_off`, ports 7560-7562].
+  - A save with a dw.moves move equipped Continues and fights with dw.moves off, keeps the record's lines, and gets the move back when dw.moves is on again [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_off`, ports 7560-7562 and 7600-7602].
 
 ### 7.12 Flee
 
