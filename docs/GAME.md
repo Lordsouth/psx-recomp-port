@@ -1252,16 +1252,25 @@ Read in the decomp on 2026-12-09 for Part 9 (moves from files), and one run.
   - target: the script's named target, if its `isHit` is 0 (`BTL_addAttackObjectToTarget`, `:4491-4518`).
 - **So geometry can miss.** An object exists only when the script tests while the effect's position meets a fighter. A cast makes one object per successful test, and a fighter can be found again only after its `isHit` is cleared: by a reaction, a block, a Counter's void, or its own attack ending (`src/btl/battle_main.c:1565-1567,2118,2123,2224`). How many tests each stock tech's script makes was not tallied [not run].
 - **A move list slot past the model's table, run.** Agumon's live row with tech 18 (Winter Blast, whose list holds type 3) in slot 8, after its finisher, and the partner's `animPtr` (`Entity` +8, read only by `startAnimation` and `initializeDigimonObject`: `src/main/anim.c:216`, `src/main/model.c:2834,2851`) pointed at a copy of its table with entry 0x36 (0x2E + 8) set to Spit Fire's entry, the offsets rebased: equipped as 0x36 alone in the battle room, it played twice with two damage events, and battle start left the pointer alone [run 2026-12-09, a throwaway spike on `build-debug`].
-- **dw.moves' borrowed animations fire other moves' effects, run.** Each of dw.moves' 12 moves plays one stock move's animation (A) with another's effect (E), and all 12 hit in a field fight in the battle room, cast by a raisable learner (a Rookie where one learns it). The partner's cast record `stats.current.unk1` (`Entity` +0x50) read 0x100 + L for every lent L, so the game cast the lent tech. A melee pose fires a wide effect (Megaton Punch's with All Range Beam, range 3), and a wide pose a melee one (Poison Powder's, range 3, with Danger Sting, range 1). Each partner's poses, the effects they fired, and the damage events seen:
-  - Andromon: Megaton Punch's pose fired All Range Beam (Arc Cannon, 4 casts, 41 damage events), Buster Dive's fired Megaton Punch (Meteor Fist, 14), and Metal Sprinter's fired Pulse Laser (Pulse Driver, 1);
-  - Patamon: Dynamite Kick's fired Sonic Jab (Rapid Jab, 17) and Wind Cutter's fired Spinning Shot (Gale Spiral, 1);
-  - Kunemon: Static Elect's fired Megalo Spark (Static Tempest, 1) and Poison Powder's fired Danger Sting (Thorn Barrage, 28);
-  - Kabuterimon: Red Inferno's fired Prominence Beam (Sunflare Lance, 13) and Charm Perfume's fired Green Trap (Bramble Snare, 1);
-  - Agumon: Spit Fire's fired Magma Bomb (Ember Volley, 1);
-  - Betamon: Giga Freeze's fired Winter Blast (Frost Burst, 1);
-  - Garurumon: Ice Statue's fired Giga Freeze (Glacier Lance, 1).
+- **dw.moves' borrowed animations fire other moves' effects, run.** Each of dw.moves' 12 moves plays one stock move's animation (A) with another's effect (E). Each was equipped alone on a raisable learner (a Rookie where one learns it) in a field fight in the battle room, and each hit. In every fight:
+  - the lend took a free slot k of the species' row, and `animPtr` pointed into the port's alias copy, whose entry 0x2E + k was the model's own entry for A;
+  - the partner's cast record `stats.current.unk1` (`Entity` +0x50) read 0x100 + L, so the game cast the lent tech;
+  - the foe's HP fell while that animation played.
 
-  A damage event is the foe's HP falling, credited to the partner's last move animation, so a status effect's ticks count too. `content.move.lend_failed` stayed 0, and every row was at rest after the win [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_cast`, ports 7540-7546]. `CombatData.player.usedMoves` never holds the partner's casts: only a non-partner caster's tech is added (`src/btl/battle_main.c:2545-2561`) [code], and in these fights it never held a lent L [run, same].
+  The pairs, each pose with the effect it fired:
+  - Agumon: Spit Fire's with Magma Bomb (Ember Volley);
+  - Betamon: Giga Freeze's with Winter Blast (Frost Burst);
+  - Patamon: Dynamite Kick's with Sonic Jab (Rapid Jab), and Wind Cutter's with Spinning Shot (Gale Spiral);
+  - Kunemon: Static Elect's with Megalo Spark (Static Tempest), and Poison Powder's with Danger Sting (Thorn Barrage);
+  - Kabuterimon: Red Inferno's with Prominence Beam (Sunflare Lance), and Charm Perfume's with Green Trap (Bramble Snare);
+  - Garurumon: Ice Statue's with Giga Freeze (Glacier Lance);
+  - Andromon: Buster Dive's with Megaton Punch (Meteor Fist), Megaton Punch's with All Range Beam (Arc Cannon), and Metal Sprinter's with Pulse Laser (Pulse Driver).
+
+  So a melee pose fires a wide effect (Megaton Punch's, range 1, with All Range Beam, range 3), and a wide pose a melee one (Poison Powder's, range 3, with Danger Sting, range 1).
+  - A control fight with no move equipped saw the foe's HP fall 0 times in 30 s, so the falls were the moves'.
+  - `content.move.lend_failed` stayed 0, and every row was at rest after each win [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_cast`, ports 7580-7586].
+  - `CombatData.player.usedMoves` never holds the partner's casts: only a non-partner caster's tech is added (`src/btl/battle_main.c:2545-2561`) [code]. In these fights it never held the lent L [run, same].
+  - A save with a dw.moves move equipped Continues and fights with dw.moves off, keeps the record's lines, and gets the move back when dw.moves is on again [run 2026-12-13: `tools/verify_moves.py --mode dwmoves_off`, ports 7560-7562].
 
 ### 7.12 Flee
 

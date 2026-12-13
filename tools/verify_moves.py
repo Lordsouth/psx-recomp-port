@@ -2845,61 +2845,106 @@ def field_fight(r, timeout=150):
             and f.wait_for(lambda: f.gstate() == 1, 90))
 
 
-def dwmoves_cast(a):
-    """`dwmoves_cast` (dw.moves on by mods/state.toml, no packs): for each CAST_GROUPS partner, a launch of its own: the
-    partner a raisable learner of its moves (a Rookie where one learns it), each move taught and equipped, a field
-    fight. Each move is lent; the partner casts its L (its cast record, stats.current.unk1, reads 0x100 + L) with at
-    least one damage event on the foe; the fight is won, control returns, and everything is at rest with no lend
-    failed. usedMoves is printed: the game records only foes' casts there (battle_main.c:2545-2561)."""
+def idle_falls(r, secs=30):
+    """The control: the partner with no move equipped in a field fight, the foe's HP held at 9000 for secs: how often
+    it fell (a move's damage events mean nothing unless this is 0). Then the Tamer runs: the foe never falls."""
+    from finisher_verify_common import Fin
+    g = r.g
+    set_moves(r, [0xFF] * 3)
+    full_hp(g)
+    need(r, field_fight(r), "the control: a field fight starts with no move equipped")
+    fs = foes(g)
+    need(r, bool(fs), "the control: a foe (%s)" % fs)
+    at, falls = fs[0][0] + 0x4C, 0
+    g.d.write_bytes(struct.pack("<h", 9000), at)
+    end = time.time() + secs
+    while time.time() < end and r.f.gstate() in BATTLE_STATES:
+        if struct.unpack("<h", g.d.read(at, 2))[0] < 9000:
+            falls += 1
+            g.d.write_bytes(struct.pack("<h", 9000), at)
+        g.d.write_bytes(struct.pack("<h", 9000), PARTNER + 0x4C)
+        time.sleep(0.02)
+    print("MEASURE control: no move equipped, the foe's HP fell %d times in %d s" % (falls, secs), flush=True)
+    r.check(falls == 0, "the control: with no move equipped the foe's HP never falls (%d)" % falls)
+    fin = Fin(r, r.a, {}, the_disc(), g.partner_type)
+    fin.flee("the control")
+    need(r, fin.control("the control fled"), "the control fight is over")
+
+
+def cast_alone(r, t, m, stock_moves):
+    """Move m (a gen_moves.MOVES entry) alone in slot 0 of partner t in a field fight: lent; its slot's animation is
+    A's from the partner's own table; the partner's cast record reads 0x100 + L with a damage event on the foe; won,
+    all at rest."""
     import gen_moves
     from finisher_verify_common import COMBAT_DATA_PTR
+    g, key = r.g, m["key"]
+    ok, rest, idx, c0 = battle_with(r, {0: gen_moves.move_key(key)}, start=lambda: field_fight(r))
+    need(r, ok, "%s: partner %d is in a field fight" % (key, t))
+    rec = records(g)
+    need(r, len(rec) == 1 and rec[0][4] == idx.get(0) and rec[0][1] == t and rec[0][5:7] == (0, 0),
+         "%s: lent to partner %d from slot 0 (%s)" % (key, t, rec))
+    Lid, k = rec[0][0], rec[0][2]
+    a_id, row = stock_moves.index(m["animation"]), list(rest["row"])
+    need(r, a_id in row, "%s: partner %d's row holds A, %s (%#x) (%s)" % (key, t, m["animation"], a_id,
+                                                                     rest["row"].hex()))
+    ptr = u32(g.d.read(PARTNER + ENT_ANIM, 4))
+    e_new = (u32(g.d.read(ptr + 4 * (0x2E + k), 4)) + ptr - rest["anim"]) & 0xFFFFFFFF   # in the model's terms
+    e_a = u32(g.d.read(rest["anim"] + 4 * (0x2E + row.index(a_id)), 4))
+    r.check(e_new == e_a, "%s: animation %#x plays %s's (the model's entry %#x; animPtr %08X)"
+            % (key, 0x2E + k, m["animation"], 0x2E + row.index(a_id), ptr))
+    fs = foes(g)
+    need(r, bool(fs), "%s: a foe (%s)" % (key, fs))
+    casts = set()
+    seen, hits = duel(r, fs[0][0], [0x2E + k], [], tick=lambda: casts.add(r.i16(CAST_AT)))
+    used = g.d.read(u32(g.d.read(COMBAT_DATA_PTR, 4)) + USED_MOVES, 12).split(b"\xff")[0]
+    n = hits["partner"].get(0x2E + k, 0)
+    print("MEASURE %s: partner %d, hits %d (L %#x, animation %#x, %d casts; cast records %s, usedMoves %s)"
+          % (key, t, n, Lid, 0x2E + k, seen["partner"].get(0x2E + k, 0), sorted(hex(c) for c in casts), used.hex()),
+          flush=True)
+    r.check(0x100 + Lid in casts and n >= 1, "%s: partner %d cast its L %#x with %d damage events on the foe"
+            % (key, t, Lid, n))
+    win_out(r, "%s won" % key)
+    at_rest(r, "%s after the fight" % key, rest, idx)
+
+
+def dwmoves_cast(a):
+    """`dwmoves_cast` (dw.moves on by mods/state.toml, no packs): a launch per CAST_GROUPS partner, a raisable learner
+    of its moves (a Rookie where one learns it). The first launch first fights a control with no move equipped: the foe's
+    HP never falls. Then each move alone (cast_alone; alone, so a damage event is that move's): taught, equipped, a
+    field fight; lent, its slot plays A's animation, the partner's cast record (stats.current.unk1) reads 0x100 + L
+    with a damage event on the foe; won, control back, all at rest, no lend failed. usedMoves is printed: the game
+    records only foes' casts there (battle_main.c:2545-2561)."""
+    import gen_moves
     from verify_content import PKG, setup
     a.roster = False
-    assert sorted(k for _t, ks in CAST_GROUPS for k in ks) == sorted(m["key"] for m in gen_moves.MOVES)
-    learners = dwmoves_learners(a.build)
+    moves = {m["key"]: m for m in gen_moves.MOVES}
+    assert sorted(k for _t, ks in CAST_GROUPS for k in ks) == sorted(moves)
+    learners, stock_moves = dwmoves_learners(a.build), stock_names(a.build)[0]
     level = lambda t: the_disc().ex(0x8012CEB4 + t * DD_STRIDE + LEVEL, 1)[0]
     r = None
     for t, keys in CAST_GROUPS:
         name = "dwmoves_cast_%d" % t
-        r = relaunch(r, a, name, PKG("dw.moves", "moves")) if r else MovesRun(a, name, PKG("dw.moves", "moves"))
-        g = r.g
+        first = r is None
+        r = MovesRun(a, name, PKG("dw.moves", "moves")) if first else relaunch(r, a, name, PKG("dw.moves", "moves"))
+        for k in keys:
+            who = {x for x in learners.get(k, ()) if 1 <= x <= 65}
+            rookies = {x for x in who if level(x) == ROOKIE}
+            r.check(t in (rookies or who), "%s: partner %d is a raisable learner%s (%s)"
+                    % (k, t, ", a Rookie" if rookies else " (no Rookie learns it)", sorted(rookies or who)))
         try:
-            for k in keys:
-                who = {x for x in learners.get(k, ()) if 1 <= x <= 65}
-                rookies = {x for x in who if level(x) == ROOKIE}
-                r.check(t in (rookies or who), "%s: partner %d is a raisable learner%s (%s)"
-                        % (k, t, ", a Rookie" if rookies else " (no Rookie learns it)", sorted(rookies or who)))
             need(r, r.wait_filled(), "dw.content filled the arena")
             r.f.enter()
-            setup(g, t)
-            ok, rest, idx, c0 = battle_with(r, {s: gen_moves.move_key(k) for s, k in enumerate(keys)},
-                                            start=lambda: field_fight(r))
-            need(r, ok, "partner %d is in a field fight" % t)
-            recs = {rec[6]: rec for rec in records(g)}
-            lent = {}
-            for s, k in enumerate(keys):
-                rec = recs.get(s)
-                if r.check(rec is not None and rec[4] == idx.get(s) and rec[1] == t and rec[5] == 0,
-                           "%s: lent to partner %d from slot %d (%s)" % (k, t, s, rec)):
-                    lent[k] = rec[0], 0x2E + rec[2]
-            fs = foes(g)
-            need(r, bool(fs and lent), "a foe and a lent move (%s, %s)" % (fs, lent))
-            casts = set()
-            seen, hits = duel(r, fs[0][0], [x for _L, x in lent.values()], [],
-                              tick=lambda: casts.add(r.i16(CAST_AT)))
-            used = g.d.read(u32(g.d.read(COMBAT_DATA_PTR, 4)) + USED_MOVES, 12).split(b"\xff")[0]
-            print("MEASURE partner %d: cast records %s, usedMoves %s" % (t, sorted(hex(c) for c in casts), used.hex()),
-                  flush=True)
-            for k, (Lid, anim) in lent.items():
-                n = hits["partner"].get(anim, 0)
-                print("MEASURE %s: partner %d, hits %d (L %#x, animation %#x, %d casts)"
-                      % (k, t, n, Lid, anim, seen["partner"].get(anim, 0)), flush=True)
-                r.check(0x100 + Lid in casts and n >= 1, "%s: partner %d cast its L %#x with %d damage events on the "
-                        "foe" % (k, t, Lid, n))
-            win_out(r, "%s won" % name)
-            at_rest(r, "%s after the fight" % name, rest, idx)
+            setup(r.g, t)
+            if first:
+                idle_falls(r)
         except Exception as ex:
             r.check(False, "%s: exception: %r" % (name, ex))
+            continue
+        for k in keys:
+            try:
+                cast_alone(r, t, moves[k], stock_moves)
+            except Exception as ex:
+                r.check(False, "%s: exception: %r" % (k, ex))
     return r.finish("moves dwmoves_cast")
 
 
