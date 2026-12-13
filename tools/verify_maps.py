@@ -165,7 +165,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from dwgame import kept_state                                        # noqa: E402
 from field_drive import (TAMER, UP, DOWN, BATTLE, IS_SCRIPT_PAUSED, NPC_BASE, NPC_SIZE, PARTNER_MAX_HP,  # noqa: E402
-                         GENERAL_BUFFER, HOUR, CAMERA, HOVERED_COMMAND, CURRENT_COMMAND, PREVIOUS_SCREEN)
+                         GENERAL_BUFFER, HOUR, CAMERA, HOVERED_COMMAND, CURRENT_COMMAND, PREVIOUS_SCREEN, TEXT_LINES)
 from verify_content import (Run, PKG, save_anywhere, install_packs, TEST_PACK, GLADE_MAP, save_log,  # noqa: E402
                             newest_entry, var_set, var_get, RECORD, L, ARENA, read_record, bound_value)
 import newmap_engine as E                                            # noqa: E402
@@ -450,7 +450,6 @@ WIDE = ('\n[[package]]\nid = "psx.enhancement.widescreen"\nversion = "1.0.0"\n\n
 FACTORY_MARKET = PKG("dw.newmaps.factory", "factory") + PKG("dw.newmaps.market", "market")
 POOL = list(range(239, 247)) + [250, 251, 252]
 MAPHEAD, SECTIONS, SECTION_MAX, MAP_ENTRIES = 0x801B1D30, 0x65A8, 93, 0x801292D4      # content_maps.h, docs/GAME.md 4.1
-TEXT_LINES = (0x801BE174, 0x540)                                      # TEXTBOX_LINES_BUFFER
 SCREEN_KEY, TALK = "dw.test:map/screen", "Hello from a file."
 CENTRE_NCC = 0.5      # the 4:3 view's middle against the backdrop under the live camera; figures stand in it
 TALK_SCRIPT = 'section arrival\nend\n\nsection talk 5\nsay "%s"\nbattle\nend\n' % TALK
@@ -1219,28 +1218,20 @@ def old_card(a):
 # ---- the hauls' Tech Disks: the catch-up (Part 9 Phase C Task 4) ---------------------------------------------------
 # Literals, not read from the generators, so a generator change shows here: per boss its map feature, the pack whose
 # flag boss_disk the catch-up keeps, the screens whose arrival holds it, the haul's stock trigger, the disk, its name,
-# the boss (screen, record slot, bits its win pays with the haul's) and the spec.json that places it.
+# the boss (screen, record slot, bits its win pays with the haul's, the haul's kinds with the disk) and the spec.json
+# that places it.
 CATCHUP_MAPS = {
     "glade": (PKG("dw.newmaps", "glade"), "dw.glade", ["dw.glade:map/glade"], 630,
-              "dw.moves:item/bramble_snare_disk", "Bramble Disk", ("dw.glade:map/glade", 0, 5000 + 60000), "spec.json"),
+              "dw.moves:item/bramble_snare_disk", "Bramble Disk", ("dw.glade:map/glade", 0, 5000 + 60000, 9),
+              "spec.json"),
     "factory": (PKG("dw.newmaps.factory", "factory"), "dw.factory", ["dw.factory:map/afac4"], 629,
-                "dw.moves:item/static_tempest_disk", "Static Disk", ("dw.factory:map/afac4", 0, 9999),
+                "dw.moves:item/static_tempest_disk", "Static Disk", ("dw.factory:map/afac4", 0, 9999, 8),
                 os.path.join("factory", "spec.json")),
     "market": (PKG("dw.newmaps.market", "market"), "dw.market", ["dw.market:map/bmhd4", "dw.market:map/bmbr1"], 631,
-               "dw.moves:item/meteor_fist_disk", "Meteor Disk", ("dw.market:map/bmhd4", 0, 9999 + 100000),
+               "dw.moves:item/meteor_fist_disk", "Meteor Disk", ("dw.market:map/bmhd4", 0, 9999 + 100000, 9),
                os.path.join("market", "spec.json")),
 }
 LEFT_HERE, FULL, MAKE_ROOM = "A Tech Disk was left here.", "Your bag is full.", "Make room and come back."
-PARA = 0x80138460                         # PARTNER_PARA
-
-
-def no_poop(g):
-    """verify_moves.no_poop (ledger P-1): poopLevel 9999 and the poop bit cleared, so no wild poop holds the Tamer at a
-    win's return."""
-    g.d.write_bytes(struct.pack("<h", 9999), PARA + 0x18)
-    g.d.write_bytes(struct.pack("<I", struct.unpack("<I", g.d.read(PARA, 4))[0] & ~8), PARA)
-
-
 def arrive(r, key, lines, timeout=40):
     """Onto pack screen `key` by the game's own door code (tamer state 5, exit 0; the screen bound first), without
     waiting for control as Game.warp does: an arrival box holds the Tamer in state 6. Every box the arrival shows is
@@ -1270,7 +1261,9 @@ def catchup(a, boss):
     comes on BMBR1 after BMHD4's refusal, then neither pays again. Then a new save's path: N and the flag clear, the
     disk taken out, the boss beaten with room: the whole haul with exactly one disk, N and the flag set, and two more
     arrivals change nothing."""
-    state, pack, keys, n, disk, name, (boss_key, slot, bits), spec_file = CATCHUP_MAPS[boss]
+    from verify_moves import no_poop                   # ledger P-1
+    from verify_house import clear_trigger
+    state, pack, keys, n, disk, name, (boss_key, slot, bits, kinds), spec_file = CATCHUP_MAPS[boss]
     spec = json.load(open(os.path.join(a.build, "newmap", spec_file)))
     lines = [LEFT_HERE, FULL, MAKE_ROOM, "Got %s x1!" % name]
     full_box, got_box = [LEFT_HERE, FULL, MAKE_ROOM], [LEFT_HERE, "Got %s x1!" % name]
@@ -1316,8 +1309,7 @@ def catchup(a, boss):
                   % (key, "same" if after == before else after))
         # a new save's path: the haul won with room pays the disk once, and no arrival adds another
         var_set(r, pack, "boss_disk", 0)
-        b = g.d.read(TRIGGERS[0] + n // 8, 1)[0]
-        g.d.write_bytes(bytes([b & ~(1 << n % 8)]), TRIGGERS[0] + n // 8)
+        clear_trigger(f, n)
         f.set_bag([])
         check(not f.trigger(n) and flag(r, "boss_disk", pack) == 0, "a new save: trigger %d clear, boss_disk 0" % n)
         row, _ = arrive(r, boss_key, lines)
@@ -1332,9 +1324,9 @@ def catchup(a, boss):
         f.talk(vec, (x, 0, z), centre)
         f.win_group([slot], bits, row)
         got = counts()
-        check(got.get(v) == 1 and f.trigger(n) and flag(r, "boss_disk", pack) == 1,
-              "the win paid the haul with exactly one %s (%s), trigger %d set, boss_disk %s"
-              % (disk, got, n, flag(r, "boss_disk", pack)))
+        check(len(got) == kinds and got.get(v) == 1 and f.trigger(n) and flag(r, "boss_disk", pack) == 1,
+              "the win paid the haul into the empty bag: %d kinds, exactly one %s (%s), trigger %d set, boss_disk %s"
+              % (kinds, disk, got, n, flag(r, "boss_disk", pack)))
         away()
         for key in keys + keys:
             before, after = visit(key, [], "after the win")

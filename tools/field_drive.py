@@ -37,7 +37,7 @@ ENEMY_COUNT = 0x80134D6C                              # i16: how many of them ar
 PARTNER_LIVES = 0x801557A8 + 0x7C                     # PartnerEntity.lives, i8
 ACTIVE_SCRIPT, ACTIVE_INSTRUCTION = 0x80134FD8, 0x80134FE8   # the running script: base, pointer (+4); active op
 INVENTORY = 0x8013D474                                # types[30], amounts[30], names[30], size u8 (docs/GAME.md 6.2)
-TEXTBOX_LINES = (0x801BE174, 0x540)                   # TEXTBOX_LINES_BUFFER: the boxes' rows, 64 B each
+TEXT_LINES = (0x801BE174, 0x540)                      # TEXT_LINES_BUFFER: the boxes' rows, 64 B each
 SLIVER_NCC = 0.9      # plan 1 measured 0.991 and 1.000 for a served map's edges; a black or missing edge is far below
 SPECIES, PARTNER = 0x8012CEB4, 0x801557A8             # DIGIMON_DATA (52 B each: radius, height i16 at +24); PARTNER_ENTITY
 TAMER_SIZE = (100, 350)                               # the tamer's radius (docs/GAME.md 3.9) and a height over his head
@@ -149,7 +149,7 @@ class Field:
 
     def press_boxes(self, lines, timeout=40):
         """Every text box the running script shows, pressed through until the script is idle and the Tamer in control
-        (held 1.5 s): the texts of `lines` (plain text) the boxes showed, in order. Clear TEXTBOX_LINES first when
+        (held 1.5 s): the texts of `lines` (plain text) the boxes showed, in order. Clear TEXT_LINES first when
         stale rows could match."""
         g = self.g
         wide = lambda s: s.translate({32: 0x3000, 46: 0x3002, **{c: c + 0xFEE0 for c in range(33, 127) if c != 46}}
@@ -159,7 +159,7 @@ class Field:
         while time.time() < end:
             if g.d.read(ACTIVE_INSTRUCTION, 1)[0] == 0x1A:
                 g.advance(40)                             # typed out; the box waits for the press
-                text = g.d.read(*TEXTBOX_LINES)
+                text = g.d.read(*TEXT_LINES)
                 seen += [t for t in lines if t not in seen and wide(t) in text]
                 self.shot("box_%d" % len(seen))
                 g.route("4:cross,20:none")

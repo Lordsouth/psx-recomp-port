@@ -19,7 +19,8 @@ screen holds the same MAYO03 slot 4).
           judged here. --wide does it at 21:9 with the Expanded Roster on.
           --brains N checks Battle End Freeze Fix on the win (docs/GAME.md 12.1)
     reward fresh sandbox card, HP poked as fight does: the boss's one-time reward (gen_newmap.py HAUL and its Tech
-          Disk, 9 kinds; docs/GAME.md 6.2), the paid boxes found in the script the glade was served. A first win with a full bag takes nothing and leaves the flag clear; the next win
+          Disk, 9 kinds; docs/GAME.md 6.2), the paid boxes found in the script the glade was served. A first
+          win with a full bag takes nothing and leaves the flag clear; the next win
           with room pays (bag read from guest memory, flag set, paid box in the script that ran); the one after
           pays nothing. Saves on the glade and keeps that card: `off --card reward` loads it on the stock game
           with the flag and the items still on it
@@ -428,9 +429,10 @@ def _run(a):
 
         def served():                      # the script the game was served on the glade: where each box's pointer sits
             script = g.d.read(MAP_SCRIPT_BUFFER, 0x4000)
-            at.update({k: script.find(t) + len(t) + 4 for k, t in texts.items()})
-            check(min(at.values()) > 4 and len(set(at.values())) == len(at), "every box is in the served script, once "
-                  "(%s)" % at)
+            found = {k: script.find(t) for k, t in texts.items()}
+            check(all(v >= 0 and script.count(texts[k]) == 1 for k, v in found.items()),
+                  "every box is in the served script, once (%s)" % found)
+            at.update({k: v + len(texts[k]) + 4 for k, v in found.items()})
         seen = lambda: [k for o in f.boxes for k, v in at.items() if v == o]     # the boxes shown, in order
         counts = lambda b: {t: k for t, k in zip(b[:30], b[30:60]) if t != 0xFF}
         haul = {i: n for i, n, _ in HAUL}

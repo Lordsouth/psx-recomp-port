@@ -117,8 +117,10 @@ PURSE_LINES = ("Your purse is too full.", "Spend some bits first.", "Then win ag
 def PAID_PAGES(names, disk=None):
     """The paid boxes, three lines each: one line per item (names[i] is HAUL[i]'s name in the game), the disk's when
     `disk` names it, then the bits. boss_script's (the old package's) have no disk."""
-    lines = (["Got %s x%d!" % (name, n) for name, (_, n, _) in zip(names, HAUL)] + ["Got %s x1!" % disk] * bool(disk)
-             + ["Got %d bits!" % BITS])
+    lines = ["Got %s x%d!" % (name, n) for name, (_, n, _) in zip(names, HAUL)]
+    if disk:
+        lines.append("Got %s x1!" % disk)
+    lines.append("Got %d bits!" % BITS)
     return [tuple(lines[i:i + 3]) for i in range(0, len(lines), 3)]
 
 PAINT = (6, 5)                       # the frame the art is painted in (768 x 640) ...

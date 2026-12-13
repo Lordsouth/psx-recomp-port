@@ -606,8 +606,10 @@ def _run(a):
               "the content report lists the factory's four screens (is %s enabled?)" % PACKAGE)
         if a.with_glade:
             check("  dw.glade:map/glade\n" in rep, "the content report lists the glade's map folder (is glade enabled?)")
-        for r in (r for sc in screens for r in sc["cast"] if r["trigger"]):
-            f.set_trigger(r["trigger"])                # the guardians beaten: the route through the gaps is open
+        # the guardians beaten: the route through the gaps is open. Not the boss's 629: a set reward trigger with
+        # dw.factory's boss_disk clear is a save owed the Static Disk, and AFAC4's arrival would stop on its box
+        for r in (r for sc in screens for r in sc["cast"] if r["role"] == "guardian"):
+            f.set_trigger(r["trigger"])
         g.warp(host["row"], host["exit"])
         arrived(host["row"], host["spawn"], "the gate's spawn on %s" % host["file"])
         walk_in()

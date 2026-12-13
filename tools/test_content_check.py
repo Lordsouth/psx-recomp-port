@@ -3517,6 +3517,15 @@ class MapScript(unittest.TestCase):
         self.assertEqual(list(g), list(s))
         head = len(s[5]) - len(s[5].split(bytes.fromhex("2700 6700 0100 6600"), 1)[1])   # its lines, then `battle`
         self.assertEqual(g[5][:head], s[5][:head])
+        # the haul, independent of the snippets: newmap_engine's haul_tail with the disk as a ninth kind (item 128, a
+        # pack key offline) and PAID_PAGES naming it, ending the boss's talk
+        import newmap_engine as E
+        names = [items[i] for i, _, _ in G.HAUL]
+        tail = lambda at: E.haul_tail(at, G.REWARD_TRIGGER, [(i, n) for i, n, _ in G.HAUL] + [(128, 1)], G.BITS,
+                                      G.PAID_PAGES(names, "Bramble Disk"), G.FULL_LINES, G.STACK_LINES,
+                                      G.PURSE_LINES, G.SCRATCH_PSTAT)
+        n = len(tail(0))
+        self.assertEqual(g[5][-n:], tail(section_at(got, 5) + len(g[5]) - n))
 
     def test_warp_compiles_to_4b_and_lists_the_key(self):
         code, out, _ = self.compile("section arrival\nwarp stock:map/MAYO03 0\nend\n")
@@ -5389,6 +5398,7 @@ class MarketFolder(unittest.TestCase):
                         # path's flag now, the clear right before the reward (content_mapscript.cpp)
                         head = len(M.F.talk_section(row, boss, recs, M.BOSS_LINES)) - 6
                         self.assertEqual(g[5][:head], s[5][:head])
+                        clear_fa = bytes.fromhex("1e00fa00")
                         # the haul is newmap_engine's haul_tail with the disk as item 128 (a pack key offline), but
                         # for the scratch pstat
                         items = list(M.HAUL_ITEMS) + [(128, 1)]
@@ -5403,6 +5413,7 @@ class MarketFolder(unittest.TestCase):
                             self.assertEqual(want[o], M.HAUL_SCRATCH, o)
                             want[o] = 90
                         self.assertEqual(g[5][-n:], bytes(want))
+                        self.assertEqual(g[5][-n - 4:-n], clear_fa)              # 0xFA back to 0 before the reward
                     else:                                       # the back room, section by section
                         self.assertEqual(got, compile_as(packs, folder, swap_sections(
                             read(os.path.join(folder, "script.txt")), self.BMBR1)))

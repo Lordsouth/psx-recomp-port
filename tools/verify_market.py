@@ -24,7 +24,8 @@ first (`content map bind`). Every mode reads a screen's row from `content map ro
 
     The service (Tasks 2 and 6; dw.content's content/content_services.cpp answers his talk), in the back room (BMBR1,
     `service market_evolution` in its script), MetalEtemon recruited (trigger 631 set) and the haul's Tech Disk had
-    (dw.market's boss_disk set, so BMBR1's catch-up arrival is silent). A purchase: the purse and bag hold the stage's price (PRICES) and a little more; his talk names
+    (dw.market's boss_disk set, so BMBR1's catch-up arrival is silent). A purchase: the purse and bag hold the
+    stage's price (PRICES) and a little more; his talk names
     the price (rows read back from the text buffer), Deal opens the picker (pstats 95.. against the setup's list from
     gen_market.py, the names and More read back against DIGIMON_DATA), a name, then Do it.
     market     each case from the same start (a savestate taken on arrival), --case picks one:
@@ -113,7 +114,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import BOX_STATES, Dead, Game, Wedge  # noqa: E402
 from dwgame import kept_state  # noqa: E402
 from field_drive import (Field, IS_SCRIPT_PAUSED, PARTNER, PSTAT_BASE, ACTIVE_INSTRUCTION, TAMER, UP, RIGHT, DOWN,  # noqa: E402
-                         LEFT, PREVIOUS_SCREEN, PARTNER_LIVES, MONEY)
+                         LEFT, PREVIOUS_SCREEN, PARTNER_LIVES, MONEY, TEXT_LINES)
 from gen_qol_mods import BUGFIXES  # noqa: E402  Evolution Item Fix's write, to read back
 from gen_market import FOLDER, PACK_ID  # noqa: E402
 from gen_roster_mod import ARENA, OFF_EVO_GAINS, OFF_EVO_PATHS  # noqa: E402
@@ -131,7 +132,6 @@ GAMETIME_RUNNING = 0x80134E20               # i8 IS_GAMETIME_RUNNING: 0 holds th
 SEQ_FONT, SEQ_TRACK, PREDEFINED = 0x80134D96, 0x80134D98, 0x80134E84   # CURRENT_SEQ_FONT, _TRACK (i16); IS_PREDEFINED_BATTLE
 GCAN07_EXIT0 = (434, 2306)                                         # GCAN07's spawn for exit 0 (x, z) [run 2026-12-05, port 8610]
 MAP_SCRIPT_BUFFER = 0x801B9ED8              # the screen's DG script, 0x4000 B (docs/GAME.md 4.1)
-TEXT_LINES = (0x801BE174, 0x540)            # TEXTBOX_LINES_BUFFER: the boxes' rows, 64 B each
 GAINS = {"stock": 0x8012B2D0, "roster": ARENA + OFF_EVO_GAINS}     # EVOLUTION_STATS_GAINS, 14 B
 ROSTER_DETECT, ROSTER_DETECT_WORD = 0x8011D364, 0x80133EDC   # dw_roster.c's gate (ROSTER_DETECT_VADDR): MMD_NAMES[114], which only the roster rewrites
 BASE, PARA = 0x801557E0, 0x80138460         # PARTNER_ENTITY's Stats.base (off def speed brain, +0x10 hp, +0x12 mp); PARA
@@ -1171,6 +1171,10 @@ class Route:
                    "leaves the bag as it was (%s) and trigger %d clear" % (size - len(fillers), need,
                                                                           "same" if after == before else counts(after),
                                                                           haul["trigger"]))
+        # the full box prints pstat 90 ("Needs {free} free slots", the compiler's scratch, docs/GAME.md 6.2): the kinds
+        # the bag lacked, every one of the haul's here, the disk counted
+        self.check(f.pstat(90) == need, "haul_bag_full: the full box counted %d kinds the bag lacked (pstat 90 = %d)"
+                   % (need, f.pstat(90)))
         self.leave(sc["strip_back"], self.bound(scs[2]), "BMHD4, the strip back")
         self.settled_on(self.bound(scs[2]))
         self.leave(scs[2]["strip_fwd"], self.bound(sc), "BMHD3, the forward strip")
@@ -1189,8 +1193,9 @@ class Route:
         script = g.d.read(MAP_SCRIPT_BUFFER, 0x4000)
         self.check(wide(haul["exit"]) in script and wide(DISK_LINE) in script, "his exit line %r and %r are in the "
                    "script BMHD4 ran" % (haul["exit"], DISK_LINE))
-        one_disk = lambda where: self.check(counts(f.bag()) == counts(after), "%s: one %s, the bag as the win left it "  # noqa: E731
-                                            "(%s)" % (where, DISK, counts(f.bag())))
+        def one_disk(where):
+            self.check(counts(f.bag()) == counts(after), "%s: one %s, the bag as the win left it (%s)"
+                       % (where, DISK, counts(f.bag())))
         self.leave(sc["strip_back"], self.bound(scs[2]), "BMHD4, the strip back")
         self.settled_on(self.bound(scs[2]))
         self.leave(scs[2]["strip_fwd"], self.bound(sc), "BMHD3, the forward strip")

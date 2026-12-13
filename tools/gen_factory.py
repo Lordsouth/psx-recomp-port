@@ -845,8 +845,8 @@ def script_txt(i):
             out += ["battle"] + gen_moves.win_flag(REWARD_TRIGGER) + [
                 "text paid " + " ".join('"%s"' % line for line in paid_lines(REWARD_NAMES[0][1]) + (DISK_LINE,)),
                 "text full " + " ".join('"%s"' % line for line in FULL_LINES),
-                "reward flag %d items %s, %s 1" % (REWARD_TRIGGER, ", ".join("stock:item/%s 1" % items[t] for t in REWARD),
-                                                   DISK)]
+                "reward flag %d items %s, %s 1" % (REWARD_TRIGGER,
+                                                   ", ".join("stock:item/%s 1" % items[t] for t in REWARD), DISK)]
         out += ["end", ""]
     return "\n".join(out)
 
