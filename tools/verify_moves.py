@@ -2843,14 +2843,19 @@ def no_control(r, label):
     g, rd = r.g, r.g.d.read
     cond, (timer,) = u32(rd(PARA, 4)), struct.unpack("<h", rd(PARA + 0x20, 2))
     boxes = [struct.unpack("<h", rd(UI_BOX_DATA + 0x24 * i + 0x12, 2))[0] for i in range(6)]
-    keep = os.path.join(r.a.build, "verify_content", "dwmoves_no_control")
-    os.makedirs(keep, exist_ok=True)
-    kept = os.path.join(keep, "%s_%s.png" % (os.path.basename(r.out), label))
-    shutil.copyfile(r.shot(label + "_no_control"), kept)
     print("MEASURE %s: no control: partner %d, partner_state %d sub %d, tamer_state %d, game state %d, poop bit %d, "
-          "poopingTimer %d, poopLevel %d, IS_SCRIPT_PAUSED %d, active op %#x, UI box states %s, shot %s"
+          "poopingTimer %d, poopLevel %d, IS_SCRIPT_PAUSED %d, active op %#x, UI box states %s"
           % (label, g.partner_type, g.partner_state, g.partner_sub_state, g.tamer_state, r.f.gstate(), cond >> 3 & 1,
-             timer, g.poop_level, r.f.i32(IS_SCRIPT_PAUSED), rd(ACTIVE_INSTRUCTION, 1)[0], boxes, kept), flush=True)
+             timer, g.poop_level, r.f.i32(IS_SCRIPT_PAUSED), rd(ACTIVE_INSTRUCTION, 1)[0], boxes), flush=True)
+    keep = os.path.join(r.a.build, "verify_content", "dwmoves_no_control")
+    kept = os.path.join(keep, "%s_%s.png" % (os.path.basename(r.out), label))
+    shot = r.shot(label + "_no_control")      # the path comes back even when no shot was written
+    if os.path.isfile(shot):
+        os.makedirs(keep, exist_ok=True)
+        shutil.copyfile(shot, kept)
+        print("MEASURE %s: no control: shot %s" % (label, kept), flush=True)
+    else:
+        print("MEASURE %s: no control: no screenshot was written" % label, flush=True)
 
 
 def field_fight(r, timeout=150):
@@ -3035,6 +3040,7 @@ def dwmoves_off(a):
              "Continue is not refused: Agumon, slot 1 reads 0xFF (%d, %s, %s)"
              % (g.partner_type, g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
         need(r, field_fight(r), "a field fight starts with dw.moves off")
+        need(r, foes(g), "the fight has a foe")
         disarm_foes(r)
         seen, hits = land_moves(r, AGUMON_T, [0x2F, 0x30], equip=False, timeout=240)
         print("MEASURE dw.moves off: casts %s, damage events %s" % (seen, hits), flush=True)
