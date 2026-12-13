@@ -3764,7 +3764,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   under a stand-in, and the guest `getNumMasteredMoves` wrap. Known edges: a savestate loaded across another pack set
   drops the partner's at-rest pack equips (`MOVE_EQUIP`) and the registrations' pack moves (`REG_EQUIP`, `VS_EQUIP`,
   `CHAR_EQUIP`), since `fill()` zeroes them and nothing fills `REG_EQUIP` again: the next save writes no
-  `registration_moves` line for them, and lines still in the record are carried only while their stamp holds. A
+  `registration_moves` line for them; lines still in the record are carried only while their stamp holds and their key
+  does not resolve in the running set (a line whose pack move is loaded is dropped, since its `REG_EQUIP` row is empty). A
   mid-fight state keeps `MOVE_LEND`'s +4 index, which may name another move of the new set (a deferred minor). A
   stage-5 override that changes a character's Digimon's `moves`, `model` or `effect_type` is not seen by the load
   checks (they skip it; the lend's check stands).
