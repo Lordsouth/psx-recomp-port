@@ -57,6 +57,7 @@
  * the chart's are. hasMove and learnMove on an id past 63 are charged their stock bodies' straight-line length. */
 #include "dw_moves.h"
 
+#include "content/content_assets.h"
 #include "content/content_finisher.h"
 #include "content/content_move_lend.h"
 #include "content/content_moves.h"
@@ -74,6 +75,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -275,7 +277,7 @@ void equip_set(int slot, int index, int species) {
 }
 
 /* The learner rule for the partner now (its live row, the effect type `type`, its key when a pack Digimon; INT_MIN:
- * the type the rule derives, as a record's load does). It can read an .efe file, so the answer is kept until the
+ * the type the rule derives, as a slot value's is). It can read an .efe file, so the answer is kept until the
  * partner, its row or the list changes. */
 bool can_learn(const List& l, int index, int type) {
     const ContentMove* mv = pack_of(l, index);
@@ -804,7 +806,7 @@ int ov_moves_view(CPUState* cpu) { return moves_scope(cpu, false); }
  *   - a fought L is a candidate when its move is loaded this session (one that is not is skipped, never read as the
  *     stock move L), not learned, of the element of the partner's special j (the stock loop's first match, :243-248),
  *     learnable by the partner (the learner rule against its live row, at rest after the restore), and its learn[j]
- *     beats randomLimit(limit);
+ *     beats randomLimit(limit); a move fought as two Ls (two species lent it) is looked at once, at its first L;
  *   - any other entry is stock's: hasMove, the special j, the species row (DIGIMON_DATA where dw.core moved it, the
  *     arena), MOVE_LEARN_CHANCES[id][j] > randomLimit(limit).
  * limit is the immediate of `addiu a0, zero, imm` at 0x800ED528 (dw.vanilla.gameplay's tech-mastery rewrites it), 100
@@ -839,14 +841,17 @@ int ov_battle_learning(CPUState* cpu) {
         const ContentMove* mv;
     };
     std::vector<Cand> cands;
+    std::set<int> rolled;  /* one pack move fought as two Ls (two species lent it) rolls once and is one candidate */
     const uint32_t used = psx_mod_read_word(COMBAT_DATA_PTR) + USED_MOVES;
     for (uint32_t i = 0; i < 12; ++i) {
         const uint8_t id = psx_mod_read_byte(used + i);
         if (id == 0xFF) break;
         if (const int index = content_move_fought(id)) {
+            if (!rolled.insert(index).second) continue;
             const ContentMove* mv = pack_of(l, index);
             const int j = mv ? special(mv->element) : -1;
             if (j < 0 || learned((uint32_t)index) || !can_learn(g, l, index)) continue;
+            count("content.move.learn_roll");  /* a pack roll (verify_moves learn_gameplay counts them) */
             if (mv->learn[j] > (int32_t)g.call(RANDOM_LIMIT, {limit})) cands.push_back({id, mv});
             continue;
         }
@@ -1073,16 +1078,17 @@ bool dw_content_learn_key(const std::string& key) {
     return false;
 }
 
-/* No guest call here (a refusal test and a script statement have none to hand): the learner rule gets the effect type
- * it derives (INT_MIN), as a record's load does (content_saves.cpp). The Tech screen's own test asks getOriginalType;
- * the two are expected to agree (both from the ORIGINAL_TYPES rows and the Digimon's effect_type or model lender), not
- * proven to. */
+/* No guest call here (a refusal test and a script statement have none to hand): the learner rule gets the rows
+ * getOriginalType reads (content_guest_effect_type: the arena's ORIGINAL_TYPES for a stock species, a preloaded mod's
+ * patch included; a slot value's type derived as getOriginalType's override answers it), as a record's load and Versus
+ * do (content_saves.cpp), so a move the Tech screen and battle learning allow is allowed here too. */
 int dw_move_teach_check(const char* key) {
     if (!key || !dw_content_registry()) return DW_TEACH_UNKNOWN;
     const List& l = list();
+    const int type = content_guest_effect_type(psx_mod_read_word(PARTNER));
     for (uint32_t i = DW_MOVE_FIRST_EXTRA; i < l.moves.size(); ++i)
         if (l.keys[i] == key && pack_of(l, (int)i))
-            return learned(i) ? DW_TEACH_KNOWN : can_learn(l, (int)i, INT_MIN) ? DW_TEACH_TAUGHT : DW_TEACH_NOT_LEARNER;
+            return learned(i) ? DW_TEACH_KNOWN : can_learn(l, (int)i, type) ? DW_TEACH_TAUGHT : DW_TEACH_NOT_LEARNER;
     return DW_TEACH_UNKNOWN;
 }
 

@@ -37,6 +37,7 @@ extern "C" {
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -357,7 +358,11 @@ int ov_read_sectors(struct CPUState* cpu) try {
 } catch (...) {
     return 0;
 }
+}  // namespace
 
+int content_guest_effect_type(uint32_t t) { return t < CONTENT_N_STOCK ? original_answer(t) : INT_MIN; }
+
+namespace {
 /* getOriginalType(int type) (0x800D9A3C, src/main/effect_common.c:320). Excluded from the core's retargets
  * (gen_content_core.py EXCLUDE): for every value but a bound slot the stock body runs, and its ORIGINAL_DIGIMON_TYPES
  * rows are the arena's (the fill copies them from there). A bound slot gets its arena row, which content_assets_fill

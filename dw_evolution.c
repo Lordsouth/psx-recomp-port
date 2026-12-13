@@ -239,7 +239,9 @@ static void read_partner(DwEvoModel* m) {
     for (i = 0; i < 2; i++)
         for (b = 0; b < 32; b++)
             if (moves[i] & (1u << b)) m->techs++;
-    m->techs += dw_moves_extra_count(); /* learned pack moves count too (Ruling M4) */
+    /* learned pack moves count too (Ruling M4), held at 127 as the guest's int8_t count is (dw_moves.cpp ov_mastered) */
+    i = m->techs + dw_moves_extra_count();
+    m->techs = (int8_t)(i > 127 ? 127 : i);
 }
 
 int32_t dw_evo_choose(DwEvoModel* m, int32_t current, int which, int bind) {

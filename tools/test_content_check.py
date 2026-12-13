@@ -4780,6 +4780,31 @@ class MapCast(unittest.TestCase):
                 code, out, err = run(CHECK, "check", root, "--disc", DISC)
                 self.assertEqual((code, [l for l in out if "map.toml" in l]), (0, []), (out, err))
 
+    def test_character_moves_with_an_effect_type_override_load(self):
+        """An admitted pack's [override] of the species' `effect_type` is skipped as `moves` and `model` are: pack y's
+        rookie (Agumon's model and list) and frost, whose effect file lists only Gabumon's type (read from the disc);
+        pack x overrides y's rookie with Gabumon's effect type, and its map character rookie with y's frost loads."""
+        if not os.path.isfile(DISC):
+            self.skipTest("no disc")
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        sys.dont_write_bytecode = True
+        from dw_tables import Disc
+        d = Disc(DISC)
+        self.addCleanup(d.f.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.packs(tmp, self.char("foe", 0, "y:digimon/rookie") + self.moves("y:move/frost") + self.LIGHT)
+            with open(os.path.join(root, "x", "pack.toml"), "w", newline="\n") as f:
+                f.write(pack_toml("x", 'depends = [{id = "y"}]\n[override."y:digimon/rookie"]\n'
+                                       'effect_type = "stock:digimon/gabumon"\n'))
+            write_packs(root, {"y": (pack_toml("y"), {"rookie": digimon()})})
+            os.makedirs(os.path.join(root, "y", "moves", "frost"))
+            with open(os.path.join(root, "y", "moves", "frost", "move.toml"), "w", newline="\n") as f:
+                f.write(MOVE_TOML.replace('"stock:move/winter_blast"', '"e.efe"'))
+            with open(os.path.join(root, "y", "moves", "frost", "e.efe"), "wb") as f:
+                f.write(efe_with_lists([d.original_type(17)]))  # Gabumon's
+            code, out, err = run(CHECK, "check", root, "--disc", DISC)
+        self.assertEqual((code, [l for l in out if "map.toml" in l]), (0, []), (out, err))
+
     def test_fight_with_characters_not_standing(self):
         """At serve time a character not standing (content_check_test's script-unbound: a bare name) is left out of its
         fight, the rest moving up; a fight none of whose characters stands compiles to nothing, with a skip line. In a
@@ -5594,6 +5619,17 @@ class Moves(unittest.TestCase):
                                        extra=("--disc", DISC))
         self.assertEqual((code, out), (0, []), err)
         self.assertIn("learners: x:move/frost_spit: stock:digimon/agumon\n", err)
+
+    @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")
+    def test_stock_digimon_keeps_its_own_effect_type(self):
+        """An override's effect_type on a stock Digimon is ignored at run time (dw_content.cpp: a stock Digimon keeps
+        its own), so the learner rule ignores it too: Agumon stays a learner of frost_spit (Spit Fire's lists) though
+        the override names Gabumon, whose type is in none of them."""
+        code, out, err = self.run_pack(extra=("--disc", DISC), pack_extra='[override."stock:digimon/agumon"]\n'
+                                                                          'effect_type = "stock:digimon/gabumon"\n')
+        self.assertEqual(code, 0, (out, err))
+        line = [l for l in err.splitlines() if l.startswith("learners: x:move/frost_spit: ")]
+        self.assertIn("stock:digimon/agumon", line[0].split(": ", 2)[2].split(", "), err)
 
     def test_learners_without_disc(self):
         with tempfile.TemporaryDirectory() as tmp:

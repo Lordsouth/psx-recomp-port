@@ -58,10 +58,10 @@ View view_of(const ContentRegistry& reg, const StockCatalog& st, const std::stri
             v.stock.push_back(b);
         }
     }
-    if (const ContentValue* et = content_field(f, "effect_type")) {
-        v.type = content_stock_original_type(st, id_of(*et, st.digimon, DIGI));
-    } else if (d >= 0) {  /* a stock Digimon keeps its own model, whatever an override names */
+    if (d >= 0) {  /* a stock Digimon keeps its own model and effect type, whatever an override names (dw_content.cpp) */
         v.type = content_stock_original_type(st, d);
+    } else if (const ContentValue* et = content_field(f, "effect_type")) {
+        v.type = content_stock_original_type(st, id_of(*et, st.digimon, DIGI));
     } else if (const ContentValue* m = content_field(f, "model")) {  /* its model lender's: the lowest id with that model */
         const int mi = id_of(*m, st.models, "stock:model/");
         for (size_t i = 0; mi >= 0 && i < st.digimon_model.size(); ++i)

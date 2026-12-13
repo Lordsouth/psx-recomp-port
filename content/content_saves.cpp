@@ -1,5 +1,6 @@
 /* Saves and pack variables (content_saves.h; docs/INTERNALS.md 3.6, "Saves and pack variables"). */
 #include "content_saves.h"
+#include "content_assets.h"
 #include "content_flags.h"
 #include "content_items.h"
 #include "content_maps.h"
@@ -1214,7 +1215,7 @@ void content_load_restore(uint32_t p) {
         uint8_t row[16];
         for (uint32_t i = 0; i < 16; ++i) row[i] = ptype < CONTENT_N_ROWS ? dd_byte(ptype, 35 + i) : 0xFF;
         const ContentEntry* pe = slot_value(ptype) ? content_slot_entry((uint8_t)ptype) : nullptr;
-        if (!content_move_learnable(*g_reg, g_reg->stock, *mv, (int)ptype, row, INT_MIN,
+        if (!content_move_learnable(*g_reg, g_reg->stock, *mv, (int)ptype, row, content_guest_effect_type(ptype),
                                     pe ? pe->key.c_str() : nullptr, content_moves_kept((int)ptype))) {
             ++equips_dropped;
             say("WARNING: equipped move " + key + " (slot " + std::to_string(slot) + ") is dropped: partner " +
@@ -1339,8 +1340,11 @@ void content_versus(uint32_t buf) {
         if (i < 0 || i >= (int)N_REGS || s < 0 || s > 2) continue;
         const uint32_t r = buf + (uint32_t)i * R_SIZE, w = reg_at(p, (uint32_t)i);
         if (fnv(w, 0x20) != stamp) continue;  /* registered again since */
+        /* the roster's tag counts only while its hash is this registration's (restore_reg's rule): a stale one, left
+         * by a re-registration with the roster off, is not a stand-in */
         const bool tagged = psx_mod_read_byte(w + 0x20) == 'R' && psx_mod_read_byte(w + 0x21) == 'V' &&
-                            psx_mod_read_byte(r + R_ID) == psx_mod_read_byte(w + R_ID);
+                            psx_mod_read_byte(r + R_ID) == psx_mod_read_byte(w + R_ID) &&
+                            psx_mod_read_word(w + 0x26) == stamp;
         const uint32_t index = pack_move(key);
         const ContentMove* mv = index ? dw_move_pack(index) : nullptr;
         std::string why = (keyed[i] && !bound[i]) || tagged ? "its Digimon is still a stand-in"
@@ -1350,8 +1354,8 @@ void content_versus(uint32_t buf) {
             uint8_t row[16];
             for (uint32_t k = 0; k < 16; ++k) row[k] = t < CONTENT_N_ROWS ? dd_byte(t, 35 + k) : 0xFF;
             const ContentEntry* pe = slot_value(t) ? content_slot_entry((uint8_t)t) : nullptr;
-            if (!content_move_learnable(*g_reg, g_reg->stock, *mv, (int)t, row, INT_MIN, pe ? pe->key.c_str() : nullptr,
-                                        content_moves_kept((int)t)))
+            if (!content_move_learnable(*g_reg, g_reg->stock, *mv, (int)t, row, content_guest_effect_type(t),
+                                        pe ? pe->key.c_str() : nullptr, content_moves_kept((int)t)))
                 why = "Digimon " + std::to_string(t) + " cannot learn it";
         }
         if (!why.empty()) {

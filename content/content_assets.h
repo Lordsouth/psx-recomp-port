@@ -32,6 +32,11 @@ bool content_assets_fill(uint32_t v, const ContentValue* model, const ContentVal
                          const ContentValue* skeleton, const ContentValue* effect_type, std::string* why,
                          std::vector<std::string>* later);
 
+/* The learner rule's effect type for species t at run time: for a stock value what getOriginalType answers (the arena's
+ * ORIGINAL_TYPES rows, which a preloaded mod's patch such as the Expanded Roster's type 114 reaches); INT_MIN for a
+ * slot value, whose type the rule derives as getOriginalType's override does (content_move_learnable). */
+int content_guest_effect_type(uint32_t t);
+
 /* How many moves e can use (content_mmd_move_slots of the model it is drawn with): its model field's (a stock:model key's
  * lender, or a pack file), else stock Digimon stock_id's own model. -1 when it cannot be read. Emulation thread. */
 int content_lender_move_slots(int stock_id, const ContentEntry* e, const ContentValue* model);

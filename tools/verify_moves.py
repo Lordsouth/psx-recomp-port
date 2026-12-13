@@ -50,7 +50,8 @@ Cancel leaves the grid. Partner Gabumon (no learner) with it taught: refused. Wi
 (no packs: page 1 against the stock bodies).
 
 Mode `tech_count` (packs/dw.test + a temp frost_two, DW_TEST_HOOKS; Ruling M4): the Evolution Guide's `techs` is the
-stock count with no pack move learned and the stock count + 2 after frost_spit and frost_two are taught.
+stock count with no pack move learned and the stock count + 2 after frost_spit and frost_two are taught; with no stock
+tech and 128 pack moves learned it is held at 127.
 
 Mode `evolve_clears` (packs/dw.test, DW_TEST_HOOKS): frost_spit equipped on Agumon, then a forced evolution into
 Greymon: `content moves equipped` answers 0 for every slot, the record is cleared at the next field frame, and the move
@@ -918,6 +919,11 @@ def tech_count(a):
         t2 = wait_fresh_model(g)["techs"]
         check(t2 == stock + 2, "two pack moves learned: techs %d is the stock count + 2 (%d)" % (t2, stock + 2))
         check(bin(struct.unpack("<Q", g.d.read(LEARNED, 8))[0]).count("1") == stock, "bits 0-63 are unchanged")
+        # no stock tech and 128 learned pack moves: held at 127, as the guest's int8_t count is (ov_mastered)
+        g.d.write_bytes(bytes(8), LEARNED)
+        g.d.write_bytes(b"\xff" * 16, EXTRA)
+        t128 = wait_fresh_model(g)["techs"]
+        check(t128 == 127, "0 stock + 128 pack moves learned: techs %d is held at 127" % t128)
     except Exception as e:
         check(False, "exception: %r" % (e,))
     finally:
@@ -2582,7 +2588,8 @@ def learn_refused(a):
 
 def learn_gameplay(a):
     """`learn_gameplay`: dw.vanilla.gameplay guaranteed (limit 1): the foe casts learn_one (learn = [1, 1, 1]), won: it is
-    learned, with its line. Then a launch with the odds normal (the stock word): a stock fight with no pack move lent,
+    learned, with its line. Its MOVE_FOUGHT entry is doubled before the learning (a second L for the same index, in
+    usedMoves too, as two species lent it): one pack roll (content.move.learn_roll), one candidate. Then a launch with the odds normal (the stock word): a stock fight with no pack move lent,
     won: the replacement declines (content.move.learn_declined rises, content.move.learn does not)."""
     from verify_content import game_text
     r, v = learn_run(a, "moves_learn_gameplay", odds("guaranteed"))
@@ -2593,10 +2600,28 @@ def learn_gameplay(a):
         idx = pack_index(LEARN_ONE)
         r.check(u32(g.d.read(LIMIT_WORD, 4)) == 0x24040001, "the limit word is guaranteed's (%08X)"
                 % u32(g.d.read(LIMIT_WORD, 4)))
-        out = learn_fight(r, v, LEARN_ONE, "guaranteed")
+        dup = []
+
+        def pose():
+            """learn_one fought as two Ls, as when two species were lent it: a second MOVE_FOUGHT entry, L2 -> the same
+            index, and L2 in usedMoves, before battleMoveLearning runs."""
+            from finisher_verify_common import COMBAT_DATA_PTR
+            n = g.d.read(FOUGHT_AT, 1)[0]
+            L1, index = struct.unpack_from("<BxH", g.d.read(FOUGHT_AT + 4, 4))
+            used_at = u32(g.d.read(COMBAT_DATA_PTR, 4)) + USED_MOVES
+            used = g.d.read(used_at, 12).split(b"\xff")[0]
+            L2 = next(x for x in range(1, 0x3A) if x != L1 and x not in used)
+            g.d.write_bytes(struct.pack("<BxH", L2, index), FOUGHT_AT + 4 + 4 * n)
+            g.d.write_bytes(bytes([n + 1]), FOUGHT_AT)
+            g.d.write_bytes(bytes([L2, 0xFF]), used_at + len(used))
+            dup.extend([L1, L2, index, r.counters().get("content.move.learn_roll", 0)])
+        out = learn_fight(r, v, LEARN_ONE, "guaranteed", pose=pose)
         if r.check(out is not None, "the fight ran"):
             r.check(extra_bit(g, idx) == 1 and learned_line(out, game_text(a.build, LEARN_NAMES[LEARN_ONE])),
                     "learn_one is learned, with its line (%r)" % (out["box"],))
+            rolls = r.counters().get("content.move.learn_roll", 0) - dup[3] if dup else None
+            r.check(dup and dup[2] == idx and rolls == 1, "learn_one fought as two Ls (%s): one pack roll (%s)"
+                    % (dup[:3], rolls))
     except Exception as ex:
         r.check(False, "exception: %r" % (ex,))
     fails = list(r.fails)

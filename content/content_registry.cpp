@@ -1059,10 +1059,11 @@ bool model_weight(const std::string& key, const std::vector<ContentEntry>& found
 
 /* A [[character]]'s `moves` against its species (Part 9 Phase B), with a disc: each stock move in its move list (a pack
  * Digimon's own `moves`, else the disc's row), and for a stock-model species each pack move one it can learn
- * (content_move_learnable). A key nothing resolves is stage 4's. A species whose `moves` or `model` an admitted pack's
- * [override] sets (`overridden`) is not checked: overrides merge at stage 5, after a map can still be refused (stage 4
- * resolves its referrers and the script call table already holds it), so the row checked here would not be the one
- * served; the serve then reads the live row and the fight's lend checks each move again, the floor. */
+ * (content_move_learnable). A key nothing resolves is stage 4's. A species whose `moves`, `model` or `effect_type` an
+ * admitted pack's [override] sets (`overridden`) is not checked: overrides merge at stage 5, after a map can still be
+ * refused (stage 4 resolves its referrers and the script call table already holds it), so the row and type checked here
+ * would not be the ones served; the serve then reads the live row and the fight's lend checks each move again, the
+ * floor. */
 void check_character_moves(const MapCharacter& c, const std::string& at, const std::vector<ContentEntry>& found,
                            const StockCatalog& st, const std::set<std::string>& overridden,
                            const std::function<void(const std::string&, const std::string&)>& bad) {
@@ -1696,11 +1697,12 @@ void load(const char* packs_dir, const StockCatalog* stock, ContentRegistry* out
     }
 
     refuse_entrance_conflicts(found, problems);
-    std::set<std::string> overridden;  /* Digimon whose `moves` or `model` an admitted pack's [override] sets */
+    std::set<std::string> overridden;  /* Digimon whose `moves`, `model` or `effect_type` an admitted [override] sets */
     for (Pack* p : admitted)
         if (const ContentValue* ov = get(p->root, "override"); ov && ov->is_table())
             for (const auto& [key, t] : ov->as_table())
-                if (t.is_table() && (get(t, "moves") || get(t, "model"))) overridden.insert(key);
+                if (t.is_table() && (get(t, "moves") || get(t, "model") || get(t, "effect_type")))
+                    overridden.insert(key);
     refuse_casts(found, stock, overridden, problems, report->warnings);
     std::map<std::string, std::vector<std::pair<std::string, std::string>>> script_refs;  /* map key -> its script's */
     refuse_bad_scripts(found, stock, problems, &script_refs, admitted, &out->calls);

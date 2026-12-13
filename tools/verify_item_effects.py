@@ -46,6 +46,8 @@ before and after at the recon's offsets (PARTNER_ENTITY, PARTNER_PARA, FighterDa
   teach_refused  Agumon fed the frost_disk (taught: one fewer, the bit set), then fed it again: refused, as it knows
            the move; then (after a map load) Gabumon (not a learner) not knowing it: refused. Each refusal a head shake,
            the stack kept, the bit unchanged, and its reason logged.
+  teach_114 (--roster) Partner 114 (the roster's ORIGINAL_TYPES row 115: Machinedramon's effect type) fed a temp
+           thunder_disk teaching a move with Thunder Justice's animation and effect: taught (getOriginalType's type).
   override A throwaway pack dw.xstock overrides stock:item/sm_recovery (name "Tiny Tonic", description "Restores a
            little HP.", price 60, use "field", an icon) and stock:item/auto_pilot (merit_price 7, sort "food",
            droppable false): ITEM_PARA[0] holds the name, price and gate 0 over the stock row, ITEM_PARA[22] merit 7,
@@ -1059,6 +1061,57 @@ def teach_refused(a):
     return finish(r, "teach_refused")
 
 
+def teach_114(a):
+    """`teach_114` (--roster): the teach item asks the learner rule with the type getOriginalType answers. The Expanded
+    Roster patches ORIGINAL_TYPES[114] to 115, so partner 114 has Machinedramon's effect type, which Thunder Justice's
+    effect lists hold. A temp copy of dw.test adds thunder_teach (Thunder Justice's animation and effect, no learners)
+    and thunder_disk, which teaches it: fed to partner 114, it is taught (no head shake, one fewer, its LEARNED_EXTRA
+    bit, index 65, set)."""
+    import tempfile
+    from verify_moves import arena_row, move_toml
+    if not a.roster:
+        print("RESULT teach_114: FAIL needs --roster", flush=True)
+        return 1
+    tmp = tempfile.mkdtemp(prefix="dw_teach_114_")
+    dst = os.path.join(tmp, "dw.test")
+    shutil.copytree(TEST_PACK, dst, ignore=lambda d, names: [n for n in names if n != "screen"]
+                    if os.path.basename(d) == "maps" else [])
+    os.makedirs(os.path.join(dst, "moves", "thunder_teach"))
+    with open(os.path.join(dst, "moves", "thunder_teach", "move.toml"), "w", newline="\n") as fh:
+        fh.write(move_toml("Thunder Teach", "fire", "thunder_justice", "stock:move/thunder_justice"))
+    shutil.copytree(os.path.join(dst, "items", "frost_disk"), os.path.join(dst, "items", "thunder_disk"))
+    item = os.path.join(dst, "items", "thunder_disk", "item.toml")
+    with open(item, encoding="utf-8") as fh:
+        text = fh.read().replace("Frost Disk", "Thunder Disk").replace("Frost Spit", "Thunder Teach")
+    with open(item, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text.replace("dw.test:move/frost_spit", "dw.test:move/thunder_teach"))
+    r = session(a, "teach_114", [("thunder_disk", 3)], packs={"dw.test": dst})
+    g, check = r.g, r.check
+    try:
+        if evo_ready(r, 114):
+            ot = struct.unpack("<h", g.d.read(ARENA + L["CONTENT_OFF_ORIGINAL_TYPES"] + 2 * 114, 2))[0]
+            row = arena_row(g, 114)
+            check(ot == 115 and 8 in row, "the roster's 114: ORIGINAL_TYPES row %d, its row %s holds Thunder Justice"
+                  % (ot, bytes(row).hex()))
+            bit = lambda: g.d.read(EXTRA, 1)[0] >> 1 & 1
+            check(not bit(), "114 does not know Thunder Teach before")
+            at = len(log_text(r))
+            got = teach_feed(r, 0)
+            if check(got, "114, thunder_disk: the bag opened"):
+                n0, n1 = got
+                check(not r.shook and n1 == n0 - 1 and bit(), "114, thunder_disk: taught (head shake %s, stack %d -> "
+                      "%d, LEARNED_EXTRA[0] 0x%02X)" % (r.shook, n0, n1, g.d.read(EXTRA, 1)[0]))
+                taught = re.findall(r"dw\.content: (taught .*)", log_text(r)[at:])
+                check(taught == ["taught dw.test:move/thunder_teach (item %s)" % key("thunder_disk")],
+                      "the log says it: %s" % taught)
+    except Exception as e:
+        check(False, "exception: %r" % (e,))
+        r.shot("exception")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return finish(r, "teach_114")
+
+
 # ---- stock item overrides (Task 5) -------------------------------------------------------------------------------
 
 ITEM_PARA_SRC, ITEM_DESCS_SRC = 0x801269DC, 0x801279DC   # the executable's stock tables (the disc's bytes)
@@ -1198,7 +1251,7 @@ def override(a):
 
 MODES = {"gate": gate, "heal": heal, "cure": cure, "revive": revive, "stat": stat, "set_var": set_var_mode,
          "food": food, "refuse": refuse, "evolve": evolve, "override": override, "teach": teach,
-         "teach_refused": teach_refused}
+         "teach_refused": teach_refused, "teach_114": teach_114}
 
 
 def main():

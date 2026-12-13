@@ -52,6 +52,8 @@ reg_moves --name N   frost_spit registered through the Save Machine (the record'
       --mods roster: a roster species' pack-only registration (the fill on the card, translated, and its tag).
 vs_moves --name N    N against N_b (reg_moves' cards): VS_EQUIP, player 1's command menu, frost_spit cast with damage
       events, the rows at rest after the match.
+vs_stale_tag --name N   vs_moves with N's card copied to N_stale, registration 1's tail holding a roster tag whose
+      hash is not the registration's (stale): the same verdicts (it is not a stand-in).
 vs_missing_pack --name N   a pack-only registration (the fill), then Versus with no packs (the fill fights) and with
       dw.test back (frost_spit fights).
 """
@@ -148,7 +150,8 @@ def portraits(entries, tpage_x=0x380):
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("card", "match", "resave", "reg_moves", "vs_moves", "vs_missing_pack"))
+    ap.add_argument("mode", choices=("card", "match", "resave", "reg_moves", "vs_moves", "vs_stale_tag",
+                                     "vs_missing_pack"))
     ap.add_argument("--card", help="resave: the card to Continue from (a name under --out)")
     ap.add_argument("--from", dest="from_card", help="card: start from this card (a name under --out), not the seed")
     ap.add_argument("--slot0", type=int, default=0, help="card: the first slot to register into")
@@ -171,9 +174,10 @@ def main():
             return reg_moves(a)
         if a.mode == "vs_missing_pack":
             return vs_missing_pack(a)
-        if a.mode == "vs_moves":     # reg_moves' two cards (same --name, --out): frost_spit against Gabumon
+        if a.mode in ("vs_moves", "vs_stale_tag"):  # reg_moves' two cards (same --name, --out): frost_spit, Gabumon
             from verify_content import TEST_PACK
-            a.mode, a.p1, a.p2, a.pick, a.win = "match", a.name, a.name + "_b", "0,0", 1
+            p1 = stale_tag(a) if a.mode == "vs_stale_tag" else a.name
+            a.mode, a.p1, a.p2, a.pick, a.win = "match", p1, a.name + "_b", "0,0", 1
             a.packs = {"dw.test": TEST_PACK}
             a.watch = lambda g, c: Cast(g, c, "vs_moves", 9, slot=1, index=FROST_INDEX, expect=vs_moves_expect)
         return _run(a)
@@ -534,12 +538,15 @@ def reg_moves(a):
     registration_moves = ["1 1 <stamp> dw.test frost_spit"] (the card bytes' FNV-1a), REG_EQUIP holds it, and a Save
     Anywhere re-save carries it. The card is kept as <out>/<name>. Relaunched with no packs and Continued: REG_EQUIP
     is empty (the key does not resolve), a re-save carries the line by its stamp; Gabumon registered in the same slot
-    with no pack moves (the machine's own save) drops it. That card is kept as <out>/<name>_b.
+    with no pack moves (the machine's own save) drops it. That card is kept as <out>/<name>_b. Then <name>'s card
+    Continued with dw.test: REG_EQUIP's row refilled and stamped with the RAM copy's hash, a re-save keeps the line;
+    dw.test's tester (a slot value) with frost_spit registered in slot 2: its stand-in in RAM and on the card,
+    REG_EQUIP's stamp following it, and its line still there after a second save. Neither is kept.
     --mods roster: Garurumon's look-alike (105) with a move it learns (pick_move) alone in slot 0, registered: the
     wrap's fill (Ruling M9) is in slot 0 of SAVE_FILE's copy, the card names its stand-in with the fill's technique
     translated into the stand-in's list (dw_roster_saves.c) and the true bytes in its tag, and the line's stamp is
     the card bytes' hash."""
-    from verify_content import repack, save_anywhere
+    from verify_content import TEST_PACK, repack, save_anywhere
     from verify_moves import equip_pack, need, pack_finish, pack_run
     a.roster = a.mods == "roster"
     out = os.path.abspath(a.out or os.path.join(a.build, "versus"))
@@ -576,9 +583,55 @@ def reg_moves(a):
                 "Gabumon in the same slot with no pack moves: the machine's save drops the line (%d, %s)"
                 % (rec[0x1C], reg_lines(r.cards)))
         keep_card(r, out, a.name + "_b")
+        # <name>'s card Continued with the pack: the load puts the line back into REG_EQUIP (the only way a resolvable
+        # line reaches the next save), stamped with the registration as it is in RAM. Then the tester (a slot value)
+        # registered: its line survives the save after the machine's (the re-stamp). Neither card is kept.
+        def back():
+            for n in ("card1.mcd", "card1.content.toml"):
+                shutil.copy(os.path.join(out, a.name, n), os.path.join(r.cards, n))
+        r = repack(r, a, "versus_reg_moves_pack", SAVE_ANYWHERE, {"dw.test": TEST_PACK}, 1, between=back)
+        need(r, r.wait_filled(), "the relaunch with dw.test filled the arena")
+        need(r, off_cells(r.g, r.f, r.check), "Continued <name>'s card with dw.test")
+        ram = r.g.d.read(SAVE_FILE_S0 + 0x500 + REG_SLOT * 0x40, 0x20)
+        r.check(reg_equip(r.g, REG_SLOT) == ([0, FROST_INDEX, 0], fnv1a(ram)), "Continued with dw.test: REG_EQUIP row "
+                "%d is frost_spit in slot 1, stamped with the RAM copy's hash (%s, %08x)"
+                % (REG_SLOT, reg_equip(r.g, REG_SLOT), fnv1a(ram)))
+        save_anywhere(r)
+        r.check(reg_lines(r.cards) == want, "with dw.test: a re-save keeps the line (%s)" % reg_lines(r.cards))
+        tester = register_tester(r)
+        both = sorted(reg_lines(r.cards))
+        r.check(both == sorted(want + [tester]), "the machine's save holds both lines (%s)" % both)
+        save_anywhere(r)
+        r.check(sorted(reg_lines(r.cards)) == both, "a Save Anywhere after it keeps both, the tester's past its second "
+                "save (%s)" % reg_lines(r.cards))
     except Exception as ex:
         r.check(False, "exception: %r" % (ex,))
     return pack_finish(r, "versus reg_moves")
+
+
+def register_tester(r):
+    """dw.test's tester (a slot value) made the partner, frost_spit (learned already) equipped in slot 1, registered in
+    REG_SLOT + 1: the machine's save writes its stand-in to the card and leaves it in RAM, the line is stamped with the
+    card's bytes and REG_EQUIP's stamp follows the stand-in (content_save_remap's re-stamp). -> its line."""
+    from verify_content import TESTER, bind, setup
+    from verify_moves import EQUIP_AT, equipped, need, set_moves
+    g, slot = r.g, REG_SLOT + 1
+    v = bind(r, [TESTER]).get(TESTER)
+    need(r, isinstance(v, int), "the tester is bound (%s)" % v)
+    setup(g, v)
+    set_moves(r, [0x2F, 0xFF, 0x30])
+    g.d.write_bytes(struct.pack("<HBB", FROST_INDEX, v, 0), EQUIP_AT + 4)
+    need(r, equipped(r) == [0, FROST_INDEX, 0], "the tester (%d) has frost_spit in slot 1 (%s)" % (v, equipped(r)))
+    need(r, register(g, r.f, r.check, r.shot, r.cards, slot, "tester"), "the tester registered in slot %d" % slot)
+    rec = card_records(os.path.join(r.cards, "card1.mcd"))[slot]
+    ram = g.d.read(SAVE_FILE_S0 + 0x500 + slot * 0x40, 0x20)
+    line = "%d 1 %08x dw.test frost_spit" % (slot, fnv1a(rec[:0x20]))
+    r.check(rec[0x1C] < 180 and ram == rec[:0x20] and line in reg_lines(r.cards), "the tester's registration: its "
+            "stand-in %d on the card and in RAM, the line %s in the record (%s)"
+            % (rec[0x1C], line, reg_lines(r.cards)))
+    r.check(reg_equip(g, slot) == ([0, FROST_INDEX, 0], fnv1a(ram)), "the tester's REG_EQUIP row follows its stand-in "
+            "in RAM (%s, %08x)" % (reg_equip(g, slot), fnv1a(ram)))
+    return line
 
 
 def reg_moves_roster(a, out):
@@ -700,6 +753,38 @@ def vs_moves_expect(g, check, vsb):
           % (REG_SLOT, REG_SLOT, p1[0x1C:0x20].hex(), vs_equip(g, REG_SLOT)))
     check(vs_equip(g, 40 + REG_SLOT) == [0, 0, 0], "player 2's VS_EQUIP row %d is empty (Gabumon, no line: %s)"
           % (40 + REG_SLOT, vs_equip(g, 40 + REG_SLOT)))
+
+
+def stale_tag(a):
+    """`vs_stale_tag`: <out>/<name> copied to <out>/<name>_stale with registration REG_SLOT's tail holding a roster tag
+    ('R', 'V', Agumon and its slots) whose hash is not the registration's (one left by a roster registration later
+    registered over with the roster off), both copies re-summed (docs/GAME.md 9.1) and the record's entries keyed by
+    the new sum. The tag is stale, so Versus mode must treat the registration as what it is: vs_moves' verdicts."""
+    out = os.path.abspath(a.out or os.path.join(a.build, "versus"))
+    src, dst = os.path.join(out, a.name), os.path.join(out, a.name + "_stale")
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(src, dst)
+    path = os.path.join(dst, "card1.mcd")
+    card = bytearray(open(path, "rb").read())
+    blk = next(i for i in range(1, 16) if card[i * 128 + 10:i * 128 + 26] == b"BASLUS-01032DMR0")
+    sums = set()
+    for base in (blk * 0x2000 + 0x200, blk * 0x2000 + 0x1100):
+        r = base + 0x500 + REG_SLOT * 0x40
+        old = struct.unpack_from("<I", card, base + 0x4FC)[0]
+        stale = fnv1a(card[r:r + 0x20]) ^ 1
+        card[r + 0x20:r + 0x2A] = bytes([0x52, 0x56]) + card[r + 0x1C:r + 0x20] + struct.pack("<I", stale)
+        new = (sum(card[base:base + 0x4E4]) + sum(card[base + 0x500:base + 0xF00])) & 0xFFFFFFFF
+        struct.pack_into("<I", card, base + 0x4FC, new)
+        sums.add((old, new))
+    open(path, "wb").write(card)
+    rec = os.path.join(dst, "card1.content.toml")
+    text = open(rec, encoding="utf-8").read()
+    for old, new in sums:
+        text = text.replace("checksum = %d\n" % old, "checksum = %d\n" % new)
+    open(rec, "w", encoding="utf-8", newline="\n").write(text)
+    print("STALE %s: registration %d's tail %s, checksums %s"
+          % (dst, REG_SLOT, card_records(path)[REG_SLOT][0x20:0x2A].hex(), sorted(sums)), flush=True)
+    return a.name + "_stale"
 
 
 def vs_missing_pack(a):
