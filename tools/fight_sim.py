@@ -30,6 +30,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dw_tables import DEFAULT_BIN, NUM_MOVES, NUM_SPECIES, REC, TYPE_FACTORS, Disc, is_finisher  # noqa: E402
+import gen_moves  # noqa: E402
+import stock_names  # noqa: E402
 from gen_newmap import BOSS  # noqa: E402
 
 M, SP, TF = [], [], b""         # moves, species, type factors: set by load()
@@ -98,13 +100,32 @@ def tech_of(species_id, anim):
     return M[0x70] if species_id == 60 and anim == 0x3C else M[SP[species_id]["moves"][anim - 0x2E]]
 
 
-def enemy_from(words, attack_ticks=45, free_mp=False):
-    """A fighter from a map record's words, as in BOSS or on the disc."""
+ELEMENTS = ("fire", "battle", "air", "earth", "ice", "mech", "filth")     # a tech's special
+
+
+def pack_tech(m):
+    """A dw.moves move (gen_moves.MOVES entry) as the game lends it: its E's stock row with its own name, power, mp and
+    element (ruling P4)."""
+    return dict(M[stock_names.keys("STOCK_MOVES").index(m["effect"])], name=m["name"], power=m["power"], mp=m["mp"],
+                special=ELEMENTS.index(m["element"]))
+
+
+def enemy_from(words, attack_ticks=45, free_mp=False, loadout=None):
+    """A fighter from a map record's words, as in BOSS or on the disc. loadout: its map.toml `moves` as served
+    (docs/CONTENT.md, `moves`): a dw.moves move replaces the slot's tech (pack_tech), a stock one is the record's
+    (gen_factory.check_cast holds it so), and a listed slot weighing 0 takes the record's largest weight (else 1)."""
     r = dict(zip(REC, words))
     techs = [tech_of(r["species_id"], r["m%d" % i] & 0xFF) for i in range(4)]
+    weights = [r["p%d" % i] for i in range(4)]
+    if loadout:
+        pack, top = {m["key"]: m for m in gen_moves.MOVES}, max(weights) or 1
+        for k, name in enumerate(loadout):
+            if name in pack:
+                techs[k] = pack_tech(pack[name])
+            weights[k] = weights[k] or top
     fin = techs[3] if techs[3] and is_finisher(techs[3]["id"]) else None
     return Fighter(SP[r["species_id"]]["name"], r["hp"], r["mp"], r["off"], r["defense"], r["speed"], techs,
-                   [r["p%d" % i] for i in range(4)], fin, SP[r["species_id"]]["special"], True, attack_ticks, free_mp)
+                   weights, fin, SP[r["species_id"]]["special"], True, attack_ticks, free_mp)
 
 
 def boss():
@@ -318,7 +339,8 @@ def win_rate(make_enemy, partner_name="average Ultimate", items=3, heal=5000, ru
 
 
 def judge(what, cast, where):
-    """The same table for every distinct fighter of `cast` ({row: [Rec]}; one per stat record), then the plan's bounds
+    """The same table for every distinct fighter of `cast` ({row: [Rec]}; one per stat record and loadout, which it
+    fights with as served: enemy_from), then the plan's bounds
     against the average Ultimate with 3 x 5000 heals: regulars 90 % or more, guardians within 10 points of the glade
     boss, the boss at least 10 points below it and above 0. Fights of a pair are judged one fighter at a time, as this
     sim has one enemy. where(row, rec) names a record's place."""
@@ -327,11 +349,12 @@ def judge(what, cast, where):
     for row, recs in cast.items():
         for r in recs:
             if r.role != "worker":
-                seen.setdefault((r.words[11:30], r.species, r.role), (r.words, []))[1].append(where(row, r))
-    for (_, _, role), (words, places) in seen.items():
+                seen.setdefault((r.words[11:30], r.species, r.role, r.loadout), (r.words, []))[1].append(where(row, r))
+    for (_, _, role, loadout), (words, places) in seen.items():
         print()
-        table("%s %s (%s)" % (role.capitalize(), SP[words[0]]["name"], ", ".join(places)), lambda: enemy_from(words))
-        rate = win_rate(lambda: enemy_from(words))
+        table("%s %s (%s)" % (role.capitalize(), SP[words[0]]["name"], ", ".join(places)),
+              lambda: enemy_from(words, loadout=loadout))
+        rate = win_rate(lambda: enemy_from(words, loadout=loadout))
         ok = dict(regular=rate >= 90, guardian=abs(rate - glade) <= 10, boss=0 < rate <= glade - 10)[role]
         print("  -> %.1f %% against the average Ultimate with 3 x 5000 heals (glade boss %.1f %%): %s"
               % (rate, glade, "ok" if ok else "OUT OF BOUNDS"))

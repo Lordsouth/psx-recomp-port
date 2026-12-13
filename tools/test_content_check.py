@@ -5,8 +5,10 @@ Run:          python tools/test_content_check.py
 Each tests/content/<case>/ is a packs folder (what <exe>/mods/packs holds).
 CONTENT_CHECK_DIR overrides where the two executables are looked for.
 """
+import contextlib
 import filecmp
 import hashlib
+import io
 import json
 import os
 import re
@@ -5055,23 +5057,46 @@ class FactoryFolder(unittest.TestCase):
             self.skipTest("the learner rule and the served bytes need the disc")
         with tempfile.TemporaryDirectory() as tmp:
             packs = self.packs(tmp)
-            self.assertEqual(run(CHECK, "check", packs)[:2], (0, []))
+            self.assertEqual(run(CHECK, "check", packs, "--disc", DISC)[:2], (0, []))
             for name, recs in self.MECH_SERVED.items():
-                code, out, err = run(CHECK_TEST, "map-moves", packs, "dw.factory:map/" + name)
+                code, out, err = run(CHECK_TEST, "map-moves", packs, "dw.factory:map/" + name, "--disc", DISC)
                 self.assertEqual((code, out), (0, ["record %d %s" % kv for kv in sorted(recs.items())]), err)
 
     def test_the_mp_rule_counts_pack_moves(self):
         """gen_factory.check_cast's MP rule (MP for MIN_PICKS picks of the dearest served move) reads a pack move's
         numbers.mp: Pulse Driver at mp 87 on Mamemon 137 (7800 MP, 30 picks: at most 86) fails, the real numbers
         pass."""
+        from unittest import mock
         if not os.path.isfile(DISC):
             self.skipTest("check_cast reads the species rows from the disc")
         F = self.gen()
         from dw_tables import Disc
         disc = Disc(DISC)
-        with self.assertRaisesRegex(AssertionError, r"Mamemon: MP 7800 is under 30 picks of 261"):
-            F.check_cast(disc, pack_mp={"pulse_driver": 87})
+        with mock.patch.dict(F.PACK_MP, {"pulse_driver": 87}), \
+                self.assertRaisesRegex(AssertionError, r"Mamemon: MP 7800 is under 30 picks of 261"):
+            F.check_cast(disc)
         F.check_cast(disc)
+
+    def test_fight_sim_judges_the_served_moves(self):
+        """fight_sim --factory judges each fighter with its LOADOUT as served: Megadramon's slot 0 is Arc Cannon (its
+        E All Range Beam's row, power 540, mp 108, mech), Guardromon's empty slot 3 is Arc Cannon at the record's
+        largest weight."""
+        from unittest import mock
+        if not os.path.isfile(DISC):
+            self.skipTest("fight_sim reads the moves and species from the disc")
+        self.gen()                                  # tools/ on sys.path
+        import fight_sim as S
+        S.load(DISC)
+        made = []
+        with mock.patch.object(S, "table"), mock.patch.object(S, "win_rate", lambda make: made.append(make()) or 100), \
+                contextlib.redirect_stdout(io.StringIO()):
+            S.factory()
+        got = {f.name: [(m and (m["name"], m["power"], m["mp"], m["special"]), w) for m, w in zip(f.moves, f.weights)]
+               for f in made}
+        arc = ("Arc Cannon", 540, 108, 5)
+        self.assertEqual(got["Megadramon"][0], (arc, 35))
+        self.assertEqual(got["Guardromon"][3], (arc, 35))
+        self.assertEqual(got["Mamemon"][2][0], ("Pulse Driver", 400, 62, 5))
 
     def test_scripts_compile_to_the_shipped_scripts(self):
         F = self.gen()

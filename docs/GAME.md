@@ -1314,11 +1314,11 @@ In the game, the box read `#C7Fire Tower#R#C1learned!#W` [run].
 **The Abandoned Factory teaches Arc Cannon, run.** With the factory on and the learning odds guaranteed, the first Guardromon pair on AFAC2 (records 0 and 1) fought with dw.moves' Arc Cannon in slot 3:
 - the serve wrote its list index (64) in CHAR_EQUIP records 0-3 slot 3, and both foes were lent it under one L (0, Fire Tower's row) in species slot 5, animation 0x33;
 - held to slot 3 (movesPrio 0, 0, 0, 35, slots 0-2 emptied once no stock move was queued, the partner's moves held), the foes cast it with damage events on the partner, their cast records (`Entity` +0x50) read only 0x100, and L entered `usedMoves`;
-- in one fight the other Guardromon's HP went to 0 while the partner's moves were held, so Arc Cannon's range-3 effect also hits the caster's ally [inferred];
+- in each of the two runs' Andromon fights the second Guardromon went to 0 HP while the partner's moves were held (from 3200, and from 65 at the pin), and in both Devimon fights it lost HP (3200 to 2430, and 3200 to 2563 with its own cast record unchanged), so Arc Cannon's range-3 effect also hits the caster's ally [inferred];
 - won with Andromon (specials mech, battle, air), Arc Cannon was learned (LEARNED_EXTRA bit 0) and the box read `#C7Arc Cannon#R#C1learned!#W` after the drop line, the stock learned bits unchanged;
 - won with Devimon (battle, air, filth: no mech), nothing was learned and no line named it.
 
-[run 2026-12-13: `tools/verify_moves.py --mode factory_learn`, ports 11570-11571]
+[run 2026-12-13: `tools/verify_moves.py --mode factory_learn`, ports 11560-11561 and 11570-11571]
 
 **Injury:** if the partner is not injured and any hit landed in the fight, on either side, since `HAS_TAKEN_DAMAGE` is set for every defender, chance tiredness minus HP % (`src/main/battle_ui.c:209-221,323-331`, `src/btl/battle_main.c:2143`).
 

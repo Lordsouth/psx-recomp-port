@@ -240,10 +240,11 @@ SCENES = (entry_hall, production_floor_1, production_floor_2, boss_chamber)
 # AFAC2 comes to 165,550 B even with the small Giromon (161), so AFAC2 has two Guardromon pairs and the full Giromon
 # (41), and AFAC3 two pairs of the small Mamemon (137) with the small Megadramon (172) as its guardian.
 #
-# How hard, from tools/fight_sim.py --factory, one fighter at a time against the average Ultimate with 3 x 5000 heals
-# (2000 fights each; the glade boss: 80.8 %, 81.2 % in the 500-fight table): a Guardromon 100 %, Giromon 79.5 %, a
-# Mamemon 100 %, Megadramon 83.0 %, Machinedramon 62.0 %. Regulars must stay at 90 % or more, guardians within 10
-# points of the glade boss, the boss at least 10 points below it and above 0.
+# How hard, from tools/fight_sim.py --factory, one fighter at a time with its LOADOUT as served, against the average
+# Ultimate with 3 x 5000 heals (2000 fights each; the glade boss: 80.8 %, 81.2 % in the 500-fight table): a Guardromon
+# 100 %, Giromon 79.5 %, a Mamemon 100 %, Megadramon 75.4 %, Machinedramon 64.0 % (with the built moves alone,
+# Megadramon 83.0 %, Machinedramon 62.0 %). Regulars must stay at 90 % or more, guardians within 10 points of the glade
+# boss, the boss at least 10 points below it and above 0.
 class Rec(NamedTuple):
     species: int
     slot: int                        # the record's index, SET_DIGIMON's slot
@@ -307,7 +308,8 @@ MACHINEDRAMON = ((9000, 20000, 700, 600, 480, 400, 9999), (0x2E, 0x30, 0x32, 0x3
 # Megaton Punch, Thunder Justice, All Range Beam, finisher Infinity Cannon: the moves of the stock one on MGEN99
 # What the machines fight with (Phase C): each fighter's map.toml `moves` in slot order, a stock move of its species'
 # row (stock key) or one of dw.moves' two mech moves (gen_moves.FACTORY), lent for each fight. A finisher stays at index
-# 3. The record words keep the built moves: check_cast holds each stock entry to its slot, and fight_sim reads them.
+# 3. The record words keep the built moves: check_cast holds each stock entry to its slot, and fight_sim serves the
+# LOADOUT over them.
 M1, M2 = gen_moves.FACTORY["M1"], gen_moves.FACTORY["M2"]
 LOADOUT = {92: ("prominence_beam", "megaton_punch", "all_range_beam", M1),      # slot 3 was empty
            137: ("megaton_punch", "buster_dive", M2, "smiley_bomb"),           # for Metal Sprinter
@@ -368,15 +370,16 @@ def heap_estimate(row, disc, recs=None):
             + sum(disc.species(r.species)["bones"] * (0x88 + 0x52) for r in recs) + 0x4800)
 
 
-def check_cast(disc, cast=None, budget=HEAP_BUDGET, pack_mp=None):
+def check_cast(disc, cast=None, budget=HEAP_BUDGET):
     """Per screen: at most 8 records, 4 species, the heap estimate within `budget` (None: not judged). Workers have their walk.
     Fighters (docs/GAME.md 6): field and battle anims, moves from their own list, each on its EFE list, a finisher only
-    in slot 3, current = base HP and MP, brains over 296, MP for MIN_PICKS of their dearest move as served: a loadout's
-    stock entry is the record's move in that slot, and its dw.moves move counts by numbers.mp (pack_mp overrides
-    PACK_MP; the serve gives it a weight, so it counts even where the record weighs 0). Returns the estimates.
+    in slot 3, current = base HP and MP, brains over 296, MP for MIN_PICKS of their dearest move as served: a loadout
+    has 4 entries, its stock entry is the record's move in that slot (never an empty one), its dw.moves move counts by
+    numbers.mp (PACK_MP), and a listed move counts even where the record weighs 0, as the serve gives it the record's
+    largest weight (docs/CONTENT.md, `moves`). Returns the estimates.
     cast: another map's {row: [Rec]} (gen_market.py), else CAST."""
     from dw_tables import is_finisher
-    mp_of, stock = dict(PACK_MP, **(pack_mp or {})), stock_names.keys("STOCK_MOVES")
+    stock = stock_names.keys("STOCK_MOVES")
     heaps = {}
     for row, recs in (CAST if cast is None else cast).items():
         assert len(recs) <= 8 and len({r.species for r in recs}) <= 4, "row %d: at most 8 records and 4 species" % row
@@ -391,14 +394,16 @@ def check_cast(disc, cast=None, budget=HEAP_BUDGET, pack_mp=None):
                 continue
             assert not sp["missing_anims"], "%s lacks anims %s" % (sp["name"], sp["missing_anims"])
             assert (w["chp"], w["cmp"]) == (w["hp"], w["mp"]) and w["brain"] >= 297, "%s: current HP, MP, brains" % sp["name"]
+            assert r.loadout is None or len(r.loadout) == 4, "%s: a loadout names 4 moves" % sp["name"]
             cost = []
             for k, anim in enumerate(r.words[22:26]):
                 served = r.loadout[k] if r.loadout else None
-                if served in mp_of:
-                    cost.append(mp_of[served] * 3)
+                if served in PACK_MP:
+                    cost.append(PACK_MP[served] * 3)
                     continue
                 if anim == 0xFF:
-                    assert r.words[26 + k] == 0, "%s: an empty slot must weigh 0" % sp["name"]
+                    assert r.words[26 + k] == 0 and served is None, \
+                        "%s: an empty slot weighs 0 and is served nothing, not %s" % (sp["name"], served)
                     continue
                 move = sp["moves"][anim - 0x2E] if 0 <= anim - 0x2E < 16 else 0xFF
                 assert move != 0xFF, "%s: anim 0x%x is not in its move list" % (sp["name"], anim)
@@ -408,7 +413,7 @@ def check_cast(disc, cast=None, budget=HEAP_BUDGET, pack_mp=None):
                 types = disc.efe_lists(move)
                 assert types and all(disc.original_type(r.species) in t for t in types), \
                     "%s: move %d's EFE list lacks its type %d" % (sp["name"], move, disc.original_type(r.species))
-                if not is_finisher(move) and r.words[26 + k]:
+                if not is_finisher(move) and (r.words[26 + k] or served):
                     cost.append(disc.move(move)["mp"] * 3)
             assert cost and w["mp"] >= MIN_PICKS[r.role] * max(cost), "%s: MP %d is under %d picks of %d" \
                 % (sp["name"], w["mp"], MIN_PICKS[r.role], max(cost))

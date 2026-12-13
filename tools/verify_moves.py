@@ -3073,8 +3073,13 @@ def dwmoves_off(a):
 # ---- the Abandoned Factory teaches dw.moves' mech moves (Part 9 Phase C Task 3) --------------------------------------
 AFAC2_KEY = "dw.factory:map/afac2"
 ANDROMON, DEVIMON = 40, 6      # specials 5 (mech), 1, 2 and 1, 2, 4 (the disc's rows)
-GUARDROMON_T, PAIR = 92, 4     # AFAC2's regulars, records 0-3; the first pair, records 0 and 1, fights at FOE_AT
+GUARDROMON_T, SERVED_RECORDS = 92, 4   # AFAC2's regulars, records 0-3; the first pair (0 and 1) fights at FOE_AT
+GUARDROMON_TOP = 35            # Guardromon's largest built weight: what the serve gives its listed slot 3
 FIGHTER, F_COOLDOWN, F_FLAGS, F_QUEUED = 0x168, 0x28, 0x34, 0x38   # CombatData.fighter[4] (include/dw/combat.h)
+F_BUSY = 0x20 | 0x40           # FIGHTER_FLAG_ATTACKING | FIGHTER_FLAG_TRANSFORMING (a move queued or playing)
+ENT_PRIO, ENT_CUR_HP, ENT_CAST, ENT_CHARGE = ENT_MOVES - 4, ENT_MOVES + 8, ENT_MOVES + 0xC, ENT_MOVES + 0x12
+# stats.base.movesPrio, stats.current HP (MP after it), the cast record unk1 (tech + 0x100 per cast,
+# battle_main.c:2564), chargeMode
 
 
 def foe_dump(r, label):
@@ -3085,10 +3090,10 @@ def foe_dump(r, label):
     cd = u32(g.d.read(COMBAT_DATA_PTR, 4))
     out = []
     for i, (p, _t) in enumerate(foes(g), 1):
-        hp, mp, rec = struct.unpack("<hhh", g.d.read(p + 0x4C, 6))
+        hp, mp, rec = struct.unpack("<hhh", g.d.read(p + ENT_CUR_HP, 6))
         fd = cd + FIGHTER * i
         out.append("foe %d hp %d mp %d cast %#x charge %d prio %s moves %s flags %#x cooldown %d queued %#x"
-                   % (i, hp, mp, rec, g.d.read(p + 0x56, 1)[0], g.d.read(p + 0x40, 4).hex(),
+                   % (i, hp, mp, rec, g.d.read(p + ENT_CHARGE, 1)[0], g.d.read(p + ENT_PRIO, 4).hex(),
                       g.d.read(p + 0x44, 4).hex(),
                       struct.unpack("<H", g.d.read(fd + F_FLAGS, 2))[0],
                       struct.unpack("<h", g.d.read(fd + F_COOLDOWN, 2))[0], g.d.read(fd + F_QUEUED, 1)[0]))
@@ -3109,7 +3114,8 @@ def factory_fight(r, v, label):
     char = g.d.read(CHAR_AT, CHAR_LEN)
     head, slots = struct.unpack_from("<H", char)[0], struct.unpack_from("<32H", char, 4)
     idx = slots[3]
-    need(r, head == v and idx >= 64 and list(slots) == ([0, 0, 0, idx] * PAIR + [0] * (32 - 4 * PAIR)),
+    want = [0, 0, 0, idx] * SERVED_RECORDS + [0] * (32 - 4 * SERVED_RECORDS)
+    need(r, head == v and idx >= 64 and list(slots) == want,
          "%s: CHAR_EQUIP holds AFAC2's row and records 0-3 slot 3 alone (%s)" % (label, char.hex()))
     no_poop(g)
     full_hp(g)
@@ -3128,24 +3134,24 @@ def factory_fight(r, v, label):
     g.d.write_bytes(b"\xff" * 3, PARTNER + ENT_MOVES)
     for p, _t in fs:
         r.check(g.d.read(p + ENT_MOVES + 3, 1)[0] == 0x2E + k, "%s: foe %08X's slot 3 plays %#x" % (label, p, 0x2E + k))
-        g.d.write_bytes(bytes([0, 0, 0, 35]), p + ENT_MOVES - 4)
+        g.d.write_bytes(bytes([0, 0, 0, GUARDROMON_TOP]), p + ENT_PRIO)
     # A stock move a foe queued before is let finish, then slots 0-2 are emptied too: a range-3 slot (All Range Beam's)
     # gains 0x14 over its weight 0 while the other foe lives (BTL_selectEnemyMove). Emptied at once, with the partner
     # armed, neither foe cast anything in 300 s in one run (2026-12-13), cause not isolated.
     cd = u32(g.d.read(COMBAT_DATA_PTR, 4))
-    settled = lambda i: (not struct.unpack("<H", g.d.read(cd + FIGHTER * i + F_FLAGS, 2))[0] & 0x60
+    settled = lambda i: (not struct.unpack("<H", g.d.read(cd + FIGHTER * i + F_FLAGS, 2))[0] & F_BUSY
                          or g.d.read(cd + FIGHTER * i + F_QUEUED, 1)[0] == 0x2E + k)
     r.check(r.f.wait_for(lambda: all(settled(i) for i in range(1, len(fs) + 1)), 30),
             "%s: no foe holds a queued stock move" % label)
     for p, _t in fs:
         g.d.write_bytes(b"\xff" * 3, p + ENT_MOVES)
     foe_dump(r, label + " pinned")
-    last = {p: r.i16(p + 0x50) for p, _t in fs}   # each foe's cast record: tech + 0x100 per cast (battle_main.c:2564)
+    last = {p: r.i16(p + ENT_CAST) for p, _t in fs}   # each foe's cast record
     casts = set()
 
     def tick():
         for p in last:
-            c = r.i16(p + 0x50)
+            c = r.i16(p + ENT_CAST)
             if c != last[p]:
                 casts.add(c)
                 last[p] = c
@@ -3159,7 +3165,16 @@ def factory_fight(r, v, label):
             "records since %s (casts %s, hits %s, used %s)" % (label, Lid, sorted(hex(c) for c in casts), seen["foe"],
                                                               hits["foe"], used.hex()))
     out = dict(L=Lid, index=idx, before=extra_bit(g, idx), text=g.d.read(LEARNED_STR, 32).split(b"\0")[0])
-    out["box"] = end_fight(r, label)
+
+    def pose():
+        """The victory pose, before the learning: MOVE_FOUGHT holds only {L, arc_cannon's index}."""
+        got = g.d.read(FOUGHT_AT, FOUGHT_LEN)
+        entries = {struct.unpack_from("<BxH", got, 4 + 4 * i) for i in range(got[0])}
+        r.check(entries == {(Lid, idx)}, "%s: won, MOVE_FOUGHT holds {L %#x, %d} in the victory pose (%s)"
+                % (label, Lid, idx, got[:4 + 4 * got[0]].hex()))
+    declined = r.counters().get("content.move.learn_declined", 0)
+    out["box"] = end_fight(r, label, pose=pose)
+    out["declined"] = r.counters().get("content.move.learn_declined", 0) - declined
     if not (r.f.gstate() == 0 and g.tamer_state == 0):
         no_control(r, label)
     print("MEASURE %s: L %#x, index %d, end box %r" % (label, Lid, idx, out["box"]), flush=True)
@@ -3189,7 +3204,9 @@ def factory_learn(a):
     Andromon (mech, its first special: arc_cannon's learn chance 16) fights AFAC2's first Guardromon pair, both lent
     arc_cannon in slot 3 with one L and casting it with damage events (factory_fight); won, arc_cannon is learned
     (LEARNED_EXTRA) with its end-box line, the stock learned bits unchanged, no lend failed. A second launch: Devimon
-    (specials battle, air, filth: no mech) wins the same fight; arc_cannon's bit stays 0 and no "Arc Cannon" line."""
+    (specials battle, air, filth: no mech) wins the same fight; arc_cannon's bit stays 0, no "Arc Cannon" line, the
+    stock learned bits unchanged, content.move.learn_declined not raised. Both: MOVE_FOUGHT holds {L, index} in the
+    victory pose."""
     import verify_factory
     from verify_content import PKG, game_text
     a.roster = False
@@ -3211,10 +3228,14 @@ def factory_learn(a):
     r = relaunch(r, a, "factory_learn_devimon", state)
     try:
         v = factory_partner(r, DEVIMON, "devimon")
+        bits = r.g.d.read(LEARNED, 8)
         out = factory_fight(r, v, "devimon")
         r.check(out["before"] == 0 and extra_bit(r.g, out["index"]) == 0 and not (out["box"] and line in out["box"]),
                 "devimon: arc_cannon is not learned (bit %d before, %d after) and no line names it (%r)"
                 % (out["before"], extra_bit(r.g, out["index"]), out["box"]))
+        r.check(r.g.d.read(LEARNED, 8) == bits, "devimon: the stock learned bits are unchanged (%s, before %s)"
+                % (r.g.d.read(LEARNED, 8).hex(), bits.hex()))
+        r.check(out["declined"] == 0, "devimon: content.move.learn_declined did not rise (+%d)" % out["declined"])
         r.check(r.counters().get("content.move.lend_failed", 0) == 0, "devimon: content.move.lend_failed is 0")
     except Exception as ex:
         r.check(False, "devimon: exception: %r" % (ex,))
