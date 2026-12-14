@@ -44,6 +44,28 @@ with the pack, the pack move goes back over it. Loaded without the pack, the mov
 installed, as long as that slot was left alone and the partner did not evolve. `docs/CONTENT.md` "Moves" has the
 details.
 
+**New: the port's own techniques (Part 9 Phase C).** Twelve techniques the original game never had, made for this
+port, each with a Tech Disk: Ember Volley and Sunflare Lance (fire), Rapid Jab and Meteor Fist (battle), Static Tempest
+and Gale Spiral (air), Thorn Barrage and Bramble Snare (earth), Frost Burst and Glacier Lance (ice), Arc Cannon and
+Pulse Driver (machine). Each plays one stock technique's animation with another's effect, with power and MP of its
+own, and at least six Digimon you can raise can learn each. They come with the new maps: tick the Hidden Glade, the
+Abandoned Factory or the Black Market and they load (`dw.moves`, a hidden package those three require). With none of
+them ticked nothing changes: no new techniques and no second Tech page.
+- **The shelf.** Both talkers in the Black Market's back room now open a menu: the goon offers Tech Disks or Leave,
+  MetalEtemon Evolve, Tech Disks or Leave. The shelf sells nine disks for 3,000, 6,000 or 9,000 bits. A disk used on
+  a partner that cannot learn its technique is refused and kept, and sells back for half.
+- **The hauls.** Each hard fight's one-time haul now adds a disk sold nowhere else: the Hidden Glade's boss the Bramble
+  Disk, Machinedramon the Static Disk, MetalEtemon the Meteor Disk. Each haul needs one more free bag slot than
+  before. These three disks cannot be sold or dropped, since there is only one of each. A save that took a haul
+  before this update gets its disk on the next visit to that boss's screen; with a full bag the box asks you to make
+  room and come back.
+- **The factory.** The Abandoned Factory's Guardromon, Mamemon, Megadramon and Machinedramon now fight with Arc Cannon
+  or Pulse Driver, so a partner that can learn those may learn them from a win there, as from any enemy's technique.
+
+Save states made with the Hidden Glade, the Abandoned Factory or the Black Market ticked before this update are not
+offered, because those mods now load the new techniques; save states made without them, and memory cards, are not
+affected.
+
 ---
 
 ## 0.8.1

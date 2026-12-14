@@ -196,7 +196,9 @@ A key names one piece of content: **`<pack-id>:<type>/<name>`**, for example `ca
 - The port's own packs use ids that begin with `dw.`: `dw.roster` when the Expanded Roster becomes a pack, and
   `dw.glade` (the Hidden Glade, a map folder since Part 8), `dw.factory` (the Abandoned Factory, a map folder since
   Part 8 Phase B, keys `dw.factory:map/afac1`..`afac4`) and `dw.market` (the Black Market, a map folder since Part 8
-  Phase B, keys `dw.market:map/bmhd1`..`bmhd4` and `dw.market:map/bmbr1`).
+  Phase B, keys `dw.market:map/bmhd1`..`bmhd4` and `dw.market:map/bmbr1`), and `dw.moves` (the port's own moves since
+  Part 9 Phase C, keys `dw.moves:move/<name>` and `dw.moves:item/<name>_disk`; it loads only beside a map mod, Moves,
+  "The port's own moves").
 
 ## How the folder is read — built in Part 1
 
@@ -787,7 +789,7 @@ number, only keys.
 - **Save converters** are a general mechanism. The first is 1.5's (part 6). A pack version that renames keys ships a
   rename map, and old saves follow it.
 
-## Moves — built in Part 9 Phase B
+## Moves — built in Part 9 Phases A, B and C
 
 A pack can add techniques: `moves/<name>/move.toml`, key `<pack>:move/<name>`, format 1. A pack move is learned and
 equipped on the Tech screen's page 2 and up, and fights in field battles and tournaments with a stock technique's
@@ -855,10 +857,12 @@ pack counts only what the card holds.
 **The Tech screen.**
 - **Page 1 is the stock grid:** the 58 stock techniques at their stock places (`stock:move/<name>`, ids 0-57, the
   Appendix), equipped and learned as in the stock game. With no pack move there is one page and no page label: the
-  screen is the stock one.
+  screen is the stock one. The Hidden Glade, the Abandoned Factory and the Black Market each load the port's own
+  moves (below), so with any of them ticked the label and page 2 are there, even with no pack installed.
 - **Pack moves start at index 64** of the move list, in key order. Indices 58-63 (0x3A-0x3F) hold no move, and the
   card's learned-move bits 0-63 are the stock techniques', so every pack move is saved by key (Saves).
-- **Pages 2 and up** appear once a pack move loads, laid out as Digimon World 1.5's second page: the same 8x7 grid,
+- **Pages 2 and up** appear once a pack move loads (dw.moves' twelve make page 2), laid out as Digimon World 1.5's
+  second page: the same 8x7 grid,
   each move on the row of its element, filling that row left to right in key order, eight to a row, the rest on the
   next page. A "PAGE n" label under "Techs" turns them: Left from the first column selects it, X turns the page, Right
   goes back to the grid.
@@ -924,6 +928,45 @@ move: queued like `content slot bind` and run at the next VBlank, its line in `c
 `move teach <key> -> <index>` or `refused` (no such pack move). `content moves equipped` (every build) prints
 `equipped <a> <b> <c>`: the list index of the pack move each slot holds at rest, 0 for none.
 `tools/verify_moves.py` plays them in the game; its docstring lists every mode.
+
+### The port's own moves — built in Part 9 Phase C
+
+`dw.moves` is the port's own pack: 12 moves and a Tech Disk for each (`tools/gen_moves.py` writes it). It ships inside
+a hidden launcher package that the Hidden Glade, the Abandoned Factory and the Black Market each require, so it loads
+while any of them is ticked and not otherwise. Each move plays one stock move's animation with another's effect; its
+`distance`, `range`, `iframes`, `flags`, `accuracy`, `status` and `status_chance` are the effect's stock row, so the
+effect travels and lands as designed, and its power and MP are its own. Each can be learned by at least 6 Digimon a
+player can raise, by the rule above (none has a `learners` list). Filth has none yet.
+
+| Move | Key | Element | Animation / effect | Power / MP | Disk | How to get it |
+|---|---|---|---|---|---|---|
+| Ember Volley | `ember_volley` | fire | `spit_fire` / `magma_bomb` | 200 / 34 | Ember Disk | the shelf, 3,000 bits |
+| Sunflare Lance | `sunflare_lance` | fire | `red_inferno` / `prominence_beam` | 420 / 66 | Flare Disk | the shelf, 6,000 bits |
+| Rapid Jab | `rapid_jab` | battle | `dynamite_kick` / `sonic_jab` | 150 / 22 | Rapid Disk | the shelf, 3,000 bits |
+| Meteor Fist | `meteor_fist` | battle | `buster_dive` / `megaton_punch` | 480 / 78 | Meteor Disk | MetalEtemon's haul (Black Market) |
+| Static Tempest | `static_tempest` | air | `static_elect` / `megalo_spark` | 450 / 72 | Static Disk | Machinedramon's haul (Abandoned Factory) |
+| Gale Spiral | `gale_spiral` | air | `wind_cutter` / `spinning_shot` | 210 / 36 | Gale Disk | the shelf, 3,000 bits |
+| Thorn Barrage | `thorn_barrage` | earth | `poison_powder` / `danger_sting` | 170 / 28 | Thorn Disk | the shelf, 3,000 bits |
+| Bramble Snare | `bramble_snare` | earth | `charm_perfume` / `green_trap` | 400 / 70 | Bramble Disk | the Hidden Glade boss's haul |
+| Frost Burst | `frost_burst` | ice | `giga_freeze` / `winter_blast` | 150 / 42 | Frost Disk | the shelf, 3,000 bits |
+| Glacier Lance | `glacier_lance` | ice | `ice_statue` / `giga_freeze` | 380 / 60 | Glacier Disk | the shelf, 6,000 bits |
+| Arc Cannon | `arc_cannon` | mech | `megaton_punch` / `all_range_beam` | 540 / 108 | Arc Disk | the shelf, 9,000 bits; the Abandoned Factory's machines in battle (`learn` 16, 13, 0) |
+| Pulse Driver | `pulse_driver` | mech | `metal_sprinter` / `pulse_laser` | 400 / 62 | Pulse Disk | the shelf, 9,000 bits; the Abandoned Factory's machines in battle (`learn` 40, 30, 22) |
+
+- **The shelf.** Both talkers in the Black Market's back room open a menu with `Tech Disks` (Services, below): nine
+  disks at their `item.toml` prices. A disk is a `teach` item: a partner that cannot learn its move, or knows it, gets
+  the head shake and keeps it, and a shelf disk sells back for half its price.
+- **The hauls.** Each hard fight's one-time haul pays its disk as one more kind. A save that took the haul before the
+  disk was in it gets the disk at its next arrival on the boss's screen (the map pack's flag `boss_disk`). The three
+  haul disks are `droppable = false`: never sold, never dropped.
+- **The factory.** Guardromon, Megadramon and Machinedramon fight with Arc Cannon, Mamemon with Pulse Driver (their
+  `[[character]] moves`), so a partner that can learn them, with mech among its specials, may learn them from a win
+  there (In battle, above). The other ten have `learn = [0, 0, 0]`: they are learned only from their disks.
+
+**For modders.** Do not name `dw.moves` keys in your own pack. They resolve only while a map mod is ticked (or
+`mods/state.toml` turns `dw.moves/moves` on), and a folder naming one is refused otherwise (Keys: every key must
+resolve). To use one of these moves, copy its folder (`moves/<name>/move.toml`, and the disk's
+`items/<name>_disk/`) into your pack under your own key: they hold stock keys and our own numbers, no game data.
 
 ## Pack variables — built in Part 1; used by content from parts 7-8
 
@@ -992,7 +1035,7 @@ icon = "icon.tim"
 | `price` | 0-999999 | What the shop pays you for it, half of it (as for a stock item: `amount * (price >> 1)`), and what a shop that lists it (`sold_at`) charges. |
 | `merit_price` | 0-65535 | Its price in merit points: above 0 lists it in the merit shop (Shops, below). |
 | `use` | `field`, `battle`, `both` or `none` | Where it can be used: the bag's Use in the field (the partner eats it), the item box in battle (it is thrown), both, or never. `none` with effects loads with the warning `"none" with effects: they are never used`, any other value with none `"<use>" with no effects: using it does nothing`. |
-| `droppable` | true or false | False: the shop will not buy it. |
+| `droppable` | true or false | False: the shop will not buy it (it is listed, but Cross on it does nothing) and the bag's Drop is greyed. Using it still uses it up. |
 | `sort` | `heal`, `cure`, `food`, `disk`, `evolution` or `misc` | Its group when the bag sorts. **`food` sorts as `misc`**, with the warning `sorted as misc: a pack item cannot be fishing bait` (Fishing, below). |
 | `icon` | a `.tim` file in the folder | A 16 x 16 pixel, 4-bit TIM with one row of 16 colours. Anything else refuses the item and says why. |
 | `[[effect]]` | at most 16 tables | What using it does, in file order (Effects, below). |
@@ -1824,16 +1867,38 @@ a script compiles to the same bytes every time; more than 32767 entries in all r
 their maps). The flags' bits are numbered in the same order, so the same packs give each flag the same bit. The debug
 command `content flag <pack> <name>` prints a flag, 1 or 0 (`content var get` and `set` reach a flag's bit too).
 
-The Hidden Glade's `script.txt`, which compiles to the bytes the glade shipped with before it was a folder:
+The Hidden Glade's `script.txt` (`tools/gen_newmap.py` writes it). Until Part 9 Phase C it compiled to the bytes the
+glade shipped with before it was a folder. Since then its haul pays the Bramble Disk too, the win path sets the flag
+`boss_disk` while the haul is unpaid, and the arrival gives the disk to a save that took the haul before it held one
+(trigger 0 set before the `give` and tested after it: still set means the bag was full):
 
 ```
 section arrival
+if trigger 630
+if not flag boss_disk
+set trigger 0
+give item dw.moves:item/bramble_snare_disk 1
+if trigger 0
+say "A Tech Disk was left here." "Your bag is full." "Make room and come back."
+else
+set flag boss_disk
+say "A Tech Disk was left here." "Got Bramble Disk x1!"
+endif
+endif
+endif
 end
 
 section talk 5
 say "So you found my glade." "Show me your strength!"
 battle
-reward flag 630 items stock:item/off__chip 5, stock:item/def__chip 5, stock:item/brain_chip 5, stock:item/quick_chip 5, stock:item/hp_chip 5, stock:item/mp_chip 5, stock:item/sup_recovery 5, stock:item/sup_restore 5 money 60000
+if not trigger 630
+set flag boss_disk
+endif
+text paid "Got Off. Chip x5!" "Got Def. Chip x5!" "Got Brain Chip x5!"
+text paid "Got Quick Chip x5!" "Got HP Chip x5!" "Got MP Chip x5!"
+text paid "Got sup.recovery x5!" "Got Sup.restore x5!" "Got Bramble Disk x1!"
+text paid "Got 60000 bits!"
+reward flag 630 items stock:item/off__chip 5, stock:item/def__chip 5, stock:item/brain_chip 5, stock:item/quick_chip 5, stock:item/hp_chip 5, stock:item/mp_chip 5, stock:item/sup_recovery 5, stock:item/sup_restore 5, dw.moves:item/bramble_snare_disk 1 money 60000
 end
 ```
 
@@ -1850,6 +1915,22 @@ and it works the same in every pack. There is one:
 ```
 section talk 7
 service market_evolution
+end
+```
+
+The Black Market's back room reaches it through a choice menu (Part 9 Phase C): MetalEtemon's talk is `Evolve`, the
+service, then the Tech Disk shelf (Shops on pack screens) and `Leave`. Inside a `choice` or an `if`, `service` ends that path: what
+follows it must close it (`case`, `endchoice`, `else`, `endif`) or be `end`.
+
+```
+section talk 6
+choice "Evolve" "Tech Disks" "Leave"
+case 1
+service market_evolution
+case 2
+shop disks
+case 3
+endchoice
 end
 ```
 

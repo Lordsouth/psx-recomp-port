@@ -16,6 +16,10 @@ battles, tournaments and Versus. The port ships a small pack of its own moves, s
 installing anything. The owner's aims apply: a memorable experience, very easy modding, mods compatible with
 everything, generous rewards for hard fights, players never lose items, saves or progress.
 
+*Phase C note (2026-12-13):* the port's own moves arrive with the map mods. `dw.moves` loads while the Hidden Glade,
+the Abandoned Factory or the Black Market is ticked, the places every one of them is got, and not otherwise (Ruling P2,
+section 6's write-back).
+
 ## Goals
 
 - **Moves are content.** `moves/<name>/move.toml` in any pack, key `<pack>:move/<name>`. The stock techniques already
@@ -342,6 +346,81 @@ so the learner rule's list test is exactly what makes it hit.
     misses one;
   - the Abandoned Factory's machine enemies use two of the mech moves, so they can also be learned in battle.
 - **Docs.** README Mods row, CHANGELOG, CONTENT.md Moves section (built), GAME.md for anything newly read.
+
+**Phase C rulings (written back 2026-12-13, after the build; docs/INTERNALS.md "Part 9 Phase C: the port's own moves";
+plan `docs/superpowers/plans/2026-12-13-part9-phase-c-dw-moves.md`).** P1, P2 and P5 replace this section's "About 14
+moves", M5's "always loads" and "priced like the market's goods".
+- **P1. 12 moves, not 14.** Two per element but filth. The disc gives filth no pair that reaches 6 raisable learners
+  (the best real pair reaches 4, and every poison move relabelled filth has no filth-special learner). Filth gets its
+  moves in Phase D, whose effects carry their own species lists. The set: Ember Volley, Sunflare Lance (fire); Rapid
+  Jab, Meteor Fist (battle); Static Tempest, Gale Spiral (air); Thorn Barrage, Bramble Snare (earth); Frost Burst,
+  Glacier Lance (ice); Arc Cannon, Pulse Driver (mech). Each reaches 7 to 16 raisable learners by the rule over the
+  disc, and none has a `learners` list.
+- **The spec's example pair is not used.** Winter Blast on Spit Fire (section 6, the spike's pair) reaches only 3
+  raisable learners (Agumon, Seadramon, Garurumon). Frost Burst plays Winter Blast's effect on Giga Freeze's
+  animation instead (14).
+- **P2. Off unless a map mod is on (replaces M5's "always loads").** `dw.moves` is a launcher package with one hidden
+  feature, `moves`, `default_enabled = false`; each map package's feature has `[[requirement]] package = "dw.moves"
+  requires_feature = "moves"`, and each map `pack.toml` `[[depends]] id = "dw.moves"`. A requirement selects a
+  default-off feature (`mod_packages.cpp` `set_feature_selected`), logging `mod feature dw.moves/moves activated
+  implicitly (required by <package>/<feature>)`. M5's reason still holds, because every folder that names dw.moves keys
+  loads only with it. A player with no map mod sees the stock game: no page label, no new savestate namespace, and the
+  parity tests unchanged. A modder's pack naming dw.moves keys is refused unless a map mod is on, so CONTENT.md tells
+  modders to copy a move instead. The fallback (`default_enabled = true` plus a per-tool off switch) was not needed,
+  so README's "with no packs the game is exactly the original" stands (R3).
+- **R1. A hidden, default-off feature still obeys `mods/state.toml`.** `PKG("dw.moves","moves")` alone loads the pack
+  (`pack dw.moves 1.0.0`, 24 keys, no implicit-activation line); tests load dw.moves that way with no map on.
+- **R2/R4. The moves list counts 76 with dw.moves loaded, on 2 pages.** Pack moves start at index 64, so 64 + 12; the
+  stock list is `moves count 58 pages 1`. The plan's 70 was wrong.
+- **P3. The catch-up flag belongs to each map's own pack** (`dw.glade`, `dw.factory`, `dw.market`), named `boss_disk`,
+  since a script's flags are its own pack's. A final name: renaming it would make every save forget it.
+- **P4. Numbers.** `distance`, `range`, `iframes`, `flags`, `accuracy`, `status` and `status_chance` are copied from
+  the stock row of the move's effect E, so the effect travels and lands as designed; `power`, `mp` and `learn` are
+  ours, from the stock tier bands. Only Arc Cannon (16, 13, 0) and Pulse Driver (40, 30, 22) can be learned in battle.
+- **P5. Prices are at most 9,999**, the shop's four digits: 3,000, 6,000 or 9,000; `merit_price = 0`, no `sold_at`.
+- **P6. The three haul disks are haul-only**, never sold, and never the factory's two moves.
+- **R7. The haul disks are `droppable = false`** (owner rule: players never lose items; one per save). The shop's sell
+  list does not flag them sellable and refuses them, and the bag's Drop is greyed. Using one still uses it up. Shelf
+  disks stay droppable.
+- **P7. The shelf is a choice menu on both back-room talkers.** The goon, before MetalEtemon is recruited: his hint,
+  then `Tech Disks` / `Leave`. MetalEtemon after: `Evolve` (the `market_evolution` service) / `Tech Disks` / `Leave`.
+  `Tech Disks` opens BMBR1's `[[shop]] name = "disks"`, the nine shelf disks at their `item.toml` prices. No new map
+  record.
+- **The catch-up (M6 extended).** Each boss screen's arrival section gives the haul's disk when the haul's trigger is
+  set and `boss_disk` is clear, and sets the flag only once the disk is in the bag (trigger 0 set before the `give` and
+  tested after it); a full bag says so and asks again at the next arrival. The win path sets the flag before its
+  reward, so a new save is paid one disk only. The Black Market holds the catch-up on two screens, BMHD4 (the boss's)
+  and BMBR1 (the back room, where a recruited MetalEtemon is met), on `dw.market`'s one flag: a refusal on one and a
+  payment on the other pay it once. `give` works in an arrival in the port, so no talk-section fallback was needed.
+- **The factory loadouts** (`gen_factory.LOADOUT`, keyed by species; `map.toml` `moves`): Guardromon (92) Prominence
+  Beam, Megaton Punch, All Range Beam, Arc Cannon (slot 3 was empty); Mamemon (137) Megaton Punch, Buster Dive, Pulse
+  Driver (for Metal Sprinter), Smiley Bomb; Megadramon (172) Arc Cannon (for Megaton Punch), Giga Freeze, DG
+  Dimension, Genoside Attack; Machinedramon (115) Megaton Punch, Thunder Justice, Arc Cannon (for All Range Beam),
+  Infinity Cannon. Giromon keeps its record's moves. Each stock entry must be the record's own move in that slot
+  (`check_cast`), whose MP rule counts a pack move's `numbers.mp` from `gen_moves.MOVES`.
+- **Names.** A disk is `<first word> Disk`, but "Sunflare Disk" measured 98 px, past an item name's 96, so Sunflare
+  Lance's is the Flare Disk (key `sunflare_lance_disk` unchanged).
+- **Packaging.** `dw.moves` keeps the default `save_compatibility` (shared): it loads only beside an isolated map
+  package or the isolated dw.core, so its slots already move with the plan. The synthetic disk icons are tracked with
+  `git add -f` (`.gitignore` has `*.tim`), and `check_tracked_assets.py` allows `.tim` only at
+  `dw.moves/*/moves-pack/items/<n>/icon.tim`.
+- **How the moves were proven in game** (Task 2). Each move fights alone (one fight per move, one launch per partner,
+  partners a literal `CAST_GROUPS` table checked against `content_check` at run time). The foes are disarmed once the
+  fight is on, and a control fight with no move and disarmed foes saw 0 HP falls in 30 s. The effect is proven by the
+  served effect bytes, the cast by the partner's cast record (`Entity` +0x50, tech + 0x100), the hit by HP; never by
+  `usedMoves`, which holds only non-partner casts. `field_fight` is a local copy of `Run.battle`'s walk plus the
+  binding state wait. `dwmoves_off`'s middle launch wins a field fight with slots 0 and 2 on the stock game.
+- **R6. Multi-fight modes set poopLevel 9999 and clear the poop bit before each fight** (`verify_moves.no_poop`), or a
+  partner left at poopLevel 0 wild-poops at a win's return and holds the Tamer in state 6. The fix is in verify_moves,
+  not in the shared `fresh()`, which has other callers.
+- **The factory teaches Arc Cannon** (Task 3). `factory_learn` holds the partner's moves and pins the foes to slot 3
+  once no stock move is queued, so every foe cast after the pin is Arc Cannon; the Devimon negative (battle, air, ice:
+  no mech) runs in its own launch, since a learned bit persists in a session.
+- **Test placement** (Tasks 4-5). The catch-up modes are `verify_maps.py` `catchup_glade`, `catchup_factory` and
+  `catchup_market`. The market's SPIKE modes pre-set `boss_disk` after setting 631, so BMBR1 shows no box; `old_card`
+  and `old_card_room` dismiss the box and assert the disk; the boss modes never reach it (the win path sets the flag
+  first). `verify_market.py shelf` is a route mode (fresh card, 631 clear), passing the menu to `Spike` as
+  `(rows, row)`, and checks the shelf, a learner's and a non-learner's disk, the sale, and R7's refused sale.
 
 ### 7. Effects we make (Phase D, Ruling M10)
 
