@@ -5625,8 +5625,8 @@ class MovesPack(unittest.TestCase):
             self.assertNotIn("learners", move, k)
 
     def test_prices(self):
-        """Shelf disks at 3000, 6000 or 9000, haul disks at 9000 (P5); merit_price 0 and no sold_at; a field teach. A haul
-        disk is not droppable (R7: the shop will not buy it, the bag will not drop it); a shelf disk is."""
+        """Shelf disks at 3000, 6000 or 9000, haul disks at 9000 (P5); merit_price 0 and no sold_at; a field teach. All 12
+        are droppable, the haul disks too (R8: R7's undroppable haul disks were reverted)."""
         for k, t in self.TABLE.items():
             item = self.toml("items", k + "_disk", "item.toml")
             self.assertEqual(item["price"], 9000 if k in self.HAUL else t[8], k)
@@ -5634,7 +5634,7 @@ class MovesPack(unittest.TestCase):
             self.assertEqual(item["merit_price"], 0, k)
             self.assertNotIn("sold_at", item, k)
             self.assertEqual((item["use"], item["droppable"], item["sort"], item["icon"]),
-                             ("field", k not in self.HAUL, "disk", "icon.tim"), k)
+                             ("field", True, "disk", "icon.tim"), k)
             self.assertEqual(item["effect"], [{"type": "teach", "move": "dw.moves:move/" + k}], k)
 
     @unittest.skipUnless(os.path.isfile(DISC), "needs the disc image")

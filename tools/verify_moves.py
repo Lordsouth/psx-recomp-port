@@ -3211,7 +3211,7 @@ def factory_learn(a):
     Andromon (mech, its first special: arc_cannon's learn chance 16) fights AFAC2's first Guardromon pair, both lent
     arc_cannon in slot 3 with one L and casting it with damage events (factory_fight); won, arc_cannon is learned
     (LEARNED_EXTRA) with its end-box line, the stock learned bits unchanged, no lend failed. A second launch: Devimon
-    (specials battle, air, filth: no mech) wins the same fight; arc_cannon's bit stays 0, no "Arc Cannon" line, the
+    (specials battle, air, ice: no mech) wins the same fight; arc_cannon's bit stays 0, no "Arc Cannon" line, the
     stock learned bits unchanged, content.move.learn_declined not raised. Both: MOVE_FOUGHT holds {L, index} in the
     victory pose."""
     import verify_factory

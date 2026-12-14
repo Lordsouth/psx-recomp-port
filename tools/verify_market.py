@@ -89,9 +89,7 @@ first (`content map bind`). Every mode reads a screen's row from `content map ro
     shelf  the Tech Disk shelf (Phase C Task 5) on a fresh card, 631 clear: the goon's menu, Tech Disks, the buy list
            exactly the nine shelf disks at their item.toml prices (pstat 46 = 1); Betamon buys frost_burst_disk (-3000)
            and arc_cannon_disk (-9000), learns Frost Burst from the first, is refused the second (kept), and sells it
-           back for 4500; the Meteor Disk, given beside it, is listed unflagged and the shop will not buy it (R7, a
-           haul disk is not droppable). Then 631 and boss_disk set: MetalEtemon's menu opens Evolve (the picker) and
-           Tech Disks.
+           back for 4500. Then 631 and boss_disk set: MetalEtemon's menu opens Evolve (the picker) and Tech Disks.
     Every talk to a back-room talker passes its menu (spec.json's menu rows): the service modes take Evolve.
     At a host the tamer stands three cells from the new strip, so the pad is calibrated there with short steps.
 
@@ -1031,10 +1029,8 @@ class Route:
         """The Tech Disk shelf (Task 5, ruling P7) on a fresh card, 631 clear: the goon's menu, Tech Disks, the buy list
         is exactly the nine shelf disks at their item.toml prices (pstat 46 = 1). Betamon buys frost_burst_disk (-3000)
         and arc_cannon_disk (-9000); the frost disk teaches Frost Burst (one LEARNED_EXTRA bit, the log's `taught`); the
-        arc disk is refused (head shake, kept, no bit, the log's `cannot learn`) and sells back for half, 4500. The
-        market's haul disk (`content item give`) sits beside it in the sell list without the sellable flag, and Cross on
-        it opens no amount box (R7). Then 631 and boss_disk set: MetalEtemon's menu opens Evolve (the picker) and Tech
-        Disks (the list)."""
+        arc disk is refused (head shake, kept, no bit, the log's `cannot learn`) and sells back for half, 4500. Then 631
+        and boss_disk set: MetalEtemon's menu opens Evolve (the picker) and Tech Disks (the list)."""
         import tomllib
         import types
         import gen_moves
@@ -1133,27 +1129,10 @@ class Route:
               and any("cannot learn dw.moves:move/arc_cannon" in x for x in refused),
               "Betamon used arc_cannon_disk: refused %s (head shake %s), kept %s, bits %d -> %d, the log %s"
               % (got, r.shook, bag(), b0, bits(), refused))
-        # R7: the market's haul disk (droppable = false) beside it: listed unflagged, and the shop will not buy it
-        named(g, "mod_cmd", name="content", args="item give %s 1" % DISK)
-        f.wait_for(lambda: bound_value(log, DISK) in bag(), 10)
-        meteor = bound_value(log, DISK)
-        check(meteor is not None and bag().get(meteor) == 1, "%s given: value %s, the bag %s" % (DISK, meteor, bag()))
         ok = shelf(goon, self.spec["menu"]["goon"], kind=1)
         right = I.pane(g, I.ITEM_MENU_RIGHT) or []
         row = next((i for i, (t, _) in enumerate(right) if t == arc), None)
         check(ok and row is not None, "Sell: the list is up, the arc disk on row %s (%s)" % (row, right))
-        flag = {t: n & 0x80 for t, n in right}
-        mrow = next((i for i, (t, _) in enumerate(right) if t == meteor), None)
-        check(mrow is not None and flag.get(meteor) == 0 and flag.get(arc) == 0x80,
-              "Sell: the haul disk is listed on row %s unflagged (not sellable), the arc disk flagged 0x80 (%s)"
-              % (mrow, right))
-        m0 = purse()
-        if mrow is not None and I.pane_to(g, I.ITEM_MENU_RIGHT, mrow):
-            I.press(g, "cross", 30)
-        g.advance(30)
-        check(I.box_state(g, 3) != 1 and purse() == m0 and bag().get(meteor) == 1,
-              "the shop will not buy the haul disk: Cross on its row opens no amount box (box 3 %d), the purse %+d, "
-              "the bag %s" % (I.box_state(g, 3), purse() - m0, bag()))
         took, gain = amount(I.ITEM_MENU_RIGHT, row)
         half = price[gen_moves.disk_key("arc_cannon")] // 2
         check(took == half == 4500 and gain == half and arc not in bag(),

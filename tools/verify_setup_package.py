@@ -335,13 +335,13 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/meteor_fist/move.toml":
         "92937326560480fa638e9fe497d3f0f6431d8363809df1f69876e31a36263e5c",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/meteor_fist_disk/item.toml":
-        "e4a09e16e575a507af466027fb3e9200a712363c049cf66b40a66e10c058eecd",
+        "6ab66dda4ad61854b6885f951d398687f935733f4a5703f22f7e120797a57ab2",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/meteor_fist_disk/icon.tim":
         "4bdce62eab10f1c6bc4a0ba7376503304e2d380e244c00ac1695ca3f201ca514",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/static_tempest/move.toml":
         "71b32ef15d01c9cfb50292a51e96ae6adf71c1de7f56cb75b45b1d68141ab316",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/static_tempest_disk/item.toml":
-        "68b21229da2a85a734c2568be2821ebe1042c7ecda199b6c9b6860cc88cd67e2",
+        "809ad4f41c8083f51a62becd3d2f1a1ecacc1eada0c75c3a4cd484a6b7a80957",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/static_tempest_disk/icon.tim":
         "1d4c96d969a27f05b7727b292730b30676b81edf36af143979b4032e4868cc6e",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/gale_spiral/move.toml":
@@ -359,7 +359,7 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/bramble_snare/move.toml":
         "8a214f5bb9d81c7d944213dd7a3a5dacc795458064af0d8534058ec33de02a80",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/bramble_snare_disk/item.toml":
-        "c88710ed60ade01e78bb006479e21f40cbc456765377bc6fe2b3591e04b8396b",
+        "60f5a4e583df70ac2b60da752838ad387af52d3c17abc8a72653579e4ce146a4",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/items/bramble_snare_disk/icon.tim":
         "6679c464ca175987328092b62f6b39870de3a48d8a4b25eeec37a1b6a76e8a2e",
     "mods/preloaded/packages/dw.moves/1.0.0/moves-pack/moves/frost_burst/move.toml":

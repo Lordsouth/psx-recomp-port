@@ -6,7 +6,7 @@ description = "Teaches Static Tempest."
 price = 9000
 merit_price = 0
 use = "field"
-droppable = false
+droppable = true
 sort = "disk"
 icon = "icon.tim"
 
