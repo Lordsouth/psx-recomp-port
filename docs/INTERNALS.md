@@ -504,8 +504,9 @@ medicines, the Bramble Disk (`DISK`, dw.moves' `bramble_snare_disk`, since Part 
 `reward_tail`, which the factory keeps. The factory's one-per-item rollback ladder is not reused because it repeats the
 full box at every rollback point: with the glade's three-line full box and its first paid page an 8-item
 `reward_tail` measures about 1.46 KB, before the stack and purse checks and the other two paid pages, where the whole
-shipped glade script, `haul_tail` included, is about 1.25 KB (measured 2026-12-14 with placeholder item names). The DLL-era glade script was served from one 2048 B MMM.DAT sector (id
-231, sector 1015), which the ladder would have nearly filled. Today the served folder's limit is the DG script buffer,
+shipped glade script, `haul_tail` included, is about 1.25 KB (measured 2026-12-14 with placeholder item names). The
+DLL-era glade script was served from one 2048 B MMM.DAT sector (id 231, sector 1015), which the ladder would have
+nearly filled. Today the served folder's limit is the DG script buffer,
 0x4000 B (GAME.md 4.1). `haul_tail` checks every stack for the 99 cap first (one OR-ed IF) and that the purse can take
 the bits whole (`ADD_MONEY` would clamp at 999,999 and lose the excess), gives item by item, falls into one chain of
 `REMOVE_ITEM`s on a failed give, and adds the bits only after the last give. The flag is trigger 630
