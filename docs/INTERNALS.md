@@ -501,17 +501,20 @@ Still to do:
 medicines, the Bramble Disk (`DISK`, dw.moves' `bramble_snare_disk`, since Part 9 Phase C) and 60,000 bits.
 `gen_newmap.py`'s `HAUL` is the one table to tune (item id, amount, the dw_decomp name symbol it is asserted against),
 `BITS` the money. `boss_script` ends in `haul_tail` (`tools/newmap_engine.py`), the many-item sibling of
-`reward_tail`, which the factory keeps: the factory's one-per-item rollback ladder is not reused because eight copies
-of the full box would not fit one sector: the DLL-era glade script was served from one 2048 B MMM.DAT sector (id 231,
-sector 1015), and an 8-item `reward_tail` is 1032 B. Today the served folder's limit is the DG script buffer, 0x4000 B
-(GAME.md 4.1). `haul_tail` checks every stack for the 99 cap first (one OR-ed IF) and that the purse can take the bits whole (`ADD_MONEY` would clamp at 999,999 and lose the excess), gives
-item by item, falls into one chain of `REMOVE_ITEM`s on a failed give, and adds the bits only after the last give. The
-flag is trigger 630 (`REWARD_TRIGGER`; GAME.md 4.8, 6.2, 7.17). `script.txt` names the items by stock key, from the
-names in the disc's `ITEM_PARA` at generation, and the disk by its dw.moves key; the paid boxes are `text paid` lines,
-so no item name is encoded when the script is served. Since Part 9 Phase C the win path also sets `dw.glade`'s flag
-`boss_disk` before the reward, and the arrival gives the disk to a save that took the haul before it held one (the
-catch-up, "Part 9 Phase C" in 3.6). `verify_newmap.py reward` and `off --card reward` prove it; `Field.sample_box` reads which box
-is up from the script pointer, so the test knows which box and in what order.
+`reward_tail`, which the factory keeps. The factory's one-per-item rollback ladder is not reused because it repeats the
+full box at every rollback point: with the glade's three-line full box and its first paid page an 8-item
+`reward_tail` measures about 1.46 KB, before the stack and purse checks and the other two paid pages, where the whole
+shipped glade script, `haul_tail` included, is about 1.25 KB (measured 2026-12-14 with placeholder item names). The DLL-era glade script was served from one 2048 B MMM.DAT sector (id
+231, sector 1015), which the ladder would have nearly filled. Today the served folder's limit is the DG script buffer,
+0x4000 B (GAME.md 4.1). `haul_tail` checks every stack for the 99 cap first (one OR-ed IF) and that the purse can take
+the bits whole (`ADD_MONEY` would clamp at 999,999 and lose the excess), gives item by item, falls into one chain of
+`REMOVE_ITEM`s on a failed give, and adds the bits only after the last give. The flag is trigger 630
+(`REWARD_TRIGGER`; GAME.md 4.8, 6.2, 7.17). `script.txt` names the items by stock key, from the names in the disc's
+`ITEM_PARA` at generation, and the disk by its dw.moves key; the paid boxes are `text paid` lines, so no item name is
+encoded when the script is served. Since Part 9 Phase C the win path also sets `dw.glade`'s flag `boss_disk` before
+the reward, and the arrival gives the disk to a save that took the haul before it held one (the catch-up, "Part 9
+Phase C" in 3.6). `verify_newmap.py reward` and `off --card reward` prove it; `Field.sample_box` reads which box is up
+from the script pointer, so the test knows which box and in what order.
 - foreground sprites for the rocks, stump and log (their collision comes from
   the painting, so a sprite would need the painted footprint)
 
@@ -651,9 +654,12 @@ place (below; retired in Part 6 Phase B, 4.4).
   the gap in its machinery wall and holds the way until beaten; its win sets 627 or 628, and the row section's `46`/`47`
   IF then keeps it from loading. The tests read the enemy list only up to `ENEMY_COUNT`, since entries past it are stale.
 - **Machinedramon and the reward** (GAME.md 6.2). The boss is not predefined and is fleeable, and it comes back on every
-  visit. Its win path gives Metalbanana and the six chips once, all or nothing: each give is tested by trigger 0, a
-  failure takes back what went in and says so, and 629 is set only after the seventh. The dialogue is narrated with `1B FF`,
-  28 characters a line. The ids are asserted against the disc's item table and, when there is a checkout, `dw_decomp`.
+  visit. Its win path gives Metalbanana, the six chips and (since Part 9 Phase C) the Static Disk once, all or nothing:
+  each give is tested by trigger 0, a failure takes back what went in and says so (the folder's full box asks for up to
+  8 free slots), and 629 is set only after the eighth. Since Phase C the win path also sets `dw.factory`'s flag
+  `boss_disk` before the reward, and AFAC4's arrival holds the catch-up (GAME.md 6.2; "Part 9 Phase C" in 3.6). The
+  dialogue is narrated with `1B FF`, 28 characters a line. The ids are asserted against the disc's item table and, when
+  there is a checkout, `dw_decomp`.
 - **Saves.** Each screen's `[save]` makes a card saved inside the factory name the gate on Gear Savanna (GIAS09 exit 0
   at the gate's spawn), so it loads on the stock game (content/content_saves.h, GAME.md 9.3); with the factory ticked,
   the content record beside the card puts the tamer back on the screen where he stood (GAME.md 9.5). The DLL package did the
@@ -3801,13 +3807,12 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `dw.moves/*/moves-pack/items/<n>/icon.tim`.
 - **The requirement.** Each map package's feature (`dw.newmaps/glade`, `dw.newmaps.factory/factory`,
   `dw.newmaps.market/market`) has `[[requirement]] package = "dw.moves" requires_feature = "moves"`, and each map
-  `pack.toml` `[[depends]] id = "dw.moves"`. A requirement selects a default-off feature
-  (`mod_packages.cpp` `set_feature_selected`), logging `mod feature dw.moves/moves activated implicitly (required by
-  ...)`; with no map on, dw.moves is off and the game is stock (no page label, no savestate namespace change).
-  `mods/state.toml` can still turn it on alone (`PKG("dw.moves","moves")` in a test state). The only C++ change is one
-  extra-folder entry in `dw_content.cpp` (two lines and its comment), `psx_mod_resource_path("dw.moves", "moves",
-  "pack", ...)` added to the extras. With it
-  loaded the moves list prints `moves count 76 pages 2` (pack moves from index 64).
+  `pack.toml` `[[depends]] id = "dw.moves"`. A requirement selects a default-off feature (`mod_packages.cpp`
+  `set_feature_selected`), logging `mod feature dw.moves/moves activated implicitly (required by ...)`; with no map
+  on, dw.moves is off and the game is stock (no page label, no savestate namespace change). `mods/state.toml` can
+  still turn it on alone (`PKG("dw.moves","moves")` in a test state). The only C++ change is one extra-folder entry in
+  `dw_content.cpp` (two lines and its comment), `psx_mod_resource_path("dw.moves", "moves", "pack", ...)` added to the
+  extras. With it loaded the moves list prints `moves count 76 pages 2` (pack moves from index 64).
 - **The generator.** `tools/gen_moves.py` writes the manifest and the folder (`--check` compares them). `MOVES` is the
   table (key, name, element, E, A, power, mp, learn, price); `COPIED` is each E's stock row fields (ruling P4);
   `HAUL_DISK`, `SHELF` and `FACTORY` say where each disk or move is got; `CATCHUP_FLAG`, `win_flag` and
@@ -3830,9 +3835,10 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   numbers, prices and `droppable`, the four folders and the 1.5 folder loading together, synthetic icons),
   `MapScript`, `FactoryFolder` and `MarketFolder` (the touched script sections against explicit snippets). In game:
   `verify_content.py dwmoves_load`; `verify_moves.py` `dwmoves_cast` (each move lent, its effect served, cast and
-  hitting), `dwmoves_off` (a save with a dw.moves move continues with every map off and gets it back) and
-  `factory_learn`; `verify_maps.py` `catchup_glade`, `catchup_factory`, `catchup_market`; `verify_market.py shelf`;
-  `verify_factory.py saves` (`boss_disk` over a save and CONTINUE); and the haul modes
+  hitting), `dwmoves_off` (a save with a dw.moves move and a disk continues with every map off and gets both back)
+  and `factory_learn`; `verify_maps.py` `catchup_glade`, `catchup_factory`, `catchup_market`, `catchup_resume` (the
+  catch-up on CONTINUE inside the glade); `verify_market.py shelf`; `verify_factory.py saves` (`boss_disk` over a save
+  and CONTINUE); and the haul modes
   (`verify_newmap.py reward`, `verify_factory.py boss`, `verify_market.py boss`).
 
 ---

@@ -30,7 +30,8 @@ ICON_SIZE = 192
 def synthetic_icon(rel, data):
     """rel (a repo path) is a synthetic item icon: in packs/dw.test/items/<name>/, in an item folder of an example pack
     (examples/**/items/<name>/), as icon.tim in dw.moves' moves-pack/items/<name>/ or under tests/content/, a .tim
-    of exactly the 16 x 16 item icon shape. A 192 B icon is smaller than a sector, so the disc scan cannot see one either way."""
+    of exactly the 16 x 16 item icon shape. A 192 B icon is smaller than a sector, so the disc scan
+    cannot see one either way."""
     parts = rel.split("/")
     where = ((len(parts) == 5 and parts[:3] == ["packs", "dw.test", "items"]) or rel.startswith("tests/content/")
              or (parts[0] == "examples" and len(parts) >= 4 and parts[-3] == "items")

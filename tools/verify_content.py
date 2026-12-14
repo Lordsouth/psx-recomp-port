@@ -65,7 +65,8 @@
   dwmoves_load     no packs installed: dw.moves (Part 9 Phase C) is not loaded with every map off (58 techniques, no
                    implicit activation); the glade on activates it implicitly (the log says so), its 12 moves and 12
                    disks load beside the glade's folder, the moves list counts 76 on two pages and a disk given lands
-                   in the bag; PKG("dw.moves", "moves") alone loads it too.
+                   in the bag; PKG("dw.moves", "moves") alone loads it too; the glade, the factory and the market
+                   on together load it once beside their three folders.
   evolve_in        Koromon meets the tester's requirements at the decision hour: the native chooser binds it and the
                    game plays the scene to its end (no force, no savestate); model, name, control, the binding held.
   evolve_out       the tester evolves into Greymon by the native Rookie chooser: the shards stay in the arena's
@@ -2993,10 +2994,13 @@ DWMOVES_IMPLICIT = "psxrecomp: mod feature dw.moves/moves activated implicitly (
 
 def dwmoves_load(a):
     """dw.moves, the port's own moves (Part 9 Phase C, ruling P2), loads exactly when a map mod is on, or when the state
-    turns its hidden feature on; no dw.test installed. Three launches, one after the other: every map off (no `pack
+    turns its hidden feature on; no dw.test installed. Four launches, one after the other: every map off (no `pack
     dw.moves`, no implicit activation, the stock 58 techniques on one page); the glade on (the log's implicit
     activation, the pack with its 12 moves and 12 disks, the glade's folder, the moves list past index 63, and a disk
-    given binds an item slot and lands in the bag); PKG("dw.moves", "moves") alone (the pack, no implicit activation)."""
+    given binds an item slot and lands in the bag); PKG("dw.moves", "moves") alone (the pack, no implicit activation);
+    the glade, the factory and the market on together (dw.moves once, activated implicitly, the three map folders, 76
+    moves; no dw.test, which clashes with the glade on MAYO03). Run folders are dwmoves_load_*, apart from
+    verify_moves.py's dwmoves_off."""
     from verify_items import give, item_row
     packs = os.path.join(a.build, "mods", "packs")
     if os.path.isdir(packs) and os.listdir(packs):
@@ -3009,9 +3013,11 @@ def dwmoves_load(a):
     loaded = "moves count 76 pages 2 "
     disk = "dw.moves:item/ember_volley_disk"
     bad = 0
-    for name, state, on, implicit in (("dwmoves_off", "", False, False),
-                                      ("dwmoves_glade", PKG("dw.newmaps", "glade"), True, True),
-                                      ("dwmoves_state", PKG("dw.moves", "moves"), True, False)):
+    maps = PKG("dw.newmaps", "glade") + PKG("dw.newmaps.factory", "factory") + PKG("dw.newmaps.market", "market")
+    for name, state, on, implicit in (("dwmoves_load_off", "", False, False),
+                                      ("dwmoves_load_glade", PKG("dw.newmaps", "glade"), True, True),
+                                      ("dwmoves_load_state", PKG("dw.moves", "moves"), True, False),
+                                      ("dwmoves_load_maps", maps, True, True)):
         r = Run(a, name, state)
         check = r.check
         try:
@@ -3032,10 +3038,16 @@ def dwmoves_load(a):
                     check(st.startswith(loaded), "the moves list: %s(%s)" % (loaded, st))
                 # the implicit-activation line is printed at startup, before the arena fills (stdout is line-buffered)
                 log = open(r.log, encoding="utf-8", errors="replace").read()
-                check((DWMOVES_IMPLICIT in log) == implicit
-                      and ("dw.moves/moves activated implicitly" in log) == implicit,
-                      "the game log %s dw.moves' implicit activation" % ("has" if implicit else "has no"))
-                if name == "dwmoves_glade":
+                check(("dw.moves/moves activated implicitly" in log) == implicit
+                      and (DWMOVES_IMPLICIT in log or name != "dwmoves_load_glade"),
+                      "the game log %s dw.moves' implicit activation (%d lines)"
+                      % ("has" if implicit else "has no", log.count("dw.moves/moves activated implicitly")))
+                if name == "dwmoves_load_maps":
+                    check(rep.count("pack dw.moves 1.0.0") == 1, "`pack dw.moves 1.0.0` once in the report (%d)"
+                          % rep.count("pack dw.moves 1.0.0"))
+                    check(all("pack %s 1.0.0" % p in rep for p in ("dw.glade", "dw.factory", "dw.market")),
+                          "the three map folders load")
+                if name == "dwmoves_load_glade":
                     check("pack dw.glade 1.0.0" in rep and "  dw.glade:map/glade\n" in rep, "the glade's folder loads")
                     r.f.enter()
                     r.f.set_bag([])

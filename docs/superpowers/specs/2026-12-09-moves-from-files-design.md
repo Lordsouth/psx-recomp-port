@@ -34,8 +34,8 @@ section 6's write-back).
 - **Equipped and fought with everywhere:** field battles (`BTL`), tournaments (`STD`), Versus (`VS`).
 - **Saves stay safe.** The card holds stock data only. Learned and equipped pack moves are kept by key in the content
   record. A save loaded without the pack plays, and the moves come back when the pack does.
-- **The port's own moves (Phase C):** a `dw.moves` pack shipped with the port, about 14 moves (12, Phase C P1). Players get them from
-  the port's existing maps: a shop shelf, the hard fights' rewards, and enemies that use them.
+- **The port's own moves (Phase C):** a `dw.moves` pack shipped with the port, about 14 moves (12, Phase C P1).
+  Players get them from the port's existing maps: a shop shelf, the hard fights' rewards, and enemies that use them.
 - **Moves that are new to look at (Phase D, Ruling M10).** The owner's word, 2026-12-09: new moves must be possible,
   and a move we create is our own work. The no-game-data rule bars copying the disc's bytes, never making new ones.
   So the port gains a way to build original effects, and `dw.moves` ships moves whose effects are all new.
@@ -378,7 +378,8 @@ moves", M5's "always loads" and "priced like the market's goods".
   the stock row of the move's effect E, so the effect travels and lands as designed; `power`, `mp` and `learn` are
   ours, from the stock tier bands. Only Arc Cannon (16, 13, 0) and Pulse Driver (40, 30, 22) can be learned in battle.
 - **P5. Prices are at most 9,999**, the shop's four digits: 3,000, 6,000 or 9,000; `merit_price = 0`, no `sold_at`.
-- **P6. The three haul disks are haul-only**, never sold, and never the factory's two moves.
+- **P6. The three haul disks are haul-only**: no shop sells them (a player may still sell one back, R8), and they are
+  never the factory's two moves.
 - **R7, considered and reverted by R8.** R7 made the three haul disks `droppable = false` (never sold or dropped).
   R8 reverted it: two such disks held by a partner who cannot learn them would fill two of ten bag slots for good, so
   the third 9-kind haul would be refused and MetalEtemon's recruit blocked, a soft-lock; and it did not protect the

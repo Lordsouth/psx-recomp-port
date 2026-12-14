@@ -148,6 +148,8 @@ The hauls' Tech Disks (Part 9 Phase C Task 4; that map's feature on, nothing in 
                   change (the market: BMHD4 refuses, BMBR1 pays, then neither again, one dw.market flag). Then a new
                   save's path (trigger and flag cleared, the disk taken out): the boss beaten with room pays the haul
                   with exactly one disk, and two more visits to each screen add none.
+  catchup_resume  a card saved inside the glade (Save Anywhere) with 630 set and boss_disk clear: CONTINUE resumes
+                  there, the arrival's box names the disk, the disk is in the bag once, control returns, the flag set.
 
   py -3.12 tools/verify_maps.py entrance_probe --build <abs build-debug> --seed C:/Users/boura/hdb-world --port 7890
 """
@@ -1312,7 +1314,8 @@ def catchup(a, boss):
         clear_trigger(f, n)
         f.set_bag([])
         check(not f.trigger(n) and flag(r, "boss_disk", pack) == 0, "a new save: trigger %d clear, boss_disk 0" % n)
-        row, _ = arrive(r, boss_key, lines)
+        row, shown = arrive(r, boss_key, lines)
+        check(shown == [], "a new save: %s's arrival shows no box (%s)" % (boss_key, shown))
         vec = f.calibrate()
         if boss == "glade":
             x, z, centre = spec["boss"]["at"][0], spec["boss"]["at"][2], tuple(spec["meadow"][1])
@@ -1335,6 +1338,56 @@ def catchup(a, boss):
     except Exception as e:
         check(False, "exception: %r" % (e,))
     return finish(r, "catchup_" + boss)
+
+
+def catchup_resume(a):
+    """The catch-up on CONTINUE into a screen that resumes inside (final review F8): a card saved inside the glade with
+    trigger 630 set and dw.glade's boss_disk clear (Save Anywhere; the glade entered with the flag set, so its arrival
+    paid nothing, then cleared), the bag empty. Relaunched, CONTINUE resumes in the glade and its arrival runs: the box
+    names the disk, the disk is in the bag once, control returns and the flag is set."""
+    state, pack, (key,), n, disk, name = CATCHUP_MAPS["glade"][:6]
+    state += PKG("dw.vanilla.qol", "save-anywhere")
+    lines = [LEFT_HERE, FULL, MAKE_ROOM, "Got %s x1!" % name]
+    packs = os.path.join(a.build, "mods", "packs")
+    if os.path.isdir(packs) and os.listdir(packs):
+        raise SystemExit("this mode needs an empty packs folder: %s holds %s" % (packs, os.listdir(packs)))
+    r = Run(a, "maps_catchup_resume", state)
+    try:
+        if not r.check(r.wait_filled(), "dw.content filled the arena"):
+            return finish(r, "catchup_resume")
+        r.f.enter()
+        r.f.set_trigger(n)
+        var_set(r, pack, "boss_disk", 1)
+        r.f.set_bag([])
+        _row, shown = arrive(r, key, lines)
+        r.check(shown == [], "into the glade with boss_disk set: no box (%s)" % shown)
+        var_set(r, pack, "boss_disk", 0)
+        r.check(r.f.trigger(n) and flag(r, "boss_disk", pack) == 0, "before the save: trigger %d set, boss_disk %s"
+                % (n, flag(r, "boss_disk", pack)))
+        save_anywhere(r)
+        r.g.shutdown()
+        a.port += 1
+        r2 = Run(a, "maps_catchup_resume_continue", state, cards=r.cards)
+        r2.fails[:0] = r.fails
+        r = r2
+        if not r.check(r.wait_filled(), "the relaunch filled the arena"):
+            return finish(r, "catchup_resume")
+        r.f.enter()                                     # its crosses press the arrival's boxes; it returns in control
+        r.g.advance(60)
+        wide = lambda t: t.translate({32: 0x3000, 46: 0x3002, **{c: c + 0xFEE0 for c in range(33, 127) if c != 46}}
+                                     ).encode("shift_jis")              # press_boxes' encoding  # noqa: E731
+        text, v, bag = r.g.d.read(*TEXT_LINES), bound_value(r.log, disk), r.f.bag()
+        counts = {t: k for t, k in zip(bag[:30], bag[30:60]) if t != 0xFF}
+        r.check(r.f.screen() == row_of(map_rows(r), key), "CONTINUE resumed in the glade (row %s)" % r.f.screen())
+        r.check(wide(LEFT_HERE) in text and wide("Got %s x1!" % name) in text,
+                "the arrival's box said %r and %r" % (LEFT_HERE, "Got %s x1!" % name))
+        r.check(v is not None and counts == {v: 1} and flag(r, "boss_disk", pack) == 1 and r.f.trigger(n),
+                "the bag holds only %s x1 (item value %s: %s), boss_disk %s, trigger %d set"
+                % (disk, v, counts, flag(r, "boss_disk", pack), n))
+        r.check(r.g.tamer_state == 0 and r.f.gstate() == 0, "in control after the arrival")
+    except Exception as e:
+        r.check(False, "exception: %r" % (e,))
+    return finish(r, "catchup_resume")
 
 
 # ---- pack flags and variables (Part 8 Phase B Task 1) ----------------------------------------------------------------
@@ -3148,7 +3201,8 @@ MODES = {"entrance_probe": entrance_probe, "entrance_skip": entrance_skip, "entr
          "flags": flags, "cast": cast, "cast_wide": lambda a: cast(a, True), "service": service, "stock_fight": stock_fight,
          "chest": chest, "pickup": pickup, "ops": ops, "teach_script": teach_script, "music": music, "shop": shop,
          "mapmaker": mapmaker_mode, "example": example, "catchup_glade": lambda a: catchup(a, "glade"),
-         "catchup_factory": lambda a: catchup(a, "factory"), "catchup_market": lambda a: catchup(a, "market")}
+         "catchup_factory": lambda a: catchup(a, "factory"), "catchup_market": lambda a: catchup(a, "market"),
+         "catchup_resume": catchup_resume}
 
 
 def main():

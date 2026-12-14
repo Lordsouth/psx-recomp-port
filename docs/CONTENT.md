@@ -958,11 +958,14 @@ player can raise, by the rule above (none has a `learners` list). Filth has none
   the head shake and keeps it, and a shelf disk sells back for half its price.
 - **The hauls.** Each hard fight's one-time haul pays its disk as one more kind. A save that took the haul before the
   disk was in it gets the disk at its next arrival on the boss's screen (the map pack's flag `boss_disk`); the Black
-  Market's also at the back room's. All twelve disks are droppable: a haul disk sells like any rare item.
+  Market's also at the back room's. All twelve disks are droppable: a haul disk sells like any rare item. The three
+  haul disks cannot be bought or got again, and the Item Keeper does not take them (it refuses every pack item); like
+  any bag item one can be lost in a defeat, so use it soon or keep it knowingly.
 - **The factory.** Guardromon, Megadramon and Machinedramon fight with Arc Cannon, Mamemon with Pulse Driver (their
   `[[character]] moves`), so a partner that can learn them may learn them from a win there (In battle, above), by its
   first special that is mech: Pulse Driver's `learn` is 40, 30, 22, but Arc Cannon's third is 0, so a Digimon whose
-  only mech special is its third never learns Arc Cannon in battle. The other ten have `learn = [0, 0, 0]`: they are learned only from their disks.
+  only mech special is its third never learns Arc Cannon in battle. The other ten have `learn = [0, 0, 0]`: they are
+  learned only from their disks.
 
 **For modders.** Do not name `dw.moves` keys in your own pack. They resolve only while a map mod is ticked (or
 `mods/state.toml` turns `dw.moves/moves` on), and a folder naming one is refused otherwise (Keys: every key must

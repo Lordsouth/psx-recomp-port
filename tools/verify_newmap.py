@@ -592,9 +592,13 @@ def _run(a):
             held = [v for v, k in rows().items() if k == KEY]
             check(not held and all(not g.map_record(v)["file"].startswith("PK") for v in POOL),
                   "the mod is off: no pool row holds the glade (%s)" % held)
-            if a.card == "reward":                     # nothing on the card depends on the mod: flag and items are plain save data
+            if a.card == "reward":    # the flag and the stock items are plain save data; the disk, a pack item, is
+                #                       kept by the record for the next save
                 check(f.trigger(REWARD_TRIGGER) and set(i for i, _, _ in HAUL) <= set(f.bag()[:30]),
                       "the card keeps trigger %d and the haul's items with the mod off" % REWARD_TRIGGER)
+                kept = re.search(r'"\d+ %s 1" is kept for the next save' % re.escape(DISK),
+                                 open(os.path.join(out, a.mode + ".log"), encoding="utf-8", errors="replace").read())
+                check(kept, "the record keeps %s 1 for the next save with the mod off" % DISK)
             check(screen() == spec["host"]["row"], "Continue lands on the stock map %d" % spec["host"]["row"])
             check(p is not None and abs(p[0] - saved[0]) < 60 and abs(p[2] - saved[2]) < 60,
                   "at the saved position %s (now %s)" % (saved, p))
