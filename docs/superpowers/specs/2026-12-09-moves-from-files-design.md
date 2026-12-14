@@ -404,23 +404,34 @@ moves", M5's "always loads" and "priced like the market's goods".
   package or the isolated dw.core, so its slots already move with the plan. The synthetic disk icons are tracked with
   `git add -f` (`.gitignore` has `*.tim`), and `check_tracked_assets.py` allows `.tim` only at
   `dw.moves/*/moves-pack/items/<n>/icon.tim`.
+- **R5. Task 1's review minors were fixed in one round** (wording, the icon-only allow rule, a literal 76 and key list
+  in `dwmoves_load`). The game proof that the factory's and market's `[[requirement]]` loads dw.moves was left to
+  their own modes, whose folders are refused without it: every factory and market mode loads them.
 - **How the moves were proven in game** (Task 2). Each move fights alone (one fight per move, one launch per partner,
   partners a literal `CAST_GROUPS` table checked against `content_check` at run time). The foes are disarmed once the
   fight is on, and a control fight with no move and disarmed foes saw 0 HP falls in 30 s. The effect is proven by the
   served effect bytes, the cast by the partner's cast record (`Entity` +0x50, tech + 0x100), the hit by HP; never by
   `usedMoves`, which holds only non-partner casts. `field_fight` is a local copy of `Run.battle`'s walk plus the
-  binding state wait. `dwmoves_off`'s middle launch wins a field fight with slots 0 and 2 on the stock game.
+  binding state wait. `dwmoves_off`'s middle launch wins a field fight with slots 0 and 2 on the stock game. The
+  control flees: with no move it cannot win.
 - **R6. Multi-fight modes set poopLevel 9999 and clear the poop bit before each fight** (`verify_moves.no_poop`), or a
   partner left at poopLevel 0 wild-poops at a win's return and holds the Tamer in state 6. The fix is in verify_moves,
   not in the shared `fresh()`, which has other callers.
 - **The factory teaches Arc Cannon** (Task 3). `factory_learn` holds the partner's moves and pins the foes to slot 3
   once no stock move is queued, so every foe cast after the pin is Arc Cannon; the Devimon negative (battle, air, ice:
-  no mech) runs in its own launch, since a learned bit persists in a session.
+  no mech) runs in its own launch, since a learned bit persists in a session. No slot-2 fallback was needed: the
+  effect heap held with Arc Cannon in Guardromon's slot 3.
 - **Test placement** (Tasks 4-5). The catch-up modes are `verify_maps.py` `catchup_glade`, `catchup_factory` and
   `catchup_market`. The market's SPIKE modes pre-set `boss_disk` after setting 631, so BMBR1 shows no box; `old_card`
   and `old_card_room` dismiss the box and assert the disk; the boss modes never reach it (the win path sets the flag
   first). `verify_market.py shelf` is a route mode (fresh card, 631 clear), passing the menu to `Spike` as
-  `(rows, row)`, and checks the shelf, a learner's and a non-learner's disk, the sale, and R7's refused sale.
+  `(rows, row)`, and checks the shelf, a learner's and a non-learner's disk, the sale, and R7's refused sale. Inside
+  it, `f.check` is wrapped to return True on a pass (verify_items' bag helpers branch on the answer), and the pad is
+  calibrated once at the arrival and reused (a later calibration walked the Tamer off). Task 5 put the shelf's
+  observed behaviour in GAME.md (5.6, 8.9); CONTENT.md followed in Task 6.
+- **P-3. Three wall-clock tests** (`Hardening.test_near_caps_inline_tables`, `test_near_caps_worst_measured`,
+  `Loader.test_key_chain_16x256`) failed once on a busy host with no C++ change behind them: ruled host speed, not a
+  regression. They passed in Tasks 4 and 6 on an idle host; if one fails at the finish, compare against main's build.
 
 ### 7. Effects we make (Phase D, Ruling M10)
 

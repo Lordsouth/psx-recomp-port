@@ -966,7 +966,8 @@ player can raise, by the rule above (none has a `learners` list). Filth has none
 **For modders.** Do not name `dw.moves` keys in your own pack. They resolve only while a map mod is ticked (or
 `mods/state.toml` turns `dw.moves/moves` on), and a folder naming one is refused otherwise (Keys: every key must
 resolve). To use one of these moves, copy its folder (`moves/<name>/move.toml`, and the disk's
-`items/<name>_disk/`) into your pack under your own key: they hold stock keys and our own numbers, no game data.
+`items/<name>_disk/`) into your pack under your own key, and point the disk's `teach` effect (`move = ...`) at your
+copy's key: they hold stock keys and our own numbers, no game data.
 
 ## Pack variables — built in Part 1; used by content from parts 7-8
 
