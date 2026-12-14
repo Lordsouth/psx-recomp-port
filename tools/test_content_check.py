@@ -5087,7 +5087,7 @@ class FactoryFolder(unittest.TestCase):
         "section talk 5": "\n".join([
             "section talk 5", 'say "This factory obeys me alone."', "battle", WIN_FLAG.format(n=629).rstrip("\n"),
             'text paid "The machines fall silent." "Got Metalbanana and 6 chips!" "And a Static Disk!"',
-            'text full "Your bag is full." "Make room and come back."',
+            'text full "Your bag is too full." "Free up to 8 slots," "then come back."',
             "reward flag 629 items stock:item/metalbanana 1, stock:item/off__chip 1, stock:item/def__chip 1, "
             "stock:item/brain_chip 1, stock:item/quick_chip 1, stock:item/hp_chip 1, stock:item/mp_chip 1, "
             "dw.moves:item/static_tempest_disk 1",
@@ -5216,8 +5216,9 @@ class FactoryFolder(unittest.TestCase):
                         # the reward is newmap_engine's reward_tail with the disk as item 128 (a pack key offline)
                         items = [(t, 1) for t in F.REWARD] + [(128, 1)]
                         lines = F.paid_lines(F.REWARD_NAMES[0][1]) + ("And a Static Disk!",)
-                        n = len(E.reward_tail(0, F.REWARD_TRIGGER, items, lines))
-                        self.assertEqual(got[-n:], E.reward_tail(len(got) - n, F.REWARD_TRIGGER, items, lines))
+                        tail = lambda at: E.reward_tail(at, F.REWARD_TRIGGER, items, lines, F.FULL_LINES)  # noqa: E731
+                        n = len(tail(0))
+                        self.assertEqual(got[-n:], tail(len(got) - n))
                         continue
                     if i in self.NO_ARRIVAL_CLEAR:
                         at = self.NO_ARRIVAL_CLEAR[i]
@@ -5515,6 +5516,16 @@ class MovesPack(unittest.TestCase):
                            capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    @unittest.skipUnless(os.path.isfile(DISC), "the map generators read the disc")
+    def test_map_generators_check(self):
+        """The three map folders and manifests (map.toml, script.txt, pack.toml) are their generators' output; these
+        are the only guard of the parts no other test pins."""
+        for gen in ("gen_newmap.py", "gen_factory.py", "gen_market.py"):
+            with self.subTest(gen):
+                p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", gen), "--check"],
+                                   capture_output=True, text=True, cwd=ROOT)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_the_table(self):
         """The generator's table is the plan's, and the folder holds exactly its 12 moves and 12 disks."""
         G = self.gen()
@@ -5625,8 +5636,8 @@ class MovesPack(unittest.TestCase):
             self.assertNotIn("learners", move, k)
 
     def test_prices(self):
-        """Shelf disks at 3000, 6000 or 9000, haul disks at 9000 (P5); merit_price 0 and no sold_at; a field teach. All 12
-        are droppable, the haul disks too (R8: R7's undroppable haul disks were reverted)."""
+        """Shelf disks at 3000, 6000 or 9000, haul disks at 9000 (P5); merit_price 0 and no sold_at; a field teach.
+        All 12 are droppable, the haul disks too (R8: R7's undroppable haul disks were reverted)."""
         for k, t in self.TABLE.items():
             item = self.toml("items", k + "_disk", "item.toml")
             self.assertEqual(item["price"], 9000 if k in self.HAUL else t[8], k)

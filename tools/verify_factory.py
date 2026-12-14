@@ -39,8 +39,8 @@ bind`). Every mode reads a screen's row from `content map rows` when it needs it
            reward_bag_full: the reward is 8 kinds (seven stock items and the Static Disk); with 7 free slots a win
            leaves the bag exactly as it was and trigger 629 clear. First win with 8 free: one of each reward item and
            the disk added, 629 set, the bits paid. Two more visits and wins: the bag unchanged (one disk), the bits
-           paid, 629 still set. The paid box's lines are read from the script the game ran on AFAC4: they name
-           Metalbanana and the disk.
+           paid, 629 still set. The paid and full boxes' lines are read from the script the game ran on AFAC4: they
+           name Metalbanana and the disk, and the 8 free slots the haul needs.
     --with-glade also ticks the Hidden Glade and checks dw.content loaded its map folder (dw.glade:map/glade).
     measure  a real fight (docs/GAME.md 7.18) with --tier guardian (AFAC2's) or boss: the partner evolved and set to
            --stats, nothing poked but --heal. Prints MEASURE lines and judges nothing.
@@ -69,7 +69,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwgame import Game  # noqa: E402
 from dwgame import kept_state  # noqa: E402
 from field_drive import Field, TAMER, RIGHT, LEFT, IS_SCRIPT_PAUSED, PREVIOUS_SCREEN, PARTNER_LIVES, BATTLE  # noqa: E402
-from gen_factory import FOLDER, HOST, PACK_ID, REWARD_NAMES, paid_lines  # noqa: E402
+from gen_factory import FOLDER, FULL_LINES, HOST, PACK_ID, REWARD_NAMES, paid_lines  # noqa: E402
 from newmap_engine import dialog_text, tile_of  # noqa: E402
 from verify_evoguide import named  # noqa: E402
 from verify_maps import old_dll_card  # noqa: E402
@@ -561,6 +561,8 @@ def _run(a):
         lines = paid_lines(REWARD_NAMES[0][1]) + (DISK_LINE,)
         check(dialog_text(lines) in g.d.read(MAP_SCRIPT_BUFFER, 0x4000),
               "the paid box in the script AFAC4 ran reads %r" % (lines,))
+        check(dialog_text(FULL_LINES) in g.d.read(MAP_SCRIPT_BUFFER, 0x4000),
+              "the full box in the script AFAC4 ran reads %r" % (FULL_LINES,))
         for _ in range(2):                             # a new save that won the reward: no arrival adds a disk
             before, after = win(None)
             check(after == before and counts(after).get(disk) == 1 and f.trigger(r["trigger"]),

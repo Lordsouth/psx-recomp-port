@@ -262,7 +262,7 @@ MOD_PAYLOADS = {
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/map.toml":
         "72fa52aa5e5b781e75bec6e585159ba07bc256302071ec1036dbb1dc5a42ae80",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/script.txt":
-        "0a905373efc704693315ef97da21cd8b1a55a7cacbe03527efb876fe003faf5a",
+        "6a46626dd714dac643f118af61b8bc24f21fb665d4649db3693084d157ae003b",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/screen.map":
         "0283a6ff85cda57570705937255650bd82ce027dd5045d4947ccacf359fcb4c2",
     "mods/preloaded/packages/dw.newmaps.factory/1.0.0/factory-pack/maps/afac4/screen.tfs":
@@ -603,8 +603,8 @@ def main():
             for p in payloads:
                 print("   " + p)
         else:
-            print("OK: only manifests, plus the allowed Digimon World 1.5 BPS and font licences and the "
-                  "new maps' files (Hidden Glade, Abandoned Factory, Black Market).")
+            print("OK: only manifests, plus the allowed Digimon World 1.5 BPS and font licences, the new maps' "
+                  "files (Hidden Glade, Abandoned Factory, Black Market), and dw.moves' moves and disk icons.")
 
         srcs = check_project_sources(args.package, root, present)
         print("\nchecked the game-side sources named by CMakeLists.txt")

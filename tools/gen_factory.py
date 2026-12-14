@@ -245,6 +245,7 @@ SCENES = (entry_hall, production_floor_1, production_floor_2, boss_chamber)
 # 100 %, Giromon 79.5 %, a Mamemon 100 %, Megadramon 75.4 %, Machinedramon 64.0 % (with the built moves alone,
 # Megadramon 83.0 %, Machinedramon 62.0 %). Regulars must stay at 90 % or more, guardians within 10 points of the glade
 # boss, the boss at least 10 points below it and above 0.
+# The regulars' bound is per fighter, not per pair: the AFAC3 Mamemon fight in pairs, with Pulse Driver in slot 2.
 class Rec(NamedTuple):
     species: int
     slot: int                        # the record's index, SET_DIGIMON's slot
@@ -283,7 +284,9 @@ DISK, DISK_NAME = gen_moves.haul_disk("factory")
 DISK_LINE = "And a %s!" % DISK_NAME
 
 
-FULL_LINES = E.FULL_LINES
+# The folder's full box. A `reward` without `money` cannot print `{free}` (docs/CONTENT.md, `reward`), so the count is
+# written in: the haul's kinds, REWARD and the disk ("up to": a kind already in the bag stacks).
+FULL_LINES = ("Your bag is too full.", "Free up to %d slots," % (len(REWARD) + 1), "then come back.")
 ITEM_PARA = 0x801269DC               # 128 x 32 B, the name first (char[20], USA)
 
 
