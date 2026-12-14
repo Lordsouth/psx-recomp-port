@@ -56,9 +56,9 @@ them ticked nothing changes: no new techniques and no second Tech page.
   a partner that cannot learn its technique is refused and kept, and sells back for half.
 - **The hauls.** Each hard fight's one-time haul now adds a disk sold nowhere else: the Hidden Glade's boss the Bramble
   Disk, Machinedramon the Static Disk, MetalEtemon the Meteor Disk. Each haul needs one more free bag slot than
-  before. These three disks cannot be sold or dropped, since there is only one of each. A save that took a haul
-  before this update gets its disk on the next visit to that boss's screen; with a full bag the box asks you to make
-  room and come back.
+  before. A save that took a haul before this update gets its disk on the next visit to that boss's screen (for
+  MetalEtemon, also on entering the Black Market back room, where he now stands); with a full bag the box asks you to
+  make room and come back.
 - **The factory.** The Abandoned Factory's Guardromon, Mamemon, Megadramon and Machinedramon now fight with Arc Cannon
   or Pulse Driver, so a partner that can learn those may learn them from a win there, as from any enemy's technique.
 

@@ -34,7 +34,7 @@ section 6's write-back).
 - **Equipped and fought with everywhere:** field battles (`BTL`), tournaments (`STD`), Versus (`VS`).
 - **Saves stay safe.** The card holds stock data only. Learned and equipped pack moves are kept by key in the content
   record. A save loaded without the pack plays, and the moves come back when the pack does.
-- **The port's own moves (Phase C):** a `dw.moves` pack shipped with the port, about 14 moves. Players get them from
+- **The port's own moves (Phase C):** a `dw.moves` pack shipped with the port, about 14 moves (12, Phase C P1). Players get them from
   the port's existing maps: a shop shelf, the hard fights' rewards, and enemies that use them.
 - **Moves that are new to look at (Phase D, Ruling M10).** The owner's word, 2026-12-09: new moves must be possible,
   and a move we create is our own work. The no-game-data rule bars copying the disc's bytes, never making new ones.
@@ -379,9 +379,13 @@ moves", M5's "always loads" and "priced like the market's goods".
   ours, from the stock tier bands. Only Arc Cannon (16, 13, 0) and Pulse Driver (40, 30, 22) can be learned in battle.
 - **P5. Prices are at most 9,999**, the shop's four digits: 3,000, 6,000 or 9,000; `merit_price = 0`, no `sold_at`.
 - **P6. The three haul disks are haul-only**, never sold, and never the factory's two moves.
-- **R7. The haul disks are `droppable = false`** (owner rule: players never lose items; one per save). The shop's sell
-  list does not flag them sellable and refuses them, and the bag's Drop is greyed. Using one still uses it up. Shelf
-  disks stay droppable.
+- **R7, considered and reverted by R8.** R7 made the three haul disks `droppable = false` (never sold or dropped).
+  R8 reverted it: two such disks held by a partner who cannot learn them would fill two of ten bag slots for good, so
+  the third 9-kind haul would be refused and MetalEtemon's recruit blocked, a soft-lock; and it did not protect the
+  disk anyway, since the stock loss-on-defeat `handleItemLoss` ignores `droppable`. All twelve disks are droppable;
+  selling one is the player's choice, as with any stock rare item.
+- **P-4 (owner follow-up, not built).** `handleItemLoss` (`src/main/script_common.c` about 1327-1381) can destroy pack
+  items, the haul disks included, on a defeat.
 - **P7. The shelf is a choice menu on both back-room talkers.** The goon, before MetalEtemon is recruited: his hint,
   then `Tech Disks` / `Leave`. MetalEtemon after: `Evolve` (the `market_evolution` service) / `Tech Disks` / `Leave`.
   `Tech Disks` opens BMBR1's `[[shop]] name = "disks"`, the nine shelf disks at their `item.toml` prices. No new map
@@ -425,7 +429,7 @@ moves", M5's "always loads" and "priced like the market's goods".
   `catchup_market`. The market's SPIKE modes pre-set `boss_disk` after setting 631, so BMBR1 shows no box; `old_card`
   and `old_card_room` dismiss the box and assert the disk; the boss modes never reach it (the win path sets the flag
   first). `verify_market.py shelf` is a route mode (fresh card, 631 clear), passing the menu to `Spike` as
-  `(rows, row)`, and checks the shelf, a learner's and a non-learner's disk, the sale, and R7's refused sale. Inside
+  `(rows, row)`, and checks the shelf, a learner's and a non-learner's disk, and the sale. Inside
   it, `f.check` is wrapped to return True on a pass (verify_items' bag helpers branch on the answer), and the pad is
   calibrated once at the arrival and reused (a later calibration walked the Tamer off). Task 5 put the shelf's
   observed behaviour in GAME.md (5.6, 8.9); CONTENT.md followed in Task 6.

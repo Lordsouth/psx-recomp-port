@@ -957,17 +957,19 @@ player can raise, by the rule above (none has a `learners` list). Filth has none
   disks at their `item.toml` prices. A disk is a `teach` item: a partner that cannot learn its move, or knows it, gets
   the head shake and keeps it, and a shelf disk sells back for half its price.
 - **The hauls.** Each hard fight's one-time haul pays its disk as one more kind. A save that took the haul before the
-  disk was in it gets the disk at its next arrival on the boss's screen (the map pack's flag `boss_disk`). The three
-  haul disks are `droppable = false`: never sold, never dropped.
+  disk was in it gets the disk at its next arrival on the boss's screen (the map pack's flag `boss_disk`); the Black
+  Market's also at the back room's. All twelve disks are droppable: a haul disk sells like any rare item.
 - **The factory.** Guardromon, Megadramon and Machinedramon fight with Arc Cannon, Mamemon with Pulse Driver (their
-  `[[character]] moves`), so a partner that can learn them, with mech among its specials, may learn them from a win
-  there (In battle, above). The other ten have `learn = [0, 0, 0]`: they are learned only from their disks.
+  `[[character]] moves`), so a partner that can learn them may learn them from a win there (In battle, above), by its
+  first special that is mech: Pulse Driver's `learn` is 40, 30, 22, but Arc Cannon's third is 0, so a Digimon whose
+  only mech special is its third never learns Arc Cannon in battle. The other ten have `learn = [0, 0, 0]`: they are learned only from their disks.
 
 **For modders.** Do not name `dw.moves` keys in your own pack. They resolve only while a map mod is ticked (or
 `mods/state.toml` turns `dw.moves/moves` on), and a folder naming one is refused otherwise (Keys: every key must
 resolve). To use one of these moves, copy its folder (`moves/<name>/move.toml`, and the disk's
 `items/<name>_disk/`) into your pack under your own key, and point the disk's `teach` effect (`move = ...`) at your
-copy's key: they hold stock keys and our own numbers, no game data.
+copy's key. They hold stock keys and no game data: seven of a move's nine numbers are the effect's stock row, as
+above, and power and MP are the port's own.
 
 ## Pack variables — built in Part 1; used by content from parts 7-8
 
@@ -1036,7 +1038,7 @@ icon = "icon.tim"
 | `price` | 0-999999 | What the shop pays you for it, half of it (as for a stock item: `amount * (price >> 1)`), and what a shop that lists it (`sold_at`) charges. |
 | `merit_price` | 0-65535 | Its price in merit points: above 0 lists it in the merit shop (Shops, below). |
 | `use` | `field`, `battle`, `both` or `none` | Where it can be used: the bag's Use in the field (the partner eats it), the item box in battle (it is thrown), both, or never. `none` with effects loads with the warning `"none" with effects: they are never used`, any other value with none `"<use>" with no effects: using it does nothing`. |
-| `droppable` | true or false | False: the shop will not buy it (it is listed, but Cross on it does nothing) and the bag's Drop is greyed. Using it still uses it up. |
+| `droppable` | true or false | False: the shop will not buy it (it is listed, but Cross on it does nothing) and the bag's Drop is greyed. Using it still uses it up. The stock loss-on-defeat item loss does not read it. |
 | `sort` | `heal`, `cure`, `food`, `disk`, `evolution` or `misc` | Its group when the bag sorts. **`food` sorts as `misc`**, with the warning `sorted as misc: a pack item cannot be fishing bait` (Fishing, below). |
 | `icon` | a `.tim` file in the folder | A 16 x 16 pixel, 4-bit TIM with one row of 16 colours. Anything else refuses the item and says why. |
 | `[[effect]]` | at most 16 tables | What using it does, in file order (Effects, below). |

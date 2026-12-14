@@ -502,7 +502,9 @@ medicines, the Bramble Disk (`DISK`, dw.moves' `bramble_snare_disk`, since Part 
 `gen_newmap.py`'s `HAUL` is the one table to tune (item id, amount, the dw_decomp name symbol it is asserted against),
 `BITS` the money. `boss_script` ends in `haul_tail` (`tools/newmap_engine.py`), the many-item sibling of
 `reward_tail`, which the factory keeps: the factory's one-per-item rollback ladder is not reused because eight copies
-of the full box would not fit the DG script's 0x4000 B (GAME.md 4.1). `haul_tail` checks every stack for the 99 cap first (one OR-ed IF) and that the purse can take the bits whole (`ADD_MONEY` would clamp at 999,999 and lose the excess), gives
+of the full box would not fit one sector: the DLL-era glade script was served from one 2048 B MMM.DAT sector (id 231,
+sector 1015), and an 8-item `reward_tail` is 1032 B. Today the served folder's limit is the DG script buffer, 0x4000 B
+(GAME.md 4.1). `haul_tail` checks every stack for the 99 cap first (one OR-ed IF) and that the purse can take the bits whole (`ADD_MONEY` would clamp at 999,999 and lose the excess), gives
 item by item, falls into one chain of `REMOVE_ITEM`s on a failed give, and adds the bits only after the last give. The
 flag is trigger 630 (`REWARD_TRIGGER`; GAME.md 4.8, 6.2, 7.17). `script.txt` names the items by stock key, from the
 names in the disc's `ITEM_PARA` at generation, and the disk by its dw.moves key; the paid boxes are `text paid` lines,
@@ -923,11 +925,13 @@ DLL package; on 1.5 its edition `market-15` ran in its place until 1.5 was retir
   - *The haul* is the glade's `E.haul_tail` (now with an `owner`, so every box is his): `HAUL_ITEMS` (`PRICES[3]`'s
     items, 5 med.recovery and 3 MP Floppy, plus 5 of each stat chip, items 23-28: eight kinds; since Part 9 Phase C the
     Meteor Disk is a ninth, so at most 9 free bag slots, which a player can always clear) and 100,000 bits, refused whole for a full bag, stack or purse (scratch count in
-    pstat 91), then trigger 631. His exit lines name no item and no stock place.
+    pstat 90; 91 in the DLL-era bytes), then trigger 631. His exit lines name no stock place, and since Part 9 Phase C
+    they name the Meteor Disk ("Take this Meteor Disk too.").
   - *The recruit.* Row 250's section places MetalEtemon inside `IF trigger 631 clear`; the back room's places its hint
     goon (a Goburimon) inside `IF 631 clear` and MetalEtemon inside `IF 631 set`. The goon does not stay once he comes:
-    with him it would be about 185 KB, more than `largest_targets` ran with. Back-room MetalEtemon's talk is the
-    service (Task 6, below); `verify_market.py`'s service modes run there with 631 poked.
+    with him it would be about 185 KB, more than `largest_targets` ran with. Back-room MetalEtemon's talk is a menu
+    (Part 9 Phase C) whose `Evolve` row is the service (Task 6, below); `verify_market.py`'s service modes poke 631,
+    pre-set `dw.market boss_disk` (so the catch-up shows no box) and take `Evolve`.
   - `proof` mode is retired into `boss`, which checks the table tail first; the box_size path (pstat 99) is gone.
   [run 2026-11-21: market `fights` (7504) and `boss` (7505; with the chips added, 7516) PASS; in the boss fight battle font 0x21, track 0,
   `IS_PREDEFINED_BATTLE` 1, enemies exactly his slot; a flee from BMHD4 left 0xFA 0 on BMHD3.]
@@ -3801,14 +3805,15 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   (`mod_packages.cpp` `set_feature_selected`), logging `mod feature dw.moves/moves activated implicitly (required by
   ...)`; with no map on, dw.moves is off and the game is stock (no page label, no savestate namespace change).
   `mods/state.toml` can still turn it on alone (`PKG("dw.moves","moves")` in a test state). The only C++ change is one
-  line in `dw_content.cpp`, `psx_mod_resource_path("dw.moves", "moves", "pack", ...)` added to the extras. With it
+  extra-folder entry in `dw_content.cpp` (two lines and its comment), `psx_mod_resource_path("dw.moves", "moves",
+  "pack", ...)` added to the extras. With it
   loaded the moves list prints `moves count 76 pages 2` (pack moves from index 64).
 - **The generator.** `tools/gen_moves.py` writes the manifest and the folder (`--check` compares them). `MOVES` is the
   table (key, name, element, E, A, power, mp, learn, price); `COPIED` is each E's stock row fields (ruling P4);
   `HAUL_DISK`, `SHELF` and `FACTORY` say where each disk or move is got; `CATCHUP_FLAG`, `win_flag` and
   `catchup_arrival` are the hauls' script lines, imported by `gen_newmap.py`, `gen_factory.py` and `gen_market.py`. A
-  disk is `<first word> Disk` (`DISK_WORD` shortens Sunflare to Flare: 98 px > 96). The haul disks are `droppable =
-  false` (ruling R7): the shop's sell list leaves them unflagged and the bag's Drop is greyed.
+  disk is `<first word> Disk` (`DISK_WORD` shortens Sunflare to Flare: 98 px > 96). All twelve disks are droppable
+  (R7 made the haul disks undroppable; R8 reverted it: it could soft-lock the bag).
 - **The hauls and the catch-up.** Each map's boss pays its disk as one more kind in the `reward` line (the glade the
   Bramble Disk, Machinedramon the Static Disk, MetalEtemon the Meteor Disk). The win path sets the map pack's own flag
   `boss_disk` while the haul's trigger (630, 629, 631) is clear, before its reward. The boss screen's arrival section,
@@ -3826,8 +3831,8 @@ unless it acts. The `dw.core` and `dw.dw15digimon` manifests are unchanged; the 
   `MapScript`, `FactoryFolder` and `MarketFolder` (the touched script sections against explicit snippets). In game:
   `verify_content.py dwmoves_load`; `verify_moves.py` `dwmoves_cast` (each move lent, its effect served, cast and
   hitting), `dwmoves_off` (a save with a dw.moves move continues with every map off and gets it back) and
-  `factory_learn`; `verify_maps.py` `catchup_glade`, `catchup_factory`, `catchup_market`; `verify_market.py shelf`
-  (and its R7 refused sale); `verify_factory.py saves` (`boss_disk` over a save and CONTINUE); and the haul modes
+  `factory_learn`; `verify_maps.py` `catchup_glade`, `catchup_factory`, `catchup_market`; `verify_market.py shelf`;
+  `verify_factory.py saves` (`boss_disk` over a save and CONTINUE); and the haul modes
   (`verify_newmap.py reward`, `verify_factory.py boss`, `verify_market.py boss`).
 
 ---

@@ -2923,11 +2923,9 @@ the type once its amount runs out (`:2616-2637`).
 stack 0x80 (sellable) when its `droppable` is not 0. The sale pays `amount * (value >> 1)` and calls `removeItem`
 (`:1985-1993`, `:1512-1519`); no trigger is written [run 2026-12-03, `verify_items.py sell`: a pack item of price
 100 sold for 50, triggers 0x180-0x27F unchanged]. A stack whose `droppable` is 0 is listed without the flag, and
-`createItemMenuAmountBox` refuses it (`:1988`: no amount box, `playSound(0, 0xb)` instead). The three hauls' Tech Disks are such
-items (`droppable = false`, Part 9 Phase C ruling R7): beside a sellable Arc Disk (count byte 0x81) the Meteor Disk
-was listed as 0x01, and Cross on its row opened no amount box, the purse and the bag unchanged [run 2026-12-13:
-`verify_market.py shelf`, port 13020]. The bag's Drop also needs `droppable == 1` (`src/main/inventory.c:245`,
-`:915`) [code].
+`createItemMenuAmountBox` refuses it (`:1988`: no amount box, `playSound(0, 0xb)` instead) [code]. The bag's Drop
+also needs `droppable == 1` (`src/main/inventory.c:245`, `:915`) [code]. The loss-on-defeat item loss
+(`handleItemLoss`, `src/main/script_common.c` about 1327-1381) does not read `droppable` [code].
 
 **The Item Keeper's panes** (`src/shop/script_menu.c:1536-1608`, `:1965-2229`) [decomp]. The left pane is his 128
 counters, `smth[0x54 + id]`, an entry flagged 0x80 when the bag has a free slot or a stack of it under 99. The right
