@@ -152,8 +152,9 @@ dw.moves, the port's own moves (Part 9 Phase C Task 2; tools/gen_moves.py), turn
 (`PKG("dw.moves", "moves")`, no map feature), no packs installed:
 - `dwmoves_cast`: all 12 moves, a launch per partner (CAST_GROUPS, each checked against content_check's learners
   lines): taught, equipped, cast in a field fight with damage events on the foe, the fight won, all at rest.
-- `dwmoves_off`: ember_volley in slot 1 beside two stock moves, saved; dw.moves off, Continue plays and saves again
-  with the record's lines kept; dw.moves on, it is learned and equipped again.
+- `dwmoves_off`: ember_volley in slot 1 beside two stock moves and a Meteor Disk in the bag, saved; dw.moves off,
+  Continue plays and saves again with the record's lines kept; dw.moves on, it is learned and equipped again and the
+  disk is back in the bag.
 - `factory_learn` (Phase C Task 3; the factory on, so dw.moves by its requirement; learning odds guaranteed): AFAC2's
   first Guardromon pair, both lent Arc Cannon in slot 3 with one L, cast with damage events; won, Andromon (mech) learns
   it with its end-box line. A second launch: Devimon (no mech special) wins the same fight and learns nothing.
@@ -2934,6 +2935,9 @@ def cast_alone(r, t, m, stock_moves):
     g, key = r.g, m["key"]
     ok, rest, idx, c0 = battle_with(r, {0: gen_moves.move_key(key)}, start=lambda: field_fight(r))
     need(r, ok, "%s: partner %d is in a field fight" % (key, t))
+    # -1 as the fight starts, as factory_fight resets ENT_CAST: a record read later is a cast of this fight, never a
+    # past fight's (reset just before the duel, a cast already playing had written its record and none showed)
+    g.d.write_bytes(b"\xff\xff", CAST_AT)
     rec = records(g)
     need(r, len(rec) == 1 and rec[0][4] == idx.get(0) and rec[0][1] == t and rec[0][5:7] == (0, 0),
          "%s: lent to partner %d from slot 0 (%s)" % (key, t, rec))
@@ -3012,11 +3016,14 @@ def dwmoves_off(a):
     and 2 and ember_volley in slot 1, Save Anywhere: the card's slot 1 is 0xFF (no Ruling M9 fill: a stock move beside
     it), the record has the moves_equipped and moves_learned lines. Relaunched with dw.moves inactive: it is not loaded,
     Continue plays (slot 1 0xFF, a field fight won with slots 0 and 2, the foes disarmed), saved again the entry keeps
-    both lines. Relaunched with it on: ember_volley is learned again and equipped in slot 1."""
+    both lines. Relaunched with it on: ember_volley is learned again and equipped in slot 1. A Meteor Disk (a pack
+    item) given before the first save is in the bag again after the last relaunch (never lose an item)."""
     import gen_moves
-    from verify_content import PKG, land_moves, save_anywhere as save, setup
+    from verify_content import PKG, bound_value, land_moves, save_anywhere as save, setup
+    from verify_items import give
     a.roster = False
     key, on = gen_moves.move_key("ember_volley"), SAVE_ANYWHERE + PKG("dw.moves", "moves")
+    disk = "dw.moves:item/meteor_fist_disk"
     want = ["1 dw.moves ember_volley"]
     r = MovesRun(a, "dwmoves_off", on)
     try:
@@ -3027,6 +3034,8 @@ def dwmoves_off(a):
         no_poop(r.g)
         i = equip_pack(r, {0: 0x2F, 1: key, 2: 0x30}).get(1)
         need(r, i, "ember_volley taught and equipped in slot 1")
+        got = give(r, disk, 1)
+        need(r, isinstance(got, tuple), "%s given (%s)" % (disk, got))
         s0, _rec = save(r)
         e = newest_entry(r.cards)
         need(r, s0[P_MOVES:P_MOVES + 3] == bytes([0x2F, 0xFF, 0x30]) and lines(e) == want and key in learned_keys(e),
@@ -3065,6 +3074,9 @@ def dwmoves_off(a):
         need(r, extra_bit(g, i) == 1 and g.d.read(BASE_MOVES, 3) == bytes([0x2F, 0xFF, 0x30]) and
              equipped(r) == [0, i, 0], "dw.moves back: ember_volley (%d) learned again (%d) and equipped in slot 1 "
              "(%s, %s)" % (i, extra_bit(g, i), g.d.read(BASE_MOVES, 3).hex(), equipped(r)))
+        v, bag = bound_value(r.log, disk), r.f.bag()
+        r.check(v is not None and bag[:30].count(v) == 1 and bag[30 + bag[:30].index(v)] == 1,
+                "dw.moves back: the bag holds %s (item value %s) x1 (%s)" % (disk, v, bag[:60].hex()))
     except Exception as ex:
         r.check(False, "exception: %r" % (ex,))
     return r.finish("moves dwmoves_off")
