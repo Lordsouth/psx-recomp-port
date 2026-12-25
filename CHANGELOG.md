@@ -11,6 +11,10 @@ contains **no game data** — you supply your own Digimon World (USA) disc image
 
 ## Unreleased
 
+**New: Steam Deck Buttons.** A new mod, off by default, shows the game's button symbols as A, B, X and Y in menus, text
+boxes and the battle finisher prompt, for the Steam Deck and Xbox-style controllers. Only the pictures change: every
+button does what it did.
+
 **New for modders: packs can add techniques (Part 9 Phase A).** A pack's `moves/<name>/move.toml` gives a move its
 name, element, numbers, the stock move whose animation each Digimon plays for it and the effect it plays (a stock
 move's, or an effect file). `content_check` lists which Digimon can learn each move with your disc. A learned pack

@@ -1,0 +1,23 @@
+# Digimon World - Steam Deck Buttons. Plugin: dw_buttons.c.
+format_version = 11
+id = "dw.buttons"
+version = "1.0.0"
+name = "Steam Deck Buttons"
+author = "mariochicchi88"
+description = "Shows the game's button symbols as A, B, X and Y, for the Steam Deck and Xbox-style controllers. Off by default."
+resolver = "declarative"
+save_compatibility = "shared"
+
+[[target]]
+game_id = "SLUS-01032"
+
+[[feature]]
+id = "buttons"
+name = "Steam Deck Buttons"
+description = "Menus, text boxes and the battle finisher prompt show A, B, X and Y instead of Cross, Circle, Square and Triangle. Only the pictures change: every button does what it did."
+group = "Video"
+default_enabled = false
+
+[[plugin]]
+feature = "buttons"
+id = "dw.buttons"

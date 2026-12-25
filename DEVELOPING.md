@@ -119,7 +119,7 @@ psxrecomp/tools/package_setup_host.sh \
   --project-file content/dw15_saves.cpp --project-file content/dw15_saves.h \
   --project-file dw_roster_saves.c --project-file dw_roster_saves.inc \
   --project-file dw_evolution.c --project-file dw_evolution.h \
-  --project-file dw_evoguide.c --project-file dw_smooth60.c \
+  --project-file dw_evoguide.c --project-file dw_smooth60.c --project-file dw_buttons.c \
   --project-file dw_cheats.c --project-file dw_cheats_data.inc \
   --project-file content/content_services.cpp --project-file content/content_services.h \
   --project-file content/content_services.inc \
